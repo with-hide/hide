@@ -124,16 +124,27 @@ ENV_SEEN = [
 # `ANTHROPIC_DEFAULT_*_MODEL` names, and `ANTHROPIC_CUSTOM_MODEL_OPTION` adds
 # one, as claude 2.1.319 answered on 2026-11-10.
 #
-# A `get_settings` line after it answers the model a session with no `--model`
-# runs with: FAKE_CONFIGURED_MODEL, the one the account's settings name, only
+# A `get_settings` line answers the model the run is on and the effort it runs
+# at: first FAKE_CONFIGURED_MODEL, the one the account's settings name, only
 # when the run reads them (`--setting-sources user`), else the account's own
-# default (measured on claude 2.1.356, 2026-12-23). FAKE_MODE settings_unknown
-# refuses it, as a CLI from before the request.
+# default (measured on claude 2.1.356, 2026-12-23), then the one the last
+# `set_model` named. The effort is FAKE_CONFIGURED_EFFORT, the settings' own
+# for every model, else that model's (measured on claude 2.1.357, 2026-12-24:
+# `medium` for its own models and `high` behind a gateway's). FAKE_MODE
+# settings_unknown refuses the request, as a CLI from before it, and
+# switch_ends ends at the first `set_model`, as a CLI that fails there. A
+# `set_model` of a model the list does not have asks the service in the real
+# CLI, so here it fails the run.
 if "--input-format" in ARGS:
-    request = sys.stdin.read()
-    if path := os.environ.get("FAKE_STDIN_FILE"):
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(request)
+    def next_request():
+        """The next control request, answered one at a time as the CLI does."""
+        line = sys.stdin.readline()
+        if line and (path := os.environ.get("FAKE_STDIN_FILE")):
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(line)
+        return json.loads(line)["request"] if line else None
+
+    next_request()
     if path := os.environ.get("FAKE_ENV_FILE"):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump({name: os.environ.get(name) for name in ENV_SEEN}, handle)
@@ -161,19 +172,37 @@ if "--input-format" in ARGS:
             "models": models,
             "account": {"email": "someone@example.invalid", "organization": "Example"},
         }}}) + "\n")
-    if '"get_settings"' not in request:
-        sys.exit(0)
-    if MODE == "settings_unknown":
-        emit({"type": "control_response", "response": {
-            "subtype": "error", "request_id": "hide-default-model", "error": "x"}})
+    sys.stdout.flush()
     reads_settings = ARGS[ARGS.index("--setting-sources") + 1] == "user"
     configured = os.environ.get("FAKE_CONFIGURED_MODEL") if reads_settings else None
-    emit({"type": "control_response", "response": {
-        "subtype": "success", "request_id": "hide-default-model",
-        "response": {
-            "effective": {"env": {"SECRET": "example"}},
-            "applied": {"model": configured or "claude-opus-5-5", "effort": "high"},
-        }}})
+    runs = configured or "claude-opus-5-5"
+    asked = "hide-default-model"
+
+    def answer(request_id, response):
+        sys.stdout.write(json.dumps({"type": "control_response", "response": {
+            "subtype": "success", "request_id": request_id, "response": response}}) + "\n")
+        sys.stdout.flush()
+
+    while request := next_request():
+        if request["subtype"] == "set_model":
+            if MODE == "switch_ends":
+                sys.exit(1)
+            listed = next(model for model in models if model["value"] == request["model"])
+            runs = listed.get("resolvedModel", listed["value"])
+            asked = "hide-effort"
+            answer("hide-switch", {})
+        elif MODE == "settings_unknown":
+            emit({"type": "control_response", "response": {
+                "subtype": "error", "request_id": asked, "error": "x"}})
+        else:
+            effort = "medium" if "opus" in runs else "high"
+            answer(asked, {
+                "effective": {"env": {"SECRET": "example"}},
+                "applied": {
+                    "model": runs,
+                    "effort": os.environ.get("FAKE_CONFIGURED_EFFORT") or effort,
+                }})
+    sys.exit(0)
 
 # Print mode. The prompt body arrives on stdin, never in argv.
 prompt = sys.stdin.read()

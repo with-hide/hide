@@ -1077,6 +1077,7 @@ impl Runtime {
                 provider: opener.provider.clone(),
                 prompt: None,
                 model: None,
+                effort: None,
                 request_id: Some(start_request.clone()),
                 resume_session_id: opener.resume.clone(),
                 resume_session_path: opener.resume_path.clone(),

@@ -845,9 +845,11 @@ fn the_default_model_is_the_one_the_accounts_configuration_names() {
         (None, Some("gpt-5.6-luna")),
         (Some("approval_policy = \"never\""), Some("gpt-5.6-luna")),
         (Some("model = \"gpt-6.2-sol\""), Some("gpt-6.2-sol")),
+        // Codex refuses a selected profile that names a model, or a version
+        // Hide does not know reads it: what a session runs is not known.
         (
             Some("profile = \"deep\"\n[profiles.deep]\nmodel = \"gpt-6.2-sol\""),
-            Some("gpt-6.2-sol"),
+            None,
         ),
         (Some("model = \"gpt-unlisted\""), None),
         (Some("model = "), None),
@@ -856,6 +858,46 @@ fn the_default_model_is_the_one_the_accounts_configuration_names() {
     }
     let started = std::fs::read_to_string(&starts).unwrap();
     assert_eq!(started.lines().count(), 6, "one app-server a read");
+}
+
+/// The effort a model runs at when a start names none: the account's
+/// `model_reasoning_effort` for every model, else the one `model/list` says
+/// for it, and none where the account's configuration is not known, as its
+/// default model is.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
+fn each_models_default_effort_is_the_accounts_else_the_models_own() {
+    let account = tempfile::tempdir().unwrap();
+    let read = |config: &str| {
+        std::fs::write(account.path().join("config.toml"), config).unwrap();
+        let env = [
+            ("CODEX_HOME", account.path().display().to_string()),
+            ("FAKE_DEFAULT_EFFORT", "low".to_owned()),
+        ];
+        let (catalog, _) = models_of(hide_ai::ItemRun {
+            env: env.map(|(name, value)| (name.to_owned(), value)).to_vec(),
+            program: None,
+        });
+        let model = catalog.offered()[0].clone();
+        assert_eq!(
+            model.efforts,
+            Some(vec!["low".to_owned(), "high".to_owned()]),
+            "{config:?}"
+        );
+        (model.default, model.effort)
+    };
+    let known = |effort: &str| (true, Some(effort.to_owned()));
+    assert_eq!(read(""), known("low"));
+    assert_eq!(read("model_reasoning_effort = \"xhigh\""), known("xhigh"));
+    for unknown in [
+        "model_reasoning_effort = ",
+        "profile = \"deep\"\n[profiles.deep]\nmodel_reasoning_effort = \"high\"",
+    ] {
+        assert_eq!(read(unknown), (false, None), "{unknown:?}");
+    }
 }
 
 /// One Hide AI request of the item `run`, and what its app-server recorded

@@ -789,16 +789,17 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, Value) {
 }
 
 /// The fake CLI's account list: each alias with the model a session started
-/// with it records (`resolvedModel`), which a session's bar finds it by, the
-/// one a start with no model runs marked.
+/// with it records (`resolvedModel`), which a session's bar finds it by, and
+/// the effort it runs at, the one a start with no model runs marked.
 fn account_models() -> hide_ai::ModelCatalog {
-    let runs = |id: &str, runs: &str| hide_ai::Model {
+    let runs = |id: &str, runs: &str, effort: &str| hide_ai::Model {
         runs: Some(runs.to_owned()),
+        effort: Some(effort.to_owned()),
         ..hide_ai::Model::plain(id)
     };
     hide_ai::ModelCatalog::Offered(vec![
-        runs("opus", "claude-opus-5-5"),
-        runs("sonnet", "claude-sonnet-5-5"),
+        runs("opus", "claude-opus-5-5", "medium"),
+        runs("sonnet", "claude-sonnet-5-5", "high"),
     ])
     .with_default(Some("claude-opus-5-5"))
 }
@@ -846,6 +847,46 @@ fn the_default_model_is_the_one_the_accounts_settings_run() {
     );
 }
 
+/// The effort a model runs at when a start names none is the CLI's own word
+/// for that model: the settings' for every model, else each model's; a CLI
+/// that does not say, or ends while asked, leaves the list without one.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
+fn each_models_default_effort_is_the_one_the_cli_says_for_it() {
+    let efforts = |catalog: hide_ai::ModelCatalog| {
+        catalog
+            .offered()
+            .iter()
+            .map(|model| (model.id.clone(), model.effort.clone()))
+            .collect::<Vec<_>>()
+    };
+    let all = |effort: Option<&str>| {
+        ["opus", "sonnet"]
+            .map(|id| (id.to_owned(), effort.map(str::to_owned)))
+            .to_vec()
+    };
+    with_mode("ok", || {
+        assert_eq!(
+            efforts(backend().models()),
+            [("opus", "medium"), ("sonnet", "high")]
+                .map(|(id, effort)| (id.to_owned(), Some(effort.to_owned())))
+        );
+        // SAFETY: with_mode holds FAKE_ENV, which serialises every writer.
+        unsafe { std::env::set_var("FAKE_CONFIGURED_EFFORT", "xhigh") };
+        let configured = backend().models();
+        unsafe { std::env::remove_var("FAKE_CONFIGURED_EFFORT") };
+        assert_eq!(efforts(configured), all(Some("xhigh")));
+    });
+    for mode in ["settings_unknown", "switch_ends"] {
+        with_mode(mode, || {
+            assert_eq!(efforts(backend().models()), all(None), "{mode}");
+        });
+    }
+}
+
 /// PRD agent-profiles-phase2 B8, D-09: an item's list is the one the CLI
 /// gives in that item's account and variables, run through its wrapper, and
 /// a gateway's models show their names once while a start passes the value.
@@ -885,8 +926,12 @@ fn an_items_model_list_is_read_in_its_own_account_and_through_its_wrapper() {
                 label: Some("glm-4.6".to_owned()),
                 runs: Some("claude-opus-5-5".to_owned()),
                 default: true,
+                effort: Some("medium".to_owned()),
             },
-            hide_ai::Model::plain("deepseek-reasoner"),
+            hide_ai::Model {
+                effort: Some("high".to_owned()),
+                ..hide_ai::Model::plain("deepseek-reasoner")
+            },
         ]),
         "sonnet shows the same gateway model as opus and is listed once"
     );

@@ -4685,13 +4685,14 @@ impl Runtime {
                 }
             },
         };
-        let model = match agent_choice::chosen_model(
+        let (launch, launch_words) = match agent_choice::chosen_launch(
             payload.agent_kind.as_deref(),
             payload.model.as_deref(),
+            payload.effort.as_deref(),
         ) {
-            Ok(model) => model,
-            Err(message) => {
-                self.set_error("worktree.create_unknown_model", message, false);
+            Ok(chosen) => chosen,
+            Err((refused, message)) => {
+                self.set_error(format!("worktree.create_{refused}"), message, false);
                 return true;
             }
         };
@@ -4735,27 +4736,13 @@ impl Runtime {
                 return true;
             }
         };
-        self.remember_agent_choice(payload.agent_kind.as_deref(), model.as_deref());
-        let permission = payload
-            .agent_kind
-            .as_deref()
-            .map_or_else(Default::default, |kind| {
-                self.agent_permission(device.as_deref().unwrap_or(self.node.as_str()), kind)
-            });
-        self.set_task_agent_launch(
-            id,
-            prompt,
-            agent_choice::agent_arguments(
-                payload.agent_kind.as_deref(),
-                model.as_deref(),
-                &permission,
-            ),
-            hide_agent_adapter::LaunchChoice {
-                model,
-                effort: None,
-            },
-            profile,
-        );
+        self.remember_agent_choice(payload.agent_kind.as_deref(), &launch);
+        let mut arguments = payload.agent_kind.as_deref().map_or_else(Vec::new, |kind| {
+            let machine = device.as_deref().unwrap_or(self.node.as_str());
+            crate::agent_permission::arguments(kind, &self.agent_permission(machine, kind))
+        });
+        arguments.extend(launch_words);
+        self.set_task_agent_launch(id, prompt, arguments, launch, profile);
         if let Some(operation) = self.snapshot.task_operation.as_mut() {
             operation.device_id = device.clone();
             // The task's completion takes the desktop's screen nowhere
@@ -5036,6 +5023,7 @@ impl Runtime {
                 Ok(provider) => {
                     payload.provider = provider;
                     payload.model = None;
+                    payload.effort = None;
                     payload.prompt = None;
                     payload.resume_session_id = None;
                     payload.resume_session_path = None;
@@ -5075,14 +5063,15 @@ impl Runtime {
                 }
             }
         };
-        let model = match agent_choice::chosen_model(
+        let (launch, launch_words) = match agent_choice::chosen_launch(
             agent_kind.as_deref(),
             agent_kind.as_ref().and(payload.model.as_deref()),
+            agent_kind.as_ref().and(payload.effort.as_deref()),
         ) {
-            Ok(model) => model,
-            Err(message) => {
+            Ok(chosen) => chosen,
+            Err((refused, message)) => {
                 self.set_request_error(
-                    "agent_start.unknown_model",
+                    format!("agent_start.{refused}"),
                     message,
                     false,
                     request_id.as_deref(),
@@ -5271,7 +5260,7 @@ impl Runtime {
         // A resume Hide makes from the archive is not the operator's choice
         // of agent.
         if remember && !payload.confirm_only {
-            self.remember_agent_choice(agent_kind.as_deref(), model.as_deref());
+            self.remember_agent_choice(agent_kind.as_deref(), &launch);
         }
         let profile = match (&resume, recorded) {
             (_, StartProfile::Recorded(Some(recorded))) => {
@@ -5281,24 +5270,14 @@ impl Runtime {
             (None, _) => picked,
         };
         let mut arguments = resume.unwrap_or_default();
-        let permission = agent_kind.as_deref().map_or_else(Default::default, |kind| {
-            self.agent_permission(&device, kind)
-        });
-        arguments.extend(agent_choice::agent_arguments(
-            agent_kind.as_deref(),
-            model.as_deref(),
-            &permission,
-        ));
-        self.set_task_agent_launch(
-            id,
-            prompt,
-            arguments,
-            hide_agent_adapter::LaunchChoice {
-                model,
-                effort: None,
-            },
-            profile,
-        );
+        if let Some(kind) = agent_kind.as_deref() {
+            arguments.extend(crate::agent_permission::arguments(
+                kind,
+                &self.agent_permission(&device, kind),
+            ));
+        }
+        arguments.extend(launch_words);
+        self.set_task_agent_launch(id, prompt, arguments, launch, profile);
         if let Some(launch) = self.task_agent_launch.as_mut() {
             launch.resume_reference = resume_reference.clone();
             launch.profile_from_session = from_session;

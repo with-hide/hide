@@ -25,11 +25,12 @@
 //! [`ClaudeCliBackend::usage_text`].
 
 use std::ffi::OsString;
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::program::{ItemRun, Program};
 use crate::runner::{self, Environment, Run, Spec};
@@ -327,9 +328,10 @@ impl ClaudeCliBackend {
         .to_vec()
     }
 
-    /// The two lines written to the child's stdin for
+    /// The first two lines written to the child's stdin for
     /// [`Self::models_arguments`]: the list, and the settings the CLI
     /// resolved, which say the model a session with none named runs.
+    /// [`ModelsRead`] asks the rest.
     const MODELS_REQUESTS: &'static str = concat!(
         r#"{"type":"control_request","request_id":"hide-models","request":{"subtype":"initialize"}}"#,
         "\n",
@@ -337,18 +339,21 @@ impl ClaudeCliBackend {
         "\n",
     );
 
-    /// Asks the CLI which models the logged-in account can use and which one
-    /// a session started with none runs, in the item's own environment and
-    /// settings: the variables of its account and profile, and its wrapper,
-    /// which is what moves the list to a gateway's models.
+    /// Asks the CLI which models the logged-in account can use, which one a
+    /// session started with none runs and the effort each runs at when a
+    /// start names none, in the item's own environment and settings: the
+    /// variables of its account and profile, and its wrapper, which is what
+    /// moves the list to a gateway's models.
     ///
     /// The answers also carry the account (an email, an organization, the
     /// plan) and its whole settings, their variables among them: only the
-    /// models' names are read from them, and no part of them is logged or
-    /// returned. A CLI from before the settings request leaves the list
-    /// without a default, never with a guessed one.
+    /// models' names and efforts are read from them, and no part of them is
+    /// logged or returned. A CLI from before the settings request leaves the
+    /// list without a default or an effort, never with a guessed one, and a
+    /// list already read stands when a later answer does not come.
     fn read_models(&self, binary: &Program) -> Result<ModelCatalog, String> {
-        let run = runner::run(
+        let mut read = ModelsRead::default();
+        let run = runner::converse(
             &Spec {
                 binary,
                 args: &Self::models_arguments(),
@@ -359,17 +364,106 @@ impl ClaudeCliBackend {
                 deadline: MODELS_TIMEOUT,
             },
             &CancelToken::new(),
-        )
-        .map_err(|error| error.diagnostic("claude_models"))?;
-        let models = parse_models(&run.stdout)
-            .ok_or_else(|| format!("claude_models_unreadable:exit={}", run.exit()))?;
-        let settings = control_answer(&run.stdout, "applied");
-        let default = settings
-            .as_ref()
-            .and_then(|settings| settings.pointer("/applied/model"))
-            .and_then(Value::as_str);
-        Ok(ModelCatalog::Offered(models).with_default(default))
+            &mut |line| read.hear(line),
+        );
+        match (read.models, run) {
+            (Some(models), _) => {
+                Ok(ModelCatalog::Offered(models).with_default(read.runs.as_deref()))
+            }
+            (None, Ok(run)) => Err(format!("claude_models_unreadable:exit={}", run.exit())),
+            (None, Err(error)) => Err(error.diagnostic("claude_models")),
+        }
     }
+}
+
+/// One read of the account's models over the control protocol: what the CLI
+/// answered so far, and which model it is asked about now.
+///
+/// The CLI says the effort of the model it is on (`get_settings`'s
+/// `applied.effort`), so each listed model is switched to and asked in turn
+/// in the one child: the settings' own effort, or that model's where they
+/// name none, which differs between models. A switch to a listed model makes
+/// no request, changes no file and ends with the child (claude 2.1.357,
+/// 2026-12-24: about 10 ms each); one to an unlisted model asks the service,
+/// so none is made. A second request is read before the switch is done, so
+/// each waits for the last one's answer.
+#[derive(Default)]
+struct ModelsRead {
+    models: Option<Vec<Model>>,
+    /// The model a session with none named runs.
+    runs: Option<String>,
+    /// Whether the CLI answered what it resolved, or refused to.
+    settled: bool,
+    /// The listed model being asked about.
+    at: usize,
+}
+
+impl ModelsRead {
+    fn hear(&mut self, line: &str) -> ControlFlow<(), Option<String>> {
+        let Ok(frame) = serde_json::from_str::<Value>(line.trim()) else {
+            return ControlFlow::Continue(None);
+        };
+        if frame.get("type").and_then(Value::as_str) != Some("control_response") {
+            return ControlFlow::Continue(None);
+        }
+        let applied = |field: &str| {
+            frame
+                .pointer("/response/response/applied")?
+                .get(field)?
+                .as_str()
+                .map(str::to_owned)
+        };
+        let refused = frame.pointer("/response/subtype").and_then(Value::as_str) != Some("success");
+        match frame
+            .pointer("/response/request_id")
+            .and_then(Value::as_str)
+        {
+            Some("hide-models") => match parse_models(line) {
+                Some(models) => self.models = Some(models),
+                None => return ControlFlow::Break(()),
+            },
+            Some("hide-default-model") => {
+                self.runs = applied("model");
+                self.settled = true;
+                if refused {
+                    // A CLI from before the request says no model's effort either.
+                    self.at = usize::MAX;
+                }
+            }
+            Some("hide-switch") if !refused => {
+                return ControlFlow::Continue(Some(control_request(
+                    "hide-effort",
+                    json!({"subtype": "get_settings"}),
+                )));
+            }
+            Some("hide-switch") => self.at += 1,
+            Some("hide-effort") => {
+                if let Some(model) = self.models.as_mut().and_then(|m| m.get_mut(self.at)) {
+                    model.effort = applied("effort");
+                }
+                self.at += 1;
+            }
+            _ => return ControlFlow::Continue(None),
+        }
+        match &self.models {
+            Some(models) if self.settled => match models.get(self.at) {
+                Some(model) => ControlFlow::Continue(Some(control_request(
+                    "hide-switch",
+                    json!({"subtype": "set_model", "model": model.id}),
+                ))),
+                None => ControlFlow::Break(()),
+            },
+            _ => ControlFlow::Continue(None),
+        }
+    }
+}
+
+/// One control request as a line of the child's stdin.
+fn control_request(id: &str, request: Value) -> String {
+    let mut line =
+        json!({"type": "control_request", "request_id": id, "request": request}).to_string();
+    line.push('\n');
+    line
 }
 
 /// The control answer that carries `field`; `None` for a refusal or no
@@ -434,9 +528,24 @@ fn parse_models(stdout: &str) -> Option<Vec<Model>> {
             label: label.map(str::to_owned),
             runs: runs.map(str::to_owned),
             default: false,
+            effort: None,
+            efforts: efforts_taken(model),
         });
     }
     (!listed.is_empty()).then_some(listed)
+}
+
+/// The efforts `model`'s entry says it takes, none for one the CLI says
+/// takes no effort; `None` where the entry says neither.
+fn efforts_taken(model: &Value) -> Option<Vec<String>> {
+    match model.get("supportsEffort").and_then(Value::as_bool) {
+        Some(false) => Some(Vec::new()),
+        _ => {
+            let levels = model.get("supportedEffortLevels")?.as_array()?;
+            let named = levels.iter().filter_map(Value::as_str);
+            Some(named.map(str::to_owned).collect())
+        }
+    }
 }
 
 impl AiBackend for ClaudeCliBackend {
@@ -774,7 +883,6 @@ fn ledger_tokens(frame: &Value) -> Option<Vec<ModelTokens>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn schema() -> Value {
         json!({"type": "object", "required": ["summary"]})
@@ -1095,8 +1203,10 @@ mod tests {
                 "response": {
                     "models": [
                         {"value": "default", "displayName": "Default (recommended)"},
-                        {"value": "opus", "resolvedModel": "claude-opus-5-5"},
-                        {"value": "sonnet"}
+                        {"value": "opus", "resolvedModel": "claude-opus-5-5",
+                         "supportsEffort": true, "supportedEffortLevels": ["low", "high"]},
+                        {"value": "sonnet"},
+                        {"value": "haiku", "supportsEffort": false}
                     ],
                     "account": {"email": "someone@example.invalid"}
                 }
@@ -1105,15 +1215,21 @@ mod tests {
         let stdout = format!("{}\n", answer);
         let models = parse_models(&stdout).unwrap();
         // `opus` runs as the model its `resolvedModel` names, which a session
-        // started with it records.
+        // started with it records. The efforts are the entry's own, none for
+        // a model that takes none and unknown where it says nothing.
         assert_eq!(
             models,
             [
                 Model {
                     runs: Some("claude-opus-5-5".to_owned()),
+                    efforts: Some(vec!["low".to_owned(), "high".to_owned()]),
                     ..Model::plain("opus")
                 },
-                Model::plain("sonnet")
+                Model::plain("sonnet"),
+                Model {
+                    efforts: Some(Vec::new()),
+                    ..Model::plain("haiku")
+                }
             ]
         );
         assert!(!format!("{models:?}").contains("example"));

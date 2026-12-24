@@ -2274,6 +2274,94 @@ fn agent_start_remembers_its_choice_and_answers_its_own_request() {
     assert_eq!(runtime.snapshot.ui_state.agent_start, choice);
 }
 
+/// A chosen effort reaches the agent's own arguments beside its model, is
+/// kept with the launch a restart is made from, and is the next default of
+/// its kind alone; an agent that takes no effort at its start, or not this
+/// one, is refused before anything is made and changes nothing remembered.
+#[test]
+fn a_chosen_effort_reaches_the_launch_arguments_and_is_remembered_for_its_agent() {
+    let mut runtime = runtime();
+    runtime.ingest_session(Ok(context_payload()));
+    let checkout = runtime.snapshot.navigator.workspaces[0].checkouts[0].clone();
+    let start = |provider: &str, choice: serde_json::Value| {
+        let mut payload = serde_json::json!({
+            "checkout_path": checkout.path, "provider": provider, "request_id": provider,
+        });
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(choice.as_object().unwrap().clone());
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION, "kind": "agent_start_in_checkout", "payload": payload,
+        }))
+        .unwrap()
+    };
+    let ends_with = |runtime: &Runtime, words: &[&str]| {
+        let args = &runtime.task_agent_launch.as_ref().expect("a launch").args;
+        let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        assert!(args.ends_with(&words), "{args:?}");
+    };
+
+    assert!(runtime.dispatch_json(&start(
+        "claude",
+        serde_json::json!({"model": "opus", "effort": "high"})
+    )));
+    ends_with(&runtime, &["--model", "opus", "--effort", "high"]);
+    let launch = runtime.task_agent_launch.clone().unwrap().launch;
+    assert_eq!(launch.effort.as_deref(), Some("high"));
+    assert!(runtime.dispatch_json(&start("codex", serde_json::json!({"effort": "low"}))));
+    ends_with(&runtime, &["-c", "model_reasoning_effort=low"]);
+    let remembered = |kind: &str, effort: &str| (kind.to_owned(), effort.to_owned());
+    let choice = runtime.snapshot.ui_state.agent_start.clone();
+    assert_eq!(
+        choice.efforts,
+        [remembered("claude", "high"), remembered("codex", "low")].into()
+    );
+    let (restored, _, _) = persistence::load(&runtime.state_path);
+    assert_eq!(restored.agent_start, choice);
+
+    for (provider, effort) in [("grok", "high"), ("claude", "minimal"), ("codex", "max")] {
+        let id = runtime.snapshot.task_operation.as_ref().unwrap().id;
+        assert!(runtime.dispatch_json(&start(provider, serde_json::json!({"effort": effort}))));
+        let error = runtime.snapshot.status.last_error.clone().expect("refusal");
+        assert_eq!(
+            (error.kind.as_str(), error.request_id.as_deref()),
+            ("agent_start.unknown_effort", Some(provider))
+        );
+        assert_eq!(runtime.snapshot.task_operation.as_ref().unwrap().id, id);
+        assert_eq!(runtime.snapshot.ui_state.agent_start, choice);
+    }
+
+    // The CLI's own default is a choice too, for this agent alone.
+    assert!(runtime.dispatch_json(&start("claude", serde_json::json!({"model": "opus"}))));
+    ends_with(&runtime, &["--model", "opus"]);
+    let choice = runtime.snapshot.ui_state.agent_start.clone();
+    assert_eq!(choice.efforts, [remembered("codex", "low")].into());
+}
+
+/// A store from before efforts were remembered opens with none, and one with
+/// them is read by a Hide that knows only the models.
+#[test]
+fn the_remembered_efforts_cross_versions_of_the_store_both_ways() {
+    let older = serde_json::json!({"kind": "claude", "models": {"claude": "opus"}});
+    let choice: crate::model::AgentStartChoice = serde_json::from_value(older.clone()).unwrap();
+    assert!(choice.efforts.is_empty());
+    assert_eq!(serde_json::to_value(&choice).unwrap(), older);
+
+    #[derive(serde::Deserialize)]
+    struct Older {
+        kind: Option<String>,
+        models: BTreeMap<String, String>,
+    }
+    let newer = crate::model::AgentStartChoice {
+        efforts: [("claude".to_owned(), "high".to_owned())].into(),
+        ..choice
+    };
+    let read: Older = serde_json::from_value(serde_json::to_value(newer).unwrap()).unwrap();
+    assert_eq!(read.kind.as_deref(), Some("claude"));
+    assert_eq!(read.models["claude"], "opus");
+}
+
 #[test]
 fn projects_follow_authoritative_activity_and_identical_snapshots_settle() {
     let mut runtime = runtime();
