@@ -110,7 +110,7 @@ test.describe("a mission's page", () => {
 
   // An Android's browser scrolls a field it made room for up to the page's top, under the bar and past the question it answers. No
   // headless browser has that keyboard, so the test makes both moves in its place: the page made shorter, and the scroll.
-  test("the field of a written answer stands whole over the keyboard with the question in sight, until a finger scrolls the page", async ({ page, relay }) => {
+  test("the field of a written answer stands whole over the keyboard with the question in sight, until a finger scrolls the page, and again from a press on it", async ({ page, relay }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await pair(page, relay);
     await relay.tell(missions(QUESTION));
@@ -135,6 +135,13 @@ test.describe("a mission's page", () => {
     const left = await under();
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(left);
     await seen().toBe(false);
+    // A keyboard put away and called back by a press on the field, which kept the cursor all along.
+    await page.setViewportSize({ width: 360, height: 780 });
+    await scroller.evaluate((element) => { element.scrollTop = 0; });
+    await field.tap();
+    await page.setViewportSize({ width: 360, height: 420 });
+    await under();
+    await seen().toBe(true);
   });
 });
 
