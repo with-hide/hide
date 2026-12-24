@@ -315,7 +315,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     const macName = qrName((await page.locator("[data-mobile-qr]").getAttribute("data-mobile-qr"))!);
     await phone.goto(pairUrl);
     await expect(phone.getByRole("heading", { name: macName, exact: true })).toBeVisible();
-    await expect(phone.getByText("QR expires in 5 minutes. Reopen it on your device if it expires.")).toBeVisible();
+    await expect(phone.getByText("QR expires in 5 minutes. Reopen it on your computer if it expires.")).toBeVisible();
     await screenshot(phone, "mobile-phone-pair");
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
