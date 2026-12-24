@@ -310,7 +310,7 @@ test("a revoked device stays listed as disconnected, never dials again and pairs
   relay.state.refusal = "revoked";
   await page.reload();
   await expect(page.locator('[data-phone-guidance="revoked"]')).toContainText("revoked");
-  await expect(page.getByText("Device storage is unavailable", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("Your computers couldn't be saved", { exact: false })).toHaveCount(0);
   const hosts = () => page.evaluate(() => JSON.parse(localStorage.getItem("hide.phone.hosts.v1") ?? "[]") as { room: string; name: string; credential: string | null }[]);
   await expect.poll(hosts).toEqual([expect.objectContaining({ room: relay.pairing.room, name: relay.pairing.name, credential: null })]);
   await page.getByRole("button", { name: "Choose another computer" }).click();
