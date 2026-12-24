@@ -29,9 +29,7 @@ use crate::runtime::mission_asks::{AskHuman, MissionAskKind, MissionAskView};
 use crate::runtime::mission_brief::MissionBriefSnapshot;
 use crate::runtime::mission_events::MissionEventsSnapshot;
 use crate::runtime::mission_gates::{GateState, GateView};
-use crate::runtime::mission_halt::{
-    HaltMoving, HaltMovingView, HaltPlan, HaltStageView, HaltView,
-};
+use crate::runtime::mission_halt::{HaltMoving, HaltMovingView, HaltPlan, HaltStageView, HaltView};
 use crate::runtime::mission_landing::{
     LandingAction, LandingProof, MergeBy, MergeStep, NodeLanding, NodeMerge, NodeStack,
 };
