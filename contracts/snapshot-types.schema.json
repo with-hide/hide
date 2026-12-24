@@ -21827,6 +21827,9 @@
           ],
           "format": "uint64",
           "minimum": 0
+        },
+        "halt": {
+          "$ref": "#/$defs/MissionHalt"
         }
       },
       "required": [
@@ -43103,6 +43106,142 @@
         }
       ],
       "description": "Why a WSL distribution cannot be connected."
+    },
+    "MissionHaltPlan": {
+      "type": "string",
+      "enum": [
+        "conductor",
+        "question",
+        "error",
+        "limit",
+        "interrupted",
+        "gone",
+        "end"
+      ]
+    },
+    "MissionHaltMovingWhy": {
+      "type": "string",
+      "enum": [
+        "device_disconnected",
+        "unsupported",
+        "unconfirmed",
+        "background",
+        "working"
+      ]
+    },
+    "MissionHaltMoving": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "conductor": {
+          "type": "boolean"
+        },
+        "why": {
+          "$ref": "#/$defs/MissionHaltMovingWhy"
+        }
+      },
+      "required": [
+        "agent_id",
+        "name",
+        "pane_id",
+        "conductor",
+        "why"
+      ]
+    },
+    "MissionHaltStage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "stopped"
+            }
+          },
+          "required": [
+            "at"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "telling"
+            },
+            "words": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/MissionAnswerState"
+            },
+            "hold": {
+              "$ref": "#/$defs/MissionAnswerHold"
+            }
+          },
+          "required": [
+            "at",
+            "words"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "const": "planning"
+            },
+            "waits_on": {
+              "$ref": "#/$defs/MissionHaltPlan"
+            }
+          },
+          "required": [
+            "at",
+            "waits_on"
+          ]
+        }
+      ]
+    },
+    "MissionHalt": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "since_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stage": {
+          "$ref": "#/$defs/MissionHaltStage"
+        },
+        "failed": {
+          "$ref": "#/$defs/MissionAnswerFailure"
+        },
+        "moving": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MissionHaltMoving"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "since_unix_ms",
+        "stage",
+        "moving"
+      ]
     }
   }
 }

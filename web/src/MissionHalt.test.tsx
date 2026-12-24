@@ -5,6 +5,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { missionsAsking } from "../test/notices";
 import { createActions } from "./actions";
 import { blankMission, blankMissionNode } from "./blankRows";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -43,7 +44,7 @@ async function mount(first: Mission) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
-  const show = (one: Mission) => useShellStore.setState({ agents: [], rest: { missions: { items: [one] }, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }], workspaces: [], notices: [] }, status: { remote: [] }, overview_graph: { sessions: [] } } as unknown as SnapshotRest });
+  const show = (one: Mission) => useShellStore.setState({ agents: [], rest: { missions: { items: [one] }, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }], workspaces: [], notices: missionsAsking([]) }, status: { remote: [] }, overview_graph: { sessions: [] } } as unknown as SnapshotRest });
   show(first);
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });

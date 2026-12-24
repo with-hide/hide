@@ -705,9 +705,9 @@ impl Runtime {
         // A turn over but for work it left in the background ended as one
         // that rests: its next turn is its own.
         match row.turn.ended {
-            _ if row.turn.phase == TurnPhase::Waiting => None,
-            Some(TurnEnd::Done) => None,
             Some(TurnEnd::Interrupted | TurnEnd::NeverRan) => Some(HaltPlan::Interrupted),
+            Some(TurnEnd::Done) => None,
+            None if row.turn.phase == TurnPhase::Waiting => None,
             // Nothing says how the turn ended yet.
             None => Some(HaltPlan::Conductor),
         }
@@ -1068,14 +1068,18 @@ impl Runtime {
                     (None | Some(HaltedState::Stopping { .. }), Seen::Working | Seen::Unread) => {
                         return None;
                     }
-                    (_, Seen::Resting | Seen::Unread) => return None,
+                    (_, Seen::Resting) | (Some(HaltedState::Resting), Seen::Unread) => {
+                        return None;
+                    }
                     (_, Seen::Background) => HaltMoving::Background,
                     (_, Seen::Away) => HaltMoving::DeviceDisconnected,
-                    (Some(HaltedState::Failed { why }), Seen::Working)
+                    (Some(HaltedState::Failed { why }), Seen::Working | Seen::Unread)
                         if *why != HaltFailure::DeviceDisconnected =>
                     {
                         (*why).into()
                     }
+                    // Its device is back and its turn cannot be read.
+                    (_, Seen::Unread) => HaltMoving::Unconfirmed,
                     (_, Seen::Working) => HaltMoving::Working,
                 };
                 Some(HaltMovingView {

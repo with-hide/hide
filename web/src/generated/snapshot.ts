@@ -3033,6 +3033,22 @@ export type MissionAnswerFailure =
  */
 export type MissionAskKind =
   "decision" | "takeover" | "safety_net" | "letters" | "attention" | "worker_blocked" | "human_turn" | "merge";
+export type MissionHaltStage =
+  | {
+      at: "stopped";
+    }
+  | {
+      at: "telling";
+      words: string;
+      state?: MissionAnswerState;
+      hold?: MissionAnswerHold;
+    }
+  | {
+      at: "planning";
+      waits_on: MissionHaltPlan;
+    };
+export type MissionHaltPlan = "conductor" | "question" | "error" | "limit" | "interrupted" | "gone" | "end";
+export type MissionHaltMovingWhy = "device_disconnected" | "unsupported" | "unconfirmed" | "background" | "working";
 export type MissionEventKind =
   | ("pr_opened" | "pr_merged" | "reported" | "cancelled")
   | "planned"
@@ -4654,6 +4670,11 @@ export interface SnapshotTypes {
   WslDistribution?: WslDistribution;
   WslListingProblem?: WslListingProblem;
   WslProblem?: WslProblem;
+  MissionHaltPlan?: MissionHaltPlan;
+  MissionHaltMovingWhy?: MissionHaltMovingWhy;
+  MissionHaltMoving?: MissionHaltMoving;
+  MissionHaltStage?: MissionHaltStage;
+  MissionHalt?: MissionHalt;
 }
 /**
  * One agent a definition file adds, as Settings › Agents lists it.
@@ -14413,6 +14434,7 @@ export interface Mission {
    */
   github_stale: boolean;
   github_read_at_unix_ms: number | null;
+  halt?: MissionHalt;
 }
 /**
  * One repository of a mission (`Mission::repositories`) as every screen
@@ -15560,6 +15582,20 @@ export interface MissionSkip {
   follow_up?: string;
   by: string;
   at_unix_ms: number;
+}
+export interface MissionHalt {
+  key: number;
+  since_unix_ms: number;
+  stage: MissionHaltStage;
+  failed?: MissionAnswerFailure;
+  moving: MissionHaltMoving[];
+}
+export interface MissionHaltMoving {
+  agent_id: string;
+  name: string;
+  pane_id: string;
+  conductor: boolean;
+  why: MissionHaltMovingWhy;
 }
 /**
  * The brief the operator asked to read, for one node at a time. `text` is
