@@ -28,7 +28,7 @@ const goesBack = (): boolean => {
  */
 const Page = memo(function Page({ page, role }: { page: StackedPage; role: Role }) {
   return (
-    <div className="absolute inset-0" style={{ zIndex: LAYER[role] }} inert={role !== "top"} aria-hidden={role !== "top" || undefined} data-phone-page={role} data-phone-page-key={page.key}>
+    <div className="absolute inset-0 shadow-overlay" style={{ zIndex: LAYER[role] }} inert={role !== "top"} aria-hidden={role !== "top" || undefined} data-phone-page={role} data-phone-page-key={page.key}>
       <Activity mode={role === "top" ? "visible" : "hidden"}>
         <DrawnFrom.Provider value={page.from ?? usePhone}>
           <div className="h-full overflow-y-auto overscroll-y-contain bg-background" data-phone-scroller="">{page.key === WAITING ? <main className="min-h-full" /> : <Screens />}</div>
