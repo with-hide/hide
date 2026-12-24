@@ -5,7 +5,7 @@
 // twelve lines tall and scrolls inside, and its head folds it to that one line, so the box and the talk stay in view. The
 // desktop's window and the phone draw this one part and hand it what their presses do.
 
-import { ChevronRightIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { checkThread, checkWords, LOST_ANSWERS, type Check } from "../../checks";
 import { firstLine } from "../conversation/rows";
@@ -18,11 +18,10 @@ import { useAwayAsks } from "../open-asks";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
-import { Hint } from "../ui/tooltip";
 import { AutoLineMark } from "./auto-card";
-import { AskedWords, CardWaits } from "./bot-ask-card";
+import { AskAct, AskSaid, CardWaits, DismissAsk, TOUCH } from "./bot-ask-card";
 import { ContinueWith, readyAgents } from "./continue-with";
-import { AskedAgo, TrayHead } from "./thread-asks";
+import { PHONE_LIST_HEIGHT, TrayHead } from "./thread-asks";
 
 /** Whether a press was taken, else why not in the screen's own words. */
 export type CheckAnswer = { ok: true } | { ok: false; why: string };
@@ -55,8 +54,8 @@ const MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),40dvh)]";
 /** The open card's buttons at most, half of the part, so its words always have the other half; more of them scroll in their own box. */
 const BUTTONS_MOST = "max-h-[min(calc(6lh+var(--spacing-sm)),20dvh)]";
 
-/** The phone's presses, a finger's height whatever the words. */
-const TOUCH = "min-h-(--size-touch-target)";
+/** On the phone the part is as tall as any list of the tray (`PHONE_LIST_HEIGHT`), its buttons at most two thirds of it. */
+const PHONE_BUTTONS_MOST = "max-h-[min(calc(6lh+var(--spacing-sm)),calc(var(--phone-viewport-height,100vh)*0.2))]";
 
 /** The part as the tray over the box holds it (`ThreadAsks`' `over`); null with nothing waiting and nothing just put away. */
 export function useChecksTray({ checks, more = 0, conversation, folded, onToggle, answering, agents, missionCard, presses, size = "desk" }: {
@@ -94,7 +93,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   const count = open.length + more;
   const lead = t("desk.asks.count", { count });
   return (
-    <section {...keyboard} className={cn("flex min-w-0 flex-col", count > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={count} data-desk-checks-folded={folded || undefined}>
+    <section {...keyboard} className={cn("flex min-h-0 min-w-0 flex-col", count > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={count} data-desk-checks-folded={folded || undefined}>
       {count > 0 ? (
         <TrayHead
           open={!folded}
@@ -111,7 +110,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
         />
       ) : null}
       {folded && count > 0 ? null : (
-        <ol ref={list} className={cn("min-w-0 overflow-y-auto overscroll-contain", MOST)} data-desk-checks-list="true">
+        <ol ref={list} className={cn("min-w-0 overflow-y-auto overscroll-contain", phone ? cn(PHONE_LIST_HEIGHT, "motion-safe:animate-checks-unfold") : MOST)} data-desk-checks-list="true">
           {open.map((line) => {
             const check = checkOf.get(line.id);
             if (!check) throw new Error(`check ${line.id} stands on no list`);
@@ -177,18 +176,8 @@ function AwayChecks({ away, phone, onBack }: { away: readonly string[]; phone: b
   );
 }
 
-/** `×` at the end of a line: the question put away with no answer. */
-function DismissCheck({ phone, onAway }: { phone: boolean; onAway: () => void }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <Hint label={t("desk.checks.dismiss")}>
-      <Button variant="row-action" size="icon-xs" className={cn("shrink-0", phone && "-my-sm -mr-md size-(--size-touch-target)")} aria-label={t("desk.checks.dismiss")} onClick={onAway} data-desk-check-dismiss="true"><XIcon aria-hidden="true" /></Button>
-    </Hint>
-  );
-}
-
 /**
- * One of the rest: its question on one line, two on the phone, which a press opens, and `×`. `column` holds the `×`'s
+ * One of the rest: its question on one line, two on the phone, where its thread's number leads the words so they keep the width, which a press opens, and `×`. `column` holds the `×`'s
  * place empty on a line that has none, where the others have one, so the threads' numbers stand under each other.
  */
 function CheckRow({ check, own, text, phone, column, onAway, onPress }: { check: Check; own: boolean; text: string; phone: boolean; column: boolean; onAway: (() => void) | null; onPress: () => void }) {
@@ -199,10 +188,10 @@ function CheckRow({ check, own, text, phone, column, onAway, onPress }: { check:
       <RowOverlayButton className="rounded-none" aria-label={number ? `${text} ${number}` : text} onClick={onPress} data-desk-check-row={check.id} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
         <span aria-hidden="true" className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-warning" />
-        <span className={cn("min-w-0 flex-1 text-foreground", phone ? "line-clamp-2 break-keep" : "truncate")} data-desk-check-words="true">{text}</span>
-        {number ? <span className="shrink-0 text-caption text-muted-foreground">{number}</span> : null}
+        <span className={cn("min-w-0 flex-1 text-foreground", phone ? "line-clamp-2 break-keep" : "truncate")} data-desk-check-words="true">{number && phone ? <span className="text-muted-foreground">{number} </span> : null}{text}</span>
+        {number && !phone ? <span className="shrink-0 text-caption text-muted-foreground">{number}</span> : null}
       </span>
-      {onAway ? <span className="relative flex shrink-0"><DismissCheck phone={phone} onAway={onAway} /></span>
+      {onAway ? <span className="relative flex shrink-0"><DismissAsk phone={phone} onAway={onAway} data-desk-check-dismiss="true" /></span>
         : column ? <span aria-hidden="true" className={cn("flex shrink-0 justify-center", phone ? "-mr-md w-(--size-touch-target)" : "p-xxs")}><span className="size-(--size-icon-sm)" /></span> : null}
     </div>
   );
@@ -226,10 +215,7 @@ function OpenCheck({ check, own, answering, agents, now, missionCard, presses, p
     });
   };
   const words = checkWords(check, t, i18n.language, now);
-  const touch = cn("max-w-full", phone && TOUCH);
-  const act = (key: string, label: string, onClick: () => void, first = false, disabled = still) => (
-    <Button key={key} variant={first ? "ask" : "secondary"} size="sm" className={touch} disabled={disabled} onClick={onClick} data-desk-check-act={key}><span className="min-w-0 truncate">{label}</span></Button>
-  );
+  const act = (key: string, label: string, onPress: () => void, first = false, disabled = still) => <AskAct key={key} label={label} first={first} touch={phone} disabled={disabled} onPress={onPress} data-desk-check-act={key} />;
   const goes = () => presses.onOpen(check);
   const buttons: ReactNode[] = (() => {
     switch (what.kind) {
@@ -238,7 +224,7 @@ function OpenCheck({ check, own, answering, agents, now, missionCard, presses, p
         return [
           ...(what.choices ?? []).map((choice, at) => act(`choice-${at}`, check.lost && at < LOST_ANSWERS.length ? t(LOST_ANSWERS[at]!) : choice, () => press(presses.onAnswer(check, choice)), at === 0)),
           ...(what.more && check.thread !== undefined ? [act("more", t("botTalk.ask.more"), () => press(presses.onMore(check.thread!)))] : []),
-          ...(what.writes ? [act("write", t("desk.checks.write"), () => presses.onWrite(check))] : []),
+          ...(what.writes ? [act("write", t(phone ? "desk.botAsk.own" : "desk.checks.write"), () => presses.onWrite(check))] : []),
         ];
       case "session":
         return [what.pane_id !== undefined && presses.onSession ? act("session", t("desk.botAsk.session"), () => presses.onSession!(what.pane_id!), true, false) : act("thread", t("autoCard.stop.thread"), goes, true, false)];
@@ -259,23 +245,23 @@ function OpenCheck({ check, own, answering, agents, now, missionCard, presses, p
   })();
   const line = (
     <div className={cn("flex min-w-0 flex-col gap-xs px-md py-sm", answering && "bg-warning/10")}>
-      <div className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
-        {check.automation ? <AutoLineMark className="text-warning" /> : null}
-        <Button variant="text-link" size="inline" className="min-w-0 shrink gap-xxs text-caption" onClick={goes} disabled={thread === null && (phone || what.kind !== "automation_stopped")} data-desk-check-open={thread ?? "none"}>
-          <span className="min-w-0 truncate">{thread === null || own ? check.title : `#${thread} ${check.title}`}</span>
-          <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-        </Button>
-        <span className="flex-1" />
-        <AskedAgo at={check.since_unix_ms} />
-        {onAway ? <DismissCheck phone={phone} onAway={onAway} /> : null}
-      </div>
-      <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead text-foreground" data-desk-check-question="true">{words.line}</p>
-      {words.note || words.words ? <AskedWords note={words.note} words={words.words} /> : null}
+      <AskSaid
+        name={<>
+          {check.automation ? <AutoLineMark className="text-warning" /> : null}
+          <Button variant="text-link" size="inline" className={cn("min-w-0 shrink gap-xxs text-caption", phone && cn("-my-sm", TOUCH))} onClick={goes} disabled={thread === null && (phone || what.kind !== "automation_stopped")} data-desk-check-open={thread ?? "none"}>
+            <span className="min-w-0 truncate">{thread === null || own ? check.title : `#${thread} ${check.title}`}</span>
+            <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+          </Button>
+        </>}
+        at={check.since_unix_ms}
+        away={onAway ? <DismissAsk phone={phone} onAway={onAway} data-desk-check-dismiss="true" /> : null}
+        question={words.line} note={words.note} words={words.words} data-desk-check-question="true"
+      />
       {/* The buttons stay in sight while the words over them scroll. Every tint of the part is laid again on the page's
           ground, since each lets what is behind it through: the tray's, the part's, and the answered card's own. */}
       <div className="sticky bottom-0 -mx-md -mb-sm bg-background" data-desk-check-acts="true">
         <div className="bg-code-block">
-          <div className={cn("flex min-w-0 flex-col gap-xs overflow-y-auto bg-linear-to-r from-warning/10 to-warning/10 px-md pt-xxs pb-sm", BUTTONS_MOST, answering && "bg-warning/10")}>
+          <div className={cn("flex min-w-0 flex-col gap-xs overflow-y-auto bg-linear-to-r from-warning/10 to-warning/10 px-md pt-xxs pb-sm", phone ? PHONE_BUTTONS_MOST : BUTTONS_MOST, answering && "bg-warning/10")}>
             <div className="flex min-w-0 flex-wrap items-center gap-sm">{buttons}</div>
             {waits !== null ? <CardWaits device={waits} /> : null}
             {refused ? <p role="alert" className="text-caption text-destructive" data-desk-check-refused="true">{refused}</p> : null}

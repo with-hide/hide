@@ -726,7 +726,7 @@ export function openPublic(viewId: string, url: string): void {
   if (on) send({ type: "look_seen", ...on.scope, view_id: viewId });
 }
 
-/** `‹` and `›` in the viewer's head: another of the Views this one was pressed among, in the order they stood. */
+/** `⌃` and `⌄` in the viewer's head: another of the Views this one was pressed among, in the order they stood. */
 export function pageLook(row: LookRow): void {
   openLook(row);
 }
