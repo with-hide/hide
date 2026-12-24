@@ -25,7 +25,7 @@ export function StartSheet() {
   const text = useRef<HTMLTextAreaElement>(null);
   return (
     <Sheet open={open} onOpenChange={(next) => !next && closeStartSheet()}>
-      <SheetContent side="bottom" className="phone-safe-bottom max-h-full gap-md overflow-y-auto rounded-t-xl px-lg pt-lg pb-lg" data-phone-start-sheet="true" onOpenAutoFocus={(event) => {
+      <SheetContent side="bottom" data-phone-start-sheet="true" onOpenAutoFocus={(event) => {
         // The words' field takes the keyboard, over the first control of the line above it.
         event.preventDefault();
         text.current?.focus();

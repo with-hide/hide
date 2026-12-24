@@ -12,7 +12,7 @@ import { pullHost, pullWords } from "../codeHost";
 import { GitBranchIcon } from "lucide-react";
 import { useEffect } from "react";
 import { Button } from "../components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { delegatePrompt } from "../prDelegate";
@@ -52,9 +52,11 @@ export function PrDelegateSheet() {
   const reading = read === null ? sheet?.feedbackId !== null : read.phase === "reading";
   return (
     <Sheet open={open} onOpenChange={(next) => !next && closeDelegate()}>
-      <SheetContent side="bottom" className="phone-safe-bottom max-h-full gap-md overflow-y-auto rounded-t-xl px-lg pt-lg pb-lg" data-phone-pr-delegate-sheet={pr?.key} onOpenAutoFocus={(event) => event.preventDefault()}>
-        <SheetTitle className="text-headline">{t("prWork.delegateTitle", pullWords({ number, reference }))}</SheetTitle>
-        <SheetDescription className="line-clamp-2 break-words text-body text-muted-foreground">{title}</SheetDescription>
+      <SheetContent side="bottom" className="gap-md" data-phone-pr-delegate-sheet={pr?.key} onOpenAutoFocus={(event) => event.preventDefault()}>
+        <SheetHeader>
+          <SheetTitle>{t("prWork.delegateTitle", pullWords({ number, reference }))}</SheetTitle>
+          <SheetDescription className="line-clamp-2 break-words text-muted-foreground">{title}</SheetDescription>
+        </SheetHeader>
         <ConnectionLine box />
         <p className="flex min-w-0 items-center gap-xs text-title text-foreground" aria-label={`${t("issue.worktreeBranch")}: ${branch}`} data-phone-pr-delegate-branch="true">
           <GitBranchIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
@@ -67,6 +69,7 @@ export function PrDelegateSheet() {
           onChange={(event) => editDelegate({ prompt: event.target.value })}
           rows={6}
           disabled={pending}
+          placeholder={t("issue.firstPrompt")}
           aria-label={t("issue.firstPrompt")}
           autoCorrect="off"
           data-phone-pr-delegate-prompt="true"

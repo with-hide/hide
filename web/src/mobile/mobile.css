@@ -85,12 +85,12 @@ html[data-phone-demo] .phone-safe-top {
 .phone-slide {
   position: relative;
   overflow: hidden;
-  transition: height calc(var(--motion-list-move) * 1s) ease;
+  transition: height calc(var(--motion-list-move) * 1s) var(--ease-glide);
 }
 
 .phone-slide-words,
 .phone-slide-list {
-  transition: transform calc(var(--motion-list-move) * 1s) ease, opacity calc(var(--motion-list-move) * 1s) ease;
+  transition: transform calc(var(--motion-list-move) * 1s) var(--ease-glide), opacity calc(var(--motion-list-move) * 1s) var(--ease-glide);
 }
 
 .phone-slide-list {
