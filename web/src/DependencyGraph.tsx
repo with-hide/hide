@@ -22,7 +22,8 @@ const NO_OVERLAY: readonly OverlayEdge[] = [];
  * Nodes that wait on one another, drawn by what they wait on, left to right
  * or (`flow` down) top down: placed by the layout worker once every node is
  * measured, in plain layers until then or when the layout refuses the graph.
- * `across` is how many cards wide the parts nothing joins may stand beside each other before the next goes under them.
+ * `across` keeps a graph with no more cards than that in any layer that many cards wide, and stands parts nothing joins under each
+ * other rather than wider (`placeGraph`).
  * `overlay` edges are drawn from where the cards stand and never move them.
  */
 export function DependencyGraphView<T>({ graph, draw, idOf, flow = "across", gaps = ACROSS_GAPS, edgeLook, overlay = NO_OVERLAY, order = "free", across }: { graph: LayeredGraph<T>; draw: (value: T) => ReactNode; idOf: (value: T) => string; flow?: Flow; gaps?: GraphGaps; edgeLook?: (edge: GraphEdge) => EdgeLook; overlay?: readonly OverlayEdge[]; order?: LayerOrder; across?: number }) {

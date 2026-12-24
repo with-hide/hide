@@ -136,14 +136,17 @@ export function backPath(from: Box, to: Box, gap: number, flow: Flow = "down"): 
   return `M ${from.right} ${y1} C ${side} ${y1}, ${side} ${y2}, ${to.right} ${y2}`;
 }
 
-/** Lays the graph out with `elk` and reads back each card's place, its column (or row, down), and each edge's route. */
 /** How a layer's cards are ordered: as the layout finds fewest crossings, or as the caller gave them. */
 export type LayerOrder = "free" | "given";
 
+/**
+ * Lays the graph out with `elk` and reads back each card's place, its column (or row, down), and each edge's route. With `across`, a
+ * graph with no more than that many cards in any layer is no wider than those cards and the lines that pass them (`NARROW`).
+ */
 export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeBox[], edges: readonly GraphEdge[], spacing: Spacing, flow: Flow = "across", order: LayerOrder = "free", across?: number): Promise<Placement> {
   if (nodes.length > LAYOUT_NODE_LIMIT) throw new Error(`dependency graph has ${nodes.length} nodes, over the layout limit of ${LAYOUT_NODE_LIMIT}`);
   const known = new Set(nodes.map((node) => node.id));
-  const input: ElkNode = {
+  const input = (options: Record<string, string>): ElkNode => ({
     id: "root",
     layoutOptions: {
       "elk.algorithm": "layered",
@@ -154,17 +157,17 @@ export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeB
       ...(flow === "down" ? { "elk.layered.layering.strategy": "LONGEST_PATH_SOURCE", "elk.layered.nodePlacement.bk.fixedAlignment": "BALANCED" } : {}),
       // A caller whose layer order means something (a row's first card, then its `+N`) keeps it.
       ...(order === "given" ? { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES" } : {}),
-      ...(across ? partsAcross(nodes, across, spacing.betweenNodes) : {}),
       "elk.layered.spacing.nodeNodeBetweenLayers": String(spacing.betweenLayers),
       "elk.spacing.nodeNode": String(spacing.betweenNodes),
       "elk.layered.spacing.edgeNodeBetweenLayers": String(spacing.betweenNodes / 2),
       "elk.spacing.edgeNode": String(spacing.betweenNodes / 2),
       "elk.padding": "[top=0,left=0,bottom=0,right=0]",
+      ...options,
     },
     children: nodes.map((node) => ({ id: node.id, width: node.width, height: node.height })),
     edges: edges.filter((edge) => known.has(edge.from) && known.has(edge.to)).map((edge) => ({ id: `${edge.from}>${edge.to}`, sources: [edge.from], targets: [edge.to] })),
-  };
-  const laid = await elk.layout(input);
+  });
+  const laid = across ? await layNarrow(elk, input, nodes, across, spacing.betweenNodes) : await elk.layout(input({}));
   const along = (child: ElkNode) => (flow === "down" ? child.y : child.x) ?? 0;
   const layers = [...new Set((laid.children ?? []).map(along))].sort((a, b) => a - b);
   const placed = new Map<string, PlacedNode>();
@@ -179,13 +182,25 @@ export async function placeGraph(elk: Pick<ELK, "layout">, nodes: readonly NodeB
 }
 
 /**
- * The parts nothing joins stand beside each other up to `across` cards wide. The layout takes that width as a share of the
- * square its parts would fill, so their area is counted here, a pixel over so the last card of a full row still fits.
+ * A layer's cards close together and centred, rather than each under what it follows, which spreads them; and the lines beside them as
+ * close to each other as to a card.
  */
-function partsAcross(nodes: readonly NodeBox[], across: number, gap: number) {
-  const row = across * Math.max(0, ...nodes.map((node) => node.width)) + (across - 1) * gap + 1;
+const NARROW = (gap: number) => ({ "elk.layered.nodePlacement.strategy": "SIMPLE", "elk.spacing.edgeEdge": String(gap / 2) });
+
+/**
+ * Every part of the graph stands on the same layers, so all that waits on nothing is on the top row. Only where that puts more than
+ * `across` cards beside each other do the parts nothing joins go under one another, as many beside each other as `across` cards take:
+ * the layout takes that width as a share of the square the parts would fill, so their area is counted here, a pixel over so the last
+ * card of a full row still fits. A layer that is itself wider stays wide.
+ */
+async function layNarrow(elk: Pick<ELK, "layout">, input: (options: Record<string, string>) => ElkNode, nodes: readonly NodeBox[], across: number, gap: number): Promise<ElkNode> {
+  const card = Math.max(0, ...nodes.map((node) => node.width));
+  const joined = await elk.layout(input({ ...NARROW(gap), "elk.separateConnectedComponents": "false" }));
+  const row = across * (card + gap) - gap;
+  if ((joined.width ?? 0) < row + gap + card) return joined;
   const area = nodes.reduce((sum, node) => sum + node.width * node.height, 0);
-  return { "elk.aspectRatio": String(row / Math.sqrt(Math.max(1, area))), "elk.spacing.componentComponent": String(gap) };
+  const packed = await elk.layout(input({ ...NARROW(gap), "elk.aspectRatio": String((row + 1) / Math.sqrt(Math.max(1, area))), "elk.spacing.componentComponent": String(gap) }));
+  return (packed.width ?? 0) < (joined.width ?? 0) ? packed : joined;
 }
 
 /** `placeGraph` with a deadline: a layout that does not answer in time is refused, and the worker is ended so it cannot keep working. */

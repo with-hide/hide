@@ -41,7 +41,7 @@ export function MissionGraph<N extends GraphNode>({ mission, flow, selected, onS
         .map((key) => byKey.get(key)!);
     };
     const { layers: [first = [], ...later], edges, unrelated } = layerDependencies(cards, (card) => card.key, blockers);
-    // With no report to end in, a step nothing waits on may stand alone: it starts now, so it is on the top row.
+    // With no report to end in, a step nothing waits on may stand alone: it starts now, with the first layer.
     return { layers: [[...first, ...unrelated], ...later], edges, unrelated: [] };
   }, [nodes, reports]);
   const byKey = useMemo(() => new Map(nodes.map((node) => [node.key, node])), [nodes]);

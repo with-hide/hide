@@ -118,13 +118,15 @@ function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, wa
       : fails ? { text: t("mission.checker.fail"), tone: "text-mission-failed" }
         : doing ? { text: doing.text, tone: doing.stopped ? "text-mission-stopped" : "text-muted-foreground" } : null;
   const done = look === "done" && !state;
+  // On a mission that works in several repositories a number alone is two pull requests' (PRD mission-multi-repo D-18).
+  const repo = branch?.pr ? branch.repo : null;
   return (
     <>
       {state ? <span className={cn("min-w-0 line-clamp-2 text-micro font-semibold break-keep", state.tone)} data-node-state="true">{state.text}</span> : null}
+      {repo ? <span className="mt-auto min-w-0 truncate text-micro text-muted-foreground" data-line-repo="true">{repo}</span> : null}
       {agent || branch?.pr || done ? (
-        <span className="mt-auto flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-node-foot="true">
+        <span className={cn("flex min-w-0 items-center gap-xs text-micro text-muted-foreground", !repo && "mt-auto")} data-node-foot="true">
           {agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={agent} /></span> : null}
-          {branch?.pr && branch.repo ? <span className="min-w-0 truncate" data-line-repo="true">{branch.repo}</span> : null}
           {branch?.pr ? <span className="shrink-0" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
           {done ? <CheckIcon aria-label={word} className="ml-auto size-(--size-icon) shrink-0 text-mission-done" data-node-done="true" /> : null}
         </span>
