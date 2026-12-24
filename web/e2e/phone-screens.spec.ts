@@ -223,6 +223,58 @@ test("a sheet comes up from the bottom, scrolls its list, goes down under a pull
   await expect(reply).toBeFocused();
 });
 
+// The ring is the browser's own answer to a script's focus, and where a press lands is layout: a component test has neither (mission-184,
+// the joint check's 1 and 4). A tap there opens the sheet as the iPhone's web view tells it, whose tap puts the focus on no button, since
+// Playwright's own ends in a mouse press; the ring stood on the title from then on.
+test("a finger that closes a sheet leaves no ring on its button and a key does, and the small chip and cells take a press a finger tall", async ({ page, relay }) => {
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  const picker = page.locator("[data-phone-host-picker]");
+  const sheet = page.locator('[data-slot="sheet-content"]');
+  const ring = () => picker.evaluate((element) => getComputedStyle(element).boxShadow);
+  const none = await ring();
+  await picker.evaluate((element) => {
+    element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", isPrimary: true }));
+    (element as HTMLElement).click();
+  });
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  await page.touchscreen.tap(200, 40);
+  await expect(sheet).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  expect(await ring()).toBe(none);
+  await page.keyboard.press("Enter");
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  await expect.poll(ring).not.toBe(none);
+
+  /** Taps `part` 5 px over or under what is drawn of it: 32 px drawn and 6 more on each side are a finger's 44. */
+  const tapPast = async (part: Locator, side: "over" | "under") => {
+    const box = (await part.boundingBox())!;
+    expect(box.height).toBe(32);
+    await page.touchscreen.tap(box.x + box.width / 2, side === "over" ? box.y - 5 : box.y + box.height + 5);
+  };
+  const chip = page.locator("[data-phone-start-agent]");
+  const side = page.locator("[data-phone-sheet-side]");
+  await page.locator("[data-phone-start]").tap();
+  for (const past of ["over", "under"] as const) {
+    await expect.poll(() => sheet.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
+    await tapPast(chip, past);
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "page");
+    await page.locator("[data-phone-sheet-back]").tap();
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "words");
+  }
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await page.locator('[data-phone-agent="local|a1"]').tap();
+  await atRest(page);
+  const cell = (view: string) => page.locator(`[data-phone-view="${view}"]`);
+  await tapPast(cell("terminal"), "over");
+  await expect(cell("terminal")).toHaveAttribute("data-state", "active");
+  await tapPast(cell("conversation"), "under");
+  await expect(cell("conversation")).toHaveAttribute("data-state", "active");
+});
+
 // A sheet turned halfway (mission-184, the review's F1 to F3): it once jumped to its place first, and one opened again as it went was
 // closed by the very press that opened it, or stood where a finger had left it. The motion is slowed so each turn falls inside it.
 test("a sheet closed as it rises or opened again as it goes turns where it stands, and stays as the last press left it", async ({ page, relay }) => {
