@@ -208,7 +208,7 @@ pub(super) fn written() -> Vec<Written> {
     ]
 }
 
-fn clock() -> Clock {
+pub(super) fn clock() -> Clock {
     Clock { hour: 1, minute: 1 }
 }
 
@@ -229,7 +229,7 @@ fn folder() -> Folder {
     }
 }
 
-fn desk_selection() -> DeskSelection {
+pub(super) fn desk_selection() -> DeskSelection {
     DeskSelection {
         agent: Some(AdapterId::CLAUDE),
         model: Some(text("model")),
@@ -238,7 +238,7 @@ fn desk_selection() -> DeskSelection {
     }
 }
 
-fn bot_run() -> BotRun {
+pub(super) fn bot_run() -> BotRun {
     BotRun {
         id: text("id"),
         agent: Some(desk_selection()),
@@ -339,7 +339,7 @@ fn origin() -> Origin {
     }
 }
 
-fn method() -> Method {
+pub(super) fn method() -> Method {
     Method {
         line: text("line"),
         steps: vec![text("steps")],

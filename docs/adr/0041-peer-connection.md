@@ -197,7 +197,7 @@ The daemon records every log line of its own through `hide_core::diagnostic!`, a
 
 ### Which connection may send what
 
-Every client event kind declares the connections it is for in one table (`hided/src/server/event_class.rs`), and a kind the table does not name is refused: a test reads every kind hide-core's decoder knows, and the kinds hided answers itself, and fails on one with no class, as `wire_enum_tests` does for the wire's enums.
+Every client event kind declares the connections it is for in one table (`hided/src/server/event_class.rs`), and a kind the table does not name is refused: a test reads every kind hide-core's decoder knows, and the kinds hided answers itself, and fails on one with no class.
 A connection is this machine's window (desktop or web), another machine's view (`remote`) or a tool's (the Workspace CLI, a pane's command); a class says which of them may send the kind:
 
 | Class | Who may send it | For example |

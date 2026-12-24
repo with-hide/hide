@@ -1,8 +1,8 @@
 # Snapshot types
 
-`snapshot-types.schema.json` is the JSON Schema of the parts of the shell snapshot whose screen types are generated, as serde writes them: a field that is always written is required, `null` included, and one that can be left out is optional and never `null`.
+`snapshot-types.schema.json` is the JSON Schema of the shell snapshot and of what the core answers a window about Hide Bot's threads, as serde writes them: a field that is always written is required, `null` included, and one that can be left out is optional and never `null`.
 `hide-core/src/schema/snapshot.rs` is the writer, and its `snapshot_parts` lists the parts.
-`web/scripts/gen-types.mjs` writes `web/src/generated/snapshot.ts` from it, and `web/src/snapshot.ts` exports those names beside the parts still typed by hand.
+`web/scripts/gen-types.mjs` writes `web/src/generated/snapshot.ts` from it, and `web/src/snapshot.ts` exports those names beside the shapes the screen makes of them.
 Never edit either file; after a change to a Rust type they reach, write both again, and commit them with it:
 
 ```sh
@@ -13,7 +13,7 @@ pnpm --dir web gen:types
 `the_committed_snapshot_types_are_what_the_core_writes` (hide-core) fails while the contract is not what the types say, and `web/scripts/gen-types.test.mjs` while the TypeScript is not what the contract says.
 A merge conflict in either file is settled by writing both again, never by hand.
 
-To move a part:
+To add a part:
 
 1. Derive `JsonSchema` on the Rust types the part serializes, with `schemars(rename = "...")` where the name the screen imports is another; two types of one name are refused.
    In hide-core write both under `cfg_attr(test, ...)`: only tests read them, and in every build they took a tenth of the crate's check.
@@ -25,20 +25,13 @@ To move a part:
    `every_value_is_what_the_contract_describes` in each file holds the contract to those values: a field that is written and not described, or described and not written, fails.
    `a_value_of_these_files_holds_every_type_of_the_contract` fails for a type no value holds.
    Every file has that test of its own, since CI repeats every test of the crate for a changed test file without one (`scripts/ci-repeat.py`, `rust_plan`).
-3. Replace the hand types in `web/src/snapshot.ts` with an export of the generated names, and read every field the two disagree on: the generated one is what is written.
+3. Export the generated names from `web/src/snapshot.ts`; a type the screen needs beside them is made from them (`Pick`, `Omit`, `Extract`), never written again.
    What the shell sends (an event's payload) is no part of the snapshot: its type stands beside the code that sends it, in `web/src/actions.ts`.
-4. Take the part's enums out of `snapshot-wire-enums.json` and `wire_enum_tests`; a web test that walks an enum's words reads them with `wireWords` (`web/test/wireWords.ts`).
 
-# Snapshot wire enums
+A new part of the snapshot is described and generated from the start, in the change that adds it.
+A web test that walks an enum's words reads them with `wireWords` (`web/test/wireWords.ts`); none keeps a list of its own.
 
-`snapshot-wire-enums.json` lists, for each string enum of the one snapshot part not generated yet, Hide Bot's (Snapshot types, above), the exact values the core emits.
-The core is the writer of those strings.
-`hide-core/src/model.rs`'s `wire_enum_tests` pins the writing side: it fails to compile until a new variant is matched there, and then fails the test until that variant is added to this file.
-
-Nothing in this repository checks an incoming wire value against this file from the reading side.
-The web shell (`web/src/snapshot.ts`) types these fields with TypeScript, which is a compile-time check only and does not reject an unrecognized value at runtime; a field the core stops emitting, or emits a new value for, is not caught by a test today.
-
-A new enum of a part still typed by hand is listed here, with its Rust-side pin, in the change that adds it.
+Nothing checks a value that arrives: the screen's types are read by its compiler only, so a word a later core sends is not refused at runtime.
 
 # Agent adapters
 

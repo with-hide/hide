@@ -277,9 +277,6 @@ READERS = (
     ("contracts/hided-ws.schema.json", {"rust", "checks"}, {"hide-core", "hided"}),
     # hide-core's `schema` test, and web/scripts/gen-types.test.mjs.
     ("contracts/snapshot-types.schema.json", {"rust", "checks"}, {"hide-core"}),
-    # hide-core's `model::wire_enum_tests`, and web/src/bots.test.ts,
-    # deskThreadCall.test.ts.
-    ("contracts/snapshot-wire-enums.json", {"rust", "checks"}, {"hide-core"}),
     # hide-core's `agent_state::notice_table` tests, and
     # web/src/noticeSurfaces.test.ts.
     ("contracts/notice-surfaces.json", {"rust", "checks"}, {"hide-core"}),

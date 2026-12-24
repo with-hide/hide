@@ -273,7 +273,7 @@ impl Runtime {
                 .address
                 .as_ref()
                 .err()
-                .map(|problem| problem.code().to_owned()),
+                .map(crate::schema::word),
             device_id: None,
             connect_state: "saved".to_owned(),
             connect_refusal: None,

@@ -17,6 +17,7 @@ use super::checks::takes_checks;
 use super::seat::{Hand, SeatOrder};
 use super::{Delivered, Order, sent_with_files};
 use crate::desk::thread_store::ThreadLine;
+use crate::input_queue::Failure;
 use crate::model::{DeskItem, DeskQueuedMessage, DeskWaitingMessage};
 use crate::runtime::Runtime;
 
@@ -127,7 +128,7 @@ impl Runtime {
             deliverable: self.desk_takes_now(line).is_some()
                 && self.desk_deliverable(line, message),
             delivering,
-            failure: (message.handing && !delivering).then_some("uncertain"),
+            failure: (message.handing && !delivering).then_some(Failure::Uncertain),
             message: DeskQueuedMessage {
                 to_agent: None,
                 hotkey: None,

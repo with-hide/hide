@@ -1027,7 +1027,6 @@ class NamedPaths(unittest.TestCase):
         expected = {
             "contracts/hided-ws.schema.json": ({"policy", "rust", "checks"}, ["hide-core", "hided"]),
             "contracts/snapshot-types.schema.json": ({"policy", "rust", "checks"}, ["hide-core"]),
-            "contracts/snapshot-wire-enums.json": ({"policy", "rust", "checks"}, ["hide-core"]),
             "contracts/agent-adapters.json": ({"policy", "rust", "checks", "web-e2e", "desktop-e2e"}, ["hide-agent-adapter"]),
             "contracts/hide-cli.json": ({"policy", "rust", "docs"}, ["hided"]),
             "contracts/usage-coverage.json": ({"policy", "rust"}, ["hide-agent-adapter"]),

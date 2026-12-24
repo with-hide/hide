@@ -639,7 +639,7 @@ pub(super) fn project_tasks_snapshot() -> ProjectTasksSnapshot {
     }
 }
 
-fn session_pull() -> SessionPull {
+pub(super) fn session_pull() -> SessionPull {
     SessionPull {
         url: text("url"),
         number: 1,

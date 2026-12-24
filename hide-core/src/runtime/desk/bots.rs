@@ -26,8 +26,8 @@ use crate::desk::bots::{
 use crate::latest_file::{After, Written};
 use crate::model::{
     DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_VALUE_BYTES, DESK_BOT_WORDS_BYTES,
-    DESK_BOTS_MAX, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved, DeskBotSnapshot,
-    DeskBotThreads, DeskSelection,
+    DESK_BOTS_MAX, DeskBotDelete, DeskBotEdit, DeskBotMemoryProblem, DeskBotProject, DeskBotSaved,
+    DeskBotSnapshot, DeskBotThreads, DeskSelection,
 };
 
 /// The bots as the runtime holds them.
@@ -51,7 +51,7 @@ pub(in crate::runtime) struct Bots {
     /// Why a bot's Memory could not be turned on (a code a window shows),
     /// until a turn of it succeeds; in memory, since every start switches
     /// each bot again.
-    memory_problems: HashMap<String, &'static str>,
+    memory_problems: HashMap<String, DeskBotMemoryProblem>,
     /// What waits for the next write of the bots: a bot made is counted
     /// once it is on disk (B52).
     after_save: crate::latest_file::AfterWrites,
@@ -281,7 +281,7 @@ impl Runtime {
         &mut self,
         bot: &str,
         memory: BotMemory,
-    ) -> (Option<Result<Written, &'static str>>, bool) {
+    ) -> (Option<Result<Written, DeskBotMemoryProblem>>, bool) {
         let Some(found) = self.desk.bots.list.get(bot).filter(|found| !found.deleting) else {
             return (None, false);
         };
@@ -289,7 +289,7 @@ impl Runtime {
             let mut kept = found.clone();
             kept.memory_project = Some(memory);
             if !self.desk.bots.fits(found, &kept) {
-                return (Some(Err("desk_bots_large")), false);
+                return (Some(Err(DeskBotMemoryProblem::BotsLarge)), false);
             }
             if let Some(found) = self.desk.bots.list.get_mut(bot) {
                 *found = kept;
@@ -301,7 +301,7 @@ impl Runtime {
                 self.desk
                     .threads
                     .bots_written()
-                    .ok_or("desk_bots_unreadable"),
+                    .ok_or(DeskBotMemoryProblem::BotsUnreadable),
             ),
             false,
         )
@@ -328,7 +328,7 @@ impl Runtime {
                     "component": "desk", "kind": "desk.bot_memory_failed",
                     "bot": bot, "error": error,
                 }));
-                Some("desk_bot_memory_failed")
+                Some(DeskBotMemoryProblem::Failed)
             }
         };
         let mut changed = match problem {
