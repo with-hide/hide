@@ -214,7 +214,7 @@ enum Command {
     DeskTalk {
         caller: String,
         send: hide_core::DeskThreadSend,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::DeskThreadAnswer, String>>,
     },
     DeskCallerConversation {
         caller: String,
@@ -1249,8 +1249,9 @@ impl CoreHandle {
                 reply,
             })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
-        // A thread delete answers once its files are on disk, waited here
-        // rather than on the owner thread (review round 1, C1).
+        // A taken message and a thread delete answer once their files are on
+        // disk, waited here rather than on the owner thread (review round 1,
+        // C1).
         result
             .recv()
             .map_err(|_| "desk_thread_unavailable".to_owned())??
@@ -1348,7 +1349,8 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
         result
             .recv()
-            .map_err(|_| "desk_thread_unavailable".to_owned())?
+            .map_err(|_| "desk_thread_unavailable".to_owned())??
+            .settle()
     }
 
     pub fn automation_from(

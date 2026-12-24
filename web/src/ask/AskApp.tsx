@@ -133,7 +133,7 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpd
 type Outgoing = NonNullable<ReturnType<ComposerTray["outgoing"]>>;
 
 /** What one send carries, fixed when it was pressed (review S1): the conversation, the words, the files, the pick it goes with (or none), Hide opened after. */
-type Pressed = { /** The conversation it continues; null starts a new one. */ thread: number | null; text: string; /** The tray's files at Enter, which go with the words; none but the pick's picture otherwise. */ files: Outgoing; /** The files ■ gave back, sent again by their paths. */ kept: readonly DeskAttachment[]; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number; /** Talk mode's turn: its words alone, the box's words and files left as they are. */ spoken?: boolean };
+type Pressed = { /** The conversation it continues; null starts a new one. */ thread: number | null; text: string; /** The tray's files at Enter, which go with the words; none but the pick's picture otherwise. */ files: Outgoing; /** The files ■ gave back, sent again by their paths. */ kept: readonly DeskAttachment[]; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number; /** Talk mode's turn: its words alone, the box's words and files left as they are. */ spoken?: boolean; /** Whether its words left the box with it, for a press staged again. */ took?: boolean };
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
 
@@ -178,8 +178,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     setKept((files) => [...given.kept, ...files]);
     if (given.draft.text !== "") setDraft((words) => givenBack({ text: words, mentions: [] }, given.draft, "before").text);
   }, [boxKey, given]);
-  // How many times the operator edited the words: words not edited since a send are that message's, whatever the window
-  // did meanwhile, and leave the box once the core took it.
+  // How many times the operator edited the words: words not edited since a send was pressed are that message's.
   const edits = useRef(0);
   // The pick that goes with no message any more, and every one before it in its press: its chip's × was pressed, or a
   // message already took it. Another pick after it stands again.
@@ -188,6 +187,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // send); a new press, another target or Esc drops it.
   const [pending, setPending] = useState<Pressed | null>(null);
   const [sending, setSending] = useState(false);
+  // The words of a send on its way, which left the box with it.
+  const [going, setGoing] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   // What each message sent with a pick and no picture was about, by its item, which its bubble then says alone.
   const [named, setNamed] = useState<ReadonlyMap<number, string>>(NO_NAMES);
@@ -259,6 +260,12 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (pending && pending.pick !== pickKey) setPending(null);
   }, [pending, pickKey]);
 
+  /** Gives a refused send its words back in the box of its own conversation, before what was typed there since, as ■ does. */
+  const giveBack = ({ thread, text }: Pressed) => {
+    const ui = useUiStore.getState();
+    const own = thread === null ? NEW_TALK_BOX : boxOf(section, thread);
+    ui.setDeskBox(own, { draft: givenBack(ui.deskBoxes[own]?.draft ?? EMPTY_BOX.draft, { text, mentions: [] }, "before") });
+  };
   /** Sends what was pressed; whether the core took it. */
   const go = async (pressed: Pressed, retried = false, from = { ...now.current }): Promise<boolean> => {
     setPending(null);
@@ -272,6 +279,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const staged = all.length > 0 ? stageDeskFiles(all) : { request_id: "", stages: [] };
     if (staged === null || "refused" in staged) {
       setSending(false);
+      setGoing("");
+      if (pressed.took) giveBack(pressed);
       setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
       return false;
     }
@@ -279,15 +288,25 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     pressed.files.forEach((file, at) => keepSent(staged.stages[shots.length + at]!, file.name, file.image));
     // The same words with the same pick and files are the same thing sent, Enter or ⌘Enter; another pick is another (review S10).
     const intent = key.current.of(JSON.stringify([pressed.thread, pressed.text, pressed.pick, pressed.agent, pressed.files.map((file) => file.id), pressed.kept.map((file) => file.path)]));
+    // The words leave the box as they go, wherever the window is now (hidden, back beside the desk Hide with no pick, on
+    // another pick), so nothing sends them a second time and what is typed until the answer comes is the next message's. A
+    // spoken turn never was the box's words, and one that waited on its pick's read leaves words changed since.
+    const took = pressed.took ?? (!pressed.spoken && (edits.current === pressed.edits || draft.trim() === pressed.text));
+    if (took && !retried) {
+      setDraft("");
+      setGoing(pressed.text);
+    }
     const spoken = pressed.spoken === true && useShellStore.getState().desk?.spoken_posts === true;
     const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, thread: pressed.thread, text: pressed.text, bundle, stages: staged.stages, kept: pressed.kept.map((file) => file.path), intent, open: pressed.open, pick: pressed.agent, spoken }));
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
-    if (!answer.ok && answer.code === STAGE_LOST && all.length > 0 && !retried) return go(pressed, true, from);
+    if (!answer.ok && answer.code === STAGE_LOST && all.length > 0 && !retried) return go({ ...pressed, took }, true, from);
     setSending(false);
+    setGoing("");
     const same = now.current.press === from.press && now.current.pick === from.pick;
     const shownStill = same && now.current.hid === from.hid;
     const untouched = edits.current === pressed.edits;
     if (!answer.ok) {
+      if (took) giveBack(pressed);
       if (same || (untouched && now.current.press === from.press)) setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t));
       return false;
     }
@@ -295,13 +314,6 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // The files that went leave the tray, wherever the window is now; files added since stay.
     for (const file of pressed.files) tray.remove(file.id);
     setKept((files) => files.filter((file) => !pressed.kept.includes(file)));
-    // What went leaves the box wherever the window is now (hidden, back beside the desk Hide with no pick, on another pick), so
-    // nothing sends it a second time; words written since stay, and under the same pick only when they differ. A spoken
-    // turn never was the box's words.
-    if (pressed.spoken) {
-      // nothing of the box went
-    } else if (untouched) setDraft("");
-    else if (same) setDraft((words) => (words.trim() === pressed.text ? "" : words));
     const { thread: answered, item } = answer.value as { thread: number; item?: number | null };
     // A new conversation is the thread its first message made, wherever the window is now, unless another was chosen since.
     if (pressed.thread === null) setTalk((shown) => (shown.thread === null ? { thread: answered, previous: null } : shown));
@@ -464,7 +476,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const actions = useMemo(() => createActions((event) => dispatch.current?.(event)), [dispatch]);
   // Told only while the window is out and its bar shows what the conversation runs on now, which is what opens ahead:
   // another agent or profile opens at its message's own turn.
-  const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
+  const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft || going, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
   // A link the conversation names goes to the default browser and a file to its default app, as ⌘-click sends them
   // from Hide's window: the small window has no Views to open them in, and Hide's window coming forward would cover what
   // the operator asked over (operator 2026-12-18).
