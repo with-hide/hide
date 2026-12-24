@@ -125,7 +125,7 @@ impl Runtime {
         }
         let mut targets = BTreeSet::new();
         for mission in &self.missions.book.missions {
-            if self.mission_stale(mission) {
+            if self.mission_unjudged(mission) {
                 continue;
             }
             let reads = self.mission_pulls(mission);

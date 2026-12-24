@@ -473,6 +473,10 @@ impl Runtime {
         if self.asleep_route(actor).is_some() {
             return Verdict::Drop("asleep");
         }
+        // Its mission is stopped: every process of it stays as it is.
+        if self.halt_holds(actor) {
+            return Verdict::Keep;
+        }
         let pane = &actor.pane_id;
         let device = crate::address::pane_device(pane);
         let machine = self.sleep_machine_of_pane(pane);

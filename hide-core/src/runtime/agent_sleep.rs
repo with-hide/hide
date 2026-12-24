@@ -219,7 +219,10 @@ impl Runtime {
             ),
             _ => (PaneSessions::default(), PaneSessions::default()),
         };
-        let queued = self.input_queue_panes();
+        // Nor does an agent of a mission the operator stopped sleep: its
+        // process stays until the mission goes on.
+        let mut queued = self.input_queue_panes();
+        queued.extend(self.halted_panes());
         let awake = Awake {
             on_screen: &on_screen,
             backoff_until: &backoff_until,

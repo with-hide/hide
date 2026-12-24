@@ -162,6 +162,15 @@ impl Runtime {
                 if paste && !self.takes_one_paste(&observed, &machine) {
                     return Err("paste_unsupported".into());
                 }
+                // Nothing an agent types starts an agent of a mission the
+                // operator stopped.
+                if self
+                    .delivery_observations
+                    .get(&observed)
+                    .is_some_and(|observation| self.halt_holds(&observation.actor))
+                {
+                    return Err("pane_mission_stopped".into());
+                }
                 agent_kind = kind_in(&observed);
                 sent = Some(observed);
                 (

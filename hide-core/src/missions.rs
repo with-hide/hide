@@ -2332,6 +2332,10 @@ pub struct Mission {
     /// instead of the plan's until a plan gives the mission another title
     /// than the one before (`apply_plan`).
     pub given_title: Option<String>,
+    /// The operator stopped the whole mission (`mission_halt`), until it
+    /// goes on: none while it does. A build from before it ignores and drops
+    /// it, so its missions go on.
+    pub halt: Option<crate::mission_halt::Halt>,
 }
 
 /// How long the operator's handover waits for the session it started.
@@ -5162,6 +5166,9 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_node_held" => {
             "The node is held: lift it with `hide mission node <key> --no-hold` before you start it"
         }
+        "mission_stopped" => {
+            "The operator stopped this mission, so no agent starts in it until it goes on (the detail says when); you can still change the plan, set a node dropped and end its worker"
+        }
         "mission_node_started" => {
             "Only a node not yet started can be held; a node at work that waits on something says so in its line"
         }
@@ -5928,6 +5935,7 @@ pub(crate) mod tests {
             reopened_on: None,
             handover: None,
             given_title: None,
+            halt: None,
         }
     }
 

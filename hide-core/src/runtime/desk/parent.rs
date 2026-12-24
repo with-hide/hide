@@ -1036,7 +1036,34 @@ impl Runtime {
         });
         !self.desk.threads.history_full(line.number)
             && !switch_held
-            && (line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line)))
+            && ((line.can_go() && self.desk_line_moves(line.number))
+                || (self.desk_owes(line)
+                    && self.desk_thread_can_move(line)
+                    // While the mission it conducts is stopped, only the
+                    // operator's own message starts it.
+                    && !self.halt_holds_thread(line.number)))
+    }
+
+    /// Whether a message waiting in thread `number` may start its turn:
+    /// while the mission it conducts is stopped, only the operator's own may,
+    /// so an automation's run, another bot's call or a tool's post waits.
+    fn desk_line_moves(&self, number: u64) -> bool {
+        !self.halt_holds_thread(number)
+            || self.desk.threads.body(number).is_none_or(|body| {
+                body.queued
+                    .iter()
+                    .any(|message| message.author.is_operator())
+            })
+    }
+
+    /// Whether a turn of thread `number` was handed `input` and did not end
+    /// done, so nothing hands it again before the thread's next turn.
+    pub(in crate::runtime) fn desk_mission_input_handed(&self, number: u64, key: u64) -> bool {
+        self.desk.parent.told.get(&number).is_some_and(|told| {
+            told.missions
+                .iter()
+                .any(|one| matches!(one, MissionInput::Answer { key: handed, .. } if *handed == key))
+        })
     }
 
     /// The threads whose sessions have a letter or an ask open.
@@ -1223,6 +1250,11 @@ impl Runtime {
     /// for the first time joins the conversation as its sender's line. None
     /// when it owes nothing.
     pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
+        // The operator's message moves a thread whose mission is stopped,
+        // and nothing of what waits for it rides along.
+        if self.halt_holds_thread(number) {
+            return None;
+        }
         let results = self.desk_take_results(number);
         let parent = &self.desk.parent;
         let letters_open = parent.letters.contains_key(&number);

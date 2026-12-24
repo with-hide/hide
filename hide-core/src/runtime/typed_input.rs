@@ -612,6 +612,11 @@ impl Runtime {
             self.plans.input_reread.insert(id, (attempts, now));
             self.queue_session_reread(pane);
         }
+        // A brief is not typed again into an agent whose mission the
+        // operator stopped, and its parent is told of it once it goes on.
+        work.retain(|item| {
+            item.recorded.is_some() || !self.halt_holds(&item.observation.actor)
+        });
         work
     }
 

@@ -783,6 +783,9 @@ impl Runtime {
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         target.end_asked_at_unix_ms = Some(now);
         target.updated_at_unix_ms = now;
+        // A stopped mission's Conductor is let go to end it, and no one else.
+        self.halt_for_end(id, now);
+        let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         let intent = super::missions::record_wake(
             target,
             String::new(),
@@ -795,7 +798,15 @@ impl Runtime {
             "component": "missions", "kind": "mission.end_asked",
             "mission": id, "intent": intent,
         }));
+        let thread = target
+            .halt
+            .is_some()
+            .then(|| target.conductor.actor.clone())
+            .and_then(|actor| self.conductor_thread(&actor));
         self.save_missions();
+        if let Some(number) = thread {
+            self.desk_halt_moved(number);
+        }
         Ok(true)
     }
 
@@ -821,9 +832,21 @@ impl Runtime {
         let mut gone = Vec::new();
         let mut absent = Vec::new();
         for mission in &self.missions.book.missions {
+            // While the operator holds the mission stopped, an answer waits as
+            // it is; the words it goes on with go before one.
+            let words = mission
+                .halt
+                .as_ref()
+                .and_then(crate::mission_halt::Halt::telling);
+            if words.is_none() && self.halt_holds(&mission.conductor.actor) {
+                continue;
+            }
             // An answer that may already be in the conversation waits for
             // the operator to send it again; nothing types it on its own.
-            let Some(answer) = mission.answer.as_ref().filter(|answer| !answer.unconfirmed) else {
+            let Some(answer) = words
+                .or(mission.answer.as_ref())
+                .filter(|answer| !answer.unconfirmed)
+            else {
                 continue;
             };
             let asked = mission
@@ -861,11 +884,15 @@ impl Runtime {
                 conductor: mission.conductor.actor.clone(),
                 at_unix_ms: answer.at_unix_ms,
                 forced: self.missions.answers_forced.get(&mission.id) == Some(&answer.key),
-                line: answer_line(
-                    mission.decision.as_deref().unwrap_or_default(),
-                    &answer.text,
-                    language,
-                ),
+                line: if words.is_some() {
+                    super::mission_halt::words_line(&answer.text, language)
+                } else {
+                    answer_line(
+                        mission.decision.as_deref().unwrap_or_default(),
+                        &answer.text,
+                        language,
+                    )
+                },
             });
         }
         // Only the missions still waiting on an absent Conductor keep the
@@ -876,6 +903,19 @@ impl Runtime {
                 .any(|work| &work.mission == id && &work.key == key)
         });
         for (id, text, asked) in gone {
+            // The words of a stopped mission no Conductor is there for: the
+            // box asks again and says why.
+            if self
+                .missions
+                .book
+                .get(&id)
+                .and_then(|mission| mission.halt.as_ref()?.telling())
+                .is_some()
+            {
+                self.halt_words_failed(&id, AnswerFailure::ConductorGone);
+                self.announce_missions();
+                continue;
+            }
             if let Some(mission) = self.missions.book.get_mut(&id) {
                 mission.answer = None;
                 mission.answer_failed = Some(AnswerFailure::ConductorGone);
@@ -905,6 +945,11 @@ impl Runtime {
             return;
         };
         if self.conductor_thread(&mission.conductor.actor) != Some(thread) {
+            return;
+        }
+        // The words a stopped mission goes on with, not an answer.
+        if self.halt_words_taken(id, key) {
+            self.announce_missions();
             return;
         }
         let Some(mission) = self.missions.book.get_mut(id) else {
@@ -945,6 +990,16 @@ impl Runtime {
         self.announce_missions();
     }
 
+    /// The doorbell's verdict for `work`, which is typed past a stop of its
+    /// mission only as `mission_answers_due` named it.
+    pub(crate) fn mission_answer_verdict(
+        &self,
+        work: &AnswerWork,
+        now: u64,
+    ) -> Result<super::delivery::Observation, crate::delivery::doorbell::Hold> {
+        self.delivery_bell_verdict_past_halt(&work.conductor, work.patience(), now)
+    }
+
     /// The final guard before the doorbell types an answer: the pane has not
     /// moved since its verdict and the answer still waits (`delivery_bell_current`).
     pub(crate) fn mission_answer_current(
@@ -961,9 +1016,8 @@ impl Runtime {
             .is_some_and(|mission| {
                 mission.status.open()
                     && mission
-                        .answer
-                        .as_ref()
-                        .is_some_and(|answer| answer.key == work.key && !answer.unconfirmed)
+                        .to_type(work.key)
+                        .is_some_and(|answer| !answer.unconfirmed)
             });
         if !waiting {
             return Err(Hold::Letter);
@@ -976,16 +1030,24 @@ impl Runtime {
     /// before the prompt, and a stop before the reply leaves it for the
     /// operator to send again rather than typing it twice (B26).
     pub(crate) fn mission_answer_typing(&mut self, mission: &str, key: u64) {
-        let Some(answer) = self
-            .missions
-            .book
-            .get_mut(mission)
-            .and_then(|mission| mission.answer.as_mut())
-            .filter(|answer| answer.key == key)
-        else {
+        let now = super::memory::now_ms();
+        let Some(target) = self.missions.book.get_mut(mission) else {
             return;
         };
-        answer.unconfirmed = true;
+        if let Some(crate::mission_halt::HaltStage::Telling { words }) =
+            target.halt.as_mut().map(|halt| &mut halt.stage)
+        {
+            if words.key != key {
+                return;
+            }
+            // The Conductor's turn that takes them is one it begins from here.
+            words.at_unix_ms = now;
+            words.unconfirmed = true;
+        } else if let Some(answer) = target.answer.as_mut().filter(|answer| answer.key == key) {
+            answer.unconfirmed = true;
+        } else {
+            return;
+        }
         self.missions.answers_typing.insert(mission.to_owned());
         self.save_missions();
     }
@@ -996,8 +1058,10 @@ impl Runtime {
         let waiting = self.missions.book.get(mission).is_some_and(|mission| {
             mission.status.open()
                 && mission
-                    .answer
+                    .halt
                     .as_ref()
+                    .and_then(crate::mission_halt::Halt::telling)
+                    .or(mission.answer.as_ref())
                     .is_some_and(|answer| !answer.unconfirmed)
         });
         if !waiting || self.missions.answers_held.insert(mission.to_owned(), hold) == Some(hold) {
@@ -1035,6 +1099,36 @@ impl Runtime {
         if typing == matches!(result, Err(SendFailure::NotTyped(_))) {
             return;
         }
+        let halted = self
+            .missions
+            .book
+            .get(id)
+            .and_then(|mission| mission.halt.as_ref()?.telling())
+            .is_some_and(|words| words.key == key);
+        if halted {
+            match result {
+                Ok(()) => {
+                    self.halt_words_taken(id, key);
+                }
+                Err(SendFailure::NotTyped(code)) => {
+                    crate::diagnostic!(json!({
+                        "component": "missions", "kind": "mission.words_failed",
+                        "mission": id, "code": code,
+                    }));
+                    self.halt_words_failed(id, AnswerFailure::SendFailed);
+                }
+                // Held as unconfirmed since the prompt was asked: a turn the
+                // Conductor begins takes them, else the operator sends again.
+                Err(SendFailure::MaybeTyped(code)) => {
+                    crate::diagnostic!(json!({
+                        "component": "missions", "kind": "mission.words_unconfirmed",
+                        "mission": id, "code": code,
+                    }));
+                }
+            }
+            self.announce_missions();
+            return;
+        }
         let Some(mission) = self.missions.book.get_mut(id) else {
             return;
         };
@@ -1059,6 +1153,12 @@ impl Runtime {
                     MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
                 event.source = Some(AnswerSource::Banner);
                 settle_answered(mission, now);
+                // The turn this answer begins changes the plan now.
+                if let Some(crate::mission_halt::HaltStage::Planning { since_unix_ms }) =
+                    mission.halt.as_mut().map(|halt| &mut halt.stage)
+                {
+                    *since_unix_ms = now;
+                }
                 event
             }
             Err(SendFailure::NotTyped(code)) => {
@@ -1174,6 +1274,16 @@ impl Mission {
                 gate: false,
             });
         }
+    }
+
+    /// The answer or the words the doorbell types under `key`.
+    fn to_type(&self, key: u64) -> Option<&Answer> {
+        self.halt
+            .as_ref()
+            .and_then(crate::mission_halt::Halt::telling)
+            .into_iter()
+            .chain(self.answer.as_ref())
+            .find(|answer| answer.key == key)
     }
 
     pub(super) fn turn_answer(&self, key: u64) -> Option<(&str, &Answer, Option<&str>)> {

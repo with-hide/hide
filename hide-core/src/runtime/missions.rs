@@ -125,6 +125,11 @@ pub struct MissionView {
     /// The operator asked the Conductor to end the mission and it has not
     /// closed it yet (`미션 종료`).
     pub end_asked: bool,
+    /// The operator stopped the whole mission (`모두 멈추기`) and it has not
+    /// gone on yet; absent for one that goes on. `status` stays `running`,
+    /// which is what a phone from before the stop reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub halt: Option<super::mission_halt::HaltView>,
     /// The letters to the Conductor the doorbell holds for something only
     /// the operator can lift (`delivery::held::letters_held`), while the mission
     /// runs: its map's Conductor row and its 내 차례 say how many and what
@@ -502,9 +507,14 @@ fn node_work(
         // Answered above.
         WorkerLife::Ended => None,
         WorkerLife::Asleep => Some(NodeWork::Asleep),
-        WorkerLife::Running => match row_activity? {
-            crate::model::TurnPhase::Working => Some(NodeWork::Working),
-            crate::model::TurnPhase::Unknown => None,
+        WorkerLife::Running => match (row_activity?, &mission.halt) {
+            (crate::model::TurnPhase::Working, _) => Some(NodeWork::Working),
+            (crate::model::TurnPhase::Unknown, _) => None,
+            // The operator stopped the mission, and its worker rests.
+            (_, Some(halt)) => Some(NodeWork::Stopped {
+                cause: None,
+                since_unix_ms: halt.since_unix_ms,
+            }),
             _ => match stopped {
                 Some(stop) => Some(NodeWork::Stopped {
                     cause: stop.cause.clone(),
@@ -2862,6 +2872,8 @@ impl Runtime {
         target.closed_at_unix_ms = Some(now);
         target.reopened_on = None;
         target.updated_at_unix_ms = now;
+        // A closed mission holds no one.
+        target.halt = None;
         if status == MissionStatus::Cancelled {
             // A cancelled mission wakes no one (D-51).
             target.wakes.clear();
@@ -3510,6 +3522,7 @@ impl Runtime {
                     reopened_on: None,
                     handover: None,
                     given_title: None,
+                    halt: None,
                 };
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.created",
@@ -4895,6 +4908,7 @@ impl Runtime {
                 }
             }
         }
+        moved |= self.halt_follow_successor(former, successor);
         if moved {
             self.save_missions();
         }
@@ -5554,6 +5568,9 @@ impl Runtime {
         };
         if mission.status == MissionStatus::Planning {
             return Err("mission_not_started".into());
+        }
+        if let Some(halt) = &mission.halt {
+            return Err(crate::mission_halt::start_refusal(halt));
         }
         let node = mission.intent_node(intent);
         // A node's worker starts on its brief, or stands at an empty prompt
@@ -7045,6 +7062,12 @@ impl Runtime {
         // A Conductor's held letters and notices, and which of its nodes it
         // was not told of, by the one reading a publish announces on.
         self.delivery_holds.hash_operator_part(&mut hasher);
+        // A stopped mission names who is not at rest and what its going on
+        // waits on, which rows no node reads decide too.
+        for (id, halt) in self.halt_views() {
+            id.hash(&mut hasher);
+            format!("{halt:?}").hash(&mut hasher);
+        }
         hasher.finish()
     }
 
@@ -7584,6 +7607,7 @@ impl Runtime {
                     .then_some(AnswerFailure::SessionUnreadable)
                 }),
             end_asked: mission.end_asked_at_unix_ms.is_some(),
+            halt: self.halt_view(mission),
             conductor_letters: self.conductor_letters(mission, ledger, now).0,
             delay: mission.delay.clone(),
             delay_until_unix_ms: mission.delay.as_ref().and(mission.delay_until_unix_ms),

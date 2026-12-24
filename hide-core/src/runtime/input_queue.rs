@@ -557,39 +557,11 @@ impl Runtime {
             }
             return false;
         }
-        let Some((raw_pane, device)) = self
-            .session_thread_is(payload.generation, &payload.pane_id)
-            .then(|| self.delivery_observations.get(&payload.pane_id))
-            .flatten()
-            .map(|observation| {
-                (
-                    observation.raw_pane_id.clone(),
-                    observation.actor.device_id.clone(),
-                )
-            })
-        else {
+        if !self.session_thread_is(payload.generation, &payload.pane_id)
+            || !self.delivery_observations.contains_key(&payload.pane_id)
+        {
             return self.settle_thread_input_answered(&payload.request_id, Err("closed"), reply);
-        };
-        let Some(engine) = self
-            .delivery_engine(&device)
-            .map(crate::engine::EngineHandle::new)
-        else {
-            return self.settle_thread_input_answered(
-                &payload.request_id,
-                Err("device_unreachable"),
-                reply,
-            );
-        };
-        let keys = match self.interrupt_keys(&payload.pane_id) {
-            Ok(keys) => keys,
-            Err(reason) => {
-                return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
-            }
-        };
-        let terminals: Arc<dyn hide_node_link::terminal::TerminalRoutes> =
-            Arc::clone(&self.terminals);
-        let gate = Arc::clone(&self.input_gate);
-        let pane = payload.pane_id.clone();
+        }
         let request_id = payload.request_id.clone();
         self.set_session_thread(|thread| {
             thread.input = Some(crate::model::ThreadInputSnapshot {
@@ -598,14 +570,66 @@ impl Runtime {
                 reason: None,
             });
         });
+        let pressed = self.press_interrupt(
+            &payload.pane_id,
+            reply.clone(),
+            move |runtime, pressed: Result<(), &'static str>| {
+                if let Err(reason) = pressed {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "input_queue", "kind": "input_queue.interrupt_failed",
+                        "pane_id": payload.pane_id, "request_id": payload.request_id,
+                        "reason": reason,
+                    }));
+                }
+                runtime.settle_thread_input(&payload.request_id, pressed)
+            },
+        );
+        match pressed {
+            Ok(()) => true,
+            Err(reason) => self.settle_thread_input_answered(&request_id, Err(reason), reply),
+        }
+    }
+
+    /// Presses `pane`'s own interrupt as ■ does: its keys (`interrupt_keys`)
+    /// typed off the lock by a worker that looks last that the agent still
+    /// works, then the press's answer laid on its line and its turn
+    /// (`interrupt_answered`). `heard` hears the answer first, off the lock;
+    /// `settled` applies it, and says whether the screens are told. Refused,
+    /// with nothing typed and neither called, while the agent asks, rests or
+    /// has no keys, or while its machine does not answer.
+    pub(super) fn press_interrupt(
+        &mut self,
+        pane: &str,
+        heard: Option<ThreadInputReply>,
+        settled: impl FnOnce(&mut Runtime, Result<(), &'static str>) -> bool + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let (raw_pane, device) = self
+            .delivery_observations
+            .get(pane)
+            .map(|observation| {
+                (
+                    observation.raw_pane_id.clone(),
+                    observation.actor.device_id.clone(),
+                )
+            })
+            .ok_or("pane_gone")?;
+        let engine = self
+            .delivery_engine(&device)
+            .map(crate::engine::EngineHandle::new)
+            .ok_or("device_unreachable")?;
+        let keys = self.interrupt_keys(pane)?;
+        let terminals: Arc<dyn hide_node_link::terminal::TerminalRoutes> =
+            Arc::clone(&self.terminals);
+        let gate = Arc::clone(&self.input_gate);
+        let pane_id = pane.to_owned();
         // The keys' answer: the write as it came back, which the line and
         // the turn take, and what the box says.
-        let press = move |still: &dyn Fn() -> Result<(), &'static str>| {
+        let press = move |pane: &str, still: &dyn Fn() -> Result<(), &'static str>| {
             let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
             let written = crate::operator_input::write(
                 terminals.as_ref(),
                 &gate,
-                &pane,
+                pane,
                 &raw_pane,
                 crate::operator_input::Typed::Interrupt(&keys),
                 &|| still().map(|()| engine.clone()),
@@ -614,16 +638,18 @@ impl Runtime {
                 Ok(()) => Ok(()),
                 Err(unwritten) => Err(unwritten.reason()),
             };
+            if let Some(heard) = heard {
+                heard(pressed.map(|()| crate::model::ThreadInputState::Sent));
+            }
             (written, pressed)
         };
-        let pane_id = payload.pane_id.clone();
         let Some(context) = self.worker_context.clone() else {
-            let still = self.interrupt_still(&pane_id);
-            let (written, pressed) = press(&|| still);
-            self.interrupt_answered(&pane_id, written);
-            return self.settle_thread_input_answered(&request_id, pressed, reply);
+            let still = self.interrupt_still(pane);
+            let (written, pressed) = press(pane, &|| still);
+            self.interrupt_answered(pane, written);
+            settled(self, pressed);
+            return Ok(());
         };
-        let worker_reply = reply.clone();
         let spawned = thread::Builder::new()
             .name("hide-interrupt".to_owned())
             .spawn(move || {
@@ -634,33 +660,36 @@ impl Runtime {
                     let runtime = lock(&runtime);
                     runtime.interrupt_still(&pane_id)
                 };
-                let (written, pressed) = press(&still);
-                if let Some(reply) = worker_reply {
-                    reply(pressed.map(|()| crate::model::ThreadInputState::Sent));
-                }
-                if let Err(reason) = pressed {
-                    crate::diagnostic!(serde_json::json!({
-                        "component": "input_queue", "kind": "input_queue.interrupt_failed",
-                        "pane_id": pane_id, "request_id": request_id, "reason": reason,
-                    }));
-                }
+                let (written, pressed) = press(&pane_id, &still);
                 apply_queue(&context, move |runtime| {
                     runtime.interrupt_answered(&pane_id, written);
-                    runtime.settle_thread_input(&request_id, pressed)
+                    settled(runtime, pressed)
                 });
             });
         if spawned.is_err() {
             self.interrupt_answered(
-                &payload.pane_id,
+                pane,
                 Err(crate::operator_input::Unwritten::Unready("unavailable")),
             );
-            return self.settle_thread_input_answered(
-                &payload.request_id,
-                Err("unavailable"),
-                reply,
-            );
+            return Err("unavailable");
         }
-        true
+        Ok(())
+    }
+
+    /// Whether the operator's own words wait in `pane`'s line, not paused.
+    pub(super) fn input_queue_runs(&self, pane: &str) -> bool {
+        self.input_queue
+            .queues
+            .panes
+            .get(pane)
+            .is_some_and(|queue| !queue.paused && !queue.lines.is_empty())
+    }
+
+    /// `▶ 이어 보내기` on `pane`'s line, for a stop that paused it.
+    pub(super) fn input_queue_resume(&mut self, pane: &str) -> bool {
+        self.input_queue_event(QueueEvent::Resume(PanePayload {
+            pane_id: pane.to_owned(),
+        }))
     }
 
     /// One look at every pane's line, from the doorbell's pass before any

@@ -785,7 +785,7 @@ impl Runtime {
         let gated = mission
             .nodes()
             .any(|node| crate::mission_criteria::gate(&node.criteria).is_some());
-        if !gated || self.mission_stale(mission) {
+        if !gated || self.mission_unjudged(mission) {
             return false;
         }
         let present = mission.status.open() && self.conductor_present(&mission.conductor.actor);

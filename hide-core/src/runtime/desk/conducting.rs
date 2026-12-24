@@ -64,6 +64,79 @@ impl Runtime {
     }
 }
 
+/// A mission the operator stopped (`runtime/mission_halt.rs`), on the side
+/// of the thread that conducts it.
+impl Runtime {
+    /// Whether a turn of thread `number` runs.
+    pub(in crate::runtime) fn desk_turn_runs(&self, number: u64) -> bool {
+        self.desk
+            .seats
+            .of(number)
+            .and_then(|seat| self.desk.seats.get(seat))
+            .is_some_and(|held| held.turn.is_some())
+    }
+
+    /// Whether the operator's messages wait in thread `number`, not paused.
+    pub(in crate::runtime) fn desk_line_runs(&self, number: u64) -> bool {
+        self.desk
+            .threads
+            .line(number)
+            .is_some_and(|line| line.queued > 0 && !line.paused)
+    }
+
+    /// The messages of thread `number` a mission's stop paused wait for its
+    /// next turn again.
+    pub(in crate::runtime) fn desk_line_resume(&mut self, number: u64) {
+        if let Some(line) = self.desk.threads.line_mut(number) {
+            line.paused = false;
+            self.desk.threads.line_changed(number);
+        }
+        self.desk_halt_moved(number);
+    }
+
+    /// What thread `number` may take moved with its mission's stop: what it
+    /// owes is judged again, and a turn it may take now goes.
+    pub(in crate::runtime) fn desk_halt_moved(&mut self, number: u64) {
+        self.desk_mission_inputs_changed();
+        self.tick_desk_mission_inputs();
+        self.desk.threads.moved(number);
+        self.desk_load_owed_bodies();
+        if self.desk_dispatch() {
+            self.compose_desk_live();
+        }
+        self.compose_desk_threads();
+    }
+
+    /// What the plan of a mission going on waits on while thread `number`,
+    /// which took the operator's words in a turn that ended done, changes it:
+    /// none once it rests with nothing asked.
+    pub(in crate::runtime) fn desk_halt_plan(
+        &self,
+        number: u64,
+    ) -> Option<super::super::mission_halt::HaltPlan> {
+        use super::super::mission_halt::HaltPlan;
+        use crate::desk::thread_store::ThreadStopped;
+        let line = self.desk.threads.line(number)?;
+        if self.desk_turn_runs(number) {
+            return Some(HaltPlan::Conductor);
+        }
+        if line.open_ask().is_some() || line.open_verdict().is_some() {
+            return Some(HaltPlan::Question);
+        }
+        if let Some(stopped) = line.stopped {
+            return Some(match stopped {
+                ThreadStopped::SignIn => HaltPlan::Question,
+                ThreadStopped::Process | ThreadStopped::Failed => HaltPlan::Error,
+            });
+        }
+        if line.cut_turn().is_some() {
+            return Some(HaltPlan::Interrupted);
+        }
+        // A message of the operator's or an answer still to take.
+        self.desk_goes(line).then_some(HaltPlan::Conductor)
+    }
+}
+
 use super::super::status_cells::Cell;
 use std::collections::BTreeMap;
 
@@ -164,7 +237,8 @@ impl Runtime {
                     .turn_answers
                     .iter()
                     .map(|a| a.answer.key)
-                    .chain(mission.answer.iter().map(|a| a.key));
+                    .chain(mission.answer.iter().map(|a| a.key))
+                    .chain(mission.halt.iter().filter_map(|halt| Some(halt.telling()?.key)));
                 for key in keys {
                     owed.entry(number).or_default().push(MissionInput::Answer {
                         mission: mission.id.clone(),
@@ -185,9 +259,22 @@ impl Runtime {
             match input {
                 MissionInput::Cell { cell, .. } => cells.push(cell.clone()),
                 MissionInput::Answer { mission, key } => {
-                    if let Some(mission) = self.missions.book.get(mission)
-                        && let Some((question, answer, _)) = mission.turn_answer(*key)
+                    let Some(mission) = self.missions.book.get(mission) else {
+                        continue;
+                    };
+                    // The words a stopped mission goes on with.
+                    if let Some(words) = mission
+                        .halt
+                        .as_ref()
+                        .and_then(crate::mission_halt::Halt::telling)
+                        .filter(|words| words.key == *key)
                     {
+                        answers.push_str(&super::super::mission_halt::words_line(
+                            &words.text,
+                            self.interface_language(),
+                        ));
+                        answers.push('\n');
+                    } else if let Some((question, answer, _)) = mission.turn_answer(*key) {
                         answers.push_str(&super::super::mission_events::answer_line(
                             question,
                             &answer.text,

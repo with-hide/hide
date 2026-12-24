@@ -3245,6 +3245,10 @@ impl Runtime {
                 _ => {}
             }
         }
+        // The operator stopped its mission: its hooks hand it nothing, so a
+        // prompt they type to it moves it alone. `hide inbox` still reads.
+        let halted = matches!(command, Command::Pull { .. }) && self.halt_holds(&actor);
+        let queued = queued.or_else(|| halted.then(|| json!(mailbox::Intake::default())));
         let also_reads = self.node_exchanges(&actor, &command);
         // Pane agents register automatically once their session is observed
         // (`observe_unregistered_agents`), and the store's upkeep registers
@@ -3872,6 +3876,23 @@ impl Runtime {
         patience: crate::delivery::doorbell::Patience,
         now: u64,
     ) -> Result<Observation, crate::delivery::doorbell::Hold> {
+        // The operator stopped its mission: a letter and a notice wait as
+        // they are until the mission goes on.
+        if self.halt_holds_bell(recipient) {
+            return Err(crate::delivery::doorbell::Hold::Halted);
+        }
+        self.delivery_bell_verdict_past_halt(recipient, patience, now)
+    }
+
+    /// [`Self::delivery_bell_verdict`] for the operator's own words to a
+    /// mission's Conductor, which a stop lets through where it holds the
+    /// rest (`mission_events::mission_answers_due` names only those).
+    pub(super) fn delivery_bell_verdict_past_halt(
+        &self,
+        recipient: &Actor,
+        patience: crate::delivery::doorbell::Patience,
+        now: u64,
+    ) -> Result<Observation, crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let current = self
             .delivery_observations
@@ -3976,6 +3997,9 @@ impl Runtime {
     ) -> Result<(), crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let current = self.delivery_pane_unmoved(observed)?;
+        if self.halt_holds_bell(&observed.actor) {
+            return Err(Hold::Halted);
+        }
         if self.input_queue_holds_bell(current) {
             return Err(Hold::Queued);
         }

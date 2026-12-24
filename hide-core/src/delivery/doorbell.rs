@@ -144,6 +144,9 @@ pub(crate) enum Hold {
     /// pane's node before ringing a retry bell (bounded by
     /// `PRE_RING_OWED_FAILURES`).
     OwedConfirmations,
+    /// The operator stopped the recipient's mission: nothing of Hide's
+    /// starts it until the mission goes on (`runtime/mission_halt.rs`).
+    Halted,
 }
 
 impl Hold {
@@ -188,6 +191,7 @@ impl Hold {
             Self::Queued => "operator_line_first",
             Self::Background => "in_background",
             Self::OwedConfirmations => "owed_confirmations",
+            Self::Halted => "mission_halted",
         }
     }
 }
@@ -1516,7 +1520,7 @@ impl Doorbell {
             if stop.load(Ordering::Acquire) || *count >= WORK_PER_PASS {
                 break;
             }
-            let verdict = lock(owner).delivery_bell_verdict(&work.conductor, work.patience(), now);
+            let verdict = lock(owner).mission_answer_verdict(&work, now);
             let observed = match verdict {
                 Ok(observed) => observed,
                 Err(reason) => {

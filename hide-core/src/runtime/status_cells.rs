@@ -581,6 +581,11 @@ impl Runtime {
         };
         let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
         let actor = self.delivery_observations.get(&pane)?.actor.clone();
+        // The operator stopped its mission: a hook hands it nothing, so a
+        // prompt they type to it moves it alone. `hide inbox` still reads.
+        if (tool || room.is_some()) && self.halt_holds(&actor) {
+            return None;
+        }
         // A prompt hook that cannot hand the agent context (Grok) takes
         // nothing: the agent reads its cells with `hide inbox` (B11, B12).
         let hands_over = if tool {
@@ -1020,6 +1025,7 @@ impl Runtime {
         }
         newest
             .into_iter()
+            .filter(|(_, (actor, _))| !self.halt_holds(actor))
             .map(|(agent, (actor, revision))| (agent, actor, revision))
             .collect()
     }
@@ -1052,6 +1058,9 @@ impl Runtime {
             return Err(Hold::Letter);
         }
         let current = self.delivery_pane_unmoved(observed)?;
+        if self.halt_holds_bell(&observed.actor) {
+            return Err(Hold::Halted);
+        }
         if self.input_queue_holds_bell(current) {
             return Err(Hold::Queued);
         }

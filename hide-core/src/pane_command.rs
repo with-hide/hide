@@ -209,6 +209,9 @@ pub fn next_action(code: &str) -> Option<&'static str> {
         "paste_unsupported" => {
             "This pane's program is not known to take a paste as one; send one line at a time, with --key enter between lines only if each line should be submitted"
         }
+        "pane_mission_stopped" => {
+            "The operator stopped this agent's mission, so nothing is typed into it until the mission goes on; send it a letter with hide letter send, which it gets then"
+        }
         "pane_asleep" => {
             "The agent in that pane is asleep or waking; send it a letter with hide letter send instead"
         }

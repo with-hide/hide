@@ -797,6 +797,51 @@ impl Runtime {
             .collect()
     }
 
+    /// Owes `actor`, registered as `registration`, the line to go on with
+    /// work a stopped mission cut, once, as a healed agent is owed it; one
+    /// already owed the line of a heal keeps that one. A Hide Bot thread, and
+    /// a Conductor no registration holds, have no pane this module waits
+    /// for: their line is posted at once.
+    pub(in crate::runtime) fn owe_go_on(
+        &mut self,
+        actor: &crate::delivery::Actor,
+        registration: Option<&str>,
+        now: u64,
+    ) {
+        let line = go_on_line(self.interface_language());
+        let record = registration.and_then(|id| self.registration(id)).cloned();
+        let Some(record) = record.filter(|record| {
+            record
+                .actor
+                .desk_thread_on(self.node.as_str())
+                .is_none()
+        }) else {
+            let subject = format!("heal:go-on:{}", registration.unwrap_or(&actor.pane_id));
+            if self
+                .post_status(actor, subject, line.to_owned(), true, now)
+                .is_err()
+            {
+                crate::diagnostic!(json!({
+                    "component": "heal", "kind": "heal_letter.unsent",
+                    "pane_id": actor.pane_id, "code": "status_full",
+                }));
+            }
+            return;
+        };
+        let key = format!("go-on:{}", record.id);
+        self.heal_letters
+            .owed_mut()
+            .entry(key.clone())
+            .or_insert_with(|| Owed {
+                letter: format!("{key}:{now}"),
+                to: record.id.clone(),
+                body: Body::GoOn {
+                    parent: record.parent.clone(),
+                    name: agent_name(&record),
+                },
+            });
+    }
+
     /// The live registration in `id`'s place: `id` itself, or the agent that
     /// took its pane over (`coordination::live_successor`), so a line owed
     /// to an agent goes to the one after it, as the letters waiting for it

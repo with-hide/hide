@@ -29,6 +29,7 @@ use crate::runtime::mission_asks::{AskHuman, MissionAskKind, MissionAskView};
 use crate::runtime::mission_brief::MissionBriefSnapshot;
 use crate::runtime::mission_events::MissionEventsSnapshot;
 use crate::runtime::mission_gates::{GateState, GateView};
+use crate::runtime::mission_halt::{HaltMoving, HaltMovingView, HaltStageView, HaltView};
 use crate::runtime::mission_landing::{
     LandingAction, LandingProof, MergeBy, MergeStep, NodeLanding, NodeMerge, NodeStack,
 };
@@ -746,6 +747,26 @@ fn skipped_alone_view() -> SkippedAloneView {
     }
 }
 
+fn halt_view() -> HaltView {
+    HaltView {
+        key: 1,
+        since_unix_ms: 1,
+        stage: HaltStageView::Telling {
+            words: text("words"),
+            state: Some(AnswerState::Sending),
+            hold: Some(AnswerHold::Working),
+        },
+        failed: Some(AnswerFailure::ConductorGone),
+        moving: vec![HaltMovingView {
+            agent_id: text("agent_id"),
+            name: text("name"),
+            pane_id: text("pane_id"),
+            conductor: true,
+            why: HaltMoving::DeviceDisconnected,
+        }],
+    }
+}
+
 fn mission_view() -> MissionView {
     MissionView {
         id: text("id"),
@@ -778,6 +799,7 @@ fn mission_view() -> MissionView {
         answer: Some(answer_view()),
         answer_failed: Some(AnswerFailure::ConductorGone),
         end_asked: true,
+        halt: Some(halt_view()),
         conductor_letters: Some(held_letters()),
         delay: Some(text("delay")),
         delay_until_unix_ms: Some(1),

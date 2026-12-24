@@ -772,7 +772,7 @@ impl Runtime {
                 .book
                 .missions
                 .iter()
-                .map(|mission| self.mission_stale(mission))
+                .map(|mission| self.mission_unjudged(mission))
                 .collect(),
             lines: self
                 .missions
@@ -845,7 +845,7 @@ impl Runtime {
         let mut error_stops = Vec::new();
         for index in 0..self.missions.book.missions.len() {
             let mission = &self.missions.book.missions[index];
-            if self.mission_stale(mission) {
+            if self.mission_unjudged(mission) {
                 continue;
             }
             let sleeping = self.mission_sleeping(mission, ledger.as_deref());
@@ -1053,7 +1053,7 @@ impl Runtime {
                 self.wait_moved(&id, Some(key));
             }
             let mission = &self.missions.book.missions[index];
-            if self.mission_stale(mission) {
+            if self.mission_unjudged(mission) {
                 continue;
             }
             let cap_full = ledger.as_deref().is_some_and(|ledger| {
@@ -1197,7 +1197,7 @@ impl Runtime {
         Facts {
             pulls,
             nodes,
-            device_stale: self.mission_stale(mission),
+            device_stale: self.mission_unjudged(mission),
             lines: self.lines_now(mission),
         }
     }
@@ -1336,7 +1336,7 @@ impl Runtime {
         let mut lines_moved = false;
         if let Some(mission) = self.missions.book.get(id)
             && mission.status == MissionStatus::Running
-            && !self.mission_stale(mission)
+            && !self.mission_unjudged(mission)
         {
             let lines = self.lines_now(mission);
             if let Some(mission) = self.missions.book.get_mut(id) {
@@ -2405,7 +2405,7 @@ impl Runtime {
         mission: &Mission,
         now: u64,
     ) -> Option<crate::mission_health::SafetyNet> {
-        if self.mission_stale(mission) {
+        if self.mission_unjudged(mission) {
             return None;
         }
         let operator_waits = self.operator_waits(mission);
@@ -2420,7 +2420,7 @@ impl Runtime {
     /// When the view of a mission whose Conductor is present must be made
     /// again for its safety net to come up (`mission_health::safety_net_due`).
     pub(super) fn mission_safety_net_due(&self, mission: &Mission, now: u64) -> Option<u64> {
-        if self.mission_stale(mission) {
+        if self.mission_unjudged(mission) {
             return None;
         }
         let operator_waits = self.operator_waits(mission);
@@ -2561,6 +2561,10 @@ impl Runtime {
         let Ok(ledger) = self.delivery_state() else {
             return false;
         };
+        // The operator stopped its mission: its quiet is theirs.
+        if self.halt_holds(target) {
+            return true;
+        }
         let Some(agent) = ledger
             .agents
             .iter()

@@ -123,6 +123,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_gate_node_started"
             | "mission_gate_before_start"
             | "mission_node_held"
+            | "mission_stopped"
             | "mission_node_started"
             | "mission_preset_invalid"
             | "mission_needs_git"

@@ -243,6 +243,11 @@ impl Runtime {
             if parties.include(&record.id, &record.actor) {
                 continue;
             }
+            // The operator stopped the mission it works for: it did not end
+            // its work without a word.
+            if self.halt_holds(&record.actor) {
+                continue;
+            }
             let row = row_of(record);
             if let Some(row) = row {
                 let mut checkpoint = self.turns.checkpoint(row);
