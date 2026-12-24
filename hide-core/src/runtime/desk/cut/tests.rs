@@ -725,7 +725,12 @@ fn a_message_killed_before_its_index_is_asked_about() {
             .unwrap();
         let turn = hide.works();
         hide.ends(&turn, "했어요.");
-        hide.runtime.desk.threads.test_saved();
+        // A thread that owes its conversation no result has no work, so a
+        // start reads none of its words.
+        let kept = &mut hide.runtime.desk.threads;
+        kept.line_mut(thread).unwrap().reporting = false;
+        kept.changed(thread);
+        kept.test_saved();
         let threads = hide_kit::layout::desk_threads_dir(&root.path().join("state"));
         let indexes = ["index.json", "rooms.json"].map(|name| threads.join(name));
         let before = indexes.each_ref().map(|index| std::fs::read(index).ok());
