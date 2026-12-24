@@ -390,7 +390,7 @@ impl UsageDriver {
             let read = SourceRead::new(
                 key.0,
                 key.1,
-                self.paths.root(key.1),
+                limits::root(&self.paths, key.1),
                 Some(profile.id.clone()),
                 Arc::clone(&self.node),
                 self.cancel.clone(),
