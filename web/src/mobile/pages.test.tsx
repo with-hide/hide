@@ -211,10 +211,11 @@ it("taps for words sent, an answer, a merge and a start, and for nothing else th
     choice: await taps(() => send({ type: "input", ...id, ...key, turn: "1", kind: "permission", choice: "1" } as never)),
     approval: await taps(() => send({ type: "bot_thread", ...id, call: { approval: { thread: 1, id: 2 } } })),
     post: await taps(() => send({ type: "bot_thread", ...id, call: { send: { bot: "hide", text: "hi" } } } as never)),
+    waiting: await taps(() => send({ type: "bot_thread", ...id, call: { deliver: { thread: 1, id: 2 } } })),
     mission: await taps(() => send({ type: "answer_mission", ...id, mission: "m", key: 1, option: 1 })),
     merge: await taps(() => send({ type: "merge_pr", ...id, pr: "p", head: "h" })),
     start: await taps(() => send({ type: "start_agent", ...id, text: "t", target: "c", kind: "claude" } as never)),
-  }).toEqual({ reply: 1, choice: 1, approval: 1, post: 1, mission: 1, merge: 1, start: 1 });
+  }).toEqual({ reply: 1, choice: 1, approval: 1, post: 1, waiting: 1, mission: 1, merge: 1, start: 1 });
   expect({
     key: await taps(() => send({ type: "input", ...id, ...key, key: "Enter" })),
     stop: await taps(() => send({ type: "input", ...id, ...key, interrupt: true } as never)),

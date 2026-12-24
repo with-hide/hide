@@ -266,9 +266,10 @@ final class ShellViewControllerTests: XCTestCase {
     }
 
     /// The page scrolls its lists in boxes of its own, so it is told of a tap on the status bar, and it draws its own swipe
-    /// from the edge, which the app leaves alone but for the bundles published before that.
+    /// from the edge, which the app leaves alone but for the bundles published before that. Its tap under the finger is
+    /// answered; whether a finger feels it only a phone tells.
     func testThePageHearsTheStatusBarAndOnlyAnOlderBundleLeavesTheSwipeToTheApp() throws {
-        try "<!doctype html><body><script>addEventListener('statusTap', () => { window.tapped = true; })</script></body>"
+        try "<!doctype html><body><script>addEventListener('statusTap', () => { window.tapped = true; }); Capacitor.nativePromise('HideApp', 'tapFelt').then(() => { window.felt = true; })</script></body>"
             .write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         let shell = AppPluginShell()
         shell.folder = folder
@@ -281,7 +282,7 @@ final class ShellViewControllerTests: XCTestCase {
             // The page may not have loaded yet: tapped again, asked again.
             NotificationCenter.default.post(name: .capacitorStatusBarTapped, object: nil)
             guard let webView = shell.webView else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { ask() }; return }
-            webView.evaluateJavaScript("window.tapped === true") { value, _ in
+            webView.evaluateJavaScript("window.tapped === true && window.felt === true") { value, _ in
                 if value as? Bool == true { heard.fulfill(); return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { ask() }
             }

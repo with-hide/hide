@@ -70,8 +70,16 @@ public class SystemBackTest {
     @Test
     public void anotherPageStartsWithTheBackItsOwnToAnswer() throws Exception {
         until("the list leaves back to Android", "true", false);
-        PageScript.run(webView, "location.href = 'https://localhost/an-older-bundle'; true");
-        until("a page that says nothing of its back", "location.pathname === '/an-older-bundle'", true);
+        // A page with no script of ours, as a bundle published before the page said anything of its back is to the app.
+        scenario.onActivity((activity) -> webView.loadDataWithBaseURL("https://localhost/an-older-bundle", "<!doctype html><title>older</title>", "text/html", "utf-8", null));
+        until("a page that says nothing of its back", "document.title === 'older'", true);
+    }
+
+    /** The page's tap under the finger is answered; whether a finger feels it only a phone tells. */
+    @Test
+    public void answersTheTap() throws Exception {
+        PageScript.run(webView, "Capacitor.nativePromise('HideApp', 'tapFelt').then(() => { window.tapped = 'yes'; }, (error) => { window.tapped = String(error.code); }); true");
+        until("the tap answered", "window.tapped === 'yes'");
     }
 
     /** Whether the page shows an element of the screen on view. */

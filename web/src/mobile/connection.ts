@@ -276,7 +276,7 @@ function felt(message: PhoneMessage): boolean {
   switch (message.type) {
     case "input": return "text" in message || "choice" in message || "leftover" in message;
     case "queue": return message.action === "send";
-    case "bot_thread": return "send" in message.call || "approval" in message.call;
+    case "bot_thread": return "send" in message.call || "deliver" in message.call || "approval" in message.call;
     case "start_agent": case "delegate_pr": case "answer_mission": case "human_turn_done": case "merge_pr": return true;
     default: return false;
   }
