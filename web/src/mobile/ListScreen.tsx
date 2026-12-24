@@ -90,7 +90,7 @@ export function ListScreen({ hosted = hostedPhone(), devicesOpen, gathered }: { 
       {installHint && !standalone() ? <InstallHint /> : null}
       {/* The bots lead the 에이전트 tab, as the desktop sidebar's bots stand above its task list (mission-131, 2026-12-06). */}
       <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} />
-      {/* A row whose state changes slides to its new place, once the list is whole and no longer being put back where it was left. */}
+      {/* A row whose state changes slides to its new place, once the list is whole: until then its rows come in and it is put back where it was left. */}
       <ListMotion key={list} root={whole ? screen : STILL}>
       {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
         {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}

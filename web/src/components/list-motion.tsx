@@ -24,7 +24,8 @@ import { Component, type ReactNode, type RefObject } from "react";
  * (`getSnapshotBeforeUpdate`) and right after it, in the same task, so a
  * scrolled list or a stuck head reads the same in both; each moved element
  * then plays from where it was drawn, a slide already running included. A
- * reduced-motion setting, or a host with no Web Animations, moves nothing.
+ * reduced-motion setting, a host with no Web Animations, or an update that
+ * brings the list its `root` (a phone list that was not whole yet) moves nothing.
  */
 
 /** What `getSnapshotBeforeUpdate` read of one key: the element, its place in the order and where it was drawn, its mark's paint. */
@@ -40,9 +41,9 @@ export function motionKey(kind: string, ...ids: (string | number)[]): string {
 }
 
 export class ListMotion extends Component<{ root: RefObject<HTMLElement | null>; children: ReactNode }> {
-  override getSnapshotBeforeUpdate(): Map<string, Before> | null {
+  override getSnapshotBeforeUpdate(before: { root: RefObject<HTMLElement | null> }): Map<string, Before> | null {
     const root = this.props.root.current;
-    return root && moves() ? readPlaces(root) : null;
+    return root && before.root === this.props.root && moves() ? readPlaces(root) : null;
   }
 
   override componentDidUpdate(_props: unknown, _state: unknown, before: Map<string, Before> | null) {
@@ -96,13 +97,16 @@ function play(root: HTMLElement, before: Map<string, Before>) {
   });
   // A slide still running is part of where `before` read the element; end it before reading where it now stands.
   for (const element of now) for (const running of element.getAnimations()) if (running.id === MOTION_ID) running.cancel();
-  const tops = now.map((element) => element.getBoundingClientRect().top);
+  const places = now.map((element) => element.getBoundingClientRect());
   const move = seconds(root, "--motion-list-move") * 1000;
   now.forEach((element, index) => {
     const was = before.get(element.dataset.motionKey!);
     if (!was) return;
+    const { top, height } = places[index]!;
+    // A long list slides what a person can see of it: a row that starts and ends past the same edge of the window would only cost a layer.
+    if (Math.max(was.top, top) + height < 0 || Math.min(was.top, top) > window.innerHeight) return;
     const arrived = was.element !== element;
-    const dy = was.top - tops[index]!;
+    const dy = was.top - top;
     if (Math.abs(dy) >= 1) {
       const from = was.element === null ? { transform: `translateY(${dy}px)`, opacity: 0 } : { transform: `translateY(${dy}px)` };
       const slide = element.animate([from, { transform: "none", opacity: 1 }], { duration: move, easing: EASE });
@@ -122,7 +126,9 @@ export function arrive(root: HTMLElement, element: HTMLElement, scroller: Elemen
   const { top, height } = element.getBoundingClientRect();
   const under = scroller.scrollTop + top - scroller.getBoundingClientRect().top;
   const room = scroller.clientHeight;
-  scroller.scrollTo({ top: under + 2 * height > room ? under - (room - height) / 2 : 0, behavior: still ? "auto" : "smooth" });
+  const go = () => scroller.scrollTo({ top: under + 2 * height > room ? under - (room - height) / 2 : 0, behavior: still ? "auto" : "smooth" });
+  // Two frames on: WebKit drops a smooth scroll begun before it drew the place the list was just put back at (`useKeptTop`).
+  requestAnimationFrame(() => requestAnimationFrame(go));
   if (still) return;
   element.animate([{ transform: "translateY(-50%)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: seconds(root, "--motion-list-move") * 1000, easing: EASE });
   light(root, element);

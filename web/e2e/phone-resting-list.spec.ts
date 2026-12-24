@@ -27,7 +27,7 @@ const task = (page: Page, name: string) => page.getByRole("button", { name: new 
 const top = (row: Locator) => row.evaluate((node) => Math.round(node.getBoundingClientRect().top));
 
 async function choose(page: Page, computer: string): Promise<void> {
-  await page.locator("[data-phone-device-fold-toggle]").tap();
+  await page.locator("[data-phone-host-picker]").tap();
   await page.locator(`[data-phone-computer-choice="${computer}"]`).tap();
 }
 
