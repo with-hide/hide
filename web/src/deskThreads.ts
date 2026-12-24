@@ -50,7 +50,7 @@ export function sourceRows(section: Pick<DeskThreadsSection, "sources"> | null, 
  * What a thread at work does now, which its row in 작업 중 draws no line for and its hover says (operator decision
  * 2026-12-11): its agent thinks, or the sessions it started work (`running`), the state's own word from a core before it.
  */
-export function threadWorkWords(row: Pick<DeskThreadRow, "state" | "running">, t: TFunction<"translation">): string {
+export function threadWorkWords(row: Pick<DeskThreadRow, "state"> & Partial<Pick<DeskThreadRow, "running">>, t: TFunction<"translation">): string {
   if (row.state === "thinking") return t("desk.threadState.thinking");
   return row.running ? t("deskBots.row.sessionsWorking", { count: row.running }) : t("desk.threadState.working");
 }

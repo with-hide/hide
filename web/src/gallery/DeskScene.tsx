@@ -540,7 +540,7 @@ function VoiceComposer({ state, now }: { state: VoiceSceneState; now: number }) 
 function talkItems(now: number): DeskItem[] {
   return [
     { kind: "user", id: 1, text: "오늘 미션 어디까지 왔어?", at_ms: now - 40_000, mentions: [], spoken: true },
-    { kind: "reply", id: 2, agent: "claude", text: "mission-166은 7단계 중 7단계 끝났고 설치까지 됐어요. mission-163은 PR 4135의 CI 결과를 기다리는 중이에요.", at_ms: now - 30_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: "mission-166은 7단계 중 7단계 끝났고 설치까지 됐어요. mission-163은 PR 4135의 CI 결과를 기다리는 중이에요.", at_ms: now - 30_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
   ];
 }
 
@@ -562,7 +562,7 @@ function AskTalkBoard({ now }: { now: number }) {
   const update: AskPicked = { session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "region", app: "Figma", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: SCENE_BUNDLE, failure: null };
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: "이 버튼 여백 맞아?", at_ms: now - 20_000, mentions: [], spoken: true },
-    { kind: "reply", id: 2, agent: "claude", text: "이 버튼은 여백이 위아래 달라요. 위가 아래보다 조금 넓어요.", at_ms: now - 10_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: "이 버튼은 여백이 위아래 달라요. 위가 아래보다 조금 넓어요.", at_ms: now - 10_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
   ];
   return (
     <div className="bg-card p-xl" style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }} data-scene-state="talk-ask">
@@ -626,7 +626,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   const picture = (data: string): AskImage => ({ mime: "image/jpeg", data, width: 1, height: 1, area: [0, 0, 1, 1], scale: 1, source: "window", takenAt: 0, complete: true });
   const read = (lines: number, data: string | null): AskBundle => ({ ...SCENE_BUNDLE, pieces: Array.from({ length: lines }, () => SCENE_BUNDLE.pieces[0]!), image: data === null ? null : picture(data) });
   const mine: DeskItem = { kind: "user", id: 1, text: SCENE_WORDS, at_ms: at, mentions: [], attachments: [{ name: "메신저 · 고른 영역.jpg", bytes: 1, path: SCENE_PICKED }] };
-  const answer: DeskItem = { kind: "reply", id: 2, agent: "claude", text: SCENE_ANSWER, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const answer: DeskItem = { kind: "reply", id: 2, agent: "claude", text: SCENE_ANSWER, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
   const live = (text: string, lines: DeskTurnLine[] = []) => ({ text, lines, cut: 0, mentions: [], missions: [] });
   // The steps an answer takes, drawn as the room draws them.
   const call = (id: string, title: string, status: "completed" | "in_progress" = "completed"): DeskTurnLine => ({ kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: id, title, kind: "execute", status, rawInput: { command: title } } });
@@ -636,7 +636,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   const now = Date.now();
   const peek = (number: number, title: string, about: string, minutes: number): DeskThreadRow => ({
     number, opener: { kind: "operator" }, at_unix_ms: now - minutes * 60_000, last_at_unix_ms: now - minutes * 60_000, agent: "claude", title, text: title, text_cut: false, files: 1,
-    attachments: [{ name: `${about}.jpg`, bytes: 1, path: "p" }], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, source: "hotkey", bot: "hide",
+    attachments: [{ name: `${about}.jpg`, bytes: 1, path: "p" }], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, source: "hotkey", bot: "hide", projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: now - minutes * 60_000,
   });
   const past = [peek(9, "메일 정리", "메일 · 고른 영역", 4), peek(7, "캘린더에 저녁 약속", "메신저 · 앱 전체", 52), peek(5, "표를 엑셀로", "Safari · 고른 영역", 60 * 26)];
   const states: { name: string; picking?: boolean; box: Partial<ComponentProps<typeof AskBox>>; selection?: DeskSelection; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named">; /** The head's title and what stands in the card in place of a conversation (Hide & Peek's history, 2026-12-17). */ title?: string; listing?: boolean; body?: ReactNode }[] = [
@@ -755,7 +755,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       const thread = galleryThread();
       const items: DeskItem[] = [
         { kind: "user", id: 1, text: "갤러리 캡처 라이트·다크로 비교해줘", at_ms: now, mentions: [] },
-        { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "갤러리 비교를 새 스레드로 띄웠어요.", at_ms: now, state: "done", thought_ms: null },
+        { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "갤러리 비교를 새 스레드로 띄웠어요.", at_ms: now, state: "done", thought_ms: null, steps: {} },
         { kind: "job", id: 3, job_id: "gallery" },
         // A post that starts with a long quote: its head is cut at the message's width, never wider than the conversation.
         { kind: "user", id: 4, text: "> [갤러리 비교를 새 스레드로 띄웠어요. 라이트와 다크 캡처를 나란히 놓고 글자 대비와 테두리, 그림자까지 비교해 볼게요](#item-2)\n> 갤러리 비교를 새 스레드로 띄웠어요.\n\n테두리만 먼저 봐 줘", at_ms: now, mentions: [] },
@@ -810,7 +810,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "mention-empty":
     case "mention-project": {
       const query = state === "mention-search" ? "리뷰" : state === "mention-empty" ? "zzzz" : "";
-      const section = state === "mention-empty" ? { sessions: [], projects: [] } : { sessions: menuSessions(now), projects: MENU_PROJECTS };
+      const section = state === "mention-empty" ? { sessions: [], projects: [], threads: [] } : { sessions: menuSessions(now), projects: MENU_PROJECTS, threads: [] };
       const tree = mentionTree(section, query, state === "mention-open" ? { "agent-holder": true } : {});
       const entered = state === "mention-project" ? { project: MENU_PROJECTS[0]!, sessions: enteredSessions(now) } : null;
       const active = state === "mention-project" ? "session:agent-record-now" : state === "mention-empty" ? "" : `session:${(state === "mention-open" ? tree.rows[2] : tree.rows[0] ?? tree.found[0])!.session.id}`;
@@ -837,7 +837,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "command-answers": {
       const items: DeskItem[] = [
         { kind: "user", id: 93, text: "/compact", at_ms: now - 60_000, mentions: [] },
-        { kind: "reply", id: 94, agent: "claude", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+        { kind: "reply", id: 94, agent: "claude", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
         { kind: "user", id: 95, text: "/logout", at_ms: now - 10_000, mentions: [] },
         { kind: "notice", id: 96, notice: "command_left_out", agent: "codex", detail: null },
       ];
@@ -847,10 +847,10 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "new-topic": {
       const items: DeskItem[] = [
         { kind: "user", id: 90, text: "결제는 카드로 하고 청구서는 보내지 마", at_ms: now - 120_000, mentions: [] },
-        { kind: "reply", id: 91, agent: "claude", text: "카드 결제로 정리했어요. 청구서는 보내지 않을게요.", at_ms: now - 110_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+        { kind: "reply", id: 91, agent: "claude", text: "카드 결제로 정리했어요. 청구서는 보내지 않을게요.", at_ms: now - 110_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
         { kind: "topic", id: 92, at_ms: now - 100_000 },
         { kind: "user", id: 93, text: "다음 주 부산 여행 일정 짜 줘", at_ms: now - 60_000, mentions: [] },
-        { kind: "reply", id: 94, agent: "claude", text: "부산 2박 3일 일정을 짜 볼게요.", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+        { kind: "reply", id: 94, agent: "claude", text: "부산 2박 3일 일정을 짜 볼게요.", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
         { kind: "user", id: 95, text: "/clear", at_ms: now - 10_000, mentions: [] },
         { kind: "notice", id: 96, notice: "restart_in_room", agent: "claude", detail: null },
       ];
@@ -1004,7 +1004,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       body = <BotBarDefaults />;
       break;
     case "drop": {
-      const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000 }];
+      const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000, steps: {} }];
       body = <Room chat={<DeskChatColumn composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;
       break;
     }

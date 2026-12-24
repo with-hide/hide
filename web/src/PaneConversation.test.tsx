@@ -81,7 +81,7 @@ it("shows the card of a session a letter names on a dwell in a tab's conversatio
   const card: DeskJob = {
     id: "pane:w1:p3", agent_id: null, pane_id: "w1:p3", title: "notes-helper", agent_kind: "codex", project: { workspace_id: "w", label: "herdr-ide" }, location: { kind: "worktree", label: "notes" },
     state: "open", activity: "working", queue_position: null, now: "노트 정리하는 중", plan: null, question: null, summary: null, pull_requests: [], outputs: [],
-    joined: false, reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
+    joined: false, reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], outputs_more: false, thread: null, bot: null,
   };
   const helper = { ...row(null), id: "helper", pane_id: "w1:p3", identity_label: "notes-helper" } as AgentRow;
   const letter = { sessionUpdate: "tool_call", toolCallId: "l1", kind: "execute", title: "hide letter send agent-7 --kind request", status: "completed", rawInput: { command: "hide letter send agent-7 --kind request" } };

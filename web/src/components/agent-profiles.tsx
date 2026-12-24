@@ -10,6 +10,7 @@ import { ChevronRightIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
+import type { AgentProfileLogin } from "../snapshot";
 import { AgentLogo } from "./agent-logo";
 import { Group, Note, Row, Status } from "./settings-rows";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogAction } from "./ui/alert-dialog";
@@ -24,7 +25,7 @@ import { Hint } from "./ui/tooltip";
 /** How an agent's definition keeps accounts apart: a folder, a name the agent owns (omp), or not at all (agy). */
 export type ProfileAccountWay = "folder" | "name" | "none";
 export type ProfileInstall = "installed" | "installing" | "failed" | "removing" | "remove_failed";
-export type ProfileLogin = "signed_in" | "signed_out" | "unknown";
+export type ProfileLogin = AgentProfileLogin;
 
 export type ProfileView = {
   id: string;

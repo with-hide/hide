@@ -4,14 +4,14 @@
 
 import type { TFunction } from "i18next";
 import { fileRefusal } from "./attachments";
-import { deskTakesMessage } from "./desk";
-import type { DeskAgent, DeskSection } from "./snapshot";
+import { deskTakesMessage, type DeskSelection } from "./desk";
+import type { DeskAgent } from "./snapshot";
 
 /**
  * The agent a box's next post goes to: the one its selection names among the agents the box offers, else none. A
  * box with none asks for one under it before anything is sent, since the core refuses that post (`no_agent`).
  */
-export function deskChosenAgent(selection: DeskSection["selection"], agents: readonly DeskAgent[]): DeskAgent | undefined {
+export function deskChosenAgent(selection: DeskSelection, agents: readonly DeskAgent[]): DeskAgent | undefined {
   return selection.agent === null ? undefined : agents.find((one) => one.id === selection.agent);
 }
 

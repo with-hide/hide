@@ -71,7 +71,7 @@ pub mod profile_cli;
 mod project_open;
 pub mod started_cores;
 pub mod wait_cli;
-// The stand-in `wsl.exe` and `hide` of `pairing_wsl`'s tests, ready before
+// The stand-ins of `pairing_wsl`'s tests and of the login item's, ready before
 // the deadlines those tests run them under.
 #[cfg(all(test, unix))]
 #[allow(dead_code)] // these tests place stand-ins and ready nothing else

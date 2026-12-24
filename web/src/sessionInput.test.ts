@@ -12,7 +12,7 @@ const session = (id: string, parent: string | null = null) => ({ id, name: id, a
 
 describe("a session's input", () => {
   it("names every session Desk's `@` lists but itself, and a child of itself stands at the top", () => {
-    const section: DeskMentions = { sessions: [session("w1:p1"), session("w1:p2", "w1:p1"), session("w1:p3")], projects: [] };
+    const section: DeskMentions = { sessions: [session("w1:p1"), session("w1:p2", "w1:p1"), session("w1:p3")], projects: [], threads: [] };
     const named = sessionMentions(section, null, "w1:p1")!;
     expect(named.sessions.map((one) => [one.id, one.parent])).toEqual([["w1:p2", null], ["w1:p3", null]]);
   });

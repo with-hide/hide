@@ -23,7 +23,7 @@ use serde_json::json;
 use super::jobs::DeskHandle;
 use crate::desk::bots::{BotMemory, DEFAULT_BOT, FolderRefused};
 use crate::latest_file::{DISK_WAIT, Written};
-use crate::model::MemoryAction;
+use crate::model::{DeskBotMemoryProblem, MemoryAction};
 use crate::recover::Resident;
 
 /// Pictures waiting to be removed, at most; past it the oldest is left
@@ -297,7 +297,7 @@ fn copy_turn(places: &Places, bot: &str) {
 pub(super) enum Switched {
     On(BotMemory),
     Off,
-    Refused(&'static str),
+    Refused(DeskBotMemoryProblem),
     Failed(String),
     Moved,
 }
@@ -325,7 +325,7 @@ fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
     let real = match crate::desk::bots::memory_folder(&places.desk, bot) {
         Ok(Some(real)) => real,
         Ok(None) | Err(FolderRefused::NotOwn(_)) => {
-            return Err(Switched::Refused("desk_bot_memory_not_own"));
+            return Err(Switched::Refused(DeskBotMemoryProblem::NotOwn));
         }
         Err(FolderRefused::Failed(error)) => return Err(Switched::Failed(error)),
     };
@@ -337,7 +337,7 @@ fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
     )
     .map_err(Switched::Failed)?;
     if identity.kind != hide_project::ProjectKind::Folder || identity.root != real {
-        return Err(Switched::Refused("desk_bot_memory_not_own"));
+        return Err(Switched::Refused(DeskBotMemoryProblem::NotOwn));
     }
     let memory = BotMemory {
         id: identity.id,

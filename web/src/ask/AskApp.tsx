@@ -55,7 +55,7 @@ import { LinkOpenContext, type LinkOpener } from "../linkOpen";
 import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
 import type { FoundAnswerPath } from "../answerPaths";
-import type { DeskAttachment, DeskItem, DeskJob, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../snapshot";
+import type { DeskAttachment, DeskItem, DeskJob, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { boxOf, EMPTY_BOX, givenBack } from "../deskBoxes";
@@ -752,7 +752,7 @@ export function AskHistory({ rows, shown, more = 0, onPick }: { rows: readonly D
   );
 }
 
-const NO_SELECTION: DeskSection["selection"] = { agent: null, model: null, effort: null, profile: null };
+const NO_SELECTION: AskPick = { agent: null, model: null, effort: null, profile: null };
 
 /** A choice whole, with the built-in profile as none, as the core keeps it. */
 const wholePick = (pick: AskPick): AskPick => ({ agent: pick.agent, model: pick.model ?? null, effort: pick.effort ?? null, profile: pick.profile && pick.profile !== "default" ? pick.profile : null });

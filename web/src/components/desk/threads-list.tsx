@@ -88,7 +88,8 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, pages, onLeave 
   const scroller = useRef<HTMLDivElement>(null);
   const start = useShellStore((s) => botOf(s.desk, bot)?.project?.id ?? null);
   const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[bot] ?? null);
-  const opened = useShellStore((s) => s.desk?.lane.bot_opened?.[bot] ?? null);
+  // The lane keeps no pick of the room's own conversation (`DeskThreadsOpened::keepable`).
+  const opened = useShellStore((s) => (s.desk?.lane.bot_opened?.[bot] ?? null) as DeskThreadsOpened | null);
   const ask = { bot, place: "all" as const, filter, opened, find };
   const going = useThreadPages({ ...ask, ongoing: true, kept: pages?.going });
   const over = useThreadPages({ ...ask, ongoing: false, kept: pages?.over });

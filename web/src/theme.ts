@@ -4,10 +4,11 @@
 
 import { ACCENT_STORED_HEX } from "./generated/accents";
 import type { ColorTheme } from "./generated/hided-ws";
+import type { ThemePreference } from "./snapshot";
 
 export type { ColorTheme };
 
-export type ThemeChoice = "system" | "light" | "dark";
+export type ThemeChoice = ThemePreference;
 export type Theme = "light" | "dark";
 
 export const THEME_CHOICES: readonly { id: ThemeChoice; label: string }[] = [

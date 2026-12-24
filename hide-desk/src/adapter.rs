@@ -36,6 +36,7 @@ use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 use hide_agent_adapter::definition::{self, Definition, MAX_ID_BYTES};
 use hide_agent_adapter::{ADAPTERS, AgentAdapter, AgentId};
 use hide_platform::programs::{self, Start};
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
@@ -271,7 +272,7 @@ impl AdapterId {
 
     /// The catalog's agents Desk speaks ACP with, in the catalog's order:
     /// the kinds every build names alike, whatever definition files add.
-    pub fn builtins() -> impl Iterator<Item = AdapterId> {
+    fn builtins() -> impl Iterator<Item = AdapterId> {
         ADAPTERS
             .iter()
             .filter(|row| row.start.is_some())
@@ -670,6 +671,21 @@ fn native(args: &[&str]) -> Route {
 impl Serialize for AdapterId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
+    }
+}
+
+/// Written as its name alone, whichever kind it is.
+impl JsonSchema for AdapterId {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "AdapterId".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        String::json_schema(generator)
     }
 }
 

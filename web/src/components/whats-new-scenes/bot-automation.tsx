@@ -75,7 +75,7 @@ function story(t: Translate) {
   const pad = (value: number) => String(value).padStart(2, "0");
   const hide: DeskBot = {
     id: BOT_ID, name: "Hide", default: true, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high",
-    selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0,
+    selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6,
   };
   const words = Object.fromEntries(WORDS.map((key) => [key, t(`whatsNewScene.botAutomation.${key}`)])) as Record<(typeof WORDS)[number], string>;
   return { hide, morning, evening, date: `${nine.getFullYear()}-${pad(nine.getMonth() + 1)}-${pad(nine.getDate())}`, words, now: Date.now() };
@@ -173,7 +173,7 @@ function talkAt(at: number, told: Story): { items: DeskItem[]; threads: DeskThre
   if (at >= MORNING) {
     const opener = { kind: "automation" as const, id: AUTOMATION.call, name: words.callName, day: "" };
     threads.push(sceneThread(THREAD.call, BOT_ID, words.callName, morning, ITEM.callMade, { opener, state: "asking", mark: "turn", last_reply_at_unix_ms: told.now }));
-    asks.push({ id: `desk:${THREAD.call}:${CALL_ITEM}`, thread: THREAD.call, bot: BOT_ID, title: words.callName, since_unix_ms: told.now, ask: { kind: "question", line: words.callRing } });
+    asks.push({ id: `desk:${THREAD.call}:${CALL_ITEM}`, thread: THREAD.call, bot: BOT_ID, title: words.callName, since_unix_ms: told.now, ask: { kind: "question", line: words.callRing }, menu: { replies: 0, unread: false, running: 0 } });
   }
   if (at >= FOUND) {
     items.push(sceneAnswer(ITEM.found, "claude", words.found, morning + MINUTE, { automation_threads: [THREAD.fare] }));

@@ -125,7 +125,7 @@ function cellsAt(at: number, asking: boolean): CellTone[] {
 
 /** The conversation by `at`: Hide's answer to the post, the operator's answer to the mission, and Hide going on. */
 function itemsAt(at: number, told: Story): DeskItem[] {
-  const reply = (id: number, text: string, minutes: number): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: told.posted + minutes * MINUTE, state: "done", thought_ms: null, mentions: [], missions: [] });
+  const reply = (id: number, text: string, minutes: number): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: told.posted + minutes * MINUTE, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
   const items: DeskItem[] = [];
   if (at >= STARTED) items.push(reply(2, told.started, 1));
   if (at >= ANSWERED) items.push({ kind: "mission_answer", id: 3, mission: MISSION_ID, question: told.question, answer: told.choices[0]!, option: 1, key: 1, at_ms: told.posted + 4 * MINUTE });

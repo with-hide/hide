@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 /// The section: absent until Desk is installed in the daemon.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskSection"))]
 pub struct DeskSnapshot {
     /// The default bot's selection (`bots[0].selection`), for a shell from
     /// before many bots.
@@ -49,6 +50,7 @@ pub struct DeskSnapshot {
 /// takes part in names it (PRD bot-other-device): never its instructions,
 /// its Memory or its projects.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskDeviceBot {
     /// `core:<device id>:bot:<its id there>`: what `lead`, `participants`,
     /// a reply's `bot`, a call's `to`, an ask's `asker` and a send's `to`
@@ -72,6 +74,7 @@ pub struct DeskDeviceBot {
 
 /// Why a bot of another device cannot be called now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskBotUnreachable {
     /// Its device is not connected: it can be called once it is.
@@ -107,6 +110,7 @@ pub const DESK_BOT_VALUE_BYTES: usize = 128;
 /// One bot as Settings, the sidebar's tiles, the room's head and the `@`
 /// menu show it (PRD Hide Bot 2 B4-B9, B28, B29).
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskBot"))]
 pub struct DeskBotSnapshot {
     pub id: String,
     pub name: String,
@@ -149,19 +153,37 @@ pub struct DeskBotSnapshot {
     pub talk_limit: u8,
     /// Its Memory switch (B25).
     pub memory: bool,
-    /// Why its Memory is not kept while the switch is on:
-    /// `desk_bot_memory_not_own` (its folder is inside another project) or
-    /// `desk_bot_memory_failed`; none when it is, or the switch is off.
-    pub memory_problem: Option<&'static str>,
+    /// Why its Memory is not kept while the switch is on; none when it is,
+    /// or the switch is off.
+    pub memory_problem: Option<DeskBotMemoryProblem>,
     /// Its threads, and its sessions still running, a mission's Conductor
     /// and workers among them, which a delete names (B28).
     pub threads: u32,
     pub running: u32,
 }
 
+/// Why a bot's Memory is not kept while its switch is on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub enum DeskBotMemoryProblem {
+    /// Its folder is a link, or inside another project.
+    #[serde(rename = "desk_bot_memory_not_own")]
+    NotOwn,
+    /// It could not be turned on; the log says why.
+    #[serde(rename = "desk_bot_memory_failed")]
+    Failed,
+    /// The bots' file has no room to keep the project its folder is.
+    #[serde(rename = "desk_bots_large")]
+    BotsLarge,
+    /// The bots' file could not be read, so nothing is kept in it.
+    #[serde(rename = "desk_bots_unreadable")]
+    BotsUnreadable,
+}
+
 /// A bot's default project as its settings show it: gone once no
 /// registered Project has its id (B9).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskBotProject {
     pub id: String,
     pub name: String,
@@ -171,12 +193,14 @@ pub struct DeskBotProject {
 /// A bot's drawn face (D-19): one of seven animals wearing Hide's green
 /// eye mask, on one of seven tile colours.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskBotLook {
     pub animal: DeskBotAnimal,
     pub color: DeskBotColor,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskBotAnimal {
     Fox,
@@ -189,6 +213,7 @@ pub enum DeskBotAnimal {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskBotColor {
     Slate,
@@ -274,6 +299,7 @@ pub struct DeskViewSnapshot {
 /// desk-own-desk D-02), and so is what each bot's room was left with
 /// (`bot_sides`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(default)]
 pub struct DeskLane {
     /// Desk's desk's width: its left edge.
@@ -356,6 +382,7 @@ pub struct DeskLane {
 /// `session`), a session beside the room (with `from`, a quick view out of
 /// that thread), or with neither, 개요; and the tab its panel stood on.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(default)]
 pub struct DeskBotSide {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -389,6 +416,7 @@ pub struct DeskBotSide {
 /// The tab a bot room's right panel stands on (mission-168, Doop
 /// `RoomPanelTabs`): 개요, a room's first, then 스레드, 파일 and 자동화.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskBotPanelTab"))]
 #[serde(rename_all = "snake_case")]
 pub enum PanelTab {
     #[default]
@@ -463,6 +491,7 @@ impl DeskLane {
 /// one registered project, or the threads none of whose sessions went to
 /// one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskBotFilter {
     Project { id: String },
@@ -474,6 +503,7 @@ pub enum DeskBotFilter {
 /// one place as `DeskOutsidePlace` names it (a connection by its id, a
 /// program by its name, the hotkey, a terminal).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadsOpened {
     Room,
@@ -510,6 +540,7 @@ impl DeskThreadsOpened {
 
 /// 한눈에's two tabs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskGlanceTab"))]
 #[serde(rename_all = "snake_case")]
 pub enum GlanceTab {
     #[default]
@@ -539,6 +570,7 @@ pub enum GlanceGroup {
 /// own (`Deserialize` below), so one a later Hide wrote in another shape
 /// starts as it would.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskGlanceFolds"))]
 pub struct GlanceFolds {
     pub turn: bool,
     pub working: bool,
@@ -631,6 +663,7 @@ pub const DESK_LANE_WIDTH_MAX: u32 = 8192;
 /// sidebar rows, so a name in a tab's conversation opens the same card on a
 /// rest as one in Desk's, Desk on or off.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionCardsSection"))]
 pub struct SessionCardsSnapshot {
     pub cards: Vec<DeskJobSnapshot>,
 }
@@ -638,6 +671,7 @@ pub struct SessionCardsSnapshot {
 /// The `desk_jobs` section: the sessions Desk started and the ones waiting
 /// in its queue, newest first (B20-B24, B36-B39).
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskJobsSection"))]
 pub struct DeskJobsSnapshot {
     pub jobs: Vec<DeskJobSnapshot>,
     /// The workers of the missions Desk's jobs conduct, as cards of their
@@ -668,6 +702,7 @@ pub struct DeskJobsSnapshot {
 /// 한눈에: the sessions Desk started and the ones the operator opened beside
 /// Desk, and the Views they and Desk's own agent opened.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskGlance"))]
 pub struct DeskGlanceSnapshot {
     /// The sessions by pane, the newest first, at most 32 (Desk's store
     /// keeps them, `Stored::glance`); each has its card in `jobs`, `workers`
@@ -688,6 +723,7 @@ pub struct DeskGlanceSnapshot {
 
 /// One View 한눈에 lists, with the session that opened it last.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskGlanceFile {
     #[serde(flatten)]
     pub output: DeskJobOutput,
@@ -707,6 +743,7 @@ pub struct DeskGlanceFile {
 
 /// A chip's gone pane and the pane its session runs in now.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskMoved"))]
 pub struct DeskMovedSnapshot {
     /// The pane the conversation's chips name it by.
     pub pane_id: String,
@@ -718,6 +755,7 @@ pub struct DeskMovedSnapshot {
 /// chip, its hover card and its read-only thread draw, and where `이어서
 /// 하기` resumes it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskRecord"))]
 pub struct DeskRecordSnapshot {
     /// The pane the conversation's chips name it by.
     pub pane_id: String,
@@ -742,6 +780,7 @@ pub struct DeskRecordSnapshot {
 
 /// One session Desk started, or one waiting to start.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskJob"))]
 pub struct DeskJobSnapshot {
     /// The spawn's intent, stable from the queue to the end.
     pub id: String,
@@ -812,12 +851,14 @@ pub struct DeskJobSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskJobProject {
     pub workspace_id: Option<String>,
     pub label: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskJobLocation {
     pub kind: DeskJobLocationKind,
     /// The branch or worktree folder the card's ⌂ names.
@@ -825,6 +866,7 @@ pub struct DeskJobLocation {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobLocationKind {
     Checkout,
@@ -832,12 +874,14 @@ pub enum DeskJobLocationKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskJobPlan {
     pub done: usize,
     pub total: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskOutput"))]
 pub struct DeskJobOutput {
     pub id: String,
     pub kind: DeskOutputKind,
@@ -859,12 +903,14 @@ pub struct DeskJobOutput {
 
 /// A pull request the job's session holds or made, as its PR mark draws it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskPullRequest {
     pub number: u32,
     pub state: crate::model::PrState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskOutputKind {
     Image,
@@ -877,6 +923,7 @@ pub enum DeskOutputKind {
 /// chip's colour is the screen's, from `status` and `turn`, by the rule
 /// every mission chip follows.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskMission"))]
 pub struct DeskJobMission {
     pub id: String,
     pub title: String,
@@ -908,6 +955,7 @@ pub enum DeskMissionTurn {
 /// move, or the archive. What its agent does is [`DeskJobActivity`], a
 /// separate fact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobState {
     Queued,
@@ -933,6 +981,7 @@ pub enum DeskJobState {
 
 /// What a job's agent does, as its session's sidebar row reads it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobActivity {
     Working,
@@ -965,6 +1014,7 @@ impl DeskJobActivity {
 
 /// What an asking job waits on the operator for (D-75).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskAskKind {
     Question,
@@ -1003,6 +1053,7 @@ impl DeskJobSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobReason {
     SpawnFailed,
@@ -1012,6 +1063,7 @@ pub enum DeskJobReason {
 /// Why a job's start failed, grouped by what the operator can do about it;
 /// the start's own code goes to the diagnostic log.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobFailure {
     /// The device it was asked of was not connected.
@@ -1090,6 +1142,7 @@ impl DeskJobFailure {
 /// is absent until it has ever sent a list, with why in `unread`, and its
 /// list empty while its open session has sent none.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskCommands"))]
 pub struct DeskCommandsSnapshot {
     pub lists: std::collections::BTreeMap<AdapterId, Vec<hide_desk::commands::Command>>,
     /// Why each of Desk's agents absent from `lists` has no list yet, which
@@ -1100,6 +1153,7 @@ pub struct DeskCommandsSnapshot {
 
 /// Why an agent has no command list yet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskCommandsUnread {
     /// Hide is reading it, or will once the agent is in place.
@@ -1123,6 +1177,7 @@ pub enum DeskCommandsUnread {
 /// The `desk_mentions` section, the `@` menu: recent sessions, then
 /// projects (B18).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskMentions"))]
 pub struct DeskMentionsSnapshot {
     pub sessions: Vec<DeskMentionSession>,
     pub projects: Vec<DeskMentionProject>,
@@ -1137,6 +1192,7 @@ pub const DESK_MENTION_THREADS: usize = 200;
 /// A thread in the `@` menu: its number, title, first post and state
 /// (`deskMentionThread` in `contracts/hided-ws.schema.json`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskMentionThread {
     pub number: u64,
     /// The bot whose room it is in (PRD Hide Bot 2 D-18, B15).
@@ -1151,6 +1207,7 @@ pub struct DeskMentionThread {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskMentionSession {
     pub id: String,
     pub name: String,
@@ -1170,6 +1227,7 @@ pub struct DeskMentionSession {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskMentionProject {
     pub id: String,
     pub name: String,
@@ -1181,7 +1239,6 @@ pub struct DeskMentionProject {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskSelection {
-    #[cfg_attr(test, schemars(with = "Option<String>"))]
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -1196,6 +1253,7 @@ pub struct DeskSelection {
 /// start panel's agent menu lists for a pane, with why a bot's session
 /// cannot open in it now.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskAgentProfile"))]
 pub struct DeskAgentProfileSnapshot {
     /// The catalog distinguishes a confirmed sign-in from an unknown
     /// profile state. Neither prevents a pick in the box.
@@ -1212,11 +1270,10 @@ pub struct DeskAgentProfileSnapshot {
     pub login_blocked: bool,
 }
 
-/// Why a bot's session cannot open in a profile
-/// (`contracts/snapshot-wire-enums.json`: `desk_profile_refusal`), the one
-/// judgment the box, a pick and a turn's start read
-/// (`Runtime::desk_profile_refusal`).
+/// Why a bot's session cannot open in a profile, the one judgment the box, a
+/// pick and a turn's start read (`Runtime::desk_profile_refusal`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskProfileRefusal {
     /// This machine no longer lists it, or keeps no profiles.
@@ -1246,6 +1303,7 @@ impl DeskProfileRefusal {
 /// One agent of Desk's bar: an agent switched on in Hide's catalog that Desk
 /// speaks ACP with (D-79), or the selected one after it was switched off.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskAgent"))]
 pub struct DeskAgentSnapshot {
     pub id: AdapterId,
     /// The catalog's name for it (`Claude Code`, `omp`), or the name its
@@ -1277,6 +1335,7 @@ pub struct DeskAgentSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskChoice"))]
 pub struct DeskChoiceSnapshot {
     pub id: String,
     pub label: String,
@@ -1290,6 +1349,7 @@ pub struct DeskChoiceSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskAgentState {
     /// Not looked at yet.
@@ -1334,6 +1394,7 @@ pub enum DeskHostState {
 /// files go together, whether it waits from the start or came back first in
 /// line because the agent never took it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskQueuedMessage {
     pub id: u64,
     pub text: String,
@@ -1395,6 +1456,7 @@ pub struct DeskQueuedMessage {
 
 /// A waiting message as a page shows it: what can be done with it now.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskWaitingMessage {
     #[serde(flatten)]
     pub message: DeskQueuedMessage,
@@ -1406,11 +1468,12 @@ pub struct DeskWaitingMessage {
     pub delivering: bool,
     /// Why it did not go, as a session's waiting line says it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub failure: Option<&'static str>,
+    pub failure: Option<crate::input_queue::Failure>,
 }
 
 /// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskHotkeyAsk {
     /// The window it was asked over; none when it was sent without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1428,6 +1491,7 @@ pub const DESK_QUEUED_MAX: usize = 8;
 
 /// One line of the conversation, kept in Desk's store as it is sent.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskItem {
     /// The next placement starts a separate conversation on the same record.
@@ -1502,6 +1566,7 @@ pub enum DeskItem {
         compactions: Vec<DeskCompaction>,
         /// Written for a screen from before `lines`, read by nothing now.
         #[serde(default, skip_deserializing)]
+        #[cfg_attr(test, schemars(with = "std::collections::BTreeMap<String, u8>"))]
         steps: OldSteps,
         /// The sessions the reply names as `@session(<id> <name>)`, each a
         /// chip.
@@ -1807,6 +1872,7 @@ pub enum DeskItem {
 
 /// The usage limit a turn ran into, as far as its agent says it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskLimit {
     /// The agent whose account it is.
     pub agent: AdapterId,
@@ -1828,6 +1894,7 @@ pub struct DeskLimit {
 /// The work of a bot of another device that went when its device stopped
 /// (PRD bot-other-device, 화면 5): on the question Hide asks about it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskLostWork {
     /// When this machine heard of it.
     pub at_unix_ms: u64,
@@ -1835,6 +1902,7 @@ pub struct DeskLostWork {
 
 /// The session a bot's ask is about (PRD Hide Bot 2 B18: `세션으로 가기`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskAskSession {
     /// The session's registration, none while it is still starting.
     #[serde(default)]
@@ -1846,6 +1914,7 @@ pub struct DeskAskSession {
 /// The answer to a bot's ask (B18, B46): the operator's, or a connection's
 /// that replied first (PRD external-connections B12).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskAskAnswer {
     /// The choice pressed, by its place; none for words of their own.
     #[serde(default)]
@@ -2044,6 +2113,7 @@ impl DeskItem {
 /// (PRD desk-2-ui B41): its name and size as the composer showed them, and
 /// the path the window's hided staged it at, which the agent was given.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskAttachment {
     pub name: String,
     pub bytes: u64,
@@ -2055,6 +2125,7 @@ pub struct DeskAttachment {
 /// external-connections D-27, B15). An outside connection reads it as a path
 /// of the core's machine, a device's file copied into Hide Bot's files.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskReplyFile {
     pub device: String,
     pub root: String,
@@ -2068,6 +2139,7 @@ pub const DESK_REPLY_FILES: usize = 8;
 /// A session or project the operator named with `@`; the message's text
 /// holds it as `@session(<id> <name>)` or `@project(<path> <name>)`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskMention {
     pub kind: DeskMentionKind,
     pub id: String,
@@ -2077,6 +2149,7 @@ pub struct DeskMention {
 /// A session a line of the conversation names, drawn as a chip with the
 /// row's mark as the sidebar draws it now.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskSessionChip {
     pub pane_id: String,
     pub name: String,
@@ -2089,6 +2162,7 @@ pub struct DeskSessionChip {
 /// A mission a reply names: its id, and the title the reply wrote, shown
 /// while the app holds no mission of that id.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskMissionMention {
     pub id: String,
     pub title: String,
@@ -2097,12 +2171,14 @@ pub struct DeskMissionMention {
 /// An automation a reply names (PRD bot-automation B7): its id, and the name
 /// the reply wrote, shown while the app holds no automation of that id.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskAutomationMention {
     pub id: String,
     pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskMentionKind {
     Session,
@@ -2115,12 +2191,14 @@ pub enum DeskMentionKind {
 /// its program ending under it (`exited`), and how long it worked, from the
 /// message that began it, else its start, to the end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskReplyEnd {
     pub reason: crate::model::SessionEnd,
     pub worked_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskReplyState {
     Done,
@@ -2129,6 +2207,7 @@ pub enum DeskReplyState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskCardKind {
     Command,
@@ -2149,6 +2228,7 @@ pub type DeskOptionKind = hide_desk::permission::ChoiceKind;
 /// Esc or Ctrl-C. Which choice it picked is not named: nothing the core holds
 /// establishes the row its keys landed on (operator 2026-12-04).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskAnswered {
     Typed,
@@ -2157,6 +2237,7 @@ pub enum DeskAnswered {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskApprovalState {
     Waiting,
@@ -2172,6 +2253,7 @@ pub enum DeskApprovalState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskNotice {
     /// The agent's adapter is being installed.
@@ -2224,10 +2306,12 @@ pub enum DeskNotice {
     /// store written by another (`blocked` and `no_ask_mode` before D-92):
     /// reading the store drops it, so it is never sent.
     #[serde(other)]
+    #[cfg_attr(test, schemars(skip))]
     Retired,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskLocation {
     /// The agent picks per task, as its instructions say.
@@ -2243,6 +2327,7 @@ pub enum DeskLocation {
 /// it is; the store writes it through [`settings_file`], which keeps the
 /// fields an older Hide reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskSettings {
     /// Settings › Bots' Hide Bot switch: on for an install that never saved
     /// Desk's settings, and as saved otherwise (PRD external-connections
@@ -2377,6 +2462,7 @@ pub(crate) mod settings_file {
 
 /// The replies being written: each running turn's text so far.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskLive"))]
 pub struct DeskLiveSnapshot {
     /// Each thread's turn being written, by thread number (PRD
     /// hide-bot-threads D-06).
@@ -2389,6 +2475,7 @@ pub struct DeskLiveSnapshot {
 /// The boxes whose seat's process opens while they are written in, before
 /// any post of theirs (mission-132): each says `준비 중` until it is ready.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskOpening {
     /// Threads' reply boxes, by number.
     pub threads: Vec<u64>,
@@ -2405,6 +2492,7 @@ impl DeskOpening {
 /// What Desk's agent does with its newest tool call, in the working line's
 /// words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskStepKind {
     Sessions,
@@ -2435,6 +2523,7 @@ impl From<hide_desk::permission::Step> for DeskStepKind {
 /// words at every line, draws the turn as it did (mission-124
 /// compaction-line).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskCompaction {
     pub at: usize,
     pub before: usize,
@@ -2448,6 +2537,7 @@ pub struct DeskCompaction {
 /// there and folds the calls between them as a session's thread folds its
 /// own (`conversationTurns` in `web/src/components/conversation/rows.ts`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskTurnLine {
     /// A tool call in the shape a session's thread keeps it: an ACP
@@ -2457,7 +2547,11 @@ pub enum DeskTurnLine {
     /// session reader's `bg:<task>` update, which no ACP stream carries
     /// (`crate::desk::kept_mark`). An `agent_message_chunk` here is
     /// the agent's progress before a call, kept at its place on the rail.
-    Tool { at: usize, call: serde_json::Value },
+    Tool {
+        at: usize,
+        #[cfg_attr(test, schemars(with = "super::session_thread::ThreadUpdate"))]
+        call: serde_json::Value,
+    },
     /// A thought the agent showed, its pieces joined and cut at
     /// `crate::desk::MAX_THOUGHT_BYTES`.
     Thought { at: usize, text: String },
@@ -2556,6 +2650,7 @@ pub enum DeskThreadState {
 
 /// Why a thread's agent cannot take a reply now (D-10).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadBlocked {
     AgentOff,
@@ -2571,6 +2666,7 @@ pub enum DeskThreadBlocked {
 /// started in Hide (E3). Its line's `source` says so; a thread with none is
 /// an ordinary thread.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadSource {
     /// Asked with the hotkey from the small window over another app.
@@ -2595,6 +2691,7 @@ pub enum DeskThreadStart {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadOpenedBy {
     Operator,
@@ -2603,6 +2700,7 @@ pub enum DeskThreadOpenedBy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadAskedIn {
     Conversation,
@@ -2612,6 +2710,7 @@ pub enum DeskThreadAskedIn {
 /// The item id survives paging and archival. The opener and the place
 /// work was requested are independent of the author of that item.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadOrigin {
     pub conversation: u64,
     pub item: u64,
@@ -2630,6 +2729,7 @@ pub const DESK_CONTEXT_BYTES: usize = 128 * 1024;
 /// connection. A thread's opener (D-20) is its first post's author, which
 /// the threads' index keeps beside its title.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadOpener {
     Operator {
@@ -2748,6 +2848,7 @@ impl DeskThreadOpener {
 /// words once Markdown marks are dropped the row draws; or for a reply with
 /// no words its session card or handed letter.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadPreview {
     Text { text: String },
@@ -2757,6 +2858,7 @@ pub enum DeskThreadPreview {
 
 /// One thread as the center list and every reader of it shows it (D-16).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadRow {
     pub number: u64,
     /// The bot whose room it is in (PRD Hide Bot 2 D-06).
@@ -2963,6 +3065,7 @@ impl DeskThreadRow {
 
 /// The device a thread waits for ([`DeskThreadRow::reconnecting`]).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskReconnecting {
     pub device_id: String,
     pub device: String,
@@ -2970,6 +3073,7 @@ pub struct DeskReconnecting {
 
 /// A bot taking part in a thread (PRD bot-to-bot-talk 3, 4).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadParticipant {
     pub bot: String,
     pub role: DeskParticipantRole,
@@ -2980,6 +3084,7 @@ pub struct DeskThreadParticipant {
 
 /// How a bot takes part in a thread.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskParticipantRole {
     /// It takes the person's messages with no `@` in its own seat.
@@ -2993,6 +3098,7 @@ pub enum DeskParticipantRole {
 
 /// A thread's talk between bots as every screen draws it (PRD 3, 4).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadTalk {
     /// The calls it made, `주고받기 used / total`.
     pub used: u32,
@@ -3025,6 +3131,7 @@ pub struct DeskThreadTalk {
 
 /// A bot's message that woke another bot in a thread (PRD 3, `@로 깨움 · k`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskCall {
     /// The bot it woke, by id.
     pub to: String,
@@ -3036,6 +3143,7 @@ pub struct DeskCall {
 /// ([`DeskThreadRow::child_work`]), read by the same pass that reads its
 /// state (`SpawnedFacts`), so its lines and its dot never disagree.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadChildWork {
     /// The missions its line records that are still open (planning, running
     /// or waiting on a merge), those that ask the operator first, the one
@@ -3064,6 +3172,7 @@ impl DeskThreadChildWork {
 /// while it waits in Desk's queue or starts), its name and agent, and what
 /// it waits for.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadChildSession {
     /// Its card's id, the spawn's intent.
     pub job: String,
@@ -3101,6 +3210,7 @@ pub const DESK_THREAD_MADE_PULLS: usize = 12;
 /// holds it. Each list has what the operator would still act on first
 /// (`made.rs`, `Gather::done`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadMade {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<DeskThreadOutput>,
@@ -3127,6 +3237,7 @@ impl DeskThreadMade {
 /// One View a thread's sessions or its bot opened, with the project of the
 /// session that opened it, which a press opens it in; none for the bot's.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadOutput {
     #[serde(flatten)]
     pub output: DeskJobOutput,
@@ -3137,6 +3248,7 @@ pub struct DeskThreadOutput {
 /// One pull request a thread's sessions made, with the pane of the session
 /// whose list holds it, which a press opens it as.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadPull {
     #[serde(flatten)]
     pub pull: crate::agent_state::work::family::SessionPull,
@@ -3152,6 +3264,7 @@ pub struct DeskThreadPull {
 /// (`runtime/desk/record.rs`); an agent whose record marks no background
 /// work has none. Absent while empty.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskRunningWork {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub subagents: u32,
@@ -3181,6 +3294,7 @@ impl DeskRunningWork {
 /// machine's the catalog no longer lists (`GoneProjects`, the one judge; a
 /// device's never is), which a screen draws dimmed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadProject {
     pub id: String,
     pub label: String,
@@ -3192,6 +3306,7 @@ pub struct DeskThreadProject {
 /// page of a thread (`tally::phone::bot_thread`), which reads its question in
 /// this one shape.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadAskKind {
     /// A card waits; it stays until it is answered or closed.
@@ -3242,6 +3357,7 @@ pub enum DeskThreadAskKind {
 /// A Hide Bot thread's Needs You line (D-29), by thread, oldest first; the
 /// scope's `desk_asks` counts it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadAsk {
     /// The ask's own name, `desk:<thread>:<item>`, the item being the
     /// waiting card's or the reply read as a question: a new card or a new
@@ -3294,6 +3410,7 @@ pub struct DeskThreadAsk {
 /// stands until it is answered or put away. The core decides what is on the
 /// list and in what order (`Runtime::desk_checks`), and every screen draws it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskCheck {
     /// Its own name. A thread's is `desk:<thread>:<item>`, the name the
     /// thread's own `확인할 것` lists it by and `desk_ask_fold` takes.
@@ -3334,6 +3451,7 @@ pub struct DeskCheck {
 /// 내 차례 line has too keep that line's fields ([`DeskThreadAskKind`]), so a
 /// screen words both alike.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskCheckKind {
     /// The question whole, answered by a choice or in the operator's words,
@@ -3397,6 +3515,7 @@ pub enum DeskCheckKind {
 /// The menu facts for each ask/resting row, including the ones beyond
 /// the thread row cap. The phone ask projection does not use these.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadAskMenu {
     pub replies: u32,
     pub unread: bool,
@@ -3412,6 +3531,7 @@ pub struct DeskThreadAskMenu {
 /// lists of the same names hold them. Counted in one place,
 /// `desk_thread_counts` (`hide-core/src/runtime/desk/threads.rs`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadCounts {
     pub asking: u32,
     pub reads: u32,
@@ -3422,6 +3542,7 @@ pub struct DeskThreadCounts {
 /// them (D-11, D-16, D-18, D-29). A thread's body is read by a window's own
 /// call, never sent here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadsSection {
     /// The newest threads, at most [`DESK_THREAD_ROWS`], oldest first.
     pub rows: Vec<DeskThreadRow>,
@@ -3488,6 +3609,7 @@ pub struct DeskThreadsSection {
 /// One bot's threads, over all of them, not only the rows the section
 /// carries.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskBotThreads {
     pub bot: String,
     /// The lasting conversation's number, even before it has a row.
@@ -3550,6 +3672,7 @@ pub struct DeskBotThreads {
 /// `room` and `automation` add up to `listed`, and `outside` counts what was
 /// written from outside, the hotkey's conversations among it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskOpenedCounts {
     pub room: u32,
     pub automation: u32,
@@ -3560,6 +3683,7 @@ pub struct DeskOpenedCounts {
 /// threads came from there. A connection that was cut stays while it has a
 /// thread.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskOutsidePlace {
     /// The hotkey, a connection, a program of this computer or a terminal.
     pub place: DeskThreadSource,
@@ -3587,6 +3711,7 @@ pub const DESK_OUTSIDE_PLACES: usize = 32;
 /// that worked in none, with how many of the bot's threads worked there and
 /// the newest of them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskBotPart {
     /// None for `프로젝트 없음`.
     pub project: Option<DeskThreadProject>,
@@ -3602,6 +3727,7 @@ pub struct DeskBotPart {
 
 /// A thread in a part of 개요 as its row there draws it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskPartThread {
     pub number: u64,
     pub title: String,
@@ -3639,6 +3765,7 @@ pub const DESK_HOTKEY_ROWS: usize = 20;
 
 /// One turn being written, per thread, in `desk_live.threads`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskLiveTurn {
     pub text: String,
     pub started_at_ms: u64,
@@ -3969,6 +4096,7 @@ pub struct DeskThreadSend {
 /// reader named it (`DeskThreadSend::picked`), each field at most
 /// [`DESK_PICKED_BYTES`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeskPicked {
     pub app: String,
@@ -4127,6 +4255,7 @@ pub enum DeskThreadsPlace {
 /// it; with `part`, a find goes on in that same thread, from that part of
 /// its record back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadSpot {
     pub at_unix_ms: u64,
@@ -4137,6 +4266,7 @@ pub struct DeskThreadSpot {
 
 /// A page of [`DeskThreadsRead`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadsPage {
     /// The one that moved last first.
     pub rows: Vec<DeskThreadRow>,
@@ -4162,6 +4292,7 @@ pub struct DeskThreadsPage {
 
 /// The line of a thread a find's words stand in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadHit {
     pub thread: u64,
     /// The message it is in, which a press opens the thread at; none for a
@@ -4207,6 +4338,7 @@ pub struct DeskThreadTopic {
 /// none otherwise, or when no turn was under way. The message leaves the
 /// thread once the window says its box holds it ([`DeskThreadStopTaken`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadStopped {
     pub back: Option<DeskThreadCancelled>,
     /// That message's item, which `stop_taken` names; none with no `back`.
@@ -4233,12 +4365,14 @@ pub struct DeskThreadStopTaken {
 /// What a listed session delegated follows `hide agent end`'s rule and runs
 /// on.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadEnding {
     pub sessions: Vec<DeskThreadEndingSession>,
 }
 
 /// A session `세션도 끝내기` ends, as its sidebar row shows it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadEndingSession {
     pub pane_id: String,
     pub title: String,
@@ -4289,6 +4423,7 @@ pub struct DeskThreadSent {
 
 /// The first post, whole.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskThreadHead"))]
 pub struct DeskThreadHeadSnapshot {
     pub author: DeskThreadOpener,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -4305,6 +4440,7 @@ pub struct DeskThreadHeadSnapshot {
 /// A quotation from the message a thread was opened on, read from its
 /// conversation even if the message is now in an older part.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskStartingMessage {
     pub item: u64,
     pub author: DeskThreadOpener,
@@ -4317,6 +4453,7 @@ pub struct DeskStartingMessage {
 
 /// A session the thread started, with its card while Hide Bot shows one.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskThreadSpawned"))]
 pub struct DeskThreadSpawnedSnapshot {
     pub job_id: String,
     pub pane_id: Option<String>,
@@ -4327,6 +4464,7 @@ pub struct DeskThreadSpawnedSnapshot {
 /// items (or those before `before`), what waits, the sessions it started
 /// and the cards of the sessions its items name.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadPage {
     pub row: DeskThreadRow,
     pub agent: Option<AdapterId>,
@@ -4425,6 +4563,7 @@ pub struct DeskThreadPage {
 /// D-31, B8, B13, B27, B29): the first four the thread says, the rest the
 /// connection and Hide Bot, and `timeout` after [`DESK_WAIT_MS`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskWaitEnd {
     /// A reply came after the item read through, and the thread's agent has
@@ -4457,6 +4596,7 @@ pub const DESK_CONNECTION_IN_FLIGHT: usize = DESK_QUEUED_MAX;
 /// How full a Hide Bot thread's session context is: `used` tokens of its
 /// model's window, `size`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskContextUsage {
     pub used: u64,
     pub size: u64,
@@ -4478,6 +4618,7 @@ pub const DESK_THREAD_PAGE_BYTES: usize = 256 * 1024;
 
 /// Older threads, oldest first, at most [`DESK_THREAD_ROWS`].
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadListPage {
     pub rows: Vec<DeskThreadRow>,
     pub more: bool,
@@ -4735,6 +4876,7 @@ pub struct DeskThreadNewest {
 
 /// A cancelled post, given back to the box.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadCancelled {
     pub text: String,
     pub mentions: Vec<DeskMention>,

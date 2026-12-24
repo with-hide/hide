@@ -32,7 +32,7 @@ export function sessionMentions(section: DeskMentions | null, rest: SnapshotRest
     sessions: kept.map((session) => (session.parent !== null && !ids.has(session.parent) ? { ...session, parent: null } : session)),
     projects: section.projects,
     // This machine's Hide Bot threads, in a pane of this machine alone (`threadsLand`, mission-132).
-    ...(section.threads && threadsLand(rest, paneId) ? { threads: section.threads } : {}),
+    threads: threadsLand(rest, paneId) ? section.threads : [],
   };
 }
 

@@ -10,7 +10,7 @@ const job = (extra: Partial<DeskJob>): DeskJob => ({
   id: "intent-1", agent_id: "agent-1", pane_id: "w1:p2", title: "파리크라상 교육 자료 구성안", agent_kind: "claude", project: { workspace_id: "w", label: "creator" }, location: { kind: "worktree", label: "desk-parikrasang-plan" },
   state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
   reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
-  ...extra,
+  outputs_more: false, thread: null, bot: null, ...extra,
 });
 
 function expectHint(extra: Partial<DeskJob>, hint: string) {

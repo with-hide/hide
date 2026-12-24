@@ -706,12 +706,12 @@ export const BOT_AGENT: DeskAgent = { id: "claude", label: "Claude Code", state:
 
 /** A bot as the core lists it, answering with Claude Code by its settings; `part` gives its look, start folder and counts. */
 export function deskBot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
-  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: BOT_SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
+  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: BOT_SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6, ...part };
 }
 
 /** What every page of a bot's thread carries besides its row, head and items: the agent it answers with, and nothing queued or recorded. */
 export const THREAD_PAGE = {
-  agent: "claude", model: null, effort: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, records: [], gone_threads: [],
+  agent: "claude", model: null, effort: null, profile: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, records: [], gone_threads: [],
 } as const satisfies Partial<DeskThreadPage>;
 
 /** A bot's last seven days as the core counts them, a little each day, so 개요's week line reads as it does for a bot at work. */

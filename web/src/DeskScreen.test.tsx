@@ -12,7 +12,8 @@ import type { DeskAgent, DeskItem, DeskJob, DeskOption, DeskOutput } from "./des
 import { DeskScreen, DeskSettingsPage } from "./DeskScreen";
 import { BotWindows } from "./BotWindows";
 import { clientI18n } from "./i18n/translator";
-import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadAsk, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, DetailItem, InputQueueCleared, Mission, SnapshotRest } from "./snapshot";
+import { wireWords } from "../test/wireWords";
+import type { DeskAttachment, DeskBot, DeskBotMemoryProblem, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadAsk, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, DetailItem, InputQueueCleared, Mission, SnapshotRest } from "./snapshot";
 import { threadRowMenu } from "./components/desk/thread-row-menu";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -72,7 +73,7 @@ vi.mock("./MarkdownText", async (load) => {
   return { ...real, MarkdownText: (props: Parameters<typeof real.MarkdownText>[0]) => { drawn.words += 1; return real.MarkdownText(props); } };
 });
 
-const NO_GLANCE = { sessions: [], files: [] };
+const NO_GLANCE = { sessions: [], files: [], bot_files_more: {} };
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;
@@ -131,24 +132,24 @@ const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => (
 const threadRowOf = (body: Thread, rev: number): DeskThreadRow => ({
   number: 1, opener: { kind: "operator" }, origin: { conversation: TALK, item: 2, opened_by: "bot", asked_in: "conversation" }, at_unix_ms: 0, last_at_unix_ms: 0, agent: "claude", title: body.head.text, text: body.head.text, text_cut: false, files: body.head.attachments.length, attachments: body.head.attachments.slice(0, 3),
   preview: null, summary: null, replies: body.items.filter((item) => item.kind === "reply").length, sessions: spawnedJobs(body).length, state: body.state, wait: null, unread: false, mark: "quiet", mark_read: false, blocked: body.blocked, rev,
-  ...body.row,
+  bot: "hide", projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: 0, ...body.row,
 });
 const spawnedJobs = (body: Thread) => body.items.flatMap((item) => (item.kind === "job" ? [item.job_id] : []));
 /** The bot's lasting conversation: a message, and the answer thread 1 was started from. */
 const TALK = 4_503_599_627_370_497;
 const talkRow = (rev: number): DeskThreadRow => ({ ...threadRowOf(thread(), rev), number: TALK, source: "conversation", origin: undefined, title: "Hide", text: "look into it" });
 const talkPage = (rev: number): DeskThreadPage => ({
-  ...pageOf(thread([{ kind: "reply", id: 2, agent: "claude", text: "I opened a thread for it.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] }], { head: { text: "look into it", mentions: [], attachments: [] } }), rev), row: talkRow(rev),
+  ...pageOf(thread([{ kind: "reply", id: 2, agent: "claude", text: "I opened a thread for it.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }], { head: { text: "look into it", mentions: [], attachments: [] } }), rev), row: talkRow(rev),
 });
 const threadsOf = (body: Thread | null, rev: number): DeskThreadsSection => ({
-  ...(body ? { bots: [{ bot: "hide", conversation: talkRow(rev), unread: false, turn: false, counts: { asking: 0, reads: 0, active: 0 }, more: false }] } : {}),
+  sources: [], resting: [], reads: [], bots: [], ...(body ? { bots: [{ bot: "hide", conversation: talkRow(rev), unread: false, turn: false, counts: { asking: 0, reads: 0, active: 0 }, more: false, desk: TALK, rows_rev: 1, parts: [], listed: 0, opened: { room: 0, automation: 0, outside: 0 }, outside: [], outside_unread: false }] } : {}),
   rows: body ? [threadRowOf(body, rev)] : [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false,
 });
 /** What a `read` answers, as `thread_call.rs` builds it: the head apart from the items, a pause or hold only over waiting lines, and the thread's sessions with the cards the snapshot holds now. */
 const pageOf = (body: Thread, rev: number): DeskThreadPage => {
   const cards = useShellStore.getState().deskJobs?.jobs ?? [];
   return {
-    row: threadRowOf(body, rev), agent: "claude", model: null, effort: null, head: { item: 1, ...body.head, at_unix_ms: 0 }, items: body.items, more: false,
+    row: threadRowOf(body, rev), agent: "claude", model: null, effort: null, head: { item: 1, author: { kind: "operator" }, ...body.head, at_unix_ms: 0 }, items: body.items, more: false,
     queued: body.queued, queued_max: 8, queued_paused: body.paused && body.queued.length > 0, queued_held: body.held && body.queued.length > 0, queued_cleared: body.cleared,
     spawned: spawnedJobs(body).map((id) => {
       const card = cards.find((one) => one.id === id) ?? null;
@@ -157,13 +158,13 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
     cards: [], records: body.records ?? [], gone_threads: body.gone ?? [],
     ...(body.question ? { question: body.question } : {}),
     ...(body.folds ? { question_folds: true } : {}),
-    ...(body.heldQuestion ? { held_question: body.heldQuestion } : {}),
+    profile: null, ...(body.heldQuestion ? { held_question: body.heldQuestion } : {}),
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
 const writingNow = (turn: Partial<DeskLiveTurn> | null): DeskLive | null => {
   if (!turn) return null;
-  const live: Pick<DeskLive, "threads"> = { threads: { 1: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [], ...turn } } };
+  const live: Pick<DeskLive, "threads"> = { threads: { 1: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 1, ...turn } } };
   return live as DeskLive;
 };
 
@@ -375,7 +376,7 @@ describe("Hide Bot's room", () => {
   const enter = (at: string) => press(`${at} [data-desk-composer-dimmed]`);
   /** Thread 1 open on six replies beside eleven more threads, every one's line in the conversation. */
   const manyDrawn = async () => {
-    const replies: DeskItem[] = Array.from({ length: 6 }, (_, n) => ({ kind: "reply", id: n + 2, agent: "claude", text: `**Answer ${n}** with \`code\`\n\n\`\`\`ts\nconst at = ${n};\n\`\`\``, at_ms: n, state: "done", thought_ms: null, mentions: [], missions: [] }));
+    const replies: DeskItem[] = Array.from({ length: 6 }, (_, n) => ({ kind: "reply", id: n + 2, agent: "claude", text: `**Answer ${n}** with \`code\`\n\n\`\`\`ts\nconst at = ${n};\n\`\`\``, at_ms: n, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }));
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread(replies));
     const others = Array.from({ length: 11 }, (_, n) => ({ ...threadRowOf(thread(), rev), number: n + 2, unread: true, mark: "done" as const, title: `post ${n + 2}`, text: `post ${n + 2}` }));
@@ -480,7 +481,7 @@ describe("Hide Bot's room", () => {
     const moved = Date.now();
     const row = (number: number, minutes: number) => ({ ...threadRowOf(thread(), 1), number, title: `post ${number}`, text: `post ${number}`, state: "done" as const, mark: "quiet" as const, unread: false, last_at_unix_ms: moved - minutes * 60_000 });
     const counts = { asking: 0, reads: 0, active: 0 };
-    const section = { ...threadsOf(null, 1), rows: [row(3, 1), row(4, 90), row(5, 40), row(6, 5)], bots: [{ bot: "hide", unread: false, turn: false, more: false, listed: 4, outside: [], counts }], counts, asking: [], reads: [], active: [], asks: [] };
+    const section = { ...threadsOf(null, 1), rows: [row(3, 1), row(4, 90), row(5, 40), row(6, 5)], bots: [{ bot: "hide", unread: false, turn: false, more: false, listed: 4, outside: [], counts, desk: TALK, conversation: null, rows_rev: 1, parts: [], opened: { room: 4, automation: 0, outside: 0 }, outside_unread: false }], counts, asking: [], reads: [], active: [], asks: [] };
     await act(async () => useShellStore.setState({ deskThreads: section }));
     const listed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-recent] [data-desk-thread-row]")].map((line) => line.dataset.deskThreadRow);
     expect(listed()).toEqual(["3", "6", "5"]);
@@ -504,8 +505,8 @@ describe("Hide Bot's room", () => {
     await render(withBots());
     expect(document.body.querySelector("[data-desk-head-now], [data-desk-now-group]")).toBeNull();
     const row = (number: number, over: Partial<DeskThreadRow>) => ({ ...threadRowOf(thread(), 1), number, title: `post ${number}`, text: `post ${number}`, ...over });
-    const minutes = (count: number) => ({ last_at_unix_ms: Date.now() - count * 60_000 });
-    const ask: DeskThreadAsk = { id: "desk:3:4", thread: 3, title: "post 3", since_unix_ms: Date.now() - 190_000, ask: { kind: "question", line: "PRD에 넣을까요?" } };
+    const minutes = (count: number) => ({ last_at_unix_ms: Date.now() - count * 60_000, moved_at_unix_ms: Date.now() - count * 60_000 });
+    const ask: DeskThreadAsk = { id: "desk:3:4", thread: 3, title: "post 3", since_unix_ms: Date.now() - 190_000, ask: { kind: "question", line: "PRD에 넣을까요?" }, bot: "hide", menu: { replies: 0, unread: false, running: 0 } };
     // Thread 4 is one the window holds no row of (past the section's live rows): the core counts it, and no line names it.
     await act(async () => useShellStore.setState({ deskThreads: {
       ...threadsOf(null, 1),
@@ -516,7 +517,7 @@ describe("Hide Bot's room", () => {
         row(8, { state: "waiting", wait: 2, mark: "waiting", ...minutes(9) }),
         row(9, { state: "stopped", mark: "unread", unread: true }),
       ],
-      bots: [{ bot: "hide", unread: true, turn: true, more: false, listed: 6, outside: [], counts: { asking: 1, reads: 3, active: 2 } }],
+      bots: [{ bot: "hide", unread: true, turn: true, more: false, listed: 6, outside: [], counts: { asking: 1, reads: 3, active: 2 }, desk: TALK, conversation: null, rows_rev: 1, parts: [], opened: { room: 0, automation: 0, outside: 0 }, outside_unread: false }],
       counts: { asking: 1, reads: 3, active: 2 }, asking: [3], reads: [4, 5, 9], active: [7, 8], asks: [ask],
     } }));
     expect(document.body.querySelector("[data-desk-head-now]")?.getAttribute("data-desk-head-now")).toBe("needs_you:1 done:3 working:2");
@@ -551,7 +552,7 @@ describe("Hide Bot's room", () => {
     const away = row(8, { source: "connection", opener: { kind: "connection", id: "c1", name: "Hermes" } });
     await act(async () => useShellStore.setState({ deskThreads: {
       ...threadsOf(null, 1), rows: [row(7), away], reads: [1, 2, 7, 8], counts: { asking: 0, reads: 4, active: 0 },
-      bots: [{ bot: "hide", unread: true, turn: false, more: true, listed: 3, outside: [{ place: "connection", id: "c1", name: "Hermes", threads: 1, last_at_unix_ms: 8 }], outside_unread: true, counts: { asking: 0, reads: 3, active: 0 } }],
+      bots: [{ bot: "hide", unread: true, turn: false, more: true, listed: 3, outside: [{ place: "connection", id: "c1", name: "Hermes", threads: 1, last_at_unix_ms: 8 }], outside_unread: true, counts: { asking: 0, reads: 3, active: 0 }, desk: TALK, conversation: null, rows_rev: 1, parts: [], opened: { room: 0, automation: 0, outside: 0 } }],
     } }));
     const listed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-now-group='done'] [data-desk-thread-row]")].map((line) => line.dataset.deskThreadRow);
     const more = () => document.body.querySelector("[data-desk-glance-more='reads']")?.textContent ?? null;
@@ -580,7 +581,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ deskThreads: {
       ...threadsOf(null, 1), rows: all.slice(-10), live_rows: toRead.filter((one) => one.number <= 150).slice(-20), reads: toRead.map((one) => one.number), counts,
       bots: [{ bot: "hide", unread: true, turn: false, more: true, counts }],
-    } }));
+    } as unknown as DeskThreadsSection }));
     const listed = () => document.body.querySelectorAll("[data-desk-now-group='done'] [data-desk-thread-row]").length;
     const said = () => [document.body.querySelector<HTMLElement>("[data-desk-now-count]")?.dataset.deskNowCount, document.body.querySelector("[data-desk-head-now] [data-badge-part='done']")?.textContent];
     const more = () => document.body.querySelector("[data-desk-glance-more='reads']");
@@ -602,8 +603,8 @@ describe("Hide Bot's room", () => {
     await render(withBots());
     const talk = 4_503_599_627_370_498;
     const conversation = { ...threadRowOf(thread(), 1), number: talk, bot: "hide", source: "conversation" as const, title: "Hide", text: "Hide", state: "asking" as const, mark: "turn" as const };
-    const ask: DeskThreadAsk = { id: `desk:${talk}:4`, thread: talk, bot: "hide", title: "Hide", since_unix_ms: Date.now() - 180_000, ask: { kind: "bot", line: "메일을 보낼까요?" } };
-    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: [], counts: { asking: 1, reads: 0, active: 0 }, asking: [talk], asks: [ask], bots: [{ bot: "hide", conversation, unread: false, turn: true, counts: { asking: 1, reads: 0, active: 0 }, more: false }] } }));
+    const ask: DeskThreadAsk = { id: `desk:${talk}:4`, thread: talk, bot: "hide", title: "Hide", since_unix_ms: Date.now() - 180_000, ask: { kind: "bot", line: "메일을 보낼까요?" }, menu: { replies: 0, unread: false, running: 0 } };
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: [], counts: { asking: 1, reads: 0, active: 0 }, asking: [talk], asks: [ask], bots: [{ bot: "hide", conversation, unread: false, turn: true, counts: { asking: 1, reads: 0, active: 0 }, more: false, desk: TALK, rows_rev: 1, parts: [], listed: 0, opened: { room: 0, automation: 0, outside: 0 }, outside: [], outside_unread: false }] } }));
     const line = document.body.querySelector<HTMLElement>("[data-desk-thread-row]")!;
     expect(line.textContent).toBe("Hide3m메일을 보낼까요?");
     await press("[data-desk-thread-row] [data-desk-thread-row-open]");
@@ -615,7 +616,7 @@ describe("Hide Bot's room", () => {
   // says so with the way back; a row's right-click holds drawing ③'s menu; the @ menu lists the room's bot's threads alone.
   const roomBot = (id: string, name: string): DeskBot => ({
     id, name, default: id === "hide", look: id === "hide" ? null : { animal: "cat", color: "teal" }, look_picked: false, photo: null, agent: "claude", model: null, effort: null,
-    selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: false, memory_problem: null, threads: 1, running: 0,
+    selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: false, memory_problem: null, threads: 1, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6,
   });
   const withBots = (lane: Partial<DeskSection["lane"]> = {}): DeskSection => ({ ...desk(), bots: [roomBot("hide", "Hide"), roomBot("b-rev", "리뷰")], lane: { ...desk().lane, ...lane } });
   // The core names a thread's projects and judges them gone: `api` is one Hide no longer lists.
@@ -665,6 +666,20 @@ describe("Hide Bot's room", () => {
     await settle();
     expect(side()).toBeNull();
     expect(useUiStore.getState().deskRoom.automation).toBeNull();
+  });
+
+  // The core gives four reasons (`DeskBotMemoryProblem`); the two over the bots' file say no more than that it could not be set up.
+  it("says in words why a bot's memory is not kept, whichever reason the core gives", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const said: (string | null | undefined)[] = [];
+    for (const memory_problem of wireWords<DeskBotMemoryProblem>("DeskBotMemoryProblem")) {
+      const shown = withBots();
+      await render({ ...shown, bots: shown.bots.map((bot) => ({ ...bot, memory: true, memory_problem })) });
+      await act(async () => actions.openBotSettings({ id: "hide" }));
+      said.push(document.body.querySelector(`[data-bot-settings-memory-problem='${memory_problem}']`)?.textContent);
+    }
+    expect(said.map((words) => words?.includes("deskBots."))).toEqual([false, false, false, false]);
+    expect(new Set(said).size).toBe(2);
   });
 
   it("warns that deleting this bot ends its own external connections", async () => {
@@ -842,7 +857,7 @@ describe("Hide Bot's room", () => {
     expect(band()).toBeNull();
     expect(held(ROOM)?.quote).toBeUndefined();
 
-    const reply = (id: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] });
+    const reply = (id: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
     body = thread([reply(2, "**둘 다** 아직 열려 있어요.\n나머지는 없어요."), { kind: "user", id: 3, text: "그래?", at_ms: 0, mentions: [] }, reply(4, "")]);
     await menuItems("[data-desk-thread-menu='1']");
     await press("[data-menu-item='quote']");
@@ -1043,7 +1058,7 @@ describe("Hide Bot's room", () => {
   it("names the agent in the reply box's bar, not over the tabs, and draws the replies as grouped messages under the first post", async () => {
     const at = new Date(2026, 11, 3, 9, 0).getTime();
     const minute = 60_000;
-    const reply = (id: number, ms: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: `reply ${id}`, at_ms: ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+    const reply = (id: number, ms: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: `reply ${id}`, at_ms: ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
     const items: DeskItem[] = [
       reply(2, at + minute),
       reply(3, at + 2 * minute),
@@ -1069,7 +1084,7 @@ describe("Hide Bot's room", () => {
   // words after it stand under a new head.
   it("draws where the bot's agent compacted as a line between messages that ends the bot's message", async () => {
     const at = new Date(2026, 11, 3, 9, 0).getTime();
-    const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "앞 말. 뒷 말.", at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], compactions: [{ at: 9, before: 0, at_ms: at }] }];
+    const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "앞 말. 뒷 말.", at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], compactions: [{ at: 9, before: 0, at_ms: at }], steps: {} }];
     await render(desk(), undefined, thread(items, { row: { replies: 1 } }));
     const line = document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-conversation-compaction]`);
     expect(line).toHaveLength(1);
@@ -1141,7 +1156,7 @@ describe("Hide Bot's room", () => {
   // session's is (the 12-06 head over it is gone), and a press goes to it; while a session's question stands there the
   // box says the bot passes the answer on; the bot's own keeps the plain words.
   it("draws its one question as its own row with no head over it, and says the bot passes a session's answer on", async () => {
-    const session: DeskThreadAsk = { id: "desk:1:2", thread: 1, title: "first post", since_unix_ms: 1, ask: { kind: "session", name: "fixer", pane_id: "w1:p2", line: "Move the flaky issue?" } };
+    const session: DeskThreadAsk = { id: "desk:1:2", thread: 1, title: "first post", since_unix_ms: 1, ask: { kind: "session", name: "fixer", pane_id: "w1:p2", line: "Move the flaky issue?" }, bot: "hide", menu: { replies: 0, unread: false, running: 0 } };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([], { state: "asking", row: { mark: "turn", mark_read: true }, question: session }));
     await act(async () => actions.openDeskThread(1));
@@ -1180,7 +1195,7 @@ describe("Hide Bot's room", () => {
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
     const items: DeskItem[] = [
       { kind: "user", id: 2, text: "watch the tests", at_ms: 100, mentions: [] },
-      { kind: "reply", id: 3, agent: "claude", text: "Watching them.", at_ms: 300, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 3, agent: "claude", text: "Watching them.", at_ms: 300, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
     ];
     const running = { background: 1, background_rows: [{ id: "bg:b1", task: "pnpm test --watch", started_unix_ms: 150 }], subagents: 1, subagent_rows: [{ id: "bg:b2", kind: "Explore", task: "Find the cap", started_unix_ms: 200 }] };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
@@ -1383,9 +1398,9 @@ describe("Hide Bot's room", () => {
     const answered = missionOf("mission-148", { nodes: [{ key: "rail", title: "목록 열" } as unknown as Mission["nodes"][number]] });
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([
-      { kind: "reply", id: 2, agent: "claude", text: "미션이 물어요", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: "미션이 물어요", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
       { kind: "mission_answer", id: 3, mission: "mission-148", question: "목록 열이 끌 때 어떻게 따라올까요?", answer: "실시간으로 따라오게", option: 1, key: 2, node: "rail", at_ms: 2 },
-      { kind: "reply", id: 4, agent: "claude", text: "답을 받았어요", at_ms: 3, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 4, agent: "claude", text: "답을 받았어요", at_ms: 3, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
     ], { row: { missions: ["mission-148"] } }));
     await act(async () => useShellStore.setState({ rest: { ...rest, missions: { items: [answered] } } as unknown as SnapshotRest }));
     const chat = document.body.querySelector(`${OPEN} [data-desk-chat]`)!;
@@ -1459,7 +1474,7 @@ describe("Hide Bot's room", () => {
     const page = (id: string, seen: boolean): DeskOutput => ({ ...view(id, seen), kind: "page", label: `${id}.md`, path: null, url: `https://example.org/${id}` });
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "writer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "done", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [view("notes", true)], joined: false, reason: null, failure: null, ask: null,
-      mark: "quiet", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: "quiet", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     const jobs = { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE };
     // What its sessions made is the core's, on the thread's row (`made.rs`): the head's chip and the tray read it alike.
     const made = (outputs: DeskOutput[]) => ({ outputs: outputs.map((output) => ({ ...output, project: "w-repo" })) });
@@ -1485,7 +1500,7 @@ describe("Hide Bot's room", () => {
     const threadsListed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-mention-thread]")].map((one) => one.dataset.deskMentionThread);
     setBox(ROOM, { text: "@", mentions: [] });
     setBox(botBox("b-rev"), { text: "@", mentions: [] });
-    await render(withBots(), { sessions: [], projects: [], threads: [{ number: 1, title: "first post", state: "done" }, { number: 2, bot: "b-rev", title: "review it", state: "done" }] });
+    await render(withBots(), { sessions: [], projects: [], threads: [{ number: 1, title: "first post", state: "done", bot: "hide", text: "" }, { number: 2, bot: "b-rev", title: "review it", state: "done", text: "" }] });
     expect(threadsListed()).toEqual(["1"]);
     await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
     await settle();
@@ -1503,7 +1518,7 @@ describe("Hide Bot's room", () => {
   it("quotes a reply over the box, sends the quote ahead of the words, and lights the quoted post from the sent quote (B12, B14)", async () => {
     // A test window lays nothing out, so it has no scrolling into view of its own.
     Element.prototype.scrollIntoView = vi.fn();
-    const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "**6개 중 1개**가 빠졌어요.\n나머지는 있어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "**6개 중 1개**가 빠졌어요.\n나머지는 있어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
     await render(desk(), undefined, thread([reply]));
     expect(await menuItems("[data-desk-post-menu='3']")).toEqual(["quote", "copy"]);
     await press("[data-menu-item='quote']");
@@ -1557,7 +1572,7 @@ describe("Hide Bot's room", () => {
   describe("a thread's way to its sessions", () => {
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "asker", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
-      mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     // A second session asks the operator in the same tab; a third ended, and stands nowhere.
     const answering: DeskJob = { ...card, id: "intent-2", pane_id: "w1:p6", title: "tester", activity: "asking", mark: "turn" };
     const ended: DeskJob = { ...card, id: "intent-3", pane_id: "w1:p7", title: "gone", state: "closed", mark: null };
@@ -1567,7 +1582,7 @@ describe("Hide Bot's room", () => {
     beforeEach(async () => {
       await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
       await act(async () => useShellStore.setState({ deskJobs: { jobs, workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
-      await render(desk(), undefined, thread([{ kind: "job", id: 2, job_id: "intent-1" }, { kind: "job", id: 4, job_id: "intent-2" }, { kind: "job", id: 5, job_id: "intent-3" }, { kind: "reply", id: 3, agent: "claude", text: "@session(w1:p5 asker)이 물어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [asker], missions: [] }]));
+      await render(desk(), undefined, thread([{ kind: "job", id: 2, job_id: "intent-1" }, { kind: "job", id: 4, job_id: "intent-2" }, { kind: "job", id: 5, job_id: "intent-3" }, { kind: "reply", id: 3, agent: "claude", text: "@session(w1:p5 asker)이 물어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [asker], missions: [], steps: {} }]));
       await act(async () => useShellStore.setState({ deskJobs: { jobs, workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
       await act(async () => useShellStore.setState({ agents: [
         { pane_id: "w1:p5", identity_label: "asker", agent_kind: "claude", mark: "going", status_code: "working", state: { working: true, asking: false } },
@@ -1645,13 +1660,13 @@ describe("Hide Bot's room", () => {
   it("draws a started session, its letter and its end as one rail in the bot's message, broken by the bot's words", async () => {
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "release-check", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "done", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
-      mark: "quiet", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: "quiet", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     const minute = 60_000;
     await render(desk(), undefined, thread([
       { kind: "user", id: 1, text: "1.3.1 서명 확인해 줘", at_ms: 0, mentions: [] },
-      { kind: "reply", id: 2, agent: "claude", text: "세션 하나를 띄웠어요", at_ms: minute, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: "세션 하나를 띄웠어요", at_ms: minute, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
       { kind: "job", id: 3, job_id: "intent-1" },
       { kind: "letter", id: 4, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", letter_kind: "report", line: "**다시 빌드해 서명했어요**", letter_id: "letter-1", at_ms: 2 * minute, agent_kind: "claude", mark: null },
       // What the bot answered in the session's prompts: the choice's words, what its keys did, and lines kept before
@@ -1662,7 +1677,7 @@ describe("Hide Bot's room", () => {
       { kind: "answered", id: 10, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[esc]", answer: "refused", at_ms: 2 * minute },
       { kind: "answered", id: 11, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "다시 해 줘 [enter]", answer: "typed", words: "다시 해 줘", at_ms: 2 * minute },
       { kind: "session_end", id: 5, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", end: "done", turn: 1, at_ms: 3 * minute },
-      { kind: "reply", id: 6, agent: "claude", text: "서명이 깨져 있었어요", at_ms: 4 * minute, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 6, agent: "claude", text: "서명이 깨져 있었어요", at_ms: 4 * minute, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
     ]));
     await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     const bot = Array.from(document.body.querySelectorAll<HTMLElement>('[data-desk-message="bot"]'));
@@ -1695,12 +1710,12 @@ describe("Hide Bot's room", () => {
   it("marks a session's name with its sidebar row's status wherever the thread's conversation names it", async () => {
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "release-check", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "asking", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
-      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     const listed = { pane_id: "w1:p5", device_id: "local", identity_label: "release-check", agent_kind: "claude", mark: "turn", state: { working: false, asking: true } } as never;
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([
       { kind: "user", id: 1, text: "서명 확인해 줘", at_ms: 0, mentions: [] },
-      { kind: "reply", id: 2, agent: "claude", text: "@session(w1:p5 release-check)을 띄웠어요", at_ms: 1, state: "done", thought_ms: null, mentions: [{ pane_id: "w1:p5", name: "release-check", agent_kind: "claude", mark: "turn" }], missions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: "@session(w1:p5 release-check)을 띄웠어요", at_ms: 1, state: "done", thought_ms: null, mentions: [{ pane_id: "w1:p5", name: "release-check", agent_kind: "claude", mark: "turn" }], missions: [], steps: {} },
       { kind: "job", id: 3, job_id: "intent-1" },
       { kind: "letter", id: 4, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", letter_kind: "question", line: "어느 키로 서명할까요?", letter_id: "letter-1", at_ms: 2, agent_kind: "claude", mark: "turn" },
     ]));
@@ -1835,7 +1850,7 @@ describe("Hide Bot's room", () => {
     const waits = at("asking", [card]);
     await render(desk(), undefined, waits);
     const section = useShellStore.getState().deskThreads!;
-    await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:1:9", thread: 1, bot: "hide", title: "Build", since_unix_ms: 1, ask: { kind: "approval", card: "command" }, asker: build.id, device_bot: build }] } }));
+    await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:1:9", thread: 1, bot: "hide", title: "Build", since_unix_ms: 1, ask: { kind: "approval", card: "command" }, asker: build.id, device_bot: build, menu: { replies: 0, unread: false, running: 0 } }] } }));
     expect(stop()).not.toBeNull();
     expect(menuStops(waits)).toBe(true);
     for (const rest of [at("working"), at("asking")]) {
@@ -1856,7 +1871,7 @@ describe("Hide Bot's room", () => {
     const card: DeskItem = { kind: "ask", id: 9, question: "Delete the log?", choices: ["Delete it", "Keep it"], session: null, at_ms: 1, answer: null, bot: bot.id };
     const held = thread([card], { row: { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: bot.id, role: "guest", state: "done" }], ...(device ? { device_bots: [device] } : {}) } });
     await render(section, undefined, held);
-    const ask: DeskThreadAsk = { id: "desk:1:9", thread: 1, bot: "hide", title: "first post", since_unix_ms: 1, ask: { kind: "bot", line: "Delete the log?" }, asker: bot.id, ...(device ? { device_bot: device } : {}) };
+    const ask: DeskThreadAsk = { id: "desk:1:9", thread: 1, bot: "hide", title: "first post", since_unix_ms: 1, ask: { kind: "bot", line: "Delete the log?" }, asker: bot.id, menu: { replies: 0, unread: false, running: 0 }, ...(device ? { device_bot: device } : {}) };
     const says = async (lists: Pick<DeskThreadsSection, "asks" | "resting">) => {
       await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, ...lists } }));
       return [document.body.querySelector(`${OPEN} [data-desk-ask-card="waiting"]`)!.getAttribute("aria-label"), document.body.querySelector("[data-desk-line='1']")!.textContent];
@@ -1888,7 +1903,7 @@ describe("Hide Bot's room", () => {
 
   it("sends the operator's newest reply again on 다시 시도, and says a refusal under the box (B34)", async () => {
     await render(desk(), undefined, thread([
-      { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
       { kind: "user", id: 3, text: "now the tests", at_ms: 0, mentions: [] },
       { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: null },
     ]));
@@ -2171,7 +2186,7 @@ describe("Hide Bot's room", () => {
     expect((await shown({ opens_at_unix_ms: Date.now() - 3_600_000 }, null))[1], "its time passed").toBe(true);
   });
 
-  const reply = (id: number, words: string): DeskItem => ({ kind: "reply", id, agent: "claude", text: words, at_ms: 0, state: "stopped", thought_ms: null, mentions: [], missions: [] });
+  const reply = (id: number, words: string): DeskItem => ({ kind: "reply", id, agent: "claude", text: words, at_ms: 0, state: "stopped", thought_ms: null, mentions: [], missions: [], steps: {} });
   const user = (id: number): DeskItem => ({ kind: "user", id, text: "실패해 보세요", at_ms: 0, mentions: [] });
 
   it("says a failed turn's reason once, in plain words and the failed colour, and drops an older 다시 시도 once a newer turn ran", async () => {
@@ -2243,7 +2258,7 @@ describe("Hide Bot's room", () => {
   const session = (id: string, name: string, parent: string | null = null): DeskMentions["sessions"][number] => ({
     id, name, agent_kind: "claude", mark: "going", detail: "테스트 고치는 중", parent, project: "repo", branch: "main", last_prompt_at_unix_ms: null,
   });
-  const tree: DeskMentions = { sessions: [session("w1:lead", "lead"), session("w1:child", "child", "w1:lead"), session("w1:other", "other")], projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }] };
+  const tree: DeskMentions = { sessions: [session("w1:lead", "lead"), session("w1:child", "child", "w1:lead"), session("w1:other", "other")], projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }], threads: [] };
   const box = () => document.body.querySelector<HTMLElement>("[data-desk-composer-input]")!;
   const key = async (name: string) => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
   const listed = () => Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-mention-session]")).map((row) => row.dataset.deskMentionSession);
@@ -2401,7 +2416,7 @@ describe("Hide Bot's room", () => {
   });
 
   it("shows a command that ended without a word as its own line, and a left-out command's notice", async () => {
-    const reply = (id: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] });
+    const reply = (id: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
     await render(desk(), undefined, thread([
       { kind: "notice", id: 3, notice: "command_left_out", agent: "codex", detail: null },
       reply(4),
@@ -2429,7 +2444,7 @@ describe("Hide Bot's room", () => {
   // the highlight out of sight. With nothing after `@` each group shows three rows and `n개 모두 보기` on its title
   // (operator 2026-12-21), which ↵ opens in place; every move brings the highlighted row into view; a search lists every match.
   it("shows three rows a group with n개 모두 보기 while nothing is searched, opens it in place, and keeps the highlight in view", async () => {
-    const many: DeskMentions = { sessions: [...Array.from({ length: 8 }, (_, at) => session(`w1:s${at}`, `s${at}`)), session("w1:kid", "kid", "w1:s0")], projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }] };
+    const many: DeskMentions = { sessions: [...Array.from({ length: 8 }, (_, at) => session(`w1:s${at}`, `s${at}`)), session("w1:kid", "kid", "w1:s0")], projects: [{ id: "/work/repo-home", name: "repo", sessions: [] }], threads: [] };
     const shown: Element[] = [];
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
     setBox(ROOM, { text: "@", mentions: [] });
@@ -2571,7 +2586,7 @@ describe("Hide Bot's room", () => {
     await act(async () => {
       const card: DeskJob = { id: "pane:d:p1", pane_id: "d:p1", title: "remote worker", agent_kind: "claude", project: { workspace_id: "w-deep", label: "deep" }, location: { kind: "checkout", label: "main" },
         state: "open", activity: "working", queue_position: null, now: "쓰는 중", plan: null, question: null, summary: null, pull_requests: [], outputs, joined: false, reason: null, failure: null, ask: null,
-        mark: "going", mark_read: false, machine: "deepbox", disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], agent_id: null };
+        mark: "going", mark_read: false, machine: "deepbox", disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
       useShellStore.setState({ rest: remoteRest, agents: [row], deskJobs: { jobs: [], workers: [], named: [card], records: [], moved: [], glance: NO_GLANCE } });
       // On its conversation, whose tiles and tray these read.
       useUiStore.getState().setDeskRoom((now) => openSession(now, "d:p1", { terminal: false }));
@@ -2619,7 +2634,7 @@ describe("Hide Bot's room", () => {
   // PRD bot-thread-analysis D-07, B6, B7: the thread's line and its conversation's foot say Hide AI's line for the turn once
   // it came, timed as before, and neither says it past the turn's end.
   it("says Hide AI's turn line on the thread's line and at the conversation's foot while the bot answers", async () => {
-    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
     await render(desk(), undefined, thread([answered], { state: "thinking", row: { mark: "going" } }));
     await act(async () => useShellStore.setState({ deskLive: writingNow({ text: "", step: "other", sent_at_ms: Date.now() - 7_000 }) }));
     const foot = () => document.body.querySelector(`${OPEN} [data-working-line]`);
@@ -2687,7 +2702,7 @@ describe("Hide Bot's room", () => {
       asked.push(read);
       queueMicrotask(() => (read.path === "/work/repo-home/docs/report.md" ? answerBytes(read, [35], 40) : receiveBytesError({ request_id: read.request_id as string, reason: "not_found" })));
     });
-    await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: "정리는 /work/repo-home/docs/report.md 에, 옛 메모는 /work/repo-home/old/notes.md 에 있어요.\n```\ncat /work/repo-home/docs/report.md\n```", agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null }]));
+    await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: "정리는 /work/repo-home/docs/report.md 에, 옛 메모는 /work/repo-home/old/notes.md 에 있어요.\n```\ncat /work/repo-home/docs/report.md\n```", agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null, steps: {} }]));
     await vi.waitFor(() => expect(document.body.querySelectorAll("[data-desk-file-chip]")).toHaveLength(1));
     const chip = document.body.querySelector<HTMLElement>("[data-desk-file-chip='project']")!;
     expect(chip.textContent).toBe("report.md");
@@ -2709,12 +2724,12 @@ describe("Hide Bot's room", () => {
       const read = event.payload as Record<string, unknown>;
       queueMicrotask(() => answerBytes(read, [35], 40));
     });
-    await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: "열었어요: /work/repo-home/docs/shot.png", agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null }]));
+    await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: "열었어요: /work/repo-home/docs/shot.png", agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null, steps: {} }]));
     await vi.waitFor(() => expect(document.body.querySelector("[data-desk-file-chip='project']")).not.toBeNull());
     const unseen = () => document.body.querySelector("[data-desk-file-chip='project']")?.getAttribute("data-desk-file-chip-unseen") ?? null;
     expect(unseen()).toBeNull();
     const file = { id: "v1", kind: "image" as const, label: "shot.png", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/repo-home", path: "/work/repo-home/docs/shot.png", url: null, pane_id: null, bot: "hide" };
-    const glance = (seen: boolean) => act(async () => useShellStore.setState({ deskJobs: { ...useShellStore.getState().deskJobs!, glance: { sessions: [], files: [{ ...file, seen }] } } }));
+    const glance = (seen: boolean) => act(async () => useShellStore.setState({ deskJobs: { ...useShellStore.getState().deskJobs!, glance: { sessions: [], files: [{ thread: null, opened_at_unix_ms: null, ...file, seen }], bot_files_more: {} } } }));
     await glance(false);
     expect(unseen()).toBe("true");
     expect(document.body.querySelector("[data-desk-file-chip='project'] [data-desk-output-unseen]")).not.toBeNull();
@@ -2732,7 +2747,7 @@ describe("Hide Bot's room", () => {
     const asked: unknown[] = [];
     configureFileBytes((event) => asked.push(event.payload));
     try {
-      await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: `크래시 로그는 ${outside} 에 있어요.`, agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null }]));
+      await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: `크래시 로그는 ${outside} 에 있어요.`, agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null, steps: {} }]));
       await vi.waitFor(() => expect(document.body.querySelector("[data-desk-file-chip='outside']")).not.toBeNull());
       await act(async () => document.body.querySelector<HTMLElement>("[data-desk-file-chip='outside']")!.click());
       expect(openPath).toHaveBeenCalledWith(outside);
@@ -2759,7 +2774,7 @@ describe("Hide Bot's room", () => {
   // replies where the reader is and asks which threads their chips name are gone (`gone`), each number once, a hundred
   // a call, one call after another, so replies on pages cut short and replies the core no longer keeps are checked.
   const naming: DeskItem = { kind: "user", id: 5, text: "@thread(7 old) 처럼 고쳐 줘", at_ms: 0, mentions: [{ kind: "thread", id: "7", name: "old" }] };
-  const newest: DeskItem = { kind: "reply", id: 10, agent: "claude", text: "newest", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const newest: DeskItem = { kind: "reply", id: 10, agent: "claude", text: "newest", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
   const sweepOnce = async () => {
     await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, sweep_rev: useShellStore.getState().deskThreads!.sweep_rev + 1 } }));
     await settle();
@@ -2787,7 +2802,7 @@ describe("Hide Bot's room", () => {
   it("goes to the tray's question past the page drawn, reading earlier pages until its card stands", async () => {
     const card: DeskItem = { kind: "ask", id: 3, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };
     const between: DeskItem = { kind: "user", id: 6, text: "between", at_ms: 0, mentions: [] };
-    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind: "bot" as const, line: "Dark mode too?" } };
+    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, menu: { replies: 0, unread: false, running: 0 }, ask: { kind: "bot" as const, line: "Dark mode too?" } };
     const pages: Record<number, { items: DeskItem[]; more: boolean }> = { 10: { items: [between], more: true }, 6: { items: [card], more: false } };
     const answer = threadCalls.answer;
     threadCalls.answer = (call) => {
@@ -2819,7 +2834,7 @@ describe("Hide Bot's room", () => {
     const after = { ...newest, id: 9, text: "나중 답글" };
     const item = kind === "question" ? 7 : 6;
     const ask: DeskThreadAsk["ask"] = kind === "approval" ? { kind, card: "edit" } : { kind, line: "이 내용을 진행할까요?" };
-    const question = { id: `desk:1:${item}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask };
+    const question = { id: `desk:1:${item}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, menu: { replies: 0, unread: false, running: 0 }, ask };
     const shown: Element[] = [];
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
     await render(desk(), undefined, thread([first, user, bodyReply, card, reminder, laterUser, after], { question }));
@@ -2833,7 +2848,7 @@ describe("Hide Bot's room", () => {
   it.each(["question", "bot"] as const)("opens the first reply to the initial post for %s and starts over on another press", async (kind) => {
     const bodyReply = { ...newest, id: 2, text: "처음 확인할 본문" };
     const card: DeskItem = { kind: "ask", id: 3, question: "진행할까요?", choices: [], session: null, at_ms: 0, answer: null };
-    const question = { id: `desk:1:${kind === "bot" ? 3 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind, line: "진행할까요?" } };
+    const question = { id: `desk:1:${kind === "bot" ? 3 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, menu: { replies: 0, unread: false, running: 0 }, ask: { kind, line: "진행할까요?" } };
     const shown: Element[] = [];
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
     await render(desk(), undefined, thread([bodyReply, card, newest], { question }));
@@ -2849,7 +2864,7 @@ describe("Hide Bot's room", () => {
     const bodyReply = { ...newest, id: 4, text: "확인할 본문입니다" };
     const user: DeskItem = { kind: "user", id: 3, text: "확인할 내용을 보여줘", at_ms: 0, mentions: [] };
     const card: DeskItem = { kind: "ask", id: 9, question: "진행할까요?", choices: [], session: null, at_ms: 0, answer: null };
-    const question = { id: `desk:1:${kind === "bot" ? 9 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind, line: "진행할까요?" } };
+    const question = { id: `desk:1:${kind === "bot" ? 9 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, menu: { replies: 0, unread: false, running: 0 }, ask: { kind, line: "진행할까요?" } };
     const pages: Record<number, { items: DeskItem[]; more: boolean }> = {
       9: { items: [{ ...newest, id: 7, text: "중간 답글" }], more: true },
       7: { items: [user, bodyReply], more: true },
@@ -2875,10 +2890,10 @@ describe("Hide Bot's room", () => {
   it("lights the tray's question until the card it went to is no longer lit, a quote pressed meanwhile ending it", async () => {
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
     const card: DeskItem = { kind: "ask", id: 3, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };
-    const asking: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "Light is done.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], lines: [{ kind: "item", at: 0, id: 3 }] };
-    const later: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "Dark is next.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const asking: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "Light is done.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], lines: [{ kind: "item", at: 0, id: 3 }], steps: {} };
+    const later: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "Dark is next.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
     const quoting: DeskItem = { kind: "user", id: 6, text: "> [Hide · 09:00](#item-5)\n> Dark is next.\n\nok", at_ms: 0, mentions: [] };
-    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind: "bot" as const, line: "Dark mode too?" } };
+    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, menu: { replies: 0, unread: false, running: 0 }, ask: { kind: "bot" as const, line: "Dark mode too?" } };
     const answer = threadCalls.answer;
     threadCalls.answer = (call) => ("read" in (call as DeskThreadCall) ? { ok: true, value: { ...pageOf(thread([card, asking, later, quoting]), rev), question, gone_threads: [] } } : answer(call));
     await render(desk(), undefined, thread([card, asking, later, quoting]));
@@ -2900,9 +2915,9 @@ describe("Hide Bot's room", () => {
   it("goes to the reply that follows a source chip's item and lights it, each press again", async () => {
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
     const asked: DeskItem = { kind: "user", id: 3, text: "tray 동작도 봐 줘", at_ms: 0, mentions: [] };
-    const answered: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "tray 동작은 직접 확인하지 못했어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const answered: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "tray 동작은 직접 확인하지 못했어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
     const next: DeskItem = { kind: "user", id: 5, text: "고마워", at_ms: 0, mentions: [] };
-    const last: DeskItem = { kind: "reply", id: 6, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const last: DeskItem = { kind: "reply", id: 6, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
     await render(desk(), undefined, thread([asked, answered, next, last]));
     const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
     expect(lit()).toEqual([]);
@@ -2920,9 +2935,9 @@ describe("Hide Bot's room", () => {
   it("goes from a source chip naming the first post to the first reply", async () => {
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
     const notice: DeskItem = { kind: "notice", id: 2, notice: "started", text: "", at_ms: 0 } as unknown as DeskItem;
-    const answered: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "config/app.json이 올바른 JSON이 아니에요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const answered: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "config/app.json이 올바른 JSON이 아니에요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
     const next: DeskItem = { kind: "user", id: 4, text: "고마워", at_ms: 0, mentions: [] };
-    const last: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const last: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
     await render(desk(), undefined, thread([notice, answered, next, last]));
     const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
     await act(async () => createActions(() => true).openDeskThread(1, "hide", { item: 1 }));
@@ -3607,7 +3622,7 @@ describe("Hide Bot's room", () => {
     const row = { pane_id: "w1:p2", identity_label: "fixer", agent_kind: "claude", mark: "going", state: { working: false, asking: false } } as never;
     const card: DeskJob = { id: "pane:w1:p2", pane_id: "w1:p2", title: "fixer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "working", queue_position: null, now: "고치는 중", plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
-      mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], agent_id: null };
+      mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([{ kind: "user", id: 1, text: "@session(w1:p2 fixer) 어디까지 왔어?", at_ms: 0, mentions: [fixer] }]));
     await act(async () => useShellStore.setState({ agents: [row] }));
@@ -3698,7 +3713,7 @@ describe("Hide Bot's room", () => {
     };
     const card: DeskJob = { id: "intent-9", pane_id: "w1:p9", title: record.title, agent_kind: "codex", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "closed", activity: "done", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
-      mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     await render(desk(), undefined, thread([{ kind: "user", id: 1, text: "빌드해", at_ms: 0, mentions: [] }, { kind: "job", id: 2, job_id: "intent-9" }], { records: [record] }));
@@ -3994,8 +4009,8 @@ describe("Hide Bot's room", () => {
     await render({ ...desk(), bots: [bot] } as DeskSection, undefined, thread());
     await act(async () => useShellStore.setState({
       rest: listed,
-      deskThreads: { ...threadsOf(thread(), 1), bots: [{ ...threadsOf(thread(), 1).bots![0]!, parts: [{ project: { id: "w-repo", label: "repo" }, start: true, threads: 38, recent: [] }, { project: { id: "w-app", label: "hide-app" }, start: false, threads: 3, recent: [] }, { project: { id: "w-old", label: "old-site", gone: true }, start: false, threads: 2, recent: [] }] }] },
-      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [made("v1", "/work/repo-home/기획/구성안.md", 31), { ...made("v2", "/work/repo-home/썸네일.html", 27), seen: false }, made("v3", "/work/repo-home/대화.md", TALK)] } },
+      deskThreads: { ...threadsOf(thread(), 1), bots: [{ ...threadsOf(thread(), 1).bots![0]!, parts: [{ project: { id: "w-repo", label: "repo", gone: false }, start: true, threads: 38, recent: [] }, { project: { id: "w-app", label: "hide-app", gone: false }, start: false, threads: 3, recent: [] }, { project: { id: "w-old", label: "old-site", gone: true }, start: false, threads: 2, recent: [] }] }] },
+      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [made("v1", "/work/repo-home/기획/구성안.md", 31), { ...made("v2", "/work/repo-home/썸네일.html", 27), seen: false }, made("v3", "/work/repo-home/대화.md", TALK)], bot_files_more: {} } },
     }));
     await pressTab("files");
     const column = () => document.body.querySelector("aside [data-room-panel='files'] [data-desk-files-explorer]")!;
@@ -4030,9 +4045,9 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-files-project='w-app']");
     const outside = (id: string, path: string, thread: number) => ({ ...made(id, path, thread), checkout: null });
     await act(async () => useShellStore.setState({
-      desk: { ...desk(), bots: [{ ...bot, project: null }] } as DeskSection,
+      desk: { ...desk(), bots: [{ profile: null, role: null, answer_style: "", talk_limit: 6, memory_problem: null, ...bot, project: null }] } as DeskSection,
       deskThreads: threadsOf(thread(), 1),
-      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [outside("v4", "/tmp/a.html", 31), outside("v5", "/tmp/b.html", 27), { ...outside("v6", "/tmp/c", 27), kind: "page" as const, label: "withhide.dev/guide/bot-rooms", path: null, url: "https://withhide.dev/guide/bot-rooms" }] } },
+      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [outside("v4", "/tmp/a.html", 31), outside("v5", "/tmp/b.html", 27), { ...outside("v6", "/tmp/c", 27), kind: "page" as const, label: "withhide.dev/guide/bot-rooms", path: null, url: "https://withhide.dev/guide/bot-rooms" }], bot_files_more: {} } },
     }));
     expect(rows()).toEqual([]);
     expect(column().querySelector("[data-desk-glance-start-folder='pick']")).not.toBeNull();
@@ -4143,7 +4158,7 @@ describe("Hide Bot's room", () => {
     const row = { pane_id: "w1:p5", device_id: "local", identity_label: "asker", agent_kind: "claude", mark: "turn", state: { working: false, asking: true } } as never;
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "asker", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "asking", queue_position: null, now: null, plan: null, question: "Which one?", summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: "question",
-      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     const sessionBox = () => document.body.querySelector<HTMLTextAreaElement>("[data-desk-thread-panel='w1:p5'] [data-desk-composer-input]");
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await act(async () => useShellStore.setState({ agents: [row], deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
@@ -4182,7 +4197,7 @@ describe("Hide Bot's room", () => {
     const row = { pane_id: "w1:p5", device_id: "local", identity_label: "asker", agent_kind: "claude", mark: "turn", state: { working: false, asking: true } } as never;
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "asker", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "asking", queue_position: null, now: null, plan: null, question: "Which one?", summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: "question",
-      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await act(async () => useShellStore.setState({ agents: [row], deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     await render(desk(), undefined, thread([{ kind: "user", id: 1, text: "물어봐", at_ms: 0, mentions: [] }, { kind: "job", id: 2, job_id: "intent-1" }]));
@@ -4206,7 +4221,7 @@ describe("Hide Bot's room", () => {
     const row = { pane_id: "w1:p2", device_id: "local", identity_label: "fixer", agent_kind: "claude", mark: "turn", state: { working: false, asking: true } } as never;
     const card: DeskJob = { id: "pane:w1:p2", pane_id: "w1:p2", title: "fixer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "asking", queue_position: null, now: null, plan: null, question: "Delete the old captures?", summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: "question",
-      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+      mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null, outputs_more: false, thread: null, bot: null };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk());
     await act(async () => useShellStore.setState({ agents: [row], deskJobs: { jobs: [], workers: [], named: [card], records: [], moved: [], glance: NO_GLANCE } }));

@@ -134,7 +134,7 @@ fn choice_value(from: ChoiceFrom) -> ChoiceValue {
     }
 }
 
-fn thread_choice() -> ThreadChoice {
+pub(super) fn thread_choice() -> ThreadChoice {
     ThreadChoice {
         model: Some(choice_value(ChoiceFrom::Picked)),
         effort: Some(choice_value(ChoiceFrom::Replied)),

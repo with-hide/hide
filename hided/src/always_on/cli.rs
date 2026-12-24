@@ -356,12 +356,9 @@ mod tests {
     #[test]
     fn the_read_before_a_switch_says_each_systems_facts_and_asks_for_nothing() {
         use hide_platform::user_agents::{Kind, UserAgents};
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
         let program = |name: &str, script: &str| {
-            let path = home.path().join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::stand_ins::program(&home.path().join(name), &format!("#!/bin/sh\n{script}\n"));
         };
         let none = UserAgents::none();
         assert_eq!(
@@ -414,12 +411,9 @@ mod tests {
     #[test]
     fn linger_names_the_command_an_administrator_runs() {
         use hide_platform::user_agents::{Kind, UserAgents};
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
         let stand_in = |script: &str| {
-            let loginctl = home.path().join("loginctl");
-            std::fs::write(&loginctl, script).unwrap();
-            std::fs::set_permissions(&loginctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::stand_ins::program(&home.path().join("loginctl"), script);
             UserAgents::fixture_of(Kind::Systemd, home.path())
         };
         let refused = stand_in(

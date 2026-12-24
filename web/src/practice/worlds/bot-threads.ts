@@ -82,7 +82,7 @@ function talk(model: BotThreadsModel): DeskThreadRow {
   return {
     number: TALK, bot: BOT, source: "conversation", opener: { kind: "operator" }, at_unix_ms: at.earlier, last_at_unix_ms: last, last_reply_at_unix_ms: at.opens, agent: "claude",
     title: "Hide", text: say("earlierPost"), text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 2, sessions: 0, state: "done", wait: null,
-    unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1 + apart.length,
+    unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1 + apart.length, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: last,
   };
 }
 
@@ -94,7 +94,7 @@ function work(model: BotThreadsModel): DeskThreadRow {
     title: say("session"), text: say("told"), text_cut: false, files: 0, attachments: [], preview: { kind: "text", text: say("reply") }, summary: null,
     replies: 1, sessions: 1, running: 1, state: "working", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1,
     projects: [{ id: PLACE.project, label: PLACE.label, gone: false }],
-    child_work: { sessions: [{ job: SESSION_JOB, pane_id: SESSION_PANE, title: say("session"), agent_kind: "claude", mark: "going", started_at_unix_ms: at }] },
+    child_work: { sessions: [{ job: SESSION_JOB, pane_id: SESSION_PANE, title: say("session"), agent_kind: "claude", mark: "going", started_at_unix_ms: at }] }, waiting_since_unix_ms: null, moved_at_unix_ms: at + MINUTE,
   };
 }
 
@@ -104,7 +104,7 @@ function startedRow(one: Started): DeskThreadRow {
     number: one.thread, bot: BOT, opener: { kind: "operator" }, origin: { conversation: TALK, item: one.item, opened_by: "operator", asked_in: "conversation" }, at_unix_ms: one.at, last_at_unix_ms: one.at, last_reply_at_unix_ms: one.at, agent: "claude",
     title: one.text, text: one.text, text_cut: false, files: 0, attachments: [], preview: null, summary: null,
     replies: 0, sessions: 0, state: "thinking", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1,
-    projects: [{ id: PLACE.project, label: PLACE.label, gone: false }],
+    projects: [{ id: PLACE.project, label: PLACE.label, gone: false }], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: one.at,
   };
 }
 
@@ -122,7 +122,7 @@ function session(model: BotThreadsModel): DeskJob {
   return {
     id: SESSION_JOB, agent_id: null, pane_id: SESSION_PANE, title: say("session"), agent_kind: "claude", project: { workspace_id: PLACE.project, label: PLACE.label }, location: { kind: "checkout", label: PLACE.branch },
     state: "open", activity: "working", queue_position: null, now: say("sessionNow"), plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
-    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: said(model).opens, read: true, mission: null, workers: [], thread: WORK, bot: BOT,
+    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: said(model).opens, read: true, mission: null, workers: [], thread: WORK, bot: BOT, outputs_more: false,
   };
 }
 
@@ -133,26 +133,26 @@ function sections(model: BotThreadsModel): HideBotSections {
     selection: BOT_SELECTION, agents: [BOT_AGENT],
     settings: { enabled: true, location: "desk", threads_cap: 4 },
     lane: { view_width: null, session_width: null },
-    bots: bots().map((one) => (one.id === BOT ? { ...one, threads: listed.length, running: 1 } : one)),
+    bots: bots().map((one) => (one.id === BOT ? { ...one, threads: listed.length, running: 1 } : one)), spoken_posts: false, bot_talk: false,
   };
   const working = listed.map((one) => one.number);
   return {
     desk,
     threads: {
       rows: listed, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: working.length }, asking: [], active: working, unread: false, asks: [], unreadable: false,
-      bots: bots().map((one) => ({ bot: one.id, rows_rev: 1 + model.started.length, conversation: one.id === BOT ? talk(model) : null, unread: false, turn: false, counts: { asking: 0, reads: 0, active: one.id === BOT ? working.length : 0 }, more: false, parts: one.id === BOT ? parts(listed) : [] })),
+      bots: bots().map((one) => ({ bot: one.id, desk: TALK, listed: one.id === BOT ? listed.length : 0, opened: { room: one.id === BOT ? listed.length : 0, automation: 0, outside: 0 }, outside: [], outside_unread: false, rows_rev: 1 + model.started.length, conversation: one.id === BOT ? talk(model) : null, unread: false, turn: false, counts: { asking: 0, reads: 0, active: one.id === BOT ? working.length : 0 }, more: false, parts: one.id === BOT ? parts(listed) : [] })), sources: [], resting: [], reads: [],
     },
-    jobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: { sessions: [SESSION_PANE], files: [] } },
-    mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: BOT, title: one.title, state: one.state })) },
+    jobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: { sessions: [SESSION_PANE], files: [], bot_files_more: {} } },
+    mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: BOT, title: one.title, text: one.text, state: one.state })) },
   };
 }
 
 /** What the bot said at `at_ms`, with the session its words name. */
 const answer = (id: number, text: string, at_ms: number, card: DeskJob | null = null): DeskItem => ({
-  kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: card ? [{ pane_id: SESSION_PANE, name: card.title, agent_kind: "claude", mark: "going" }] : [], missions: [],
+  kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: card ? [{ pane_id: SESSION_PANE, name: card.title, agent_kind: "claude", mark: "going" }] : [], missions: [], steps: {},
 });
 
-const message = (item: number, text: string, at: number) => ({ item, text, mentions: [], attachments: [], at_unix_ms: at });
+const message = (item: number, text: string, at: number) => ({ item, text, author: { kind: "operator" as const }, mentions: [], attachments: [], at_unix_ms: at });
 const BOT_AUTHOR = () => ({ kind: "bot" as const, id: BOT, name: "Hide" });
 const MINE = { kind: "operator" as const };
 

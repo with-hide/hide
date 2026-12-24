@@ -145,9 +145,7 @@ impl ImprovementKind {
 /// `GitHub`, the pull requests; one switch turns every signal of one on or
 /// off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, schemars(rename = "SuggestionSignalGroup"))]
 pub enum SignalGroup {
     Session,
     Github,

@@ -46,7 +46,7 @@ const THREAD = 170;
 export const AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] },
 ];
-const CREATOR: DeskBot = { id: BOT, name: "크리에이터", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 14, running: 0 };
+const CREATOR: DeskBot = { id: BOT, name: "크리에이터", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 14, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6 };
 export const DESK: DeskSection = { selection: { agent: "claude", model: null, effort: null }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [CREATOR] } as DeskSection;
 
 const METHOD = { line: "내 브라우저(Aside)로 질문 게시판의 \"미답변\"을 봐요", steps: ["내 브라우저(Aside)로 인프런 강의 관리의 질문 게시판을 열어요.", "\"미답변\"만 골라요.", "제목, 올린 날, 링크를 모아 어제 목록과 견줘요."], miss: "로그인 화면이 나오거나 게시판이 안 열리면 못 봄으로 남겨요." };
@@ -70,7 +70,7 @@ export function row(number: number, now: number, title: string, extra: Partial<D
   return {
     number, bot, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, agent: "claude",
     title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
-    ...extra,
+    projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: at, ...extra,
   };
 }
 
@@ -78,7 +78,7 @@ export function row(number: number, now: number, title: string, extra: Partial<D
 export type Case = { items: DeskItem[]; rows: DeskThreadRow[]; asks: DeskThreadAsk[]; /** What waits over the main box. */ checks?: DeskCheck[]; automations: Automation[]; thread: DeskThreadPage | null; tab: "overview" | "automations" | "threads" };
 
 export const user = (id: number, at: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms: at, mentions: [], attachments: [] });
-export const reply = (id: number, at: number, text: string, extra: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], ...extra });
+export const reply = (id: number, at: number, text: string, extra: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, ...extra });
 
 /** A question over the main box, its automation's bolt beside its thread's name. */
 const waits = (thread: number, item: number, title: string, since: number, question: string, choices: string[], extra: Partial<DeskCheck> = {}): DeskCheck => ({ id: `desk:${thread}:${item}`, thread, title, since_unix_ms: since, folds: true, automation: true, what: { kind: "question", question, choices, item, writes: true }, ...extra });
@@ -119,8 +119,8 @@ function sceneCase(state: SceneState, now: number): Case {
       const asking = state === "asks";
       const opened = threadRow({ replies: asking ? 6 : 2, state: asking ? "asking" : "done", mark: asking ? "turn" : "quiet" });
       const page: DeskThreadPage = {
-        row: opened, agent: "claude", model: null, effort: null,
-        head: { item: 1, text: "", mentions: [], attachments: [], at_unix_ms: at(3), is_start: true },
+        row: opened, agent: "claude", model: null, effort: null, profile: null,
+        head: { item: 1, text: "", mentions: [], attachments: [], at_unix_ms: at(3), is_start: true, author: { kind: "operator" } },
         start: { item: 4, text: "이렇게 할게요. 몇 시에 볼지만 골라 주세요.", mentions: [], attachments: [], at_unix_ms: at(4), author: { kind: "bot", id: BOT, name: "크리에이터" }, agent: "claude" },
         items: [...first, ...later], more: false,
         queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [],
@@ -130,7 +130,7 @@ function sceneCase(state: SceneState, now: number): Case {
       return {
         ...base, items, rows: [...base.rows, opened], automations: [inflearn, quiet, ads, ep03], thread: page, tab: "threads",
         checks: asking ? [waits(THREAD, 7, "인프런 질문 확인", at(1), "인프런 로그인이 풀려서 오늘은 못 봤어요. 브라우저에서 다시 로그인하면 바로 이어서 볼게요.", ["다시 로그인했어", "오늘은 건너뛰기"])] : [],
-        asks: asking ? [{ id: `desk:${THREAD}:7`, thread: THREAD, bot: BOT, title: "인프런 질문 확인", since_unix_ms: at(1), ask: { kind: "question", line: "인프런 로그인이 풀려서 오늘은 못 봤어요" } }] : [],
+        asks: asking ? [{ id: `desk:${THREAD}:7`, thread: THREAD, bot: BOT, title: "인프런 질문 확인", since_unix_ms: at(1), ask: { kind: "question", line: "인프런 로그인이 풀려서 오늘은 못 봤어요" }, menu: { replies: 0, unread: false, running: 0 } }] : [],
       };
     }
     case "edited": {
@@ -153,7 +153,7 @@ function sceneCase(state: SceneState, now: number): Case {
     case "call": {
       const items = [...talk, user(3, at(11 * 60), "내일 아침 9시에 세무사한테 서류 보내야 해. 나 좀 불러줘"), reply(4, at(11 * 60 - 1), "내일 9시에 부를게요.")];
       const call = automation("tax", "세무사 서류 보내기", { task: "세무사에게 서류 보낼 시간을 알려 주기", schedule: { kind: "once", date: "2026-12-19", time: "09:00" }, reads_as: { kind: "once", date: "2026-12-19", time: "09:00" }, notify: "call", method: { line: "부를 때 지난주에 정리한 파일 3개를 같이 보여 줘요" }, origin: { thread: TALK, item: 4 }, thread: { number: 172, bot: BOT, state: "asking", ask: { item: 3, question: "세무사 서류 보낼 시간이에요. 지난주에 정리한 파일 3개는 파일 탭에 열어 뒀어요.", choices: ["했어", "30분 뒤에 다시"], at_ms: at(0), call: true } } });
-      return { ...base, checks: [waits(172, 2, "세무사 서류 보내기", at(0), "세무사한테 서류 보낼 시간이에요.", ["했어", "30분 뒤에 다시"], { what: { kind: "question", question: "세무사한테 서류 보낼 시간이에요.", choices: ["했어", "30분 뒤에 다시"], item: 2, writes: false } })], items, rows: [...base.rows, row(172, now, "세무사 서류 보내기", { opener: { kind: "automation", id: "tax", name: "세무사 서류 보내기", day: "" }, origin: { conversation: TALK, item: 4, opened_by: "bot", asked_in: "conversation" }, state: "asking", mark: "turn" })], automations: [call, quiet, ads], asks: [{ id: "desk:172:3", thread: 172, bot: BOT, title: "세무사 서류 보내기", since_unix_ms: at(0), ask: { kind: "question", line: "세무사 서류 보낼 시간이에요." } }] };
+      return { ...base, checks: [waits(172, 2, "세무사 서류 보내기", at(0), "세무사한테 서류 보낼 시간이에요.", ["했어", "30분 뒤에 다시"], { what: { kind: "question", question: "세무사한테 서류 보낼 시간이에요.", choices: ["했어", "30분 뒤에 다시"], item: 2, writes: false } })], items, rows: [...base.rows, row(172, now, "세무사 서류 보내기", { opener: { kind: "automation", id: "tax", name: "세무사 서류 보내기", day: "" }, origin: { conversation: TALK, item: 4, opened_by: "bot", asked_in: "conversation" }, state: "asking", mark: "turn" })], automations: [call, quiet, ads], asks: [{ id: "desk:172:3", thread: 172, bot: BOT, title: "세무사 서류 보내기", since_unix_ms: at(0), ask: { kind: "question", line: "세무사 서류 보낼 시간이에요." }, menu: { replies: 0, unread: false, running: 0 } }] };
     }
     case "stopped": {
       const stopped = { ...made, paused: { reason: "unchecked" as const, at_unix_ms: at(1) }, outcomes: { last: { at_unix_ms: at(1), outcome: "unchecked" as const, note: "게시판 주소가 열리지 않았어요" }, unchecked: 3 } };
@@ -198,7 +198,7 @@ function sceneCase(state: SceneState, now: number): Case {
       return {
         ...base, tab: "overview",
         rows: [...base.rows, row(121, now, "광고 예산 점검", { opener: { kind: "automation", id: "budget", name: "광고 예산 점검", day: "" }, state: "asking", mark: "turn" }), row(169, now, "쇼츠 썸네일 문구", { state: "working", mark: "waiting", summary: "후보 9개 중 셋 고르는 중" })],
-        asks: [{ id: "desk:121:3", thread: 121, bot: BOT, title: "광고 예산 점검", since_unix_ms: at(10), ask: { kind: "question", line: "메타 광고 관리자 로그인이 풀렸어요" } }],
+        asks: [{ id: "desk:121:3", thread: 121, bot: BOT, title: "광고 예산 점검", since_unix_ms: at(10), ask: { kind: "question", line: "메타 광고 관리자 로그인이 풀렸어요" }, menu: { replies: 0, unread: false, running: 0 } }],
         automations: [{ ...ads, next_run_at_unix_ms: now + 10 * MINUTE }, quiet, ep03, automation("budget", "광고 예산 점검", { schedule: daily("10:00"), reads_as: daily("10:00"), thread: { number: 121, bot: BOT, state: "asking", ask: { item: 3, question: "메타 광고 관리자 로그인이 풀렸어요", choices: ["다시 로그인했어"], at_ms: at(10) } } })],
       };
   }
@@ -211,16 +211,16 @@ export function section(rows: DeskThreadRow[], asks: DeskThreadAsk[], bot = BOT,
   const counts = { asking: asking.length, reads: 0, active: active.length };
   const talk: DeskThreadRow = { ...row(1, Date.now(), ""), number: TALK, source: "conversation" };
   return {
-    bots: [{ bot, checks, conversation: talk, unread: false, turn: asking.length > 0, counts, more: false, parts: [], listed: rows.length, outside: [] }],
-    rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active, reads: [], unread: false, asks, unreadable: false,
+    bots: [{ bot, checks, conversation: talk, unread: false, turn: asking.length > 0, counts, more: false, parts: [], listed: rows.length, outside: [], desk: TALK, rows_rev: 1, opened: { room: rows.length, automation: 0, outside: 0 }, outside_unread: false }],
+    rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active, reads: [], sources: [], resting: [], unread: false, asks, unreadable: false,
   } as DeskThreadsSection;
 }
 
 /** Answers the window's reads as the core does: the conversation's page, and the automation's thread's. */
 export function answerReads(shown: Case, now: number): void {
   const talk: DeskThreadPage = {
-    row: { ...row(1, now, ""), number: TALK, source: "conversation" }, agent: "claude", model: null, effort: null,
-    head: { item: 0, text: "", mentions: [], attachments: [], at_unix_ms: now - 3 * HOUR, is_start: true },
+    row: { ...row(1, now, ""), number: TALK, source: "conversation" }, agent: "claude", model: null, effort: null, profile: null,
+    head: { item: 0, text: "", mentions: [], attachments: [], at_unix_ms: now - 3 * HOUR, is_start: true, author: { kind: "operator" } },
     items: shown.items, more: false, threads: shown.rows.filter((one) => one.origin?.conversation === TALK),
     queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [],
   } as DeskThreadPage;
@@ -241,7 +241,7 @@ export function showRoom(shown: Case, desk: DeskSection, bot: string, theme: "da
   answerReads(shown, now);
   useShellStore.setState({
     connection: "live", agents: [], desk, deskThreads: section(shown.rows, shown.asks, bot, shown.checks),
-    deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
+    deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } }, deskLive: null,
     rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: shown.asks.map((ask) => ask.thread) } }], workspaces: [] } },
     access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
     pairing: NOTHING_UNDER_WAY,

@@ -73,6 +73,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   const gone = bot?.project?.gone ? bot.project : null;
   // What keeps Memory from working, said while the switch is on: one condition for the note's words and its tone.
   const memoryProblem = draft.memory ? (bot?.memory_problem ?? null) : null;
+  // Only a folder that is not its own is something else to say: with no room or no reading of the bots' file it could not be set up.
+  const memoryNote = memoryProblem === "desk_bot_memory_not_own" ? "desk_bot_memory_not_own" : "desk_bot_memory_failed";
   const chars = [...draft.name].length;
   const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort, profile: draft.profile };
   const usage = useShellStore((s) => s.usage);
@@ -172,7 +174,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           <section className="flex items-start justify-between gap-md">
             <span className="flex min-w-0 flex-col gap-xxs">
               <span className="text-body text-foreground">{t("deskBots.settings.memory")}</span>
-              {memoryProblem ? <Note tone="warn" data-bot-settings-memory-problem={memoryProblem}>{t(`deskBots.settings.memory.${memoryProblem}`)}</Note> : <Note>{t("deskBots.settings.memoryNote")}</Note>}
+              {memoryProblem ? <Note tone="warn" data-bot-settings-memory-problem={memoryProblem}>{t(`deskBots.settings.memory.${memoryNote}`)}</Note> : <Note>{t("deskBots.settings.memoryNote")}</Note>}
             </span>
             <Switch checked={draft.memory} onCheckedChange={(memory) => onDraft({ memory })} aria-label={t("deskBots.settings.memory")} data-bot-settings-memory="true" />
           </section>

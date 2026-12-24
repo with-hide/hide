@@ -5,8 +5,9 @@
 
 import { askBundleText, shownAppName, type AskActivity, type AskBundle, type AskPicked } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
+import type { DeskSelection } from "../desk";
 import type { DeskThreadCall } from "../deskThreadCall";
-import type { DeskAgentId, DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
@@ -168,7 +169,7 @@ export function askCall({ bot, thread = null, text, bundle, stages, kept = [], i
 }
 
 /** An agent, profile, model and effort the small window's bar chose for the hotkey conversation (`DeskThreadSend::pick`). */
-export type AskPick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
+export type AskPick = DeskSelection;
 
 /**
  * What the hotkey conversation does now, for the host, whose desk Hide shows it by its pose

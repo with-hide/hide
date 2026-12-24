@@ -19,7 +19,7 @@ it("draws the bot's interim words on the rail and only the closing text in the r
       { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "first", title: "List", status: "completed" } },
       { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${interim} @mission(${mission.id} ${mission.title})` } } },
       { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "second", title: "Send", status: "completed" } },
-    ],
+    ], steps: {},
   };
   const container = document.createElement("div");
   document.body.append(container);
@@ -56,7 +56,7 @@ it("folds a long post of mine and of an automation, and never the bot's long ans
   const long = Array.from({ length: 12 }, (_, at) => `${at + 1}번째 줄`).join("\n");
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: long, at_ms: 1, mentions: [] },
-    { kind: "reply", id: 2, agent: "claude", text: long, at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: long, at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
     { kind: "user", id: 3, text: long, at_ms: 3, mentions: [], author: { kind: "automation", id: "a1", name: "새 댓글 확인", day: "12-18" } },
   ];
   const container = document.createElement("div");
@@ -90,7 +90,7 @@ it("draws in the small ask window the rows the room draws, steps included", asyn
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: "창 읽어 줘", at_ms: 1, mentions: [] },
     { kind: "model", id: 2, model: "opus", effort: null },
-    { kind: "reply", id: 3, agent: "claude", text: "읽었어요.", at_ms: 3, state: "done", thought_ms: 900, mentions: [], missions: [], lines: [call("a", "Read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시물을 보는 중" } } }, call("b", "Scroll")] },
+    { kind: "reply", id: 3, agent: "claude", text: "읽었어요.", at_ms: 3, state: "done", thought_ms: 900, mentions: [], missions: [], lines: [call("a", "Read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시물을 보는 중" } } }, call("b", "Scroll")], steps: {} },
   ];
   const live = { text: "", lines: [call("c", "Press", "in_progress")], cut: 0, mentions: [], missions: [] };
   const container = document.createElement("div");
@@ -124,7 +124,7 @@ it("lights a find's hit in a reply, in the operator's words and in the first pos
   Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
   const items: DeskItem[] = [
     { kind: "user", id: 3, text: "포트를 바꿔 줘", at_ms: 1, mentions: [] },
-    { kind: "reply", id: 4, agent: "claude", text: "Port 8080으로 바꿨어요.", at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 4, agent: "claude", text: "Port 8080으로 바꿨어요.", at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
   ];
   const container = document.createElement("div");
   document.body.append(container);
@@ -247,7 +247,7 @@ it("settles a notice once a later item answers it: no action and no pulse, whate
 // Mission-132 thread-chips: a bot thread's working line has no owl, since the bot's face says who works, and a reply that
 // names a thread in its words draws the thread's chip, which opens it.
 it("draws a bot thread's working line without the owl and a thread its reply names as the thread's chip", async () => {
-  const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "이어갈 만한 건 @thread(18 커리큘럼 정리)예요.", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "이어갈 만한 건 @thread(18 커리큘럼 정리)예요.", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
   const asked: DeskItem = { kind: "user", id: 4, text: "그럼 그걸로", at_ms: 2, mentions: [] };
   const container = document.createElement("div");
   document.body.append(container);
@@ -445,16 +445,16 @@ it("draws an automation thread's first run as its day line, folds quiet runs and
   const first = { item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 4, author: author(1, "unchecked") };
   const items: DeskItem[] = [
     {
-      kind: "reply", id: 2, agent: "claude", text: "로그인이 풀려 있어요.", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [],
+      kind: "reply", id: 2, agent: "claude", text: "로그인이 풀려 있어요.", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {},
       lines: [
         { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시판을 열어 볼게요." } } },
         { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "open", title: "Open", status: "completed" } },
       ],
     } as DeskItem,
     { kind: "user", id: 3, text: "질문 게시판을 확인해 줘", at_ms: DAY, mentions: [], author: author(2, "nothing") },
-    { kind: "reply", id: 4, agent: "claude", text: "새 질문 없음", at_ms: DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 4, agent: "claude", text: "새 질문 없음", at_ms: DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
     { kind: "user", id: 5, text: "질문 게시판을 확인해 줘", at_ms: 2 * DAY, mentions: [], author: author(3, "nothing") },
-    { kind: "reply", id: 6, agent: "claude", text: "새 질문 없음", at_ms: 2 * DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 6, agent: "claude", text: "새 질문 없음", at_ms: 2 * DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
   ];
   const container = document.createElement("div");
   document.body.append(container);
@@ -485,7 +485,7 @@ it("draws an automation thread's first run as its day line, folds quiet runs and
 // nothing folds, and one whose head carries no outcome ended without reporting and says so (정한 것 30).
 it("folds a quiet first run and says a first run that never reported", async () => {
   const head = (run: { number: number; outcome?: "nothing" }) => ({ item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 1, author: { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-18", run } });
-  const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "새 질문 1개", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [] }];
+  const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "새 질문 1개", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }];
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -514,7 +514,7 @@ it("folds a quiet first run and says a first run that never reported", async () 
 // message, which a same-day run's thread does not draw: it goes to that run's reply instead of nowhere.
 it("goes to a same-day run's reply when its own message is not drawn", async () => {
   const run = (id: number, at: number, number: number): DeskItem => ({ kind: "user", id, text: "질문 게시판을 확인해 줘", at_ms: at, mentions: [], author: { kind: "automation", id: "a1", name: "인프런 질문 확인", day: "", run: { number, outcome: "found" } } });
-  const reply = (id: number, at: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [] });
+  const reply = (id: number, at: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
   const items: DeskItem[] = [run(3, 60_000, 2), reply(4, 61_000, "새 질문 1개")];
   const first = { item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 1, author: { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "", run: { number: 1, outcome: "found" as const } } };
   const container = document.createElement("div");

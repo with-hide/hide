@@ -33,7 +33,7 @@ pub enum ThreadState {
 }
 
 /// Why a thread's record could not be read, the one line the screen words
-/// beside `터미널로` (B27; `session_thread_failure`).
+/// beside `터미널로` (B27).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -46,8 +46,8 @@ pub enum ThreadFailure {
     Refused,
 }
 
-/// Whether the pane still runs the session the thread was opened for
-/// (`session_thread_pane`). Input goes only to the same session.
+/// Whether the pane still runs the session the thread was opened for. Input
+/// goes only to the same session.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -74,8 +74,7 @@ pub enum ThreadOlder {
     Failed,
 }
 
-/// What became of the words the thread's input box sent
-/// (`session_thread_input_state`).
+/// What became of the words the thread's input box sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -104,7 +103,7 @@ pub struct ThreadInputSnapshot {
 /// and its other fields are the protocol's, in camelCase.
 #[cfg_attr(test, derive(JsonSchema), schemars(rename_all = "camelCase", extend("additionalProperties" = true)))]
 #[allow(dead_code, reason = "only its schema is used")]
-struct ThreadUpdate {
+pub(super) struct ThreadUpdate {
     session_update: String,
 }
 
@@ -277,8 +276,7 @@ pub struct ThreadLeftover {
     pub refused: bool,
 }
 
-/// Whether a pane's waiting words go at its agent's rests
-/// (`input_queue_state`).
+/// Whether a pane's waiting words go at its agent's rests.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -319,7 +317,7 @@ pub struct InputQueueLine {
     pub files: Vec<String>,
     /// On its way to the pane: it has no ✕.
     pub sending: bool,
-    /// Why it did not go (`input_queue_failure`).
+    /// Why it did not go.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<crate::input_queue::Failure>,
 }

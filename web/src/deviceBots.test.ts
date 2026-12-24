@@ -25,7 +25,7 @@ const list = (of: ReturnType<typeof mentionBots>) => of.map((one) => [one.bot.na
 
 const row = (over: Partial<DeskThreadRow> = {}): DeskThreadRow => ({ number: 152, bot: "hide", state: "working", mark: "going", mark_read: false, blocked: null, preview: { kind: "text", text: "시작했어요" }, summary: "시작했어요", lead: BUILD.id, participants: [{ bot: BUILD.id, role: "lead", state: "working" }], device_bots: [BUILD], rev: 1, ...over }) as DeskThreadRow;
 const DROPPED = row({ device_bots: [{ ...BUILD, unreachable: "not_connected" }], reconnecting: { device_id: "mini", device: "맥미니" } });
-const ask = (of: DeskThreadAsk["ask"], over: Partial<DeskThreadAsk> = {}): DeskThreadAsk => ({ id: "desk:152:9", thread: 152, bot: "hide", title: "1.6 빌드 다시 돌리기", since_unix_ms: 1, ask: of, asker: BUILD.id, device_bot: BUILD, ...over });
+const ask = (of: DeskThreadAsk["ask"], over: Partial<DeskThreadAsk> = {}): DeskThreadAsk => ({ id: "desk:152:9", thread: 152, bot: "hide", title: "1.6 빌드 다시 돌리기", since_unix_ms: 1, ask: of, asker: BUILD.id, device_bot: BUILD, menu: { replies: 0, unread: false, running: 0 }, ...over });
 const say = (one: DeskThreadRow, asked: DeskThreadAsk | null = null) => lineWords(one, { ask: asked, resting: null, live: null, agent: "Claude Code", jobs: {}, talk: { names: (id) => (id === BUILD.id ? placedName(BUILD, t) : "Hide"), language: "ko" } }, t);
 
 describe("another device's bots in the @ menu", () => {

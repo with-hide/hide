@@ -57,7 +57,7 @@ function story(t: Translate) {
   const now = Date.now();
   const bot: DeskBot = {
     id: "hide", name: "Hide", default: true, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high",
-    selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0,
+    selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6,
   };
   const first = t("whatsNewScene.voice.first");
   const second = t("whatsNewScene.voice.second");

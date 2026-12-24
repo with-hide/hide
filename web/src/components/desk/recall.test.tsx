@@ -236,9 +236,9 @@ it("a bot room calls back the operator's posts in that bot's room, not an automa
 });
 
 it("a bot thread calls back the operator's first post and replies, not an outside connection's", () => {
-  const page = { row: row(1, "첫 글"), head: { item: 1, text: "첫 글", mentions: [], attachments: [], at_unix_ms: 1 } } as Pick<DeskThreadPage, "row" | "head">;
+  const page = { row: row(1, "첫 글"), head: { item: 1, text: "첫 글", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "operator" } } } as Pick<DeskThreadPage, "row" | "head">;
   const items: DeskItem[] = [
-    { kind: "reply", id: 2, agent: "claude", text: "답", at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: "답", at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
     { kind: "user", id: 3, text: "다음 말", at_ms: 3, mentions: [] },
     { kind: "user", id: 4, text: "로컬 글", at_ms: 4, mentions: [], author: { kind: "operator", from: "Muse" } },
     { kind: "user", id: 5, text: "연결 글", at_ms: 5, mentions: [], author: { kind: "connection", id: "c", name: "슬랙" } },

@@ -12,6 +12,7 @@
 use std::path::Path;
 
 use hide_shell::Syntax;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -43,7 +44,8 @@ pub enum Action {
 
 /// One answer the request offers, as the agent offers it: its id, its kind
 /// and its own name ("Yes, and don't ask again for git commands").
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DeskOption")]
 pub struct Choice {
     pub id: String,
     pub kind: ChoiceKind,
@@ -51,7 +53,9 @@ pub struct Choice {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// The kind of an answer; `other` is one this build has no name for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DeskOptionKind")]
 #[serde(rename_all = "snake_case")]
 pub enum ChoiceKind {
     AllowOnce,

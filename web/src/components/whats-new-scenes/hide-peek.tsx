@@ -487,11 +487,11 @@ function Talk({ told, at }: { told: Story; at: number }) {
   const named = useMemo(() => new Map([[1, told.picked]]), [told.picked]);
   const working = (at < ANSWERED) || (at >= ASKED_AGAIN && at < CONFIRM) || (at >= ALLOWED && at < DONE);
   const items: DeskItem[] = [{ kind: "user", id: 1, text: told.question, at_ms: now, mentions: [], attachments: [] }];
-  if (at >= ANSWERED) items.push({ kind: "reply", id: 2, agent: "claude", text: told.answer, at_ms: now, state: "done", thought_ms: null, mentions: [], missions: [] });
+  if (at >= ANSWERED) items.push({ kind: "reply", id: 2, agent: "claude", text: told.answer, at_ms: now, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
   if (at >= ASKED_AGAIN) items.push({ kind: "user", id: 3, text: told.follow, at_ms: now, mentions: [], attachments: [] });
   if (at >= CONFIRM) items.push({ kind: "ask", id: 4, question: told.confirm, choices: told.choices, session: null, at_ms: now, answer: at >= ALLOWED ? { choice: 0, text: told.choices[0]!, at_ms: now, message: 5 } : null, screen: "scene" });
   if (at >= ALLOWED) items.push({ kind: "user", id: 5, text: told.choices[0]!, at_ms: now, mentions: [], attachments: [] });
-  if (at >= DONE) items.push({ kind: "reply", id: 6, agent: "claude", text: told.sent, at_ms: now, state: "done", thought_ms: null, mentions: [], missions: [] });
+  if (at >= DONE) items.push({ kind: "reply", id: 6, agent: "claude", text: told.sent, at_ms: now, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
   const stage = at >= DONE ? "done" : at >= ALLOWED ? "sending" : at >= CONFIRM ? "confirm" : at >= ASKED_AGAIN ? "filling" : at >= ANSWERED ? "answered" : "thinking";
   return (
     <div className="flex flex-col justify-end overflow-hidden px-xs pt-sm pb-xs" style={{ maxHeight: TALK_HEIGHT }} data-scene-talk={stage}>

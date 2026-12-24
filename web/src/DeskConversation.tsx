@@ -20,14 +20,14 @@ import { conversationRow, type StartedThreads } from "./talkLines";
 import { DeskTalk, useTalkPage, type BoxLook, type TalkOpens } from "./DeskTalk";
 import type { DeskItem, DeskJob, DeskMention } from "./desk";
 import { useInterfaceTranslation } from "./i18n/client";
-import { catalogWorkspaces, type DeskAgent, type DeskBot, type DeskCheck } from "./snapshot";
+import { catalogWorkspaces, type DeskAgent, type DeskBot } from "./snapshot";
 import { botThreads, HIDE_FACE } from "./deskBots";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
 import { answeredIn } from "./answeredHere";
-import { checkQuote, checkThread, checkWords } from "./checks";
+import { checkQuote, checkThread, checkWords, type Check } from "./checks";
 import { newestCards, replyCards } from "./autoCard";
 import { AutomationForm } from "./AutomationForm";
 import type { DraftValues } from "./automationDraft";
@@ -198,7 +198,7 @@ function useAutomationCards(botId: string, conversation: number | null, items: r
   return { under, dialog: <>{confirm.dialog}{draftDialog}</> };
 }
 
-const NO_CHECKS: readonly DeskCheck[] = [];
+const NO_CHECKS: readonly Check[] = [];
 
 /**
  * `확인할 것` over the main box: what the core lists as waiting on the operator, answered from here wherever it was asked
@@ -254,7 +254,7 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
 }
 
 /** `choice` of check `check` sent to the thread that asks, as its own card's choice is. */
-function answerCheck(check: DeskCheck, choice: string) {
+function answerCheck(check: Check, choice: string) {
   if (check.thread === undefined || check.what.kind !== "question") throw new Error(`check ${check.id} takes no choice`);
   const { item } = check.what;
   return callDeskThreads({ send: { thread: check.thread, text: choice, mentions: [], ...(item !== undefined ? { ask: item, way: "choice" as const } : {}) } });

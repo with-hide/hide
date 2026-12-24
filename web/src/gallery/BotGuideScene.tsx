@@ -31,7 +31,7 @@ export const BOT_GUIDE_SCENES = [
 type SceneState = (typeof BOT_GUIDE_SCENES)[number]["state"];
 
 const BOT = DEFAULT_BOT;
-const HIDE: DeskBot = { id: BOT, name: "Hide", default: true, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 12, running: 0 };
+const HIDE: DeskBot = { id: BOT, name: "Hide", default: true, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: null, words: "", memory: true, memory_problem: null, threads: 12, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6 };
 const DESK: DeskSection = { selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [HIDE] } as DeskSection;
 
 /** The pull request the guide waits on, and its two neighbours in review; written `#${n}` so no word reads as a colour. */
@@ -53,7 +53,7 @@ function sceneCase(state: SceneState, now: number): Case {
   const reviews = [user(1, at(130), "Which pull requests are waiting for review?"), reply(2, at(129), `Three are waiting: ${ref(PR)}, ${ref(PR + 2)} and ${ref(PR + 11)}. ${ref(PR)} has waited the longest, two days.`)];
   const research = [user(3, at(70), "Compare how three note apps handle offline sync and write me a short report"), reply(4, at(69), "That takes a while, so I started a thread for it. I will say here when the report is ready.")];
   const summary = "Report ready: two of three keep a full copy on the device";
-  const researchRow = (extra: Partial<DeskThreadRow>) => own(RESEARCH, "Offline sync in note apps", 4, { replies: 2, summary, last_at_unix_ms: at(12), last_reply_at_unix_ms: at(12), ...extra });
+  const researchRow = (extra: Partial<DeskThreadRow>) => own(RESEARCH, "Offline sync in note apps", 4, { replies: 2, summary, last_at_unix_ms: at(12), moved_at_unix_ms: at(12), last_reply_at_unix_ms: at(12), ...extra });
   const morning = auto("morning", "Morning check", {
     task: "Find questions I have not answered and new issues", schedule: { kind: "weekdays", time: "09:00" }, reads_as: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: now + DAY,
     method: { line: "Looks at open discussions and new issues with gh", steps: ["List open discussions I have not answered.", "List issues opened since the last run."], miss: "If gh is signed out, leave the run as not checked." },
@@ -90,7 +90,7 @@ function sceneCase(state: SceneState, now: number): Case {
         items: [user(5, at(14 * 60), "Call me tomorrow at 9 to send the tax papers"), reply(6, at(14 * 60 - 1), "I will call you tomorrow at 09:00.")],
         rows: [row(15, now, "Send the tax papers", { opener: { kind: "automation", id: "tax", name: "Send the tax papers", day: "" }, origin: { conversation: TALK, item: 6, opened_by: "bot", asked_in: "conversation" }, state: "asking", mark: "turn" }, BOT)],
         automations: [call, comments],
-        asks: [{ id: "desk:15:3", thread: 15, bot: BOT, title: "Send the tax papers", since_unix_ms: at(0), ask: { kind: "question", line: "Time to send the tax papers." } }],
+        asks: [{ id: "desk:15:3", thread: 15, bot: BOT, title: "Send the tax papers", since_unix_ms: at(0), ask: { kind: "question", line: "Time to send the tax papers." }, menu: { replies: 0, unread: false, running: 0 } }],
       };
     }
     case "thread": {
@@ -103,7 +103,7 @@ function sceneCase(state: SceneState, now: number): Case {
     }
     case "asks": {
       const question = "Two pull requests change the same screen. Should the notes name them as one change?";
-      const ask = { id: `desk:${ASKING}:3`, thread: ASKING, bot: BOT, title: "Release notes for 1.5.1", since_unix_ms: at(2), ask: { kind: "bot" as const, line: question } };
+      const ask = { id: `desk:${ASKING}:3`, thread: ASKING, bot: BOT, title: "Release notes for 1.5.1", since_unix_ms: at(2), menu: { replies: 0, unread: false, running: 0 }, ask: { kind: "bot" as const, line: question } };
       const asking = own(ASKING, "Release notes for 1.5.1", 6, { replies: 2, state: "asking", mark: "turn" });
       const page = threadPage(asking, "Write the release notes for 1.5.1 from the merged pull requests.", [
         reply(2, at(7), "I read the 23 pull requests merged since 1.5.0 and grouped them by screen."),
@@ -128,7 +128,7 @@ function sceneCase(state: SceneState, now: number): Case {
 function threadPage(own: DeskThreadRow, words: string, items: DeskItem[], at: number): DeskThreadPage {
   const author = { kind: "bot" as const, id: BOT, name: HIDE.name };
   return {
-    row: own, agent: "claude", model: "opus", effort: "high", items, more: false,
+    row: own, agent: "claude", model: "opus", effort: "high", profile: null, items, more: false,
     head: { item: 1, text: words, mentions: [], attachments: [], at_unix_ms: at, author },
     start: { item: own.origin?.item ?? 0, text: "", mentions: [], attachments: [], at_unix_ms: at, author, agent: "claude" },
     queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [],

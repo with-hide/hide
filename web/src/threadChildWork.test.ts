@@ -68,7 +68,7 @@ describe("a bot thread's sessions line", () => {
 describe("a thread's one line while its missions or sessions work", () => {
   const row = (extra: Partial<DeskThreadRow>) => ({ number: 1, title: "t", agent: "claude", state: "working", mark: "waiting", mark_read: false, blocked: null, wait: null, unread: false, preview: { kind: "text", text: "Handed it on" }, summary: null, ...extra }) as DeskThreadRow;
   const say = (one: DeskThreadRow, held: Mission | null = null, resting: DeskThreadAsk | null = null) => rowWords(one, { ask: null, resting, live: null, agent: "Claude Code", jobs: {}, mission: held }, t);
-  const read = (ask: DeskThreadAsk["ask"]): DeskThreadAsk => ({ id: "desk:1:2", thread: 1, title: "t", since_unix_ms: 1, ask });
+  const read = (ask: DeskThreadAsk["ask"]): DeskThreadAsk => ({ id: "desk:1:2", thread: 1, title: "t", since_unix_ms: 1, ask, bot: "hide", menu: { replies: 0, unread: false, running: 0 } });
 
   it("is the mission's steps and what it does now, before its sessions", () => {
     const work = { missions: ["mission-1"], sessions: [session("a")] };
