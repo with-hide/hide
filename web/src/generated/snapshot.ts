@@ -16502,17 +16502,13 @@ export interface PairView {
 }
 /**
  * The operator's turn: the pane's own approval, answer, block or stop, or a
- * raised descendant's ask. It stays until it is answered; reading the pane
- * only marks it read.
+ * raised descendant's ask. It stays until it is answered or put away;
+ * reading the pane changes nothing of it.
  */
 export interface PaneBand {
   kind: PaneBandKind;
   reason: string | null;
   since_unix_ms: number | null;
-  /**
-   * The operator has had the pane focused since the ask arrived.
-   */
-  read: boolean;
   /**
    * The pane the band opens: the raised descendant, or for a draft the
    * parent holding it.

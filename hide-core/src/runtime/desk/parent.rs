@@ -5326,6 +5326,7 @@ pub(super) mod tests {
                     quote: None,
                 })
                 .collect(),
+            ask_put_away_at_unix_ms: None,
             last_line: None,
             committed_at_unix_ms: None,
             parent: None,
