@@ -2292,8 +2292,15 @@ impl Mobile {
 
     /// One `start_agent` frame: refused before anything is dispatched when
     /// the phone is no longer admitted, else started through the core and
-    /// answered once the core says how it went (PRD D-24, D-25).
-    pub async fn start_agent(&self, phone_id: &str, message: &Value) -> Value {
+    /// answered once the core says how it went (PRD D-24, D-25). Its files
+    /// are committed as the start leaves for the core, so a repeat of its id
+    /// commits none, and a start refused here leaves them for the next one.
+    pub async fn start_agent(
+        self: &Arc<Self>,
+        connection: u64,
+        phone_id: &str,
+        message: &Value,
+    ) -> Value {
         let refused = |reason: &str| json!({"type": "start_result", "request_id": message.get("request_id"), "ok": false, "reason": reason});
         let Some(request_id) = message
             .get("request_id")
@@ -2319,8 +2326,13 @@ impl Mobile {
         ) else {
             return refused("invalid_request");
         };
+        let stages = match phone::stages_of(message) {
+            Ok(stages) => stages,
+            Err(reason) => return refused(reason),
+        };
         let catalog = Arc::clone(&self.catalog.borrow());
-        let core = Arc::clone(&self.config.core);
+        let mobile = Arc::clone(self);
+        let named = stages.clone();
         self.starts
             .start(
                 phone_id,
@@ -2331,11 +2343,25 @@ impl Mobile {
                     kind,
                     model,
                     effort,
+                    stages: &stages,
                 },
                 &catalog,
                 self.answers.subscribe(),
                 start::ANSWER_LIMIT,
-                move |event| core.dispatch(event),
+                move |mut event| {
+                    let start = &event["payload"];
+                    let words = phone::attached_words(
+                        &mobile,
+                        connection,
+                        start["device_id"]
+                            .as_str()
+                            .unwrap_or(mobile.node().as_str()),
+                        start["prompt"].as_str().unwrap_or_default(),
+                        &named,
+                    )?;
+                    event["payload"]["prompt"] = json!(words);
+                    mobile.dispatch_start(&event)
+                },
             )
             .await
     }
@@ -2344,7 +2370,7 @@ impl Mobile {
     /// desktop PR card's hand-over for a listed pull request that a checkout
     /// holds, started through the same claim and answered the same way as a
     /// start from the sheet.
-    pub async fn delegate_pr(&self, phone_id: &str, message: &Value) -> Value {
+    pub async fn delegate_pr(self: &Arc<Self>, phone_id: &str, message: &Value) -> Value {
         let Some(request_id) = message
             .get("request_id")
             .and_then(Value::as_str)
@@ -2365,7 +2391,7 @@ impl Mobile {
                 "request": format!("delegate_pr:{reason}"),
             }));
         }
-        let core = Arc::clone(&self.config.core);
+        let mobile = Arc::clone(self);
         self.starts
             .start_event(
                 phone_id,
@@ -2373,9 +2399,22 @@ impl Mobile {
                 event,
                 self.answers.subscribe(),
                 start::ANSWER_LIMIT,
-                move |event| core.dispatch(event),
+                move |event| mobile.dispatch_start(&event),
             )
             .await
+    }
+
+    /// Hands a start's event to the core. Blocks on its owner thread.
+    fn dispatch_start(&self, event: &Value) -> Result<(), &'static str> {
+        self.config
+            .core
+            .dispatch(event.to_string().into_bytes())
+            .map_err(|message| {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "start.core_unavailable", "message": message,
+                }));
+                "unavailable"
+            })
     }
 
     /// The agent this connection has open, or none. An agent a phone has
