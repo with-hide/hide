@@ -244,8 +244,10 @@ fn a_phone_s_start_gives_the_agent_its_files_on_a_device_and_here() -> Result<()
     Fixture::journey(|fixture| {
         let url = relay.url.clone();
         fixture.local.environment.set("HIDE_RELAY_URL", url);
-        fixture.restart_core(|_| Ok(()))?;
+        // While the device is connected: the restarted core dials it again,
+        // and takes no change of its kit until then.
         fixture.agent_ready_on_device("claude-code", ".claude")?;
+        fixture.restart_core(|_| Ok(()))?;
         let mut session = runtime.block_on(pair(fixture, &relay))?;
         let own = hide_platform::host::machine_id().map_err(|error| anyhow::anyhow!("{error}"))?;
         for (agent, device, digit) in [
