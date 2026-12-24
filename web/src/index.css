@@ -24,6 +24,18 @@
 }
 @custom-variant focus-visible (&:focus-visible, &[data-gallery-state~="focus"]);
 
+/* A finger on a control (`components/ui/press.ts`): never a mouse's own press, which its hover already answers. */
+@custom-variant press {
+  @media (pointer: coarse) {
+    &:active {
+      @slot;
+    }
+  }
+  &[data-gallery-state~="press"] {
+    @slot;
+  }
+}
+
 /*
  * An input with no hover (touch, a pen): a control that waits for the pointer
  * elsewhere is shown at rest here, since nothing would ever reveal it.
