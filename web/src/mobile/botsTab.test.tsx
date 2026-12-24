@@ -2696,7 +2696,8 @@ it.each([
 ] as const)("puts all that waits over a bot's main box away on a computer that %s", async (_, hello, sent) => {
   const { q, serve, click, unmount } = await connect(false, hello);
   try {
-    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: CHECKS })], asks: [] } as ServerFrame);
+    const waits = (checks: typeof CHECKS) => serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [] } as ServerFrame);
+    await waits(CHECKS);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
@@ -2708,8 +2709,11 @@ it.each([
     const folds = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_ask_fold");
     await click("[data-desk-checks-dismiss-all]");
     expect(folds()).toEqual(sent.map((one) => ({ type: "bot_ask_fold", ...one, status: "dismissed" })));
+    await waits([]);
     await click("[data-desk-check-undo]");
     expect(folds().slice(sent.length)).toEqual(sent.map((one) => ({ type: "bot_ask_fold", ...one, status: "open" })));
+    await waits(CHECKS);
+    expect(q("[data-desk-checks-list]")?.children, "back as the open list they were put away from").toHaveLength(2);
   } finally {
     await unmount();
   }

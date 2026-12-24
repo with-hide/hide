@@ -47,8 +47,13 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
   const automations = usePhone((s) => s.automations) ?? NO_AUTOMATIONS;
   const checks = useMemo(() => bot.checks ?? checksOfOlder(automations, bot.id), [bot.checks, automations, bot.id]);
   const [open, setOpen] = useState(false);
-  // Nothing left to check folds it, so what waits next is one line again.
-  if (open && checks.length === 0 && !bot.checks_more) setOpen(false);
+  // The last one to go folds it, so what waits next is one line again.
+  const waits = checks.length > 0 || Boolean(bot.checks_more);
+  const [waited, setWaited] = useState(waits);
+  if (waited !== waits) {
+    setWaited(waits);
+    if (!waits) setOpen(false);
+  }
   const key = boxKey({ kind: "talk", bot: bot.id });
   const answering = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
   const askFolds = usePhone((s) => s.askFolds);
@@ -96,6 +101,8 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
     // A computer before `ask_fold` keeps no fold, so nothing is put away from here.
     onFold: askFolds ? (ids, status) => {
       if (status === "dismissed" && answering !== null && ids.includes(answering)) setBotDraft(key, { quote: undefined });
+      // Brought back, they stand in the open list they were put away from.
+      if (status === "open") setOpen(true);
       foldAsks(ids, status);
     } : undefined,
   };
