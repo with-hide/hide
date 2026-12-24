@@ -1,6 +1,6 @@
 # Stopping a whole mission
 
-- Code: `web/src/MissionHalt.tsx`, `web/src/MissionMap.tsx`, `web/src/missions.ts`, `web/src/missionList.ts`, `web/src/components/mission-hold.tsx`, `hide-core/src/mission_halt.rs`, `hide-core/src/runtime/mission_halt.rs`
+- Code: `web/src/MissionHalt.tsx`, `web/src/MissionMap.tsx`, `web/src/missions.ts`, `web/src/missionList.ts`, `web/src/components/mission-hold.tsx`, `hide-core/src/mission_halt.rs`, `hide-core/src/runtime/mission_halt.rs`, `web/e2e/mission-halt.spec.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Stopping a whole mission
