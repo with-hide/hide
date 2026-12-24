@@ -22,7 +22,6 @@ use crate::agent_state::tally::tasks::{Standing, TaskGroup, TaskState};
 /// draw, rests there too (docs/ui-behavior/phone-app.md, The list).
 fn wire_id(group: TaskGroup) -> &'static str {
     match group {
-        TaskGroup::Pinned => "pinned",
         TaskGroup::NeedsYou => "needs_you",
         TaskGroup::Done => "done",
         TaskGroup::Revisit => "revisit",
@@ -49,8 +48,6 @@ struct Card<'a> {
     state: TaskState,
     #[serde(default)]
     since_unix_ms: Option<u64>,
-    #[serde(default)]
-    pinned_at_unix_ms: Option<u64>,
     #[serde(borrow)]
     recency: Cow<'a, str>,
     #[serde(borrow)]
@@ -102,8 +99,7 @@ impl<'a> Tasks<'a> {
             }
             tasks.placed.push(Placed {
                 group: card.group,
-                standing: Standing::new(card.state, card.since_unix_ms, card.recency)
-                    .pinned(card.pinned_at_unix_ms),
+                standing: Standing::new(card.state, card.since_unix_ms, card.recency),
                 root: card.root,
             });
         }
@@ -160,19 +156,13 @@ pub(super) fn groups(
         };
         match tasks.of_pane(&agent.pane_id) {
             Some(placed) if placed.root == agent.pane_id => {
-                // The row says the group its task's state stands it in,
-                // which is the one the page draws it by (the ★ of 다시 볼
-                // 것, a bright title only where the operator still has to
-                // deal with it) and its counts and notices read. 고정 is
-                // where the list puts it, and changes none of that.
+                // The row says the group its task stands in, which is the
+                // one the page draws it by (the ★ of 다시 볼 것, a bright
+                // title only where the operator still has to deal with it).
                 let group = on_phone(placed.group);
-                let own = on_phone(placed.standing.state.group());
-                agent.group = wire_id(own).to_owned();
-                agent.emphasized = matches!(own, TaskGroup::NeedsYou | TaskGroup::Done);
+                agent.group = wire_id(group).to_owned();
+                agent.emphasized = matches!(group, TaskGroup::NeedsYou | TaskGroup::Done);
                 agent.standing = Some(placed.standing.key());
-                if group == TaskGroup::Pinned {
-                    agent.unpinned_standing = Some(placed.standing.clone().pinned(None).key());
-                }
                 sections
                     .entry(group)
                     .or_default()
@@ -220,72 +210,6 @@ pub(super) fn groups(
         .collect();
     (groups, off_list)
 }
-
-/// `groups` as they stand with nothing pinned, for a phone bundle from before
-/// 고정 (with-hide/hide#3587), which has no such group to draw: each pinned
-/// row back in its state's group, where its own standing puts it.
-pub(super) fn unpinned(groups: &[Group]) -> Cow<'_, [Group]> {
-    let pinned = wire_id(TaskGroup::Pinned);
-    if !groups.iter().any(|group| group.group == pinned) {
-        return Cow::Borrowed(groups);
-    }
-    let (held, mut groups): (Vec<Group>, Vec<Group>) = groups
-        .iter()
-        .cloned()
-        .partition(|group| group.group == pinned);
-    for mut row in held.into_iter().flat_map(|group| group.rows) {
-        let GroupRow::Agent(agent) = &mut row else {
-            continue;
-        };
-        agent.standing = agent.unpinned_standing.take();
-        let order = PHONE_GROUPS
-            .iter()
-            .position(|id| wire_id(*id) == agent.group);
-        let order = order.expect("a top row's group is one the phone lists");
-        let id = agent.group.clone();
-        let at = groups.iter().position(|group| group.group == id);
-        let at = at.unwrap_or_else(|| {
-            let at = groups
-                .iter()
-                .position(|group| {
-                    PHONE_GROUPS[order..]
-                        .iter()
-                        .any(|later| wire_id(*later) == group.group)
-                })
-                .unwrap_or(groups.len());
-            groups.insert(
-                at,
-                Group {
-                    group: id,
-                    count: 0,
-                    rows: Vec::new(),
-                    more: Vec::new(),
-                    more_asleep: 0,
-                },
-            );
-            at
-        });
-        let group = &mut groups[at];
-        group.count += 1;
-        let rows = if PHONE_GROUPS[order].folded() {
-            &mut group.more
-        } else {
-            &mut group.rows
-        };
-        let at = rows.partition_point(|other| other.standing() <= row.standing());
-        rows.insert(at, row);
-    }
-    Cow::Owned(groups)
-}
-
-/// The groups the phone lists besides 고정, in the list's order.
-const PHONE_GROUPS: [TaskGroup; 5] = [
-    TaskGroup::NeedsYou,
-    TaskGroup::Done,
-    TaskGroup::Revisit,
-    TaskGroup::Working,
-    TaskGroup::Resting,
-];
 
 /// The row at `at` with its children and grandchildren hung under it, the
 /// first `SIBLINGS_SHOWN` of each parent's in `children` and the rest in
@@ -459,16 +383,8 @@ pub(crate) mod fixture {
                     Some("resting" | "working" | "waiting") => fact("/last_prompt_at_unix_ms"),
                     _ => None,
                 };
-                // A pinned root stands in 고정 unless it asks, as `tasks::card` puts it.
-                let pinned = fact("/pinned_at_unix_ms").filter(|_| group != "needs_you");
-                let group = if pinned.is_some() {
-                    json!("pinned")
-                } else {
-                    group
-                };
                 json!({
                     "root": root, "state": state, "group": group, "members": members,
-                    "pinned_at_unix_ms": pinned,
                     "checkouts": [], "since_unix_ms": since,
                     "recency": row.get("last_activity").cloned().unwrap_or(json!("")),
                 })
@@ -945,78 +861,6 @@ mod tests {
         assert_eq!(order("needs_you"), ["ask-new", "ask-old"]);
         assert_eq!(order("revisit"), ["star-old", "star-new"]);
         assert_eq!(order("working"), ["works", "waits"]);
-    }
-
-    /// with-hide/hide#3587: the core's 고정 comes first, in the order the pins
-    /// were made, whatever each row does; a pinned row that asks stays in 내
-    /// 차례, and each row keeps its own group, which its counts, its mark and
-    /// its notices read.
-    #[test]
-    fn pinned_tasks_stand_first_in_pin_order_but_one_that_asks() {
-        let pinned = |at: u64| json!({"pinned_at_unix_ms": at, "last_prompt_at_unix_ms": 1});
-        let projection = projected(vec![
-            agent("rests", "seen", 900, pinned(30)),
-            agent("works", "working", 100, pinned(10)),
-            agent("reads", "done", 500, pinned(20)),
-            agent("asks", "needs_you", 700, pinned(5)),
-            agent("plain", "working", 999, json!({})),
-        ]);
-        assert_eq!(projection.groups[0].group, "pinned");
-        assert_eq!(projection.groups[0].count, 3);
-        assert_eq!(
-            panes(&projection.groups[0].rows),
-            ["works", "reads", "rests"]
-        );
-        assert_eq!(panes(&group(&projection, "needs_you").rows), ["asks"]);
-        assert_eq!(panes(&group(&projection, "working").rows), ["plain"]);
-        assert_eq!(top(&projection, "pinned", "works").group, "working");
-        assert!(top(&projection, "pinned", "reads").emphasized);
-        assert!(!top(&projection, "pinned", "rests").emphasized);
-        let working: usize = projection.devices.iter().map(|d| d.working).sum();
-        assert_eq!(working, 2, "a pinned session that works still counts");
-    }
-
-    /// A phone that predates 고정 is sent the same list as if nothing were
-    /// pinned: the groups, their order, counts, folds and standings.
-    #[test]
-    fn a_phone_that_predates_pins_gets_the_list_as_unpinned() {
-        let rows = |pins: bool| {
-            let row = |pane: &str, group: &str, activity: u64, pin: u64| {
-                let mut extra = json!({"last_prompt_at_unix_ms": activity});
-                if pins {
-                    extra["pinned_at_unix_ms"] = json!(pin);
-                }
-                agent(pane, group, activity, extra)
-            };
-            projected(vec![
-                row("rests", "seen", 500, 1),
-                agent("old", "seen", 400, json!({"last_prompt_at_unix_ms": 400})),
-                agent("new", "seen", 600, json!({"last_prompt_at_unix_ms": 600})),
-                row("reads", "done", 300, 2),
-                row("works", "working", 200, 3),
-                agent(
-                    "first",
-                    "working",
-                    900,
-                    json!({"last_prompt_at_unix_ms": 900}),
-                ),
-                agent("asks", "needs_you", 100, json!({})),
-            ])
-        };
-        let mut wire = serde_json::to_value(rows(true).wire(false).groups).unwrap();
-        for group in wire.as_array_mut().unwrap() {
-            for part in ["rows", "more"] {
-                let rows = group.get_mut(part).and_then(Value::as_array_mut);
-                for row in rows.into_iter().flatten() {
-                    row.as_object_mut().unwrap().remove("pinned_at_unix_ms");
-                }
-            }
-        }
-        assert_eq!(
-            wire,
-            serde_json::to_value(rows(false).wire(true).groups).unwrap()
-        );
-        assert_eq!(rows(true).wire(true).groups[0].group, "pinned");
     }
 
     /// mission-131: a row carries the times its desktop 태스크 row counts

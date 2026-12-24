@@ -338,17 +338,14 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
   // projects tree's Needs You and Done, and scroll away with the rest. Their heads
   // stay, stacked under the ones already passed, so a scrolled list still says what
   // is above it and pressing a head goes back to its rows.
-  // 고정 stands above every state, another machine's rows of one included.
-  const pinnedLead = sections[0]?.group.state === "pinned" ? 1 : 0;
   const statusFolds = view === "status" ? [list.resting.length + list.rests.length, list.cleanup.length, list.archived.length].filter((count) => count > 0).length : 0;
   return (
     <div ref={lists} className={cn("flex min-h-0 flex-1 flex-col", disabled && "opacity-(--opacity-disabled)")} data-task-list="true" onKeyDown={moveFocus}>
       <div className="min-h-0 flex-1 overflow-y-auto px-sm pb-md" style={view === "status" ? stackPadding(sections.length + statusFolds) : undefined} data-task-scroll="list">
         <ListMotion root={lists}>
-          {sections.slice(0, pinnedLead).map(drawSection)}
           {peerOnly("needs_you")}
           {peerOnly("done")}
-          {sections.slice(pinnedLead).map((section, index) => drawSection(section, pinnedLead + index))}
+          {sections.map(drawSection)}
           {view === "status" ? <Folds group={{ key: "", resting: list.resting, rests: list.rests, cleanup: list.cleanup, archived: list.archived }} resting={drawRows(restingTrees.rows)} cleanup={rows(cleanupTrees)} archived={archivedList(shown.archived)} open={openFolds} onToggle={toggleFold} stackFrom={sections.length} /> : null}
         </ListMotion>
       </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { OwnGroups, TaskCardScope, StateGroup, TaskState } from "./agentScope";
+import type { OwnGroups, TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 import type { MissionAsk } from "./missions";
 import { automationOwnAsks, listedRests, missionOwnAsks, ownAskGroup, type AutomationLook, type OwnAsk } from "./ownAsks";
 import type { Notices } from "./notices";
@@ -14,7 +14,7 @@ import { taskList } from "./taskList";
 const project = { id: "p", label: "repo", device_id: "local", path: "/repo", checkouts: [{ id: "c", path: "/repo" }] } as unknown as Workspace;
 const agent = (pane: string): AgentRow => ({ pane_id: pane, identity_label: pane, agent_kind: "claude", state: { request_since: null } }) as unknown as AgentRow;
 /** A card in `group`, whose state is the group's own unless a block or a wait says otherwise. */
-const card = (root: string, group: StateGroup, state: TaskState = group): TaskCardScope => ({ root, state, group, members: [root], checkouts: ["c"], recency: "" });
+const card = (root: string, group: TaskGroup, state: TaskState = group): TaskCardScope => ({ root, state, group, members: [root], checkouts: ["c"], recency: "" });
 const groups: OwnGroups = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" };
 const missionAsk = { mission: { id: "m1", title: "Ship it", workspace_id: "p", device_id: "local" }, since_unix_ms: 5 } as unknown as MissionAsk;
 const lookAsk = { automation: { id: "once" }, run: null, since_unix_ms: 4, device_id: "local" } as unknown as AutomationLook;
@@ -65,17 +65,4 @@ describe("a Hide Bot line read", () => {
     expect(list.rests).toEqual([rest]);
     expect(list.groups.flatMap((group) => group.bands.flatMap((band) => band.asks))).toEqual([mission]);
   });
-});
-
-// issue 3587: the core puts a pinned task in 고정 and stands it by its pin; the list draws the group first in both views.
-it("draws 고정 first, in the core's order, each card in its own state", () => {
-  const pinned = (root: string, state: TaskState, at: number): TaskCardScope => ({ root, state, group: "pinned", pinned_at_unix_ms: at, members: [root], checkouts: ["c"], recency: "" });
-  const cards = [pinned("lead", "resting", 1), pinned("notes", "working", 2), card("ask", "needs_you"), card("rest", "resting")];
-  const rows = new Map(cards.map((one) => [one.root, agent(one.root)]));
-  const byState = taskList({ cards } as never, "local", rows, [project], "status");
-  expect(byState.groups.map((group) => [group.state, group.entries.map((entry) => entry.card.root)])).toEqual([["pinned", ["lead", "notes"]], ["needs_you", ["ask"]]]);
-  expect(byState.resting.map((entry) => entry.card.root)).toEqual(["rest"]);
-  const [only] = taskList({ cards } as never, "local", rows, [project], "project").groups;
-  expect(only!.bands.map((band) => band.state)).toEqual(["pinned", "needs_you"]);
-  expect(only!.counts).toEqual({ pinned: 2, needs_you: 1 });
 });

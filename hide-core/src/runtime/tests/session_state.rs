@@ -1132,3 +1132,39 @@ fn a_pinned_session_keeps_its_pin_on_its_row_until_unpinned_or_its_pane_closes()
     runtime.prune_resolved_sessions(|pane| pane == "lead");
     assert!(runtime.snapshot.ui_state.pinned_sessions.is_empty());
 }
+
+/// with-hide/hide#3587: the cap refuses the pin past it, says so, and takes
+/// nothing from the pins there are.
+#[test]
+fn a_pin_past_the_cap_is_refused_and_the_earlier_pins_remain() {
+    let mut runtime = runtime();
+    let panes: Vec<String> = (0..=MAX_PINNED_SESSIONS)
+        .map(|at| format!("p{at}"))
+        .collect();
+    let agents: Vec<_> = panes
+        .iter()
+        .map(|pane| json!({"pane_id": pane, "agent": "claude", "agent_status": "idle"}))
+        .collect();
+    runtime.snapshot.navigator.agents =
+        project_agents(serde_json::from_value(json!({ "agents": agents })).unwrap()).agents;
+    let _dirs = hold_dirs(&mut runtime);
+    let (past, held) = panes.split_last().unwrap();
+    for pane in held {
+        assert!(runtime.set_session_pinned(pane, true));
+    }
+    assert!(runtime.snapshot.last_error.is_none());
+    let before = runtime.snapshot.ui_state.pinned_sessions.clone();
+    assert_eq!(before.len(), MAX_PINNED_SESSIONS);
+
+    runtime.set_session_pinned(past, true);
+    assert_eq!(
+        runtime
+            .snapshot
+            .last_error
+            .as_ref()
+            .map(|error| error.kind.as_str()),
+        Some("session_pin.capacity")
+    );
+    assert_eq!(runtime.snapshot.ui_state.pinned_sessions, before);
+    assert_eq!(pinned_at(&runtime, past), None);
+}

@@ -469,12 +469,6 @@ pub mod phone {
         /// row carries none, so a phone that predates it reads nothing new.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub starred: bool,
-        /// When the operator pinned the session (with-hide/hide#3587), which
-        /// the phone offers Unpin by; where the row stands is its group's to
-        /// say. Absent for a row not pinned, so a bundle that predates it
-        /// reads nothing new.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub pinned_at_unix_ms: Option<u64>,
         /// The outside connection that started the row's work, by its name,
         /// which the phone leads the row's second line with as the desktop's
         /// sidebar row does (PRD hide-external-control B46). Absent on the operator's own rows, so a phone that predates
@@ -574,10 +568,6 @@ pub mod phone {
         /// a child's row.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub standing: Option<String>,
-        /// Its standing with no pin, for a row in 고정: where a phone that
-        /// predates the group lists it (`tree::unpinned`).
-        #[serde(skip)]
-        pub unpinned_standing: Option<String>,
         /// The agent's turn, the desktop row's own (`AgentTurnSnapshot`): the
         /// phone's working line and its time read it as the desktop's do. A
         /// phone reading a Mac that predates it finds none and reads
@@ -814,14 +804,6 @@ pub mod phone {
                 Self::Sleeping(_) => true,
             }
         }
-
-        /// Where the row stands among the rows of its group.
-        fn standing(&self) -> Option<&str> {
-            match self {
-                Self::Agent(agent) => agent.standing.as_deref(),
-                Self::Sleeping(session) => session.standing.as_deref(),
-            }
-        }
     }
 
     /// One group of top rows. `count` is every top row of the group, the
@@ -976,29 +958,14 @@ pub mod phone {
         /// The groups as one `agents` frame carries them, within the frame's
         /// list budget beside its devices. The projection itself stays whole,
         /// for the notices and the lookups; only the frame's copy leaves rows
-        /// out. A group's `count` stays the true total. `pinned`: the phone
-        /// lists 고정, as its first frame says; one that predates it gets
-        /// those rows where they stand unpinned (with-hide/hide#3587).
-        pub fn wire(&self, pinned: bool) -> WireGroups<'_> {
+        /// out. A group's `count` stays the true total.
+        pub fn wire(&self) -> WireGroups<'_> {
             let beside = wire_len(&self.devices)
                 + wire_len(&self.interface_language)
                 + wire_len(&self.color_theme)
                 + wire_len(&self.agent_copies);
             let room = LIST_BUDGET.saturating_sub(beside);
-            match if pinned {
-                Cow::Borrowed(self.groups.as_slice())
-            } else {
-                tree::unpinned(&self.groups)
-            } {
-                Cow::Borrowed(groups) => fit_groups(groups, room),
-                Cow::Owned(groups) => {
-                    let fitted = fit_groups(&groups, room);
-                    WireGroups {
-                        omitted: fitted.omitted,
-                        groups: Cow::Owned(fitted.groups.into_owned()),
-                    }
-                }
-            }
+            fit_groups(&self.groups, room)
         }
     }
 
@@ -1307,7 +1274,6 @@ pub mod phone {
                     .and_then(crate::agent_state::first_line_cut),
                 read: read_ask,
                 starred,
-                pinned_at_unix_ms: agent.get("pinned_at_unix_ms").and_then(Value::as_u64),
                 tool: agent
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
@@ -1378,7 +1344,6 @@ pub mod phone {
                     .pointer("/revisit/since_unix_ms")
                     .and_then(Value::as_u64),
                 standing: None,
-                unpinned_standing: None,
                 turn: agent
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
@@ -1587,8 +1552,7 @@ pub mod phone {
                 else {
                     continue;
                 };
-                // By the row's own group, so a working session in 고정 counts too.
-                if agent.group == "working" {
+                if group.group == "working" {
                     machine.working += 1;
                 }
             }
@@ -1752,7 +1716,7 @@ pub mod phone {
                 wire_len(&projection.groups) > FRAME_LIMIT,
                 "the fixture must overflow"
             );
-            let wire = projection.wire(true);
+            let wire = projection.wire();
             let frame = json!({
                 "type": "agents", "groups": wire.groups, "omitted": wire.omitted,
                 "devices": projection.devices, "interface_language": projection.interface_language,
@@ -1820,7 +1784,7 @@ pub mod phone {
                 wire_len(&projection.groups) > LIST_BUDGET,
                 "the fixture must overflow"
             );
-            let wire = projection.wire(true);
+            let wire = projection.wire();
             let frame = json!({"type": "agents", "groups": wire.groups, "omitted": wire.omitted, "devices": projection.devices});
             assert!(frame.to_string().len() <= FRAME_LIMIT);
             assert!(wire.omitted > 0);
@@ -1882,7 +1846,7 @@ pub mod phone {
                 "local",
             );
             assert_eq!(projection.groups.len(), 1);
-            let wire = projection.wire(true);
+            let wire = projection.wire();
             assert!(matches!(wire.groups, Cow::Borrowed(_)));
             assert_eq!(wire.omitted, 0);
         }

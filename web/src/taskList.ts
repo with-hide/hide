@@ -14,8 +14,7 @@ import type { AgentRow, ArchivedSession, Device, TaskView, Workspace } from "./s
 
 /**
  * The open groups of the 상태별 view and the bands of a 프로젝트별 group, in
- * the order they are drawn (status-marks D-22, B32): 고정 (what the operator
- * pinned, issue 3587), 내 차례 (a question, an
+ * the order they are drawn (status-marks D-22, B32): 내 차례 (a question, an
  * approval or a block), 읽을 것, whose tasks want the operator's look, 다시 볼 것
  * (PRD revisit-group D-01), a task the operator starred (a read ask rests
  * in 쉬는 중, operator decision 2026-11-23),
@@ -23,8 +22,8 @@ import type { AgentRow, ArchivedSession, Device, TaskView, Workspace } from "./s
  * then the ones that wait on proven work (CI, children, a reply), since
  * neither asks anything of the operator.
  */
-export type TaskGroupState = "pinned" | "needs_you" | "done" | "revisit" | "working";
-export const TASK_GROUPS: readonly TaskGroupState[] = ["pinned", "needs_you", "done", "revisit", "working"];
+export type TaskGroupState = "needs_you" | "done" | "revisit" | "working";
+export const TASK_GROUPS: readonly TaskGroupState[] = ["needs_you", "done", "revisit", "working"];
 
 /** `device` and `deviceId`: the name and id of another device than the one in front, whose 내 차례 task this is (`elsewhereTasks`); null for the device's own. */
 export type TaskEntry = { card: TaskCardScope; agent: AgentRow; project: Workspace | null; device: string | null; deviceId: string | null };

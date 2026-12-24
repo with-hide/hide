@@ -3,7 +3,7 @@
 // draws, a backlog of issues and memos, measured disks on a nearly full
 // volume, and one session's record. Every value is made up; the core's
 // projections are fixed here as data, never recomputed.
-import type { AgentScope, StateGroup, TaskCardScope } from "../agentScope";
+import type { AgentScope, TaskCardScope } from "../agentScope";
 import type { AgentPullRequest, AgentRow, AgentState, BacklogItem, RowMark, Checkout, IssueWork, LinkSummaries, MissedWork, ProjectDisk, SessionRecord, SnapshotRest, Task, TaskSource, WorkSession, Workspace, WorktreeDisk } from "../snapshot";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import states from "./agentStates.json";
@@ -85,7 +85,7 @@ function agent(spec: AgentSpec, now: number): AgentRow {
 }
 
 /** A card in `group`, standing in its own state: the scene has no block and no wait. */
-const card = (root: string, group: StateGroup, members: string[], checkouts: string[], recency: string, stage?: TaskCardScope["stage"]): TaskCardScope => ({ root, state: group, group, members, checkouts, recency, ...(stage ? { stage } : {}) });
+const card = (root: string, group: TaskCardScope["group"], members: string[], checkouts: string[], recency: string, stage?: TaskCardScope["stage"]): TaskCardScope => ({ root, state: group, group, members, checkouts, recency, ...(stage ? { stage } : {}) });
 
 function scopeWith(cards: TaskCardScope[]): AgentScope {
   const needs = cards.filter((one) => one.state === "needs_you" || one.state === "blocked").length;

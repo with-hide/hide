@@ -57,8 +57,6 @@ fn task(group: TaskGroup) -> Option<Place> {
         TaskGroup::Done => Some(Place::DONE),
         TaskGroup::Working => Some(Place::WORKING),
         TaskGroup::Revisit | TaskGroup::Resting | TaskGroup::Cleanup => Some(Place::SEEN),
-        // Where the operator put it, not a place a notice gives an item; no fixture here pins one.
-        TaskGroup::Pinned => panic!("a pinned task in the notice fixtures"),
     }
 }
 

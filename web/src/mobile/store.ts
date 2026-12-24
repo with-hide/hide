@@ -341,8 +341,6 @@ type PhoneState = QuestionFolds & {
   switches: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
-  /** Whether the open computer takes Pin and Unpin on a session (`pin` in its hello on this page, issue 3587); false until it says so. */
-  pins: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
@@ -494,7 +492,6 @@ const initial: PhoneState = {
   sentFiles: false,
   switches: false,
   queues: false,
-  pins: false,
   terminalKeys: false,
   files: [],
   fileNotices: {},
@@ -604,7 +601,6 @@ export function applyFrame(frame: ServerFrame): void {
         sentFiles: frame.sent_files === true,
         switches: frame.switch === true,
         queues: frame.queue === true,
-        pins: frame.pin === true,
         terminalKeys: frame.terminal_keys === true,
       });
       return;

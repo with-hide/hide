@@ -4,7 +4,7 @@
 // expected answers are the PRD's Behaviors.
 
 import { describe, expect, it } from "vitest";
-import type { IncomingTaskScope, TaskCardScope, StateGroup } from "./agentScope";
+import type { IncomingTaskScope, TaskCardScope, TaskGroup } from "./agentScope";
 import { cardLine, cardOfItem, cardOfPane, cardPulls, cardQuestion, itemToken, overviewDeviceOf, projectOrder } from "./overviewTasks";
 import type { BoardProject } from "./projectBoard";
 import type { AgentRow, SnapshotRest, Workspace } from "./snapshot";
@@ -13,7 +13,7 @@ import { sessionPull } from "../test/sessionPull";
 type CheckoutSeed = { id: string; branch?: string; task_key?: string };
 
 /** A card in `group`, whose state is the group's own unless `extra` says a block or a wait. */
-function card(root: string, group: StateGroup, extra: Partial<TaskCardScope> = {}): TaskCardScope {
+function card(root: string, group: TaskGroup, extra: Partial<TaskCardScope> = {}): TaskCardScope {
   return { root, state: group, group, members: [root], checkouts: [], recency: "", ...extra };
 }
 

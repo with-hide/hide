@@ -11755,7 +11755,6 @@ mod wire_enum_tests {
 
         use crate::agent_state::tally::tasks::TaskGroup;
         let task_groups = [
-            TaskGroup::Pinned,
             TaskGroup::NeedsYou,
             TaskGroup::Done,
             TaskGroup::Revisit,
@@ -11765,8 +11764,7 @@ mod wire_enum_tests {
         ];
         for variant in task_groups {
             match variant {
-                TaskGroup::Pinned
-                | TaskGroup::NeedsYou
+                TaskGroup::NeedsYou
                 | TaskGroup::Done
                 | TaskGroup::Revisit
                 | TaskGroup::Working

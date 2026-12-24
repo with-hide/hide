@@ -195,7 +195,7 @@ it("switches to a computer of the same version in place: the old one's socket en
   expect(usePhone.getState().groups).toBeNull();
   // The new computer greets and lists; its agent of the same name opens with an empty reply.
   await act(async () => b.open());
-  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true, pinned: true });
+  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true });
   await serve(b, hello("Mac B"));
   await serve(b, AGENTS);
   expect(usePhone.getState()).toMatchObject({ connected: true, macName: "Mac B" });
@@ -555,7 +555,7 @@ it.each(["the pairing is read after", "the pairing is read before", "the pairing
     expect(FakeSocket.all.map((socket) => socket.host.room)).toEqual([B]);
     const b = FakeSocket.all[0]!;
     await act(async () => b.open());
-    expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true, pinned: true });
+    expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true });
     expect(connection.currentHost()?.room).toBe(B);
     expect(usePhone.getState()).toMatchObject({ screen: "app", room: B, macName: "Mac B", relayError: null });
     await act(async () => b.receive(hello("Mac B")));
@@ -576,11 +576,11 @@ it("sends a computer reached by Back from a pairing page its own credential, nev
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
   const p = FakeSocket.all[0]!;
   await act(async () => p.open());
-  expect(p.sent[0]).toEqual({ client_kind: "phone", pair: "one-time-code", acks: true, pinned: true });
+  expect(p.sent[0]).toEqual({ client_kind: "phone", pair: "one-time-code", acks: true });
   address.search = `?host=${B}`;
   await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   const b = FakeSocket.all[1]!;
   await act(async () => b.open());
-  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true, pinned: true });
+  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true });
 });

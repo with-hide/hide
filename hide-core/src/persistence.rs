@@ -1238,6 +1238,28 @@ mod tests {
         assert_eq!(loaded.records[&id].archived_at_unix_ms, 7);
     }
 
+    /// with-hide/hide#3587: a session's pin and its place among the pins are
+    /// read back after a relaunch, and a store from before pins loads none.
+    #[test]
+    fn a_session_pin_survives_saving_and_reading_the_ui_state_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        let state = UiStateSnapshot {
+            pinned_sessions: [("w1:p2".to_owned(), 7), ("w1:p1".to_owned(), 8)].into(),
+            ..UiStateSnapshot::default()
+        };
+        save(&path, &state, &PaneTerminalSizes::new()).expect("persist the pins");
+        let (restored, _sizes, disposition) = load(&path);
+        assert_eq!(disposition, LoadDisposition::Loaded);
+        assert_eq!(restored.pinned_sessions, state.pinned_sessions);
+
+        let older =
+            br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#;
+        let (older_state, _sizes, older_disposition) = decode(older);
+        assert_eq!(older_disposition, LoadDisposition::Loaded);
+        assert!(older_state.pinned_sessions.is_empty());
+    }
+
     #[test]
     fn retired_git_panel_restores_overview_without_losing_other_ui_state() {
         let mut persisted = serde_json::to_value(UiStateSnapshot::default()).unwrap();
