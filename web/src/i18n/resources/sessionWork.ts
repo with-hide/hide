@@ -45,6 +45,7 @@ const words = {
   "sessionWork.count": ["{{count}} missed", "놓친 일 {{count}}", "見落とし {{count}}", "遗漏 {{count}}"],
   "sessionWork.openRecord": ["Open record", "기록 열기", "記録を開く", "打开记录"],
   "paneTurn.request": ["Request", "요청", "依頼", "请求"],
+  "paneTurn.mine": ["My request", "내 요청", "自分の依頼", "我的请求"],
   "paneTurn.finished": ["Done", "끝남", "完了", "完成"],
   "paneTurn.earlier": ["Earlier turns", "이전 요청", "前のターン", "之前的轮次"],
   "paneTurn.unsummarized": ["No summary", "요약 없음", "要約なし", "无摘要"],

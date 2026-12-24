@@ -1,9 +1,6 @@
 import { GitForkIcon } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
-import type { TFunction } from "i18next";
+import { useMemo, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
-import { agentProductName } from "./agentAdapters";
-import { askWhat } from "./components/agent-tree";
 import { AgentPrMark } from "./components/pr-mark";
 import { rowPulls } from "./prMark";
 import { AgentTreePopover } from "./components/agent-tree-popover";
@@ -13,17 +10,16 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { type PaneBand, type PaneHeader, type PaneRow, type SnapshotRest, type AgentRow } from "./snapshot";
 import { useShellStore } from "./store";
-import { useUiStore } from "./ui";
-import { relationPending } from "./lineage";
-import { notConnectedText, useUnreachable } from "./deviceReach";
+import { notConnectedText } from "./deviceReach";
 import { useRelationPending } from "./PaneRelations";
 import { markTone, markWords, recordWords, waitWord } from "./agentRow";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { paneChildren, type PaneChildren } from "./paneChildren";
 import { sessionOfAgent } from "./sessionWork";
-import { statusText } from "./agentStatus";
 import { StatusMark } from "./components/status-mark";
 import { TreeChipFace } from "./components/tree-chip";
+import { asksOperator, bandWord, unfinished, useOpenAsks } from "./paneAsk";
+import { PaneAskRow, type AskRowPlace } from "./PaneAskRow";
 import { PaneTurnCard, requestWords, type TurnCardTrigger } from "./PaneTurnCard";
 import { planOfPane, planWorkLine } from "./plans";
 import { missionOfPane, missionWorkLine } from "./missions";
@@ -33,8 +29,6 @@ import { paneThread } from "./threadTabs";
 import { PaneThreadChip } from "./PaneThreadChip";
 import { Button } from "./components/ui/button";
 import { RowOverlayButton } from "./components/ui/row-button";
-import { HumanTurnDone, type HumanTurnTarget } from "./components/human-turn";
-import { HumanTurnCopy } from "./components/human-turn-copy";
 
 /**
  * Marks the pane Fork agent made (PRD fork-operator-root B8, B9): a quiet icon after
@@ -81,28 +75,32 @@ function ForkSourceButton({ paneId, source, actions }: { paneId: string; source:
 
 /**
  * The pane's second row over its terminal (docs/UI_BEHAVIOR.md, Agent panes and
- * the Agents explorer): the child-tree entry, then the turn the core selects,
- * `<request> → <answer>`, where the answer is an ask, the pane agent's own
- * progress or a finished turn's result. A working turn with nothing beyond
+ * the Agents explorer). While something waits on the operator it is `PaneAskRow`.
+ * Else it is the child-tree entry, then the turn the core selects,
+ * `<request> → <answer>`, where the answer is the pane agent's own
+ * progress, its work left or a finished turn's result. A working turn with nothing beyond
  * its request shows the request alone: the head's status mark already says
  * it works. The View menu's mode shapes it: one line cuts the
- * request and the answer, an ask included, on one row, two lines give the
+ * request and the answer on one row, two lines give the
  * request its own row, and off draws no row: the children button stands on
  * the head (`PaneHeadChildren`) and the pane's own ask rides it as
  * `PaneAskMark`. Neither the terminal viewport nor its PTY grid moves for it.
  */
-export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
+export function PaneHeaderBand({ paneId, header, actions, place = CARD_HEAD, flow = false }: {
   paneId: string;
   header: PaneHeader | undefined;
   actions: Actions;
+  /** The head this row stands under, which an ask reads as one with. */
+  place?: AskRowPlace;
   /** The row takes its own height and the body starts under it (the conversation mode); without it the row overlays the terminal without changing its grid. */
   flow?: boolean;
 }) {
   const { t } = useInterfaceTranslation();
-  const relation = useUiStore((state) => state.relation);
   const agents = usePaneAgents();
   const { children, devices } = usePaneChildren(paneId, agents);
   const self = agentsByPane(agents).get(paneId);
+  // A question just put away keeps the ask's row for its `되돌리기`.
+  const [kept, setKept] = useState(false);
   const childConnection = children?.unavailableDevice ? notConnectedText(devices?.status?.remote, devices?.navigator?.devices, children.unavailableDevice, t) : null;
   const mode = usePaneTurnRowMode();
   const off = mode === "off";
@@ -132,26 +130,23 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
   // Background tasks the ended turn left running, in the words and the count its sidebar row says.
   const waitingOnBackground = band || off ? null : header?.waiting_on_background ?? null;
   const background = waitingOnBackground ? waitWord(t, { wait: "background", wait_count: waitingOnBackground }) : null;
-  // Before any early return: a hook runs on every render.
-  // A raised ask names the device its pane is on; any other band's pane is looked up in the rows.
-  const unreachable = useUnreachable(band?.raised ? { device: band.raised.open_device_id ?? null } : band?.action ? { pane: band.action.pane_id } : null);
-  const humanTurn = band ? bandHumanTurn(band, self) : null;
   const below = self && (children || self.subagents) ? self : null;
   // The questions still waiting are the turn's tail, `· 질문 N`, and draw the row when nothing else would.
   const openAsks = useOpenAsks(paneId);
   const thread = useShellStore((state) => (deskOn(state.desk) ? paneThread(state.rest, state.deskJobs, paneId) : null));
-  if (off || (!band && !below && thread === null && !ownProgress && !request && !finished && !waiting && !background && openAsks.length === 0)) return null;
-  // An own question on the row is one of them already, so beside it the tail counts the rest, `· 외 N건`.
-  const restAsks = otherAsks(openAsks, band);
-  const asks = (tail: boolean) => (restAsks.length === 0 ? null
-    : <OpenAsksButton paneId={paneId} count={restAsks.length} label={ownQuestion(band) ? t("agentSessions.moreAsks", { count: restAsks.length }) : t("openAsks.count", { count: restAsks.length })} actions={actions} tail={tail} />);
-  // A sentence the tail follows keeps its own width, so the tail stands right after it and not at the row's end.
-  const sentence = restAsks.length > 0 || background ? "min-w-0 truncate" : "min-w-0 flex-1 truncate";
-  const pending = relationPending(relation, paneId, band?.action?.pane_id);
-  const navigation = pending ? t("panes.relation.opening", { name: band!.action!.label }) : null;
+  if (off || (!kept && !band && !below && thread === null && !ownProgress && !request && !finished && !waiting && !background && openAsks.length === 0)) return null;
   const tree = below ? <PaneTreeButton paneId={paneId} parent={below} children={children} agents={agents} actions={actions} connection={childConnection} /> : null;
+  const where = { className: cn("z-10 bg-background", flow ? "relative shrink-0" : "absolute inset-x-0 top-0"), "data-pane-turn-row-place": flow ? "flow" : "overlay" };
+  if (kept || (band && !unfinished(band))) {
+    const chip = thread === null ? null : <PaneThreadChip paneId={paneId} actions={actions} turnRow />;
+    return <div {...where}><PaneAskRow paneId={paneId} header={header} actions={actions} chips={{ thread: chip, tree }} place={place} onKept={setKept} /></div>;
+  }
+  const asks = (tail: boolean) => (openAsks.length === 0 ? null
+    : <OpenAsksButton paneId={paneId} count={openAsks.length} label={t("openAsks.count", { count: openAsks.length })} actions={actions} tail={tail} />);
+  // A sentence the tail follows keeps its own width, so the tail stands right after it and not at the row's end.
+  const sentence = openAsks.length > 0 || background ? "min-w-0 truncate" : "min-w-0 flex-1 truncate";
   const answer = <>
-    {band ? <AskBand paneId={paneId} band={band} navigation={navigation} unreachable={unreachable} actions={actions} hasTree={tree !== null} tail={asks(true)} /> : <>
+    {band ? <WorkLeft band={band} tail={asks(true)} /> : <>
       {finished ? <span className="shrink-0 font-medium text-success" data-pane-finished={paneId}>{t("paneTurn.finished")}</span> : null}
       {waiting ? <span className={sentence} data-pane-children-wait={waitingOnChildren ? paneId : undefined} data-pane-subagents-wait={waitingOnChildren ? undefined : paneId}>{waiting}</span> : null}
       {ownProgress ? <Hint label={ownProgress}><span className={cn(sentence, missionLine?.decision && "text-mission-hold")} data-pane-own-progress={paneId} data-pane-mission-line={missionLine ? (missionLine.decision ? "decision" : "running") : undefined}>{ownProgress}</span></Hint> : null}
@@ -162,28 +157,23 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
       {childConnection ? <span className={cn("min-w-0 truncate", ownProgress ? "max-w-1/4 shrink" : "flex-1")} title={childConnection} data-pane-child-connection={paneId}>{childConnection}</span> : null}
       {asks(true)}
     </>}
-    {band?.action ? <button type="button" data-pane-band-open={paneId} disabled={unreachable !== null || pending} aria-busy={pending} className="shrink-0 rounded-xs border border-border bg-background px-xs py-xxs text-micro text-foreground outline-none hover:brightness-95 focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50" onClick={() => actions.followRelation(paneId, band.action!.pane_id, band.action!.label)}>{t("common.open")}</button> : null}
-    {humanTurn ? <HumanTurnDone turn={humanTurn} actions={actions} variant="outline" reason={unreachable === null} className="shrink-0" /> : null}
   </>;
   const kind = band?.kind ?? (finished ? "finished" : ownProgress ? "progress" : waiting || background ? "waiting" : request ? "request" : below ? "children" : openAsks.length > 0 ? "open_asks" : "thread");
   // A working turn with no word beyond its request, or a parent with no turn
   // to show, draws no answer at all, so two lines never add an empty one.
   const answered = (kind !== "request" && kind !== "children" && kind !== "open_asks" && kind !== "thread") || childConnection !== null;
-  // An ask is the one row the operator acts on, so it keeps the raised
-  // surface; work left and a quiet turn sit in the head's surface.
-  const tone = band && !unfinished(band) ? "bg-secondary border-l-2 border-warning text-foreground" : "bg-card border-t border-border text-muted-foreground";
   const twoLines = mode === "two_lines";
   // With a request the whole `<request> → <answer>` is the turn card's one
   // trigger: its button lies behind the row, the words let a press through
-  // to it, and every control in the row (the children button, Open, Done,
-  // copy) keeps its own press above it.
-  const through = request ? "pointer-events-none relative [&_button]:pointer-events-auto [&_[data-human-turn-place]]:pointer-events-auto [&_[data-pane-band-who]]:pointer-events-auto" : null;
-  return <div className={cn("z-10 bg-background", flow ? "relative shrink-0" : "absolute inset-x-0 top-0")} data-pane-turn-row-place={flow ? "flow" : "overlay"}>
+  // to it, and every control in the row (the children button, the questions
+  // still waiting) keeps its own press above it.
+  const through = request ? "pointer-events-none relative [&_button]:pointer-events-auto" : null;
+  return <div {...where}>
     {/* One row whether or not it leads with a request, so the tree's
         popover stays open when the request comes or goes. One line caps the
         request at two fifths when an answer follows and cuts each part, so
         no turn grows over the terminal; two lines stack the parts, each cut. */}
-    <div className={cn("relative flex min-w-0 gap-x-xs px-sm text-caption", twoLines ? "flex-col items-stretch" : "flex-nowrap items-center", tone)} data-pane-header-band={kind} data-pane-turn={request ? paneId : undefined} data-pane-turn-row-mode={mode}>
+    <div className={cn("relative flex min-w-0 gap-x-xs border-t border-border bg-card px-sm text-caption text-muted-foreground", twoLines ? "flex-col items-stretch" : "flex-nowrap items-center")} data-pane-header-band={kind} data-pane-turn={request ? paneId : undefined} data-pane-turn-row-mode={mode}>
       {request ? <PaneTurnCard paneId={paneId} actions={actions} anchorClassName="peer/turn absolute inset-0" trigger={(state) => <TurnRowButton paneId={paneId} request={request} state={state} />} /> : null}
       {thread !== null || tree || request || (openAsks.length > 0 && !answered) ? (
         <div key="request" className={cn("flex h-(--size-pane-header) min-w-0 shrink items-center gap-xs", !twoLines && answered ? "max-w-2/5" : "max-w-full", through, request && "text-subtle-foreground", request && TURN_LIT)} data-pane-turn-part="request">
@@ -205,6 +195,9 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
     </div>
   </div>;
 }
+
+/** A head on the card's ground with its grip, for a host that says no other. */
+const CARD_HEAD: AskRowPlace = { ground: "bg-card", grip: true };
 
 /** The turn's words brightened together while the pointer is on the row or its card is open; a word in its own colour keeps it. */
 const TURN_LIT = "peer-hover/turn:text-foreground peer-has-[[data-state=open]]/turn:text-foreground";
@@ -253,61 +246,6 @@ export function PaneHeadChildren({ paneId, actions, turnRow = true }: { paneId: 
 }
 
 /**
- * The pane's own ask on its head while the View menu turns the turn row off:
- * its verb and wait, a trigger of the turn card as the request is, so a
- * question is never hidden by the mode. A raised descendant's ask stays on the
- * children button's warning border, whose tree opens on it.
- */
-export function PaneAskMark({ paneId, header, actions }: { paneId: string; header: PaneHeader | undefined; actions: Actions }) {
-  const { t } = useInterfaceTranslation();
-  const mode = usePaneTurnRowMode();
-  const band = header?.band ?? null;
-  const rest = otherAsks(useOpenAsks(paneId), band).length;
-  if (mode !== "off" || !band || band.raised || band.kind === "raised") return null;
-  const what = band.kind === "approval" || band.kind === "answer" ? askWhat(t, band.kind, band.reason, band.subject) : band.reason;
-  const verb = bandVerbWords(t, band.kind);
-  // A question counts the others that wait with it, `질문 3`, so the head holds one mark and not two.
-  const words = ownQuestion(band) && rest > 0 ? t("openAsks.count", { count: rest + 1 }) : verb;
-  return <PaneTurnCard paneId={paneId} actions={actions} trigger={(state) => (
-    <button
-      type="button"
-      aria-label={what ? `${verb}: ${what}` : verb}
-      aria-expanded={state.open}
-      data-pane-ask-mark={paneId}
-      data-state={state.open ? "open" : "closed"}
-      className={cn("flex shrink-0 items-center rounded-xs text-caption font-semibold whitespace-nowrap tabular-nums outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring", unfinished(band) ? "text-foreground" : "text-warning", band.read && "opacity-(--opacity-read-status)")}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={state.onToggle}
-      onFocus={state.onFocus}
-      onBlur={state.onBlur}
-      onKeyDown={state.onKeyDown}
-    >
-      <span data-verb={band.kind}>{words}</span>
-    </button>
-  )} />;
-}
-
-type OpenAsk = NonNullable<AgentRow["open_asks"]>["items"][number];
-const NO_ASKS: OpenAsk[] = [];
-
-/** The pane's own question, the one ask that is also one of its waiting questions; a raised descendant's, an approval and a stop are not. */
-function ownQuestion(band: PaneBand | null): band is PaneBand {
-  return band !== null && band.kind === "answer" && !band.raised;
-}
-
-/** The waiting questions the pane's ask does not already say: all of them, but beside its own question the ones other than that one. */
-function otherAsks(asks: OpenAsk[], band: PaneBand | null): OpenAsk[] {
-  if (!ownQuestion(band)) return asks;
-  const laid = band.subject?.cause === "open_ask" ? band.subject.id : null;
-  return asks.filter((ask) => ask.id !== laid && ask.text !== band.reason);
-}
-
-/** The questions the pane's agent put to the operator that still wait, oldest first (status-model.md, A question still waiting). */
-function useOpenAsks(paneId: string): OpenAsk[] {
-  return useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote).find((agent) => agent.pane_id === paneId)?.open_asks?.items ?? NO_ASKS);
-}
-
-/**
  * The pane's `질문 N`, in words in the question colour (`--open-ask`): how
  * many questions the agent put to the operator still wait, while the agent
  * works too. It takes no warning colour, border or fill: a kept question is no
@@ -318,7 +256,7 @@ function useOpenAsks(paneId: string): OpenAsk[] {
  * width for the title; `PaneOpenAsksMark` puts it on the head while the View
  * menu turns that row off.
  */
-function OpenAsksButton({ paneId, count, label, actions, tail = false }: { paneId: string; count: number; /** `질문 N`, or `외 N건` beside the pane's own question. */ label: string; actions: Actions; /** Follows the turn's words on the second row. */ tail?: boolean }) {
+function OpenAsksButton({ paneId, count, label, actions, tail = false }: { paneId: string; count: number; label: string; actions: Actions; /** Follows the turn's words on the second row. */ tail?: boolean }) {
   return <PaneTurnCard paneId={paneId} actions={actions} anchorClassName="flex shrink-0 items-center" trigger={(state) => (
     <Button
       variant="text"
@@ -342,86 +280,27 @@ function OpenAsksButton({ paneId, count, label, actions, tail = false }: { paneI
 
 /**
  * The pane's `질문 N` on its head while the View menu turns the turn row off; in the other modes the row draws it. While the
- * pane's own question rides the head (`PaneAskMark`), that mark counts them and this one draws nothing.
+ * pane's own ask rides the head (`PaneAskMark`), its sheet lists them and this one draws nothing.
  */
 export function PaneOpenAsksMark({ paneId, header, actions }: { paneId: string; header: PaneHeader | undefined; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const mode = usePaneTurnRowMode();
   const count = useOpenAsks(paneId).length;
-  if (mode !== "off" || count === 0 || ownQuestion(header?.band ?? null)) return null;
+  if (mode !== "off" || count === 0 || (asksOperator(header) && !header?.band?.raised)) return null;
   return <OpenAsksButton paneId={paneId} count={count} label={t("openAsks.count", { count })} actions={actions} />;
 }
 
-/** The pane's own ask's verb, as the row's ask starts with it; a stop is work left, `일 남음`, as the row's line says. */
-function bandVerbWords(t: TFunction<"translation">, kind: PaneBand["kind"]): string {
-  if (kind === "approval" || kind === "answer") return t(`agentSessions.verb.${kind}`);
-  return kind === "blocked" ? t("agentSessions.tag.blocked") : statusText(t, "unfinished");
-}
-
-/** The pane's own work left: not the operator's to answer, so it is drawn without the warning colour. */
-function unfinished(band: PaneBand): boolean {
-  return band.kind === "stopped" && !band.raised;
-}
-
-/**
- * An ask, led by whose it is: the pane's own approval or answer says only what
- * is asked, its rail and colour saying whose turn it is; a block or a stop
- * starts with its word (`막힘`, `일 남음`); and a raised descendant's starts
- * with that agent's name and relationship, so the row never reads as its
- * parent's own ask.
- * The pane's own ask dims once the operator has looked and stays until it is
- * answered. The older more-asks trigger remains only when it is the
- * available tree access.
- */
-function AskBand({ paneId, band, navigation, unreachable, actions, hasTree, tail }: { paneId: string; band: PaneBand; navigation: string | null; unreachable: string | null; actions: Actions; hasTree: boolean; /** The questions still waiting, drawn right after the ask's words so the wait keeps the row's end. */ tail: ReactNode }) {
+/** The pane's own work left, `일 남음` and what: the one band that is not the operator's to answer, so it reads as a quiet turn does. */
+function WorkLeft({ band, tail }: { band: PaneBand; tail: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const agents = usePaneAgents();
-  const self = agentsByPane(agents).get(paneId);
-  const raised = band.raised ?? null;
-  const origin = raised?.verb === "draft" ? agentsByPane(agents).get(raised.raised_pane_id) : null;
-  const originTitle = raised?.origin_title ?? (raised?.verb === "draft" ? origin?.identity_label : raised?.title);
-  const originDepth = raised ? raised.path.length + (raised.verb === "draft" ? 1 : 0) : 0;
-  const what = raised ? askWhat(t, raised.verb, raised.what, raised.subject) : band.kind === "approval" || band.kind === "answer" ? askWhat(t, band.kind, band.reason, band.subject) : band.reason;
-  const minutes = band.since_unix_ms == null ? null : Math.max(0, Math.floor((Date.now() - band.since_unix_ms) / 60_000));
-  // The path from the root already ends with the agent named; the wait is its verb's (B5).
-  const who = raised ? [
-    raised.verb === "draft" ? origin && agentProductName(origin.agent_kind) : agentProductName(raised.agent_kind),
-    (raised.verb === "draft" && originTitle ? [...raised.path, originTitle] : raised.path).join(" › "),
-    [raised.verb === "draft" ? origin?.checkout_label : raised.checkout, minutes === null ? null : t("agentSessions.waited", { minutes, verb: t(`agentSessions.verb.${raised.verb}`) })].filter(Boolean).join(" · "),
-  ].filter(Boolean).join("\n") : null;
-  const more = !hasTree && band.more > 0 && self ? <AgentTreePopover
-    parent={self}
-    actions={actions}
-    agents={agents}
-    raised
-    onOpenChild={(id) => actions.openSessionBeside(paneId, id)}
-    onTask={() => actions.revealTask(paneId)}
-    returnFocus={() => document.querySelector<HTMLButtonElement>(`[data-pane-band-more="${paneId}"]`)?.focus()}
-    triggerLabel={t("agentSessions.moreAsks", { count: band.more })}
-    trigger={<Button variant="text-link" size="inline" data-pane-band-more={paneId} className="shrink-0 px-xs py-xxs text-micro text-muted-foreground underline-offset-2">{t("agentSessions.moreAsks", { count: band.more })}</Button>}
-  /> : null;
-  const read = !raised && band.read;
-  const humanTurn = bandHumanTurn(band, self);
   return <>
-    <span className={cn("group/turn flex min-w-0 flex-[3] items-center gap-xs", read && "opacity-(--opacity-read-status)")} data-pane-band-read={read ? "true" : undefined}>
-      {raised || band.kind === "approval" || band.kind === "answer" ? null : <span className={cn("shrink-0 font-semibold", unfinished(band) ? "text-foreground" : "text-warning")} data-verb={band.kind}>{bandVerbWords(t, band.kind)}</span>}
-      {raised && originTitle ? <Hint label={who!}><span className="flex min-w-0 max-w-1/3 shrink items-center gap-xxs font-semibold" data-pane-band-who={raised.raised_pane_id}><span className="min-w-0 truncate">{originTitle}</span><span className="shrink-0 text-muted-foreground">({t(originDepth > 2 ? "panes.children.descendant" : "panes.children.direct")})</span></span></Hint> : null}
-      <Hint label={navigation ?? what ?? ""}><span className={cn("min-w-0 truncate", !tail && "flex-1", humanTurn && !navigation && "cursor-text select-text")} role={navigation ? "status" : undefined} data-human-turn-place={humanTurn && !navigation ? humanTurn.id : undefined} data-pane-band-navigation={navigation ? "pending" : undefined}>{navigation ?? what}</span></Hint>
-      {humanTurn && !navigation ? <HumanTurnCopy turn={humanTurn} copy={actions.copyText} /> : null}
+    <span className="flex min-w-0 flex-1 items-center gap-xs">
+      <span className="shrink-0 font-semibold text-foreground" data-verb={band.kind}>{bandWord(t, band)}</span>
+      <Hint label={band.reason ?? ""}><span className={cn("min-w-0 truncate", !tail && "flex-1")}>{band.reason}</span></Hint>
       {tail}
     </span>
-    {unreachable && !navigation ? <span className="min-w-0 max-w-1/4 shrink truncate text-muted-foreground" title={unreachable} data-pane-band-unreachable="true">{unreachable}</span> : null}
-    {raised?.unreceived_by && minutes !== null ? <span className="min-w-0 max-w-1/4 flex-1 truncate text-muted-foreground" data-pane-band-unreceived="true">{t("agentSessions.unreceived", { name: raised.unreceived_by, minutes })}</span> : null}
-    {raised?.unreceived_by ? null : <Elapsed since={band.since_unix_ms} className={cn("shrink-0 font-mono text-micro text-muted-foreground", read && "opacity-(--opacity-read-status)")} />}
-    {more}
+    <Elapsed since={band.since_unix_ms} className="shrink-0 font-mono text-micro text-muted-foreground" />
   </>;
-}
-
-/** The person's turn a band asks, the pane's own or raised to it, which Done settles after Open (PRD ask-human B15). */
-function bandHumanTurn(band: PaneBand, self: AgentRow | undefined): HumanTurnTarget | null {
-  const raised = band.raised ?? null;
-  const human = raised ? (raised.subject?.cause === "human_turn" ? raised.subject : null) : band.subject?.cause === "human_turn" ? band.subject : null;
-  return human ? { id: human.id, kind: human.kind, place: human.place, device_id: raised ? raised.open_device_id : self?.human_turn?.device_id } : null;
 }
 
 /** Every agent row this page knows, including a device's retained topology; it changes only when a row does. */

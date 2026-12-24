@@ -28,7 +28,10 @@ import { PaneConversation } from "./PaneConversation";
 import { FindBar } from "./Overlays";
 import { useUiStore } from "./ui";
 import { PaneThreadChip } from "./PaneThreadChip";
-import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
+import { asksOperator } from "./paneAsk";
+import { PaneAskMark, type AskRowPlace } from "./PaneAskRow";
+import { usePaneTurnRowMode } from "./drawnDisplay";
+import { PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { ConversationToggle, PaneHeadBar } from "./PaneHead";
 import { FocusVeil } from "./components/focus-veil";
@@ -212,6 +215,7 @@ export const PaneView = memo(function PaneView({
   // The keyboard pane among others on screen marks its head with a lighter ground, so it is found
   // without reading brightness alone; one pane on screen, zoomed or alone, needs no mark.
   const marked = canvas && veil && canvasFocused && input && paneCount > 1 && !zoomed;
+  const askPlace: AskRowPlace = { ground: canvas && !marked ? "bg-background" : "bg-card", grip: beside === null };
   // Arrived at from the sidebar, Ctrl+Tab, a list or a link, the marked pane draws its ring once (`PaneArriveRing`);
   // a press inside the canvas is no arrival, and a pane alone on screen needs none.
   const ring = useArrivalRing(paneId, marked);
@@ -419,6 +423,7 @@ export const PaneView = memo(function PaneView({
   // and a node's that dials it, which this canvas draws as a device's.
   const sleep = pane.sleep;
   const header = useShellStore((s) => s.rest?.terminal?.headers?.[paneId]);
+  const asks = usePaneTurnRowMode() !== "off" && asksOperator(header);
   return (
     <section
       className={`group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background${canvas ? " overflow-hidden rounded-lg" : ""}`}
@@ -443,6 +448,7 @@ export const PaneView = memo(function PaneView({
     >
       <PaneHeadBar
         focused={input}
+        asks={asks}
         marked={marked}
         surface={canvas ? "pane" : "card"}
         onPointerDown={(event) => {
@@ -614,7 +620,7 @@ export const PaneView = memo(function PaneView({
             </Hint>
           </div>
         ) : null}
-        {conversation ? null : <PaneHeaderBand paneId={paneId} header={header} actions={actions} />}
+        {conversation ? null : <PaneHeaderBand paneId={paneId} header={header} actions={actions} place={askPlace} />}
         {pane.failed_terminal_id ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-sm overflow-auto bg-card px-lg text-center" data-pane-restore-failed={paneId}>
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
@@ -645,7 +651,7 @@ export const PaneView = memo(function PaneView({
         ) : null}
         {/* The conversation starts under the same turn row the terminal shows, so both modes say the turn alike. */}
         {conversation ? <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-background">
-          <PaneHeaderBand paneId={paneId} header={header} actions={actions} flow />
+          <PaneHeaderBand paneId={paneId} header={header} actions={actions} place={askPlace} flow />
           {finds ? <FindBar actions={actions} paneId={paneId} /> : null}
           <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}

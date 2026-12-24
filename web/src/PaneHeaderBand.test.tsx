@@ -3,10 +3,12 @@ import { act, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
+import { TOAST_INFO_MS } from "./components/ui/toast";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
-import { PaneAskMark, PaneHeadChildren, PaneHeaderBand, PaneOpenAsksMark, PanePrChip, PaneRecordButton } from "./PaneHeaderBand";
+import { PaneAskMark } from "./PaneAskRow";
+import { PaneHeadChildren, PaneHeaderBand, PaneOpenAsksMark, PanePrChip, PaneRecordButton } from "./PaneHeaderBand";
 import type { AgentRow, PaneBand, PaneHeader, PaneFocusRequest, SessionPull, SnapshotRest, Workspace } from "./snapshot";
 import { localDeviceId } from "./snapshot";
 import { LOCAL } from "../test/legacyAgentRow";
@@ -30,7 +32,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const header: PaneHeader = { working: false, notice: null, band: { kind: "raised", reason: null, since_unix_ms: null, read: false, action: {pane_id: "child", label: "자식 검증"}, more: 0,
+const header: PaneHeader = { working: false, notice: null, band: { kind: "raised", reason: null, since_unix_ms: null, action: {pane_id: "child", label: "자식 검증"}, more: 0,
   raised: { verb: "approval", what: "하위 검증 권한이 필요합니다", raised_pane_id: "child", origin_title: "자식 검증", pane_id: "child", title: "자식 검증", agent_kind: "codex", open_pane_id: "child", since_unix_ms: null, path: ["부모", "자식 검증"], checkout: "feature" } }, progress: null };
 
 async function mount(value = header, agents: AgentRow[] = [], options: { rest?: SnapshotRest; paneId?: string } = {}) {
@@ -143,8 +145,9 @@ it("puts the pane's own approval after the tree and keeps raised counts in its n
   const { container, unmount } = await mount({ working: false, notice: null, band: { ...header.band!, kind: "approval", reason: "Run the verification command", raised: undefined, action: null, more: 1 }, progress: null }, agents);
   try {
     const row = container.querySelector('[data-pane-header-band="approval"]')!;
-    expect(row.firstElementChild?.firstElementChild?.getAttribute("data-pane-tree")).toBe("parent");
-    expect(row.querySelector("[data-verb]")).toBeNull();
+    const tree = row.querySelector("[data-pane-tree=parent]")!;
+    expect(tree.compareDocumentPosition(row.querySelector("[data-pane-ask-lead]")!) & Node.DOCUMENT_POSITION_FOLLOWING, "the tree stands before the ask").toBeTruthy();
+    expect(row.querySelector("[data-pane-ask-lead]")?.textContent).toBe("Approval");
     expect(row.querySelector("[data-pane-band-who]")).toBeNull();
     expect(row.querySelector("[data-pane-child-names]")).toBeNull();
     const trigger = row.querySelector<HTMLButtonElement>("[data-pane-tree]")!;
@@ -388,16 +391,17 @@ it("ends a move with no core answer in time as a retryable failure in the corner
   } finally { await unmount(); }
 });
 
-it("leads a raised ask with the child name, then the request, and no verb", async () => {
+it("leads a raised ask with its word, then the child and what it asks, naming their relation to assistive technology", async () => {
   const {container, unmount} = await mount();
   try {
     const band = container.querySelector("[data-pane-header-band=raised]")!;
     const who = band.querySelector("[data-pane-band-who]")!;
     expect(who.getAttribute("data-pane-band-who")).toBe("child");
-    expect(who.textContent).toBe("자식 검증(child)");
-    expect(who.querySelector('[data-mark="turn"]')).toBeNull();
-    expect(band.querySelector("[data-verb]")).toBeNull();
-    expect(band.textContent).toContain("하위 검증 권한이 필요합니다");
+    expect(who.textContent).toBe("자식 검증");
+    expect(band.querySelector("[data-pane-ask-lead]")?.textContent).toBe("Approval");
+    expect(band.querySelector("[data-pane-ask-text]")?.textContent).toBe("하위 검증 권한이 필요합니다");
+    expect(band.querySelector("[data-pane-ask-open]")?.getAttribute("aria-label")).toBe("Approval: 자식 검증 (child): 하위 검증 권한이 필요합니다");
+    expect(band.querySelector("[data-pane-ask-away]"), "a raised ask ends with its answer").toBeNull();
     expect(band.querySelector("[data-pane-band-more]")).toBeNull();
   } finally { await unmount(); }
 });
@@ -407,8 +411,8 @@ it("names the raised descendant while a draft opens its holder", async () => {
   const {container, unmount} = await mount({ ...header, band: { ...header.band!, action: { pane_id: "middle", label: "Middle" }, raised } }, [], {paneId: "root"});
   try {
     const band = container.querySelector("[data-pane-header-band=raised]")!;
-    expect(band.querySelector("[data-verb]")).toBeNull();
-    expect(band.querySelector("[data-pane-band-who=leaf]")?.textContent).toBe("Leaf(descendant)");
+    expect(band.querySelector("[data-pane-band-who=leaf]")?.textContent).toBe("Leaf");
+    expect(band.querySelector("[data-pane-ask-open]")?.getAttribute("aria-label")).toContain("Leaf (descendant)");
     expect(band.textContent).toContain("My draft keeps the question from going through");
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-band-open]")!.click());
     expect(useUiStore.getState().relation).toMatchObject({ sourcePaneId: "root", targetPaneId: "middle" });
@@ -419,7 +423,7 @@ it("marks a nested raised agent as a descendant", async () => {
   const raised = { ...header.band!.raised!, raised_pane_id: "leaf", origin_title: "Leaf", pane_id: "leaf", title: "Leaf", open_pane_id: "leaf", path: ["Root", "Middle", "Leaf"] };
   const {container, unmount} = await mount({ ...header, band: { ...header.band!, action: { pane_id: "leaf", label: "Leaf" }, raised } }, [], {paneId: "root"});
   try {
-    expect(container.querySelector("[data-pane-band-who=leaf]")?.textContent).toBe("Leaf(descendant)");
+    expect(container.querySelector("[data-pane-ask-open]")?.getAttribute("aria-label")).toContain("Leaf (descendant)");
   } finally { await unmount(); }
 });
 
@@ -600,35 +604,29 @@ it("says a waiting pane's mark words on its record button, the words its tab and
   } finally { await act(async () => root.unmount()); }
 });
 
-// docs/UI_BEHAVIOR.md, Agent panes and the Agents explorer: the pane's own
-// question or approval says only what is asked, a block or a stop leads with
-// its word; one the operator has looked at dims and stays until it is answered.
-it("words the pane's own ask with no verb, a block by its word, and dims it once it is read", async () => {
-  const own = (kind: PaneBand["kind"], reason: string | null, read = false): PaneHeader => ({ working: false, notice: null, band: { kind, reason, since_unix_ms: null, read, action: null, more: 0 }, progress: null });
-  const cases: [PaneHeader, string][] = [
-    [own("approval", null), "Stopped at a permission request"],
-    [own("answer", "Deploy to staging first?"), "Deploy to staging first?"],
-    [own("blocked", "gh login expired"), "Blockedgh login expired"],
-    [own("stopped", "Three tests left"), "UnfinishedThree tests left"],
+// Every ask leads with its word in the question colour and says what is asked in the text colour; work left is no ask,
+// so it stays a quiet turn with no question colour on it.
+it("leads each ask with its own word, and draws work left as a turn", async () => {
+  const own = (kind: PaneBand["kind"], reason: string | null): PaneHeader => ({ working: false, notice: null, band: { kind, reason, since_unix_ms: null, action: null, more: 0 }, progress: null });
+  const cases: [PaneHeader, string, string][] = [
+    [own("approval", null), "Approval", "Stopped at a permission request"],
+    [own("answer", "Deploy to staging first?"), "To check", "Deploy to staging first?"],
+    [own("blocked", "gh login expired"), "Blocked", "gh login expired"],
   ];
-  for (const [value, text] of cases) {
+  for (const [value, word, text] of cases) {
     const { container, unmount } = await mount(value, [], { paneId: "solo" });
     try {
       const row = container.querySelector(`[data-pane-header-band="${value.band!.kind}"]`)!;
-      expect(row.textContent).toBe(text);
-      expect(row.querySelector("[data-pane-band-read]")).toBeNull();
-      expect(row.querySelector("[data-pane-band-open]")).toBeNull();
-      // Only what the operator answers is drawn in the warning colour; work left is not an ask.
-      const asks = value.band!.kind !== "stopped";
-      expect(row.className.includes("border-warning")).toBe(asks);
-      const verb = row.querySelector("[data-verb]");
-      if (value.band!.kind === "approval" || value.band!.kind === "answer") expect(verb).toBeNull();
-      else expect(verb!.className.includes("text-warning")).toBe(asks);
+      expect([row.querySelector("[data-pane-ask-lead]")?.textContent, row.querySelector("[data-pane-ask-text]")?.textContent]).toEqual([word, text]);
+      expect(row.querySelector("[data-pane-ask-lead]")!.className).toContain("text-open-ask");
+      expect(row.querySelector("[data-pane-band-open], [data-pane-ask-away]"), "none of these is a question Hide kept").toBeNull();
     } finally { await unmount(); }
   }
-  const { container, unmount } = await mount(own("answer", "Deploy to staging first?", true), [], { paneId: "solo" });
+  const { container, unmount } = await mount(own("stopped", "Three tests left"), [], { paneId: "solo" });
   try {
-    expect(container.querySelector('[data-pane-header-band="answer"] [data-pane-band-read="true"]')?.textContent).toBe("Deploy to staging first?");
+    const row = container.querySelector('[data-pane-header-band="stopped"]')!;
+    expect(row.textContent).toBe("UnfinishedThree tests left");
+    expect(row.querySelector("[data-pane-ask-lead], .text-open-ask")).toBeNull();
   } finally { await unmount(); }
 });
 
@@ -642,11 +640,11 @@ it("draws no second row for a pane with nothing waiting and no children", async 
 // PRD pane-last-request B1, B10, B11: the second row leads with the turn's
 // request, `<request> → <answer>` with no word before it, while the core says it shows the
 // turn; a request with no words counts its images.
-it("leads the row with the turn's request before its ask, progress or result", async () => {
+it("leads the row with the turn's request before its progress, work left or result", async () => {
   const request = { text: "Proceed as proposed + check unclear states", images: 0 };
-  const ask: PaneBand = { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 };
+  const left: PaneBand = { kind: "stopped", reason: "Three tests left", since_unix_ms: null, action: null, more: 0 };
   const cases: [PaneHeader, string, string][] = [
-    [{ working: false, notice: null, band: ask, request, progress: null }, "answer", "Proceed as proposed + check unclear states→Bundle questions 1-3 into one PR?"],
+    [{ working: false, notice: null, band: left, request, progress: null }, "stopped", "Proceed as proposed + check unclear states→UnfinishedThree tests left"],
     [{ working: true, notice: null, band: null, progress: "Reading the status model", request }, "progress", "Proceed as proposed + check unclear states→Reading the status model"],
     [{ working: true, notice: null, band: null, request, progress: null }, "request", "Proceed as proposed + check unclear states"],
     [{ working: false, notice: null, band: null, progress: "Remote reads every 3 s, PR merged", finished: true, request }, "finished", "Proceed as proposed + check unclear states→DoneRemote reads every 3 s, PR merged"],
@@ -661,7 +659,7 @@ it("leads the row with the turn's request before its ask, progress or result", a
       // alone; every other turn has the request and the answer as its parts.
       expect([...row.querySelectorAll("[data-pane-turn-part]")].map((part) => part.getAttribute("data-pane-turn-part"))).toEqual(kind === "request" ? ["request"] : ["request", "answer"]);
       expect(row.querySelector("[data-pane-turn-request]")?.getAttribute("aria-label")).toBe(`Request: ${text.split("→")[0]}`);
-      // One line, the default, cuts an ask as it cuts a quiet turn: nothing wraps over the terminal.
+      // One line, the default, cuts each part: nothing wraps over the terminal.
       expect(row.classList.contains("flex-wrap")).toBe(false);
       expect(row.querySelector('[data-pane-turn-part="request"]')!.classList.contains("max-w-2/5")).toBe(kind !== "request");
     } finally { await unmount(); }
@@ -689,7 +687,7 @@ function turnAgent(): AgentRow {
 // card under it, the pointer passing over opens nothing, and Esc closes the
 // card and stops there.
 it("opens the turn card from the request on a press, not on hover, until Esc", async () => {
-  const value: PaneHeader = { working: false, notice: null, band: { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 }, progress: null };
+  const value: PaneHeader = { working: false, notice: null, band: { kind: "stopped", reason: "Three tests left", since_unix_ms: null, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 }, progress: null };
   const { container, unmount } = await mount(value, [turnAgent()], { paneId: "solo", rest: { status: { pane_focus_request: null }, terminal: { headers: { solo: value } } } as SnapshotRest });
   const card = () => document.querySelector<HTMLElement>("[data-pane-turn-card=solo]");
   const button = () => container.querySelector<HTMLButtonElement>("[data-pane-turn-request=solo]")!;
@@ -703,7 +701,7 @@ it("opens the turn card from the request on a press, not on hover, until Esc", a
     expect(card()?.querySelector("[data-turn-card-summary]")?.textContent).toBe("Proceed as proposed + check unclear states");
     expect(card()?.querySelector("[data-turn-card-original]")?.textContent).toContain("ok do that.");
     expect(card()?.querySelector("[data-turn-card-later]")?.textContent).toBe("Next request from lead");
-    expect(card()?.querySelector("[data-turn-card-response]")?.textContent).toBe("To checkBundle questions 1-3 into one PR?");
+    expect(card()?.querySelector("[data-turn-card-response]")?.textContent).toBe("UnfinishedThree tests left");
     expect(card()?.querySelector("[data-turn-card-sender]")?.textContent).toBe("Me");
     // The rail reads in time order, so the older of the two turns before comes first.
     expect([...card()!.querySelectorAll("[data-turn-card-earlier-item]")].map((item) => [...item.querySelectorAll("p")].map((line) => line.textContent))).toEqual([
@@ -725,23 +723,99 @@ it("opens the turn card from the request on a press, not on hover, until Esc", a
   } finally { await unmount(); }
 });
 
-// The whole `<request> → <answer>` is the card's one trigger: a single
-// button behind the row, the keyboard's one stop, while a control in the
-// answer keeps its own press and opens no card.
-it("makes the whole turn one trigger behind the row, its own controls keeping their press", async () => {
+// The whole row is one trigger behind its words, the keyboard's one stop,
+// while a control in it keeps its own press and opens nothing.
+it("makes the whole row one trigger behind its words, its own controls keeping their press", async () => {
   const value: PaneHeader = { ...header, request: { text: "Review the child's work", images: 0 } };
   const { container, events, unmount } = await mount(value, [{ ...turnAgent(), pane_id: "parent" }], { rest: { status: { pane_focus_request: null }, terminal: { headers: { parent: value } } } as SnapshotRest });
   try {
-    const row = container.querySelector<HTMLElement>("[data-pane-turn=parent]")!;
-    const trigger = row.querySelector<HTMLButtonElement>("[data-pane-turn-request=parent]")!;
+    const row = container.querySelector<HTMLElement>("[data-pane-header-band=raised]")!;
+    const trigger = row.querySelector<HTMLButtonElement>("[data-pane-ask-open=parent]")!;
     expect(trigger.textContent, "the words lie over it, not in it").toBe("");
-    expect(trigger.getAttribute("aria-label")).toBe("Request: Review the child's work");
-    expect([...row.querySelectorAll("button")].filter((button) => button.contains(row.querySelector("[data-pane-turn-request-text]")))).toHaveLength(0);
     await act(async () => row.querySelector<HTMLButtonElement>("[data-pane-band-open=parent]")!.click());
     expect(events, "Open sends its move").toHaveLength(1);
-    expect(document.querySelector("[data-pane-turn-card=parent]"), "Open moves to the child and opens no card").toBeNull();
+    expect(document.querySelector("[data-pane-ask-sheet=parent]"), "Open moves to the child and opens no sheet").toBeNull();
     await act(async () => trigger.click());
-    expect(document.querySelector("[data-pane-turn-card=parent]")).not.toBeNull();
+    const sheet = document.querySelector("[data-pane-ask-sheet=parent]")!;
+    expect(sheet.querySelector('[data-pane-ask-line="band"]')?.textContent).toContain("자식 검증 (child)하위 검증 권한이 필요합니다");
+    expect(sheet.querySelector("[data-pane-ask-request]")?.textContent).toBe("Review the child's work");
+  } finally { await unmount(); }
+});
+
+/** An agent whose turn ended on a question Hide keeps, beside an older one, as the core sends its row and its pane's header. */
+function askingAgent(): { agent: AgentRow; value: PaneHeader } {
+  const agent = turnAgent();
+  agent.device_id = "";
+  agent.open_asks = { session: { device_id: "local", agent: "claude", session_id: "s1" }, items: [{ id: "m1", text: "Which cards should go?", at_unix_ms: 2_500 }, { id: "m2", text: "Custom viewer now or later?", at_unix_ms: 2_600 }] };
+  return { agent, value: { working: false, notice: null, band: { kind: "answer", reason: "Which cards should go?", since_unix_ms: 2_500, action: null, more: 0 }, request: { text: "Rework the overview", images: 0 }, progress: null } };
+}
+
+// docs/ui-behavior/agent-panes.md, A pane that asks: `×` puts a question away through the core, the next takes its
+// place, and the last one stays on the row struck through with Undo until the time of a notice is up.
+it("puts a question away from the row, shows the next, and offers the last one back for a while", async () => {
+  vi.useFakeTimers();
+  const { agent, value } = askingAgent();
+  const rest = (header: PaneHeader) => ({ status: { pane_focus_request: null }, terminal: { headers: { solo: header } } }) as SnapshotRest;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  initializeInterfaceI18n("en");
+  const events: Parameters<DispatchFn>[0][] = [];
+  const actions = createActions((event) => { events.push(event); return true; });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  // What the core sends once `kept` questions are left: the oldest leads the row, none leaves no ask.
+  const draw = async (kept: string[]) => {
+    const items = agent.open_asks!.items.filter((ask) => kept.includes(ask.id));
+    const header: PaneHeader = { ...value, band: items[0] ? { ...value.band!, reason: items[0].text } : null, ...(items[0] ? {} : { request: undefined }) };
+    await act(async () => {
+      useShellStore.setState({ agents: [{ ...agent, open_asks: items.length ? { ...agent.open_asks!, items } : undefined }], rest: rest(header) });
+      root.render(<TooltipProvider><PaneHeaderBand paneId="solo" header={header} actions={actions} /></TooltipProvider>);
+    });
+  };
+  const row = () => container.querySelector("[data-pane-header-band]");
+  const said = () => [row()?.querySelector("[data-pane-ask-lead]")?.textContent, row()?.querySelector("[data-pane-ask-text]")?.textContent];
+  const press = (selector: string) => act(async () => row()!.querySelector<HTMLButtonElement>(selector)!.click());
+  const sent = () => events.map((event) => { const { id, status } = event.payload as { id: string; status: string }; return [event.kind, id, status]; });
+  try {
+    await draw(["m1", "m2"]);
+    expect(said()).toEqual(["To check 2", "Which cards should go?"]);
+    await press("[data-pane-ask-away]");
+    expect(said(), "the next one stands before the core has answered").toEqual(["To check", "Custom viewer now or later?"]);
+    await draw(["m2"]);
+    await press("[data-pane-ask-away]");
+    await draw([]);
+    expect(said(), "nothing asks, and the last one can still come back").toEqual(["To check", "Custom viewer now or later?"]);
+    await press("[data-pane-ask-undo]");
+    expect(sent()).toEqual([["session_missed_status", "m1", "dismissed"], ["session_missed_status", "m2", "dismissed"], ["session_missed_status", "m2", "open"]]);
+    await draw(["m2"]);
+    expect(row()?.querySelector("[data-pane-ask-undo]")).toBeNull();
+    await press("[data-pane-ask-away]");
+    await draw([]);
+    await act(async () => { vi.advanceTimersByTime(TOAST_INFO_MS); });
+    expect(row(), "its time up, the row goes").toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("opens every question whole over the row, puts one away and brings it back there, and folds", async () => {
+  const { agent, value } = askingAgent();
+  const { container, events, unmount } = await mount(value, [agent], { paneId: "solo", rest: { status: { pane_focus_request: null }, terminal: { headers: { solo: value } } } as SnapshotRest });
+  const sheet = () => document.querySelector<HTMLElement>("[data-pane-ask-sheet=solo]");
+  const line = (id: string) => sheet()!.querySelector<HTMLElement>(`[data-pane-ask-line=${id}]`)!;
+  try {
+    await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-ask-open=solo]")!.click());
+    // The band's question is one of the kept ones, so it is listed once.
+    expect([...sheet()!.querySelectorAll("[data-pane-ask-line] p")].map((words) => words.textContent)).toEqual(["Which cards should go?", "Custom viewer now or later?"]);
+    expect(sheet()!.querySelector("[data-pane-ask-request]")?.textContent).toBe("Rework the overview");
+    await act(async () => line("m2").querySelector<HTMLButtonElement>("[data-pane-ask-away]")!.click());
+    expect(line("m2").dataset.away).toBe("true");
+    await act(async () => line("m2").querySelector<HTMLButtonElement>("[data-pane-ask-undo]")!.click());
+    expect(line("m2").dataset.away).toBeUndefined();
+    expect(events.map((event) => (event.payload as { status: string }).status)).toEqual(["dismissed", "open"]);
+    await act(async () => sheet()!.querySelector<HTMLButtonElement>("[data-pane-ask-fold]")!.click());
+    expect(sheet()).toBeNull();
   } finally { await unmount(); }
 });
 
@@ -806,13 +880,13 @@ it("counts a pane's waiting questions as the tail of its second row, on the head
     // Beside a request and its progress they follow the progress, and the question's own words stay in the card.
     await act(async () => root.render(<TooltipProvider><PaneHeaderBand paneId="solo" header={{ ...header, request: { text: "Proceed as proposed", images: 0 }, progress: "Reading the tab code" } as PaneHeader} actions={actions} /></TooltipProvider>));
     expect(container.querySelector('[data-pane-header-band="progress"]')?.textContent).toBe("Proceed as proposed→Reading the tab code· To check 2");
-    // Beside the pane's own question the tail counts the others, right after the ask's words.
-    const question: PaneBand = { kind: "answer", reason: "Merge now or wait for CI", since_unix_ms: null, read: false, action: null, more: 0 };
-    await act(async () => root.render(<TooltipProvider><PaneHeaderBand paneId="solo" header={{ ...header, working: false, band: question } as PaneHeader} actions={actions} /></TooltipProvider>));
-    expect(container.querySelector('[data-pane-header-band="answer"]')?.textContent).toBe("Merge now or wait for CI· +1 more");
-    // With the row off the question's own mark counts them all, and the count beside it is gone.
+    // An ask that is none of them says they wait behind it; with the row off the question's own mark counts them all, and the count beside it is gone.
+    const asking = (band: PaneBand) => ({ ...header, working: false, band }) as PaneHeader;
+    await act(async () => root.render(<TooltipProvider><PaneHeaderBand paneId="solo" header={asking({ kind: "approval", reason: null, since_unix_ms: null, action: null, more: 0 })} actions={actions} /></TooltipProvider>));
+    expect(container.querySelector("[data-pane-ask-behind]")?.textContent).toBe("· To check 2");
+    const question = asking({ kind: "answer", reason: "Merge now or wait for CI", since_unix_ms: null, action: null, more: 0 });
     useShellStore.setState({ rest: { ...useShellStore.getState().rest, ui_state: { pane_turn_row_mode: "off" } } as unknown as SnapshotRest });
-    await act(async () => root.render(<TooltipProvider><PaneAskMark paneId="solo" header={{ ...header, band: question } as PaneHeader} actions={actions} /><PaneOpenAsksMark paneId="solo" header={{ ...header, band: question } as PaneHeader} actions={actions} /></TooltipProvider>));
+    await act(async () => root.render(<TooltipProvider><PaneAskMark paneId="solo" header={question} actions={actions} /><PaneOpenAsksMark paneId="solo" header={question} actions={actions} /></TooltipProvider>));
     expect([container.querySelector("[data-pane-ask-mark]")?.textContent, container.querySelector("[data-pane-open-asks]")]).toEqual(["To check 2", null]);
     useShellStore.setState({ rest: { ...useShellStore.getState().rest, ui_state: { pane_turn_row_mode: "one_line" } } as unknown as SnapshotRest });
     await draw();
@@ -913,7 +987,7 @@ it("draws the answer, the questions still waiting and the letters since the requ
 // the shell's Esc (its innermost layer) closes it and returns focus without
 // reopening it.
 it("moves the keyboard into the turn card with Tab and back", async () => {
-  const value: PaneHeader = { working: false, notice: null, band: { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 }, progress: null };
+  const value: PaneHeader = { working: false, notice: null, band: { kind: "stopped", reason: "Three tests left", since_unix_ms: null, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 }, progress: null };
   const { container, unmount } = await mount(value, [turnAgent()], { paneId: "solo", rest: { status: { pane_focus_request: null }, terminal: { headers: { solo: value } } } as SnapshotRest });
   const card = () => document.querySelector<HTMLElement>("[data-pane-turn-card=solo]");
   const button = () => container.querySelector<HTMLButtonElement>("[data-pane-turn-request=solo]")!;
@@ -970,22 +1044,20 @@ it("opens no card on the record button's hover", async () => {
 // ride its head.
 it("draws one row in one line, stacks two lines and draws no row when off, keeping the children button on the head", async () => {
   const request = { text: "Proceed as proposed", images: 0 };
-  const ask: PaneBand = { kind: "answer", reason: "Bundle into one PR?", since_unix_ms: null, read: false, action: null, more: 0 };
+  const ask: PaneBand = { kind: "answer", reason: "Bundle into one PR?", since_unix_ms: null, action: null, more: 0 };
   const rest = (mode: "one_line" | "two_lines" | "off") => ({ status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: mode } }) as SnapshotRest;
 
   const one = await mount({ working: false, notice: null, band: ask, request, progress: null }, [], { paneId: "solo", rest: rest("one_line") });
   try {
     const row = one.container.querySelector('[data-pane-header-band="answer"]')!;
-    expect(row.classList.contains("flex-col")).toBe(false);
-    expect(row.textContent).toBe("Proceed as proposed→Bundle into one PR?");
+    expect(row.textContent, "the request stands in the sheet").toBe("To checkBundle into one PR?");
     expect(one.container.querySelector("header [data-pane-tree]")).toBeNull();
   } finally { await one.unmount(); }
 
   const two = await mount({ working: false, notice: null, band: ask, request, progress: null }, [], { paneId: "solo", rest: rest("two_lines") });
   try {
     const row = two.container.querySelector('[data-pane-header-band="answer"]')!;
-    expect(row.classList.contains("flex-col")).toBe(true);
-    expect(row.textContent).toBe("Proceed as proposed→Bundle into one PR?");
+    expect([...row.querySelectorAll("[data-pane-turn-part]")].map((part) => part.textContent)).toEqual(["Proceed as proposed", "To checkBundle into one PR?"]);
   } finally { await two.unmount(); }
 
   // A parent with no turn to show keeps one line: the children button, no empty answer under it.
@@ -1010,7 +1082,7 @@ it("draws one row in one line, stacks two lines and draws no row when off, keepi
 });
 
 it("puts the pane's own ask on its head only while the turn row is off", async () => {
-  const own: PaneHeader = { working: false, notice: null, band: { kind: "approval", reason: null, since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Clean the build", images: 0 }, progress: null };
+  const own: PaneHeader = { working: false, notice: null, band: { kind: "approval", reason: null, since_unix_ms: null, action: null, more: 0 }, request: { text: "Clean the build", images: 0 }, progress: null };
   const draw = async (value: PaneHeader, mode: "one_line" | "off") => {
     initializeInterfaceI18n("en");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -1055,7 +1127,7 @@ it("says a Conductor's waiting decision on its second line, else the nodes at wo
     expect(line.className).toContain("text-mission-hold");
   } finally { await deciding.unmount(); }
   // The Conductor's own work left gives the place to the decision; its own question does not.
-  const ownBand = (kind: PaneBand["kind"]): PaneHeader => ({ working: false, notice: null, band: { kind, reason: "Waiting for the workers", since_unix_ms: null, read: false, action: null, more: 0 }, progress: null });
+  const ownBand = (kind: PaneBand["kind"]): PaneHeader => ({ working: false, notice: null, band: { kind, reason: "Waiting for the workers", since_unix_ms: null, action: null, more: 0 }, progress: null });
   const stopped = await mount(ownBand("stopped"), [conductor], { rest: rest("Which base?") });
   try {
     expect(stopped.container.querySelector("[data-pane-header-band]")?.getAttribute("data-pane-header-band")).toBe("progress");

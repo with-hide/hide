@@ -93,7 +93,7 @@ function snapshot(model: AnswerModel, nowMs: number): WorldSnapshot {
   const rest = moved(model) ? drawn.rest : counted(drawn.rest, "needs_you");
   const header: PaneHeader = moved(model)
     ? { working: true, notice: null, band: null, request: { text: TITLE, images: 0 }, progress: `Running ${COMMAND}` }
-    : { working: false, notice: null, band: { kind: "answer", reason: QUESTION, since_unix_ms: model.askedAt, read: false, action: null, more: 0 }, request: { text: TITLE, images: 0 }, progress: null };
+    : { working: false, notice: null, band: { kind: "answer", reason: QUESTION, since_unix_ms: model.askedAt, action: null, more: 0 }, request: { text: TITLE, images: 0 }, progress: null };
   return { ...drawn, rest: { ...rest, terminal: { headers: { [ASKING]: header } } } };
 }
 
