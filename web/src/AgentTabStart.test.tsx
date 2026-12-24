@@ -130,7 +130,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
   it("retains a full store's empty-group input through draft reservation and failure, retrying the same intent", async () => {
     const emptyTarget = { ...target, tab_id: null };
     const emptyKey = inlineStartKey("local", "/fixture", emptyTarget);
-    const input = { text: "Keep my 작업", selection: { kind: "claude" as const, model: "chosen-model", effort: null }, request: null, phase: "editing" as const, taskId: null, failure: null };
+    const input = { text: "Keep my 작업", selection: { kind: "claude" as const, model: "chosen-model", effort: "high" }, request: null, phase: "editing" as const, taskId: null, failure: null };
     for (let index = 0; index < 255; index++) useInlineStarts.getState().put(inlineStartKey("local", `/other/${index}`, emptyTarget), input);
     useInlineStarts.getState().put(emptyKey, input);
     await mount(emptyTarget);
@@ -149,7 +149,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     await mount(target);
     expect(observedSizes).toEqual([256]);
     expect(useInlineStarts.getState().drafts[emptyKey]).toBeUndefined();
-    expect(useInlineStarts.getState().drafts[key]).toMatchObject({ text: input.text, selection: input.selection, phase: "pending", request: { id: original.request_id, target, prompt: input.text, model: "chosen-model" } });
+    expect(useInlineStarts.getState().drafts[key]).toMatchObject({ text: input.text, selection: input.selection, phase: "pending", request: { id: original.request_id, target, prompt: input.text, launch: { model: "chosen-model", effort: "high" } } });
     expect(container.querySelector("textarea")!.value).toBe(input.text);
     expect(button("agent").disabled).toBe(true);
     await publish("failed");
@@ -157,7 +157,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     expect(useInlineStarts.getState().drafts[key]!.phase).toBe("failed");
     await act(async () => button("agent").click());
     expect(starts()).toHaveLength(2);
-    expect(starts()[1]!.payload).toMatchObject({ request_id: original.request_id, target, prompt: input.text, model: "chosen-model" });
+    expect(starts()[1]!.payload).toMatchObject({ request_id: original.request_id, target, prompt: input.text, model: "chosen-model", effort: "high" });
   });
   it.each(["terminal", "claude"] as const)("retries a failed terminal intent through its terminal button with %s selected", async (kind) => {
     const input = { text: "터미널 실패 뒤에도 보관", selection: { kind, model: null, effort: null }, request: null, phase: "editing" as const, taskId: null, failure: null };
