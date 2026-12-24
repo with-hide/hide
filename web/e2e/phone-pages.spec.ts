@@ -1,13 +1,13 @@
 // How one phone screen passes over another (mission-184), on the built page's own sample computer: what a component test cannot see is
 // the browser's animation, a finger's real touches against the page's scroll, and the scroll of a screen that was hidden. In the apps
 // a finger from the left edge goes back; a browser keeps its own swipe.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import { serveAppHost } from "./phone-app-host";
 import { servePhoneDist } from "./loopback-relay.ts";
-import { atRest, pairRelay, relayTest } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
 
 test.use({ viewport: { width: 390, height: 600 }, locale: "en-US", hasTouch: true, isMobile: true });
 
@@ -150,6 +150,23 @@ test("a finger from the edge takes the screen with it, gives it back before the 
   await expect(onView(page, "[data-phone-detail]")).toBeVisible();
 });
 
+test("a thumb that scrolls from the left edge scrolls, on a list and on a page over it, though it slips to the right first", async ({ page }) => {
+  // Only a real touch is given to the browser's own scroll.
+  test.skip(page.context().browser()!.browserType().name() !== "chromium", "touches from outside are Chromium's alone");
+  await page.setViewportSize({ width: 390, height: 360 });
+  await openApp(page);
+  const thumb = (x: number): [number, number][] => [[x, 300], [x + 6, 297], ...Array.from({ length: 12 }, (_, step): [number, number] => [x + 8, 280 - step * 18])];
+  await finger(page, thumb(10));
+  await expect.poll(() => listTop(page)).toBeGreaterThan(60);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.locator('[data-phone-tab="missions"]').tap();
+  await onView(page, '[data-phone-mission="mission-release"]').tap();
+  await atRest(page);
+  const steps = page.locator('[data-phone-page-key="mission:mission-release"] main > div.overflow-auto');
+  await finger(page, thumb(24), async () => { expect((await stands(page)).front).toBe(0); });
+  await expect.poll(() => steps.evaluate((element) => element.scrollTop)).toBeGreaterThan(60);
+});
+
 test("a mission gone back to shows the steps or the map it was left on, where it was read", async ({ page }) => {
   await openApp(page);
   await page.locator('[data-phone-tab="missions"]').tap();
@@ -235,7 +252,7 @@ test("a browser keeps its own back swipe: a finger from the edge moves nothing t
 });
 
 // The computer numbers a conversation anew each time it is opened, so what was read in it is found again by its words (`rejoined`).
-relayTest("a conversation read back in stands where it was read after a mission opened from it, while the agent went on", async ({ page, relay }) => {
+test("a conversation read back in stands where it was read after a mission opened from it, while the agent went on", async ({ page, relay }) => {
   relay.state.conductor = true;
   relay.state.threadMessages = 60;
   await pairRelay(page, relay);

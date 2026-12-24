@@ -3,7 +3,7 @@
 
 import type { StoreApi } from "zustand";
 import { appHost } from "./appHost";
-import { backState, outOfReach, placesBack, usePhone, type PhoneState, type StackPlace } from "./store";
+import { backState, KEPT_UNDER, outOfReach, placesBack, usePhone, type PhoneState, type StackPlace } from "./store";
 
 /** A drawn screen. `from` is what it held as it was covered, or left; null while it draws from the live store. */
 export type StackedPage = { id: number; key: string; from: StoreApi<PhoneState> | null };
@@ -13,12 +13,6 @@ export type StackMotion = { id: number; kind: "push" | "pop" | "tabs" };
 
 /** `under` holds the nearest first. `motion` stands until what it moves has come to rest (`settle`). */
 export type Stack = { top: StackedPage; under: readonly StackedPage[]; leaving: StackedPage | null; motion: StackMotion | null };
-
-/**
- * How many screens are kept under the one on view: a list, a mission and an agent opened from it are the usual walk, and each back's
- * swipe shows the next one as it was left. A kept screen runs and draws nothing; what it costs is the memory of its page.
- */
-export const KEPT_UNDER = 3;
 
 /** The notification's own screen is on its way and nothing of this computer was drawn yet: neither its list nor its guidance shows first. */
 export const WAITING = "waiting";

@@ -91,6 +91,12 @@ export type BotPage = {
   olderFailed: boolean;
 };
 
+/** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`). */
+export type ReplyDraft = { text: string; question?: { id: string; text: string } };
+
+/** How many agents' unsent replies the phone holds; past it the one written longest ago goes. */
+const REPLY_DRAFTS = 32;
+
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
 /** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
 export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[] };
@@ -509,6 +515,8 @@ export type PhoneState = {
   /** The deep link waiting for the first list (B32). */
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
+  /** The reply being written to each agent (`keyTag`), kept under another screen and after its detail closes until it is sent. */
+  replyDrafts: Record<string, ReplyDraft>;
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
   waitingKeys: readonly string[];
   /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
@@ -630,6 +638,7 @@ const initial: PhoneState = {
   prDelegated: null,
   pendingOpen: null,
   pendingInput: null,
+  replyDrafts: {},
   ...NOTHING_WAITS,
   inputError: null,
   answers: {},
@@ -643,9 +652,14 @@ const initial: PhoneState = {
 };
 
 const phoneStore = create<PhoneState>(() => initial);
+/** The store itself, for a screen on view to draw from (`DrawnFrom`). */
+export const livePhone: StoreApi<PhoneState> = phoneStore;
 
 /** The store a screen draws from: the one the socket writes, or, for a screen under another, what it held as it was covered (`PageStack.tsx`). */
 export const DrawnFrom = createContext<StoreApi<PhoneState>>(phoneStore);
+
+/** Whether the screen this is called in is the one on view, and not one kept under it. */
+export const useOnView = (): boolean => useContext(DrawnFrom) === livePhone;
 
 /** What the phone shows now; as a hook, what the screen it is called in draws (`DrawnFrom`). */
 export const usePhone: typeof phoneStore = Object.assign(<T,>(selector: (state: PhoneState) => T = (state) => state as T) => useStore(useContext(DrawnFrom), selector), phoneStore);
@@ -1110,14 +1124,17 @@ function trailTo(state: PhoneState, to: PhonePlace): PhonePlace[] {
   const from = placeOf(state);
   if (JSON.stringify(from) === JSON.stringify(to)) return state.backTrail;
   readOf.set(from, { detail: state.detail, botPage: state.botPage, botTalk: state.botTalk, botRoomOlder: state.botRoomOlder });
-  for (const place of state.backTrail.slice(0, 1 - READ_KEPT)) readOf.delete(place);
+  for (const place of state.backTrail.slice(0, 1 - KEPT_UNDER)) readOf.delete(place);
   return [...state.backTrail, from].slice(-BACK_TRAIL_CAP);
 }
 
 /** What a screen of the back record had read of its conversation as it was left, so going back shows it at once while it is read again. */
 type PlaceRead = Pick<PhoneState, "detail" | "botPage" | "botTalk" | "botRoomOlder">;
-/** How many screens keep it, the newest: a conversation is the largest thing the phone holds. */
-const READ_KEPT = 2;
+/**
+ * How many screens are kept under the one on view, as they are drawn (`stack.ts`) and with what they had read: a list, a mission and an
+ * agent opened from it are the usual walk, and each back's swipe shows the next one as it was left. What one costs is its memory.
+ */
+export const KEPT_UNDER = 3;
 const readOf = new WeakMap<PhonePlace, PlaceRead>();
 
 /** An agent's detail before anything of it was read. */
@@ -1145,37 +1162,33 @@ function homeOf(place: Exclude<PhonePlace, { kind: "agent" }>): PhonePlace | nul
 /** A screen as the stack of them names it (`PageStack.tsx`): a place, or Settings, which opens only over a list. */
 export type StackPlace = PhonePlace | { kind: "settings" };
 
-/** The screen on view and, after it, every screen going back from it passes, the nearest first. */
-export function placesBack(state: PhoneState): StackPlace[] {
-  const places: StackPlace[] = [placeOf(state)];
-  let trail = state.backTrail;
-  let place: PhonePlace | null = placeOf(state);
-  if (state.settingsOpen) {
-    if (place.kind === "agent") places.push({ kind: "settings" });
-    else places.unshift({ kind: "settings" });
-  }
-  while (place) {
-    const at: PhonePlace = place;
-    // A list has no back of its own: what was recorded under one is reached from no control.
-    if (at.kind === "list") break;
-    if (at.kind === "agent" && !at.over) place = at.under;
-    else if (trail.length > 0) {
-      place = trail.at(-1)!;
-      trail = trail.slice(0, -1);
-    } else place = at.kind === "agent" ? at.under : homeOf(at);
-    if (place) places.push(place);
-  }
-  return places;
+/**
+ * One step back from the screen on view, as a change of the store: an agent's detail to what it stands over, Settings to its list, a
+ * page to the screen it was opened from, else to its own home. Null for a list, which goes back to nothing. The one rule of where back
+ * goes: the back button (`popBack`), the screen drawn under (`backState`) and the order they stand in (`placesBack`) all read it.
+ */
+function stepBack(state: PhoneState): Partial<PhoneState> | null {
+  if (state.detail && !(state.detail.over && state.backTrail.length > 0)) return { detail: null };
+  if (!state.detail && state.settingsOpen) return { settingsOpen: false };
+  const page = pageOf(state);
+  const place = state.detail || page.kind !== "list" ? state.backTrail.at(-1) ?? homeOf(page) : null;
+  if (!place) return null;
+  // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
+  const left = !state.detail && botPlace(page) ? { botKept: null } : {};
+  return { ...placeFields(state, place), ...left, detail: detailOf(place), backTrail: state.backTrail.slice(0, -1) };
 }
 
 /** The store as going back once from the screen on view leaves it, for drawing the screen under it before anyone goes there. */
-export function backState(state: PhoneState): PhoneState {
-  if (state.detail && !(state.detail.over && state.backTrail.length > 0)) return { ...state, detail: null };
-  if (state.settingsOpen) return { ...state, settingsOpen: false };
-  const place = state.backTrail.at(-1) ?? homeOf(pageOf(state));
-  if (!place) return state;
-  return { ...state, ...placeFields(state, place), detail: detailOf(place), backTrail: state.backTrail.slice(0, -1) };
+export const backState = (state: PhoneState): PhoneState => ({ ...state, ...stepBack(state) });
+
+/** The screen on view and, after it, every screen going back from it passes, the nearest first. */
+export function placesBack(state: PhoneState): StackPlace[] {
+  const places: StackPlace[] = [];
+  for (let at = state, step: Partial<PhoneState> | null = {}; step; step = stepBack(at), at = { ...at, ...step }) places.push(onView(at));
+  return places;
 }
+
+const onView = (state: PhoneState): StackPlace => (!state.detail && state.settingsOpen ? { kind: "settings" } : placeOf(state));
 
 /** The back record as another agent's conversation opens over the one on view, which its own back returns to. */
 export function overAgent(state: PhoneState, key: AgentKey): Pick<PhoneState, "backTrail"> & { over: boolean } {
@@ -1183,7 +1196,7 @@ export function overAgent(state: PhoneState, key: AgentKey): Pick<PhoneState, "b
   return { over, backTrail: over ? trailTo(state, { kind: "agent", key, view: "conversation", under: pageOf(state) }) : state.backTrail };
 }
 
-/** What puts `place` on view, every other page on its tab closed; an agent's detail over it is its caller's (`popBack`). */
+/** What puts `place` on view, every other page on its tab closed; an agent's detail over it is its caller's (`stepBack`). */
 function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> {
   const page = place.kind === "agent" ? place.under : place;
   // A room or thread left for another tab is kept for the 에이전트 tab's press (`pressTab`); any page of that tab replaces it.
@@ -1211,26 +1224,18 @@ function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> 
 }
 
 /**
- * Takes the newest screen off the back record and puts it on view, an agent's detail with it, returning it so the caller asks the
- * computer for that agent again; null when the record is empty, and the page's own back (to its tab's list) applies. One change of
- * the store, so no other screen stands in between.
+ * Goes back one step and returns the screen gone back to, null on a list; its caller asks the computer again for an agent it names
+ * (`goBack`). One change of the store, so no other screen stands in between.
  */
-export function popBack(): PhonePlace | null {
-  const state = usePhone.getState();
-  const place = state.backTrail.at(-1);
-  if (!place) return null;
-  // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
-  const left = botPlace(pageOf(state));
-  usePhone.setState({ ...placeFields(state, place), ...(left ? { botKept: null } : {}), ...(place.kind === "agent" ? { detail: detailOf(place) } : {}), backTrail: state.backTrail.slice(0, -1) });
-  return place;
+export function popBack(): StackPlace | null {
+  const step = stepBack(usePhone.getState());
+  if (!step) return null;
+  usePhone.setState(step);
+  return onView(usePhone.getState());
 }
 
 export function openSettings(): void {
   usePhone.setState({ settingsOpen: true });
-}
-
-export function closeSettings(): void {
-  usePhone.setState({ settingsOpen: false });
 }
 
 /** Opens a bot's room, from its tile in the 에이전트 tab's bot section. */
@@ -1293,6 +1298,11 @@ function toTalk(state: PhoneState, bot: string): Partial<PhoneState> {
   return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: at < 0 ? state.backTrail : state.backTrail.slice(0, at) };
 }
 
+/** Shows `bot`'s conversation in place of what stands over it. */
+export function backToTalk(bot: string): void {
+  usePhone.setState((state) => toTalk(state, bot));
+}
+
 /** Opens the bot's threads, from the pill of its conversation. */
 export function openBotThreads(bot: string): void {
   const to: PhonePlace = { kind: "threads", bot };
@@ -1335,16 +1345,23 @@ export function ownListed(state: Pick<PhoneState, "notices" | "bots">): OwnListe
   return ownListedOf(state.notices, state.bots ? state.bots.asks ?? [] : null);
 }
 
-/** Back from a page over a bot's conversation to the conversation, where no screen it was opened from is recorded. */
-export function closeOverTalk(): void {
-  usePhone.setState({ threadOpen: null, startOpen: null, threadsOpen: false, botPage: null, botRefusal: null, threadLooks: null });
-}
-
-export function closeBot(): void {
-  usePhone.setState({ botOpen: null, threadOpen: null, startOpen: null, threadsOpen: false, talkSeek: null, botPage: null, botTalk: null, botRoomOlder: null, botRefusal: null, threadLooks: null });
-}
-
 const NO_DRAFT: BotDraft = { text: "" };
+
+/** Changes the reply being written to `key`; one left with nothing is let go. */
+export function setReplyDraft(key: AgentKey, change: Partial<ReplyDraft>): void {
+  usePhone.setState((state) => {
+    const tag = keyTag(key);
+    const { [tag]: was, ...rest } = state.replyDrafts;
+    const { text, question } = { text: "", ...was, ...change };
+    return { replyDrafts: text || question ? Object.fromEntries([...Object.entries(rest), [tag, { text, ...(question ? { question } : {}) }]].slice(-REPLY_DRAFTS)) : rest };
+  });
+}
+
+/** The reply `words` to `key` was taken: they leave its field, what was written after them stays. */
+export function replyTaken(key: AgentKey, words: string): void {
+  const draft = usePhone.getState().replyDrafts[keyTag(key)];
+  if (draft) setReplyDraft(key, { text: draft.text.startsWith(words) ? draft.text.slice(words.length) : draft.text, question: undefined });
+}
 
 /** What two boxes hold as one, `first`'s words before `then`'s. */
 export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefined): BotDraft {
@@ -1370,10 +1387,6 @@ export function openMission(id: string): void {
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
-export function closeMission(): void {
-  usePhone.setState({ missionOpen: null, missionAnswerError: null, missionNetError: null });
-}
-
 /** Opens or closes a fold on the missions tab, on this phone only. */
 export function setMissionFold(key: string, open: boolean): void {
   usePhone.setState((state) => {
@@ -1395,10 +1408,6 @@ export function openAutomation(id: string): void {
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
-export function closeAutomation(): void {
-  usePhone.setState({ automationOpen: null, automationNotice: null });
-}
-
 /** The automation a page shows, from the current list; null once it left. */
 export function automationOf(automations: readonly PhoneAutomation[] | null, id: string | null): PhoneAutomation | null {
   return automations?.find((automation) => automation.id === id) ?? null;
@@ -1408,10 +1417,6 @@ export function automationOf(automations: readonly PhoneAutomation[] | null, id:
 export function openPr(key: string): void {
   const to: PhonePlace = { kind: "pr", key };
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
-}
-
-export function closePr(): void {
-  usePhone.setState({ prOpen: null, prConfirm: null, prNotice: null, prDelegated: null });
 }
 
 /** The mission a page shows, from the current record; null once it left the list. */

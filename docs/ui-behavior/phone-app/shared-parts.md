@@ -43,13 +43,15 @@ A screen opened by a press slides in from the right in 0.4 seconds over the one 
 Another tab's list comes in as a short fade, and what nobody pressed for on that screen stands at once: a tapped notification, the app's start, another computer, the sample computer and the start pages.
 While a screen comes in, a second press lands on nothing, so two presses open one screen.
 
-The screens going back passes stay as they were left, up to three of them (`KEPT_UNDER` in `stack.ts`: a list, a mission and an agent opened from it are the usual walk): where each was read, a mission's map or steps, and the words being written; an agent gone back to shows the conversation it had while the computer sends it again.
-Until it is on view again such a screen draws nothing, holds no timer, takes no keyboard and asks the computer for nothing, and no screen reader finds it; a sheet left open over it is closed.
-An older page of a conversation read back to by scrolling is not among what is kept: the computer sends its newest page again, as after a lost connection.
-The phone's store alone says where the person is; `PageStack.tsx` follows it, and a screen whose mission, bot or automation left closes to the one under it.
+The screens going back passes stay as they were left, up to three of them (`KEPT_UNDER` in `store.ts`: a list, a mission and an agent opened from it are the usual walk): where each was read, a mission's map or steps, and the words being written; an agent gone back to shows the conversation it had while the computer sends it again.
+What was said meanwhile joins it at its end and nothing moves, the older pages read back to included (`rejoined` in `protocol.ts`); only where more was said than one page holds does it start again from its newest page.
+An agent opened from a conversation goes back to that conversation, and one a notification opened goes back to the page under it.
+A reply being written to an agent stays until the computer takes it, under another screen and after the agent is left alike, and leaves its field then whatever stands over it.
+Until it is on view again such a screen draws nothing, holds no timer, takes no keyboard and asks the computer for nothing, and no screen reader finds it; a sheet or a find left open on it is closed.
+The phone's store alone says where the person is; `PageStack.tsx` follows it, and a screen whose mission, bot, pull request or automation left gives way to its tab's list.
 
-In the apps a finger from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, and let go earlier it settles and nothing has changed.
-Over an open menu or sheet that swipe closes it instead, and from a View, the start settings and the add-computer page it goes back as the finger is let go, with nothing following it; a swipe starting inside the page keeps its own scrolling or panning.
+In the apps a finger that moves across from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, and let go earlier it settles and nothing has changed.
+Over an open menu or sheet that swipe closes it instead, and from a View, the start settings and the add-computer page it goes back as the finger is let go, with nothing following it; a swipe starting inside the page, and a finger from the edge that goes up or down or has nothing to go back from, keeps the page's own scrolling or panning.
 Android's system back goes one step in the same order, an open menu, an open sheet, the screen, and on a list with nothing open it is Android's own, which shows what is behind the app and leaves it.
 A phone browser keeps its own back swipe, and nothing on the page follows a finger there.
 

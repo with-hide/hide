@@ -79,11 +79,15 @@ test.describe("mission map touch", () => {
     const scale = async () => Number(await canvas.getAttribute("data-mission-scale"));
     const middleOf = async () => { const at = (await card.boundingBox())!; return { x: at.x + at.width / 2, y: at.y + at.height / 2 }; };
     try {
+      // Let go, the map coasts, and a pinch that begins while it does is the browser's own scroll still (`usePinch`): the fingers come
+      // down once it has come to rest.
+      const rested = await canvas.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("scrollend", () => done(), { once: true })) }));
       const from = await middleOf();
       await touch("touchStart", [from]);
       for (const distance of [20, 40, 60, 80]) await touch("touchMove", [{ x: from.x, y: from.y - distance }]);
       await touch("touchEnd", []);
       await expect.poll(scrolled).toBeGreaterThan(30);
+      await rested.evaluate(({ done }) => done);
       await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
       const pinch = async (spreads: number[]) => {
         await card.scrollIntoViewIfNeeded();

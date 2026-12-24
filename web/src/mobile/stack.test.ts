@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { followStack, KEPT_UNDER, type Stack } from "./stack";
-import { backState, closeMission, closeSettings, openAutomation, openBot, openBotAsk, openMission, openSettings, openThread, overAgent, patch, placeOf, placesBack, popBack, pressTab, resetForHost, setTab, startSent, openStart, usePhone, type Detail } from "./store";
+import { followStack, type Stack } from "./stack";
+import { backState, KEPT_UNDER, openAutomation, openBot, openBotAsk, openMission, openSettings, openThread, overAgent, patch, placeOf, placesBack, popBack, pressTab, resetForHost, setTab, startSent, openStart, usePhone, type Detail } from "./store";
 
 // Which screens the phone draws follows the store alone: these say, for what a person does, which screen comes in or goes and which
 // stay under it.
@@ -139,8 +139,8 @@ describe("the phone's stack of screens", () => {
     drawn();
     openMission("m1");
     drawn();
-    closeMission();
-    patch({ backTrail: [] });
+    // The missions frame no longer lists it (`applyFrame`).
+    patch({ missionOpen: null, backTrail: [] });
     expect(said(drawn())).toMatchObject({ top: "list:missions", under: [], motion: "pop" });
   });
 
@@ -156,7 +156,7 @@ describe("the phone's stack of screens", () => {
   it("opens Settings over its list and closes it", () => {
     openSettings();
     expect(said(drawn())).toMatchObject({ top: "settings", under: ["list:agents"], motion: "push" });
-    closeSettings();
+    popBack();
     expect(said(drawn())).toMatchObject({ top: "list:agents", under: [], leaving: "settings", motion: "pop" });
   });
 
@@ -166,6 +166,23 @@ describe("the phone's stack of screens", () => {
     expect(deep.under.map((page) => page.key)).toEqual(Array.from({ length: KEPT_UNDER }, (_, index) => `mission:m${KEPT_UNDER + 2 - index}`));
     for (let n = 0; n < KEPT_UNDER + 1; n += 1) { popBack(); drawn(); }
     expect(said(model.read())).toMatchObject({ top: "mission:m2", under: ["mission:m1"] });
+  });
+
+  it("shows every kept screen's agent as it was left, the last of them too", () => {
+    const read = (pane: string, over?: true) => detail(pane, { ...(over ? { over } : {}), conversation: { messages: [], updates: [{ id: 1, update: { pane } }], parts: {}, sessions: {}, before: null } as never });
+    patch({ detail: read("a") });
+    drawn();
+    for (const pane of ["b", "c", "d"]) {
+      usePhone.setState((state) => ({ backTrail: overAgent(state, { device_id: "local", pane_id: pane }).backTrail, detail: read(pane, true) }));
+      drawn();
+    }
+    const { under } = model.read();
+    expect(under.map((page) => page.key)).toEqual(["agent:local|c", "agent:local|b", "agent:local|a"]);
+    expect(under).toHaveLength(KEPT_UNDER);
+    for (const pane of ["c", "b", "a"]) {
+      popBack();
+      expect(usePhone.getState().detail).toMatchObject({ key: { pane_id: pane }, conversation: { updates: [{ update: { pane } }] } });
+    }
   });
 
   it("draws the first screen alone while a notification's agent is on its way, in the app", () => {

@@ -6,6 +6,7 @@
  * (`BridgeGate.appPlugins` on iOS, `BridgeGate.APP_PLUGINS` on Android); an app bundle without `HidePush` is asked nothing
  * about notifications (`appPushAvailable()`).
  */
+import { SHEET_PULLED } from "../components/ui/sheet-pull";
 import { appHost } from "./appHost";
 
 interface Bridge {
@@ -83,6 +84,11 @@ export const canOpenWeb = (): boolean => appTakes("openWeb");
 export function tapFelt(): void {
   if (!appTakes("tapFelt")) return;
   void bridge().nativePromise("HideApp", "tapFelt").catch((error: unknown) => console.warn("phone.tap_unfelt", nativeCode(error)));
+}
+
+/** Taps as a finger's pull closes a sheet, on the app's screens and the start pages alike. */
+export function followPulledSheets(): void {
+  document.addEventListener(SHEET_PULLED, tapFelt);
 }
 
 /** Whether the app asks to be told if there is anything to go back from (`tellBack`): the Android app, whose system back leaves it otherwise. */

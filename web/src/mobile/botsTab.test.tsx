@@ -575,8 +575,8 @@ it("keeps a noticed mission session answerable after a later frame omits it, inc
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes after omission" });
     // Cross-page back records the detail even though the later frame has no row to recover its kind from.
     await serve({ type: "missions", items: [MADE_MISSION], failed: false });
-    await act(async () => store.openMission("m7"));
-    await act(async () => connection.goBack(() => { throw new Error("expected the recorded detail"); }));
+    await act(async () => { store.openMission("m7"); connection.closeDetail(); });
+    await act(async () => connection.goBack());
     await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
     expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
     await type("[data-phone-reply]", "yes after back");
@@ -1236,10 +1236,10 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     // The mission and the pull request open their phone pages.
     await click('[data-phone-head-line] [data-mission-chip="m7"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
-    await act(async () => connection.goBack(() => undefined));
+    await act(async () => connection.goBack());
     await click('[data-phone-head-line] [data-agent-pr]');
     expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
-    await act(async () => connection.goBack(() => undefined));
+    await act(async () => connection.goBack());
     // A computer that sends no `made` leaves the head its one line.
     await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);
     expect(q("[data-phone-head-line]")).toBeNull();

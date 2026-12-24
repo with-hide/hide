@@ -13,6 +13,7 @@ import { ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, JOINED_P
 import { followEdge } from "./edge";
 import { sweepKept } from "./keptStore";
 import { backShown, followAppBack } from "./appBack";
+import { followPulledSheets } from "./appBridge";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { RELAY_URL, relayReady, takePairing } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
@@ -24,6 +25,7 @@ import { useAppNoticeSweep } from "./appNotices";
 
 markAppHost();
 followPhoneTheme();
+followPulledSheets();
 // Take and clear secrets synchronously before any React effects or resource loading.
 const pairing = takePairing();
 

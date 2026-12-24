@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { useOnView } from "./store";
 
 const PRESS = "size-(--size-touch-target) text-muted-foreground";
 
@@ -18,6 +19,14 @@ export function FindButton({ open, onPress, last = true }: { open: boolean; onPr
       <SearchIcon aria-hidden="true" className="size-(--size-icon-lg)" />
     </Button>
   );
+}
+
+/** Whether a screen's find bar is open, and its press. One left open closes as another screen covers it: its search ended with it. */
+export function useFinding(): readonly [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(false);
+  const onView = useOnView();
+  if (open && !onView) setOpen(false);
+  return [open && onView, setOpen];
 }
 
 /** `count` says what the bar counts for a term (`threadFindCount`); `onStep` searches it, or goes to the next older hit (`1`) or newer. */

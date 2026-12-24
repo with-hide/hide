@@ -123,7 +123,8 @@ describe("the children chip on an agent's detail", () => {
       expect(panes(sheet as HTMLElement, '[data-phone-children="local|p"]')).toEqual(["local|c0", "local|c1"]);
       await act(async () => sheet.querySelector<HTMLElement>('[data-phone-agent="local|c1"]')!.click());
       expect(usePhone.getState().detail?.key).toEqual({ device_id: "local", pane_id: "c1" });
-      expect(document.querySelector("[data-phone-children-sheet]")).toBeNull();
+      // The conversation it was opened from stays under it, its sheet closed.
+      expect(document.querySelector('[data-phone-children-sheet][data-state="open"]')).toBeNull();
     } finally {
       await unmount();
     }

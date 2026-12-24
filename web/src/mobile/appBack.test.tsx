@@ -6,7 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet";
 import { SHEET_PULLED } from "../components/ui/sheet-pull";
 import { followAppBack, pressBack } from "./appBack";
-import { tapFelt } from "./appBridge";
+import { followPulledSheets, tapFelt } from "./appBridge";
 import { followEdge, type Dragged } from "./edge";
 
 // What the system back and a finger from the edge press, and what the page tells the app: the same one step, menu, sheet, then page.
@@ -112,14 +112,16 @@ it.each([
   ["let go before the middle", [[10, 0], [200, 600], [205, 1200]], [], false],
   ["from inside the page", [[60, 0], [400, 100], [900, 200]], [], null],
   ["down the page", [[10, 0], [12, 40]], [], null],
+  // A thumb's scroll starts a little to the side.
+  ["up the page after a slip to the right", [[10, 0], [16, 40], [18, 200]], [], null],
 ] as const)("a finger from the left edge, %s", async (name, path, presses, went) => {
   document.documentElement.setPointerCapture = vi.fn();
   document.documentElement.hasPointerCapture = vi.fn(() => false);
   await draw(<Page />);
-  const dragged = { move: vi.fn(), end: vi.fn() } satisfies Dragged;
+  const dragged = { move: vi.fn(), stands: () => true, end: vi.fn() } satisfies Dragged;
   const stop = followEdge(() => dragged);
   const [first, ...rest] = path;
-  const y = (index: number) => (name === "down the page" ? index * 50 : 0);
+  const y = (index: number) => (name === "down the page" ? index * 50 : name.startsWith("up the page") ? [0, -3, -90][index]! : 0);
   finger("pointerdown", first![0], 0, first![1]);
   rest.forEach(([x, at], index) => finger("pointermove", x, y(index + 1), at));
   finger("pointerup", path.at(-1)![0], y(rest.length), path.at(-1)![1]);
@@ -127,6 +129,52 @@ it.each([
   if (went === null) expect(dragged.end).not.toHaveBeenCalled();
   else expect(dragged.end).toHaveBeenCalledExactlyOnceWith(went);
   stop();
+});
+
+it("leaves a finger from the edge to the page where there is nothing to go back from", async () => {
+  await draw(null);
+  const take = vi.fn(() => null);
+  const stop = followEdge(take);
+  finger("pointerdown", 10, 0, 0);
+  finger("pointermove", 80, 0, 100);
+  const touch = new Event("touchmove", { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(touch);
+  expect(touch.defaultPrevented).toBe(false);
+  expect(take).not.toHaveBeenCalled();
+  // With a page over it, the same finger is the swipe's and the browser scrolls nothing for it.
+  finger("pointerup", 80, 0, 200);
+  await draw(<Page />);
+  finger("pointerdown", 10, 0, 1000);
+  finger("pointermove", 80, 0, 1100);
+  const swiped = new Event("touchmove", { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(swiped);
+  expect(swiped.defaultPrevented).toBe(true);
+  stop();
+});
+
+it("goes back from nothing once another screen took the held one's place under the finger", async () => {
+  document.documentElement.setPointerCapture = vi.fn();
+  document.documentElement.hasPointerCapture = vi.fn(() => true);
+  await draw(<Page />);
+  let stands = true;
+  const end = vi.fn();
+  const stop = followEdge(() => ({ move: () => undefined, stands: () => stands, end }));
+  finger("pointerdown", 10, 0, 0);
+  finger("pointermove", 700, 0, 100);
+  finger("pointermove", 900, 0, 200);
+  stands = false;
+  finger("pointerup", 900, 0, 900);
+  expect(pressed).not.toHaveBeenCalled();
+  expect(end).toHaveBeenCalledExactlyOnceWith(false);
+  stop();
+});
+
+it("taps as a sheet is pulled closed, on whichever page follows it", () => {
+  inApp(["tapFelt"]);
+  followPulledSheets();
+  document.body.dispatchEvent(new CustomEvent(SHEET_PULLED, { bubbles: true }));
+  expect(calls).toEqual([["HideApp", "tapFelt"]]);
+  document.removeEventListener(SHEET_PULLED, tapFelt);
 });
 
 it("says so as a finger's pull closes a sheet, and not as it settles back", async () => {

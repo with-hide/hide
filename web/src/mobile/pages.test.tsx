@@ -127,6 +127,44 @@ it("asks for the page before what it holds in the computer's own numbers, past t
   expect(held()).toBe(30);
 });
 
+it("takes a reply's words out of the field when the computer took them while another screen stood over it, and keeps one it refused", async () => {
+  const { on, click, socket, serve, store } = await open();
+  const write = (words: string) => act(async () => {
+    const field = on<HTMLTextAreaElement>("[data-phone-reply]")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const field = () => on<HTMLTextAreaElement>("[data-phone-reply]")!.value;
+  const covered = async (words: string, ok: boolean) => {
+    await write(words);
+    await act(async () => on("form[data-phone-composer]")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    const sent = socket.sent.filter((message) => message.type === "input").at(-1)!;
+    expect(sent.text).toBe(words);
+    await click("[data-phone-detail-pr]");
+    await serve({ type: "input_result", request_id: String(sent.request_id), ok, reason: ok ? null : "busy" } as ServerFrame);
+    await click("[data-phone-back]");
+  };
+  await click(`[data-phone-agent="${AGENT}"]`);
+  await covered("deploy it", true);
+  expect(field()).toBe("");
+  expect(store.usePhone.getState().replyDrafts).toEqual({});
+  await covered("and tell me", false);
+  expect(field()).toBe("and tell me");
+});
+
+it("closes a find left open as another screen covers it, so going back raises no keyboard", async () => {
+  const { on, click, serve, said } = await open();
+  await serve({ type: "hello", mac_name: "Mac", phone_id: "p", name: null, vapid_public_key: "key", notifications: "off", answer: true, find: true } as ServerFrame);
+  await click(`[data-phone-agent="${AGENT}"]`);
+  await serve(said("The guide is tidy."));
+  await click("[data-phone-find-open]");
+  expect(document.activeElement).toBe(on("[data-phone-find-term]"));
+  await click("[data-phone-detail-pr]");
+  await click("[data-phone-back]");
+  expect(on("[data-phone-find]")).toBeNull();
+  expect(document.activeElement).toBe(document.body);
+});
+
 it("does not hold a sheet open under the screen a notification opened over it", async () => {
   const { on, click, connection } = await open();
   await click("[data-phone-host-picker]");

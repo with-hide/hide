@@ -9,7 +9,7 @@ import { followEdge, type Dragged } from "./edge";
 import { Screens } from "./Screens";
 import { glide, motionMs, place, run, standsOut, unplace, type Pair } from "./slide";
 import { followStack, WAITING, type StackedPage } from "./stack";
-import { DrawnFrom, placesBack, usePhone } from "./store";
+import { DrawnFrom, livePhone, placesBack, usePhone } from "./store";
 
 type Role = "top" | "under" | "leaving";
 
@@ -30,7 +30,7 @@ const Page = memo(function Page({ page, role }: { page: StackedPage; role: Role 
   return (
     <div className="absolute inset-0 shadow-overlay" style={{ zIndex: LAYER[role] }} inert={role !== "top"} aria-hidden={role !== "top" || undefined} data-phone-page={role} data-phone-page-key={page.key}>
       <Activity mode={role === "top" ? "visible" : "hidden"}>
-        <DrawnFrom.Provider value={page.from ?? usePhone}>
+        <DrawnFrom.Provider value={page.from ?? livePhone}>
           <div className="h-full overflow-y-auto overscroll-y-contain bg-background" data-phone-scroller="">{page.key === WAITING ? <main className="min-h-full" /> : <Screens />}</div>
         </DrawnFrom.Provider>
       </Activity>
@@ -121,6 +121,7 @@ export function PageStack() {
       const settle = () => { if (moving.current === held) held.stop = run(held.pair, at, 0, () => { if (moving.current === held) rest(); }); };
       return {
         move(by) { at = Math.min(1, out + by / width); if (moving.current === held) place(held.pair, at); },
+        stands: () => moving.current === held,
         // Gone back, the store's change slides it on from here; a page that stayed after all comes back to its place.
         end(back) { if (back) requestAnimationFrame(() => { if (!model.read().motion) settle(); }); else settle(); },
       };
