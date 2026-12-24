@@ -84,7 +84,9 @@ html[data-phone-demo] .phone-safe-top {
  */
 .phone-slide {
   position: relative;
+  /* Clipped, so the list bringing its chosen row into sight as it comes does not scroll the box sideways under the slide; hidden where a web view (iOS 15) has no clip. */
   overflow: hidden;
+  overflow: clip;
   transition: height calc(var(--motion-list-move) * 1s) var(--ease-glide);
 }
 

@@ -200,6 +200,16 @@ test("going back closes an open sheet, then the page, then leaves the app, which
   await expect(page.locator('[data-phone-tab="prs"]')).toBeVisible();
   await expect.poll(calls).toEqual(["back:false", "back:true", "back:false"]);
   expect(await back()).toBe(false);
+  // A sheet turned to a list of its own turns back first.
+  await page.locator('[data-phone-tab="agents"]').tap();
+  await onView(page, "[data-phone-start]").tap();
+  await sheet.locator("[data-phone-start-project]").tap();
+  await expect(sheet.locator("[data-phone-start-search]")).toBeInViewport();
+  expect(await back()).toBe(true);
+  await expect(sheet.locator("[data-phone-start-project]")).toBeInViewport();
+  await expect(sheet).toHaveAttribute("data-state", "open");
+  expect(await back()).toBe(true);
+  await expect(sheet).toHaveCount(0);
 });
 
 test("a second press on a list's own tab, and a tap on the iPhone's status bar, take it to its top", async ({ page }) => {
