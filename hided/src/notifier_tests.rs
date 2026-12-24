@@ -622,7 +622,7 @@ fn a_start_rings_only_what_no_hide_before_it_could() {
         let state = directory.path();
         let mut last = Notifier::new(Rung::load(state));
         last.observe(&list(&[agent("w1:p2", true, stood)]), at, now);
-        last.reach(false, at);
+        last.reach(false, at, now);
         last.observe(&before, at, now);
         if !told {
             last.reset();
@@ -660,13 +660,13 @@ fn a_wait_for_a_place_goes_on_through_starts_and_does_not_begin_again() {
         let state = directory.path();
         let mut notices = Notifier::new(Rung::load(state));
         notices.observe(&list(&[]), at, now);
-        notices.reach(false, at);
+        notices.reach(false, at, now);
         notices.observe(&waiting, at, now);
         // A start each three minutes, and none has a place.
         for minutes in [3, 6, 9] {
             notices.save().expect("a write owed").run();
             notices = Notifier::new(Rung::load(state));
-            notices.reach(false, at);
+            notices.reach(false, at, now + minutes * 60_000);
             notices.observe(&waiting, at, now + minutes * 60_000);
         }
         notices.save().expect("a write owed").run();
@@ -684,6 +684,49 @@ fn a_wait_for_a_place_goes_on_through_starts_and_does_not_begin_again() {
     }
 }
 
+/// The time a line waits is the wall clock's, which a computer asleep does
+/// not stop: one that slept through it wakes to old news. A line that has a
+/// place has no such time, and rings however long the computer slept.
+#[test]
+fn a_wait_for_a_place_goes_on_while_the_computer_sleeps() {
+    let at = Instant::now();
+    let slept = MS + 8 * 60 * 60 * 1000;
+    let waiting = list(&[agent("w1:p1", true, 5)]);
+    for (had_place, rings) in [(false, 0), (true, 1)] {
+        let mut notices = notifier();
+        notices.observe(&list(&[]), at, MS);
+        notices.reach(had_place, at, MS);
+        notices.observe(&waiting, at, MS);
+        notices.reach(true, at, slept);
+        let pass = notices.observe(&waiting, at + SETTLE, slept);
+        assert_eq!(pass.rings.len(), rings, "had a place: {had_place}");
+        assert_eq!(notices.next_due(), None);
+    }
+}
+
+/// A line the list has not held yet since the last start waits on in the
+/// file, so a start after that one still knows it.
+#[test]
+fn a_wait_whose_line_a_start_never_listed_is_kept_for_the_next() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let now = crate::mobile::now_ms();
+    let waiting = list(&[agent("w1:p1", true, now - 60_000)]);
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&[]), at, now);
+    notices.reach(false, at, now);
+    notices.observe(&waiting, at, now);
+    notices.save().expect("a write owed").run();
+    let mut between = Notifier::new(Rung::load(state));
+    between.observe(&list(&[]), at, now);
+    between.save().expect("a write owed").run();
+
+    let mut last = Notifier::new(Rung::load(state));
+    last.observe(&waiting, at, now);
+    assert_eq!(last.observe(&waiting, at + SETTLE, now).rings.len(), 1);
+}
+
 /// The file says a line waits no longer before that line rings, so a Hide
 /// killed as it rings leaves nothing for the next one to ring again.
 #[test]
@@ -691,25 +734,26 @@ fn a_line_that_waited_is_no_longer_said_to_wait_when_it_rings() {
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path();
     let at = Instant::now();
-    let waiting = list(&[agent("w1:p1", true, crate::mobile::now_ms())]);
+    let now = crate::mobile::now_ms();
+    let waiting = list(&[agent("w1:p1", true, now)]);
     let mut notices = Notifier::new(Rung::load(state));
-    notices.observe(&list(&[]), at, MS);
-    notices.reach(false, at);
-    notices.observe(&waiting, at, MS);
+    notices.observe(&list(&[]), at, now);
+    notices.reach(false, at, now);
+    notices.observe(&waiting, at, now);
     notices.save().expect("it waits").run();
-    notices.reach(true, at + SETTLE);
-    assert!(notices.observe(&waiting, at + SETTLE, MS).rings.is_empty());
+    notices.reach(true, at + SETTLE, now);
+    assert!(notices.observe(&waiting, at + SETTLE, now).rings.is_empty());
     notices.save().expect("it waits no longer").run();
     assert_eq!(
-        notices.observe(&waiting, at + SETTLE * 2, MS).rings.len(),
+        notices.observe(&waiting, at + SETTLE * 2, now).rings.len(),
         1
     );
     drop(notices);
 
     let mut killed = Notifier::new(Rung::load(state));
-    killed.observe(&waiting, at, MS);
+    killed.observe(&waiting, at, now);
     assert_eq!(
-        killed.observe(&waiting, at + SETTLE, MS),
+        killed.observe(&waiting, at + SETTLE, now),
         Pass::default(),
         "rung before the kill"
     );

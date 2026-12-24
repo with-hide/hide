@@ -707,6 +707,58 @@ fn a_message_hide_took_is_found_by_the_start_after_a_kill_at_that_moment() {
     }
 }
 
+/// A kill between a message's thread and the index leaves words the index
+/// knows nothing of, whose turn no agent was given: the person is asked about
+/// it, in a conversation at the start and in a thread once its words are
+/// read, and the same press sent again is told it stands there.
+#[test]
+fn a_message_killed_before_its_index_is_asked_about() {
+    for conversation in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let mut hide = Hide::start(root.path());
+        let place = |text: &str| match conversation {
+            true => json!({"bot": "hide", "source": "conversation", "text": text}),
+            false => json!({"text": text}),
+        };
+        let thread = hide.says(place("하나")).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        let turn = hide.works();
+        hide.ends(&turn, "했어요.");
+        hide.runtime.desk.threads.test_saved();
+        let threads = hide_kit::layout::desk_threads_dir(&root.path().join("state"));
+        let indexes = ["index.json", "rooms.json"].map(|name| threads.join(name));
+        let before = indexes.each_ref().map(|index| std::fs::read(index).ok());
+        // Two messages of one millisecond are not told apart.
+        let written = crate::links::now_ms();
+        while crate::links::now_ms() == written {
+            std::thread::yield_now();
+        }
+
+        let mut send = place("둘");
+        send["intent"] = json!("k");
+        if !conversation {
+            send["thread"] = json!(thread);
+        }
+        hide.says(send.clone()).unwrap();
+        drop(hide);
+        for (index, before) in indexes.iter().zip(before) {
+            if let Some(before) = before {
+                std::fs::write(index, before).unwrap();
+            }
+        }
+
+        let mut hide = Hide::start(root.path());
+        assert_eq!(hide.asks().len(), usize::from(conversation), "at the start");
+        hide.says(send).unwrap();
+        assert_eq!(hide.asks().len(), 1, "conversation: {conversation}");
+        assert_eq!(hide.cards(thread).len(), 1);
+        assert!(hide.sent().is_empty(), "nothing goes by itself");
+        hide.press(thread, 0);
+        assert_eq!(hide.sent().len(), 1, "it goes once");
+    }
+}
+
 /// Hide does not say it took a message it could not write. The same message
 /// sent again under its key is that one, saved then, and goes once.
 #[test]
@@ -730,6 +782,12 @@ fn a_message_that_does_not_reach_the_disk_is_refused_and_is_the_same_one_sent_ag
     let taken = hide.says(send).unwrap();
     assert_eq!(taken["thread"], 1);
     assert!(hide.runtime.desk.threads.line(2).is_none(), "one thread");
+    // hided's check of a reply sent again names it, so its files are not
+    // asked for again.
+    let mut reply = json!({"thread": 1, "text": "둘", "intent": "two"});
+    hide.says(reply.clone()).unwrap();
+    reply["check"] = json!(true);
+    assert!(hide.says(reply).unwrap()["item"].is_u64());
     assert_eq!(hide.sent().len(), 1);
     drop(hide);
     let hide = Hide::start(root.path());

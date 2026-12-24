@@ -36,7 +36,7 @@ The notifier keeps five rules for every kind of line:
 
 1. A line that enters the list rings once, after the settle window (`notifier::SETTLE`, 3 s from the first line of the window), for the first place that can take it ([Where a notice goes](#where-a-notice-goes)).
    While there is none, no phone paired and no computer in use that shows notices, the lines that enter wait together, and once a place comes they ring as one notice after one more window.
-   An ask waits for as long as this list takes anything that went for gone for a moment, ten minutes (`notifier::VANISHED_TTL`), starts of Hide in between counted; past that it is old news, kept rung and never said (`notice.too_late`).
+   An ask waits for as long as this list takes anything that went for gone for a moment, ten minutes (`notifier::VANISHED_TTL`), starts of Hide and the computer's sleep in between counted; past that it is old news, kept rung and never said (`notice.too_late`).
 2. Right before it rings, the line is read again from the list as it is then; one that left, or whose asks were all rung meanwhile, rings nothing (`notice.not_listed`).
 3. When the last line of a notice leaves the list, the host here closes it and the notifier drops it from the standing set for each remote device that received it.
    An agent line whose root left the projection (a device that dropped) keeps its notice for the ten-minute grace (`notifier::VANISHED_TTL`) and is the same line when it comes back.
@@ -65,7 +65,8 @@ A single line keeps its own words and tap target.
 
 Each ring goes to one place, and waits while there is none (rule 1) (`hide_core::notice_place`; `docs/ARCHITECTURE.md`, Whose work is whose between machines): this machine's windows while someone uses this computer and a window has notifications on, else the computer in use that may open this machine, which says whether it showed it, else the phones.
 A computer that does not take it within `notice_place::TAKEN_WITHIN` is at no seat until it tells its seat again, and the notice goes to its next place (B71), only if its line still stands: each pass withdraws what left the list before it places again what was not taken, so a line answered as the computer times out goes nowhere; one no computer could be handed while one is in use (the hand-over cap) is the phones' though they rest.
-With no phone paired, a notice that no computer took, or that the one in use is too old to read, has gone nowhere, and its asks wait again for the rest of their time.
+With no phone paired, a notice that the computer in use said it did not show, could not be written or is too old to read has gone nowhere, and its asks wait again for the rest of their time.
+One that computer said nothing of may have shown, so it counts as rung.
 No desktop notice shows while a Hide window is in front (the desktop host's rule), and the phones rest while a computer is the place, with the phone's rest switch on; with it off (`PushMode::Always`) the phones are rung beside the computer.
 A ring is placed when it rings: a line the computer was rung for never reaches the phones when the operator steps away, and only lines that ring after that go to the phones (mission-126); a line still in its window when the operator leaves goes where the operator is when it rings.
 With no desktop window connected the phones are the place, as before.

@@ -1446,6 +1446,12 @@ impl Runtime {
         // conversation now that it is here, whoever read it in
         // (`parent::desk_draw_held`).
         self.desk_draw_held(thread);
+        // Read in with a turn a kill cut before its index: its question
+        // stands before anyone is answered of the message.
+        let line = self.desk.threads.line(thread);
+        if line.is_some_and(|line| line.cut_turn().is_some()) && self.desk_cut_asks() {
+            self.desk_changed();
+        }
         Some(thread)
     }
 

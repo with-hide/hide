@@ -1228,6 +1228,8 @@ impl Mobile {
         self.follower_active_at(std::time::Instant::now())
     }
 
+    /// The clock here stops while the computer sleeps, which only has the
+    /// follower wait longer: what it holds has a time of its own.
     fn follower_active_at(&self, at: std::time::Instant) -> bool {
         let judging = self.config.desktop.judging();
         let mut inner = self.lock();
@@ -3671,7 +3673,8 @@ fn notice_pass(
         ..Judged::default()
     };
     let peer_notices = desktop.peer_notices();
-    notifier.reach(phone_mode.is_some() || desktop.rests_phone(), at);
+    let reached = phone_mode.is_some() || desktop.rests_phone();
+    notifier.reach(reached, at, unix_ms);
     // Withdraw before expiring handoffs, so an answered row never falls
     // through to the next place in the same pass (B71).
     let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
@@ -3706,11 +3709,13 @@ fn notice_pass(
     // No computer took it and there is no phone for it.
     let nowhere =
         |placed: &Placed| phone_mode.is_none() && matches!(placed, Placed::Phone | Placed::Fell);
-    for (ring, placed) in expired {
+    for (ring, placed, refused) in expired {
         let phone =
             phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
-        if nowhere(&placed) {
-            notifier.not_placed(&ring, at);
+        // A computer that said nothing may have shown it, and it never rings
+        // twice.
+        if refused && nowhere(&placed) {
+            notifier.not_placed(&ring, at, unix_ms);
             continue;
         }
         record_ring(notifier, &mut judged, ring, &placed, phone, true);
@@ -3723,7 +3728,7 @@ fn notice_pass(
             notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
         });
         if nowhere(&placed) {
-            notifier.not_placed(&ring, at);
+            notifier.not_placed(&ring, at, unix_ms);
             continue;
         }
         let phone =
@@ -4276,13 +4281,18 @@ mod tests {
     struct Told {
         notices: crate::notifier::Notifier,
         desktop: DesktopNotices,
+        started: std::time::Instant,
     }
 
     impl Told {
         fn new(notices: crate::notifier::Notifier) -> Self {
             let desktop = DesktopNotices::new();
             desktop.set_computers(Arc::new(Taking));
-            Self { notices, desktop }
+            Self {
+                notices,
+                desktop,
+                started: std::time::Instant::now(),
+            }
         }
 
         fn pass(
@@ -4303,7 +4313,8 @@ mod tests {
             use crate::notifier::SENT;
             SENT.with(|sent| sent.borrow_mut().clear());
             let (notices, desktop) = (&mut self.notices, &self.desktop);
-            notice_pass(notices, phone, desktop, list, true, at, now_ms());
+            let unix_ms = 1_790_000_000_000 + at.duration_since(self.started).as_millis() as u64;
+            notice_pass(notices, phone, desktop, list, true, at, unix_ms);
             SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
                 .into_iter()
                 .map(|record| {
@@ -4429,29 +4440,35 @@ mod tests {
         assert_eq!(rang, [("phone".to_owned(), 1)], "a new ask is news");
     }
 
-    /// A notice the one computer in use did not take, with no phone paired,
-    /// went nowhere either: it rings once more when that computer is back.
+    /// A notice the one computer in use said it did not show, with no phone
+    /// paired, went nowhere either: it rings once more when that computer is
+    /// back. One it said nothing of may have shown, and never rings twice.
     #[test]
-    fn a_notice_no_one_took_rings_again_for_the_next_place() {
-        let mut told = Told::new(notifier());
-        let at = std::time::Instant::now();
-        let settle = crate::notifier::SETTLE;
-        let took = hide_core::notice_place::TAKEN_WITHIN;
-        comes(&told.desktop, "computer");
-        told.pass(None, &rows(&[]), at);
-        let one = rows(&[("w1:p1", Some(5))]);
-        told.pass(None, &one, at);
-        let handed = [("computer".to_owned(), 1)];
-        assert_eq!(told.pass(None, &one, at + settle), handed);
-        assert_eq!(told.pass(None, &one, at + settle + took), [], "not taken");
-        assert_eq!(told.pass(None, &one, at + settle * 5), []);
+    fn a_notice_refused_with_no_other_place_rings_again_and_an_unanswered_one_never() {
+        for refused in [true, false] {
+            let mut told = Told::new(notifier());
+            let at = std::time::Instant::now();
+            let settle = crate::notifier::SETTLE;
+            let took = hide_core::notice_place::TAKEN_WITHIN;
+            comes(&told.desktop, "computer");
+            told.pass(None, &rows(&[]), at);
+            let one = rows(&[("w1:p1", Some(5))]);
+            told.pass(None, &one, at);
+            let handed = [("computer".to_owned(), 1)];
+            assert_eq!(told.pass(None, &one, at + settle), handed);
+            if refused {
+                told.desktop.answered("macbook", 0, false);
+            }
+            told.pass(None, &one, at + settle + took);
 
-        comes(&told.desktop, "computer");
-        let back = at + settle * 6;
-        assert_eq!(told.pass(None, &one, back), []);
-        assert_eq!(told.pass(None, &one, back + settle), handed);
-        told.desktop.answered("macbook", 1, true);
-        assert_eq!(told.pass(None, &one, back + settle * 9), [], "taken");
+            comes(&told.desktop, "computer");
+            let back = at + settle * 6;
+            let mut rang = told.pass(None, &one, back);
+            rang.extend(told.pass(None, &one, back + settle));
+            assert_eq!(rang.len(), usize::from(refused), "refused: {refused}");
+            told.desktop.answered("macbook", 1, true);
+            assert_eq!(told.pass(None, &one, back + settle * 9), [], "once");
+        }
     }
 
     /// Whoever could be told and left is waited for a moment: the follower

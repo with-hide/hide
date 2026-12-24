@@ -176,7 +176,8 @@ const KEYED_MAX: usize = 64;
 /// most [`KEYED_MAX`] run or wait at once, past which a call is refused
 /// `desk_thread_unavailable`, and the newest [`KEYED_MAX`] finished answers
 /// are kept; a call that committed nothing keeps no answer, so it runs
-/// again in full. A restart of hided empties its staging folder, so a
+/// again in full, and so does one whose message the core has and could not
+/// write (`UNSAVED`), whose check then answers with that message. A restart of hided empties its staging folder, so a
 /// stage sent again after one is `unknown_stage`, which the window answers
 /// by uploading the files again under the same key; the core's own record
 /// of the key then answers what was made, or the new stages make it once.
@@ -905,6 +906,19 @@ mod tests {
         };
         let taken = json!({"request_id": "r1", "ok": true, "value": {"thread": 4}});
         assert_eq!(answer(&sent, &core)["payload"], taken);
+
+        // A thread's reply is named by its item, and its stages, which are
+        // gone, are not asked for again.
+        let core = Recorded {
+            made: Some(json!({"thread": 2, "item": 9})),
+            gone: vec!["a.png"],
+            keyed: core.keyed,
+            ..Recorded::default()
+        };
+        let reply =
+            json!({"send": {"thread": 2, "text": "봐 줘", "intent": "r", "stages": ["a.png"]}});
+        assert_eq!(answer(&event(reply), &core)["payload"]["ok"], true);
+        assert!(core.commits.lock().unwrap().is_empty());
     }
 
     #[test]

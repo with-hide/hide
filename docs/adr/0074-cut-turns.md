@@ -30,7 +30,8 @@ A start leaves a mark whose turn goes on in a room it took over, and settles eve
 | neither, and the operator had pressed ■ | they stopped it, and nothing is asked |
 | neither | it was cut: the mark stays, with when it was found (`cut`) |
 
-A message that left the line in the body while the index still counts it waiting is cut too, since no agent has it.
+A message that left the line in the body while the index still counts it waiting, or never heard of it, is cut too, since no agent has it.
+The second is a kill between the two files before Hide answered the message; the main conversation is asked about it at the start, and a thread at rest once its words are read, so the same press sent again finds its question.
 The waiting cards of a process that is gone close at the same start.
 
 ### A message Hide took

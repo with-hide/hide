@@ -203,6 +203,8 @@ struct Waiting {
     /// When the ring was placed, which its age was read at.
     at: Instant,
     due: Instant,
+    /// The computer said it did not show it; one that says nothing may have.
+    refused: bool,
 }
 
 /// Where one ring went first.
@@ -576,6 +578,7 @@ impl DesktopNotices {
                         ring: ring.clone(),
                         at: rung,
                         due: at + TAKEN_WITHIN,
+                        refused: false,
                     },
                 );
                 return Placed::Computer {
@@ -608,6 +611,7 @@ impl DesktopNotices {
             }
             if let Some(waiting) = handed.waiting.get_mut(&id) {
                 waiting.due = Instant::now();
+                waiting.refused = true;
             }
         }
         self.judge.notify_one();
@@ -638,15 +642,21 @@ impl DesktopNotices {
     /// caller withdraws what left before it expires what was not taken.
     #[cfg(test)]
     pub fn expire(&self, at: Instant, stands: impl Fn(&AgentKey) -> bool) -> Vec<(Ring, Placed)> {
-        self.expire_routed(at, stands, |_, _| true)
+        let expired = self.expire_routed(at, stands, |_, _| true);
+        expired
+            .into_iter()
+            .map(|(ring, placed, _)| (ring, placed))
+            .collect()
     }
 
+    /// [`Self::expire`], also with whether its computer said it did not show
+    /// it.
     pub fn expire_routed(
         &self,
         at: Instant,
         stands: impl Fn(&AgentKey) -> bool,
         admit: impl Fn(&AgentKey, &str) -> bool,
-    ) -> Vec<(Ring, Placed)> {
+    ) -> Vec<(Ring, Placed, bool)> {
         let mut here = Vec::new();
         let mut placed = Vec::new();
         {
@@ -689,7 +699,7 @@ impl DesktopNotices {
                 ring.age = ring
                     .age
                     .map(|age| age.saturating_add(at.saturating_duration_since(waiting.at)));
-                placed.push((ring, place));
+                placed.push((ring, place, waiting.refused));
             }
             self.update_rest(&use_state, at);
         }

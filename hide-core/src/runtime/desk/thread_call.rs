@@ -504,8 +504,9 @@ impl Runtime {
         if let Some(mut sent) = self.desk_sent_before(&send) {
             // Only a connection reads on from its message (`hide bot read
             // --after`) and a source send from its window; a window's
-            // post answers its thread alone.
-            if surface.is_some() && source.is_none() {
+            // post answers its thread alone. A check names it to hided,
+            // which then commits no files for it again.
+            if surface.is_some() && source.is_none() && !send.check {
                 sent.item = None;
             }
             return Ok(sent);
