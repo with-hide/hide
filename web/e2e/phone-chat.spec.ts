@@ -91,7 +91,7 @@ test("pressing a session's box moves nothing over it, and the last line stays in
   relay.state.tray = true;
   await pairRelay(page, relay);
   await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
-  const [last, tray, field] = [page.getByText("40번째 답이에요."), page.locator("footer [data-desk-thread-asks]"), page.locator("[data-phone-reply]")];
+  const [last, tray, field] = [page.getByText("40번째 답이에요."), page.locator("[data-phone-over-box] [data-desk-thread-asks]"), page.locator("[data-phone-reply]")];
   await expect(tray).toBeVisible();
   await expect(last).toBeInViewport();
   const before = [await box(last), await box(tray)];
@@ -139,3 +139,73 @@ test("a bot's 확인할 것 is one line until it is pressed, and neither it nor 
   await comesBack(page, scroller);
   await expect(last).toBeInViewport();
 });
+
+const LONG = Array.from({ length: 6 }, (_, at) => `${at + 1}줄째 답이에요`).join("\n");
+
+// The keyboard and a long answer leave little: what stands over the box gives way first, and the talk keeps its last line in view.
+// Reviewed at 480 px with the list open, where two lines of an answer had left no talk at all.
+for (const width of [393, 360]) {
+  test(`at ${width} by 480 a long answer shrinks what stands over a bot's box, never the talk to nothing (c3)`, async ({ page, relay }) => {
+    relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = relay.state.checks = true;
+    relay.state.interfaceLanguage = "ko";
+    await page.setViewportSize({ width, height: PHONE.height });
+    await pairRelay(page, relay);
+    await page.locator('[data-phone-bot="hide"] button').tap();
+    const scroller = page.locator('[data-phone-bot-room="hide"] > div.overflow-auto');
+    const [last, checks, field, bar, write] = [page.locator('[data-desk-message-hold="29"] p, [data-desk-message-hold="29"] .cm-line').last(), page.locator("[data-desk-checks]"), page.locator('[data-phone-bot-input="bot:hide"]'), page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar]'), page.locator('[data-desk-check-act="write"]')];
+    await page.locator("[data-desk-checks-head]").tap();
+    await page.setViewportSize({ width, height: 480 });
+    for (const words of ["한 줄", LONG]) {
+      await field.fill(words);
+      await expect.poll(async () => (await box(scroller)).height).toBeGreaterThanOrEqual(140);
+      expect((await box(checks)).height).toBeGreaterThanOrEqual(44);
+      for (const part of [last, bar]) await expect(part).toBeInViewport({ ratio: 1 });
+    }
+    await screenshot(page, `phone-chat-480-long-${width}`);
+
+    // Answering a question puts it over the words under the same press's cursor, and the list goes back to its one line for them.
+    await field.fill("");
+    await write.scrollIntoViewIfNeeded();
+    await write.tap();
+    await expect(page.locator("[data-desk-checks-list]")).toHaveCount(0);
+    await expect(field).toBeFocused();
+    await field.fill(LONG);
+    for (const part of [last, bar]) await expect(part).toBeInViewport({ ratio: 1 });
+    await screenshot(page, `phone-chat-480-answering-${width}`);
+
+    // A reader further up stays where they read as the list opens, an answer starts and the words grow.
+    await field.fill("");
+    await page.locator("[data-desk-checks-head]").tap();
+    await readUp(scroller, 700);
+    const place = () => scroller.evaluate((element) => element.scrollTop);
+    const read = await place();
+    await write.scrollIntoViewIfNeeded();
+    await write.tap();
+    await field.fill(LONG);
+    expect(await place()).toBe(read);
+  });
+
+  test(`at ${width} by 480 a long answer to a session's or a thread's question keeps the last line and the box in view (c3)`, async ({ page, relay }) => {
+    relay.state.spoken = spoken();
+    relay.state.tray = relay.state.answer = true;
+    relay.state.bots = relay.state.botRoom = true;
+    await page.setViewportSize({ width, height: PHONE.height });
+    await pairRelay(page, relay);
+    await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+    await page.locator('[data-phone-view="conversation"]').tap();
+    const answer = page.locator("[data-desk-thread-ask-answer]");
+    const written = async (last: Locator, field: Locator, foot: Locator) => {
+      await page.setViewportSize({ width, height: 480 });
+      await answer.tap();
+      await expect(field).toBeFocused();
+      await field.fill(LONG);
+      for (const part of [last, foot]) await expect(part).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width, height: PHONE.height });
+    };
+    await written(page.getByText("40번째 답이에요."), page.locator("[data-phone-reply]"), page.locator("[data-phone-send]"));
+    await page.locator('[data-phone-back="true"]').tap();
+    await page.locator('[data-phone-bot="hide"] button').tap();
+    await page.locator('[data-phone-bot-room="hide"] [data-desk-line="42"] [data-desk-line-open]').tap();
+    await written(page.getByText("끝나면 여기 알려 드릴게요."), page.locator('[data-phone-bot-input="thread:42"]'), page.locator('[data-phone-bot-box="thread:42"] [data-desk-agent-bar]'));
+  });
+}

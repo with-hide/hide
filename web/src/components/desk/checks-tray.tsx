@@ -21,7 +21,7 @@ import { RowOverlayButton } from "../ui/row-button";
 import { AutoLineMark } from "./auto-card";
 import { AskAct, AskSaid, CardWaits, DismissAsk, TOUCH } from "./bot-ask-card";
 import { ContinueWith, readyAgents } from "./continue-with";
-import { TrayHead } from "./thread-asks";
+import { PHONE_LIST_HEIGHT, TrayHead } from "./thread-asks";
 
 /** Whether a press was taken, else why not in the screen's own words. */
 export type CheckAnswer = { ok: true } | { ok: false; why: string };
@@ -54,8 +54,7 @@ const MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),40dvh)]";
 /** The open card's buttons at most, half of the part, so its words always have the other half; more of them scroll in their own box. */
 const BUTTONS_MOST = "max-h-[min(calc(6lh+var(--spacing-sm)),20dvh)]";
 
-/** On the phone less, a third of what the keyboard leaves of the screen, so the talk and the box stay in view while the box is written in. */
-const PHONE_MOST = "max-h-[min(calc(12lh+var(--spacing-lg)),calc(var(--phone-viewport-height,100vh)*0.3))]";
+/** On the phone the part is as tall as any list of the tray (`PHONE_LIST_HEIGHT`), its buttons at most two thirds of it. */
 const PHONE_BUTTONS_MOST = "max-h-[min(calc(6lh+var(--spacing-sm)),calc(var(--phone-viewport-height,100vh)*0.2))]";
 
 /** The part as the tray over the box holds it (`ThreadAsks`' `over`); null with nothing waiting and nothing just put away. */
@@ -94,7 +93,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   const count = open.length + more;
   const lead = t("desk.asks.count", { count });
   return (
-    <section {...keyboard} className={cn("flex min-w-0 flex-col", count > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={count} data-desk-checks-folded={folded || undefined}>
+    <section {...keyboard} className={cn("flex min-h-0 min-w-0 flex-col", count > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={count} data-desk-checks-folded={folded || undefined}>
       {count > 0 ? (
         <TrayHead
           open={!folded}
@@ -111,7 +110,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
         />
       ) : null}
       {folded && count > 0 ? null : (
-        <ol ref={list} className={cn("min-w-0 overflow-y-auto overscroll-contain", phone ? cn(PHONE_MOST, "motion-safe:animate-checks-unfold") : MOST)} data-desk-checks-list="true">
+        <ol ref={list} className={cn("min-w-0 overflow-y-auto overscroll-contain", phone ? cn(PHONE_LIST_HEIGHT, "motion-safe:animate-checks-unfold") : MOST)} data-desk-checks-list="true">
           {open.map((line) => {
             const check = checkOf.get(line.id);
             if (!check) throw new Error(`check ${line.id} stands on no list`);
@@ -178,7 +177,7 @@ function AwayChecks({ away, phone, onBack }: { away: readonly string[]; phone: b
 }
 
 /**
- * One of the rest: its question on one line, two on the phone, which a press opens, and `×`. `column` holds the `×`'s
+ * One of the rest: its question on one line, two on the phone, where its thread's number leads the words so they keep the width, which a press opens, and `×`. `column` holds the `×`'s
  * place empty on a line that has none, where the others have one, so the threads' numbers stand under each other.
  */
 function CheckRow({ check, own, text, phone, column, onAway, onPress }: { check: Check; own: boolean; text: string; phone: boolean; column: boolean; onAway: (() => void) | null; onPress: () => void }) {
@@ -189,8 +188,8 @@ function CheckRow({ check, own, text, phone, column, onAway, onPress }: { check:
       <RowOverlayButton className="rounded-none" aria-label={number ? `${text} ${number}` : text} onClick={onPress} data-desk-check-row={check.id} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
         <span aria-hidden="true" className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-warning" />
-        <span className={cn("min-w-0 flex-1 text-foreground", phone ? "line-clamp-2 break-keep" : "truncate")} data-desk-check-words="true">{text}</span>
-        {number ? <span className="shrink-0 text-caption text-muted-foreground">{number}</span> : null}
+        <span className={cn("min-w-0 flex-1 text-foreground", phone ? "line-clamp-2 break-keep" : "truncate")} data-desk-check-words="true">{number && phone ? <span className="text-muted-foreground">{number} </span> : null}{text}</span>
+        {number && !phone ? <span className="shrink-0 text-caption text-muted-foreground">{number}</span> : null}
       </span>
       {onAway ? <span className="relative flex shrink-0"><DismissAsk phone={phone} onAway={onAway} data-desk-check-dismiss="true" /></span>
         : column ? <span aria-hidden="true" className={cn("flex shrink-0 justify-center", phone ? "-mr-md w-(--size-touch-target)" : "p-xxs")}><span className="size-(--size-icon-sm)" /></span> : null}

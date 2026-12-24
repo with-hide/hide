@@ -204,10 +204,18 @@ export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "pho
 const LOOK_AGENT = "l1";
 
 /** The one agent the scenes open: its row carries the 볼 것 mark (B11), in 읽을 것 (operator decision 2026-12-03). */
-export function phoneLookGroups(): AgentGroup[] {
+const ASKS = [
+  { id: "q-1", text: "Hide 고칠 점 4개를 이어서 고칠까요?", ago: 1 },
+  { id: "q-2", text: "미션이 저절로 닫히는 문제부터 고치고, 나머지 세 개는 다음 버전으로 넘겨도 될까요?", ago: 2 },
+  { id: "q-3", text: "로그인 만료 시간을 지금처럼 한 시간으로 두어도 괜찮을까요?", ago: 48 },
+];
+
+/** `asks`: how many of its questions wait over the reply bar. */
+export function phoneLookGroups(asks = 0): AgentGroup[] {
   const parent = agent(LOOK_AGENT, "PR 2090 리뷰 반영", 3, {
     group: "done", mark: "look", status_code: "idle", emphasized: true, place: "hide · fix/review-2090",
     line: { text: "경로 구분자 수정", mode: "news", tone: "news" },
+    ...(asks > 0 ? { open_asks: ASKS.slice(0, asks).map(({ ago, ...ask }) => ({ ...ask, at_unix_ms: Date.now() - ago * MINUTE })) } : {}),
   });
   return [{ group: "done", count: 1, rows: [row(parent)] }];
 }

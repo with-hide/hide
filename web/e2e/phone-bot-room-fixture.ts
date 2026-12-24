@@ -153,7 +153,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
       selection: threadPick,
       ...(number === 42 && waiting ? { switch: waiting } : {}),
       // With `tray`, the reply Hide AI read as a question stands over thread 42's box until it is answered.
-      ...(number === 42 && tray() ? { question: { id: "desk:42:21", since_unix_ms: at(5), ask: { kind: "question" as const, line: "테스트가 끝나면 PR까지 바로 올릴까요?" } } } : {}),
+      ...(number === 42 && tray() ? { question: { id: "desk:42:21", since_unix_ms: at(5), ask: { kind: "question" as const, line: "테스트가 끝나면 PR까지 바로 올릴까요?" } }, question_folds: true } : {}),
     } as PhoneThreadPage;
   };
   /** hided's answer to one `bot_thread` call: a thread's page, the room's older rows (none), or a post taken. */

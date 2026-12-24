@@ -43,6 +43,7 @@ import { FindBar } from "./FindBar";
 import { LookCards, lookOutputs } from "./Looks";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
+import { TALK_SHARE } from "./TalkRoom";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
@@ -280,7 +281,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       {onFindClose && thread !== null ? <ThreadFindBar thread={thread} onClose={onFindClose} /> : null}
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
-      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div ref={scroller} className={cn(TALK_SHARE, "overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null ? empty : !page || page.state === "reading" ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
         ) : page.state === "failed" || !held ? (

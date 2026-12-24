@@ -44,6 +44,7 @@ import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
 import type { DeskSessionRef } from "../desk";
 import { AskCardView } from "./AskCard";
+import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
@@ -152,10 +153,11 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const answers = question !== null && question.agent === open && showsConversation ? question : null;
   const answerQuestion = (ask: AskLine | null) => {
     setQuestion(ask && open ? { agent: open, id: ask.id, text: ask.text } : null);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-phone-reply]")?.focus());
+    // Within the press: a phone's browser raises the keyboard for nothing later.
+    document.querySelector<HTMLElement>("[data-phone-reply]")?.focus();
   };
-  // The reply bar, every half's, in the one place: what the conversation stands over its field goes into `tray`, a place in the
-  // bar, so the bar is never drawn anew under a cursor when the conversation comes or gives way to the terminal.
+  // The reply bar, every half's, in the one place: what the conversation stands over it goes into `tray`, a place before it, so the
+  // bar is never drawn anew under a cursor when the conversation comes or gives way to the terminal.
   const [tray, setTray] = useState<HTMLElement | null>(null);
   const bar = (
     <ReplyBar
@@ -172,7 +174,6 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ask={showsConversation ? (detail?.ask ?? null) : null}
       working={agent ? agentWorking(agent) : false}
       onTerminal={() => setTab("terminal")}
-      trayRef={setTray}
     />
   );
   const noteLine = note ? (
@@ -216,7 +217,8 @@ export function Detail({ onBack }: { onBack: () => void }) {
             <DetailLinks agentKey={detail.key} />
           </AgentLine>
         ) : null}
-        {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
+        {/* As far under the chips as a finger that presses one, or the copy beside the place, reaches past its own line. */}
+        {agent ? <PhoneHumanTurn agent={agent} inset="mt-xl" /> : null}
       </PageHead>
       <ConnectionLine className="px-lg" />
       {noteLine}
@@ -233,6 +235,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ) : (
         <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={detail?.ask ?? null} disabled={gone || offline || sleep !== null} tray={tray} />
       )}
+      <OverBox place={setTray} />
       {bar}
     </main>
   );
@@ -254,7 +257,7 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   // Each chip sits inside a press area of a touch target's height, so a row of them stays light.
   const chip = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
   return (
-    <div className="flex min-w-0 shrink-0 flex-wrap gap-x-sm" data-phone-detail-links="true">
+    <div className="flex min-w-0 shrink-0 flex-wrap gap-x-sm gap-y-lg" data-phone-detail-links="true">
       {links.missions.map(({ mission, node, turn }) => {
         const { done, total } = progress(mission);
         return (
@@ -317,12 +320,18 @@ function AgentLine({ agent, state, children }: { agent: PhoneAgent | null; state
   // An agent asking the operator reads as their turn, not as the core's idle; one that waits for its children or for replies says so.
   const word = agent && state ? (waiting ?? (agent.mark === "turn" ? t("agents.mark.turn") : statusText(t, agent.status_code))) : null;
   return (
-    <div className={cn("-mt-xs flex min-w-0 flex-wrap items-center gap-x-sm text-body text-muted-foreground", HEAD_INSET)} data-phone-head-line="" data-phone-status={word ?? undefined}>
+    <div className={cn("-mt-xs flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs text-body text-muted-foreground", HEAD_INSET)} data-phone-head-line="" data-phone-status={word ?? undefined}>
       {agent && word ? <span className={cn("shrink-0", STATE_TONE[agent.mark])}>{word}</span> : null}
       {agent && word ? <Elapsed since={agentSince(agent)} className="shrink-0 font-mono" /> : null}
       {/* No taller than the words beside them, so a chip that comes or goes moves nothing under the head. */}
-      <span className="-my-xs flex max-w-full flex-wrap items-center gap-x-sm empty:hidden">{children}</span>
-      {agent ? <span className="flex min-w-0 flex-1 basis-0 items-center gap-xs">{word ? <span aria-hidden="true">·</span> : null}<PlaceParts agent={agent} alone /></span> : null}
+      <span className="-my-xs flex max-w-full flex-wrap items-center gap-x-sm gap-y-lg empty:hidden">{children}</span>
+      {/* Where a few letters of it have no room it goes whole: they wrap under the empty first piece, out of the one line that shows. */}
+      {agent ? (
+        <span className="-my-xs flex h-(--size-control-sm) min-w-0 flex-1 basis-0 flex-wrap content-start overflow-hidden">
+          <span className="h-full w-0" />
+          <span className="flex h-full min-w-(--size-touch-target) flex-1 basis-0 items-center gap-xs">{word ? <span aria-hidden="true">·</span> : null}<PlaceParts agent={agent} alone /></span>
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -482,7 +491,7 @@ const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions:
  * (`open_asks`), the Views not looked at yet (볼 것's list, opening on 볼 것) and what it still runs, a running child opening its
  * detail. A pull to the top reads the page before.
  */
-function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, tray }: { /** Null while it is being read. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; /** The place over the reply bar's field where its tray stands. */ tray: HTMLElement | null }) {
+function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, tray }: { /** Null while it is being read. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; /** The place over the reply bar where its tray stands (`OverBox`). */ tray: HTMLElement | null }) {
   const { t } = useInterfaceTranslation();
   const conversation = read ?? NOT_READ;
   const { before } = conversation;
@@ -543,7 +552,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
     if (target) openDetail(target);
   }, [agents, key, keys]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background" data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
+    <div className={cn(TALK_SHARE, "flex flex-col bg-background")} data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
       {capped ? <p className="shrink-0 px-lg py-xs text-center text-body text-muted-foreground" data-phone-message-limit={MAX_MESSAGES}>{t("mobile.messageLimit", { limit: MAX_MESSAGES })}</p> : null}
       <ThreadView
         job={null}
@@ -636,7 +645,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onTerminal, trayRef }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void; /** The place over the field where the conversation stands its tray. */ trayRef: (place: HTMLElement | null) => void }) {
+function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onTerminal }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void }) {
   const { t } = useInterfaceTranslation();
   const disabled = ended || offline;
   const pending = usePhone((s) => s.pendingInput);
@@ -671,9 +680,9 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
   const chords = usePhone((s) => s.terminalChords);
   const holding = useTerminalKeys((s) => s.held.length > 0);
   return (
-    <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-xs">
+    <BoxFoot className={keys ? "pt-xs" : undefined}>
       {keys ? <QuickKeys disabled={disabled} /> : null}
-      <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
+      <div className={cn("pb-md", keys && "mt-sm")}>
         {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
         {leftover ? (
           <div className="mb-xs">
@@ -687,8 +696,6 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {/* It stands while the field is written in too: taken away, it would move the conversation under the finger that pressed the field. */}
-        <div ref={trayRef} />
         <div className="relative min-w-0">
         <Composer
           value={text}
@@ -719,6 +726,6 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
           {noticeText(t, shown)}
         </p>
       ) : null}
-    </footer>
+    </BoxFoot>
   );
 }

@@ -151,7 +151,7 @@ it("keeps the tray over the reply while the find has the keyboard, so the conver
   const { container, serve, q, click, unmount } = await finding();
   try {
     document.body.append(container);
-    const tray = () => q("footer [data-desk-thread-asks]") !== null;
+    const tray = () => q("[data-phone-over-box] [data-desk-thread-asks]") !== null;
     await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...listed, open_asks: [{ id: "q1", text: "Run the tests again?", at_unix_ms: 1 }] }] }], devices: [], interface_language: "en", color_theme: null });
     await click("[data-phone-find-close]");
     expect(tray()).toBe(true);

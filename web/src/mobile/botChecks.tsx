@@ -67,6 +67,8 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
     },
     onWrite: (check) => {
       setBotDraft(key, { quote: checkQuote(check, conversation, checkWords(check, t, i18n.language).line) ?? undefined });
+      // The question stands over the words from here on, so the list gives its room to them.
+      setOpen(false);
       focusBotBox(key);
     },
     onOpen: (check) => {

@@ -27,6 +27,8 @@ const NO_GONE: ReadonlySet<string> = new Set();
 // One row is two lines of the question at most, with room above and below;
 // the list is three rows tall and scrolls past that.
 const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-xs)*2)*3)]";
+/** On the phone a list in the tray takes under a third of what the keyboard leaves of the screen, so the talk and the box stay in view while the box is written in. */
+export const PHONE_LIST_HEIGHT = "max-h-[min(calc(12lh+var(--spacing-lg)),calc(var(--phone-viewport-height,100vh)*0.3))]";
 
 /**
  * Where a head row's words start (`TrayLead`): past the row's edge, the mark column and the gap after it. The rows a
@@ -52,9 +54,9 @@ function useTrayFold(several: boolean): [boolean, () => void] {
 }
 
 /** On the phone every row of the tray is a finger's height. */
-const TOUCH_PRESS_ROWS = "[&_[data-tray-head]]:min-h-(--size-touch-target) [&_[data-desk-thread-ask-row]]:min-h-(--size-touch-target) [&_[data-desk-view-row]]:min-h-(--size-touch-target) [&_[data-running-row]]:min-h-(--size-touch-target)";
-/** And a press inside a row, reaching past the row's own room so the row stays as tall as its words. */
-const TOUCH_PRESS = "-my-sm min-h-(--size-touch-target) min-w-(--size-touch-target)";
+const TOUCH_PRESS_ROWS = "[&_[data-tray-head]]:shrink-0 [&_[data-tray-head]]:min-h-(--size-touch-target) [&_[data-desk-view-row]]:min-h-(--size-touch-target) [&_[data-running-row]]:min-h-(--size-touch-target)";
+/** And so is a press inside a row, both ways. */
+const TOUCH = "min-h-(--size-touch-target) min-w-(--size-touch-target)";
 
 /** A row under a head: from the head's words, closer together than the heads (`py-xs`, a head's `py-sm`). */
 const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
@@ -94,7 +96,8 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
   asks: readonly AskLine[];
   /**
    * Tucked behind the box's top edge, as over Desk's square box (the default); not over the phone's round reply field, whose
-   * ends would leave the tray's corners showing behind it: there the tray is a whole box of its own just over the field.
+   * ends would leave the tray's corners showing behind it: there the tray is a whole box of its own just over the field, which
+   * scrolls inside when its place is shorter than it.
    */
   tucked?: boolean;
   onGo: (ask: AskLine) => void;
@@ -143,9 +146,9 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
     />
   );
   return (
-    <div className={tucked ? "shrink-0 -mb-md" : "shrink-0 mb-xs"}>
+    <div className={tucked ? "shrink-0 -mb-md" : "mb-xs flex min-h-0 flex-col"}>
       <div
-        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : cn("rounded-lg", TOUCH_PRESS_ROWS))}
+        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : cn("min-h-0 overflow-y-auto overscroll-contain rounded-lg", TOUCH_PRESS_ROWS))}
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? String(listOpen) : undefined}
       >
@@ -160,12 +163,13 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
               onPress={toggleList}
               mark={<StatusMark mark="turn" read={open.length === 0} />}
               lead={<span className={open.length > 0 ? "text-open-ask" : "text-muted-foreground"} data-desk-thread-ask-lead="true">{open.length > 0 ? t("desk.asks.count", { count: open.length }) : t("desk.ask.question")}</span>}
-              words={<span className={cn((isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span>}
+              // On the phone the questions under it say themselves, each across the box.
+              words={listOpen && !tucked ? null : <span className={cn((isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span>}
               data-desk-thread-asks-head={lines.length}
             />
             {listOpen ? (
-              <ol className={cn("min-w-0 overflow-y-auto", LIST_HEIGHT)} data-desk-thread-asks-list={lines.length}>
-                {lines.map((ask) => <li key={ask.id} className="min-w-0">{row(ask, true)}</li>)}
+              <ol className={cn("min-w-0 overflow-y-auto", tucked ? LIST_HEIGHT : cn(PHONE_LIST_HEIGHT, "overscroll-contain"))} data-desk-thread-asks-list={lines.length}>
+                {lines.map((ask) => <li key={ask.id} className={cn("min-w-0", !tucked && "border-t border-hairline")}>{row(ask, true)}</li>)}
               </ol>
             ) : null}
           </>
@@ -198,7 +202,9 @@ function asked(ask: AskLine): string | undefined {
  * One question: the whole row goes to where it was asked, with its words, when
  * it was asked and `×` or, once put away, struck through with 되돌리기. Alone
  * it is led by `확인할 것`, as a head row is (`TrayLead`); in a list by its dot,
- * from the head's words' start (`GROUP_ROW`), the head above saying the rest.
+ * from the head's words' start (`GROUP_ROW`), the head above saying the rest. On the phone (`touch`) it stands in two floors
+ * (operator, 2026-12-24): what it is, when it was asked and its presses over the question, which has the box's whole width and
+ * up to three lines, since beside them it had a third of a phone's.
  */
 function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, onBack }: {
   ask: AskLine;
@@ -206,7 +212,7 @@ function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, o
   away: boolean;
   lit: boolean;
   gone: boolean;
-  /** The phone's row, whose presses take a finger's height. */
+  /** The phone's row: two floors, its presses a finger's height. */
   touch: boolean;
   onGo: () => void;
   onAnswer: (() => void) | null;
@@ -217,19 +223,31 @@ function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, o
   const { t } = useInterfaceTranslation();
   const said = ask.text;
   const dim = away || gone;
+  if (touch) {
+    return (
+      <div className={cn("relative flex min-w-0 flex-col pb-md pl-md", TRAY_END_ROW, lit && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
+        {dim ? null : <RowOverlayButton className="rounded-none" aria-label={t("desk.asks.go", { question: said })} onClick={onGo} data-desk-thread-ask={ask.id} />}
+        <span className="pointer-events-none relative flex min-h-(--size-touch-target) min-w-0 items-center gap-xs">
+          {inList ? <AskDot away={away} gone={gone} /> : <AskLead away={away} />}
+          {away ? <span className="text-caption text-muted-foreground">{t("desk.asks.dismissed")}</span> : <AskedAgo at={ask.at_unix_ms} />}
+          {gone && !away ? <span className="text-caption text-muted-foreground" data-desk-thread-ask-gone={ask.id}>{t("desk.asks.gone")}</span> : null}
+          <span className="pointer-events-auto ml-auto flex shrink-0 items-center">
+            {away ? <Button variant="text" size="inline" className={cn("px-xs text-body", TOUCH)} onClick={onBack} data-desk-thread-ask-undo={ask.id}>{t("backlog.panel.undo")}</Button> : null}
+            {!away && onAnswer ? <Button variant="text" size="inline" className={cn("px-xs text-body", TOUCH)} onClick={onAnswer} data-desk-thread-ask-answer={ask.id}>{t("desk.asks.answer")}</Button> : null}
+            {!away && onAway ? <DismissLine ask={ask} touch onAway={onAway} /> : null}
+          </span>
+        </span>
+        <span className={cn("pointer-events-none relative min-w-0 break-keep pr-sm text-subhead", gone ? "whitespace-pre-wrap" : "line-clamp-3", away && "line-through", dim ? "text-muted-foreground" : "text-foreground")} data-desk-thread-ask-words={ask.id}>{said}</span>
+      </div>
+    );
+  }
   return (
     <div className={cn("relative flex min-w-0 items-start gap-xs", TRAY_END_ROW, inList ? cn(WORDS_START, "py-xs") : "py-sm pl-md", lit && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
       {away || gone ? null : <RowOverlayButton className="rounded-none" aria-label={t("desk.asks.go", { question: said })} onClick={onGo} data-desk-thread-ask={ask.id} />}
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-xs">
         {inList ? (
-          <span aria-hidden="true" className="flex h-[1lh] w-(--size-agent-mark) shrink-0 items-center justify-center"><span className={cn("size-(--size-tab-status-dot) rounded-full", away ? "bg-muted-foreground" : gone ? "border border-open-ask" : "bg-open-ask")} data-desk-thread-ask-dot={gone && !away ? "ring" : "true"} /></span>
-        ) : (
-          <TrayLead
-            mark={<StatusMark mark="turn" read={away} />}
-            lead={<span className={away ? "text-muted-foreground" : "text-open-ask"} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>}
-            then
-          />
-        )}
+          <AskDot away={away} gone={gone} />
+        ) : <AskLead away={away} then />}
         <span className={cn("min-w-0 flex-1", away ? "truncate line-through" : gone ? "whitespace-pre-wrap break-words" : "line-clamp-2", dim ? "text-muted-foreground" : "text-foreground")} title={asked(ask)} data-desk-thread-ask-words={ask.id}>{said}</span>
       </span>
       <span className="relative flex shrink-0 items-center gap-xxs">
@@ -242,18 +260,35 @@ function AskRow({ ask, inList, away, lit, gone, touch, onGo, onAnswer, onAway, o
           <>
             {gone ? <span className="px-xxs text-caption text-muted-foreground" data-desk-thread-ask-gone={ask.id}>{t("desk.asks.gone")}</span> : null}
             <AskedAgo at={ask.at_unix_ms} />
-            {onAnswer ? <Button variant="text" size="inline" className={cn("px-xxs text-caption", touch && TOUCH_PRESS)} onClick={onAnswer} data-desk-thread-ask-answer={ask.id}>{t("desk.asks.answer")}</Button> : null}
-            {onAway ? (
-              <Hint label={t("sessionWork.dismiss")}>
-                <Button variant="row-action" size="icon-xs" className={cn(TRAY_END, touch && TOUCH_PRESS)} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id} data-tray-end="dismiss">
-                  <XIcon aria-hidden="true" />
-                </Button>
-              </Hint>
-            ) : <span aria-hidden="true" className={TRAY_END} data-tray-end="empty"><span className="size-(--size-icon-sm)" /></span>}
+            {onAnswer ? <Button variant="text" size="inline" className="px-xxs text-caption" onClick={onAnswer} data-desk-thread-ask-answer={ask.id}>{t("desk.asks.answer")}</Button> : null}
+            {onAway ? <DismissLine ask={ask} onAway={onAway} /> : <span aria-hidden="true" className={TRAY_END} data-tray-end="empty"><span className="size-(--size-icon-sm)" /></span>}
           </>
         )}
       </span>
     </div>
+  );
+}
+
+/** A question's dot in the mark column, the phone's and the desktop's: a ring once the conversation no longer holds its message, grey once put away. */
+function AskDot({ away, gone }: { away: boolean; gone: boolean }) {
+  return <span aria-hidden="true" className="flex h-[1lh] w-(--size-agent-mark) shrink-0 items-center justify-center"><span className={cn("size-(--size-tab-status-dot) rounded-full", away ? "bg-muted-foreground" : gone ? "border border-open-ask" : "bg-open-ask")} data-desk-thread-ask-dot={gone && !away ? "ring" : "true"} /></span>;
+}
+
+/** What leads a lone question: the mark and `확인할 것`. */
+function AskLead({ away, then = false }: { away: boolean; then?: boolean }) {
+  const { t } = useInterfaceTranslation();
+  return <TrayLead mark={<StatusMark mark="turn" read={away} />} lead={<span className={away ? "text-muted-foreground" : "text-open-ask"} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>} then={then} />;
+}
+
+/** A question's `×`, 무시하기. */
+function DismissLine({ ask, touch = false, onAway }: { ask: AskLine; touch?: boolean; onAway: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Hint label={t("sessionWork.dismiss")}>
+      <Button variant="row-action" size="icon-xs" className={cn(TRAY_END, touch && TOUCH)} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id} data-tray-end="dismiss">
+        <XIcon aria-hidden="true" />
+      </Button>
+    </Hint>
   );
 }
 

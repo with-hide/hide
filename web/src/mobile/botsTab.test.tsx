@@ -547,7 +547,7 @@ it.each([
     // The thread page carries the same address even when no list row ever arrived.
     await act(async () => { connection.closeDetail(); store.openThread("deploy", 12); });
     await answer({ ok: true, value: { ...page(), question: { id: ask.id, since_unix_ms: NOW, ask: ask.ask, ...key } } satisfies PhoneThreadPage });
-    await click("[data-phone-bot-box] [data-desk-thread-ask]");
+    await click("[data-phone-over-box] [data-desk-thread-ask]");
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "open", ...key });
     await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
     await type("[data-phone-reply]", "continue");
@@ -1260,12 +1260,12 @@ it("draws the desktop's tray over a thread's box and opens its View full screen 
     await serve({ ...BOTS, rows: [busy] });
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: { ...page(), row: busy, question: { id: "desk:12:40", since_unix_ms: NOW - 30_000, ask: { kind: "bot", line: "Make a new signing key?" } } } satisfies PhoneThreadPage });
-    const tray = () => q("[data-phone-bot-box] [data-desk-thread-asks]");
+    const tray = () => q("[data-phone-over-box] [data-desk-thread-asks]");
     expect(tray()!.querySelector("[data-desk-thread-ask-words]")!.textContent).toBe("Make a new signing key?");
     expect(tray()!.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
     expect(tray()!.querySelector("[data-tray-views-head]")!.textContent).toContain("plan.md");
     expect(tray()!.querySelector("[data-running-head]")!.getAttribute("data-running-subagents")).toBe("2");
-    await click("[data-phone-bot-box] [data-tray-views-head]");
+    await click("[data-phone-over-box] [data-tray-views-head]");
     expect(sent().filter((message) => message.type === "look_open").at(-1)).toMatchObject({ thread: 12, view_id: "v1" });
     expect(q("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("plan.md");
   } finally {
@@ -1332,8 +1332,8 @@ it.each([
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: { ...page(), question: { id: "desk:12:9", since_unix_ms: NOW - 30_000, ask } } satisfies PhoneThreadPage });
-    expect(q("[data-phone-bot-box] [data-desk-thread-ask-words]")?.textContent).toBe(words);
-    await click("[data-phone-bot-box] [data-desk-thread-ask]");
+    expect(q("[data-phone-over-box] [data-desk-thread-ask-words]")?.textContent).toBe(words);
+    await click("[data-phone-over-box] [data-desk-thread-ask]");
     expect(store.usePhone.getState().missionOpen ?? null).toBe(opens);
   } finally {
     await unmount();
@@ -2669,10 +2669,10 @@ it("stands what waits over a bot's main box, one line until it is pressed and th
     expect(calls().at(-1)).toEqual({ retry: { thread: 14, since: NOW - 20_000 } });
     await click("[data-desk-check-row='desk:12:40']");
     await click("[data-desk-check-act='write']");
-    // The field takes the keyboard on the next frame, and what waits stays where it is, so the talk does not move.
+    // The field takes the keyboard on the next frame, the question over its words, and what waits is one line again.
     await act(async () => { await new Promise((drawn) => requestAnimationFrame(drawn)); });
     expect(document.activeElement).toBe(q("[data-phone-bot-input]"));
-    expect(q("[data-desk-check-question]")?.textContent).toBe("Make a new signing key?");
+    expect([q("[data-desk-checks-list]"), q("footer")!.textContent]).toEqual([null, expect.stringContaining("Make a new signing key?")]);
     await type("[data-phone-bot-input]", "Keep it, for now");
     await click("[data-phone-bot-send]");
     expect(calls().at(-1)).toMatchObject({ send: { thread: 12, ask: 40, way: "direct" } });
