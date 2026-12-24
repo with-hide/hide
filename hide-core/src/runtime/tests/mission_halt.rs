@@ -29,6 +29,15 @@ const HELPER: &str = "w-order:t4:p";
 const PANES: [&str; 4] = [CONDUCTOR, SCREEN, TABLE, HELPER];
 const MISSION: &str = "mission-1";
 
+/// Lets the clock the core reads move on, so what happens next is later than
+/// what happened.
+fn next_millisecond() {
+    let now = crate::runtime::memory::now_ms();
+    while crate::runtime::memory::now_ms() <= now {
+        std::hint::spin_loop();
+    }
+}
+
 /// A node's terminals that let every key in.
 struct Open;
 
@@ -357,7 +366,7 @@ fn the_operators_words_reach_the_conductor_once_and_the_rest_go_on_after_its_pla
         Err(Hold::Halted),
         "a letter waits behind the operator's words"
     );
-    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the typing comes in a later millisecond than the last turn
+    next_millisecond(); // the typing comes in a later millisecond than the last turn
     let line = team.words_typed();
     assert!(
         line.ends_with("] The sign-in screen is mine. Only finish the token table."),
@@ -376,7 +385,7 @@ fn the_operators_words_reach_the_conductor_once_and_the_rest_go_on_after_its_pla
         HaltStageView::Telling { .. }
     ));
     assert!(team.runtime.mission_answers_due().is_empty());
-    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the turn begins in a later millisecond than the typing
+    next_millisecond(); // the turn begins in a later millisecond than the typing
 
     let waits = |team: &Team| match team.view().unwrap().stage {
         HaltStageView::Planning { waits_on } => waits_on,
@@ -433,7 +442,7 @@ fn the_operators_words_reach_the_conductor_once_and_the_rest_go_on_after_its_pla
         HaltPlan::Conductor,
         "the turn that asked is not the one that plans"
     );
-    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the next turn begins in a later millisecond than the answer
+    next_millisecond(); // the next turn begins in a later millisecond than the answer
     team.becomes(CONDUCTOR, "working");
     team.tick(0);
     team.becomes(CONDUCTOR, "idle");
@@ -651,7 +660,7 @@ fn words_that_may_not_have_arrived_are_not_taken_by_another_turn() {
         )
     };
     assert!(unconfirmed(&team));
-    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the turn begins in a later millisecond than the typing
+    next_millisecond(); // the turn begins in a later millisecond than the typing
     team.becomes(CONDUCTOR, "working");
     team.tick(0);
     team.becomes(CONDUCTOR, "done");
@@ -686,7 +695,7 @@ fn typed_words_no_turn_takes_go_again_on_the_operators_press() {
     let mut team = Team::new(["idle"; 4]);
     team.stop();
     team.go_on("Only the token table");
-    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the typing comes in a later millisecond than the last turn
+    next_millisecond(); // the typing comes in a later millisecond than the last turn
     team.words_typed();
     team.tick(crate::delivery::typed::RECORD_WAIT_MS + 1_000);
     assert!(team.halt().telling().unwrap().unconfirmed);
@@ -806,9 +815,12 @@ fn the_operators_waiting_line_goes_after_the_mission_goes_on() {
     team.runtime
         .queue_input(TABLE, "Then the docs".into(), Vec::new(), 0, String::new())
         .unwrap();
-    team.stop();
+    // Its turn is over and a task of its own runs, so the stop has no key to
+    // press there and its line is not paused by one.
     team.becomes(TABLE, "idle");
     team.row(TABLE, own_work);
+    team.stop();
+    assert!(team.interrupted().is_empty());
     let later = crate::runtime::memory::now_ms() + 60_000;
     team.runtime.send_queued_lines(later);
     let typed = |team: &Team| {

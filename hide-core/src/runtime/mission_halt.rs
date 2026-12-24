@@ -1078,7 +1078,7 @@ impl Runtime {
                 && if member.conductor {
                     !planned
                 } else {
-                    member.record.is_none_or(&wanted)
+                    member.record.is_none_or(wanted)
                 };
             let working = self.halt_seen(member) == Some(Seen::Working);
             if (cut || (member.conductor && startable)) && !working {
