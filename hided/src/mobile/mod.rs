@@ -2333,7 +2333,8 @@ impl Mobile {
         let catalog = Arc::clone(&self.catalog.borrow());
         let mobile = Arc::clone(self);
         let named = stages.clone();
-        self.starts
+        let answer = self
+            .starts
             .start(
                 phone_id,
                 start::Request {
@@ -2363,7 +2364,14 @@ impl Mobile {
                     mobile.dispatch_start(&event)
                 },
             )
-            .await
+            .await;
+        // Files sent from the phone, counted as a reply's are.
+        if answer["ok"] == true && !stages.is_empty() {
+            self.config
+                .core
+                .note_feature_used(hide_core::product_analytics::Feature::PhoneAttachments);
+        }
+        answer
     }
 
     /// One `delegate_pr` frame (PRD mobile-companion-ui D-13, B44): the

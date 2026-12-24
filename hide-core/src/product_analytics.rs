@@ -338,7 +338,8 @@ pub enum Feature {
     /// An agent's own question, plan or tool permission answered with one
     /// of its choices from a phone.
     PhoneAnswer,
-    /// A reply sent from a phone with files attached to it.
+    /// A reply, a bot post or a start sent from a phone with files
+    /// attached to it.
     PhoneAttachments,
     /// A mission or one of its nodes renamed by a person, from the map or
     /// `hide mission rename` (with-hide/hide#3465).

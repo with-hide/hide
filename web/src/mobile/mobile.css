@@ -79,34 +79,37 @@ html[data-phone-demo] .phone-safe-top {
 }
 
 /*
- * A sheet that turns to a list of its own (StartSheet.tsx): the words go a little to the left and out while the list comes in over
+ * A sheet that turns to a page of its own (SheetPages.tsx): the words go a little to the left and out while the page comes in over
  * them from the right, and back the same way, the sheet's height moving with them.
  */
 .phone-slide {
   position: relative;
+  /* The sheet's whole width, so a row that scrolls sideways goes under its edges. */
+  margin-inline: calc(-1 * var(--spacing-xl));
   overflow: hidden;
   transition: height calc(var(--motion-list-move) * 1s) var(--ease-glide);
 }
 
 .phone-slide-words,
-.phone-slide-list {
+.phone-slide-page {
+  padding-inline: var(--spacing-xl);
   transition: transform calc(var(--motion-list-move) * 1s) var(--ease-glide), opacity calc(var(--motion-list-move) * 1s) var(--ease-glide);
 }
 
-.phone-slide-list {
+.phone-slide-page {
   position: absolute;
   inset-inline: 0;
   top: 0;
-  height: min(var(--size-search-sheet-h), calc(var(--phone-viewport-height, 100vh) - env(safe-area-inset-top) - 3 * var(--size-touch-target)));
+  max-height: min(var(--size-search-sheet-h), calc(var(--phone-viewport-height, 100vh) - env(safe-area-inset-top) - 3 * var(--size-touch-target)));
 }
 
-.phone-slide[data-phone-start-side="words"] .phone-slide-list {
+.phone-slide[data-phone-sheet-side="words"] .phone-slide-page {
   transform: translateX(100%);
   opacity: 0;
   pointer-events: none;
 }
 
-.phone-slide[data-phone-start-side="list"] .phone-slide-words {
+.phone-slide[data-phone-sheet-side="page"] .phone-slide-words {
   transform: translateX(-30%);
   opacity: 0;
   pointer-events: none;
@@ -115,7 +118,7 @@ html[data-phone-demo] .phone-safe-top {
 @media (prefers-reduced-motion: reduce) {
   .phone-slide,
   .phone-slide-words,
-  .phone-slide-list {
+  .phone-slide-page {
     transition: none;
   }
 }

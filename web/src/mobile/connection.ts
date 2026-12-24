@@ -63,7 +63,7 @@ import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPus
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
-import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
@@ -1484,22 +1484,26 @@ export function editStartSheet(next: Partial<Pick<StartSheet, "text" | "choice">
 }
 
 /** A start whose outcome is unknown keeps its request id, so a resend of the same start lands once (B43). */
-let lastStart: { key: string; requestId: string } | null = null;
+let lastStart: { key: string; requestId: string; files: readonly string[] } | null = null;
 
 /** Sends the sheet's start; the sheet keeps its text until hided says an agent started (B43, B44). */
 export function submitStart(): boolean {
   const state = usePhone.getState();
   const sheet = state.startSheet;
-  if (sheet.pending) return false;
-  const problem = startProblem(sheet.text);
+  // The files picked in the sheet, once the computer has every one of them.
+  const attached = replyFiles(START_BOX);
+  if (sheet.pending || !attached) return false;
+  const problem = startProblem(sheet.text, attached.stages.length);
   const selection = selectionOf(state.startCatalog, sheet.choice);
   if (problem || !selection.target) {
     patch({ startSheet: { ...sheet, error: startFailure(problem ?? "unknown_target") } });
     return false;
   }
-  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model, selection.effort]);
+  // A place that takes no file would start the agent without it.
+  if (attached.stages.length > 0 && selection.target.files !== true) return false;
+  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model, selection.effort, attached.ids]);
   const requestId = lastStart?.key === key ? lastStart.requestId : newRequestId();
-  lastStart = { key, requestId };
+  lastStart = { key, requestId, files: attached.ids };
   const sent = send({
     type: "start_agent",
     request_id: requestId,
@@ -1508,6 +1512,7 @@ export function submitStart(): boolean {
     kind: selection.kind,
     ...(selection.model ? { model: selection.model } : {}),
     ...(selection.effort ? { effort: selection.effort } : {}),
+    ...(attached.stages.length > 0 ? { stages: attached.stages } : {}),
   });
   patch({ startSheet: { ...sheet, pending: sent ? requestId : null, error: sent ? null : startFailure("offline") } });
   return sent;
@@ -1520,9 +1525,12 @@ function onStartResult(frame: Extract<ServerFrame, { type: "start_result" }>): v
   if (!sheet.pending || frame.request_id !== sheet.pending) return;
   if (!frame.ok || !frame.device_id || !frame.pane_id) {
     if (!mayHaveStarted(frame.reason)) lastStart = null;
+    // The computer no longer holds a file the start named: every file goes up again, and the start is sent once they are in.
+    if (frame.reason === "attachment_lost") reuploadFiles(START_BOX);
     patch({ startSheet: { ...sheet, pending: null, error: startFailure(frame.reason) } });
     return;
   }
+  if (lastStart) filesTaken(lastStart.files);
   lastStart = null;
   const key: AgentKey = { device_id: frame.device_id, pane_id: frame.pane_id };
   patch({ startSheet: CLOSED_SHEET, startedAgent: key });

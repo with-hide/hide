@@ -502,6 +502,8 @@ export type StartTarget = {
   branch?: string | null;
   /** The project's main checkout, where choosing the project starts; absent from a Mac that predates it. */
   main?: boolean;
+  /** Whether a start here takes files (`stages`); absent from a computer whose starts take none, which shows no `+` in the sheet. */
+  files?: boolean;
   /** The device's name; null is the core's own machine, named from the catalog's `core_platform`. */
   device_label: string | null;
   connected: boolean;
@@ -757,7 +759,7 @@ export type PhoneMessage =
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
   | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string; effort?: string }
   | { type: "start_sheet"; open: boolean }
-  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string; effort?: string }
+  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string; effort?: string; /** The files attached, by their upload stages; only to a target that says `files`. */ stages?: string[] }
   /**
    * Each registration says which notices this phone opens beyond an agent's: `own`, a Hide Bot, mission or automation line of
    * 내 차례 (`ownTarget`). A computer sends those only to a phone that said so; an older phone opened them as an agent's.

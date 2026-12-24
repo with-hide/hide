@@ -307,3 +307,130 @@ it("opens a sent file that is not a picture full screen by its stored name, and 
     }
   }
 });
+
+/** The computer's catalog with one place, which takes files as `files` says; undefined is a computer whose starts take none. */
+const startCatalog = (files?: boolean): ServerFrame => ({
+  type: "start_catalog",
+  targets: [{ id: "c1", device_id: "studio", place: "shop · main", project: "shop", project_id: "p1", branch: "main", main: true, device_label: "studio", connected: true, ...(files === undefined ? {} : { files }) }],
+  core_platform: "macos aarch64",
+  kinds: [{ id: "claude", models: ["opus"] }],
+  remembered: { kind: null, models: {} },
+});
+const inSheet = <E extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<E>(`[data-phone-start-sheet] ${selector}`);
+const pressIn = (selector: string) => act(async () => inSheet(selector)!.click());
+
+async function openStart(files?: boolean) {
+  const phone = await openDetail({ attachments: true });
+  const connection = await import("./connection");
+  const { StartSheet } = await import("./StartSheet");
+  // The sheet is the list's; the detail stands here, so it is drawn beside it.
+  const beside = pageRoot(document.createElement("div"));
+  await act(async () => beside.render(<StartSheet />));
+  await act(async () => connection.openStartSheet());
+  await phone.serve(startCatalog(files));
+  return { ...phone, connection, unmount: async () => { await act(async () => beside.unmount()); await phone.unmount(); } };
+}
+
+it("starts an agent with the files picked in the start sheet once they are in, keeps them through a refusal and a lost upload, and lets them go once it started", async () => {
+  const { serve, of, uploads, connection, unmount } = await openStart(true);
+  try {
+    expect(inSheet<HTMLButtonElement>("[data-phone-attach]")!.disabled).toBe(false);
+    // Another box's file is no start's.
+    const other = uploads.reserveFile(uploads.REPLY_BAR, "reply.log", "file")!;
+    const shot = uploads.reserveFile(uploads.START_BOX, "IMG_0001.jpg", "photo")!;
+    await act(async () => uploads.addFile(shot, { name: "IMG_0001.jpg", bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
+    const submit = () => inSheet<HTMLButtonElement>("[data-phone-start-submit]")!;
+    expect(submit().disabled).toBe(true);
+    const stages = () => (of("attach_begin") as { stage: string }[]).map((frame) => frame.stage);
+    await serve({ type: "attach_ack", stage: stages()[0]!, done: true });
+    // The file alone is an instruction, as it is a reply.
+    expect(submit().disabled).toBe(false);
+    await act(async () => connection.editStartSheet({ text: "이 화면처럼 고쳐 줘" }));
+    await pressIn("[data-phone-start-submit]");
+    const [first] = of("start_agent") as { request_id: string }[];
+    expect(first).toMatchObject({ text: "이 화면처럼 고쳐 줘", stages: [stages()[0]] });
+    expect(inSheet<HTMLButtonElement>("[data-phone-attach]")!.disabled).toBe(true);
+
+    await serve({ type: "start_result", request_id: first!.request_id, ok: false, reason: "task_operation.busy" });
+    expect(inSheet("[data-phone-attached]")!.dataset.phoneAttached).toBe("ready");
+    await pressIn("[data-phone-start-submit]");
+    const second = of("start_agent")[1] as { request_id: string };
+    // The computer let the file go with a connection: it goes up again and the start waits for it.
+    await serve({ type: "start_result", request_id: second.request_id, ok: false, reason: "attachment_lost" });
+    expect(inSheet("[data-phone-attached]")!.dataset.phoneAttached).toBe("uploading");
+    expect(inSheet("[data-phone-start-error]")!.textContent).toContain("The files are uploading again");
+    expect(submit().disabled).toBe(true);
+    await serve({ type: "attach_ack", stage: stages()[1]!, done: true });
+    await pressIn("[data-phone-start-submit]");
+    const third = of("start_agent")[2] as { request_id: string; stages: string[] };
+    expect(third.stages).toEqual([stages()[1]]);
+    await serve({ type: "start_result", request_id: third.request_id, ok: true, reason: null, device_id: "local", pane_id: "w1:p1" });
+    const { usePhone } = await import("./store");
+    expect(usePhone.getState().files.map((file) => file.id)).toEqual([other]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("draws no + in the start sheet for a computer whose starts take no file, and says why where a place takes none", async () => {
+  const { serve, of, uploads, connection, unmount } = await openStart();
+  try {
+    expect(inSheet("[data-phone-attach]")).toBeNull();
+    expect(inSheet("[data-phone-start-no-files]")).toBeNull();
+    // It starts as before, with no field that computer does not know.
+    await act(async () => connection.editStartSheet({ text: "go" }));
+    await pressIn("[data-phone-start-submit]");
+    const [plain] = of("start_agent") as { request_id: string }[];
+    expect(plain).not.toHaveProperty("stages");
+    await serve({ type: "start_result", request_id: plain!.request_id, ok: false, reason: "task_operation.busy" });
+
+    await serve(startCatalog(false));
+    expect(inSheet<HTMLButtonElement>("[data-phone-attach]")!.disabled).toBe(true);
+    expect(inSheet("[data-phone-start-no-files]")!.textContent).toBe("Files can't be attached from the phone for studio");
+    // A file picked for another place is never left behind by a start here.
+    const shot = uploads.reserveFile(uploads.START_BOX, "a.log", "file")!;
+    await act(async () => uploads.addFile(shot, { name: "a.log", bytes: new Uint8Array([1]), kind: "file", thumb: null }));
+    await serve({ type: "attach_ack", stage: (of("attach_begin")[0] as { stage: string }).stage, done: true });
+    expect(inSheet<HTMLButtonElement>("[data-phone-start-submit]")!.disabled).toBe(true);
+    await serve(startCatalog(true));
+    expect(inSheet<HTMLButtonElement>("[data-phone-start-submit]")!.disabled).toBe(false);
+  } finally {
+    await unmount();
+  }
+});
+
+// docs/ui-behavior/voice-input.md, On the phone: an agent's reply field and the start sheet dictate as a bot's box does.
+it("dictates into an agent's reply and the start sheet after what is written, sends nothing, and offers no microphone to a terminal or an app without its own recognizer", async () => {
+  const { installOwnVoice } = await import("../voice/onDevice");
+  const { container, type, of, connection, unmount } = await openStart(true);
+  let final = "";
+  const install = () => installOwnVoice({ system: "ios", start: async () => ({ onDevice: true }), stop: async () => final, cancel: async () => undefined, listen: () => () => undefined }, () => "en-US");
+  let uninstall = () => undefined as void;
+  try {
+    expect(document.querySelector("[data-voice-button]")).toBeNull();
+    uninstall = install();
+    await type("Fine.");
+    await act(async () => connection.editStartSheet({ text: "Look at" }));
+    const speak = async (within: ParentNode, words: string) => {
+      await act(async () => within.querySelector<HTMLElement>("[data-voice-button]")!.click());
+      expect(within.querySelector('[data-voice-bar="listening"]')).not.toBeNull();
+      final = words;
+      await act(async () => within.querySelector<HTMLElement>("[data-voice-stop]")!.click());
+    };
+    await speak(container, "Check the copy too");
+    expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("Fine. Check the copy too");
+    await speak(inSheet("[data-phone-sheet-side]")!, "the login");
+    expect(inSheet<HTMLTextAreaElement>("[data-phone-start-text]")!.value).toBe("Look at the login");
+    expect([...of("input"), ...of("start_agent")]).toEqual([]);
+    // Cancelled, the words stay as they were.
+    await act(async () => container.querySelector<HTMLElement>("[data-voice-button]")!.click());
+    await act(async () => container.querySelector<HTMLElement>("[data-voice-cancel]")!.click());
+    expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("Fine. Check the copy too");
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    expect(container.querySelector("[data-phone-reply]")).not.toBeNull();
+    expect(container.querySelector("[data-voice-button]")).toBeNull();
+  } finally {
+    uninstall();
+    await unmount();
+  }
+});

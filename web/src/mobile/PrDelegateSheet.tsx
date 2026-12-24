@@ -2,7 +2,7 @@
 // B44, D-13, doop final board F10): the branch, the first instruction the
 // desktop card would start with (`prDelegate.ts`, called and never copied),
 // editable, and under it the start sheet's own row, who starts it and the
-// round send (operator 2026-12-24). A hand-over made
+// round send (operator 2026-12-24), its choices on the same page. A hand-over made
 // here starts the agent where the desktop would start it and leaves the
 // desktop's screen and keyboard where they are. The prompt and the choice
 // stay until an agent started, so a refusal or a lost connection never costs
@@ -17,10 +17,11 @@ import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { delegatePrompt } from "../prDelegate";
 import { closeDelegate, editDelegate, fillDelegatePrompt, readFeedbackAgain, submitDelegate } from "./connection";
-import { AgentRow } from "./AgentChoice";
+import { AgentPage, AgentRow } from "./AgentChoice";
 import { ConnectionLine } from "./OfflineText";
 import { prOf } from "./prModel";
 import { noticeText } from "./protocol";
+import { SheetPages } from "./SheetPages";
 import { NO_CHOICE, delegateSelection, startFailure, startProblem } from "./start";
 import { outOfReach, usePhone } from "./store";
 
@@ -52,41 +53,48 @@ export function PrDelegateSheet() {
   const reading = read === null ? sheet?.feedbackId !== null : read.phase === "reading";
   return (
     <Sheet open={open} onOpenChange={(next) => !next && closeDelegate()}>
-      <SheetContent side="bottom" className="gap-md" data-phone-pr-delegate-sheet={pr?.key} onOpenAutoFocus={(event) => event.preventDefault()}>
-        <SheetHeader>
-          <SheetTitle>{t("prWork.delegateTitle", pullWords({ number, reference }))}</SheetTitle>
-          <SheetDescription className="line-clamp-2 break-words text-muted-foreground">{title}</SheetDescription>
-        </SheetHeader>
-        <ConnectionLine box />
-        <p className="flex min-w-0 items-center gap-xs text-title text-foreground" aria-label={`${t("issue.worktreeBranch")}: ${branch}`} data-phone-pr-delegate-branch="true">
-          <GitBranchIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">{branch}</span>
-        </p>
-        {pr && !pr.checkout ? <p className="text-body text-muted-foreground" data-phone-pr-delegate-new-worktree="true">{t("prWork.newWorktree")}</p> : null}
-        <Textarea
-          bare
-          value={sheet?.prompt ?? ""}
-          onChange={(event) => editDelegate({ prompt: event.target.value })}
-          rows={6}
-          disabled={pending}
-          placeholder={t("issue.firstPrompt")}
-          aria-label={t("issue.firstPrompt")}
-          autoCorrect="off"
-          data-phone-pr-delegate-prompt="true"
-          aria-invalid={tooLong || undefined}
-          className="shrink-0 px-none py-xs text-headline"
+      <SheetContent side="bottom" data-phone-pr-delegate-sheet={pr?.key} onOpenAutoFocus={(event) => event.preventDefault()}>
+        <SheetPages<"agent">
+          page={(_, back) => <AgentPage selection={selection} choice={choice} onChange={(next) => editDelegate({ choice: next })} onBack={back} name="pr-delegate" />}
+          words={(turn) => (
+            <div className="flex flex-col gap-md">
+              <SheetHeader>
+                <SheetTitle>{t("prWork.delegateTitle", pullWords({ number, reference }))}</SheetTitle>
+                <SheetDescription className="line-clamp-2 break-words text-muted-foreground">{title}</SheetDescription>
+              </SheetHeader>
+              <ConnectionLine box />
+              <p className="flex min-w-0 items-center gap-xs text-title text-foreground" aria-label={`${t("issue.worktreeBranch")}: ${branch}`} data-phone-pr-delegate-branch="true">
+                <GitBranchIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate">{branch}</span>
+              </p>
+              {pr && !pr.checkout ? <p className="text-body text-muted-foreground" data-phone-pr-delegate-new-worktree="true">{t("prWork.newWorktree")}</p> : null}
+              <Textarea
+                bare
+                value={sheet?.prompt ?? ""}
+                onChange={(event) => editDelegate({ prompt: event.target.value })}
+                rows={6}
+                disabled={pending}
+                placeholder={t("issue.firstPrompt")}
+                aria-label={t("issue.firstPrompt")}
+                autoCorrect="off"
+                data-phone-pr-delegate-prompt="true"
+                aria-invalid={tooLong || undefined}
+                className="shrink-0 px-none py-xs text-headline"
+              />
+              {read?.phase === "failed" ? (
+                <p role="status" className="flex flex-wrap items-center gap-sm text-body text-warning" data-phone-pr-delegate-read-failed="true">
+                  <span className="min-w-0 break-keep">{t("githubReason.feedbackReadFailed")}</span>
+                  <Button variant="secondary" size="sm" className="min-h-(--size-touch-target)" disabled={away} onClick={readFeedbackAgain}>{t("prWork.readAgain")}</Button>
+                </p>
+              ) : (
+                <p className="text-body text-muted-foreground" data-phone-pr-delegate-read={reading ? "reading" : "ready"}>{t(reading ? "prWork.readingFeedback" : "prWork.feedbackPrefilled")}</p>
+              )}
+              <p className="text-body text-muted-foreground" data-phone-pr-delegate-stays="true">{t("mobile.prs.delegate.stays")}</p>
+              {shown ? <p role="alert" className="text-body text-destructive" data-phone-pr-delegate-error="true">{noticeText(t, shown, { noun: t(pullHost({ number, reference }).noun) })}</p> : null}
+              <AgentRow selection={selection} pending={pending} ready={ready} onOpen={() => turn("agent")} onSend={() => submitDelegate()} send={t("mobile.prs.delegate.submit")} name="pr-delegate" />
+            </div>
+          )}
         />
-        {read?.phase === "failed" ? (
-          <p role="status" className="flex flex-wrap items-center gap-sm text-body text-warning" data-phone-pr-delegate-read-failed="true">
-            <span className="min-w-0 break-keep">{t("githubReason.feedbackReadFailed")}</span>
-            <Button variant="secondary" size="sm" className="min-h-(--size-touch-target)" disabled={away} onClick={readFeedbackAgain}>{t("prWork.readAgain")}</Button>
-          </p>
-        ) : (
-          <p className="text-body text-muted-foreground" data-phone-pr-delegate-read={reading ? "reading" : "ready"}>{t(reading ? "prWork.readingFeedback" : "prWork.feedbackPrefilled")}</p>
-        )}
-        <p className="text-body text-muted-foreground" data-phone-pr-delegate-stays="true">{t("mobile.prs.delegate.stays")}</p>
-        {shown ? <p role="alert" className="text-body text-destructive" data-phone-pr-delegate-error="true">{noticeText(t, shown, { noun: t(pullHost({ number, reference }).noun) })}</p> : null}
-        <AgentRow selection={selection} choice={choice} pending={pending} ready={ready} onChange={(next) => editDelegate({ choice: next })} onSend={() => submitDelegate()} send={t("mobile.prs.delegate.submit")} name="pr-delegate" />
       </SheetContent>
     </Sheet>
   );
