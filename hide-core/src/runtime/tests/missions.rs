@@ -23875,8 +23875,8 @@ fn a_merge_nobody_moves_is_told_once_to_its_resting_conductor() {
 
 /// A pull request list that could not be read is no move: GitHub's limit had
 /// 68 of 252 reads of one project fail within hours on 2026-12-24, and each
-/// started the wait again. Nothing is told or raised on the kept answer, and
-/// the first current one counts from when the wait began.
+/// started the wait again. A wait is counted on the kept answer from its
+/// start, nothing is told or raised on it, and the first current one is.
 #[test]
 fn a_failed_read_keeps_the_time_a_merge_has_stood() {
     let fixture = conducting();
@@ -23888,9 +23888,8 @@ fn a_failed_read_keeps_the_time_a_merge_has_stood() {
             project.status.stale = stale;
         }
     };
-    runtime.stall_missions(now);
     stale(&mut runtime, true);
-    for minute in [5, 10, 11] {
+    for minute in [0, 5, 10, 11] {
         assert!(!runtime.stall_missions(now + minute * MINUTE));
     }
     assert!(

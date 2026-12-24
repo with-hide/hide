@@ -1133,9 +1133,8 @@ impl Runtime {
             }
             let mission = &self.missions.book.missions[index];
             let operator_waits = self.operator_waits(mission);
-            // The last answer, a stale one too: a read that failed is no
-            // move, so a wait it showed keeps its clock, while only a current
-            // answer starts one, raises or tells.
+            // Counted on the last answer, a stale one too, since a read that
+            // failed is no move; raised or told only on a current one.
             let pulls = self.mission_pulls(mission);
             let standing = crate::mission_health::stalls(
                 mission,
@@ -1167,11 +1166,7 @@ impl Runtime {
                         node.key.clone(),
                         format!("{cause}:{head}"),
                     );
-                    let since = match self.missions.stall_clock.get(&key) {
-                        Some(since) => *since,
-                        None if current => now,
-                        None => return false,
-                    };
+                    let since = self.missions.stall_clock.get(&key).copied().unwrap_or(now);
                     // One raised or told now keeps no clock: should it go
                     // and stand again, it is counted from then.
                     let due = current && now.saturating_sub(since.max(from)) >= long_enough;
