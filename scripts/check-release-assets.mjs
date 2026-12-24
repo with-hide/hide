@@ -5,6 +5,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DEVICE_KITS, DEVICE_BUNDLE_MANIFEST, DEVICE_BUNDLE_FORMAT, MAX_KIT, deviceAsset, deviceKitFiles } from "../desktop/scripts/device-helpers.mjs";
+import { requireSignedUpdateInfo, signatureName, UPDATE_PUBLIC_KEYS } from "./update-signature.mjs";
+
+// The publisher signs and names a release's update files by this one contract.
+export { requireSignedUpdateInfo, requireUpdateKeys, signUpdateInfo, signatureName, UPDATE_PUBLIC_KEYS } from "./update-signature.mjs";
 
 /**
  * The tag is the one source of a release's kind: `vX.Y.Z` is a stable
@@ -53,11 +57,17 @@ export function deviceKitAssetNames(version) {
   return Object.keys(DEVICE_KITS).map((platform) => deviceAsset(platform, version)).sort();
 }
 
+/** Each system's update file signature, which the private publisher adds to the packages a public run made. */
+export function updateSignatureNames(version) {
+  return SYSTEMS.map((system) => signatureName(systemFiles(version, system).updateInfo)).sort();
+}
+
 export function expectedAssetNames(tag) {
   releaseKind(tag);
   const version = tag.slice(1);
   return [
     ...SYSTEMS.flatMap((system) => systemAssetNames(version, system)),
+    ...updateSignatureNames(version),
     DEVICE_BUNDLE_MANIFEST,
     ...deviceKitAssetNames(version),
   ].sort();
@@ -173,7 +183,12 @@ async function verifyDeviceBundles(version, directory, assets, sourceSha) {
   }
 }
 
-export async function verifyAssets(tag, directory, { sourceSha } = {}) {
+/**
+ * The whole release, before any of it is published. `updateKeys` are the
+ * public keys an app takes an update from: this source's own, which the app
+ * built from it holds too, but for a run that signs with a throwaway key.
+ */
+export async function verifyAssets(tag, directory, { sourceSha, updateKeys = UPDATE_PUBLIC_KEYS } = {}) {
   const expected = expectedAssetNames(tag);
   const actual = (await fs.readdir(directory)).sort();
   // A core takes a device's kit only from a manifest that names every
@@ -196,7 +211,7 @@ export async function verifyAssets(tag, directory, { sourceSha } = {}) {
     if (!stat.isFile() || stat.size === 0) throw new Error(`${name} must be a nonempty ordinary file`);
     if (name === DEVICE_BUNDLE_MANIFEST && stat.size > 16 * 1024) throw new Error(`${name} exceeds 16 KiB`);
     if (name.startsWith("hide-device-") && stat.size > MAX_KIT) throw new Error(`${name} exceeds 512 MiB`);
-    if (name.endsWith(".sha256") && stat.size > 512) throw new Error(`${name} exceeds the checksum size limit`);
+    if ((name.endsWith(".sha256") || name.endsWith(".sig")) && stat.size > 512) throw new Error(`${name} exceeds the checksum and signature size limit`);
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(file)) hash.update(chunk);
     manifest.push({ name, file, size: stat.size, digest: `sha256:${hash.digest("hex")}` });
@@ -207,7 +222,12 @@ export async function verifyAssets(tag, directory, { sourceSha } = {}) {
     if (!match || match[2] !== asset.name) throw new Error(`${asset.name}.sha256 must name only its exact file`);
     if (`sha256:${match[1]}` !== asset.digest) throw new Error(`${asset.name} does not match its SHA-256`);
   }
-  for (const system of SYSTEMS) await verifyUpdateInfo(tag.slice(1), system, directory);
+  for (const system of SYSTEMS) {
+    await verifyUpdateInfo(tag.slice(1), system, directory);
+    // An app that asks for a signature could never update past a release without one it accepts.
+    const { updateInfo } = systemFiles(tag.slice(1), system);
+    requireSignedUpdateInfo(updateInfo, await fs.readFile(path.join(directory, updateInfo)), await fs.readFile(path.join(directory, signatureName(updateInfo)), "utf8"), updateKeys);
+  }
   await verifyDeviceBundles(tag.slice(1), directory, manifest, sourceSha);
   return manifest;
 }
@@ -236,13 +256,15 @@ export function selectDraft(tag, pages) {
   return release;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const [tag, directory, releasePagesFile] = process.argv.slice(2);
-  if (!tag || !directory || process.argv.length > 5) throw new Error("usage: node scripts/check-release-assets.mjs <vX.Y.Z[-rc.N]> <directory> [release-pages.json]");
-  const manifest = await verifyAssets(tag, directory);
+export async function main(args, options) {
+  const [tag, directory, releasePagesFile] = args;
+  if (!tag || !directory || args.length > 3) throw new Error("usage: node scripts/check-release-assets.mjs <vX.Y.Z[-rc.N]> <directory> [release-pages.json]");
+  const manifest = await verifyAssets(tag, directory, options);
   if (releasePagesFile) {
     if ((await fs.stat(releasePagesFile)).size > 16 * 1024 * 1024) throw new Error("release inventory exceeds 16 MiB");
     selectDraft(tag, JSON.parse(await fs.readFile(releasePagesFile, "utf8")));
   }
-  console.log(`release assets verified: ${tag}, ${SYSTEMS.join(", ")}, ${manifest.length} files with matching checksums and update files`);
+  console.log(`release assets verified: ${tag}, ${SYSTEMS.join(", ")}, ${manifest.length} files with matching checksums and signed update files`);
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) await main(process.argv.slice(2));

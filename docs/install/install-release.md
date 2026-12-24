@@ -37,7 +37,7 @@ After this one install, hide updates itself ([Update](update-uninstall.md#update
 | Debian, Ubuntu (x64) | `hide-v<version>-linux-x64.deb` | `/opt/hide` |
 | Fedora and other rpm systems (x64) | `hide-v<version>-linux-x64.rpm` | `/opt/hide` |
 
-The release also carries `hide-v<version>-macos-arm64.zip`, the update files `latest-mac.yml`, `latest.yml` and `latest-linux.yml`, and `.blockmap` files; those are what the app's updater reads, and you do not need them to install.
+The release also carries `hide-v<version>-macos-arm64.zip`, the update files `latest-mac.yml`, `latest.yml` and `latest-linux.yml` with a `.sig` signature each, and `.blockmap` files; those are what the app's updater reads, and you do not need them to install.
 
 ### Install on macOS
 

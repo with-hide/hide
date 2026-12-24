@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { UpdateStatus } from "../../../web/src/host";
 import type { HostLog } from "./log";
-import { AppUpdates, chooseRelease, CHECK_INTERVAL_MS, LOOK_AGAIN_AFTER_MS, FIRST_CHECK_DELAY_MS, macosLocation, minimumVersion, readUpdateChoices, saveUpdateChoices, updatesFile, updateSystem, type UpdateChoices, type UpdaterLike, type UpdateSystem } from "./updater";
+import { AppUpdates, type FeedOverride, chooseRelease, CHECK_INTERVAL_MS, LOOK_AGAIN_AFTER_MS, FIRST_CHECK_DELAY_MS, macosLocation, minimumVersion, readUpdateChoices, saveUpdateChoices, updatesFile, updateSystem, type UpdateChoices, type UpdaterLike, type UpdateSystem } from "./updater";
 
 const uploaded = (name: string) => ({ name, state: "uploaded" });
 
@@ -135,13 +135,15 @@ class FakeUpdater {
   feeds: string[] = [];
   installs: [boolean | undefined, boolean | undefined][] = [];
   available: string | null = null;
+  /** electron-updater's own answer to whether `available` is above the running version. */
+  newer = true;
   download: Deferred<string[]> | null = null;
   checkError: Error | null = null;
   readonly handlers = new Map<string, (...args: never[]) => void>();
   setFeedURL(options: { url: string }) { this.feeds.push(options.url); }
   async checkForUpdates() {
     if (this.checkError) throw this.checkError;
-    return { isUpdateAvailable: this.available !== null, updateInfo: { version: this.available ?? "0.0.0" } };
+    return { isUpdateAvailable: this.available !== null && this.newer, updateInfo: { version: this.available ?? "0.0.0" } };
   }
   downloadUpdate() {
     this.download = deferred<string[]>();
@@ -152,7 +154,7 @@ class FakeUpdater {
   emit(event: string, value: unknown) { (this.handlers.get(event) as (value: unknown) => void)(value); }
 }
 
-function harness(options: { system?: UpdateSystem | { off: "development" | "location" }; releases?: unknown[]; prerelease?: boolean; dismissed?: string | null; feedOverride?: string | null; saveError?: Error } = {}) {
+function harness(options: { system?: UpdateSystem | { off: "development" | "location" }; releases?: unknown[]; prerelease?: boolean; dismissed?: string | null; feedOverride?: FeedOverride | null; saveError?: Error } = {}) {
   const updater = new FakeUpdater();
   const events: [string, Record<string, unknown>][] = [];
   const timers: { run: () => void; ms: number; cancelled: boolean }[] = [];
@@ -292,13 +294,16 @@ describe("the updater's states (D-17 to D-21)", () => {
     expect(timers).toHaveLength(1);
   });
 
-  it("refuses an update file that names another version than the chosen release", async () => {
-    const { updates, updater, events } = harness({ releases: [release("v0.5.0")] });
-    updater.available = "0.6.0";
-    await updates.check("operator");
-    expect(updater.download).toBeNull();
-    expect(updates.status().phase).toEqual({ kind: "failed", stage: "check" });
-    expect(events.at(-1)).toEqual(["update.check_failed", { detail: "the update file of v0.5.0 names version 0.6.0" }]);
+  it("refuses a genuine update file of another version under the chosen release's tag, older ones included", async () => {
+    for (const named of ["0.6.0", "0.4.0", "0.3.0"]) {
+      const { updates, updater, events } = harness({ releases: [release("v0.5.0")] });
+      updater.available = named;
+      updater.newer = named === "0.6.0";
+      await updates.check("operator");
+      expect(updater.download).toBeNull();
+      expect(updates.status().phase).toEqual({ kind: "failed", stage: "check" });
+      expect(events.at(-1)).toEqual(["update.check_failed", { detail: `the update file of v0.5.0 names version ${named}` }]);
+    }
   });
 
   it("runs one check at a time", async () => {
@@ -362,11 +367,11 @@ describe("the updater's states (D-17 to D-21)", () => {
   });
 
   it("reads a test feed in place of GitHub (D-29), and says so in the log at start", async () => {
-    const started = harness({ feedOverride: "http://127.0.0.1:8123/" });
+    const started = harness({ feedOverride: { url: "http://127.0.0.1:8123/", publicKey: "a key" } });
     started.updates.start();
-    expect(started.events[0]).toEqual(["update.feed_override", { url: "http://127.0.0.1:8123/" }]);
+    expect(started.events[0]).toEqual(["update.feed_override", { url: "http://127.0.0.1:8123/", own_key: true }]);
     started.updates.stop();
-    const { updates, updater } = harness({ feedOverride: "http://127.0.0.1:8123/" });
+    const { updates, updater } = harness({ feedOverride: { url: "http://127.0.0.1:8123/", publicKey: null } });
     updater.available = "0.5.0";
     const check = updates.check("operator");
     await settle(() => updater.download !== null);

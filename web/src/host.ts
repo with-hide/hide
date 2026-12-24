@@ -354,8 +354,8 @@ export type HostBridge = {
  * - `idle`: nothing newer; `checkedAt` is the last check that finished, in ms;
  * - `checking`, `downloading` (with its version and 0-100 percent);
  * - `ready`: downloaded and verified, waiting for a restart or the next quit;
- * - `failed`: the last `check` or `download` (which includes its sha512 and,
- *   on macOS, signature check) failed; the reason is in the host's log.
+ * - `failed`: the last `check` (which includes the update's signature) or
+ *   `download` (which includes its sha512 and, on macOS, Developer ID check) failed; the reason is in the host's log.
  */
 export type UpdatePhase =
   | { kind: "off"; reason: "development" | "location" }

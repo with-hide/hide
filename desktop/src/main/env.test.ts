@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -32,9 +33,17 @@ describe("the environment registry", () => {
   });
 
   it("takes an update feed only as an http or https URL", () => {
-    expect(loadEnv({ HIDE_UPDATE_FEED_URL: "http://127.0.0.1:8080/feed" }).updateFeedUrl).toBe("http://127.0.0.1:8080/feed");
+    expect(loadEnv({ HIDE_UPDATE_FEED_URL: "http://127.0.0.1:8080/feed" }).updateFeed).toEqual({ url: "http://127.0.0.1:8080/feed", publicKey: null });
     for (const value of ["file:///tmp/feed", "not a url"]) expect(() => loadEnv({ HIDE_UPDATE_FEED_URL: value })).toThrow("HIDE_UPDATE_FEED_URL: not an http or https URL");
     for (const value of ["https://example.test/feed", "http://10.0.0.2:8080/"]) expect(() => loadEnv({ HIDE_UPDATE_FEED_URL: value })).toThrow("HIDE_UPDATE_FEED_URL: not a loopback address");
+  });
+
+  it("takes an update key only for a feed on this machine, so it can never apply to a release", () => {
+    const publicKey = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).toString("base64");
+    const url = "http://127.0.0.1:8080/feed";
+    expect(loadEnv({ HIDE_UPDATE_FEED_URL: url, HIDE_UPDATE_FEED_KEY: publicKey }).updateFeed).toEqual({ url, publicKey });
+    expect(() => loadEnv({ HIDE_UPDATE_FEED_KEY: publicKey })).toThrow("HIDE_UPDATE_FEED_KEY: set without HIDE_UPDATE_FEED_URL");
+    expect(() => loadEnv({ HIDE_UPDATE_FEED_URL: url, HIDE_UPDATE_FEED_KEY: "a key" })).toThrow("HIDE_UPDATE_FEED_KEY: not an Ed25519 public key");
   });
 
   it.runIf(process.platform !== "win32")("reads the macOS and Linux keys", () => {
@@ -43,7 +52,7 @@ describe("the environment registry", () => {
       cliPath: null,
       userDataDir: null,
       systemLanguage: null,
-      updateFeedUrl: null,
+      updateFeed: null,
       releasesFile: null,
       agentDesktopPath: null,
       shell: "/bin/sh",
@@ -73,7 +82,7 @@ describe("the environment registry", () => {
       cliPath: null,
       userDataDir: null,
       systemLanguage: null,
-      updateFeedUrl: null,
+      updateFeed: null,
       releasesFile: null,
       agentDesktopPath: null,
       shell: null,

@@ -775,7 +775,7 @@ export class DesktopHost {
         saveChoices: (choices) => saveUpdateChoices(file, choices),
       },
       this.log,
-      { ...readUpdateChoices(file), feedOverride: this.env.updateFeedUrl },
+      { ...readUpdateChoices(file), feedOverride: this.env.updateFeed },
     );
     this.updates = updates;
     updates.onChange((status) => {

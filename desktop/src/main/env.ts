@@ -8,6 +8,7 @@
 
 import os from "node:os";
 import { HAS_LOGIN_SHELL } from "./cli";
+import type { FeedOverride } from "./updater";
 import { isAbsolute } from "./wirePath";
 
 export type EnvKey = {
@@ -92,9 +93,16 @@ export const ENV_REGISTRY: readonly EnvKey[] = [
   {
     key: "HIDE_UPDATE_FEED_URL",
     requirement: "optional",
-    shape: "an http or https URL on this machine (127.0.0.1, localhost or [::1]) of a folder holding an update file (latest-mac.yml, latest.yml or latest-linux.yml) and the files it names",
+    shape: "an http or https URL on this machine (127.0.0.1, localhost or [::1]) of a folder holding an update file (latest-mac.yml, latest.yml or latest-linux.yml), its `.sig` and the files it names",
     fallback: "the release `updater.ts` chooses from with-hide/hide's GitHub releases",
-    note: "Points a packaged release build's updater at another feed, for the CI update test (PRD auto-update D-29); the build must still be one that updates itself. The update file's sha512 comes from that same feed, so setting it trusts whoever serves the feed with what the app installs; the host logs `update.feed_override` at launch whenever it is set",
+    note: "Points a packaged release build's updater at another feed, for the CI update test (PRD auto-update D-29); the build must still be one that updates itself, and the feed's update must be signed as a release's is; the host logs `update.feed_override` at launch whenever it is set",
+  },
+  {
+    key: "HIDE_UPDATE_FEED_KEY",
+    requirement: "optional",
+    shape: "an Ed25519 public key as base64 SPKI, set only beside HIDE_UPDATE_FEED_URL",
+    fallback: "the two update keys built into the app (`scripts/update-signature.mjs`)",
+    note: "The one key an update of that feed on this machine must be signed with, so the CI update test signs its feed with a key it throws away and the app checks it as it checks a release. It never applies to a GitHub release. Setting it takes this account's environment and a server on this machine, which already is running code as this account",
   },
   {
     key: "HIDE_RELEASES_FILE",
@@ -125,7 +133,7 @@ export type DesktopEnv = {
   /** A language tag standing in for the system's; null on a normal launch. */
   systemLanguage: string | null;
   /** Another update feed than with-hide/hide's releases; null on a normal launch. */
-  updateFeedUrl: string | null;
+  updateFeed: FeedOverride | null;
   /** Another releases file than the one built in; null on a normal launch. */
   releasesFile: string | null;
   /** Another agent-desktop than the app's own; null on a normal launch. */
@@ -180,18 +188,25 @@ export function loadEnv(source: Record<string, string | undefined>): DesktopEnv 
       problems.push({ key, kind: "not an http or https URL" });
       return null;
     }
-    // Only a feed on this machine: what it serves is installed unsigned on Windows and Linux.
+    // Only a feed on this machine: it may name the key its update is signed with.
     if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
       problems.push({ key, kind: "not a loopback address" });
       return null;
     }
     return value;
   };
+  const updateFeed = (): FeedOverride | null => {
+    const url = feed("HIDE_UPDATE_FEED_URL");
+    const publicKey = source.HIDE_UPDATE_FEED_KEY || null;
+    if (publicKey !== null && !source.HIDE_UPDATE_FEED_URL) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "set without HIDE_UPDATE_FEED_URL" });
+    if (publicKey !== null && !/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/.test(publicKey)) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "not an Ed25519 public key" });
+    return url === null ? null : { url, publicKey };
+  };
   const env: DesktopEnv = {
     cliPath: absolute("HIDE_CLI_PATH"),
     userDataDir: absolute("HIDE_DESKTOP_USER_DATA_DIR"),
     systemLanguage: source.HIDE_DESKTOP_SYSTEM_LANGUAGE || null,
-    updateFeedUrl: feed("HIDE_UPDATE_FEED_URL"),
+    updateFeed: updateFeed(),
     releasesFile: absolute("HIDE_RELEASES_FILE"),
     agentDesktopPath: absolute("HIDE_AGENT_DESKTOP_PATH"),
     shell: HAS_LOGIN_SHELL ? (absolute("SHELL") ?? accountShell()) : null,
