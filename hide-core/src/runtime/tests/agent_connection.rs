@@ -1580,9 +1580,10 @@ fn an_approval_leaves_needs_you_once_the_screen_shows_its_dialog_answered() {
     );
 }
 
-/// Codex's permission request names no call, so the turn itself waits; its
-/// dialog answered on the screen sets the turn going again before the call
-/// it allowed ends.
+/// Codex's permission request names no call, so the turn itself waits, from
+/// the dialog on its screen on: the request comes before its own reviewer,
+/// which may answer it with no dialog. The dialog answered on the screen sets
+/// the turn going again before the call it allowed ends.
 #[test]
 fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
     use hide_node_link::panes::HookTurn;
@@ -1629,7 +1630,7 @@ fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
     publish(&mut runtime, "working");
     report(&mut runtime, HookTurn::Waiting);
     publish(&mut runtime, "working");
-    assert_eq!(row(&runtime), ("approval".into(), "stopped".into()));
+    assert_eq!(row(&runtime), ("none".into(), "working".into()));
     publish(&mut runtime, "blocked");
     assert_eq!(row(&runtime), ("approval".into(), "stopped".into()));
     publish(&mut runtime, "working");
@@ -1640,7 +1641,7 @@ fn a_waiting_turn_goes_on_once_the_screen_shows_its_dialog_answered() {
     assert_eq!(row(&runtime), ("none".into(), "working".into()));
     // The next request waits again, until its own dialog is answered.
     report(&mut runtime, HookTurn::Waiting);
-    publish(&mut runtime, "working");
+    publish(&mut runtime, "blocked");
     assert_eq!(row(&runtime), ("approval".into(), "stopped".into()));
 }
 

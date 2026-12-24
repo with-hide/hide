@@ -1,41 +1,29 @@
-// Flow 2: running several agents at once. A second terminal beside, a
-// reviewer the lead is asked for in words, what lands in Needs You (a question)
-// and what goes to Unread (finished work), a file an agent opened for the
-// learner to look at, closing an agent and reopening it, the keyboard going
-// back to the agent used before, and the files the lead changed.
+// Running several agents: a second one beside the lead, a reviewer the lead is
+// asked for in words, what waits in Needs You against what only finished, an
+// answer in the agent's own terminal, and the file it made opened beside it.
 
 import { chapter } from "../chapter";
-import { AGENTS_WORLD, besideLead, inReviewer, LEAD, REV, reopenedAsClosed, showsExplorer, type AgentsModel } from "../worlds/agents";
+import { AGENTS_WORLD, besideLead, LEAD, REV, type AgentsModel } from "../worlds/agents";
 
 const pane = (id: string) => `[data-pane-view="${id}"]`;
 const row = (id: string) => `[data-task-row="${id}"]`;
-/** The chip under the reviewer's row, or, once it was closed and reopened, under the row of the pane that brought it back (`ag<n>`). */
-const REVIEWER_CHIP = `${row(REV)} [data-look-chip], [data-task-row^="ag"] [data-look-chip]`;
 const say = (pane: string, text: string) => ({ type: { pane, text } });
 
 export default chapter<AgentsModel>({
   id: "agents",
   number: 2,
-  version: 1,
-  since: "1.2.5",
+  version: 2,
+  // Version 1 ran on through closing, reopening and the file tree, so a learner partway through starts over, and one who finished stays finished.
+  resumeStep: () => 0,
   world: AGENTS_WORLD,
-  preview: "rows",
   steps: [
     // Hide's own split starts a second terminal beside the first; an agent is started in it as in any terminal.
     { id: "beside", quest: true, target: pane(LEAD), command: "split_right", done: besideLead },
-    // Any words ask the lead for a reviewer: it starts one in a tab of its own, an agent of its own.
-    { id: "words", quest: true, target: pane(LEAD), gesture: say(LEAD, "Start a reviewer for the checkout fix"), done: (model) => model.stage >= 1 },
-    // The docs agent finishes into Unread while the reviewer asks into Needs You.
-    { id: "arrives", target: "[data-task-list]", wait: true, done: (model) => model.stage >= 3 },
+    // Any words ask the lead for a reviewer; then the docs agent finishes into Unread while the reviewer asks into Needs You.
+    { id: "words", quest: true, target: pane(LEAD), gesture: say(LEAD, "Start a reviewer for the checkout fix"), begun: (model) => model.stage >= 1, done: (model) => model.stage >= 3 },
     { id: "ask", quest: true, target: row(REV), gesture: { click: true }, done: (model) => model.looked || model.stage >= 4 },
-    { id: "answer", quest: true, target: pane(REV), gesture: say(REV, "Yes, run it"), done: (model) => model.stage >= 4 },
-    { id: "finishes", target: row(REV), wait: true, done: (model) => model.stage >= 5 },
-    // The reviewer is finished, so closing it asks nothing; Reopen closed tab brings it back with its conversation, its View still waiting.
-    { id: "close", quest: true, target: pane(REV), command: "close_tab", done: (model) => model.closed.length > 0 },
-    { id: "reopen", quest: true, target: "[data-agent-area]", command: "reopen_closed_tab", done: reopenedAsClosed },
-    { id: "switch", quest: true, target: "[data-agent-area]", command: "recent_area_tab", done: (model) => model.switched && !inReviewer(model) },
+    { id: "answer", quest: true, target: pane(REV), gesture: say(REV, "Yes, run it"), begun: (model) => model.stage >= 4, done: (model) => model.stage >= 5 },
     // The file under the row marked 볼 것 opens in focus mode beside the agent that opened it; the row goes to the agent only.
-    { id: "look", quest: true, target: REVIEWER_CHIP, gesture: { click: true }, done: (model) => model.viewed },
-    { id: "changes", quest: true, target: '[data-lane-tool="explorer"]', command: "toggle_lane_explorer", done: showsExplorer },
+    { id: "look", quest: true, target: `${row(REV)} [data-look-chip]`, gesture: { click: true }, done: (model) => model.viewed },
   ],
 });

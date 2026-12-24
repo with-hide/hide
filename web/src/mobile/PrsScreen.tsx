@@ -42,7 +42,7 @@ export function PrsScreen() {
   const names = prs && prs.projects.length === 1 ? projectTag(prs.projects[0]!) : null;
   const screen = useKeptTop(`prs:${usePhone((s) => s.room) ?? ""}`, { whole: prs !== null });
   return (
-    <main ref={screen} className="flex min-h-full flex-col" data-phone-prs="true">
+    <main ref={screen} className="flex min-h-full flex-col" data-phone-list="prs" data-phone-prs="true">
       <ScreenHead
         title={t("mobile.prs.title")}
         line={prs && count > 0 ? (
@@ -108,7 +108,7 @@ function Row({ entry, showProject }: { entry: PrEntry; showProject: boolean }) {
       aria-label={t("work.row.open", { ...pullWords(pr), title: pr.title })}
       data-phone-pr={pr.key}
       data-phone-pr-reason={pr.reason.kind}
-      className="min-h-(--size-touch-target) flex-col items-stretch gap-xs rounded-none px-none py-md hover:bg-transparent active:bg-accent"
+      className="min-h-(--size-touch-target) flex-col items-stretch gap-xs rounded-none px-none py-md hover:bg-transparent"
       onClick={() => openPrPage(pr.key)}
     >
       <span className="flex w-full min-w-0 items-center gap-sm">

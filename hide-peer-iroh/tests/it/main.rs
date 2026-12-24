@@ -384,20 +384,117 @@ async fn relay_host_answering(status: &'static str, body: &'static str) -> Strin
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move { answer(&mut stream, status, body).await });
+        }
+    });
+    url
+}
+
+async fn answer<S>(stream: &mut S, status: &str, body: &str)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    // The request's head; nothing in it changes the answer.
+    let mut head = [0u8; 4096];
+    let _ = stream.read(&mut head).await;
+    let answer = format!(
+        "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(answer.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+/// The device relay's host stopped for the month, as a company that inspects
+/// TLS answers for it: with a certificate the company's own root signed
+/// (`hide-tls/tests/fixtures`).
+async fn inspected_relay_host() -> String {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+    let certificate = include_bytes!("../../../hide-tls/tests/fixtures/localhost.pem");
+    let key = include_bytes!("../../../hide-tls/tests/fixtures/localhost.key.pem");
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from_pem_slice(certificate).unwrap()],
+            PrivateKeyDer::from_pem_slice(key).unwrap(),
+        )
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let url = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
             tokio::spawn(async move {
-                // The request's head; nothing in it changes the answer.
-                let mut head = [0u8; 4096];
-                let _ = stream.read(&mut head).await;
-                let answer = format!(
-                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(answer.as_bytes()).await;
-                let _ = stream.shutdown().await;
+                // A client that refuses the certificate leaves here.
+                if let Ok(mut stream) = acceptor.accept(stream).await {
+                    answer(
+                        &mut stream,
+                        "503 Service Unavailable",
+                        "monthly limit reached",
+                    )
+                    .await;
+                }
             });
         }
     });
     url
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relay_whose_certificate_no_one_vouches_for_is_told_apart_from_one_that_is_down() {
+    let inspected = inspected_relay_host().await;
+    assert_eq!(
+        relay_state_with(Some(inspected)).await,
+        RelayState::CertificateUntrusted
+    );
+}
+
+/// The role [`a_relay_is_reached_through_a_root_the_system_trusts`] runs in
+/// a process of its own, whose environment names the company's root.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the made-up company's root in the system's trust store"]
+async fn asks_the_relay_through_the_company_root() {
+    let inspected = inspected_relay_host().await;
+    assert_eq!(
+        relay_state_with(Some(inspected)).await,
+        RelayState::MonthlyLimit
+    );
+}
+
+/// The endpoint judges the relay by the system's roots too. Linux alone
+/// takes one from a file its environment names.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_relay_is_reached_through_a_root_the_system_trusts() {
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "asks_the_relay_through_the_company_root",
+            "--ignored",
+        ])
+        .env(
+            "SSL_CERT_FILE",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../hide-tls/tests/fixtures/company-root.pem"
+            ),
+        )
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && out.contains("1 passed"), "{out}");
 }
 
 async fn relay_state_with(relay: Option<String>) -> RelayState {

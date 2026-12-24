@@ -2258,13 +2258,19 @@
             "type": "string"
           },
           "default": {}
+        },
+        "efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [
         "kind",
         "models"
       ],
-      "description": "The agent kind and each kind's model the operator last chose, kept in the\ncore's store so every start surface and every window preselects the same\npair (PRD home-device-rail D-18). A kind with no model here starts with\nits CLI's own default, and no kind at all means the first start of this\nstore."
+      "description": "The agent kind and each kind's model and effort the operator last chose,\nkept in the core's store so every start surface and every window\npreselects the same ones (PRD home-device-rail D-18). A kind with no model\nor no effort here starts with its CLI's own default, and no kind at all\nmeans the first start of this store. A store from before efforts were\nchosen has none, and an older Hide passes them by."
     },
     "AgentStartReceiptSnapshot": {
       "type": "object",
@@ -2780,6 +2786,23 @@
         "model"
       ]
     },
+    "AiModelEfforts": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "description": "The one the model runs at when a start names none."
+        },
+        "takes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The ones the model takes, none for a model that takes no effort."
+        }
+      },
+      "description": "What an agent's CLI says of one listed model's reasoning efforts."
+    },
     "AiProfileModels": {
       "type": "object",
       "properties": {
@@ -2810,6 +2833,16 @@
           "type": "object",
           "additionalProperties": {
             "type": "string"
+          }
+        },
+        "cli_default_model": {
+          "type": "string",
+          "description": "[`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's\nown account."
+        },
+        "model_efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AiModelEfforts"
           }
         },
         "models_fixed": {
@@ -2947,6 +2980,17 @@
             "type": "string"
           },
           "description": "The model a session started with a listed model records where it is\nnot the model itself (Claude Code's `resolvedModel`: `opus` runs as\n`claude-opus-5-5`), so a session's bar finds the entry its records\nname (with-hide/hide#3823)."
+        },
+        "cli_default_model": {
+          "type": "string",
+          "description": "The listed model the agent runs with when a start names none, as its\nCLI resolves the account's settings on the row's machine; absent\nwhere the CLI does not say or runs one it does not list."
+        },
+        "model_efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AiModelEfforts"
+          },
+          "description": "What the CLI says of each listed model's reasoning efforts; a model\nit says nothing of has none here."
         },
         "models_fixed": {
           "type": "boolean",
@@ -27433,6 +27477,11 @@
           "type": "string",
           "const": "relay_unreachable",
           "description": "This machine cannot reach the relay."
+        },
+        {
+          "type": "string",
+          "const": "relay_certificate_untrusted",
+          "description": "The relay answered with a certificate this machine does not trust."
         },
         {
           "type": "string",

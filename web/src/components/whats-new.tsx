@@ -2,7 +2,7 @@
 // What's new and Update history). The window opens once, on the first launch
 // of a stable version whose release names main features, over the dimmed
 // shell: a large drawing of the chosen feature (its own scene,
-// `whats-new-scenes/`, else a practice card's move, `PracticePreview`), the features with their links out of the app
+// `whats-new-scenes/`, else a small drawing, `release-moves.tsx`), the features with their links out of the app
 // (the phone apps' stores) where a feature has them, else a 체험하기 into the practice window
 // where a chapter teaches one, else a 설정에서 보기 into the Settings page that holds it, the changes and fixes folded behind 더 보기,
 // the history link and OK. The history lists every version the app knows up
@@ -16,8 +16,6 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage, type InterfaceLanguage } from "../i18n/locale";
 import { openPractice } from "../practice/channel";
 import { CHAPTERS } from "../practice/chapters";
-import type { PracticePreviewKind } from "../practice/chapter";
-import { PracticePreview, PREVIEW_CSS } from "../practice/PracticePreview";
 import { SCENES, type SceneName } from "./whats-new-scenes";
 import { STAGE_SHAPE, useSceneTime } from "./whats-new-scenes/scene";
 import { historyVersions, inLanguage, RELEASE_DRAWINGS, unseen, type ReleaseDrawing, whatsNewOffer, type Change, type Offer, type OfferHighlight, type RecordUpdate, type ReleaseEntry, type ReleaseLink, type WhatsNewRecord } from "../releases";
@@ -30,19 +28,20 @@ import { useAskHotkey } from "../askHotkey";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./ui/dialog";
+import { MOVES_CSS, ReleaseMove, type ReleaseMoveKind } from "./release-moves";
 import { RowButton } from "./ui/row-button";
 
-/** How long the window waits on a feature drawn by a practice move before it moves to the next, the move's own loop; a scene waits its own loop. */
+/** How long the window waits on a feature drawn by a release move before it moves to the next, the move's own loop; a scene waits its own loop. */
 const ADVANCE_MS = 6000;
 
-// The release file's drawing names are exactly the scenes and the practice cards' moves.
-type Drawn = PracticePreviewKind | SceneName;
+// The release file's drawing names are exactly the scenes and the release moves.
+type Drawn = ReleaseMoveKind | SceneName;
 type SameKinds = [Drawn] extends [ReleaseDrawing] ? ([ReleaseDrawing] extends [Drawn] ? true : false) : false;
 const sameKinds: SameKinds = true;
 void sameKinds;
 const isDrawing = (name: string): name is ReleaseDrawing => (RELEASE_DRAWINGS as readonly string[]).includes(name);
 const isScene = (name: string): name is SceneName => Object.hasOwn(SCENES, name);
-const isMove = (name: string): name is PracticePreviewKind => isDrawing(name) && !isScene(name);
+const isMove = (name: string): name is ReleaseMoveKind => isDrawing(name) && !isScene(name);
 const advanceMs = (drawing: string) => (isScene(drawing) ? SCENES[drawing].loopMs : ADVANCE_MS);
 
 function SceneDrawing({ name, playing }: { name: SceneName; playing: boolean }) {
@@ -51,10 +50,10 @@ function SceneDrawing({ name, playing }: { name: SceneName; playing: boolean }) 
   return <scene.Draw at={at} />;
 }
 
-/** A highlight's drawing: its feature's scene, or the practice move it names; nothing for a name this app does not have. */
+/** A highlight's drawing: its feature's scene, or the move in outline it names; nothing for a name this app does not have. */
 function Drawing({ drawing, playing }: { drawing: string; playing: boolean }) {
   if (isScene(drawing)) return <SceneDrawing name={drawing} playing={playing} />;
-  return isMove(drawing) ? <PracticePreview kind={drawing} playing={playing} large /> : null;
+  return isMove(drawing) ? <ReleaseMove kind={drawing} playing={playing} /> : null;
 }
 const chapterKnown = (id: string | null): id is string => id !== null && CHAPTERS.some((chapter) => chapter.id === id);
 /**
@@ -224,7 +223,7 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
       <DialogDescription className="sr-only">{offer.highlights.map((row) => inLanguage(row.text, language).title).join(", ")}</DialogDescription>
       {/* The picture on the left; the features, the summary line and the count in a column beside it, which scrolls alone. */}
       <div className="flex min-h-0 flex-1 items-start gap-lg overflow-hidden px-lg pt-md">
-        <style>{PREVIEW_CSS}</style>
+        <style>{MOVES_CSS}</style>
         <Stage key={`${chosen}-${current.drawing}`} drawing={current.drawing} playing />
         {/* The column is as tall as the picture: its own content never makes the window taller. */}
         <div className="relative min-w-0 flex-1 self-stretch" data-whats-new-column>
@@ -370,7 +369,7 @@ export function UpdateHistoryBody({ rows, appVersion, chosen, language, onChoose
       </nav>
       {entry ? (
         <section className="flex min-h-0 flex-col gap-md overflow-auto p-lg" data-update-history-entry={entry.version}>
-          <style>{PREVIEW_CSS}</style>
+          <style>{MOVES_CSS}</style>
           <div className="flex items-baseline gap-sm pr-xl">
             <h3 className="font-mono text-title text-foreground">{entry.version}</h3>
             <span className="text-caption text-muted-foreground">
@@ -452,7 +451,7 @@ export function WhatsNewHost({ actions }: { actions: Actions }) {
   const tryChapter = (chapter: string) => {
     close();
     closeUpdateHistory();
-    openPractice(chapter, true);
+    openPractice(chapter);
   };
   const showSettings = (tab: SettingsTab) => {
     close();

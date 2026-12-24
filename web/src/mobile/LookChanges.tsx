@@ -49,7 +49,7 @@ export function ChangesBody({ content }: { content: Changes }) {
               {foldable ? (
                 <>
                   <h2>
-                    <RowButton className="min-h-(--size-touch-target) items-start gap-sm rounded-none px-lg py-md hover:bg-transparent active:bg-accent" aria-expanded={open(file.path)} data-phone-look-fold="true" onClick={() => toggle(file.path)}>
+                    <RowButton className="min-h-(--size-touch-target) items-start gap-sm rounded-none px-lg py-md hover:bg-transparent" aria-expanded={open(file.path)} data-phone-look-fold="true" onClick={() => toggle(file.path)}>
                       <span aria-hidden="true" className="flex h-lh shrink-0 items-center text-title text-muted-foreground">
                         {open(file.path) ? <ChevronDownIcon className="size-(--size-icon)" /> : <ChevronRightIcon className="size-(--size-icon)" />}
                       </span>

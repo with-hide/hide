@@ -106,7 +106,7 @@ test("a held Ctrl or Alt goes with the next key, tapped or typed, and a key made
     for (const scale of [1.25, 1.625, 2.5]) {
       await phone.setViewportSize({ width: 320, height: 852 });
       await phone.evaluate((to) => document.documentElement.style.setProperty("--interface-scale", String(to)), scale);
-      const cut = await chooser.locator("[data-phone-chosen-key], [data-phone-offered-key], [data-phone-make-held], [data-phone-make-add]").evaluateAll((all) => all.filter((one) => {
+      const cut = await chooser.locator("[data-phone-chosen-key], [data-phone-offered-key], [data-phone-make-held], [data-phone-make-add], [data-phone-key-move], [data-phone-key-remove]").evaluateAll((all) => all.filter((one) => {
         const box = one.getBoundingClientRect();
         return one.scrollWidth > one.clientWidth || box.width < 40 || box.left < 0 || box.right > 320;
       }).map((one) => one.textContent));

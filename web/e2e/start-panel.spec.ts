@@ -1,8 +1,9 @@
 // The start panel (PRD home-device-rail B23-B33, B35) on an isolated engine
 // and hided with the fixture's `claude` shim: ⌘K's `Start an agent…`
 // opens it on any screen with the keyboard in the text box; the target is the
-// checkout in front; a start with a model runs the agent with `--model <id>`
-// and hands it the first prompt; the next open preselects the kind and model;
+// checkout in front; a start with a model and an effort runs the agent with
+// `--model <id> --effort <level>` and hands it the first prompt; the next open
+// preselects the kind, model and effort; the default names what it runs;
 // Esc keeps what was written until a start spends it.
 
 import { expect, test, type Page } from "@playwright/test";
@@ -29,7 +30,7 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
   const fixture = await startFixture();
   let daemon: Daemon | null = null;
   try {
-    daemon = await startHided(fixture, "start-panel");
+    daemon = await startHided(fixture, "start-panel", undefined, { HIDE_E2E_MODEL_LABELS: "1" });
     const last = new Map<string, Record<string, unknown>>();
     countSent(page, last);
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
@@ -69,9 +70,21 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
     // B27: the model menu is the chosen kind's catalog; B28 waits for it (Claude's is its aliases).
     const model = panel.locator("[data-agent-model-kind]");
     await expect(model).toBeEnabled({ timeout: 20_000 });
+    // The default says what the CLI said it runs, and the effort's follows the model chosen.
+    const effort = panel.locator("[data-agent-effort]");
+    await expect(model).toHaveText("Default · Opus 5.5");
+    await expect(effort).toHaveText("Default · high");
+    await model.click();
+    await expect(page.locator("[data-agent-model-option]")).toHaveText(["Default · Opus 5.5", "Opus 5.5", "Sonnet 5.5"]);
+    await page.locator('[data-agent-model-option="sonnet"]').click();
+    await expect(effort).toHaveText("Default · medium");
+    await effort.click();
+    await page.locator('[data-agent-effort-option="xhigh"]').click();
+    await expect(effort).toHaveText("xhigh");
     await model.click();
     await page.locator('[data-agent-model-option="opus"]').click();
     await expect(model).toHaveAttribute("data-agent-model", "opus");
+    await screenshot(page, "start-panel-effort");
     // The closed menu hands the keyboard back to its trigger a moment later;
     // typing before that lands puts the next ⏎ on the trigger, which reopens it.
     await expect(model).toBeFocused();
@@ -82,7 +95,7 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
 
     // The panel is done: closed, and its text spent.
     await expect(panel).toHaveCount(0, { timeout: 30_000 });
-    expect(last.get("agent_start_in_checkout")).toMatchObject({ provider: "claude", model: "opus", prompt: "첫 지시 확인용 문장" });
+    expect(last.get("agent_start_in_checkout")).toMatchObject({ provider: "claude", model: "opus", effort: "xhigh", prompt: "첫 지시 확인용 문장" });
     expect(String(last.get("agent_start_in_checkout")?.request_id)).toMatch(/^start-[A-Za-z0-9_-]+$/);
 
     // B24: the center went to the new pane, which runs the agent with the model, the default 전부 허용 option and
@@ -99,12 +112,13 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
     // stand-in was given, not from the line the shell echoes.
     await expect
       .poll(() => paneArguments(fixture.root, pane).at(-1), { timeout: 30_000 })
-      .toEqual(["--dangerously-skip-permissions", "--settings", '{"skipDangerousModePermissionPrompt":true}', "--model", "opus", "--", "첫 지시 확인용 문장"]);
+      .toEqual(["--dangerously-skip-permissions", "--settings", '{"skipDangerousModePermissionPrompt":true}', "--model", "opus", "--effort", "xhigh", "--", "첫 지시 확인용 문장"]);
 
-    // B29: the next open preselects the kind and its model, with no 최근 mark, and the text is empty.
+    // B29: the next open preselects the kind with its model and effort, with no 최근 mark, and the text is empty.
     await openFromPalette(page);
     await expect(panel.locator("[data-agent-kind]")).toHaveAttribute("data-agent-kind", "claude");
     await expect(panel.locator("[data-agent-model-kind]")).toHaveAttribute("data-agent-model", "opus", { timeout: 20_000 });
+    await expect(panel.locator("[data-agent-effort]")).toHaveAttribute("data-agent-effort", "xhigh");
     await expect(panel).not.toContainText("최근");
     await expect(page.locator("[data-start-text]")).toHaveValue("");
 

@@ -80,6 +80,7 @@ describe("phoneProblem", () => {
 
   it("names a relay that is down or refused, with the one thing to do about it", () => {
     expect(problem({ relay: { state: "retrying" } })).toEqual({ text: "중계에 닿지 않아요 · 다시 시도 중", action: "retry" });
+    expect(problem({ relay: { state: "retrying", reason: "relay_certificate_untrusted" } })).toEqual({ text: "이 컴퓨터가 중계의 인증서를 신뢰하지 않아요 · 회사 보안 프로그램을 쓴다면 담당자에게 문의하세요", action: "retry" });
     expect(problem({ relay: { state: "refused", reason: "daily_limit" } })).toEqual({ text: "오늘의 중계 데이터 상한에 닿았어요", action: "retry" });
     expect(problem({ relay: { state: "refused", reason: "unsupported_version" } })?.action).toBe("update");
     expect(problem({ relay: { state: "refused", reason: "something_new" } })?.text).toBe("중계가 연결을 거부했어요 · 다시 시도 중");

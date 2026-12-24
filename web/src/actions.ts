@@ -34,7 +34,8 @@ import {
   type CloseWatch,
   type CloseWatchFrame,
 } from "./buffers";
-import { createCatalogObserver, type AgentKind, type ProviderKind } from "./agentPicker";
+import { projectAt, startCatalog } from "./agentProfiles";
+import { createCatalogObserver, launchToSend, selectKind, type AgentKind, type Launch, type ProviderKind } from "./agentPicker";
 import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./close";
 import { diagnosticsInputOf, diagnosticsText, draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
@@ -170,6 +171,11 @@ export type OverviewGraphChange =
 /** The `device_id` an event carries: none for the core's own node, which the core takes as the default. */
 function deviceField(device: string, node: string): { device_id?: string } {
   return device === node || device === "" ? {} : { device_id: device };
+}
+
+/** The model and effort a start event carries: a field left out is the agent CLI's own default. */
+function launchFields(launch: Launch | null): { model?: string; effort?: string } {
+  return { ...(launch?.model ? { model: launch.model } : {}), ...(launch?.effort ? { effort: launch.effort } : {}) };
 }
 
 /** What the operator does to one row (`suggestion_action`). */
@@ -2358,7 +2364,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       target: { checkoutPath: string };
       deviceId?: string;
       provider: AgentKind;
-      model?: string | null;
+      /** The model and effort chosen (`launchToSend`); null where the surface offers no choice of them. */
+      launch: Launch | null;
       prompt?: string | null;
       requestId?: string;
       /** The profile the operator picked in the start panel; absent lets the core pick (PRD agent-profiles D-32). */
@@ -2379,7 +2386,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
           checkout_path: request.target.checkoutPath,
           ...(request.deviceId ? deviceField(request.deviceId, localDeviceId(rest())) : {}),
           provider: request.provider,
-          ...(request.model ? { model: request.model } : {}),
+          ...launchFields(request.launch),
           ...(request.prompt ? { prompt: request.prompt } : {}),
           ...(request.requestId ? { request_id: request.requestId } : {}),
           ...(request.profile ? { profile: request.profile } : {}),
@@ -2457,7 +2464,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** An agent started on a pull request's branch with `prompt` (D-12); it reports through `task_operation`. */
-    delegatePullRequest(workspace: { id: string; device_id: string }, prNumber: number, provider: ProviderKind, model: string | null, prompt: string, startKind: "agent_start" | "worktree_create", intent?: "review") {
+    delegatePullRequest(workspace: { id: string; device_id: string }, prNumber: number, provider: ProviderKind, launch: Launch, prompt: string, startKind: "agent_start" | "worktree_create", intent?: "review") {
       // A start on this machine comes forward through the core's follow, as
       // `createWorktree`'s does; a device's is opened once listed (`followStartedPane`).
       // A pre-check carries its request on a device too: the core follows
@@ -2465,7 +2472,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const local = workspace.device_id === localDeviceId(rest());
       const requestId = local || intent === "review" ? startRequestId() : null;
       if (requestId && local) beginOpening({ startRequestId: requestId, startKind });
-      dispatch({ schema_version: 2, kind: "pr_delegate", payload: { workspace_id: workspace.id, pr_number: prNumber, provider, ...(model ? { model } : {}), prompt, ...(requestId ? { request_id: requestId } : {}), ...(intent ? { intent } : {}) } });
+      dispatch({ schema_version: 2, kind: "pr_delegate", payload: { workspace_id: workspace.id, pr_number: prNumber, provider, ...launchFields(launch), prompt, ...(requestId ? { request_id: requestId } : {}), ...(intent ? { intent } : {}) } });
     },
 
     /**
@@ -2742,12 +2749,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     takeOverMission(missionId: string, request?: { requestId: string; confirmOnly: boolean }) {
       const mission = rest()?.missions?.items.find((row) => row.id === missionId);
       if (!mission) return diagnostic(`mission_take: no mission ${missionId}`);
-      const provider = takeOverProvider(mission, rest()?.ui_state?.agent_start);
+      const start = rest()?.ui_state?.agent_start;
+      const provider = takeOverProvider(mission, start);
+      const remembered = selectKind(provider, start);
       this.startAgent({
         target: { checkoutPath: mission.checkout_path },
         ...(mission.device_id !== localDeviceId(rest()) ? { deviceId: mission.device_id } : {}),
         provider,
-        model: rest()?.ui_state?.agent_start?.models?.[provider] ?? null,
+        launch: launchToSend(remembered, startCatalog(rest(), provider, { deviceId: mission.device_id, workspaceId: projectAt(rest(), mission.device_id, mission.checkout_path) })),
         prompt: takeOverPrompt(mission),
         ...request,
       });
@@ -4030,7 +4039,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       branch: string;
       baseBranch: string | null;
       agentKind: string | null;
-      model?: string | null;
+      /** The model and effort chosen (`launchToSend`); null where the surface offers no choice of them. */
+      launch: Launch | null;
       purpose: string | null;
       taskKey?: string | null;
       prompt?: string | null;
@@ -4056,7 +4066,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
           branch: request.branch,
           base_branch: request.baseBranch,
           agent_kind: request.agentKind,
-          ...(request.model ? { model: request.model } : {}),
+          ...launchFields(request.launch),
           purpose: request.purpose,
           ...(request.taskKey ? { task_key: request.taskKey } : {}),
           ...(request.prompt ? { prompt: request.prompt } : {}),

@@ -59,8 +59,9 @@ test("a session opened far down a list comes back to the row it was opened from"
 
 test("once folded or cut short under the reader, the list stands where it is and only the person moves it", async ({ page, relay }) => {
   await expect(resting(page)).toHaveCount(107);
-  const scrolled = () => page.evaluate(() => Math.round(document.scrollingElement!.scrollTop));
-  await page.evaluate(() => window.scrollTo(0, 300));
+  const list = page.locator("[data-phone-scroller]");
+  const scrolled = () => list.evaluate((box) => Math.round(box.scrollTop));
+  await list.evaluate((box) => box.scrollTo(0, 300));
   await expect.poll(scrolled).toBe(300);
   await page.locator('[data-phone-fold="resting"]').tap();
   await expect(resting(page)).toHaveCount(0);
@@ -72,8 +73,8 @@ test("once folded or cut short under the reader, the list stands where it is and
   await expect(page.locator('[data-phone-group="working"] [data-phone-agent]')).toHaveCount(12);
   expect(await scrolled()).toBe(cut);
   // A scroll no finger made, such as a tap on the phone's status bar.
-  await page.evaluate(() => window.scrollTo(0, 200));
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await list.evaluate((box) => box.scrollTo(0, 200));
+  await list.evaluate((box) => box.scrollTo(0, 0));
   await quietFor(page, 300, "nothing brings the list back down");
   expect(await scrolled()).toBe(0);
 });

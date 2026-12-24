@@ -184,9 +184,10 @@ fn manifest(root: &Path, release: &KitRelease, base: &str, bounds: &Bounds) -> R
         }
     }
     let url = format!("{base}/{}", CONTRACT.manifest);
-    let mut response = agent(&url, bounds).get(&url).call().context(
-        "The release's device download manifest could not be downloaded; check the network and release availability",
-    )?;
+    let mut response = agent(&url, bounds)
+        .get(&url)
+        .call()
+        .map_err(|error| unreached(error, "The release's device download manifest"))?;
     let mut bytes = Vec::new();
     response
         .body_mut()
@@ -374,13 +375,25 @@ fn remove_slot(path: &Path) -> Result<()> {
 /// The release's HTTPS client within `bounds`, with at most five redirects
 /// (a release asset redirects to its storage).
 fn agent(url: &str, bounds: &Bounds) -> ureq::Agent {
-    hide_kit::https::agent(url, Some(bounds.whole), bounds.stall)
+    hide_tls::https::download_agent(url, Some(bounds.whole), bounds.stall)
+}
+
+/// Why `what` did not come, with what to check: the network is the wrong
+/// place to look when the server's certificate was refused.
+fn unreached(error: ureq::Error, what: &str) -> anyhow::Error {
+    let check = if hide_tls::certificate_refused(&error) {
+        "this computer does not trust the certificate the server answered with; if a company security program inspects this network, its root certificate has to be trusted on this computer"
+    } else {
+        "check the network and release availability"
+    };
+    anyhow::Error::new(error).context(format!("{what} could not be downloaded; {check}"))
 }
 
 fn download(url: &str, bundle: &Bundle, target: &Path, bounds: &Bounds) -> Result<()> {
-    let mut response = agent(url, bounds).get(url).call().context(
-        "The matching release's device asset could not be downloaded; check the network and release availability",
-    )?;
+    let mut response = agent(url, bounds)
+        .get(url)
+        .call()
+        .map_err(|error| unreached(error, "The matching release's device asset"))?;
     let mut source = response.body_mut().as_reader().take(bundle.size + 1);
     let mut file = private::create_new_file(target)?;
     let mut hash = Sha256::new();
