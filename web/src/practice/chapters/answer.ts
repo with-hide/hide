@@ -16,18 +16,17 @@ export default chapter<AnswerModel>({
   version: 1,
   since: "1.2.12",
   world: ANSWER_WORLD,
-  quest: true,
   preview: "rows",
   steps: [
     // The row in 내 차례, as on any day: the question waits for the learner.
-    { id: "row", target: `[data-agent-open="${ASKING}"]`, side: "right", scene: 1200 },
+    { id: "row", target: `[data-agent-open="${ASKING}"]`, scene: 1200 },
     // The same question on the phone, at the foot of the agent's conversation.
-    { id: "phone", target: `${PHONE} [data-phone-ask]`, side: "left" },
-    { id: "pick", quest: true, target: `${PHONE} [data-phone-ask-choice="2"]`, side: "left", gesture: { click: true }, done: picked },
-    { id: "answer", quest: true, target: `${PHONE} [data-phone-ask-send]`, side: "left", gesture: { click: true }, done: answered },
+    { id: "phone", target: `${PHONE} [data-phone-ask]` },
+    { id: "pick", quest: true, target: `${PHONE} [data-phone-ask-choice="2"]`, gesture: { click: true }, done: picked },
+    { id: "answer", quest: true, target: `${PHONE} [data-phone-ask-send]`, gesture: { click: true }, done: answered },
     // The agent's own screen takes ↓ and Enter a moment later, and the agent goes on.
-    { id: "keys", target: `[data-pane-view="${ASKING}"]`, side: "right", wait: true, done: moved },
-    { id: "running", target: `${PHONE} [data-phone-activity]`, side: "left" },
-    { id: "end", target: PHONE, side: "left" },
+    { id: "keys", target: `[data-pane-view="${ASKING}"]`, wait: true, done: moved },
+    { id: "running", target: `${PHONE} [data-phone-activity]` },
+    { id: "end", target: PHONE },
   ],
 });

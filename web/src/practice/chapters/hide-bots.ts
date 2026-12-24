@@ -26,20 +26,19 @@ export default chapter<HideBotsModel>({
   resumeStep: () => 0,
   since: "1.5.1",
   world: HIDE_BOTS_WORLD,
-  quest: true,
   preview: "rows",
   steps: [
     // The room is seen first: the bot's one lasting conversation in the middle.
-    { id: "room", target: "[data-desk-chat-column]", side: "right", scene: 1500 },
+    { id: "room", target: "[data-desk-chat-column]", scene: 1500 },
     // Yesterday's answer opened a thread for the work; its line is all this chapter shows of threads.
-    { id: "line", target: "[data-desk-line]", side: "bottom" },
-    { id: "panel", target: "[data-room-panel-tabs]", side: "left" },
+    { id: "line", target: "[data-desk-line]" },
+    { id: "panel", target: "[data-room-panel-tabs]" },
     // Another agent picked waits for the next message, which opens its session with the conversation handed over (mission-163).
-    { id: "switch", quest: true, target: AGENT, side: "left", gesture: { pick: { at: AGENT, path: [`[data-desk-agent="${SWITCH_TO}"]`] } }, done: switched },
+    { id: "switch", quest: true, target: AGENT, gesture: { pick: { at: AGENT, path: [`[data-desk-agent="${SWITCH_TO}"]`] } }, done: switched },
     // The bot's tile brings the box back when the room was left.
-    { id: "write", target: BOX, side: "inside", gesture: { type: { input: BOX, words: "practice.hide-bots.world.request", open: `[data-sidebar-bot="${ROOM}"]` } } },
-    { id: "post", quest: true, target: "[data-desk-composer-send]", side: "left", gesture: { click: true }, done: posted },
+    { id: "write", target: BOX, gesture: { type: { input: BOX, words: "practice.hide-bots.world.request", open: `[data-sidebar-bot="${ROOM}"]` } } },
+    { id: "post", quest: true, target: "[data-desk-composer-send]", gesture: { click: true }, done: posted },
     // Codex's session opens with the conversation so far, and answers from the plan Claude made yesterday.
-    { id: "handed", target: "[data-desk-chat-column]", side: "right", wait: true, done: replied },
+    { id: "handed", target: "[data-desk-chat-column]", wait: true, done: replied },
   ],
 });
