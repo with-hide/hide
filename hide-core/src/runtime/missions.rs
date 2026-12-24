@@ -177,7 +177,7 @@ pub struct MissionView {
 /// waiting for the Conductor's turn, or typed without the engine confirming it
 /// arrived, kept until the operator sends it again. A typed answer takes
 /// its decision away, so it has no state of its own.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerState"))]
@@ -209,7 +209,7 @@ pub struct AnswerView {
 /// quiet period after either, or a menu of its own waits; every other wait ends on its own and has no word.
 /// `Forced` is the press of `지금 보내기`, until the doorbell types it or
 /// finds text in the input and gives the earlier reason back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerHold"))]
@@ -489,6 +489,7 @@ fn node_work(
     mission: &Mission,
     view: &NodeView,
     row_activity: Option<crate::model::TurnPhase>,
+    own_work_left: bool,
     stopped: Option<&crate::mission_health::WorkerStopped>,
     gone_since: Option<u64>,
 ) -> Option<NodeWork> {
@@ -510,7 +511,9 @@ fn node_work(
         WorkerLife::Running => match (row_activity?, &mission.halt) {
             (crate::model::TurnPhase::Working, _) => Some(NodeWork::Working),
             (crate::model::TurnPhase::Unknown, _) => None,
-            // The operator stopped the mission, and its worker rests.
+            // The operator stopped the mission, and its worker rests, with
+            // no work of its own left running.
+            (crate::model::TurnPhase::Waiting, Some(_)) if own_work_left => Some(NodeWork::Working),
             (_, Some(halt)) => Some(NodeWork::Stopped {
                 cause: None,
                 since_unix_ms: halt.since_unix_ms,
@@ -7008,7 +7011,7 @@ impl Runtime {
     /// What `ViewsMadeFrom::rows_and_holds` compares while a mission runs,
     /// zero with none running: each open mission's workers' and checkers'
     /// rows as a node's `work` reads them, their activity
-    /// (`worker_activity`) and what they say of a stop
+    /// (`worker_row`) and what they say of a stop
     /// (`worker_row_stopped`) and what they ask the operator
     /// (`mission_asks::worker_raise`), with when a warning judgment first saw
     /// each stop (`stop_clock`), and the doorbell's holds by the operator's
@@ -7065,21 +7068,9 @@ impl Runtime {
         // A stopped mission names who is not at rest and what its going on
         // waits on, which rows no node reads decide too.
         for (id, halt) in self.halt_views() {
-            id.hash(&mut hasher);
-            format!("{halt:?}").hash(&mut hasher);
+            (id, halt).hash(&mut hasher);
         }
         hasher.finish()
-    }
-
-    /// Where a mission registration's agent's turn stands, as its node's
-    /// `work` reads it: none while its machine does not answer, since a
-    /// device that dropped keeps its last rows and they no longer say what
-    /// the agent does (a row Hide cannot see says nothing).
-    fn worker_activity(
-        &self,
-        record: &crate::coordination::AgentRecord,
-    ) -> Option<crate::model::TurnPhase> {
-        self.worker_row(record).map(|row| row.turn.phase)
     }
 
     /// A mission registration's agent row: none while its machine does not
@@ -7428,7 +7419,10 @@ impl Runtime {
                 };
                 view.gate = self.gate_view(mission, node, view.plan.as_ref());
                 view.waiting_on = waiting_on(mission, &view, &lines);
-                let activity = record.and_then(|record| self.worker_activity(record));
+                let row = record.and_then(|record| self.worker_row(record));
+                let activity = row.map(|row| row.turn.phase);
+                let own_work_left =
+                    row.is_some_and(|row| super::mission_halt::own_work_left(row.turn.waits_on));
                 // The map draws a stop, and a worker gone, from when a
                 // warning judgment first saw it (`stop_clock`), so not
                 // before one did.
@@ -7458,7 +7452,7 @@ impl Runtime {
                     pulls.of(node),
                     &operator_waits,
                 );
-                view.work = node_work(mission, &view, activity, stopped, clock);
+                view.work = node_work(mission, &view, activity, own_work_left, stopped, clock);
                 view
             })
             .collect();

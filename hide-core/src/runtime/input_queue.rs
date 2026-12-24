@@ -214,6 +214,11 @@ impl Runtime {
         id: Option<u64>,
         observation: &delivery::Observation,
     ) -> Result<(), Hold> {
+        // A line that waited for its turn waits for a stopped mission to go
+        // on too; one the operator sends now is their own press.
+        if id.is_none() {
+            self.line_clear(&observation.actor)?;
+        }
         if self.input_queue.queues.starts(pane, id) {
             crate::delivery::doorbell::takes_keys(observation)
         } else {
@@ -838,7 +843,9 @@ impl Runtime {
         let actor = observation.actor.clone();
         let line_id = line.id;
         let kind = self.composer_kind(&actor.pane_id);
-        let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Typing {
+        let write = move |still: &dyn Fn() -> Result<(), &'static str>,
+                          clear: &dyn Fn() -> Result<crate::engine::Clear, &'static str>|
+              -> Typing {
             // Off the lock: nothing is typed before the file says the line
             // is on its way; a save that failed types nothing.
             if let Some(saved) = &saved
@@ -865,13 +872,15 @@ impl Runtime {
                 crate::operator_input::Typed::AtRest {
                     text: &words,
                     agent: &kind,
+                    clear,
                 },
                 &|| still().map(|()| engine.clone()),
             );
             typing_of(written)
         };
         let Some(context) = self.worker_context.clone() else {
-            let typed = write(&|| Ok(()));
+            let clear = self.queued_clear(&observation.actor, id);
+            let typed = write(&|| Ok(()), &|| clear);
             self.ingest_typed_line(pane, line_id, typed, seq);
             return true;
         };
@@ -892,7 +901,12 @@ impl Runtime {
                         .map(|_| ())
                         .ok_or("moved")
                 };
-                let typed = write(&still);
+                let clear = || {
+                    let runtime = context.runtime.upgrade().ok_or("closed")?;
+                    let runtime = lock(&runtime);
+                    runtime.queued_clear(&actor, id)
+                };
+                let typed = write(&still, &clear);
                 apply_queue(&context, move |runtime| {
                     runtime.ingest_typed_line(&pane_key, line_id, typed, seq)
                 });
@@ -901,6 +915,19 @@ impl Runtime {
             self.ingest_queued_line(pane, line_id, Sent::NotNow, seq);
         }
         true
+    }
+
+    /// The last look before a waiting line's words: the head of a line waits
+    /// for a stopped mission, and one the operator sends now (`id`) does not.
+    fn queued_clear(
+        &self,
+        actor: &crate::delivery::Actor,
+        id: Option<u64>,
+    ) -> Result<crate::engine::Clear, &'static str> {
+        match id {
+            Some(_) => Ok(crate::engine::Clear::by_operator()),
+            None => self.line_clear(actor).map_err(Hold::code),
+        }
     }
 
     /// A line's write came back: the words the terminal's input was read to

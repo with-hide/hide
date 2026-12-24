@@ -1759,7 +1759,8 @@ fn type_first_prompt(
         pane_id: pane_id.to_owned(),
         raw_pane_id: pane_id.to_owned(),
     };
-    match ladder::deliver(engine, &target, prompt) {
+    // The operator started this agent and wrote its prompt.
+    match ladder::deliver(engine, &target, prompt, crate::engine::Clear::by_operator()) {
         Delivered::Sent(_) => Launch::Started(None),
         Delivered::NotYet(cause) => waiting(cause),
         Delivered::Lost(cause) => failed(cause.to_owned()),

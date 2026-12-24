@@ -1433,7 +1433,7 @@ pub(crate) struct TurnAnswer {
 
 /// Why the operator's last answer from the banner did not reach the
 /// Conductor (B28, B39).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionAnswerFailure"))]
@@ -2371,6 +2371,19 @@ pub(crate) fn is_zero_u64(value: &u64) -> bool {
 }
 
 impl Mission {
+    /// The mission stood stopped from `since` to `now`: the deadline of each
+    /// waiting node not settled yet moves on by as long.
+    pub(crate) fn waits_paused(&mut self, since: u64, now: u64) {
+        for (plan, state) in self.blueprint.nodes.iter_mut().zip(&self.nodes) {
+            if plan.kind == NodeKind::Wait
+                && !matches!(state.status, NodeStatus::Done | NodeStatus::Dropped)
+                && let Some(until) = &mut plan.wait_until_unix_ms
+            {
+                *until = until.saturating_add(now.saturating_sub(since));
+            }
+        }
+    }
+
     /// The (checker registration, Conductor) pairs of `node`: the checkers
     /// bound to its lines, each with this mission's Conductor. A letter from
     /// one to the other is what `hide mission show <node>` lists for its

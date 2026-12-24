@@ -3880,9 +3880,7 @@ impl Runtime {
     ) -> Result<Observation, crate::delivery::doorbell::Hold> {
         // The operator stopped its mission: a letter and a notice wait as
         // they are until the mission goes on.
-        if self.halt_holds_bell(recipient) {
-            return Err(crate::delivery::doorbell::Hold::Halted);
-        }
+        self.line_clear(recipient)?;
         self.delivery_bell_verdict_past_halt(recipient, patience, now)
     }
 
@@ -3996,12 +3994,10 @@ impl Runtime {
         id: &str,
         observed: &Observation,
         reserved: Option<u8>,
-    ) -> Result<(), crate::delivery::doorbell::Hold> {
+    ) -> Result<crate::engine::Clear, crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let current = self.delivery_pane_unmoved(observed)?;
-        if self.halt_holds_bell(&observed.actor) {
-            return Err(Hold::Halted);
-        }
+        let clear = self.line_clear(&observed.actor)?;
         if self.input_queue_holds_bell(current) {
             return Err(Hold::Queued);
         }
@@ -4024,7 +4020,8 @@ impl Runtime {
                 })
             })
             .ok_or(Hold::Letter)?;
-        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)
+        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)?;
+        Ok(clear)
     }
 
     pub(crate) fn delivery_watch_work(&mut self) -> Vec<crate::delivery::worker::WatchWork> {
@@ -4143,6 +4140,7 @@ impl Runtime {
                     folder,
                     asking,
                     rests,
+                    held: self.halt_holds(&watch.target),
                 }
             })
             .collect()

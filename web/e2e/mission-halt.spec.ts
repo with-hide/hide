@@ -67,8 +67,9 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await screenshot(page, "mission-halt-running");
 
     /** What was typed into a pane since `from`. */
-    const typed = (one: string, from = 0) => fs.readFileSync(paneInputLog(fixture.root, one)).subarray(from).toString("utf8");
-    const length = (one: string) => fs.statSync(paneInputLog(fixture.root, one)).size;
+    const input = (one: string) => (fs.existsSync(paneInputLog(fixture.root, one)) ? fs.readFileSync(paneInputLog(fixture.root, one)) : Buffer.alloc(0));
+    const typed = (one: string, from = 0) => input(one).subarray(from).toString("utf8");
+    const length = (one: string) => input(one).length;
     const before = { lead: length(lead), worker: length(pane) };
     await map.locator("[data-mission-halt-stop]").click();
     await expect(head.locator('[data-mission-pill="halted"]')).toHaveText("멈춤");

@@ -1353,6 +1353,7 @@ impl Runtime {
                     crate::operator_input::Typed::AtRest {
                         text: &text,
                         agent: &agent,
+                        clear: &|| Ok(crate::engine::Clear::by_operator()),
                     }
                 } else {
                     crate::operator_input::Typed::Words {

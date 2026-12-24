@@ -2561,10 +2561,6 @@ impl Runtime {
         let Ok(ledger) = self.delivery_state() else {
             return false;
         };
-        // The operator stopped its mission: its quiet is theirs.
-        if self.halt_holds(target) {
-            return true;
-        }
         let Some(agent) = ledger
             .agents
             .iter()

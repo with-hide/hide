@@ -652,6 +652,8 @@ pub(crate) struct WatchWork {
     /// unless it asks, no warning is due while it rests, and its quiet counts
     /// from the rest's end (`watch::tick`).
     pub rests: bool,
+    /// The operator holds the target's mission stopped (`watch::Reading::held`).
+    pub held: bool,
 }
 
 /// The node whose files hold a watched session's conversation, through its
@@ -675,6 +677,7 @@ fn read_activity(work: WatchWork) -> watch::Reading {
         gone: work.gone,
         asking: work.asking,
         rests: work.rests,
+        held: work.held,
     };
     if work.gone {
         return reading;
@@ -2050,6 +2053,7 @@ fn current(
         }
         Effect::BellAttempt { id, observed, .. } => lock(runtime)
             .delivery_bell_current(id, observed, None)
+            .map(|_| ())
             .map_err(|_| "doorbell_observation_changed".into()),
         _ => Ok(()),
     }
@@ -2438,6 +2442,7 @@ mod tests {
                     folder: None,
                     asking: false,
                     rests: false,
+                    held: false,
                 })
                 .collect();
             let readings: Vec<_> = group_targets(work)
@@ -3495,6 +3500,7 @@ mod tests {
             gone: false,
             asking: false,
             rests: false,
+            held: false,
         }
     }
 

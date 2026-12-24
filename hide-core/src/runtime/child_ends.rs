@@ -243,11 +243,10 @@ impl Runtime {
             if parties.include(&record.id, &record.actor) {
                 continue;
             }
-            // The operator stopped the mission it works for: it did not end
-            // its work without a word.
-            if self.halt_holds(&record.actor) {
-                continue;
-            }
+            // The operator stopped the mission it works for: an end their
+            // stop made is nothing its parent is told, and any other waits
+            // for the mission to go on.
+            let halted = self.halt_holds(&record.actor);
             let row = row_of(record);
             if let Some(row) = row {
                 let mut checkpoint = self.turns.checkpoint(row);
@@ -283,6 +282,7 @@ impl Runtime {
                                 end: how,
                                 at: rested_at.unwrap_or(now),
                                 spoke: report.spoke_at(began_at).is_some(),
+                                cut: halted && how == SessionEnd::Interrupted,
                             },
                         ));
                     }
@@ -292,9 +292,12 @@ impl Runtime {
                     checkpoints.insert(record.id.clone(), checkpoint);
                 }
             }
-            let Some(end) = record.end.filter(|end| !end.spoke) else {
+            let Some(end) = record.end.filter(|end| !end.spoke && !end.cut) else {
                 continue;
             };
+            if halted {
+                continue;
+            }
             if busy.contains(record.id.as_str()) {
                 continue;
             }
@@ -461,6 +464,7 @@ impl Runtime {
             end: SessionEnd::Exited,
             at: crate::observed::now_unix_ms(),
             spoke: turn_end::spoke(record, began_at),
+            cut: false,
         })
     }
 
@@ -698,6 +702,7 @@ mod tests {
             end: SessionEnd::Done,
             at: turn,
             spoke: false,
+            cut: false,
         }
     }
 

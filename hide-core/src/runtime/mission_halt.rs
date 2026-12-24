@@ -45,7 +45,7 @@ use crate::missions::{Answer, AnswerFailure, Mission, MissionStatus, NodeStatus}
 use crate::model::{InterfaceLanguage, TurnEnd, TurnPhase, TurnWait};
 
 /// A stopped mission as the screens and `hide mission show` draw it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionHalt"))]
 pub struct HaltView {
     /// Names the stop: what `mission_go_on` answers.
@@ -55,12 +55,15 @@ pub struct HaltView {
     /// Why the words of the last press did not reach the Conductor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<AnswerFailure>,
+    /// The operator's words no turn took yet, which the box starts with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<String>,
     /// The agents not at rest under the stop, each with why.
     pub moving: Vec<HaltMovingView>,
 }
 
 /// How far the mission is on its way to going on.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "at", rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionHaltStage"))]
@@ -82,7 +85,7 @@ pub enum HaltStageView {
 }
 
 /// What a mission going on with words waits on.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionHaltPlan"))]
@@ -104,7 +107,7 @@ pub enum HaltPlan {
 }
 
 /// One agent of a stopped mission that is not at rest.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionHaltMoving"))]
 pub struct HaltMovingView {
     pub agent_id: String,
@@ -116,7 +119,7 @@ pub struct HaltMovingView {
 }
 
 /// Why an agent of a stopped mission is not at rest.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, schemars(rename = "MissionHaltMovingWhy"))]
@@ -157,6 +160,18 @@ pub(super) fn words_line(words: &str, language: InterfaceLanguage) -> String {
     format!("{tag} {words}")
 }
 
+/// Every line the words may have been typed as, whatever the interface
+/// language was then, for the Conductor's own record of them.
+fn words_lines(words: &str) -> [String; 4] {
+    [
+        InterfaceLanguage::Korean,
+        InterfaceLanguage::English,
+        InterfaceLanguage::Japanese,
+        InterfaceLanguage::SimplifiedChinese,
+    ]
+    .map(|language| words_line(words, language))
+}
+
 /// The question a Hide Bot thread's conversation draws over the words.
 fn words_question(language: InterfaceLanguage) -> &'static str {
     match language {
@@ -183,19 +198,32 @@ fn own_agents(mission: &Mission) -> impl Iterator<Item = &str> {
         }))
 }
 
+/// The registrations by id, so a chain of parents costs its length.
+type ById<'a> = HashMap<&'a str, &'a AgentRecord>;
+
+fn by_id(ledger: &Ledger) -> ById<'_> {
+    ledger
+        .agents
+        .iter()
+        .map(|record| (record.id.as_str(), record))
+        .collect()
+}
+
 /// `record` and every registration above it, nearest first; bounded by the
 /// ledger, which a hand-edited loop cannot outrun.
-fn above<'a>(ledger: &'a Ledger, record: &'a AgentRecord) -> impl Iterator<Item = &'a AgentRecord> {
+fn above<'a>(
+    ledger: &'a ById<'a>,
+    record: &'a AgentRecord,
+) -> impl Iterator<Item = &'a AgentRecord> {
     std::iter::successors(Some(record), |record| {
-        let parent = record.parent.as_deref()?;
-        ledger.agents.iter().find(|one| one.id == parent)
+        ledger.get(record.parent.as_deref()?).copied()
     })
-    .take(ledger.agents.len())
+    .take(ledger.len())
 }
 
 /// Whether `record` is one of `mission`'s: its Conductor, a worker or
 /// checker of its nodes, or an agent one of those started.
-fn belongs(mission: &Mission, ledger: &Ledger, record: &AgentRecord) -> bool {
+fn belongs(mission: &Mission, ledger: &ById<'_>, record: &AgentRecord) -> bool {
     above(ledger, record)
         .any(|one| conducts(mission, one) || own_agents(mission).any(|id| id == one.id))
 }
@@ -216,6 +244,12 @@ struct Member<'a> {
     pane: String,
     record: Option<&'a AgentRecord>,
     conductor: bool,
+}
+
+/// Whether an agent whose turn is over still has work of its own running:
+/// under a stop it is not at rest, in the box and on its node alike.
+pub(super) fn own_work_left(waits_on: Option<TurnWait>) -> bool {
+    matches!(waits_on, Some(TurnWait::Background | TurnWait::Subagents))
 }
 
 impl Runtime {
@@ -243,6 +277,7 @@ impl Runtime {
             .iter()
             .rev()
             .find(|record| !record.ended && record.actor.same_identity(actor))?;
+        let ledger = &by_id(ledger);
         halted
             .into_iter()
             .find(|(mission, _)| belongs(mission, ledger, record))
@@ -261,6 +296,27 @@ impl Runtime {
     pub(super) fn halt_holds_bell(&self, actor: &Actor) -> bool {
         self.halted_by(actor)
             .is_some_and(|(_, halt, conductor)| halt.holds(conductor) || halt.telling().is_some())
+    }
+
+    /// The last look before a line of Hide's is typed to `actor`: a bell, a
+    /// status ring, a brief typed again, an answer, or the operator's own
+    /// line that waits for its rest. Every way a line is typed asks for the
+    /// answer (`PromptBy::Letter`), so none can go past a stop.
+    pub(crate) fn line_clear(
+        &self,
+        actor: &Actor,
+    ) -> Result<crate::engine::Clear, crate::delivery::doorbell::Hold> {
+        crate::engine::Clear::unless(self.halt_holds_bell(actor))
+            .ok_or(crate::delivery::doorbell::Hold::Halted)
+    }
+
+    /// The last look before the brief of an agent `caller` started for its
+    /// mission, whose registration comes after it: a stop pressed since the
+    /// start was let in holds it, as it holds the caller's other agents.
+    pub(crate) fn brief_clear(&self, caller: &Actor) -> Result<crate::engine::Clear, String> {
+        let halt = self.halted_by(caller).map(|(_, halt, _)| halt);
+        crate::engine::Clear::unless(halt.is_some())
+            .ok_or_else(|| halt.map_or_else(String::new, crate::mission_halt::brief_refusal))
     }
 
     /// Whether a stopped mission holds Hide Bot thread `number`.
@@ -297,10 +353,11 @@ impl Runtime {
             .delivery_ledger
             .as_deref()
             .map(|ledger| {
+                let by_id = by_id(ledger);
                 ledger
                     .agents
                     .iter()
-                    .filter(|record| !record.ended && belongs(mission, ledger, record))
+                    .filter(|record| !record.ended && belongs(mission, &by_id, record))
                     .map(|record| Member {
                         id: record.id.clone(),
                         actor: &record.actor,
@@ -363,8 +420,7 @@ impl Runtime {
             None | Some(TurnPhase::Unknown) => Seen::Unread,
             Some(TurnPhase::Asking) => Seen::Resting,
             Some(TurnPhase::Resting | TurnPhase::Waiting) => {
-                let left = row.and_then(|row| row.turn.waits_on);
-                if matches!(left, Some(TurnWait::Background | TurnWait::Subagents)) {
+                if row.is_some_and(|row| own_work_left(row.turn.waits_on)) {
                     Seen::Background
                 } else {
                     Seen::Resting
@@ -427,9 +483,12 @@ impl Runtime {
         } else {
             // What the last stop cut is still owed its line to go on: a stop
             // on the way to going on is the same rest going on.
-            let agents = mission
-                .halt
-                .take()
+            let former = mission.halt.take();
+            let unsent = former.as_ref().and_then(Halt::untaken);
+            if let Some(former) = &former {
+                mission.waits_paused(former.since_unix_ms, now);
+            }
+            let agents = former
                 .map(|halt| halt.agents)
                 .unwrap_or_default()
                 .into_iter()
@@ -448,6 +507,7 @@ impl Runtime {
                 since_unix_ms: now,
                 stage: HaltStage::Stopped,
                 failed: None,
+                unsent,
                 agents,
             });
             mission.updated_at_unix_ms = now;
@@ -498,9 +558,9 @@ impl Runtime {
         let typing = self.missions.answers_typing.contains(id);
         match &halt.stage {
             HaltStage::Stopped => {}
-            HaltStage::Telling { words } if words.unconfirmed && !typing => {
+            HaltStage::Telling { words, .. } if words.unconfirmed && !typing => {
                 let halt = self.missions.book.get_mut(id).and_then(|m| m.halt.as_mut());
-                if let Some(HaltStage::Telling { words }) = halt.map(|halt| &mut halt.stage) {
+                if let Some(HaltStage::Telling { words, .. }) = halt.map(|halt| &mut halt.stage) {
                     words.unconfirmed = false;
                 }
                 self.save_missions();
@@ -529,8 +589,10 @@ impl Runtime {
             return Ok(false);
         };
         halt.failed = refused;
+        halt.unsent = refused.map(|_| words.clone());
         if refused.is_none() {
             halt.stage = HaltStage::Telling {
+                typed: false,
                 words: Answer {
                     key,
                     text: words.clone(),
@@ -600,8 +662,91 @@ impl Runtime {
         true
     }
 
+    /// The engine typed the words into the Conductor's pane: the turn it
+    /// begins from there takes them (`drive_mission_halt`).
+    pub(super) fn halt_words_typed(&mut self, id: &str) {
+        if let Some(HaltStage::Telling { words, typed }) = self
+            .missions
+            .book
+            .get_mut(id)
+            .and_then(|mission| mission.halt.as_mut())
+            .map(|halt| &mut halt.stage)
+        {
+            words.unconfirmed = false;
+            *typed = true;
+            self.missions.answers_held.remove(id);
+            self.save_missions();
+        }
+    }
+
+    /// Follows the words of stopped mission `id` on their way to a pane's
+    /// Conductor. They are taken once its own record shows them, or, where
+    /// the engine answered that it typed them, once a turn began since; a
+    /// turn that began without either proof is another's. Typed and not
+    /// taken in time, they are unconfirmed, for the operator to send again.
+    /// Whether anything moved.
+    fn follow_halt_words(&mut self, id: &str, now: u64) -> bool {
+        let Some((pane, words, typed)) =
+            self.missions
+                .book
+                .get(id)
+                .and_then(|mission| match &mission.halt.as_ref()?.stage {
+                    HaltStage::Telling { words, typed } if *typed || words.unconfirmed => {
+                        Some((&mission.conductor.actor.pane_id, words, *typed))
+                    }
+                    _ => None,
+                })
+        else {
+            return false;
+        };
+        if self.missions.answers_typing.contains(id) {
+            return false;
+        }
+        let (key, at) = (words.key, words.at_unix_ms);
+        let recorded = words_lines(&words.text)
+            .iter()
+            .any(|line| self.line_recorded(pane, line, at));
+        if recorded || typed && self.turn_began_since(pane, at) {
+            return self.halt_words_taken(id, key);
+        }
+        if !typed || now.saturating_sub(at) < crate::delivery::typed::RECORD_WAIT_MS {
+            return false;
+        }
+        if let Some(HaltStage::Telling { words, typed }) = self
+            .missions
+            .book
+            .get_mut(id)
+            .and_then(|mission| mission.halt.as_mut())
+            .map(|halt| &mut halt.stage)
+        {
+            words.unconfirmed = true;
+            *typed = false;
+        }
+        crate::diagnostic!(json!({
+            "component": "missions", "kind": "mission.words_unconfirmed",
+            "mission": id, "code": "no_turn_took_them",
+        }));
+        self.save_missions();
+        true
+    }
+
+    /// Whether the agent in `pane` took input into a turn since `at`: one
+    /// Hide saw begin, or the last request of its session's own record.
+    fn turn_began_since(&self, pane: &str, at: u64) -> bool {
+        self.delivery_observations
+            .get(pane)
+            .and_then(|observation| observation.projected)
+            .and_then(|turn| turn.took_input_at_unix_ms)
+            .into_iter()
+            .chain(
+                self.agent_row(pane)
+                    .and_then(|row| row.turn.rested_start_unix_ms),
+            )
+            .any(|began| began >= at)
+    }
+
     /// The words did not reach the Conductor for `why`, with nothing typed:
-    /// the box asks again.
+    /// the box asks again, with them in it.
     pub(super) fn halt_words_failed(&mut self, id: &str, why: AnswerFailure) {
         if let Some(halt) = self
             .missions
@@ -610,6 +755,7 @@ impl Runtime {
             .and_then(|mission| mission.halt.as_mut())
             .filter(|halt| halt.telling().is_some())
         {
+            halt.unsent = halt.untaken();
             halt.stage = HaltStage::Stopped;
             halt.failed = Some(why);
             self.missions.answers_held.remove(id);
@@ -627,6 +773,7 @@ impl Runtime {
         let Some(halt) = mission.halt.as_mut() else {
             return;
         };
+        halt.unsent = halt.untaken();
         halt.stage = HaltStage::Planning { since_unix_ms: now };
         halt.failed = None;
         self.letter_wakes.touch();
@@ -670,20 +817,8 @@ impl Runtime {
             TurnPhase::Working | TurnPhase::Unknown => return Some(HaltPlan::Conductor),
             TurnPhase::Resting | TurnPhase::Waiting => {}
         }
-        let projected = self
-            .delivery_observations
-            .get(&actor.pane_id)
-            .and_then(|observation| observation.projected);
-        // The turn the words began, or one it took them into: input it took,
-        // or a rest it came to, since they were typed; after a restart, the
-        // session's own last request.
-        let took = projected
-            .and_then(|turn| turn.took_input_at_unix_ms)
-            .into_iter()
-            .chain(projected.and_then(|turn| turn.rested_at_unix_ms))
-            .chain(row.turn.rested_start_unix_ms)
-            .any(|at| at >= since);
-        if !took {
+        // The turn the words, or the answer to what it asked, began.
+        if !self.turn_began_since(&actor.pane_id, since) {
             return Some(HaltPlan::Conductor);
         }
         if let Some(refused) = &row.refused {
@@ -735,6 +870,9 @@ impl Runtime {
     }
 
     fn drive_mission_halt(&mut self, id: &str, now: u64) -> bool {
+        if self.follow_halt_words(id, now) {
+            return true;
+        }
         let Some((mission, halt)) = self
             .missions
             .book
@@ -743,21 +881,6 @@ impl Runtime {
         else {
             return false;
         };
-        // Words whose delivery Hide could not confirm, and a turn of the
-        // Conductor's that began since: they arrived.
-        if let Some(words) = halt.telling()
-            && words.unconfirmed
-            && !self.missions.answers_typing.contains(id)
-            && self
-                .delivery_observations
-                .get(&mission.conductor.actor.pane_id)
-                .and_then(|observation| observation.projected)
-                .and_then(|turn| turn.took_input_at_unix_ms)
-                .is_some_and(|at| at >= words.at_unix_ms)
-        {
-            let key = words.key;
-            return self.halt_words_taken(id, key);
-        }
         if let HaltStage::Planning { since_unix_ms } = halt.stage
             && self.halt_plan(mission, halt, since_unix_ms).is_none()
         {
@@ -931,7 +1054,8 @@ impl Runtime {
             )
             .collect();
         let own: BTreeSet<&str> = own_agents(mission).collect();
-        let ledger = self.delivery_ledger.as_deref().ok();
+        let ledger = self.delivery_ledger.as_deref().ok().map(by_id);
+        let ledger = ledger.as_ref();
         let wanted = |record: &AgentRecord| {
             !planned
                 || ledger.is_none_or(|ledger| {
@@ -970,7 +1094,9 @@ impl Runtime {
         let Some(mission) = self.missions.book.get_mut(id) else {
             return;
         };
-        mission.halt = None;
+        if let Some(halt) = mission.halt.take() {
+            mission.waits_paused(halt.since_unix_ms, now);
+        }
         mission.updated_at_unix_ms = now;
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.went_on",
@@ -1020,7 +1146,7 @@ impl Runtime {
             HaltStage::Stopped => HaltStageView::Stopped,
             // The thread's turn that took the words stopped or failed, or
             // runs now: they are its own from here.
-            HaltStage::Telling { words }
+            HaltStage::Telling { words, .. }
                 if self
                     .conductor_thread(&mission.conductor.actor)
                     .is_some_and(|number| self.desk_mission_input_handed(number, words.key)) =>
@@ -1032,8 +1158,8 @@ impl Runtime {
                         .unwrap_or(HaltPlan::Interrupted),
                 }
             }
-            HaltStage::Telling { words } => {
-                let typing = self.missions.answers_typing.contains(&mission.id);
+            HaltStage::Telling { words, typed } => {
+                let typing = *typed || self.missions.answers_typing.contains(&mission.id);
                 let hold = self.missions.answers_held.get(&mission.id).copied();
                 HaltStageView::Telling {
                     words: words.text.clone(),
@@ -1111,6 +1237,7 @@ impl Runtime {
                 AnswerFailure::DeviceDisconnected => self.mission_stale(mission),
                 _ => true,
             }),
+            unsent: halt.unsent.clone(),
             moving,
         })
     }

@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::agent_state::agent_turn::{self, KeysRefused, ScreenUnsettled};
-use crate::engine::{Engine, EngineError, Readiness, Wait};
+use crate::engine::{Clear, Engine, EngineError, Readiness, Wait};
 use crate::model::TurnPhase;
 use crate::recover::lock;
 use crate::runtime::Runtime;
@@ -2052,6 +2052,7 @@ fn resubmit_brief(
 ) -> Result<Resubmitted, &'static str> {
     let (engine, delivery) = {
         let guard = lock(owner);
+        guard.line_clear(&observed.actor).map_err(Hold::code)?;
         guard
             .delivery_engine(&observed.actor.device_id)
             .zip(guard.hide_delivery(super::typed::INPUT_ROLE).ok())
@@ -2117,18 +2118,22 @@ fn resubmit_brief(
     // The reservation saved the route as `lost`; the outcome corrects it. A
     // correction that is not saved leaves it `lost`, so nothing is sent
     // again on a failed save (engineering principle 11).
-    let (outcome, sent) = match route {
-        None => match engine.send_keys(Wait::Small(RPC_TIMEOUT), &observed.raw_pane_id, &["Enter"])
-        {
-            Ok(()) => (Some(super::typed::SendRoute::Typed), Ok(())),
-            Err(EngineError::Request(_)) => (None, Err("prompt_failed")),
-            Err(_) => (Some(super::typed::SendRoute::Lost), Err("prompt_failed")),
-        },
-        Some(target) => match crate::coordination::executor::send_brief(
+    let clear = lock(owner).line_clear(&observed.actor).map_err(Hold::code);
+    let (outcome, sent) = match (clear, route) {
+        (Err(held), _) => (None, Err(held)),
+        (Ok(_), None) => {
+            match engine.send_keys(Wait::Small(RPC_TIMEOUT), &observed.raw_pane_id, &["Enter"]) {
+                Ok(()) => (Some(super::typed::SendRoute::Typed), Ok(())),
+                Err(EngineError::Request(_)) => (None, Err("prompt_failed")),
+                Err(_) => (Some(super::typed::SendRoute::Lost), Err("prompt_failed")),
+            }
+        }
+        (Ok(clear), Some(target)) => match crate::coordination::executor::send_brief(
             engine.as_ref(),
             &target,
             id,
             &resubmit.brief,
+            clear,
         ) {
             Ok(route) => (Some(route), Ok(())),
             Err(_) => (None, Err("prompt_failed")),
@@ -2428,9 +2433,10 @@ fn deliver(
     }
     // The ladder's route is decided before a bell is spent.
     let target = lock(owner).input_target(observed);
-    if let Some(held) = reserve(owner, client, engine, letter, observed, line, stop)? {
-        return Ok(held);
-    }
+    let clear = match reserve(owner, client, engine, letter, observed, line, stop)? {
+        Ok(clear) => clear,
+        Err(held) => return Ok(held),
+    };
     // The line is the one the reservation saved, so the prompt hook of the
     // turn it opens is recognized by it (`mailbox::rang`).
     // The engine owns submission for each input reader, including Windows paste
@@ -2447,12 +2453,12 @@ fn deliver(
     }
     // Arrival is not intake. Only a flushed prompt-hook confirmation clears
     // it, even where the agent's own way in took the line.
-    sent(super::ladder::deliver(engine, &target, line))
+    sent(super::ladder::deliver(engine, &target, line, clear))
 }
 
 /// Spends one of `letter`'s bells on `line`, saved before anything is typed,
 /// then checks again that the engine reports the agent the verdict was read
-/// for and that the letter still waits for this bell. `Some` is how the
+/// for and that the letter still waits for this bell. An `Err` is how the
 /// attempt ends before typing: held, with that result recorded so the bell
 /// is not read as on its way (`Letter::bell_ended`), or stopped, which
 /// leaves it on its way for the next core's doorbell to end
@@ -2465,7 +2471,7 @@ fn reserve(
     observed: &Observation,
     line: &str,
     stop: &AtomicBool,
-) -> Result<Option<Outcome>, SendFailure> {
+) -> Result<Result<Clear, Outcome>, SendFailure> {
     let id = &letter.id;
     let reservation = client
         .submit(
@@ -2498,26 +2504,26 @@ fn reserve(
                 maybe_typed: false,
             },
         );
-        Ok(Some(Outcome::Held(reason)))
+        Ok(Err(Outcome::Held(reason)))
     };
     // The durable save may wait. Reinspect the native owner afterwards
     // instead of treating the pre-save answer as current evidence.
     if stop.load(Ordering::Acquire) {
-        return Ok(Some(Outcome::Stopped));
+        return Ok(Err(Outcome::Stopped));
     }
     if let Err(reason) = native_current(engine, observed).map_err(SendFailure::NotTyped)? {
         return held(reason);
     }
     if stop.load(Ordering::Acquire) {
-        return Ok(Some(Outcome::Stopped));
+        return Ok(Err(Outcome::Stopped));
     }
     // Own the verdict before recording it: the writer also takes Runtime's
     // lock, including when the reservation became stale while it was saved.
     let current = lock(owner).delivery_bell_current(id, observed, Some(attempt));
-    if let Err(reason) = current {
-        return held(reason);
+    match current {
+        Ok(clear) => Ok(Ok(clear)),
+        Err(reason) => held(reason),
     }
-    Ok(None)
 }
 
 /// The code of a bell left on its way: reserved, and its result never
@@ -2624,13 +2630,14 @@ fn after_lost(
         Ok(super::composer::Shows::Typed) => {}
     }
     let target = lock(owner).input_target(observed);
-    if let Some(held) = reserve(owner, client, engine, letter, observed, held, stop)? {
-        return Ok(Some(held));
-    }
+    let clear = match reserve(owner, client, engine, letter, observed, held, stop)? {
+        Ok(clear) => clear,
+        Err(held) => return Ok(Some(held)),
+    };
     lock(owner).note_hide_typing(&observed.actor.pane_id);
     crate::diagnostic!(json!({"component":"delivery","kind":"doorbell.entered",
         "letter_id":letter.id,"pane_id":observed.actor.pane_id}));
-    sent(super::ladder::press_enter(engine, &target)).map(Some)
+    sent(super::ladder::press_enter(engine, &target, clear)).map(Some)
 }
 
 /// A ladder's answer as one attempt's outcome: a lost answer may have
@@ -2675,11 +2682,12 @@ fn ring_status(
     {
         return Ok(Outcome::Held(unclear.hold()));
     }
-    let target = {
+    let (target, clear) = {
         let mut guard = lock(owner);
-        if let Err(reason) = guard.status_ring_current(ring, observed, patience, now) {
-            return Ok(Outcome::Held(reason));
-        }
+        let clear = match guard.status_ring_current(ring, observed, patience, now) {
+            Ok(clear) => clear,
+            Err(reason) => return Ok(Outcome::Held(reason)),
+        };
         // The label reads the line as Hide's, never the operator's request.
         guard.record_bell(
             &observed.actor.pane_id,
@@ -2693,9 +2701,9 @@ fn ring_status(
             },
         );
         guard.note_hide_typing(&observed.actor.pane_id);
-        guard.input_target(observed)
+        (guard.input_target(observed), clear)
     };
-    sent(super::ladder::deliver(engine, &target, line))
+    sent(super::ladder::deliver(engine, &target, line, clear))
 }
 
 fn type_answer(
@@ -2713,19 +2721,21 @@ fn type_answer(
     {
         return Ok(Outcome::Held(unclear.hold()));
     }
-    {
+    let clear = {
         let mut guard = lock(owner);
-        if let Err(reason) = guard.mission_answer_current(work, observed) {
-            return Ok(Outcome::Held(reason));
-        }
+        let clear = match guard.mission_answer_current(work, observed) {
+            Ok(clear) => clear,
+            Err(reason) => return Ok(Outcome::Held(reason)),
+        };
         // From here the answer may reach the conversation.
         guard.mission_answer_typing(&work.mission, work.key);
         guard.note_hide_typing(&observed.actor.pane_id);
-    }
+        clear
+    };
     // The operator's own words: typed, as the operator types them, down the
     // same rung every other typed input takes.
     let target = lock(owner).input_target(observed);
-    sent(super::ladder::deliver(engine, &target, &work.line))
+    sent(super::ladder::deliver(engine, &target, &work.line, clear))
 }
 
 #[cfg(test)]

@@ -1041,7 +1041,7 @@ impl Runtime {
         observed: &super::delivery::Observation,
         patience: crate::delivery::doorbell::Patience,
         now: u64,
-    ) -> Result<(), crate::delivery::doorbell::Hold> {
+    ) -> Result<crate::engine::Clear, crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let unseen = self.status_seen().is_some_and(|seen| {
             let looked = seen.get(&ring.recipient);
@@ -1058,13 +1058,12 @@ impl Runtime {
             return Err(Hold::Letter);
         }
         let current = self.delivery_pane_unmoved(observed)?;
-        if self.halt_holds_bell(&observed.actor) {
-            return Err(Hold::Halted);
-        }
+        let clear = self.line_clear(&observed.actor)?;
         if self.input_queue_holds_bell(current) {
             return Err(Hold::Queued);
         }
-        crate::delivery::doorbell::judge(current, patience, now)
+        crate::delivery::doorbell::judge(current, patience, now)?;
+        Ok(clear)
     }
 
     /// The doorbell rang `ring`'s recipient for its subjects: none of them

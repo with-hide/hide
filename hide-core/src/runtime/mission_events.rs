@@ -834,21 +834,15 @@ impl Runtime {
         for mission in &self.missions.book.missions {
             // While the operator holds the mission stopped, an answer waits as
             // it is; the words it goes on with go before one.
-            let words = mission
-                .halt
-                .as_ref()
-                .and_then(crate::mission_halt::Halt::telling);
-            if words.is_none() && self.halt_holds(&mission.conductor.actor) {
-                continue;
-            }
             // An answer that may already be in the conversation waits for
             // the operator to send it again; nothing types it on its own.
-            let Some(answer) = words
-                .or(mission.answer.as_ref())
-                .filter(|answer| !answer.unconfirmed)
+            let Some((answer, words)) = mission.to_type().filter(|(answer, _)| !answer.unconfirmed)
             else {
                 continue;
             };
+            if !words && self.halt_holds(&mission.conductor.actor) {
+                continue;
+            }
             let asked = mission
                 .question
                 .as_ref()
@@ -884,7 +878,7 @@ impl Runtime {
                 conductor: mission.conductor.actor.clone(),
                 at_unix_ms: answer.at_unix_ms,
                 forced: self.missions.answers_forced.get(&mission.id) == Some(&answer.key),
-                line: if words.is_some() {
+                line: if words {
                     super::mission_halt::words_line(&answer.text, language)
                 } else {
                     answer_line(
@@ -1006,23 +1000,25 @@ impl Runtime {
         &self,
         work: &AnswerWork,
         observed: &crate::runtime::delivery::Observation,
-    ) -> Result<(), crate::delivery::doorbell::Hold> {
+    ) -> Result<crate::engine::Clear, crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::{Hold, judge};
         let current = self.delivery_pane_unmoved(observed)?;
         let waiting = self
             .missions
             .book
             .get(&work.mission)
-            .is_some_and(|mission| {
-                mission.status.open()
-                    && mission
-                        .to_type(work.key)
-                        .is_some_and(|answer| !answer.unconfirmed)
-            });
-        if !waiting {
-            return Err(Hold::Letter);
-        }
-        judge(current, work.patience(), super::memory::now_ms())
+            .filter(|mission| mission.status.open())
+            .and_then(Mission::to_type)
+            .filter(|(answer, _)| answer.key == work.key && !answer.unconfirmed);
+        let clear = match waiting {
+            // The words the operator goes on with are what the stop waits
+            // for, so they alone pass it.
+            Some((_, true)) => crate::engine::Clear::by_operator(),
+            Some((_, false)) => self.line_clear(&observed.actor)?,
+            None => return Err(Hold::Letter),
+        };
+        judge(current, work.patience(), super::memory::now_ms())?;
+        Ok(clear)
     }
 
     /// The doorbell is about to ask the engine to type the answer: from here it
@@ -1034,7 +1030,7 @@ impl Runtime {
         let Some(target) = self.missions.book.get_mut(mission) else {
             return;
         };
-        if let Some(crate::mission_halt::HaltStage::Telling { words }) =
+        if let Some(crate::mission_halt::HaltStage::Telling { words, .. }) =
             target.halt.as_mut().map(|halt| &mut halt.stage)
         {
             if words.key != key {
@@ -1058,11 +1054,8 @@ impl Runtime {
         let waiting = self.missions.book.get(mission).is_some_and(|mission| {
             mission.status.open()
                 && mission
-                    .halt
-                    .as_ref()
-                    .and_then(crate::mission_halt::Halt::telling)
-                    .or(mission.answer.as_ref())
-                    .is_some_and(|answer| !answer.unconfirmed)
+                    .to_type()
+                    .is_some_and(|(answer, _)| !answer.unconfirmed)
         });
         if !waiting || self.missions.answers_held.insert(mission.to_owned(), hold) == Some(hold) {
             return false;
@@ -1107,9 +1100,7 @@ impl Runtime {
             .is_some_and(|words| words.key == key);
         if halted {
             match result {
-                Ok(()) => {
-                    self.halt_words_taken(id, key);
-                }
+                Ok(()) => self.halt_words_typed(id),
                 Err(SendFailure::NotTyped(code)) => {
                     crate::diagnostic!(json!({
                         "component": "missions", "kind": "mission.words_failed",
@@ -1117,8 +1108,9 @@ impl Runtime {
                     }));
                     self.halt_words_failed(id, AnswerFailure::SendFailed);
                 }
-                // Held as unconfirmed since the prompt was asked: a turn the
-                // Conductor begins takes them, else the operator sends again.
+                // Held as unconfirmed since the prompt was asked, until the
+                // Conductor's own record shows them or the operator sends
+                // them again.
                 Err(SendFailure::MaybeTyped(code)) => {
                     crate::diagnostic!(json!({
                         "component": "missions", "kind": "mission.words_unconfirmed",
@@ -1276,14 +1268,16 @@ impl Mission {
         }
     }
 
-    /// The answer or the words the doorbell types under `key`.
-    fn to_type(&self, key: u64) -> Option<&Answer> {
-        self.halt
-            .as_ref()
-            .and_then(crate::mission_halt::Halt::telling)
-            .into_iter()
-            .chain(self.answer.as_ref())
-            .find(|answer| answer.key == key)
+    /// What the doorbell types to the Conductor next: the words the operator
+    /// goes on with (`true`), which go before an answer, else the answer.
+    fn to_type(&self) -> Option<(&Answer, bool)> {
+        use crate::mission_halt::HaltStage;
+        match self.halt.as_ref().map(|halt| &halt.stage) {
+            // Typed words wait for the turn that takes them, and an answer
+            // waits behind them.
+            Some(HaltStage::Telling { words, typed }) => (!typed).then_some((words, true)),
+            _ => self.answer.as_ref().map(|answer| (answer, false)),
+        }
     }
 
     pub(super) fn turn_answer(&self, key: u64) -> Option<(&str, &Answer, Option<&str>)> {

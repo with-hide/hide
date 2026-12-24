@@ -46,6 +46,11 @@ pub struct Halt {
     /// Why the words of the last `다시 시작` did not reach the Conductor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<AnswerFailure>,
+    /// Words of the operator's no turn of the Conductor's took: they could
+    /// not be handed over, or the operator stopped the mission again or
+    /// ended it first. The box starts with them, in every window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<String>,
     /// Every agent of the mission the stop met, each once.
     #[serde(default)]
     pub agents: Vec<HaltedAgent>,
@@ -58,8 +63,15 @@ pub enum HaltStage {
     /// Everyone rests; the box asks what to change.
     Stopped,
     /// The operator went on with words, which are on their way to the
-    /// Conductor. Everyone still rests.
-    Telling { words: Answer },
+    /// Conductor until a turn of its is seen to have taken them. Everyone
+    /// still rests.
+    Telling {
+        words: Answer,
+        /// The engine typed them into the Conductor's pane and answered so:
+        /// the turn it begins next is theirs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        typed: bool,
+    },
     /// The Conductor has the words, or was asked to end the mission, and
     /// changes the plan; everyone else still rests until its turn ended
     /// normally with nothing asked.
@@ -77,9 +89,17 @@ impl Halt {
     /// The words on their way to the Conductor.
     pub(crate) fn telling(&self) -> Option<&Answer> {
         match &self.stage {
-            HaltStage::Telling { words } => Some(words),
+            HaltStage::Telling { words, .. } => Some(words),
             _ => None,
         }
+    }
+
+    /// The operator's words no turn took yet, which a stop or an end that
+    /// comes first keeps.
+    pub(crate) fn untaken(&self) -> Option<String> {
+        self.telling()
+            .map(|words| words.text.clone())
+            .or_else(|| self.unsent.clone())
     }
 
     /// The agent `id` as the stop knows it.
@@ -100,6 +120,23 @@ pub(crate) fn start_refusal(halt: &Halt) -> String {
         }
     };
     crate::coordination::refusal("mission_stopped", when)
+}
+
+/// Why an agent started right before the stop rests without its brief, with
+/// what types it.
+pub(crate) fn brief_refusal(halt: &Halt) -> String {
+    let when = match halt.stage {
+        HaltStage::Stopped => "once the operator presses go on",
+        HaltStage::Telling { .. } | HaltStage::Planning { .. } => {
+            "once you changed the plan and Hide tells you to go on"
+        }
+    };
+    crate::coordination::refusal(
+        "mission_stopped",
+        &format!(
+            "the agent started and rests without its brief, since the operator stopped the mission; run the same command again {when}, and it types the brief"
+        ),
+    )
 }
 
 /// One agent of a stopped mission.

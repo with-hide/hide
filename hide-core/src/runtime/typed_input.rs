@@ -612,9 +612,6 @@ impl Runtime {
             self.plans.input_reread.insert(id, (attempts, now));
             self.queue_session_reread(pane);
         }
-        // A brief is not typed again into an agent whose mission the
-        // operator stopped, and its parent is told of it once it goes on.
-        work.retain(|item| item.recorded.is_some() || !self.halt_holds(&item.observation.actor));
         work
     }
 
@@ -803,22 +800,27 @@ impl Runtime {
         else {
             return false;
         };
+        self.line_recorded(&letter.recipient.pane_id, line, typed_at)
+    }
+
+    /// Whether the session of the agent in `pane` records `line`, typed there
+    /// at `typed_at`, in a person message written since.
+    pub(super) fn line_recorded(&self, pane: &str, line: &str, typed_at: u64) -> bool {
         let digest = hide_agent_hooks::delivery::prompt_digest(line);
-        self.row_facts_of(&letter.recipient.pane_id)
-            .is_some_and(|facts| {
-                facts
-                    .operator_request
-                    .iter()
-                    .chain(&facts.other_request)
-                    .any(|request| {
-                        !request.cut
-                            && request
-                                .at_unix_ms
-                                .saturating_add(crate::labels::facts::CLOCK_SLACK_MS)
-                                >= typed_at
-                            && hide_agent_hooks::delivery::prompt_digest(&request.text) == digest
-                    })
-            })
+        self.row_facts_of(pane).is_some_and(|facts| {
+            facts
+                .operator_request
+                .iter()
+                .chain(&facts.other_request)
+                .any(|request| {
+                    !request.cut
+                        && request
+                            .at_unix_ms
+                            .saturating_add(crate::labels::facts::CLOCK_SLACK_MS)
+                            >= typed_at
+                        && hide_agent_hooks::delivery::prompt_digest(&request.text) == digest
+                })
+        })
     }
 
     fn row_facts_of(&self, pane_id: &str) -> Option<&crate::request_view::RowFacts> {
