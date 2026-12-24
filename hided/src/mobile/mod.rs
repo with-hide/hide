@@ -332,6 +332,9 @@ struct Inner {
     live: LiveNotices,
     /// The one notifier's state (`crate::notifier`).
     notices: crate::notifier::Notifier,
+    /// Since when no one can be told, while they are waited for
+    /// ([`Mobile::follower_active`]).
+    alone_since: Option<std::time::Instant>,
     /// Input request ids each phone sent, and how each ended (PRD B27).
     inputs: HashMap<String, VecDeque<(String, InputState)>>,
     /// Whether a pass is owed for a change no pass has read yet.
@@ -826,6 +829,7 @@ impl Mobile {
                 notices: crate::notifier::Notifier::new(crate::notifier::Rung::load(
                     &config.state_dir,
                 )),
+                alone_since: None,
                 inputs: HashMap::new(),
                 reconcile_owed: PassOwed(true),
                 paired_code: None,
@@ -1217,11 +1221,27 @@ impl Mobile {
     /// phone paired, and for the computers while one could show a notice (a
     /// desktop window has notifications on, or a computer that may open
     /// this machine is connected), so they share one snapshot read per burst.
+    /// Whoever could be told and left, as this Hide or the one before it
+    /// ended, is waited for a moment (`notifier::VANISHED_TTL`), so an ask
+    /// that comes meanwhile rings for whoever comes first.
     fn follower_active(&self) -> bool {
-        self.config.desktop.judging() || {
-            let inner = self.lock();
-            !inner.phones.none_current() || inner.notices.has_recipients()
+        self.follower_active_at(std::time::Instant::now())
+    }
+
+    /// The clock here stops while the computer sleeps, which only has the
+    /// follower wait longer: what it holds has a time of its own.
+    fn follower_active_at(&self, at: std::time::Instant) -> bool {
+        let judging = self.config.desktop.judging();
+        let mut inner = self.lock();
+        if judging || !inner.phones.none_current() || inner.notices.has_recipients() {
+            inner.alone_since = None;
+            return true;
         }
+        if !inner.notices.told() {
+            return false;
+        }
+        let since = *inner.alone_since.get_or_insert(at);
+        at.saturating_duration_since(since) < crate::notifier::VANISHED_TTL
     }
 
     /// Republishes the phone's automations when they changed, and records
@@ -3065,6 +3085,7 @@ impl Mobile {
                 desk_jobs = None;
                 usage = None;
                 self.withdraw_waiting();
+                self.save_notices();
                 self.catalog
                     .send_replace(Arc::new(start::Catalog::default()));
                 self.answers.send_replace(Arc::new(Vec::new()));
@@ -3334,13 +3355,19 @@ impl Mobile {
             // that pass also sends); a deadline alone reads no core and runs
             // the judging pass on the projection this follower already holds.
             loop {
-                let settle = [
-                    self.lock().notices.next_due(),
-                    self.config.desktop.next_due(),
-                ]
-                .into_iter()
-                .flatten()
-                .min();
+                let settle = {
+                    let inner = self.lock();
+                    let alone = inner.alone_since;
+                    [
+                        inner.notices.next_due(),
+                        alone.map(|since| since + crate::notifier::VANISHED_TTL),
+                    ]
+                };
+                let settle = settle
+                    .into_iter()
+                    .chain([self.config.desktop.next_due()])
+                    .flatten()
+                    .min();
                 tokio::select! {
                     biased;
                     _ = stopping.changed() => return,
@@ -3399,6 +3426,11 @@ impl Mobile {
             self.deliver(judged, current);
             self.notice_moves.send_replace(());
         }
+        self.save_notices();
+    }
+
+    /// The rung ledger's write owed now, off every lock.
+    fn save_notices(&self) {
         if let Some(save) = self.lock().notices.save() {
             tokio::task::spawn_blocking(move || save.run());
         }
@@ -3641,6 +3673,8 @@ fn notice_pass(
         ..Judged::default()
     };
     let peer_notices = desktop.peer_notices();
+    let reached = phone_mode.is_some() || desktop.rests_phone();
+    notifier.reach(reached, at);
     // Withdraw before expiring handoffs, so an answered row never falls
     // through to the next place in the same pass (B71).
     let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
@@ -3672,9 +3706,18 @@ fn notice_pass(
         |tag, peer| notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS),
     );
     let replaced = !expired.is_empty();
-    for (ring, placed) in expired {
+    // No computer took it and there is no phone for it.
+    let nowhere =
+        |placed: &Placed| phone_mode.is_none() && matches!(placed, Placed::Phone | Placed::Fell);
+    for (ring, placed, refused) in expired {
         let phone =
             phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
+        // A computer that said nothing may have shown it, and it never rings
+        // twice.
+        if refused && nowhere(&placed) {
+            notifier.not_placed(&ring, at);
+            continue;
+        }
         record_ring(notifier, &mut judged, ring, &placed, phone, true);
     }
     let moved = pass
@@ -3684,6 +3727,10 @@ fn notice_pass(
         let placed = desktop.route(&ring, at, |tag, peer| {
             notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
         });
+        if nowhere(&placed) {
+            notifier.not_placed(&ring, at);
+            continue;
+        }
         let phone =
             phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
         record_ring(
@@ -3745,7 +3792,7 @@ fn record_ring(
             record_sent("computer", &ring);
             true
         }
-        Placed::Phone | Placed::Fell | Placed::Nowhere => false,
+        Placed::Phone | Placed::Fell => false,
     };
     if phone {
         record_sent("phone", &ring);
@@ -4215,6 +4262,247 @@ mod tests {
                 "{next}"
             );
         }
+    }
+
+    /// A computer that comes and is used becomes the place.
+    fn comes(desktop: &DesktopNotices, place: &str) -> Option<PushMode> {
+        match place {
+            "computer" => desktop.peer_seat("macbook", in_use()),
+            "window" => {
+                desktop.set(7, true);
+                desktop.activity(7, true);
+            }
+            _ => return Some(PushMode::AppClosed),
+        }
+        None
+    }
+
+    /// What each pass of a notifier told, as `(channel, lines)`.
+    struct Told {
+        notices: crate::notifier::Notifier,
+        desktop: DesktopNotices,
+        started: std::time::Instant,
+    }
+
+    impl Told {
+        fn new(notices: crate::notifier::Notifier) -> Self {
+            let desktop = DesktopNotices::new();
+            desktop.set_computers(Arc::new(Taking));
+            Self {
+                notices,
+                desktop,
+                started: std::time::Instant::now(),
+            }
+        }
+
+        fn pass(
+            &mut self,
+            phone: Option<PushMode>,
+            rows: &Projection,
+            at: std::time::Instant,
+        ) -> Vec<(String, u64)> {
+            self.pass_list(phone, &turn_list(rows), at)
+        }
+
+        fn pass_list(
+            &mut self,
+            phone: Option<PushMode>,
+            list: &hide_core::agent_state::push::TurnList,
+            at: std::time::Instant,
+        ) -> Vec<(String, u64)> {
+            use crate::notifier::SENT;
+            SENT.with(|sent| sent.borrow_mut().clear());
+            let (notices, desktop) = (&mut self.notices, &self.desktop);
+            let unix_ms = 1_790_000_000_000 + at.duration_since(self.started).as_millis() as u64;
+            notice_pass(notices, phone, desktop, list, true, at, unix_ms);
+            SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
+                .into_iter()
+                .map(|record| {
+                    let channel = record["channel"].as_str().unwrap().to_owned();
+                    (channel, record["batch"].as_u64().unwrap())
+                })
+                .collect()
+        }
+    }
+
+    /// Lines that enter while no computer, window or phone can take a notice
+    /// ring together, once, for the first that comes, whichever it is; one
+    /// answered meanwhile rings nothing.
+    #[test]
+    fn lines_with_nowhere_to_go_ring_once_for_the_first_place_that_comes() {
+        for (place, channel) in [
+            ("computer", "computer"),
+            ("window", "desktop"),
+            ("phone", "phone"),
+        ] {
+            let mut told = Told::new(notifier());
+            let at = std::time::Instant::now();
+            let settle = crate::notifier::SETTLE;
+            told.pass(None, &rows(&[]), at);
+            let three = rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5)), ("w1:p3", Some(5))]);
+            assert_eq!(told.pass(None, &three, at), []);
+            assert_eq!(told.pass(None, &three, at + settle), [], "{place}: nowhere");
+            assert_eq!(told.notices.next_due(), None, "{place}: it waits, unasked");
+            let two = rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5)), ("w1:p3", None)]);
+            assert_eq!(told.pass(None, &two, at + settle * 2), []);
+
+            let came = at + settle * 20;
+            let phone = comes(&told.desktop, place);
+            assert_eq!(told.pass(phone, &two, came), []);
+            assert_eq!(told.notices.next_due(), Some(came + settle));
+            let rang = told.pass(phone, &two, came + settle);
+            assert_eq!(rang, [(channel.to_owned(), 2)], "{place}");
+            told.desktop.answered("macbook", 0, true);
+            for later in [came + settle * 2, came + settle * 3] {
+                assert_eq!(told.pass(phone, &two, later), [], "{place}: once");
+            }
+        }
+    }
+
+    /// A computer whose window shows no notices is no place, and neither is
+    /// one of an older build for a line it cannot read: the line waits on for
+    /// one that can take it.
+    #[test]
+    fn a_computer_that_cannot_show_a_line_is_no_place_for_it() {
+        use hide_core::agent_state::push::{OwnAsks, TurnList};
+        let mission = |since: Option<u64>| {
+            let asks = since.map(|since| json!({"kind": "decision", "since_unix_ms": since}));
+            let asks: Vec<Value> = asks.into_iter().collect();
+            let rest = json!({
+                "navigator": {"agents": [], "agent_scope": {
+                    "mission_asks": if asks.is_empty() { json!([]) } else { json!(["mission-1"]) },
+                }},
+                "missions": {"items": [{
+                    "id": "mission-1", "title": "Ship it", "device_id": "node", "status": "running",
+                    "decision": "Merge now?", "asks": asks, "nodes": [], "created_at_unix_ms": 1,
+                    "question": {"key": 4, "options": ["merge", "wait"], "recommend": 1, "asked_at_unix_ms": 1},
+                    "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude",
+                        "present": true, "takes_answers": true},
+                }]},
+            });
+            TurnList::of(&rows(&[]), &Default::default(), &OwnAsks::read(&rest, None))
+        };
+        let silent = hide_core::notice_place::Seat {
+            shows: false,
+            ..in_use()
+        };
+        for (older, seat) in [(false, silent), (true, in_use())] {
+            let mut told = Told::new(notifier());
+            told.desktop = DesktopNotices::new();
+            let computer = Arc::new(Recording {
+                older,
+                ..Recording::default()
+            });
+            told.desktop.set_computers(computer.clone());
+            told.desktop.peer_seat("macbook", seat);
+            let at = std::time::Instant::now();
+            let settle = crate::notifier::SETTLE;
+            told.pass_list(None, &mission(None), at);
+            for pass in 0..5 {
+                let none = told.pass_list(None, &mission(Some(5)), at + settle * pass);
+                assert_eq!(none, [], "older {older}, pass {pass}");
+                told.desktop.peer_seat("macbook", seat);
+            }
+            assert_eq!(computer.notices(), []);
+
+            comes(&told.desktop, "window");
+            let came = at + settle * 6;
+            let mut rang = told.pass_list(None, &mission(Some(5)), came);
+            rang.extend(told.pass_list(None, &mission(Some(5)), came + settle));
+            assert_eq!(rang, [("desktop".to_owned(), 1)], "older {older}");
+            let after = told.pass_list(None, &mission(Some(5)), came + settle * 2);
+            assert_eq!(after, []);
+        }
+    }
+
+    /// What waited for a place longer than a moment is old news for whoever
+    /// comes back: it never rings, and what came after it still does.
+    #[test]
+    fn a_line_that_waited_for_a_place_too_long_never_rings() {
+        let mut told = Told::new(notifier());
+        let at = std::time::Instant::now();
+        let long = crate::notifier::VANISHED_TTL;
+        told.pass(None, &rows(&[]), at);
+        let old = rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5)), ("w1:p3", None)]);
+        told.pass(None, &old, at);
+        // A line that waits asks something new: that ask has a time of its own.
+        let all = rows(&[("w1:p1", Some(5)), ("w1:p2", Some(9)), ("w1:p3", Some(9))]);
+        told.pass(None, &all, at + long);
+
+        let phone = comes(&told.desktop, "phone");
+        let settle = crate::notifier::SETTLE;
+        assert_eq!(told.pass(phone, &all, at + long), []);
+        let rang = told.pass(phone, &all, at + long + settle);
+        assert_eq!(rang, [("phone".to_owned(), 2)], "what is new alone");
+        assert_eq!(told.pass(phone, &all, at + long + settle * 2), []);
+        let asked_again = rows(&[("w1:p1", Some(12)), ("w1:p2", Some(9)), ("w1:p3", Some(9))]);
+        told.pass(phone, &asked_again, at + long + settle * 3);
+        let rang = told.pass(phone, &asked_again, at + long + settle * 4);
+        assert_eq!(rang, [("phone".to_owned(), 1)], "a new ask is news");
+    }
+
+    /// A notice the one computer in use said it did not show, with no phone
+    /// paired, went nowhere either: it rings once more when that computer is
+    /// back. One it said nothing of may have shown, and never rings twice.
+    #[test]
+    fn a_notice_refused_with_no_other_place_rings_again_and_an_unanswered_one_never() {
+        for refused in [true, false] {
+            let mut told = Told::new(notifier());
+            let at = std::time::Instant::now();
+            let settle = crate::notifier::SETTLE;
+            let took = hide_core::notice_place::TAKEN_WITHIN;
+            comes(&told.desktop, "computer");
+            told.pass(None, &rows(&[]), at);
+            let one = rows(&[("w1:p1", Some(5))]);
+            told.pass(None, &one, at);
+            let handed = [("computer".to_owned(), 1)];
+            assert_eq!(told.pass(None, &one, at + settle), handed);
+            if refused {
+                told.desktop.answered("macbook", 0, false);
+            }
+            told.pass(None, &one, at + settle + took);
+
+            comes(&told.desktop, "computer");
+            let back = at + settle * 6;
+            let mut rang = told.pass(None, &one, back);
+            rang.extend(told.pass(None, &one, back + settle));
+            assert_eq!(rang.len(), usize::from(refused), "refused: {refused}");
+            told.desktop.answered("macbook", 1, true);
+            assert_eq!(told.pass(None, &one, back + settle * 9), [], "once");
+        }
+    }
+
+    /// Whoever could be told and left is waited for a moment: the follower
+    /// goes on, a start after them included, and past it rests, after which
+    /// what stands is taken as rung. Where no one ever could be told it rests
+    /// from the start.
+    #[tokio::test]
+    async fn the_follower_waits_a_moment_for_whoever_left() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let start = || test_mobile(directory.path(), &gate);
+        let mobile = start();
+        assert!(!mobile.follower_active(), "no one from the start");
+        mobile.config.desktop.set(7, true);
+        assert!(mobile.follower_active());
+        let now = std::time::Instant::now();
+        let read = |mobile: &Mobile| {
+            let mut inner = mobile.lock();
+            inner.notices.observe(&turn_list(&rows(&[])), now, now_ms());
+            inner.notices.save().expect("a write owed").run();
+        };
+        read(&mobile);
+        mobile.config.desktop.set(7, false);
+        assert!(mobile.follower_active(), "they are waited for");
+
+        let mobile = start();
+        assert!(mobile.follower_active_at(now), "by the next Hide too");
+        read(&mobile);
+        assert!(!mobile.follower_active_at(now + crate::notifier::VANISHED_TTL));
+        mobile.withdraw_waiting();
+        mobile.lock().notices.save().expect("a write owed").run();
+        assert!(!mobile.follower_active());
+        assert!(!start().follower_active(), "and by no Hide after it");
     }
 
     /// Another computer that records what it is told, of a build that reads

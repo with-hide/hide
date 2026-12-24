@@ -75,7 +75,7 @@ The phone's bot tab and Settings › 봇 carry no chip.
 
 ## The first post's program
 
-A bot's first post to an agent whose connecting program Hide has not fetched yet says, as its notice, `<agent> 연결 프로그램을 받는 중 · 처음 한 번만`, and the post is kept while it waits (B44).
+A bot's first post to an agent whose connecting program Hide has not fetched yet says, as its notice, `<agent> 연결 프로그램을 받는 중 · 처음 한 번만`, and the post is kept while it waits (B44); a fetch an end of Hide cut goes on at the next start under that one notice.
 A fetch that failed says `<agent> 연결 프로그램을 받지 못했어요 · <reason>` with `다시 받기`, and the post is still kept.
 
 ## Keyboard and languages

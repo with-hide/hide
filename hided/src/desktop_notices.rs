@@ -111,7 +111,8 @@ pub struct DesktopNotices {
     /// Counts the changes of this computer's seat worth telling.
     seat_moves: watch::Sender<u64>,
     /// Wakes the follower that judges: a computer that may open this
-    /// machine came or went, or a notice handed to one is the next place's.
+    /// machine came or went, one became the place, or a notice handed to one
+    /// is the next place's.
     judge: Notify,
 }
 
@@ -202,6 +203,8 @@ struct Waiting {
     /// When the ring was placed, which its age was read at.
     at: Instant,
     due: Instant,
+    /// The computer said it did not show it; one that says nothing may have.
+    refused: bool,
 }
 
 /// Where one ring went first.
@@ -216,14 +219,13 @@ pub enum Placed {
         tag: String,
         reads_state: bool,
     },
-    /// No computer takes it: it is the phones'.
+    /// No computer takes it: it is the phones', or nobody's while none is
+    /// paired, which is the phone side's to know.
     Phone,
     /// A computer is in use, but none could be handed it (each it may be
     /// handed holds `MAX_HANDED` already): it is the phones' though they
     /// rest (PRD device-connect-iroh B71).
     Fell,
-    /// No computer takes it and no phone is paired.
-    Nowhere,
 }
 
 impl Default for DesktopNotices {
@@ -335,7 +337,8 @@ impl DesktopNotices {
     }
 
     /// The phones rest while a computer whose window shows the operator's
-    /// turn is the place (`notice_place::phone_rests`).
+    /// turn is the place (`notice_place::phone_rests`). One that becomes it
+    /// wakes the follower, which may hold a line that waits for a place.
     fn update_rest(&self, use_state: &ComputerUse, now: Instant) {
         let shows = self.wanted();
         let resting = notice_place::phone_rests(&use_state.places(shows, now));
@@ -343,6 +346,9 @@ impl DesktopNotices {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "phone.rest_changed", "resting": resting,
             }));
+            if resting {
+                self.judge.notify_one();
+            }
         }
     }
 
@@ -519,13 +525,9 @@ impl DesktopNotices {
             let key = match use_state.places(self.wanted(), at).into_iter().next() {
                 Some(Place::Here) => return Placed::Here,
                 Some(Place::Peer(key)) => key,
-                Some(Place::Phone) => {
+                Some(Place::Phone) | None => {
                     record("phone", None);
                     return Placed::Phone;
-                }
-                None => {
-                    record("none", None);
-                    return Placed::Nowhere;
                 }
             };
             let reads_lines = self
@@ -576,6 +578,7 @@ impl DesktopNotices {
                         ring: ring.clone(),
                         at: rung,
                         due: at + TAKEN_WITHIN,
+                        refused: false,
                     },
                 );
                 return Placed::Computer {
@@ -608,6 +611,7 @@ impl DesktopNotices {
             }
             if let Some(waiting) = handed.waiting.get_mut(&id) {
                 waiting.due = Instant::now();
+                waiting.refused = true;
             }
         }
         self.judge.notify_one();
@@ -638,15 +642,21 @@ impl DesktopNotices {
     /// caller withdraws what left before it expires what was not taken.
     #[cfg(test)]
     pub fn expire(&self, at: Instant, stands: impl Fn(&AgentKey) -> bool) -> Vec<(Ring, Placed)> {
-        self.expire_routed(at, stands, |_, _| true)
+        let expired = self.expire_routed(at, stands, |_, _| true);
+        expired
+            .into_iter()
+            .map(|(ring, placed, _)| (ring, placed))
+            .collect()
     }
 
+    /// [`Self::expire`], also with whether its computer said it did not show
+    /// it.
     pub fn expire_routed(
         &self,
         at: Instant,
         stands: impl Fn(&AgentKey) -> bool,
         admit: impl Fn(&AgentKey, &str) -> bool,
-    ) -> Vec<(Ring, Placed)> {
+    ) -> Vec<(Ring, Placed, bool)> {
         let mut here = Vec::new();
         let mut placed = Vec::new();
         {
@@ -689,7 +699,7 @@ impl DesktopNotices {
                 ring.age = ring
                     .age
                     .map(|age| age.saturating_add(at.saturating_duration_since(waiting.at)));
-                placed.push((ring, place));
+                placed.push((ring, place, waiting.refused));
             }
             self.update_rest(&use_state, at);
         }
@@ -1157,6 +1167,31 @@ mod tests {
         notices.set(2, false);
         assert!(!notices.wanted());
         assert!(notices.set(2, true));
+    }
+
+    /// A computer that was away and is used again becomes the place, which
+    /// wakes the follower that holds a line for it; its input after that does
+    /// not.
+    #[test]
+    fn a_computer_that_becomes_the_place_wakes_the_follower() {
+        use futures_util::FutureExt;
+        let (notices, _others) = with_others();
+        let woken = || notices.judge_wanted().now_or_never().is_some();
+        let away = Seat {
+            input: None,
+            ..used(0)
+        };
+        notices.peer_seat("macbook", away);
+        assert!(woken(), "a computer came");
+        notices.peer_seat("macbook", used(0));
+        assert!(woken(), "it is the place");
+        notices.peer_seat("macbook", used(0));
+        assert!(!woken());
+        notices.peer_seat("macbook", away);
+        assert!(!woken(), "no place is nobody's to tell");
+        notices.set(7, true);
+        notices.activity(7, true);
+        assert!(woken(), "a window here is the place");
     }
 
     /// PRD device-connect-iroh B59: a computer that is on and not in use
