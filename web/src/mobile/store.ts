@@ -882,7 +882,7 @@ export function applyFrame(frame: ServerFrame): void {
       showLook(frame.request_id, { state: "changes", list: frame.request_id, files: frame.files, opened: frame.opened, count: frame.count, added: frame.added, removed: frame.removed, code: {} });
       return;
     case "start_catalog":
-      patch({ startCatalog: { targets: frame.targets, core_platform: frame.core_platform, kinds: frame.kinds, remembered: frame.remembered, omitted: frame.omitted ?? 0 } });
+      patch({ startCatalog: { targets: frame.targets, core_platform: frame.core_platform, kinds: frame.kinds, ...(frame.agents ? { agents: frame.agents } : {}), remembered: frame.remembered, omitted: frame.omitted ?? 0 } });
       return;
     case "push_state":
       patch({ notifications: frame.notifications === "on" ? "on" : state.notifications });

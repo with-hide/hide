@@ -55,7 +55,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...rest.navigator!.workspaces![0]!, checkouts: [checkout] }] }, workspace_view: { ...blankWorkspaceView(), device_id: "local", path: "/fixture", open: false, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: { root: { area: { id: shown.area_id, active: "draft-1", displays: [{ id: "draft-1", focused: 0 }] } }, active_area: shown.area_id, limits: { areas: 6, depth: 3, displays: 64 }, display_count: 1, canvases: {}, group_id: shown.group_id, groups: [], drafts: [], start_receipts: [], can_undo_group: false, waiting: 0 } } } }));
   };
   it("starts one shell in the selected draft without a prompt or model, even with an unavailable agent selection", async () => {
-    useInlineStarts.getState().put(key, { text: "keep this instruction", selection: { kind: "claude", model: "unavailable-model" }, request: null, phase: "failed", taskId: null, failure: { message: "Model unavailable" } });
+    useInlineStarts.getState().put(key, { text: "keep this instruction", selection: { kind: "claude", model: "unavailable-model", effort: null }, request: null, phase: "failed", taskId: null, failure: { message: "Model unavailable" } });
     await mount();
     await act(async () => { button("terminal").click(); button("terminal").click(); });
     expect(starts()).toHaveLength(1);
@@ -80,7 +80,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
   it.each(["terminal", "claude"] as const)("immediately permits another status-only check after an uncertain %s confirmation fails", async (provider) => {
     vi.useFakeTimers();
     const text = "확인 중에도 보존할 한글 지시문";
-    useInlineStarts.getState().put(key, { text, selection: { kind: "claude", model: null }, request: null, phase: "editing", taskId: null, failure: null });
+    useInlineStarts.getState().put(key, { text, selection: { kind: "claude", model: null, effort: null }, request: null, phase: "editing", taskId: null, failure: null });
     await mount();
     await act(async () => button(provider === "terminal" ? "terminal" : "agent").click());
     const original = starts()[0]!.payload as { request_id: string };
@@ -130,7 +130,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
   it("retains a full store's empty-group input through draft reservation and failure, retrying the same intent", async () => {
     const emptyTarget = { ...target, tab_id: null };
     const emptyKey = inlineStartKey("local", "/fixture", emptyTarget);
-    const input = { text: "Keep my 작업", selection: { kind: "claude" as const, model: "chosen-model" }, request: null, phase: "editing" as const, taskId: null, failure: null };
+    const input = { text: "Keep my 작업", selection: { kind: "claude" as const, model: "chosen-model", effort: "high" }, request: null, phase: "editing" as const, taskId: null, failure: null };
     for (let index = 0; index < 255; index++) useInlineStarts.getState().put(inlineStartKey("local", `/other/${index}`, emptyTarget), input);
     useInlineStarts.getState().put(emptyKey, input);
     await mount(emptyTarget);
@@ -149,7 +149,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     await mount(target);
     expect(observedSizes).toEqual([256]);
     expect(useInlineStarts.getState().drafts[emptyKey]).toBeUndefined();
-    expect(useInlineStarts.getState().drafts[key]).toMatchObject({ text: input.text, selection: input.selection, phase: "pending", request: { id: original.request_id, target, prompt: input.text, model: "chosen-model" } });
+    expect(useInlineStarts.getState().drafts[key]).toMatchObject({ text: input.text, selection: input.selection, phase: "pending", request: { id: original.request_id, target, prompt: input.text, launch: { model: "chosen-model", effort: "high" } } });
     expect(container.querySelector("textarea")!.value).toBe(input.text);
     expect(button("agent").disabled).toBe(true);
     await publish("failed");
@@ -157,10 +157,10 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     expect(useInlineStarts.getState().drafts[key]!.phase).toBe("failed");
     await act(async () => button("agent").click());
     expect(starts()).toHaveLength(2);
-    expect(starts()[1]!.payload).toMatchObject({ request_id: original.request_id, target, prompt: input.text, model: "chosen-model" });
+    expect(starts()[1]!.payload).toMatchObject({ request_id: original.request_id, target, prompt: input.text, model: "chosen-model", effort: "high" });
   });
   it.each(["terminal", "claude"] as const)("retries a failed terminal intent through its terminal button with %s selected", async (kind) => {
-    const input = { text: "터미널 실패 뒤에도 보관", selection: { kind, model: null }, request: null, phase: "editing" as const, taskId: null, failure: null };
+    const input = { text: "터미널 실패 뒤에도 보관", selection: { kind, model: null, effort: null }, request: null, phase: "editing" as const, taskId: null, failure: null };
     useInlineStarts.getState().put(key, input);
     await mount();
     await act(async () => button("terminal").click());
@@ -182,7 +182,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
   it.each([
     ["terminal", "g2"], ["terminal", null], ["agent", "g2"], ["agent", null], ["agent", "g1"],
   ] as const)("starts a fresh %s intent after definite failure and relocation to %s", async (kind, group) => {
-    const input = { text: "이동한 작업의 한글 입력 유지", selection: { kind: "claude" as const, model: "chosen-model" }, request: null, phase: "editing" as const, taskId: null, failure: null };
+    const input = { text: "이동한 작업의 한글 입력 유지", selection: { kind: "claude" as const, model: "chosen-model", effort: null }, request: null, phase: "editing" as const, taskId: null, failure: null };
     useInlineStarts.getState().put(key, input);
     await mount();
     await act(async () => button(kind).click());
@@ -234,7 +234,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     expect(starts().at(-1)!.payload).toMatchObject({ request_id: original.request_id, target, confirm_only: true });
   });
   it("keeps draft input through group move, removal and dissolve without starting, then qualifies the current target", async () => {
-    const input = { text: "이 한글 작업과 선택을 유지해 주세요", selection: { kind: "claude" as const, model: "chosen-model" }, request: null, phase: "editing" as const, taskId: null, failure: null };
+    const input = { text: "이 한글 작업과 선택을 유지해 주세요", selection: { kind: "claude" as const, model: "chosen-model", effort: null }, request: null, phase: "editing" as const, taskId: null, failure: null };
     useInlineStarts.getState().put(key, input);
     for (const group of ["g1", "g2", null, "g3", null]) {
       await mount({ ...target, group_id: group, area_id: "a2" });

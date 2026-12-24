@@ -376,6 +376,7 @@ impl ItemReads {
                     model_labels: listed.labels,
                     model_runs: listed.runs,
                     cli_default_model: listed.default,
+                    model_efforts: listed.efforts,
                     models_fixed: catalog.is_fixed(),
                     models_unavailable_reason: catalog.unknown_reason().map(str::to_owned),
                     state: state.to_owned(),
@@ -431,8 +432,9 @@ impl ItemReads {
 /// The models a catalog lists, by the name a start passes, and the name the
 /// agent shows for each where that differs.
 /// A catalog as the screens read it: the ids a start passes, the name a menu
-/// shows for each where it differs, and the model a session started with
-/// each records where that differs.
+/// shows for each where it differs, the model a session started with each
+/// records where that differs, the one a start with none runs and what the
+/// agent says of each one's efforts.
 fn listed(catalog: &ModelCatalog) -> Listed {
     let models = catalog.offered();
     Listed {
@@ -449,6 +451,17 @@ fn listed(catalog: &ModelCatalog) -> Listed {
             .iter()
             .find(|model| model.default)
             .map(|model| model.id.clone()),
+        efforts: models
+            .iter()
+            .filter(|model| model.effort.is_some() || model.efforts.is_some())
+            .map(|model| {
+                let efforts = crate::model::BackgroundAiModelEfforts {
+                    default: model.effort.clone(),
+                    takes: model.efforts.clone(),
+                };
+                (model.id.clone(), efforts)
+            })
+            .collect(),
     }
 }
 
@@ -457,6 +470,7 @@ struct Listed {
     labels: BTreeMap<String, String>,
     runs: BTreeMap<String, String>,
     default: Option<String>,
+    efforts: BTreeMap<String, crate::model::BackgroundAiModelEfforts>,
 }
 
 /// The cached router of one machine, rebuilt when the models or the agents
@@ -1123,6 +1137,7 @@ fn project(
             (row.models, row.model_labels, row.model_runs) =
                 (listed.models, listed.labels, listed.runs);
             row.cli_default_model = listed.default;
+            row.model_efforts = listed.efforts;
             row.models_fixed = catalog.is_fixed();
             row.models_unavailable_reason = catalog.unknown_reason().map(str::to_owned);
         }

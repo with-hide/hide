@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addCandidate, candidateAgent, candidateGone, candidateItems, candidateProfile, CANDIDATE_LIMIT, CAP_CHOICES, DEFAULT_CONDUCTOR, effortsOf, pickItem, replaceCandidate } from "./conductorSettings";
+import { addCandidate, candidateAgent, candidateGone, candidateItems, candidateProfile, CANDIDATE_LIMIT, CAP_CHOICES, DEFAULT_CONDUCTOR, pickItem, replaceCandidate } from "./conductorSettings";
+import { effortsOf } from "./agentPicker";
 import type { AgentProfileWire, Device } from "./snapshot";
 
 // Settings › Mission's value (PRD software-factory-conductor D-31, B48, B49).
