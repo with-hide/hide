@@ -16,7 +16,8 @@ import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
  * The publisher signs with the first alone.
  */
 export const UPDATE_PUBLIC_KEYS = Object.freeze([
-  // The operator's two keys go here in place of this comment; until then the app installs nothing and the gate refuses every release.
+  "MCowBQYDK2VwAyEAKf1olgsonp3EzgtIhsDYhgf+cpmT/3X1RsuozVEiYtE=",
+  "MCowBQYDK2VwAyEABx/0mh9Vz2YteDXWJJgjmE4qWBz9BjmgWIdUvIAbCwU=",
 ]);
 
 const SIGNATURE = /^[A-Za-z0-9+/]{86}==\n?$/;

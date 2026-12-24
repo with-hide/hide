@@ -133,7 +133,7 @@ describe("the file electron-updater ships with", () => {
 });
 
 describe("the update keys this source ships", () => {
-  // Red until the operator's two public keys are in scripts/update-signature.mjs: no release may be made without them.
+  // No release may be made without both, and an app holds the two it was built with.
   it("are two different Ed25519 keys, the one in use and the spare", () => {
     expect(() => requireUpdateKeys(UPDATE_PUBLIC_KEYS)).not.toThrow();
     // The private publisher reads a released source's keys from this file's text: a third, such as a retired one in a comment, stops the next release.
