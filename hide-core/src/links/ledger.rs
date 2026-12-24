@@ -958,6 +958,12 @@ pub struct SessionWorkSummary {
     /// A question still waiting). Core only.
     #[serde(skip)]
     pub asks: Vec<MissedWork>,
+    /// When the session's newest judged turn asked a question the operator
+    /// has put away since (무시하기); none while that turn asked none, or none
+    /// of them is put away. The row then no longer asks what that turn ended
+    /// on. Core only.
+    #[serde(skip)]
+    pub ask_put_away_at_unix_ms: Option<u64>,
     /// The line the record keeps for the session's last judged turn, empty
     /// when none was judged: a task's `마지막에 한 말` (PRD
     /// project-panel-results D-21). Core only.

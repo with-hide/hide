@@ -56,6 +56,7 @@ fn summaries(asks: Vec<MissedWork>) -> std::collections::BTreeMap<String, Projec
         thread: None,
         missed: Vec::new(),
         asks,
+        ask_put_away_at_unix_ms: None,
         last_line: None,
         committed_at_unix_ms: None,
         parent: None,
@@ -426,6 +427,77 @@ mod letter_woken {
             "it keeps the place the question had"
         );
         assert_eq!(again.asks_behind, 0);
+    }
+
+    /// 무시하기 takes the question a turn just ended on off the row too, not
+    /// only one kept from an earlier turn: the next one that waits takes its
+    /// place, with none left the row rests and says nothing of it, and
+    /// 되돌리기 brings it back. A later turn's question is its own.
+    #[test]
+    fn a_question_put_away_leaves_the_row_its_own_turn_ended_on() {
+        const LINE: &str = "대시보드에서 뺄 카드 고르기";
+        let listed = |asks: Vec<MissedWork>, away: Option<u64>| {
+            let mut listed = summaries(asks);
+            let work = &mut listed.get_mut("w1").unwrap().work[0];
+            work.ask_put_away_at_unix_ms = away;
+            listed
+        };
+        let band = |row: &SidebarAgentSnapshot| {
+            crate::agent_state::header::of(
+                &pane("lead", "/checkouts/fixture"),
+                Some(row),
+                None,
+                None,
+            )
+            .band
+        };
+        let mut lead = Lead {
+            runtime: asking(Vec::new()),
+            transitions: push::Rings::default(),
+        };
+        let asked = || turn("done", 2, LabelEnd::Question, LINE, &[]);
+        let (first, second) = (ask("m1", LINE, ASKED), ask("m2", QUESTION, ASKED));
+        lead.engine(asked());
+        lead.runtime
+            .ingest_link_summaries(listed(vec![first.clone(), second.clone()], None));
+        lead.runtime.set_operator_focus(Some("lead".into()));
+        let (row, _) = lead.shown();
+        assert_eq!(band(&row).unwrap().reason.as_deref(), Some(LINE));
+
+        lead.runtime
+            .ingest_link_summaries(listed(vec![second.clone()], Some(ASKED)));
+        let (row, notices) = lead.shown();
+        assert_eq!(band(&row).unwrap().reason.as_deref(), Some(QUESTION));
+        assert!(!row.unread && notices.is_empty(), "nothing new to tell");
+
+        lead.runtime
+            .ingest_link_summaries(listed(Vec::new(), Some(ASKED)));
+        let (row, notices) = lead.shown();
+        assert_eq!((row.demand.as_str(), row.group.as_str()), ("none", "seen"));
+        assert!(band(&row).is_none());
+        assert_ne!(row.detail.as_deref(), Some(LINE));
+        assert!(!row.unread && notices.is_empty(), "nothing new to tell");
+        // The engine sending the same row again finds it put away still.
+        lead.engine(asked());
+        assert!(band(&lead.shown().0).is_none());
+
+        lead.runtime
+            .ingest_link_summaries(listed(vec![first.clone()], None));
+        let (row, notices) = lead.shown();
+        assert_eq!(band(&row).unwrap().reason.as_deref(), Some(LINE));
+        assert!(notices.is_empty(), "the operator brought it back");
+
+        // A letter woke the agent and it asked again, before its new question is listed.
+        lead.runtime
+            .ingest_link_summaries(listed(Vec::new(), Some(ASKED)));
+        let mut later = turn("done", 4, LabelEnd::Question, "색 고르기", &[]);
+        later.row_facts.as_mut().unwrap().other_request =
+            operator_request(ASKED + 1).operator_request;
+        lead.engine(later);
+        assert_eq!(
+            band(&lead.shown().0).unwrap().reason.as_deref(),
+            Some("색 고르기")
+        );
     }
 
     #[test]

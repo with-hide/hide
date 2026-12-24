@@ -1412,7 +1412,6 @@ fn band() -> Band {
         kind: BandKind::Approval,
         reason: Some(text("reason")),
         since_unix_ms: Some(1),
-        read: true,
         action: Some(action()),
         more: 1,
         raised: Some(raised_ask()),

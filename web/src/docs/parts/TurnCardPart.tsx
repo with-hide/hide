@@ -1,5 +1,5 @@
 // The turn card the product opens from a pane's header, drawn by the real `TurnCard` over two invented
-// sessions: one that asks a question and one that finished. `state=question` or `state=answer` shows one.
+// sessions: one that works on with a question still waiting and one that finished. `state=question` or `state=answer` shows one.
 import { TurnCard } from "../../PaneTurnCard";
 import type { AgentRow, PaneHeader } from "../../snapshot";
 import { docsAgent, minutesAgo } from "../fixtures/agent";
@@ -9,16 +9,17 @@ import type { PartProps } from "../renderers";
 const operator = { kind: "operator" } as const;
 
 const QUESTION: { label: string; header: PaneHeader; agent: AgentRow } = {
-  label: "Waiting for your answer",
+  label: "Working, with a question still waiting",
   header: {
-    working: false,
+    working: true,
     notice: null,
-    band: { kind: "answer", reason: "Keep the old endpoint for one release?", since_unix_ms: minutesAgo(2), read: false, action: null, more: 0 },
-    request: { text: "Move the orders API to v2", images: 0 }, progress: null,
+    band: null,
+    request: { text: "Move the orders API to v2", images: 0 }, progress: "Updating the callers",
   },
   agent: docsAgent("docs-question", {
+    open_asks: { session: { device_id: "local", agent: "claude", session_id: "docs-question" }, items: [{ id: "q1", text: "Keep the old endpoint for one release?", at_unix_ms: minutesAgo(2) }] },
     request: {
-      verb: "answer", verb_since_unix_ms: minutesAgo(2), pull_requests: [], later_by: null,
+      verb: "working", verb_since_unix_ms: minutesAgo(2), pull_requests: [], later_by: null,
       request: { text: "Move the orders API to v2 and update the callers", cut: false, images: 0, at_unix_ms: minutesAgo(14), sender: operator },
       request_summary: "Move the orders API to v2",
       recent_turns: [{ request: "Add paging to the orders list", end: "done", line: "Paging added, tests pass", at_unix_ms: minutesAgo(55) }],

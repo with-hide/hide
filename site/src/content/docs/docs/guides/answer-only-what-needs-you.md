@@ -15,9 +15,9 @@ features: [tasks-status, project-memory, letters-watches]
 1. Start your agents and work on something else. Rows that need no one stay quiet.
 2. To hear about it, turn on `Notify me when an agent needs me` in Settings, under Notifications (desktop app). The app icon badge counts the questions and files waiting on you.
 3. When the Overview or the sidebar shows `Needs You`, press the first row. It takes you to the agent that waits.
-4. Press the turn row under the pane's title. The turn card opens with your request, the agent's answer and a `Waiting on you` list. `Show all` opens the whole answer. `Open record` shows the full session.
-5. Answer in the agent's terminal.
-6. The row leaves `Needs You` when the question is answered. A question you read but did not answer keeps its row, and a file the agent opened keeps it until you look at the file.
+4. Read the question under the pane's title. Press it to see every question in full, with the request they answer. `Open record` shows the full session.
+5. Answer in the agent's terminal. To drop a question without answering, point at it and press `×`; `Undo` brings it back.
+6. The row leaves `Needs You` when the question is answered or put away. A question you read but did not answer keeps its row, and a file the agent opened keeps it until you look at the file.
 7. Open each `Unread` row and read the result. `Unread` is not a promise that the work is done: a stopped or unfinished agent is there too, and a read question that is still unanswered can wait in `Seen`. Check the turn card's `Waiting on you` list and the files the agent opened before you leave.
 
 If the agent needs you to sign in, unlock something or allow a permission, its row shows the same orange mark, and the line reads `Sign-in` or `Permission`, then the place to act. Do the step, then press `Done` on the row or the pane. The agent gets a letter and goes on. Sending your own message to it also ends the wait; a message you typed but did not send does not.
