@@ -140,12 +140,12 @@ function DeviceLine({ name, mark, state }: { name: string; mark?: ReactNode; sta
   </span>;
 }
 
-/** How many wait on the person and how many work there, each only while there is one, the first in the hold colour. */
+/** How many wait on the person and how many work there, each only while there is one, the first in the hold colour; in the start page's own words too, whose catalog holds no desktop's. */
 function Counts({ t, needs, working }: { t: TFunction; needs: number; working: number }) {
   return <span className="flex items-center gap-sm" data-phone-counts={`${needs}:${working}`}>
-    {needs > 0 ? <span className="text-warning">{t("taskLens.group.needs_you")} {needs}</span> : null}
+    {needs > 0 ? <span className="text-warning">{t("mobile.relay.needs", { count: needs })}</span> : null}
     {needs > 0 && working > 0 ? <span className="sr-only"> · </span> : null}
-    {working > 0 ? <span>{t("taskLens.group.working")} {working}</span> : null}
+    {working > 0 ? <span>{t("mobile.relay.working", { count: working })}</span> : null}
   </span>;
 }
 
