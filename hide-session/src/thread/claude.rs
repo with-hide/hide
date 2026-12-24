@@ -4,6 +4,7 @@
 
 use agent_client_protocol_schema::v1::{PlanEntryStatus, ToolKind};
 use hide_agent_adapter::HookDialect;
+use hide_shell::{Syntax, shell_line};
 use serde_json::Value;
 
 use super::Lines;
@@ -12,7 +13,9 @@ use super::build::{
     Origin, Outcome, Part, Step, Thread, TurnCut,
 };
 use crate::claude_attachment::Attachment;
-use crate::turns::wake::{TaskEnd, TaskStart, TaskStatus, task_ends, task_start, usage_number};
+use crate::turns::wake::{
+    TaskEnd, TaskStart, TaskStatus, followed, start_unknown, task_ends, task_start, usage_number,
+};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -283,6 +286,15 @@ fn tool_use(block: &Value, cwd: &str, thread: &mut Thread) {
     };
     let input = &block["input"];
     let text = |key: &str| input[key].as_str().unwrap_or_default();
+    // What a shell command lets go of with `&` is named by no result either.
+    let shell = match name {
+        "Bash" => Some(Syntax::Posix),
+        "PowerShell" => Some(Syntax::PowerShell),
+        _ => None,
+    };
+    if !followed(name) || shell.is_some_and(|shell| shell_line(text("command"), shell).background) {
+        thread.skip(super::BACKGROUND_START_UNKNOWN);
+    }
     let call = match name {
         // The to-do list is the plan, not a call (B5).
         "TodoWrite" => {
@@ -434,14 +446,18 @@ fn result(record: &Value, block: &Value, thread: &mut Thread) {
     // A call that moved work to the background says so in its result, read
     // as the wait reads it: where it started, for an end that does not say
     // what it was.
-    if !failed && let Some(start) = texts.iter().find_map(|text| task_start(text)) {
+    if start_unknown(record) {
+        thread.skip(super::BACKGROUND_START_UNKNOWN);
+    }
+    if let Some(start) = task_start(record, block) {
         let (task, kind) = match start {
-            TaskStart::Command(task) => (task, BackgroundKind::Command),
-            TaskStart::Monitor { id, .. } => (id, BackgroundKind::Monitor),
-            TaskStart::Subagent(task) => (task, BackgroundKind::Subagent),
+            TaskStart::Command(task) => (task, Some(BackgroundKind::Command)),
+            TaskStart::McpCall(task) => (task, None),
+            TaskStart::Monitor { id, .. } => (id, Some(BackgroundKind::Monitor)),
+            TaskStart::Subagent(task) => (task, Some(BackgroundKind::Subagent)),
         };
         let mut start = BackgroundStart::new(task);
-        start.kind = Some(kind);
+        start.kind = kind;
         start.call = Some(id.to_owned());
         thread.background_started(start);
     }
@@ -517,6 +533,67 @@ mod tests {
         read(&[record])
             .into_iter()
             .find_map(|update| update["_meta"]["hide"].get("background_end").cloned())
+    }
+
+    /// A call that may leave work no record of its own follows is counted, so
+    /// a page that names no work running does not pass for proof of none; a
+    /// call whose result says what it started is not.
+    #[test]
+    fn a_call_whose_later_work_the_records_do_not_follow_is_counted() {
+        for (name, command, counted) in [
+            ("ScheduleWakeup", "", 1),
+            ("Agent", "", 0),
+            ("Bash", "make 2>&1 && ls", 0),
+            ("Bash", "nohup make > log 2>&1 &", 1),
+            ("PowerShell", "& make; ls", 0),
+            ("PowerShell", "make &", 1),
+            ("PowerShell", "Start-Process make", 1),
+        ] {
+            let mut thread = Thread::new(true);
+            let call = json!({"type": "assistant", "message": {"role": "assistant", "id": "m1",
+                "model": "claude-opus-5-5", "content": [
+                    {"type": "tool_use", "id": "toolu_1", "name": name,
+                    "input": {"command": command}}]}});
+            record(&call, &mut thread);
+            let skipped = thread.into_parts().1;
+            let count = skipped.get("background_start_unknown").copied();
+            assert_eq!(count.unwrap_or(0), counted, "{name} {command}");
+        }
+    }
+
+    /// A teammate the agent spawned runs on, and no record says when it ends: it
+    /// is counted, never drawn as running for good.
+    #[test]
+    fn a_spawned_teammate_is_counted_and_never_marked_as_running() {
+        let spawned = json!({"type": "user", "toolUseResult": {"status": "teammate_spawned",
+            "teammate_id": "t1"}, "message": {"role": "user", "content": [{"type": "tool_result",
+            "tool_use_id": "toolu_1", "content": [{"type": "text",
+            "text": "Spawned successfully.\nThe agent is now running and will receive instructions via mailbox."}]}]}});
+        let mut thread = Thread::new(true);
+        record(&spawned, &mut thread);
+        let (updates, skipped) = thread.into_parts();
+        assert_eq!(skipped.get("background_start_unknown"), Some(&1));
+        let drawn = serde_json::to_string(&updates).unwrap();
+        assert!(!drawn.contains("background_start"), "{drawn}");
+    }
+
+    /// A command moved to the background so that a message could reach the
+    /// agent runs on: its start is marked, by its call.
+    #[test]
+    fn a_command_moved_aside_for_a_message_is_marked_as_running() {
+        let moved = json!({"type": "user", "toolUseResult": {"stdout": "", "stderr": "",
+            "backgroundTaskId": "b7", "backgroundedToDeliverMessage": true},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1",
+            "content": "Command was moved to the background (ID: b7) so that a message that arrived while it was running can reach you; it was not interrupted."}]}});
+        let updates = read(&[moved]);
+        let start = updates
+            .iter()
+            .find(|update| update["toolCallId"] == "bg:b7")
+            .expect("its start");
+        assert_eq!(
+            start["_meta"]["hide"]["background_start"],
+            json!({"kind": "command", "call": "toolu_1"})
+        );
     }
 
     /// Each way Claude Code words an end, as its records on this Mac hold

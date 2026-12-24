@@ -136,6 +136,13 @@ pub struct Session {
     /// `wake_devices` needs this.
     #[serde(default)]
     pub background_ends: bool,
+    /// The session records say where each piece of work the agent runs in the
+    /// background started, and what cannot be followed is counted
+    /// (`ThreadPage::may_hide_work`), so records that name none running prove
+    /// that nothing runs. Declared only for an agent whose tools were checked
+    /// for it; Codex's records hold a command only once it ended.
+    #[serde(default)]
+    pub background_known: bool,
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),
