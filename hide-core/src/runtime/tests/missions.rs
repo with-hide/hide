@@ -5682,10 +5682,13 @@ fn a_node_is_done_only_once_its_owners_met_every_line() {
         .collect();
     assert_eq!(by, ["worker", "worker", "hide", "checker"]);
 
-    // A commit in the worktree after the check passed opens the line again
-    // (B7).
+    // A commit after the check passed opens the line again once the pull
+    // request has it (B7).
     let next = "f".repeat(40);
     checkout_at(&mut runtime, &next);
+    let pushed = github(vec![pull(7, &next, PullRequestBadge::Open, None)], false);
+    runtime.github = pushed.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &pushed);
     let view = runtime.mission_view_of("mission-1").unwrap();
     let check = view.nodes[0]
         .criteria
@@ -6257,9 +6260,18 @@ fn a_check_holds_only_on_its_folders_current_commit_and_its_command() {
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
 
-    // A folder Hide no longer reads has no head, and nothing passes on it.
+    // A folder Hide no longer reads has no head; the check still stands for
+    // the head of the node's pull request (with-hide/hide#4469), and no
+    // longer once that moves on.
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission.nodes[0].folder = Some("/checkouts/fixture-removed".into());
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
+    let pushed = github(
+        vec![pull(7, OTHER_HEAD, PullRequestBadge::Open, None)],
+        false,
+    );
+    runtime.github = pushed.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &pushed);
     assert_eq!(line_state(&runtime, "check"), CriterionState::Open);
     let refused = command(
         &mut runtime,
@@ -8979,6 +8991,49 @@ fn a_line_recorded_for_a_pull_request_closed_unmerged_does_not_finish_the_node()
     closed.push(next);
     read_pulls(&mut runtime, closed);
     assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Working);
+}
+
+/// with-hide/hide#4469: the branch is checked out in a second worktree, so
+/// the pane's folder stays on another commit. A check recorded for the head
+/// of the node's pull request counts; one the code host's answer has not
+/// reached yet says so, and counts by itself once it does.
+#[test]
+fn a_check_for_the_pull_requests_head_counts_wherever_the_folder_is() {
+    use crate::mission_criteria::CriterionState;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    met_fix(&mut runtime);
+    checkout_at(&mut runtime, OTHER_HEAD);
+    let (answer, _) = command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": HEAD, "evidence": "again"})),
+    )
+    .unwrap();
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
+    assert!(answer["not_counted"].is_null(), "{answer}");
+
+    let (answer, _) = command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": NEXT_HEAD})),
+    )
+    .unwrap();
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Open);
+    assert_eq!(answer["not_counted"]["commit"], NEXT_HEAD);
+    assert_eq!(answer["not_counted"]["judged_by"], HEAD);
+    assert!(
+        answer["not_counted"]["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("nothing has to be recorded again")
+    );
+    read_pulls(
+        &mut runtime,
+        vec![pull(7, NEXT_HEAD, PullRequestBadge::Open, None)],
+    );
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
 }
 
 /// PRD mission-node-simple B6, B13, B14: a merge with a line unmet is

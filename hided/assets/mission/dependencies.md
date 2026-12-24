@@ -5,7 +5,7 @@
 - Stack a pull request on another only when it needs that unmerged change; otherwise every change starts from the destination and its pull request takes the destination as its base.
   Merge from the bottom of a stack up, or as the repository's own rules say.
 - A pull-request change that needs only another pull-request change's contract (a wire, a schema, an API) does not wait for that node's merge: give the node before it a finish line of its own for the contract, such as `"the wire format is fixed and its test passes"` as its first line (`c1`), and name that line in the later node's `depends_on` as `"core:c1"`, in place of the plain `"core"`.
-  A plain key waits until its node is done; a line key is met while that line shows passed or skipped in `hide mission show <node>` (a `check` passed on a commit the work folder has left is open again), so the later node can start while the node before still goes through its other lines, its review and its CI.
+  A plain key waits until its node is done; a line key is met while that line shows passed or skipped in `hide mission show <node>` (a `check` is open again once its commit is neither the one the work folder has out nor the newest of the node's pull request), so the later node can start while the node before still goes through its other lines, its review and its CI.
   Start only on a settled, available contract, even if its line was skipped.
   Keep the full dependency for overlapping code paths or work that needs the integrated result.
   When a plan makes a pull-request change wait for the whole of another, Hide takes the plan as written and gives you one cell per such node suggesting the line key; ignore it when the later node needs the merge itself.

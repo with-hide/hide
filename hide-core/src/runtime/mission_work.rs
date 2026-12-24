@@ -1,4 +1,4 @@
-//! Which work a finish line was recorded on (with-hide/hide#4467):
+//! Which work a finish line was recorded on (with-hide/hide#4467, #4469):
 //! a worker's record is for the commit it names, else the one its folder has
 //! out, and it finishes its node only while that commit is in a pull request
 //! the node holds or in their base. The folder is read on its own machine
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use super::mission_criteria::{Caller, merged, pull_in};
 use crate::delivery::Actor;
-use crate::mission_criteria::{CriterionState, same_commit};
+use crate::mission_criteria::{CriterionKind, CriterionState, same_commit};
 use crate::missions::{LineWork, Mission, MissionCommand, Node};
 use crate::model::PullRequestBadge;
 use crate::node_access::NodeLink;
@@ -279,7 +279,7 @@ impl Runtime {
     }
 
     /// Why line `key` of `node`, recorded as passed, does not count now, as
-    /// the record's own answer says it: the commit it
+    /// the record's own answer says it (with-hide/hide#4469): the commit it
     /// was recorded for, the one it is judged by and what to do. None for a
     /// line that counts.
     pub(super) fn not_counted(&self, mission: &str, node: &str, key: &str) -> Option<Value> {
@@ -295,7 +295,34 @@ impl Runtime {
         let head = pull
             .and_then(|pull| pull.head_oid.clone())
             .or_else(|| row.seen(current?)?.head.clone());
+        let number = current.unwrap_or_default();
         let answer = |commit: Option<&str>, judged_by: Option<&str>, next: String| json!({"line": key, "commit": commit, "judged_by": judged_by, "next_action": next});
+        if line.kind == CriterionKind::Check
+            && self.node_unmet(mission, row).iter().any(|open| open == key)
+        {
+            let commit = line.commit.as_deref();
+            let named = commit.unwrap_or("the commit you checked");
+            if current.is_none() {
+                let folder = self.node_head(mission, &row, listed);
+                let next = match &folder {
+                    Some(_) => format!(
+                        "The line counts while the checkout you record from has {named} out: record it from a pane in the checkout the check ran in"
+                    ),
+                    None => "Hide cannot read the commit your checkout has out now; the line counts once it reads it there, with nothing to record again".to_owned(),
+                };
+                return Some(answer(commit, folder.as_deref(), next));
+            }
+            let next = if pull.is_some_and(merged) {
+                format!(
+                    "#{number} merged at another commit: run the check on that one and record it, or have your Conductor skip the line"
+                )
+            } else {
+                format!(
+                    "The line counts once Hide reads #{number} at {named}: push that commit if you have not, and nothing has to be recorded again"
+                )
+            };
+            return Some(answer(commit, head.as_deref(), next));
+        }
         let apart = row.apart().find(|work| work.line == key)?;
         let next = match &apart.commit {
             Some(commit) => format!(
