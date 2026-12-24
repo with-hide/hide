@@ -673,6 +673,7 @@ fn a_composer_holds_a_paste_by_the_agents_mark_with_its_line_count() {
 /// Grok on Windows, which sends a paste partway (docs/INSTALL.md).
 #[test]
 fn every_measured_agent_takes_one_paste_except_grok_on_windows() {
+    let takes = |agent: AgentId, windows| agent.adapter().start.unwrap().one_paste.include(windows);
     for agent in [
         AgentId::ClaudeCode,
         AgentId::Codex,
@@ -680,14 +681,10 @@ fn every_measured_agent_takes_one_paste_except_grok_on_windows() {
         AgentId::Omp,
         AgentId::Antigravity,
     ] {
-        assert!(
-            agent.takes_one_paste(false) && agent.takes_one_paste(true),
-            "{agent:?}"
-        );
+        assert!(takes(agent, false) && takes(agent, true), "{agent:?}");
     }
-    assert!(AgentId::Grok.takes_one_paste(false));
-    assert!(!AgentId::Grok.takes_one_paste(true));
-    assert!(!AgentId::Cursor.takes_one_paste(false));
+    assert!(takes(AgentId::Grok, false));
+    assert!(!takes(AgentId::Grok, true));
 }
 
 /// Who put what a composer shows there (`hide pane read`'s `input`): the

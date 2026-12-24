@@ -19,7 +19,7 @@ mod copies;
 pub use copies::{Copies, OwnCopies, copy_name, own_copies, replace_copies, runtime_kind};
 mod declarations;
 pub mod definition;
-pub use definition::{AccountPath, McpFormat, TrustFormat};
+pub use definition::{AccountPath, McpFormat, Systems, TrustFormat};
 mod journey;
 pub mod scene;
 mod scene_declarations;
@@ -48,52 +48,6 @@ impl AgentId {
             Self::Cursor => &declarations::RETIRED_CURSOR,
             _ => &ADAPTERS[self as usize],
         }
-    }
-
-    /// Whether a typed first prompt has to wait until the agent reported its
-    /// session to Hide. omp 18.7.0 takes text while its extensions' session
-    /// start still runs but drops the Enter that follows, so a brief typed
-    /// before the report stays unsubmitted in its composer (measured
-    /// 2026-10-31 on macOS: every lost brief was typed before the report,
-    /// every taken one after; docs/delivery.md, Input an agent did not take).
-    /// omp reports its session at start, so the wait costs no turn.
-    pub const fn brief_after_session(self) -> bool {
-        matches!(self, Self::Omp)
-    }
-
-    /// Whether the agent takes a multi-line paste as one paste, never
-    /// sending it partway, on a system (`windows` or not): what the agent
-    /// journey's `composer` cell measured. On Windows Grok reads console keys
-    /// and is never told of a paste, so a pause turns a line break into Enter
-    /// (docs/INSTALL.md, What each system supports); Cursor is retired.
-    pub const fn takes_one_paste(self, windows: bool) -> bool {
-        match self {
-            Self::Grok => !windows,
-            Self::Cursor => false,
-            _ => true,
-        }
-    }
-
-    /// Whether the agent's own prompt hook carries the prompt it took, so its
-    /// digest is the agent's record of typed input: the hook files of Claude
-    /// Code, Codex and Grok, which hand `UserPromptSubmit`'s prompt to Hide's
-    /// helper. The others record typed input as the person's message in
-    /// their session file (Pi and omp measured 2026-10-31; docs/delivery.md,
-    /// Input an agent did not take).
-    /// Whether a turn the agent starts after its brief was typed is its
-    /// record of taking the brief. omp 18.7.0 writes the person's message to
-    /// its session only when the turn ends (measured 2026-10-31 on macOS:
-    /// 25.6 to 28.3 s after the typing with the model held 20 s, within
-    /// 1.4 s of its rest), so a long first turn would otherwise leave the
-    /// brief unrecorded for the whole turn; a freshly spawned omp has no
-    /// other work to start one for (docs/delivery.md, Input an agent did
-    /// not take).
-    pub const fn turn_takes_brief(self) -> bool {
-        matches!(self, Self::Omp)
-    }
-
-    pub const fn prompt_hook_records(self) -> bool {
-        matches!(self, Self::ClaudeCode | Self::Codex | Self::Grok)
     }
 }
 
@@ -244,10 +198,18 @@ impl ThreadReading {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// The local agent session formats supported by Hide, each a file per
+/// session.
+// `hide_session::Agent` is this type: which reader reads an agent's records.
+// The variant names are the wire and store names, in the order the generated
+// contract lists them.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum SessionFormat {
-    Claude,
     Codex,
+    Claude,
     Grok,
     Pi,
     Omp,
@@ -268,266 +230,155 @@ impl SessionFormat {
         }
     }
 
+    /// The readable session formats, including retained history for retired
+    /// agents, independent of active launch, hook or provider support.
+    pub fn supported() -> impl Iterator<Item = Self> {
+        ADAPTERS
+            .iter()
+            .filter_map(|row| row.session)
+            .chain(std::iter::once(Self::Cursor))
+    }
+
+    pub fn from_kind(kind: &str) -> Option<Self> {
+        // Cursor is retired from active support; its existing history remains readable.
+        if kind.trim().eq_ignore_ascii_case("cursor") {
+            return Some(Self::Cursor);
+        }
+        adapter(kind)?.session
+    }
+
+    /// The name a wire and a store carry the format by, the same as its
+    /// `Serialize` form.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+            Self::Grok => "grok",
+            Self::Pi => "pi",
+            Self::Omp => "omp",
+            Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    /// The agent kind the engine reports its panes as.
+    pub const fn as_str(self) -> &'static str {
+        self.adapter().engine_kind
+    }
+
+    /// The definition file's `[session]`, which every answer below is read
+    /// from (`definition::Session` says what each one means).
+    const fn records(self) -> definition::Session {
+        self.adapter().definition.session()
+    }
+
     pub const fn reports_turns(self) -> bool {
-        matches!(
-            self,
-            Self::Claude | Self::Codex | Self::Grok | Self::Pi | Self::Omp | Self::Antigravity
-        )
+        self.records().turns
     }
-    /// Whether the agent's screen keeps reading `working` while it waits for
-    /// the operator's plan approval or answer, and the session records say
-    /// what it waits for as the session is now (Grok's `plan_mode.json`, a
-    /// question call with no result yet): such a wait outranks the status.
-    /// Codex's plan menu is read from how the last turn ended, which says
-    /// nothing once the screen reads the next turn running, so it does not.
     pub const fn waits_while_working(self) -> bool {
-        matches!(self, Self::Grok)
+        self.records().waits_while_working
     }
-    /// Whether the session records prove which background tasks are still
-    /// running and when a new process began: the agent definition file's
-    /// `[session] wake_devices` (PRD agent-blocked-state B18, D-26). An agent
-    /// whose file does not say so waits on the screen's word alone.
-    pub fn reports_wake_devices(self) -> bool {
-        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.wake_devices)
+    pub const fn reads_tool_failures(self) -> bool {
+        self.records().tool_failures
     }
-    /// Whether the session records say where the agent's background work
-    /// ended, which its conversation draws as one line: the agent definition
-    /// file's `[session] background_ends`. An agent whose file does not say
-    /// so draws none, whatever its records hold.
-    pub fn reports_background_ends(self) -> bool {
-        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.background_ends)
+    /// An agent whose file does not say so waits on the screen's word alone.
+    pub const fn reports_wake_devices(self) -> bool {
+        self.records().wake_devices
     }
-    /// Whether Hide can know all the work the agent runs in the background,
-    /// so records that name none running prove that nothing runs: the agent
-    /// definition file's `[session] background_known`.
-    pub fn knows_background(self) -> bool {
-        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.background_known)
+    /// An agent whose file does not say so draws no end of background work,
+    /// whatever its records hold.
+    pub const fn reports_background_ends(self) -> bool {
+        self.records().background_ends
     }
-    /// Whether Hide's integration reports the agent's session as its session
-    /// file's path rather than the id its resume names: Pi 1.0.4 and omp
-    /// 18.7.0 hand the extension `sessionManager.getSessionFile()`
-    /// (`hide-agent-hooks/src/pi_extension/extension.js`), so a resume id is
-    /// not the session such an agent reports.
+    pub const fn knows_background(self) -> bool {
+        self.records().background_known
+    }
     pub const fn reports_session_path(self) -> bool {
-        matches!(self, Self::Pi | Self::Omp)
+        self.records().reports_path
     }
-    pub const fn has_session_file(self) -> bool {
-        matches!(
-            self,
-            Self::Claude
-                | Self::Codex
-                | Self::Grok
-                | Self::Pi
-                | Self::Omp
-                | Self::Cursor
-                | Self::Antigravity
-        )
-    }
-
     pub const fn is_jsonl(self) -> bool {
-        matches!(
-            self,
-            Self::Claude | Self::Codex | Self::Grok | Self::Pi | Self::Omp | Self::Antigravity
-        )
+        self.records().jsonl
     }
-
-    /// Native file metadata and the default CLI resolver must agree before
-    /// a transcript can authorize a read or a lifecycle effect.
     pub const fn requires_native_file_proof(self) -> bool {
-        matches!(
-            self,
-            Self::Grok | Self::Pi | Self::Omp | Self::Cursor | Self::Antigravity
-        )
+        self.records().native_proof
     }
-
-    /// The native reader proves the session's owner and checkout before a
-    /// lifecycle effect (wake, fork, resume) uses its id, and a
-    /// reported id alone grants none of them: every native-file reader.
+    /// A lifecycle effect asks for the same proof as a read of the file.
     pub const fn requires_native_proof(self) -> bool {
         self.requires_native_file_proof()
     }
-
-    /// The reported reference a native proof takes: agy's hooks report
-    /// the conversation id, whose transcript the reader finds by it; a file
-    /// reader names the file's path.
     pub const fn proof_reference_kind(self) -> &'static str {
-        match self {
-            Self::Antigravity => "id",
-            Self::Claude | Self::Codex | Self::Grok | Self::Pi | Self::Omp | Self::Cursor => "path",
+        self.records().proof_reference.kind()
+    }
+    pub const fn has_goal_command(self) -> bool {
+        self.records().goal_command
+    }
+    /// Whether the agent's records write one model call several times as it
+    /// grows, so a later record of a call replaces what was counted for it.
+    pub const fn repeats_calls(self) -> bool {
+        match self.adapter().usage.tokens {
+            usage::Support::Supported(source) => source.repeats_calls(),
+            usage::Support::Unsupported(_) => false,
         }
     }
-
-    /// The native reader answers a session's modification time and size.
-    pub const fn reports_activity(self) -> bool {
-        self.has_session_file()
+    /// Whether Hide counts the agent's tokens from its records.
+    pub const fn counts_usage(self) -> bool {
+        self.adapter().usage.tokens.is_some()
     }
 }
 
+/// How Hide starts an agent, puts it to sleep, wakes it and forks it: its
+/// definition file's `[launch]`, `efforts` and `[resume]`
+/// (`definition::LaunchFile` says what each field means). This is the one rule
+/// every start and restart follows (the start surfaces, `hide agent spawn`,
+/// and a wake, fork or reopen of any of them), so a model or effort an agent
+/// does not declare is refused wherever it is asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LaunchDialect {
-    Claude,
-    Codex,
-    Grok,
-    Pi,
-    Omp,
-    Cursor,
-    Antigravity,
+pub struct Launch {
+    pub model: &'static [&'static str],
+    pub effort: &'static [&'static str],
+    pub efforts: &'static [&'static str],
+    pub full_access: FullAccess,
+    pub prompt: &'static [&'static str],
+    pub resume: &'static [&'static str; 2],
+    pub fork: &'static [&'static str],
+    /// `None` for an agent whose pane a sleep closes.
+    pub quit: Option<Quit>,
+    pub sleeps_without_session: bool,
+    pub resume_reports_session: bool,
+    pub brief_after_session: bool,
+    pub turn_takes_brief: bool,
+    pub prompt_hook_records: bool,
+    pub one_paste: Systems,
 }
 
-impl LaunchDialect {
-    pub const fn adapter(self) -> &'static AgentAdapter {
-        match self {
-            Self::Claude => AgentId::ClaudeCode.adapter(),
-            Self::Codex => AgentId::Codex.adapter(),
-            Self::Grok => AgentId::Grok.adapter(),
-            Self::Pi => AgentId::Pi.adapter(),
-            Self::Omp => AgentId::Omp.adapter(),
-            Self::Cursor => AgentId::Cursor.adapter(),
-            Self::Antigravity => AgentId::Antigravity.adapter(),
-        }
-    }
+/// The key that makes an idle agent quit, and what it shows while it waits
+/// for that key a second time (`[launch] quit`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Quit {
+    pub key: &'static str,
+    pub again: &'static str,
+}
 
-    /// How the CLI takes a model and a reasoning effort at launch; `{}` is
-    /// replaced by the value. This is the one rule every start and restart
-    /// follows (the start surfaces, `hide agent spawn`, and
-    /// a wake, fork or reopen of any of them), so a model or effort an agent
-    /// does not declare is refused wherever it is asked for. Verified against
-    /// Claude Code 2.1 and Codex 0.160, agy 1.4.0's model (`--model`, listed
-    /// by `agy models`, which Hide AI's agy backend reads and passes too), and
-    /// the `--model` that the help of Grok 1.0.52, Pi 1.0.4, omp 18.7.0 and
-    /// Cursor CLI 2026.10.14 lists (read 2026-10-18; their efforts are not
-    /// declared yet). The effort menus are also the ones Hide AI offers
-    /// (`AgentAdapter::efforts`): Claude Code's print mode takes the same
-    /// `--effort` (claude 2.1.294 `--help`), and Codex app-server's
-    /// `turn/start` the same `ReasoningEffort` (codex-cli 0.160.1,
-    /// `codex app-server generate-json-schema`).
-    ///
-    /// `full_access` is the option that starts the agent without asking
-    /// before each tool call, which Settings › Agents adds to every start and
-    /// restart Hide makes unless the operator chose otherwise for the agent
-    /// on that machine. Every dialect declares it, an empty one as
-    /// `NotAsked`, so a new dialect cannot leave it out; each flag was read
-    /// from the CLI's `--help` on 2026-11-01 (Claude Code 2.1.316, Codex
-    /// 0.166.0, Cursor CLI 2026.10.14, agy 1.4.12, Grok
-    /// 1.0.70, omp 18.7.0), and the `agent CLIs` lane reads it again from the
-    /// pinned version's help on every system. Claude Code 2.1.316 stops a
-    /// start with that flag at a one-time "Bypass Permissions mode" warning
-    /// whose preselected answer exits, so its start also carries the setting
-    /// that skips only that warning, as `--settings` JSON: nothing is written
-    /// to its own files, and a brief typed at the start reaches the prompt.
-    ///
-    /// The operator's shell alias of the program may add the same option
-    /// again, since the engine types the program's bare name, so each
-    /// full-access option is one its CLI accepts twice (measured 2026-11-01 in
-    /// an empty HOME with the option given twice): Claude Code 2.1.316, agy
-    /// 1.4.12 and omp 18.7.0 start.
-    /// Codex 0.166.0 refuses `--dangerously-bypass-approvals-and-sandbox`
-    /// twice ("cannot be used multiple times"), and `-a never -s
-    /// danger-full-access` twice or beside that flag, so it takes the two
-    /// `-c` overrides that flag sets: Codex accepts them repeated and beside
-    /// the flag, and its `/status` shows "Full Access" and the prompt input
-    /// `codex debug prompt-input` renders is the same as the flag's. Grok
-    /// 1.0.70 refuses `--always-approve` twice and `--permission-mode` twice,
-    /// and has no option that does the same and may be repeated, so an alias
-    /// that adds `--always-approve` stops a Grok start (docs/INSTALL.md).
-    pub const fn options(self) -> LaunchOptions {
-        match self {
-            Self::Antigravity => LaunchOptions {
-                model: &["--model", "{}"],
-                effort: &[],
-                efforts: &[],
-                full_access: FullAccess::Options(&[&["--dangerously-skip-permissions"]]),
-            },
-            Self::Claude => LaunchOptions {
-                model: &["--model", "{}"],
-                effort: &["--effort", "{}"],
-                efforts: &["low", "medium", "high", "xhigh", "max"],
-                full_access: FullAccess::Options(&[
-                    &["--dangerously-skip-permissions"],
-                    &[
-                        "--settings",
-                        r#"{"skipDangerousModePermissionPrompt":true}"#,
-                    ],
-                ]),
-            },
-            // `-m` is the short form; every agent spells a model `--model`.
-            Self::Codex => LaunchOptions {
-                model: &["--model", "{}"],
-                effort: &["-c", "model_reasoning_effort={}"],
-                efforts: &["minimal", "low", "medium", "high", "xhigh"],
-                // `--dangerously-bypass-approvals-and-sandbox` sets these
-                // two, but Codex refuses it twice; a repeated `-c` is
-                // accepted, beside that flag too (see above). One option,
-                // both overrides, so Settings › Agents shows the sandbox too.
-                full_access: FullAccess::Options(&[&[
-                    "-c",
-                    "approval_policy=never",
-                    "-c",
-                    "sandbox_mode=danger-full-access",
-                ]]),
-            },
-            Self::Grok => LaunchOptions {
-                model: &["--model", "{}"],
-                effort: &[],
-                efforts: &[],
-                full_access: FullAccess::Options(&[&["--always-approve"]]),
-            },
-            // Pi 1.0.4 asks before no tool call; its `--approve` trusts
-            // project-local files and is not a permission switch.
-            Self::Pi => LaunchOptions {
-                model: &["--model", "{}"],
-                effort: &[],
-                efforts: &[],
-                full_access: FullAccess::NotAsked,
-            },
-            Self::Omp => LaunchOptions {
-                model: &["--model", "{}"],
-                effort: &[],
-                efforts: &[],
-                full_access: FullAccess::Options(&[&["--auto-approve"]]),
-            },
-            Self::Cursor => LaunchOptions {
-                model: &["--model", "{}"],
-                effort: &[],
-                efforts: &[],
-                full_access: FullAccess::Options(&[&["--force"]]),
-            },
-        }
-    }
-
-    /// How the first interactive prompt is given at the start, `{}`
-    /// replaced by the prompt, which the native CLI holds through its own
-    /// start screens. The prompt is always one word, after a word that ends
-    /// the options or joined to its option, so a prompt that starts with `-`
-    /// is never read as an option. agy takes the prompt of an interactive
-    /// session only through `-i` (`--prompt-interactive`), a bare argument
-    /// being refused.
-    pub const fn prompt_form(self) -> &'static [&'static str] {
-        match self {
-            Self::Antigravity => &["-i", "{}"],
-            _ => &["--", "{}"],
-        }
+impl Launch {
+    /// How the first interactive prompt is given at the start, `{}` replaced
+    /// by the prompt, which the native CLI holds through its own start
+    /// screens.
+    pub const fn prompt_form(&self) -> [&'static str; 2] {
+        [self.prompt[0], "{}"]
     }
 
     /// The words a start adds to carry `prompt`, in [`Self::prompt_form`].
-    pub fn prompt_arguments(self, prompt: &str) -> Vec<String> {
-        self.prompt_form()
-            .iter()
-            .map(|part| part.replace("{}", prompt))
-            .collect()
+    pub fn prompt_arguments(&self, prompt: &str) -> Vec<String> {
+        vec![self.prompt[0].to_owned(), prompt.to_owned()]
     }
 
     /// Whether native arguments already give the start a prompt: they hold
-    /// the end of options, or one of the prompt's own options under either
-    /// of its names (agy's `-i` is `--prompt-interactive`), alone or joined.
-    pub fn carries_prompt(self, args: &[String]) -> bool {
-        let options: &[&str] = match self {
-            Self::Antigravity => &["-i", "--prompt-interactive"],
-            _ => &[],
-        };
+    /// the end of options, or one of the prompt's own options under any of
+    /// its names, alone or joined.
+    pub fn carries_prompt(&self, args: &[String]) -> bool {
         args.iter().any(|arg| {
             arg == "--"
-                || options.iter().any(|option| {
+                || self.prompt.iter().any(|option| {
                     arg == option
                         || arg
                             .strip_prefix(option)
@@ -536,93 +387,31 @@ impl LaunchDialect {
         })
     }
 
-    pub const fn closes_pane_when_sleeping(self) -> bool {
-        !matches!(self, Self::Claude | Self::Codex | Self::Antigravity)
+    pub const fn closes_pane_when_sleeping(&self) -> bool {
+        self.quit.is_none()
     }
 
-    /// The key, spelled as the engine's key input takes it, that makes the idle agent quit on its
-    /// own, as the operator quits it: a sleep in the agent's own pane presses
-    /// it first, so the agent puts back the terminal modes it set (bracketed
-    /// paste, its keyboard protocol, the alternate screen, mouse reports)
-    /// before the shell takes the terminal again, and ends it only when it
-    /// does not quit. No signal does that: Codex CLI 0.165.0 ended by
-    /// SIGHUP, SIGINT or SIGTERM leaves every mode on (measured 2026-10-29),
-    /// and a Windows prompt reads a bracketed paste left on as keys
-    /// (herdrdev/herdr#5371). A press clears a draft first, and Ctrl+D is
-    /// never pressed, because a shell that already holds the terminal ends on
-    /// it. None for an agent that closes its pane when sleeping.
-    pub const fn quit_key(self) -> Option<&'static str> {
-        match self {
-            Self::Claude | Self::Codex | Self::Antigravity => Some("ctrl+c"),
-            Self::Grok | Self::Pi | Self::Omp | Self::Cursor => None,
-        }
+    /// The native selector a resume's words start with.
+    pub const fn resume_flag(&self) -> &'static str {
+        self.resume[0]
     }
 
-    /// What the agent shows while it waits for its quit key a second time,
-    /// the only sign that a press did not start its quit. Claude Code
-    /// 2.1.312 shows "Press Ctrl-C again to exit" for 800 ms and agy 1.4.9
-    /// "press ctrl+c again to exit" (measured 2026-10-29). Codex CLI 0.165.0
-    /// quits on the first press into an empty composer and asks for none;
-    /// "again to quit" is the hint it showed while it did ask. A second
-    /// press is never sent without it: one that reaches an agent already
-    /// quitting is left for its shell to read, in the keyboard protocol the
-    /// agent turned on (with-hide/hide-private#37).
-    pub const fn quit_again(self) -> Option<&'static str> {
-        match self {
-            Self::Claude => Some("Press Ctrl-C again to exit"),
-            Self::Codex => Some("again to quit"),
-            Self::Antigravity => Some("press ctrl+c again to exit"),
-            Self::Grok | Self::Pi | Self::Omp | Self::Cursor => None,
-        }
+    /// The words that open `session` again.
+    pub fn resume_arguments(&self, session: &str) -> Vec<String> {
+        with_session(self.resume, session)
     }
 
-    /// Whether an agent that has reported no conversation yet can still
-    /// sleep, waking as a new one in the same pane: agy reports its
-    /// conversation only once its first prompt is sent (PRD
-    /// antigravity-first-class D-10).
-    pub const fn sleeps_without_session(self) -> bool {
-        matches!(self, Self::Antigravity)
-    }
-
-    /// Whether the agent, resumed with its `resume_flag`, tells Hide which
-    /// session it runs. Cursor's `sessionStart` hook is the only source
-    /// for that, and Cursor CLI 2026.10.01 does not run it on `--resume`
-    /// (issue 938), so the pane that resumed it has no session in the engine
-    /// until whoever started the resume says which one it resumed. agy 1.3.6
-    /// reports its conversation from `PreInvocation`, which runs only once the
-    /// next prompt is sent, so a resumed agy pane waits for the operator too.
-    pub const fn resume_reports_session(self) -> bool {
-        !matches!(self, Self::Cursor | Self::Antigravity)
-    }
-
-    /// The native selector prefix, independent of whether this build has
-    /// implemented and declared the reader needed to resume that agent.
-    /// It is the first word of the agent's definition's `[resume] session`,
-    /// whose second is the session; retired Cursor keeps its own.
-    pub const fn resume_flag(self) -> &'static str {
-        use definition::builtin as defs;
-        let session = match self {
-            Self::Claude => defs::CLAUDE_CODE.resume_session,
-            Self::Codex => defs::CODEX.resume_session,
-            Self::Grok => defs::GROK.resume_session,
-            Self::Pi => defs::PI.resume_session,
-            Self::Omp => defs::OMP.resume_session,
-            Self::Antigravity => defs::ANTIGRAVITY.resume_session,
-            Self::Cursor => return "--resume",
-        };
-        match session {
-            Some([flag, _]) => flag,
-            _ => panic!("a resume dialect's definition resumes with `<flag> {{session}}`"),
-        }
+    /// The words that open `session` as a new conversation.
+    pub fn fork_arguments(&self, session: &str) -> Vec<String> {
+        with_session(self.fork, session)
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LaunchOptions {
-    pub model: &'static [&'static str],
-    pub effort: &'static [&'static str],
-    pub efforts: &'static [&'static str],
-    pub full_access: FullAccess,
+fn with_session(words: &[&str], session: &str) -> Vec<String> {
+    words
+        .iter()
+        .map(|word| word.replace("{session}", session))
+        .collect()
 }
 
 /// How a CLI is started without asking before each tool call.
@@ -701,21 +490,18 @@ impl LaunchChoice {
     }
 }
 
-impl LaunchDialect {
-    /// The arguments a start or a restart adds for `choice`, in the form this
-    /// dialect declares (`options`); refused with the reason for a model or
-    /// an effort it does not take.
-    pub fn choice_arguments(self, choice: &LaunchChoice) -> Result<Vec<String>, String> {
-        self.options()
-            .arguments(choice.model.as_deref(), choice.effort.as_deref())
+impl Launch {
+    /// The arguments a start or a restart adds for `choice`, in the form the
+    /// agent declares; refused with the reason for a model or an effort it
+    /// does not take.
+    pub fn choice_arguments(&self, choice: &LaunchChoice) -> Result<Vec<String>, String> {
+        self.arguments(choice.model.as_deref(), choice.effort.as_deref())
     }
-}
 
-impl LaunchOptions {
     /// The launch arguments for a model and an effort, refused with the
     /// reason when either is not something this CLI declares.
     pub fn arguments(
-        self,
+        &self,
         model: Option<&str>,
         effort: Option<&str>,
     ) -> Result<Vec<String>, String> {
@@ -745,10 +531,19 @@ impl LaunchOptions {
     }
 }
 
+/// The agent's own search over its conversation (`[find]`;
+/// `definition::FindFile` says what each field means).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FindDialect {
-    ClaudeTranscript,
-    CodexTranscript,
+pub struct Find {
+    pub open: &'static [&'static str],
+    pub already_open: Option<AlreadyOpen>,
+}
+
+/// The view of [`Find`] that its opening keys would close again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AlreadyOpen {
+    pub footer: &'static str,
+    pub keys: &'static [&'static str],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -847,24 +642,6 @@ pub enum InstallMethod {
     Installer(&'static [&'static str]),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Systems {
-    Every,
-    MacOsAndLinux,
-    Windows,
-}
-
-impl Systems {
-    /// Whether the system this code was built for is one of them.
-    pub const fn include_this_one(self) -> bool {
-        match self {
-            Self::Every => true,
-            Self::MacOsAndLinux => !cfg!(windows),
-            Self::Windows => cfg!(windows),
-        }
-    }
-}
-
 /// One way Hide hands an agent a brief or a letter (`docs/delivery.md`, The
 /// input ladder). An agent's ladder ([`AgentAdapter::input`]) names the rungs
 /// it has in the order Hide tries them; the last is always [`Self::Typed`],
@@ -886,7 +663,7 @@ pub enum InputRung {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentApi {
     /// A spawn's brief as the start's prompt argument
-    /// ([`LaunchDialect::prompt_form`]), which the CLI holds through its own
+    /// ([`Launch::prompt_form`]), which the CLI holds through its own
     /// start screens and submits after them: Codex 0.166.0 through "Hooks
     /// need review", Claude Code 2.1.316 through its folder trust question
     /// (measured 2026-11-01), Grok 1.0.70 through its folder trust question
@@ -934,6 +711,8 @@ pub struct AgentAdapter {
     /// never written here, and so are its account's folders (`[account]`,
     /// read through [`resolve`]).
     pub id: &'static str,
+    /// That file's constants, for the facts read from it by their own names.
+    pub definition: &'static definition::Builtin,
     pub label: &'static str,
     pub picker_label: &'static str,
     pub sidebar_label: Option<&'static str>,
@@ -982,9 +761,6 @@ pub struct AgentAdapter {
     /// A kind with this path may only be belled at rest.
     pub tool_letters: Option<HookDialect>,
     pub session: Option<SessionFormat>,
-    pub sleep: Option<LaunchDialect>,
-    pub fork: Option<LaunchDialect>,
-    pub resume: Option<LaunchDialect>,
     pub conversation: Option<SessionFormat>,
     pub titles: Capability<SessionFormat>,
     pub thread: Capability<ThreadReading>,
@@ -996,10 +772,12 @@ pub struct AgentAdapter {
     /// How Hide hands the agent a brief or a letter, rung by rung
     /// ([`InputRung`]); every agent declares one, ending with `Typed`.
     pub input: &'static [InputRung],
-    pub start: Option<LaunchDialect>,
+    /// How Hide starts the agent and, with it, puts it to sleep, wakes it and
+    /// forks it (`[launch]`): an agent Hide starts does all four, and a
+    /// retired one none.
+    pub start: Option<Launch>,
     /// Safety declaration for keyless journeys only; never changes a real login HOME.
     pub fake_home: journey::FakeHome,
-    pub find: Option<FindDialect>,
     pub usage: usage::UsageDeclaration,
     pub doc_url: &'static str,
     pub install_url: &'static str,
@@ -1015,6 +793,13 @@ impl AgentAdapter {
     /// its screen rules ([`definition::builtin_account`]).
     pub fn account_rule(&self) -> Option<&'static definition::AccountRule> {
         definition::builtin_account(self.id)
+    }
+
+    /// Whether a profile of the agent can hold an account of its own: the
+    /// definition tells its accounts apart by a folder or a name.
+    pub fn keeps_profile_accounts(&self) -> bool {
+        self.account_rule()
+            .is_some_and(|rule| rule.by != definition::By::None)
     }
 
     /// The shape of the agent's MCP file ([`AccountPath::Mcp`]), `None`
@@ -1160,11 +945,11 @@ impl Feature {
 
 impl AgentAdapter {
     /// The reasoning efforts the agent takes: the one menu a start, a
-    /// restart and Hide AI offer ([`LaunchDialect::options`]); empty for an
-    /// agent Hide does not start.
+    /// restart and Hide AI offer ([`Launch::efforts`]); empty for an agent
+    /// Hide does not start.
     pub const fn efforts(&self) -> &'static [&'static str] {
         match self.start {
-            Some(dialect) => dialect.options().efforts,
+            Some(launch) => launch.efforts,
             None => &[],
         }
     }
@@ -1176,9 +961,7 @@ impl AgentAdapter {
             Feature::Letters => matches!(self.prompt_hook, Some(PromptHook { context: true, .. })),
             Feature::Bell => self.bell,
             Feature::Memory => self.memory.is_some(),
-            Feature::Sleep => self.sleep.is_some(),
-            Feature::Fork => self.fork.is_some(),
-            Feature::Start => self.start.is_some(),
+            Feature::Sleep | Feature::Fork | Feature::Start => self.start.is_some(),
             // A label reader alone is not the session features offered by
             // Settings: titles count once the conversation is read.
             Feature::Titles => self.conversation.is_some(),

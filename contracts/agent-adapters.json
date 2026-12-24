@@ -103,7 +103,8 @@
       "model_resets_effort": false
     },
     "interrupt": true,
-    "sign_in": "claude /login"
+    "sign_in": "claude /login",
+    "sign_in_checked": true
   },
   {
     "usage": {
@@ -214,7 +215,8 @@
       "model_resets_effort": true
     },
     "interrupt": true,
-    "sign_in": "codex login"
+    "sign_in": "codex login",
+    "sign_in_checked": true
   },
   {
     "usage": {
@@ -327,7 +329,8 @@
       "model_resets_effort": false
     },
     "interrupt": true,
-    "sign_in": "grok login"
+    "sign_in": "grok login",
+    "sign_in_checked": true
   },
   {
     "usage": {
@@ -427,7 +430,8 @@
       "model_resets_effort": false
     },
     "interrupt": true,
-    "sign_in": "pi /login"
+    "sign_in": "pi /login",
+    "sign_in_checked": true
   },
   {
     "usage": {
@@ -532,7 +536,8 @@
       "model_resets_effort": false
     },
     "interrupt": true,
-    "sign_in": "omp login"
+    "sign_in": "omp login",
+    "sign_in_checked": false
   },
   {
     "usage": {
@@ -642,6 +647,7 @@
       "model_resets_effort": false
     },
     "interrupt": true,
-    "sign_in": "agy"
+    "sign_in": "agy",
+    "sign_in_checked": true
   }
 ]

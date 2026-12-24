@@ -14,11 +14,11 @@ pub(crate) const CLAUDE: &str = concat!(
 fn declared_usage_sources_have_native_accounting_contracts() {
     use hide_agent_adapter::usage::{Support, TokenSource};
     for agent in Agent::supported() {
-        let row = agent.format().adapter();
+        let row = agent.adapter();
         let Support::Supported(source) = row.usage.tokens else {
             continue;
         };
-        assert_eq!(source.format(), agent.format());
+        assert_eq!(source.format(), agent);
         // Google publishes no price for agy's calls, and agy records none.
         assert_eq!(
             matches!(row.usage.cost, Support::Supported(_)),

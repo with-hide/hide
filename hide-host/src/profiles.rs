@@ -751,16 +751,17 @@ pub fn usage_account(
     source: hide_node_link::usage::LimitSource,
     id: &ProfileId,
 ) -> HostResult<hide_agent_adapter::Account> {
-    use hide_node_link::usage::LimitSource;
     let refused = |text: String| HostError::new(ErrorCode::InvalidPath, text);
-    let kind = match source {
-        LimitSource::ClaudeUsage => hide_agent_adapter::AgentId::ClaudeCode,
-        LimitSource::CodexUsage => hide_agent_adapter::AgentId::Codex,
-        LimitSource::AntigravityUsage => {
-            return Err(refused("agy keeps no profile accounts".to_owned()));
-        }
+    let kind = hide_agent_adapter::ADAPTERS
+        .iter()
+        .find(|row| row.usage.limit_sources().any(|read| read == source))
+        .ok_or_else(|| refused(format!("no agent declares the limits source {source:?}")))?;
+    if !kind.keeps_profile_accounts() {
+        return Err(refused(format!(
+            "{} keeps no profile accounts",
+            kind.engine_kind
+        )));
     }
-    .adapter();
     let place = place(env)?;
     let file = read(&place.file)?;
     let own = |profile: &Profile| {

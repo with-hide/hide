@@ -1,8 +1,12 @@
 //! Claude's macOS keychain presence, the part no file rule can describe.
-use hide_agent_adapter::Account;
+use hide_agent_adapter::{Account, AgentAdapter, AgentId};
 use hide_node_link::profiles::ProfileLogin;
 
-pub(super) fn keychain(account: &Account) -> Option<ProfileLogin> {
+/// `None` for any other agent's account, whose sign-in is a file's alone.
+pub(super) fn keychain(adapter: &AgentAdapter, account: &Account) -> Option<ProfileLogin> {
+    if adapter.key != AgentId::ClaudeCode {
+        return None;
+    }
     #[cfg(target_os = "macos")]
     match crate::usage::claude_keychain_item(
         &crate::usage::claude_keychain_service(&account.key),

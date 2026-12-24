@@ -226,6 +226,47 @@ pub(super) fn raise_for(
     vec![event]
 }
 
+/// Whether nobody was told that `head` of pull request `pr` stands idle.
+/// Hide's record of the head comes level with the host's answer at its next
+/// read and is where telling is kept, so a head not recorded yet waits.
+fn untold_idle(node: Node<'_>, pr: u32, head: &str) -> bool {
+    node.seen(pr)
+        .is_some_and(|seen| !seen.idle_told && seen.head.as_deref() == Some(head))
+}
+
+/// Tells the Conductor that nobody moves pull request `pr` of the node at
+/// `at` (`RoundWake::Idle`), once per head and again after a hold on the
+/// merge ends (`PrSeen::idle_told`). It is news and never a raise, so it asks
+/// nothing of the operator. A wake the full queue refused is not told, so a
+/// later judgment with room records it. Whether it was told.
+fn tell_idle(mission: &mut Mission, at: usize, pr: u32, head: &str, now: u64) -> bool {
+    let node = mission.node_at(at);
+    let key = node.key.clone();
+    let act = act_key(&node, &format!("idle:{pr}:{}:{now}", short(Some(head))));
+    let mut wake = super::missions::wake_about(
+        key.clone(),
+        Some(pr),
+        WakeEvent::NewHead,
+        Some(head.to_owned()),
+        Some(act),
+    );
+    wake.round = Some(RoundWake::Idle);
+    if super::missions::record(mission, wake).is_none() {
+        return false;
+    }
+    for seen in &mut mission.nodes[at].pr_seen {
+        if seen.number == pr && seen.head.as_deref() == Some(head) {
+            seen.idle_told = true;
+        }
+    }
+    mission.updated_at_unix_ms = now;
+    crate::diagnostic!(json!({
+        "component": "missions", "kind": "mission.idle_merge_told",
+        "mission": mission.id, "node": key, "pr": pr,
+    }));
+    true
+}
+
 /// Takes off each `not_started` raise of `mission` and its waiting letter,
 /// for a mission whose cap is full: a node waiting for a place owes no
 /// start, and stands again as a new stall once a place is free. Whether
@@ -955,13 +996,6 @@ impl Runtime {
         changed | clock_moved
     }
 
-    /// Ends each delay that ran out and raises each node that stood
-    /// where a move did not come (`mission_health::stalls`) for as long as
-    /// its reason allows (`stall_after`), counted from the first judgment
-    /// that saw it stand: a hold lifted, a place freed, a decision answered
-    /// or a restart starts its clock again. Run in the minute decision, the
-    /// only clock a stall needs. A mission whose device does not answer is
-    /// left as it is (B29). Whether the book changed.
     /// A wait set, lifted or ended (a mission's delay, a node's hold) is a
     /// move on the mission (`node` none) or on one node, taken at the
     /// change itself rather than at the next judgment (PRD
@@ -975,16 +1009,27 @@ impl Runtime {
         self.missions
             .stall_clock
             .retain(|(id, at, _), _| id != mission || !of(at));
-        self.missions
-            .stop_clock
-            .retain(|(id, at, _), _| id != mission || !of(at));
+        // A hold of a node at work holds its merge alone, so its worker's
+        // stop keeps its time.
+        let merge_only = node.is_some_and(|key| {
+            self.missions
+                .book
+                .get(mission)
+                .and_then(|mission| mission.nodes().find(|one| one.key == key))
+                .is_some_and(|one| one.at_work())
+        });
+        if !merge_only {
+            self.missions
+                .stop_clock
+                .retain(|(id, at, _), _| id != mission || !of(at));
+        }
         let Some(target) = self.missions.book.get_mut(mission) else {
             return;
         };
         let waiting: Vec<String> = target
             .nodes()
             .filter(|one| of(&one.key) && !one.warnings.is_empty())
-            .filter(|one| target.wait_of(*one).is_some())
+            .filter(|one| target.work_waits(*one))
             .map(|one| one.key.clone())
             .collect();
         for key in &waiting {
@@ -1002,6 +1047,22 @@ impl Runtime {
             .retain(|wake| wake.event != WakeEvent::Warning || !waiting.contains(&wake.node));
     }
 
+    /// Ends each delay that ran out and raises each node that stood
+    /// where a move did not come (`mission_health::stalls`) for as long as
+    /// its reason allows (`stall_after`), counted from the first judgment
+    /// that saw it stand: a hold lifted, a place freed, a decision answered
+    /// or a restart starts its clock again, while a pull request list that
+    /// could not be read is no move and keeps it. Run in the minute decision,
+    /// the only clock a stall needs. A mission whose device does not answer
+    /// is left as it is (B29).
+    ///
+    /// A pull request's wait that nobody moves (`Stall::still`, no agent of
+    /// the node at work) is told to its resting Conductor once it stood
+    /// `IDLE_THAT_TELLS_MS` beside that rest (`tell_idle`): the news of a
+    /// ready merge comes once per head, so a Conductor that ended its turn on
+    /// it, or that was never told because a line opened again, heard nothing
+    /// more for the hour (operator report 2026-12-24). Whether the book
+    /// changed.
     pub(crate) fn stall_missions(&mut self, now: u64) -> bool {
         let ledger = self.delivery_state().ok();
         let closed: Vec<String> = self.closed_registration_ids().into_iter().collect();
@@ -1072,35 +1133,67 @@ impl Runtime {
             }
             let mission = &self.missions.book.missions[index];
             let operator_waits = self.operator_waits(mission);
+            // Counted on the last answer, a stale one too, since a read that
+            // failed is no move; raised or told only on a current one.
+            let pulls = self.mission_pulls(mission);
             let standing = crate::mission_health::stalls(
                 mission,
-                &self.mission_pulls(mission),
+                &self.mission_reads(mission),
                 cap_full,
                 &operator_waits,
                 &self.lines_now(mission),
             );
+            if standing.is_empty() {
+                continue;
+            }
+            let rested = match self.conductor_now(mission, now) {
+                crate::mission_health::ConductorNow::Present { resting, .. } => resting,
+                crate::mission_health::ConductorNow::Absent => None,
+            };
+            let sleeping = self.mission_sleeping(mission, ledger.as_deref());
             let mut due = Vec::new();
+            let mut idle = Vec::new();
             for stall in standing {
-                let node = &mission.nodes[stall.node];
+                let node = mission.node_at(stall.node);
+                let current =
+                    stall.reason != AttentionReason::WaitStood || pulls.of(node).is_some();
                 // A new push to the pull request is a move: its wait is
                 // counted from the head it waits on.
+                let head = stall.head.as_deref().unwrap_or_default();
+                let mut stood = |cause: &str, from: u64, long_enough: u64| {
+                    let key = (
+                        mission.id.clone(),
+                        node.key.clone(),
+                        format!("{cause}:{head}"),
+                    );
+                    let since = self.missions.stall_clock.get(&key).copied().unwrap_or(now);
+                    // One raised or told now keeps no clock: should it go
+                    // and stand again, it is counted from then.
+                    let due = current && now.saturating_sub(since.max(from)) >= long_enough;
+                    if !due {
+                        clock.insert(key, since);
+                    }
+                    due
+                };
                 let cause = crate::missions::cause_key(stall.reason, stall.pr, None);
-                let since_key = format!("{cause}:{}", stall.head.as_deref().unwrap_or_default());
-                let key = (mission.id.clone(), node.key.clone(), since_key);
-                let since = self.missions.stall_clock.get(&key).copied().unwrap_or(now);
-                // A stall raised now keeps no clock: should it go and stand
-                // again, it is counted from then.
-                if now.saturating_sub(since) >= crate::mission_health::stall_after(stall.reason) {
+                if stood(&cause, 0, crate::mission_health::stall_after(stall.reason)) {
                     due.push(stall);
-                } else {
-                    clock.insert(key, since);
+                } else if let (true, Some(rested), Some(pr)) = (stall.still, rested, stall.pr)
+                    && untold_idle(node, pr, head)
+                    && !self.node_moves(node, ledger.as_deref(), &sleeping)
+                    && stood("idle", rested, crate::mission_health::IDLE_THAT_TELLS_MS)
+                {
+                    idle.push((stall.node, pr, head.to_owned()));
                 }
             }
-            if due.is_empty() {
+            if due.is_empty() && idle.is_empty() {
                 continue;
             }
             let id = mission.id.clone();
             let mission = &mut self.missions.book.missions[index];
+            for (node, pr, head) in idle {
+                changed |= tell_idle(mission, node, pr, &head, now);
+            }
             let mut events = Vec::new();
             for stall in due {
                 let key = mission.nodes[stall.node].key.clone();
@@ -1113,13 +1206,37 @@ impl Runtime {
                 changed = true;
             }
         }
-        // Only what stands now keeps its clock, so the map holds at most one
-        // entry per node standing and a move that came starts it again.
+        // Only what stands now keeps its clock, so the map holds at most two
+        // entries per node standing and a move that came starts it again.
         self.missions.stall_clock = clock;
         if changed {
             self.save_missions();
         }
         changed
+    }
+
+    /// Whether an agent of `node`, its worker or a checker bound to it, may
+    /// be moving it: its registration runs and its row says anything but a
+    /// rest with nothing left of its own (`worker_row_stopped`), a row that
+    /// cannot be read included, or a heal is bringing it back. One asleep or
+    /// ended moves nothing until someone wakes or replaces it.
+    fn node_moves(
+        &self,
+        node: Node<'_>,
+        ledger: Option<&crate::delivery::ledger::Ledger>,
+        sleeping: &crate::coordination::RegistrationFacts,
+    ) -> bool {
+        node.agent_id
+            .as_deref()
+            .into_iter()
+            .chain(node.checker_agents())
+            .filter_map(|id| ledger?.agents.iter().find(|record| record.id == id))
+            .any(|record| {
+                self.healing(record)
+                    || (WorkerLife::of(super::missions::worker_life(record, sleeping))
+                        == WorkerLife::Running
+                        && self.worker_row_stopped(record).is_none())
+            })
     }
 
     /// The facts one evaluation of `mission` reads.

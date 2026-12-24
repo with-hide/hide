@@ -114,8 +114,9 @@ impl Runtime {
         // A node at work long enough with no push warns its Conductor
         // (with-hide/hide-private#552).
         let changed = self.warn_missions(now_unix_ms) | changed;
-        // A delay that ran out ends, and a node whose move did not come is
-        // raised as stalled.
+        // A delay that ran out ends, a pull request nobody moves is told to
+        // its resting Conductor, and a node whose move did not come is raised
+        // as stalled.
         let changed = self.stall_missions(now_unix_ms) | changed;
         self.sleep_finished_mission_agents(now_unix_ms) | changed
     }

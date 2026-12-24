@@ -220,7 +220,7 @@ use workspace_view::{AreaIntent, WorkspaceViewPayload, WorkspaceViewStore};
 
 use crate::agent_state::ReadRecordScope;
 use crate::checkout_owner::{OwnerOpen, TabHost};
-use crate::fork::{ForkRequest, ForkableAgent, fork_name, is_forkable};
+use crate::fork::{ForkRequest, fork_name, forkable, is_forkable};
 use crate::handle::ChangeNotifier;
 use crate::live::{
     LiveContext, PaneControlAction, PaneControlOutcome, PaneResizeDirection, PaneSplitDirection,
@@ -245,8 +245,7 @@ use crate::sidebar::{SessionSnapshotPayload, project_agents};
 use crate::{environment, files, live, persistence, session_sync, workspace};
 
 fn conversation_agent_kind(kind: &str) -> bool {
-    hide_session::Agent::from_kind(kind)
-        .is_some_and(|agent| agent.format().adapter().conversation.is_some())
+    hide_session::Agent::from_kind(kind).is_some_and(|agent| agent.adapter().conversation.is_some())
 }
 
 /// Which engine workspace each tab belongs to, from each workspace's tab order.
@@ -3607,7 +3606,7 @@ pub fn pane_fork_snapshot(agent: Option<&SidebarAgentSnapshot>) -> PaneForkSnaps
     let available = is_forkable(Some(agent.agent_kind.as_str()), agent.session_id.as_deref());
     PaneForkSnapshot {
         available,
-        reason: (!available && ForkableAgent::parse(&agent.agent_kind).is_some())
+        reason: (!available && forkable(&agent.agent_kind).is_some())
             .then_some(crate::model::AgentActionRefusal::NoConversation),
         forked_from: agent.forked_from.clone(),
     }

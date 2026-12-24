@@ -11,6 +11,17 @@ executables = ["cursor-agent"]
 home = "~/.cursor"
 hooks = "none"
 
+# What its session records say and how Hide reads them (retired from starting,
+# its old sessions are still read).
+[session]
+jsonl = false
+turns = false
+# Its store is not read for them.
+tool_failures = false
+native_proof = true
+proof_reference = "path"
+reports_path = false
+
 [screen]
 version = "2026.08.03.1"
 min_engine_version = 1

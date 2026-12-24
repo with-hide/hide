@@ -45,6 +45,8 @@ use crate::recent_closed::{ClosedLayout, ClosedLayoutNode, ClosedSplitDirection}
 use crate::session_sync::{NotResumed, ProjectedAgent, ProjectionState};
 use crate::sidebar::{SessionLayoutPayload, SessionSnapshotPayload};
 
+#[cfg(test)]
+mod agent_lines_tests;
 mod agents;
 mod attempt;
 mod creation;

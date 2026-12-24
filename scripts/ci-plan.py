@@ -991,7 +991,7 @@ POLICY_ONLY = (
     "scripts/check-harness-ignore-anchor.sh",
     "scripts/check-core-touches-no-machine.py",
     "scripts/check-iroh-stays-behind-the-seam.py",
-    "scripts/check-code-host-seam.py",
+    "scripts/check-code-host-seam.py", "scripts/check-agent-seam.py",
     "scripts/check-timed-waits.py", "scripts/timed-waits-baseline.json",
     "scripts/check-poisoned-locks.py",
     "scripts/check-ai-prompt-language.py", "scripts/check-pr-screenshots.py",

@@ -20,6 +20,9 @@ packages = ["@anthropic-ai/claude-code"]
 aliases = ["claude", "claude_code"]
 home = "~/.claude"
 hooks = "claude"
+# The reasoning efforts it takes, in its own order.
+efforts = ["low", "medium", "high", "xhigh", "max"]
+price_provider = "anthropic"
 
 # Claude Code (2.1.302, 2.1.332) takes the terminal's keys as soon as it
 # starts and draws its prompt box up to seconds later (a fork's
@@ -28,6 +31,45 @@ hooks = "claude"
 # was never sent (#3171). A start waits until the prompt box shows.
 [start]
 ready = "live_prompt_box"
+
+# Its own search over its conversation. Ctrl+O toggles the transcript, where `/`
+# searches, `n` and `N` step and the footer counts (2.1, fullscreen renderer).
+[find]
+open = ["ctrl+o", "/"]
+already_open = { footer = "Showing detailed transcript", keys = ["/"] }
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md).
+[launch]
+# Verified against Claude Code 2.1.
+model = ["--model", "{}"]
+# Its print mode, which Hide AI runs, takes the same `--effort` (2.1.294
+# `--help`).
+effort = ["--effort", "{}"]
+# Read from its `--help` on 2026-11-01 (2.1.316). 2.1.316 stops a start with
+# that flag at a one-time "Bypass Permissions mode" warning whose preselected
+# answer exits, so the start also carries the setting that skips only that
+# warning, as `--settings` JSON: nothing is written to its own files, and a
+# brief typed at the start reaches the prompt. The operator's shell alias of the
+# program may add the same option again, since the engine types the program's
+# bare name, so each full-access option is one the CLI accepts twice: this one
+# is (measured 2026-11-01 in an empty HOME).
+full_access = [
+  ["--dangerously-skip-permissions"],
+  ["--settings", '''{"skipDangerousModePermissionPrompt":true}'''],
+]
+# After the word that ends the options.
+prompt = ["--"]
+fork = ["--resume", "{session}", "--fork-session"]
+# 2.1.312 shows this for 800 ms (measured 2026-10-29).
+quit = { key = "ctrl+c", again = "Press Ctrl-C again to exit" }
+sleeps_without_session = false
+resume_reports_session = true
+brief_after_session = false
+turn_takes_brief = false
+# Its hook hands `UserPromptSubmit`'s prompt to Hide's helper.
+prompt_hook_records = true
+one_paste = "every"
 
 [resume]
 session = ["--resume", "{session}"]
@@ -416,7 +458,6 @@ left_out = ["remote-control", "config", "auto-mode-setup"]
 [switch]
 model = "/model {model}"
 effort = "/effort {effort}"
-efforts = ["low", "medium", "high", "xhigh", "max"]
 
 # Esc interrupts a turn, as its working line says (`esc to interrupt`).
 [interrupt]
@@ -429,6 +470,13 @@ keys = ["esc"]
 # is counted (`task_start` and `followed` in `hide-session/src/turns/wake.rs`,
 # checked against Claude Code 2.1.312 and 2.1.357 on 2026-12-24).
 [session]
+jsonl = true
+turns = true
+tool_failures = true
+native_proof = false
+proof_reference = "path"
+reports_path = false
+goal_command = true
 wake_devices = true
 background_ends = true
 background_known = true
@@ -437,3 +485,4 @@ background_known = true
 # copy's follow-up).
 [sign_in]
 run = "claude /login"
+checked = true

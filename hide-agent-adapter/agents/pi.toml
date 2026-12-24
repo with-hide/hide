@@ -11,6 +11,36 @@ executables = ["pi"]
 packages = ["@earendil-works/pi-coding-agent"]
 home = "~/.pi/agent"
 hooks = "pi"
+# The reasoning efforts it takes, in its own order.
+efforts = ["off", "low", "medium", "high", "xhigh", "max"]
+# Pi titles no session itself: this command, and its extensions, write the one
+# name its records keep.
+title_command = "/name"
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md).
+[launch]
+# Its `--help` lists it (1.0.4, read 2026-10-18).
+model = ["--model", "{}"]
+# No effort: the CLI's own way to take one at a start is not declared yet
+# (read 2026-10-18).
+effort = []
+# 1.0.4 asks before no tool call; its `--approve` trusts project-local files and
+# is not a permission switch.
+full_access = false
+# After the word that ends the options.
+prompt = ["--"]
+fork = ["--fork", "{session}"]
+# Its pane closes when it sleeps.
+quit = false
+sleeps_without_session = false
+resume_reports_session = true
+brief_after_session = false
+turn_takes_brief = false
+# Its session file records typed input as the person's message (measured
+# 2026-10-31; docs/delivery.md, Input an agent did not take).
+prompt_hook_records = false
+one_paste = "every"
 
 [resume]
 session = ["--session", "{session}"]
@@ -102,13 +132,24 @@ any = [
 [switch]
 model = "/model {model}"
 effort = "/thinking {effort}"
-efforts = ["off", "low", "medium", "high", "xhigh", "max"]
 
 # Esc aborts the turn under way.
 [interrupt]
 keys = ["esc"]
 
+# What its session records say and how Hide reads them.
+[session]
+jsonl = true
+turns = true
+tool_failures = true
+native_proof = true
+proof_reference = "path"
+# Pi 1.0.4 hands the extension `sessionManager.getSessionFile()`
+# (`hide-agent-hooks/src/pi_extension/extension.js`).
+reports_path = true
+
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
 [sign_in]
 run = "pi /login"
+checked = true

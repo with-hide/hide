@@ -288,9 +288,8 @@ pub fn source(engine: &EngineHandle, pane_id: &str) -> Result<Option<Source>, Pa
         return Ok(None);
     };
     let Some(agent) = Agent::from_kind(&session.agent)
-        .and_then(|agent| agent.format().adapter().conversation)
+        .and_then(|agent| agent.adapter().conversation)
         .filter(|format| hide_session::thread::reads(*format))
-        .map(Agent::from_format)
     else {
         return Ok(None);
     };

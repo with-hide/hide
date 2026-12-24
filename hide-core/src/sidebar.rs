@@ -720,7 +720,6 @@ fn pane_connection(
     codex_daemon_on: bool,
 ) -> Option<crate::model::PaneConnectionSnapshot> {
     use crate::model::{PaneConnectionReason, PaneConnectionSnapshot};
-    use hide_agent_hooks::AgentRuntime;
     use hide_agent_hooks::diagnosis::UninstrumentedReason as Reason;
     // Reopen restarts a Claude Code or Codex session on this Mac's engine, so
     // another agent, a pane on another device, a missing hook and an agent
@@ -772,7 +771,7 @@ fn pane_connection(
     match reason {
         Reason::HooksSwitchedOff | Reason::Unknown => None,
         Reason::SessionPredatesInstall => Some(not_connected(
-            if runtime == AgentRuntime::Codex && codex_daemon_on {
+            if crate::codex_launch::shares_server(runtime, codex_daemon_on) {
                 PaneConnectionReason::CodexSharedServer
             } else {
                 PaneConnectionReason::StartedBeforeHide

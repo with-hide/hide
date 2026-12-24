@@ -1343,7 +1343,7 @@ class Workflows(unittest.TestCase):
         "policy": [
             "scripts/run-script-tests.py", "check-harness-ignore-anchor.sh", "check-capability-readers-off-lock.sh",
             "check-no-workstation-identity.sh", "check-worktree-removal-boundary.sh", "check-core-touches-no-machine.py",
-            "check-iroh-stays-behind-the-seam.py", "check-code-host-seam.py", "check-timed-waits.py --base HEAD^1",
+            "check-iroh-stays-behind-the-seam.py", "check-code-host-seam.py", "check-agent-seam.py", "check-timed-waits.py --base HEAD^1",
             "check-ai-prompt-language.py", "check-agent-screen-rules.py --base HEAD^1", "check-device-kits-single-source.py",
             "check-agent-folders.sh", "-names.py", "check-docs.py", "check-retired-spellings.py",
             "check-shell-structure.py", "check-no-attribution.py --range", "check-pr-screenshots.py --pr-body",

@@ -120,6 +120,11 @@ impl ComponentId {
         Self::CoordinationRetirement,
     ];
 
+    /// Whether the part is an agent's hook entries.
+    pub const fn is_hook(self) -> bool {
+        matches!(self, Self::ClaudeCodeHook | Self::CodexHook)
+    }
+
     /// The stable name the wire and the record carry.
     pub fn code(self) -> &'static str {
         match self {

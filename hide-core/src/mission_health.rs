@@ -18,7 +18,8 @@ use crate::missions::{
     NodeKind, NodeStatus, Owed, StopCause, WarningKind, cause_key,
 };
 use crate::model::{
-    CiEnd, GithubProjectSnapshot, MergeState, PullRequestBadge, PullRequestSnapshot, ReviewDecision,
+    CiEnd, GithubProjectSnapshot, MergeQueuePlace, MergeState, PullRequestBadge,
+    PullRequestSnapshot, ReviewDecision,
 };
 #[cfg(test)]
 use schemars::JsonSchema;
@@ -625,6 +626,7 @@ fn still_holds(
         // A push after it was raised is the move it waited for.
         AttentionReason::WaitStood => {
             node.status == NodeStatus::Working
+                && mission.wait_of(node).is_none()
                 && node
                     .quiet_since()
                     .is_none_or(|since| since <= attention.since_unix_ms)
@@ -941,12 +943,12 @@ fn node_works(mission: &Mission, node: Node<'_>) -> bool {
 
 /// Whether `node` may carry a warning now, the one rule every warning reads
 /// (PRD letters-missions-simplify B22, B23): it is at work in a running
-/// mission (`node_works`), it does not wait on purpose (`Mission::wait_of`),
+/// mission (`node_works`), it does not wait on purpose (`Mission::work_waits`),
 /// and its worker is not asleep, a sleeping worker's card saying asleep
 /// rather than warning. `fact` is none where no worker facts were read.
 fn warns(mission: &Mission, node: Node<'_>, fact: Option<&NodeFacts>) -> bool {
     node_works(mission, node)
-        && mission.wait_of(node).is_none()
+        && !mission.work_waits(node)
         && fact.is_none_or(|fact| fact.worker != Some(WorkerLife::Asleep))
 }
 
@@ -975,7 +977,7 @@ pub(crate) enum WarnAct {
 /// `STOPPED_THAT_WARNS_MS` (`stopped_worker`) warns once with its cause, and
 /// the warning goes once that rule no longer holds: the worker works, waits
 /// or ends, or the node waits on someone. A node that waits on purpose
-/// (`Mission::wait_of`) carries no warning of any kind: one standing goes
+/// (`Mission::work_waits`) carries no warning of any kind: one standing goes
 /// and none rises until the wait ends, and a stop is timed from then (PRD
 /// letters-missions-simplify B22), and neither does one whose worker sleeps
 /// (B23; `warns`). There is no warning about pushes (D-32):
@@ -1018,7 +1020,7 @@ pub(crate) fn warn_acts<'a>(
         }
         // The stop is the Conductor's to move, whatever its worker does: a
         // worker asleep while it waits for the choice leaves it standing.
-        let held = (node_works(mission, node) && mission.wait_of(node).is_none())
+        let held = (node_works(mission, node) && !mission.work_waits(node))
             .then(|| node.round_hold(review_limit(mission)))
             .flatten();
         match standing(WarningKind::ReviewFails) {
@@ -1078,6 +1080,12 @@ pub(crate) struct Stall {
     /// The head a pull request's wait stands on: a new push is a move, so
     /// its clock starts again.
     pub head: Option<String>,
+    /// A pull request's wait that nothing on its host moves
+    /// (`stands_still`), so the next move is the Conductor's unless an agent
+    /// of the node makes it: the merge, a line a new head opened again, or an
+    /// agent that fell asleep on its round. The runtime tells its resting
+    /// Conductor long before the stall is raised (`IDLE_THAT_TELLS_MS`).
+    pub still: bool,
 }
 
 /// The nodes of `mission` standing where a move did not come yet, so a
@@ -1085,7 +1093,8 @@ pub(crate) struct Stall {
 /// depends on is done and the cap has a place (`NotStarted`); a warning its
 /// Conductor was told that still stands and that the worker's own move takes
 /// off (`WarningStood`, `WarningKind::stalls`); a pull request
-/// that waits on CI, a review or the merge (`WaitStood`). None while a move
+/// that waits on CI, a review or the merge (`WaitStood`), unless its
+/// Conductor holds the merge (`Mission::wait_of`). None while a move
 /// is excused (`stall_excused`), the node already carries a raise, or the
 /// mission does not run. Whether one has stood long enough is the
 /// runtime's: its clock starts when a judgment first sees it, so a hold
@@ -1110,6 +1119,7 @@ pub(crate) fn stalls<'a>(
             reason,
             pr,
             head: None,
+            still: false,
         };
         if could_start(mission, node, lines) {
             if !cap_full {
@@ -1122,9 +1132,12 @@ pub(crate) fn stalls<'a>(
                 .any(|warning| warning.told_unix_ms.is_some() && warning.kind.stalls())
         {
             out.push(stall(AttentionReason::WarningStood, node.current_pr()));
-        } else if let Some(pull) = waiting_pull(mission, node, pulls.of(node)) {
+        } else if mission.wait_of(node).is_none()
+            && let Some(pull) = waiting_pull(mission, node, pulls.of(node))
+        {
             out.push(Stall {
                 head: pull.head_oid.clone(),
+                still: stands_still(pull),
                 ..stall(AttentionReason::WaitStood, Some(pull.number))
             });
         }
@@ -1132,14 +1145,14 @@ pub(crate) fn stalls<'a>(
     out
 }
 
-/// Whether no move is owed now: the node waits on purpose (`wait_of`), a
+/// Whether no move is owed now: the node waits on purpose (`work_waits`), a
 /// decision holds the mission (`decision_holds`), or the node waits on the
 /// operator's answer to its gate alone. The one rule raising and settling a
 /// stall, and holding a node in the safety net, read. `operator_waits` has
 /// one entry per node, in the record's order: whether the node's gate asks
 /// and nothing else of it is open (`Runtime::operator_waits`).
 fn stall_excused(mission: &Mission, node: Node<'_>, operator_waits: &[bool]) -> bool {
-    mission.wait_of(node).is_some()
+    mission.work_waits(node)
         || decision_holds(mission, operator_waits)
         || waits_on_operator(mission, node, operator_waits)
 }
@@ -1392,6 +1405,27 @@ fn waiting_pull<'a>(
         .then_some(pull)
 }
 
+/// How long a pull request nobody moves (`Stall::still`) stands beside its
+/// resting Conductor before that Conductor is told, counted from the later of
+/// the two (operator decision 2026-12-24). Replayed over 27 days of missions
+/// on one Mac (382 notices of a ready merge), ten minutes would have told 20
+/// Conductors, 18 of them waiting on purpose with no place to say so; five
+/// minutes would have told 25 and found nothing more.
+pub(crate) const IDLE_THAT_TELLS_MS: u64 = 10 * 60_000;
+
+/// Whether nothing on the code host moves a waiting pull request by itself:
+/// its CI ended, Hide sees it in no merge queue (a host whose queue Hide
+/// does not read included) and its host asks no one's approval. A queue
+/// place or a CI the host has not said is not known to stand still.
+fn stands_still(pull: &PullRequestSnapshot) -> bool {
+    matches!(pull.ci_end(), CiEnd::Ended(_) | CiEnd::NoChecks)
+        && matches!(
+            pull.work.queue,
+            MergeQueuePlace::NotQueued | MergeQueuePlace::Unsupported
+        )
+        && pull.review != Some(ReviewDecision::ReviewRequired)
+}
+
 /// When a checker last answered the node's review or verification.
 fn last_review_at(node: Node<'_>) -> Option<u64> {
     node.criteria
@@ -1423,7 +1457,7 @@ fn worker_waits(node: Node<'_>, pulls: Option<&GithubProjectSnapshot>) -> Option
 
 /// Whether `node`'s worker, quiet, waits on someone else now, so its
 /// parent's watch calls no one about it (D-06, B22, with-hide/hide#2300):
-/// the node waits on purpose (`Mission::wait_of`), on an answer to a raise
+/// the node waits on purpose (`Mission::work_waits`), on an answer to a raise
 /// on it or to the Conductor's question about it (`hide mission decide
 /// --node`), or its pull request waits on CI, a review or the merge with
 /// nothing for the worker to do (`worker_waits`). A failed CI is its
@@ -1435,7 +1469,7 @@ pub(crate) fn quiet_waits(
     pulls: Option<&GithubProjectSnapshot>,
     operator_waits: &[bool],
 ) -> Option<bool> {
-    if node.attention.is_some() || mission.wait_of(node).is_some() {
+    if node.attention.is_some() || mission.work_waits(node) {
         return Some(true);
     }
     owed_elsewhere(mission, node, pulls, operator_waits)
@@ -2525,6 +2559,7 @@ mod tests {
             reason,
             pr,
             head,
+            still: false,
         }
     }
 
@@ -2682,6 +2717,114 @@ mod tests {
         assert!(stalls(&m, None, false, &[false], &[]).is_empty());
         let merged = listed(vec![pull(7, "feat/a", PullRequestBadge::Merged)]);
         assert!(stalls(&m, Some(&merged), false, &[false], &[]).is_empty());
+    }
+
+    /// Operator decision 2026-12-24: a pull request stands still only while
+    /// nothing says who moves it next. A CI that runs or cannot be read, a
+    /// place in the merge queue or one the host has not said, an approval the
+    /// branch rule asks for, a conflict, or a wait, a question or a raise the
+    /// mission records each answer it.
+    #[test]
+    fn a_pull_request_stands_still_only_while_nothing_holds_it() {
+        let still = || {
+            let mut m = running(&["a"]);
+            m.nodes[0].prs = vec![7];
+            let mut open = pull(7, "feat/a", PullRequestBadge::Open);
+            open.work.queue = MergeQueuePlace::NotQueued;
+            (m, open)
+        };
+        let idle = |(m, pull): &(Mission, PullRequestSnapshot), waits: bool| {
+            let pulls = listed(vec![pull.clone()]);
+            stalls(m, Some(&pulls), false, &[waits], &[])
+                .iter()
+                .any(|stall| stall.still && stall.pr == Some(7))
+        };
+        assert!(idle(&still(), false));
+        assert!(!idle(&still(), true), "its gate waits on the operator");
+        type Held = (&'static str, fn(&mut Mission, &mut PullRequestSnapshot));
+        let held: [Held; 11] = [
+            ("its CI runs", |_, pull| {
+                pull.checks = PullRequestChecks::Pending
+            }),
+            ("its CI is unread", |_, pull| {
+                pull.checks = PullRequestChecks::Unknown
+            }),
+            ("queued", |_, pull| pull.work.queue = MergeQueuePlace::At(2)),
+            ("its queue place is unread", |_, pull| {
+                pull.work.queue = MergeQueuePlace::Unknown
+            }),
+            ("an approval is asked for", |_, pull| {
+                pull.review = Some(ReviewDecision::ReviewRequired)
+            }),
+            ("it conflicts, its worker's to fix", |_, pull| {
+                pull.work.merge_state = MergeState::Dirty
+            }),
+            ("its Conductor holds the merge", |m, _| {
+                m.nodes[0].hold = Some(crate::missions::NodeHold {
+                    why: "after the release".into(),
+                    until_unix_ms: 60 * MINUTE,
+                })
+            }),
+            ("a delay holds the mission", |m, _| {
+                m.delay = Some("disk".into());
+                m.delay_until_unix_ms = Some(60 * MINUTE);
+            }),
+            ("the operator is asked", |m, _| {
+                m.decision = Some("which way?".into())
+            }),
+            ("it is raised already", |m, _| {
+                m.nodes[0].attention = Some(attention(AttentionReason::WaitStood, Some(7)))
+            }),
+            ("the mission waits for merges", |m, _| {
+                m.status = MissionStatus::MergeWait
+            }),
+        ];
+        for (why, hold) in held {
+            let (mut m, mut pull) = still();
+            hold(&mut m, &mut pull);
+            assert!(!idle(&(m, pull), false), "{why}");
+        }
+    }
+
+    /// Operator decision 2026-12-24: a hold on a node at work holds its
+    /// merge alone. Its pull request asks for no move, and a raise that
+    /// asked for one goes, while a stopped worker is still warned of and
+    /// stalls.
+    #[test]
+    fn a_hold_on_a_node_at_work_excuses_its_merge_and_nothing_else() {
+        let hold = Some(crate::missions::NodeHold {
+            why: "after the release".into(),
+            until_unix_ms: 60 * MINUTE,
+        });
+        let mut m = running(&["a"]);
+        m.nodes[0].prs = vec![7];
+        let waiting = listed(vec![pull(7, "feat/a", PullRequestBadge::Open)]);
+        assert_eq!(
+            stalls(&m, Some(&waiting), false, &[false], &[]),
+            [stall(0, AttentionReason::WaitStood, Some(7))]
+        );
+        m.nodes[0].hold = hold.clone();
+        assert!(stalls(&m, Some(&waiting), false, &[false], &[]).is_empty());
+        m.nodes[0].attention = Some(attention(AttentionReason::WaitStood, Some(7)));
+        assert!(
+            evaluate(&m, &facts(Some(&waiting), vec![NodeFacts::default()]))
+                .contains(&Act::Clear { node: 0 })
+        );
+
+        let mut stopped = running(&["a"]);
+        stopped.nodes[0].hold = hold;
+        assert!(warns(
+            &stopped,
+            stopped.node_at(0),
+            Some(&worker(WorkerLife::Running))
+        ));
+        stopped.nodes[0]
+            .warnings
+            .push(warn(WarningKind::Stopped, 5));
+        assert_eq!(
+            stalls(&stopped, None, false, &[false], &[]),
+            [stall(0, AttentionReason::WarningStood, None)]
+        );
     }
 
     /// A pull request stacked on a node of the mission whose own pull
