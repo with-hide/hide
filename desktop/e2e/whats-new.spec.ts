@@ -64,7 +64,7 @@ test.afterEach(async () => {
 
 const record = () => JSON.parse(fs.readFileSync(path.join(run.env.HIDE_DESKTOP_USER_DATA_DIR!, "whats-new.json"), "utf8")) as { shown: string | null; seen: string | null; opened: string[] };
 
-test("the window opens once for the version just updated to, its close and the history's open are kept apart, and Try it opens the practice card", async () => {
+test("the window opens once for the version just updated to, its close and the history's open are kept apart, and Try it plays the practice chapter", async () => {
   let page;
   ({ app, page } = await launchShell(run.env));
 
@@ -102,10 +102,10 @@ test("the window opens once for the version just updated to, its close and the h
   await expect(history.locator("[data-update-history-new]")).toHaveCount(0);
   await screenshot(page, "whats-new-history");
 
-  // B12: Try it closes the history and opens the practice window with the chapter's card open.
+  // B12: Try it closes the history and opens the practice window playing the chapter.
   const practice = app.waitForEvent("window");
   await history.locator('[data-update-history-try="mission"]').click();
   await expect(history).toHaveCount(0);
   const window = await practice;
-  await expect(window.locator('[data-practice-detail="mission"]')).toBeVisible({ timeout: 30_000 }); // wait-ok: the practice window loaded its page
+  await expect(window.locator('[data-practice-chapter="mission"]')).toBeVisible({ timeout: 30_000 }); // wait-ok: the practice window loaded its page
 });

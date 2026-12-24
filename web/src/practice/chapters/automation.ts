@@ -22,11 +22,8 @@ const ask = (words: string) => ({ type: { input: BOX, words: `practice.automatio
 export default chapter<AutomationModel>({
   id: "automation",
   number: 11,
-  section: "bots",
   version: 5,
-  since: "1.5.1",
   world: AUTOMATION_WORLD,
-  preview: "automation",
   steps: [
     // The room opens on the bot telling what its automations found, each run's thread at the head of its words.
     { id: "report", target: `${TALK} [data-scroll-anchor="${ITEM.told}"]`, scene: 1500 },

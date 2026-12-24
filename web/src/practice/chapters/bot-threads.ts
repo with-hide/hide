@@ -22,11 +22,8 @@ const TALK_BOX = "[data-desk-chat-column] [data-desk-composer-input]";
 export default chapter<BotThreadsModel>({
   id: "bot-threads",
   number: 10,
-  section: "bots",
   version: 1,
-  since: "1.5.1",
   world: BOT_THREADS_WORLD,
-  preview: "rows",
   steps: [
     // The room is seen first: Hide opened a thread for the long work, and the conversation keeps its one line.
     { id: "line", target: "[data-desk-line]", scene: 1500 },

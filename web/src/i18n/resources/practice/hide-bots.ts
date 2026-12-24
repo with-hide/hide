@@ -5,7 +5,7 @@ import type { Catalogs } from "../../schema";
 const words = {
   "en": {
     "practice.hide-bots.title": "Bot basics",
-    "practice.hide-bots.summary": "See a bot's room and its one lasting conversation, and switch agents without losing the conversation.",
+    "practice.hide-bots.summary": "Keep handing work over in one talk, whichever agent answers",
     "practice.hide-bots.room.title": "One conversation in the middle",
     "practice.hide-bots.room.text": "Every bot has a room. In the middle is **one conversation** with it that keeps going; yesterday's talk is still here.",
     "practice.hide-bots.line.title": "A line under an answer",
@@ -35,7 +35,7 @@ const words = {
   },
   "ko": {
     "practice.hide-bots.title": "봇 기본",
-    "practice.hide-bots.summary": "봇의 방과 계속 이어지는 대화 하나를 보고, 에이전트를 바꿔도 대화가 그대로 이어지는 걸 봐요.",
+    "practice.hide-bots.summary": "대화 하나로 계속 맡기고, 에이전트를 바꿔도 이어져요",
     "practice.hide-bots.room.title": "가운데는 대화 하나",
     "practice.hide-bots.room.text": "봇마다 방이 있어요. 가운데는 이 봇과 계속 이어지는 **대화 하나**예요. 어제 나눈 이야기도 그대로 있어요.",
     "practice.hide-bots.line.title": "답 아래 한 줄",
@@ -65,7 +65,7 @@ const words = {
   },
   "zh-CN": {
     "practice.hide-bots.title": "机器人基础",
-    "practice.hide-bots.summary": "看看机器人的房间和一段一直延续的对话，换了智能体，对话也照样接着。",
+    "practice.hide-bots.summary": "在一段对话里持续交代，换智能体也接得上",
     "practice.hide-bots.room.title": "中间是一段对话",
     "practice.hide-bots.room.text": "每个机器人都有一个房间。中间是和它一直延续的**一段对话**，昨天聊的也都还在。",
     "practice.hide-bots.line.title": "回答下的一行",
@@ -95,7 +95,7 @@ const words = {
   },
   "ja": {
     "practice.hide-bots.title": "ボットの基本",
-    "practice.hide-bots.summary": "ボットの部屋と続いていく一つの会話を見て、エージェントを替えても会話がそのまま続くことを確かめます。",
+    "practice.hide-bots.summary": "ひとつの会話で任せ続け、エージェントを替えても続きます",
     "practice.hide-bots.room.title": "真ん中は一つの会話",
     "practice.hide-bots.room.text": "ボットごとに部屋があります。真ん中はそのボットと続いていく**一つの会話**で、昨日の話もそのまま残っています。",
     "practice.hide-bots.line.title": "答えの下の一行",

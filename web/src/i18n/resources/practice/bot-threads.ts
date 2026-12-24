@@ -5,7 +5,7 @@ import type { Catalogs } from "../../schema";
 const words = {
   "en": {
     "practice.bot-threads.title": "Carry a talk on in threads",
-    "practice.bot-threads.summary": "A bot does long work, or work that writes files, in a thread, and its conversation keeps one line for it. Open a thread yourself from the bot's answer or your message to carry that talk on.",
+    "practice.bot-threads.summary": "Set a long job apart in a thread and carry it on",
     "practice.bot-threads.line.title": "The thread Hide opened",
     "practice.bot-threads.line.text": "When work gets long or writes files, the bot opens a **thread** and does it there. The conversation keeps just this one line.",
     "practice.bot-threads.open.quest": "Open the thread",
@@ -39,7 +39,7 @@ const words = {
   },
   "ko": {
     "practice.bot-threads.title": "스레드로 대화 이어 가기",
-    "practice.bot-threads.summary": "봇은 길거나 파일을 만드는 일을 스레드에서 하고, 대화에는 한 줄만 남겨요. 봇의 답이나 내 말에서 직접 스레드를 열어 그 얘기를 이어 가요.",
+    "practice.bot-threads.summary": "긴 일은 스레드로 떼어 따로 이어 가요",
     "practice.bot-threads.line.title": "Hide가 연 스레드",
     "practice.bot-threads.line.text": "일이 길어지거나 파일을 만드는 일이면 봇이 **스레드**를 열어 거기서 해요. 대화에는 이 한 줄만 남아요.",
     "practice.bot-threads.open.quest": "스레드 열기",
@@ -73,7 +73,7 @@ const words = {
   },
   "zh-CN": {
     "practice.bot-threads.title": "用线程把对话接下去",
-    "practice.bot-threads.summary": "机器人把耗时长或要生成文件的工作放进线程里做，对话里只留一行。你也可以从机器人的回答或自己的消息打开线程，把那段话接着聊下去。",
+    "practice.bot-threads.summary": "把长的工作拆到线程里继续",
     "practice.bot-threads.line.title": "Hide 打开的线程",
     "practice.bot-threads.line.text": "工作一长或要生成文件，机器人就会打开**线程**在那里做。对话里只留下这一行。",
     "practice.bot-threads.open.quest": "打开线程",
@@ -107,7 +107,7 @@ const words = {
   },
   "ja": {
     "practice.bot-threads.title": "スレッドで会話を続ける",
-    "practice.bot-threads.summary": "ボットは長い仕事やファイルを作る仕事をスレッドで行い、会話には1行だけ残します。ボットの答えや自分のメッセージから自分でスレッドを開き、その話を続けます。",
+    "practice.bot-threads.summary": "長い仕事はスレッドに分けて続けます",
     "practice.bot-threads.line.title": "Hide が開いたスレッド",
     "practice.bot-threads.line.text": "仕事が長くなったりファイルを作ったりするときは、ボットが**スレッド**を開いてそこで進めます。会話にはこの1行だけが残ります。",
     "practice.bot-threads.open.quest": "スレッドを開く",

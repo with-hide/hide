@@ -22,10 +22,6 @@ function listed(modules: Record<string, PracticeChapter>): PracticeChapter[] {
   chapters.forEach((chapter, index) => {
     const before = chapters[index - 1];
     if (before?.number === chapter.number) throw new Error(`Practice chapters ${before.id} and ${chapter.id} share number ${chapter.number}`);
-    // The list draws a section's chapters together under its heading, below the chapters of none, in the order they play.
-    if (before && before.section !== chapter.section && (chapter.section === undefined || chapters.slice(0, index).some((one) => one.section === chapter.section))) {
-      throw new Error(`Practice chapter ${chapter.id} is numbered apart from its section's chapters`);
-    }
   });
   return chapters;
 }

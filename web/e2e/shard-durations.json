@@ -408,7 +408,7 @@
   "plan-review.spec.ts › a plan put up for review asks on the pane, the agent's approval clears it, and its steps draw on the chip and on the desk": 4.8,
   "practice.spec.ts › Back over a step that changed the screen plays the chapter again up to that step as it began": 7.8,
   "practice.spec.ts › End practice closes the window from any step, keeping where the chapter stopped": 7.8,
-  "practice.spec.ts › Enter alone opens the chosen chapter's card on the list and starts it": 6.5,
+  "practice.spec.ts › Enter alone plays the chapter the list marks as next": 6.5,
   "practice.spec.ts › a chapter started over from the list begins at its first step with the screen as it began": 7.2,
   "practice.spec.ts › chapter agents plays to its end with Enter alone and the list then reads it as done": 17.6,
   "practice.spec.ts › chapter answer plays to its end with Enter alone and the list then reads it as done": 8.2,

@@ -45,9 +45,7 @@ function watchClipboard() {
 function practiceState(page: Page): Promise<string> {
   return page.evaluate(() => {
     const root = document.querySelector("[data-practice-chapter]");
-    // A card pressed on the list opens what its chapter has the learner do, and its start plays it.
-    const detail = document.querySelector("[data-practice-detail]")?.getAttribute("data-practice-detail");
-    if (!root) return document.querySelector("[data-practice-hub]") ? (detail ? `hub~${detail}` : "hub") : "none";
+    if (!root) return document.querySelector("[data-practice-hub]") ? "hub" : "none";
     const layer = document.querySelector("[data-practice-layer]");
     // A step that opens on its scene reads as its own state until the guide comes in, which a press does.
     const step = layer?.hasAttribute("data-practice-ended") ? "ended" : `${layer?.getAttribute("data-practice-step")}${layer?.hasAttribute("data-practice-scene") ? "~scene" : ""}`;
@@ -77,8 +75,8 @@ async function drawn(practice: Page): Promise<void> {
 type GuidePress = (practice: Page) => Promise<void>;
 const pressEnter: GuidePress = (practice) => practice.keyboard.press("Enter");
 /**
- * The bubble's button, as a mouse presses it, on every step that shows one: all but the chapter list, where ⏎ opens
- * the chosen chapter's card and then starts it, and an open palette, which hides the bubble's button and keeps ⏎ for itself.
+ * The bubble's button, as a mouse presses it, on every step that shows one: all but the chapter list, where ⏎ plays
+ * the chosen chapter, and an open palette, which hides the bubble's button and keeps ⏎ for itself.
  */
 const pressButton: GuidePress = async (practice) => {
   const guiding = await practice.locator("[data-practice-layer]").count();
@@ -110,10 +108,6 @@ async function withPractice(page: Page, journey: (practice: Page, chapters: Loca
     const chapters = practice.locator("[data-practice-hub] [data-practice-hub-chapter]");
     await expect(chapters.first()).toBeVisible({ timeout: 20_000 });
     expect(await chapters.count()).toBeGreaterThan(1);
-    // The bot chapters stand under their section's heading, after the others, from 봇 기본 to 봇을 비서처럼 쓰기.
-    const bots = await practice.locator('[data-practice-hub-section="bots"] [data-practice-hub-chapter]').evaluateAll((cards) => cards.map((card) => card.getAttribute("data-practice-hub-chapter")));
-    expect([bots[0], bots.at(-1)]).toEqual(["hide-bots", "automation"]);
-    expect(await chapters.evaluateAll((cards, count) => cards.slice(-count).map((card) => card.getAttribute("data-practice-hub-chapter")), bots.length)).toEqual(bots);
     await journey(practice, chapters);
     // A journey that went back to Hide closed the window, and with it what is left to read.
     if (practice.isClosed()) return;
@@ -175,13 +169,10 @@ async function keepStall(practice: Page): Promise<void> {
 /** Every chapter's id, one per file in `src/practice/chapters/`, as the practice lists them; each gets a journey of its own below. */
 const CHAPTER_IDS = fs.readdirSync(path.resolve("src/practice/chapters")).filter((file) => file.endsWith(".ts")).map((file) => file.slice(0, -".ts".length));
 
-/** Opens chapter `id`'s card on the list and presses its start, or its From the start where the card offers one and `fromStart` asks for it. */
+/** Plays chapter `id` from its row on the list, or with `fromStart` by the From the start its row offers while it stands stopped. */
 async function playFromList(practice: Page, id: string, fromStart = false): Promise<void> {
-  await practice.locator(`[data-practice-hub-chapter="${id}"]`).click();
-  const detail = practice.locator(`[data-practice-detail="${id}"]`);
-  await expect(detail).toBeVisible();
-  const again = detail.locator("[data-practice-from-start]");
-  await (fromStart && (await again.count()) ? again : detail.locator("[data-practice-play]")).click();
+  const row = practice.locator("[data-practice-hub] li", { has: practice.locator(`[data-practice-hub-chapter="${id}"]`) });
+  await row.locator(fromStart ? "[data-practice-from-start]" : `[data-practice-hub-chapter="${id}"]`).click();
 }
 
 // One test per chapter, so a chapter whose steps grow takes its own time budget and shard rather than every chapter's.
@@ -203,17 +194,14 @@ for (const id of CHAPTER_IDS) {
   });
 }
 
-// The list is used by keyboard alone too: ⏎ opens the chosen chapter's card and the card's focused start button starts it.
-// Every other journey here clicks both, so this is the one place a card that stops taking focus is caught.
-test("Enter alone opens the chosen chapter's card on the list and starts it", async ({ page }) => {
+// The list is used by keyboard alone too: ⏎ plays the chapter it marks as the next one.
+// Every other journey here clicks, so this is the one place a list that stops taking the keyboard is caught.
+test("Enter alone plays the chapter the list marks as next", async ({ page }) => {
   await withPractice(page, async (practice) => {
     await expect.poll(() => practiceState(practice)).toBe("hub");
     await drawn(practice);
     await practice.keyboard.press("Enter");
-    await expect.poll(() => practiceState(practice)).toMatch(/^hub~/);
-    await drawn(practice);
-    await practice.keyboard.press("Enter");
-    await expect.poll(() => practiceState(practice)).toMatch(/^[a-z]+:/);
+    await expect.poll(() => practiceState(practice)).toMatch(/^[a-z-]+:/);
     await expect(practice.locator("[data-practice-layer]")).toBeVisible();
   });
 });

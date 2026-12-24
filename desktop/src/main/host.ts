@@ -1932,7 +1932,7 @@ export class DesktopHost {
    * one is asked for; an open one is told to play it by the shell itself (web `practice/channel.ts`).
    */
   private listenPractice(): void {
-    ipcMain.on(PRACTICE_OPEN_CHANNEL, (event: IpcMainEvent, language: unknown, chapter: unknown, show: unknown) => {
+    ipcMain.on(PRACTICE_OPEN_CHANNEL, (event: IpcMainEvent, language: unknown, chapter: unknown) => {
       const origin = this.daemonOrigin();
       if (!this.fromShell(event) || !origin) {
         this.log.event("practice.refused", { reason: "sender" });
@@ -1942,7 +1942,7 @@ export class DesktopHost {
         this.present(this.practice, true);
         return;
       }
-      const url = practiceUrl(origin, language, process.platform, chapter ?? undefined, show === true);
+      const url = practiceUrl(origin, language, process.platform, chapter ?? undefined);
       if (typeof url !== "string") {
         this.log.event("practice.refused", { reason: url.refused });
         return;

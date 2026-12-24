@@ -1,12 +1,12 @@
-// A chapter's card picture on the practice list: a small drawing of the shell
-// (the sidebar, a terminal, the lane) that plays the one move the chapter
-// teaches, over and over. It draws shapes only, never a name, a number or an
-// agent's words, so nothing on it can be taken for the operator's own work.
-// A chapter names its picture (`preview` in `chapter.ts`); a new kind of move
-// is added here, with its drawing and its loop.
+// The small drawings a release's feature can take when it has no scene of its
+// own (`whats-new-scenes/`): the shell in outline (the sidebar, a terminal, a
+// palette) playing one move over and over. They draw shapes only, never a
+// name, a number or an agent's words, so nothing on them can be taken for the
+// operator's own work.
 
 import type { ReactElement } from "react";
-import type { PracticePreviewKind } from "./chapter";
+
+export type ReleaseMoveKind = "mission" | "split" | "rows" | "children" | "search";
 
 const Line = ({ width }: { width: number }) => <i className="pv-ln" style={{ width: `${width}%` }} />;
 const Row = ({ width, mark }: { width: number; mark?: "work" | "ask" | "done" }) => <i className="pv-r" style={{ width: `${width}%` }}>{mark ? <b className={`pv-dot ${mark}`} /> : null}</i>;
@@ -15,7 +15,7 @@ function Side({ rows = [80, 60, 72] }: { rows?: number[] }) {
   return <div className="pv-side">{rows.map((width, at) => <Row key={at} width={width} />)}</div>;
 }
 
-const DRAWINGS: Record<PracticePreviewKind, () => ReactElement> = {
+const DRAWINGS: Record<ReleaseMoveKind, () => ReactElement> = {
   // A situation typed to the Conductor, its plan of six parts, the parts at work, then one question back.
   mission: () => (
     <>
@@ -29,19 +29,6 @@ const DRAWINGS: Record<PracticePreviewKind, () => ReactElement> = {
       </div>
     </>
   ),
-  // The three parts of the screen, lit one after another in their zone colors.
-  zones: () => (
-    <>
-      <Side />
-      <div className="pv-main pv-with-lane">
-        <div className="pv-pane pv-full"><Line width={60} /><Line width={40} /></div>
-      </div>
-      <div className="pv-lane"><Row width={70} /><Row width={50} /></div>
-      <i className="pv-zone side" />
-      <i className="pv-zone work" />
-      <i className="pv-zone lane" />
-    </>
-  ),
   // One terminal, then a second beside it.
   split: () => (
     <>
@@ -49,17 +36,6 @@ const DRAWINGS: Record<PracticePreviewKind, () => ReactElement> = {
       <div className="pv-main">
         <div className="pv-pane pv-full"><Line width={45} /><Line width={30} /></div>
         <div className="pv-pane pv-half-r pv-slide"><Line width={50} /></div>
-      </div>
-    </>
-  ),
-  // The keyboard going back and forth between two terminals.
-  switch: () => (
-    <>
-      <Side />
-      <div className="pv-main">
-        <div className="pv-pane pv-half-l"><Line width={60} /><Line width={35} /></div>
-        <div className="pv-pane pv-half-r"><Line width={50} /><Line width={70} /></div>
-        <i className="pv-ring" />
       </div>
     </>
   ),
@@ -102,72 +78,29 @@ const DRAWINGS: Record<PracticePreviewKind, () => ReactElement> = {
       <i className="pv-hit h2" />
     </>
   ),
-  // The lane coming in beside a terminal with the project's week in bars.
-  lane: () => (
-    <>
-      <Side />
-      <div className="pv-main pv-with-lane">
-        <div className="pv-pane pv-full"><Line width={60} /><Line width={40} /></div>
-      </div>
-      <div className="pv-lane pv-lane-in">
-        <Row width={60} />
-        <div className="pv-bars">{[40, 70, 30, 90, 55, 75, 60].map((height, at) => <i key={at} style={{ height: `${height}%`, animationDelay: `${at * 0.06}s` }} />)}</div>
-      </div>
-    </>
-  ),
-  // An automation's card going from grey to working to done, the sidebar's row counting it, and its result coming up in the list.
-  automation: () => (
-    <>
-      <div className="pv-side">
-        <i className="pv-r pv-come" style={{ width: "86%" }}><b className="pv-dot ask" /></i>
-        <Row width={70} />
-        <i className="pv-r" style={{ width: "78%" }}><b className="pv-dot pv-badge" /></i>
-      </div>
-      <div className="pv-main">
-        <div className="pv-pane pv-card"><Line width={50} /><Line width={30} /><b className="pv-state" /></div>
-        </div>
-      </>
-    ),
-  // Two terminals side by side; one stays on the left, the page it made stands at the right and its heading changes.
-  focus: () => (
-    <>
-      <Side />
-      <div className="pv-main">
-        <div className="pv-pane pv-half-l"><Line width={60} /><Line width={35} /></div>
-        <div className="pv-pane pv-half-r pv-fb"><Line width={50} /><Line width={70} /></div>
-        <div className="pv-pane pv-half-r pv-page"><i className="pv-hd" /><Line width={75} /><Line width={50} /></div>
-      </div>
-    </>
-  ),
 };
 
-/** The chapter's picture; `playing` runs its move, and a still one holds the move's middle. */
-export function PracticePreview({ kind, playing, large = false }: { kind: PracticePreviewKind; playing: boolean; large?: boolean }) {
+/** The move's drawing; `playing` runs it, and a still one holds its middle. */
+export function ReleaseMove({ kind, playing }: { kind: ReleaseMoveKind; playing: boolean }) {
   const Drawing = DRAWINGS[kind];
   return (
-    <div className={`pv${large ? " pv-large" : ""}`} data-practice-preview={kind} data-playing={playing} aria-hidden>
+    <div className="pv" data-release-move={kind} data-playing={playing} aria-hidden>
       <Drawing />
     </div>
   );
 }
 
-// Every move loops in 6 s; a still picture holds each move 3.9 s into its loop
-// (the zones' at the start, where all three are lit), where what it teaches is
-// on screen. Colors are the shell's own
-// surfaces and the practice's amber, and the zone colors the guide uses.
-export const PREVIEW_CSS = `
-.pv{position:relative;aspect-ratio:16/9;overflow:hidden;background:var(--sidebar)}
+// Every move loops in 6 s; a still picture holds it 3.9 s into its loop, where what it shows is on screen.
+export const MOVES_CSS = `
+.pv{position:relative;aspect-ratio:2/1;overflow:hidden;background:var(--sidebar)}
 .pv *{animation-duration:6s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
 .pv[data-playing="false"] *{animation-delay:-3.9s!important;animation-play-state:paused}
-.pv[data-playing="false"][data-practice-preview="zones"] *{animation-delay:-.6s!important}
-@media (prefers-reduced-motion:reduce){.pv *{animation-delay:-3.9s!important;animation-play-state:paused}.pv[data-practice-preview="zones"] *{animation-delay:-.6s!important}}
-.pv-large{aspect-ratio:2/1}
+@media (prefers-reduced-motion:reduce){.pv *{animation-delay:-3.9s!important;animation-play-state:paused}}
 .pv i,.pv b{display:block}
 .pv-side{position:absolute;inset:0 auto 0 0;width:26%;padding:var(--spacing-sm) var(--spacing-xs);border-right:var(--size-hairline) solid var(--border)}
 .pv-side.pv-wide{width:50%}
 .pv-main{position:absolute;inset:0 0 0 26%;background:var(--background)}
 .pv-main.pv-narrow{left:50%}
-.pv-main.pv-with-lane{right:30%}
 .pv-r{position:relative;height:var(--spacing-xs);border-radius:var(--radius-xs);background:color-mix(in srgb,var(--foreground) 14%,transparent);margin-bottom:var(--spacing-xs)}
 .pv-dot{position:absolute;right:var(--spacing-xxs);top:0;height:100%;aspect-ratio:1;border-radius:50%}
 .pv-dot.work{background:var(--practice-zone-view)}
@@ -186,18 +119,8 @@ export const PREVIEW_CSS = `
 .pv-ask{position:absolute;right:var(--spacing-sm);bottom:var(--spacing-sm);width:26%;height:12%;border-radius:var(--radius-xl);background:var(--practice-accent);opacity:0;animation-name:pv-ask}
 @keyframes pv-ask{0%,58%{opacity:0;transform:translateY(40%)}64%,86%{opacity:1;transform:none}94%,100%{opacity:0}}
 
-.pv-lane{position:absolute;inset:0 0 0 auto;width:30%;padding:var(--spacing-sm) var(--spacing-xs);background:var(--sidebar);border-left:var(--size-hairline) solid var(--border)}
-.pv-zone{position:absolute;top:var(--spacing-xxs);bottom:var(--spacing-xxs);border-radius:var(--radius-sm);opacity:0;animation-name:pv-zone}
-.pv-zone.side{left:var(--spacing-xxs);width:calc(26% - var(--spacing-xs));background:color-mix(in srgb,var(--practice-zone-project) 30%,transparent);box-shadow:inset 0 0 0 var(--size-hairline) var(--practice-zone-project)}
-.pv-zone.work{left:calc(26% + var(--spacing-xxs));right:calc(30% + var(--spacing-xxs));background:color-mix(in srgb,var(--practice-zone-work) 30%,transparent);box-shadow:inset 0 0 0 var(--size-hairline) var(--practice-zone-work);animation-delay:2s}
-.pv-zone.lane{right:var(--spacing-xxs);width:calc(30% - var(--spacing-xs));background:color-mix(in srgb,var(--practice-zone-view) 30%,transparent);box-shadow:inset 0 0 0 var(--size-hairline) var(--practice-zone-view);animation-delay:4s}
-@keyframes pv-zone{0%{opacity:0}6%,28%{opacity:1}34%,100%{opacity:0}}
-
 .pv-slide{animation-name:pv-slide}
 @keyframes pv-slide{0%,22%{transform:translateX(110%);opacity:0}36%,78%{transform:none;opacity:1}92%,100%{transform:translateX(110%);opacity:0}}
-
-.pv-ring{position:absolute;inset:var(--spacing-xs) calc(50% + var(--spacing-xxs)) var(--spacing-xs) var(--spacing-xs);border-radius:var(--radius-xs);box-shadow:0 0 0 var(--size-hairline) var(--practice-accent),0 0 0 var(--spacing-xxs) color-mix(in srgb,var(--practice-accent) 35%,transparent);animation-name:pv-ring}
-@keyframes pv-ring{0%,40%{transform:none}50%,90%{transform:translateX(calc(100% + var(--spacing-xxs) * 2))}100%{transform:none}}
 
 .pv-head{height:var(--spacing-xxs);width:30%;border-radius:var(--radius-xs);margin:var(--spacing-xxs) 0 var(--spacing-xs)}
 .pv-head.ask{background:var(--practice-accent)}
@@ -225,26 +148,4 @@ export const PREVIEW_CSS = `
 .pv-hit.h2{top:55%;animation-delay:.24s}
 @keyframes pv-hit{0%,36%{opacity:0}44%,90%{opacity:1}100%{opacity:0}}
 @keyframes pv-hit-on{0%,36%{opacity:0}44%{opacity:1;background:var(--popover)}54%,90%{opacity:1;background:var(--practice-accent)}100%{opacity:0}}
-
-.pv-card{inset:var(--spacing-sm) var(--spacing-sm) auto var(--spacing-sm);height:42%;animation-name:pv-card}
-@keyframes pv-card{0%,6%{opacity:0;transform:translateY(30%)}16%,100%{opacity:1;transform:none}}
-.pv-state{position:absolute;right:var(--spacing-xs);top:var(--spacing-xs);width:var(--spacing-sm);height:var(--spacing-sm);border-radius:50%;animation-name:pv-state}
-@keyframes pv-state{0%,26%{background:color-mix(in srgb,var(--foreground) 14%,transparent)}34%,44%{background:var(--practice-zone-view)}52%,100%{background:var(--practice-zone-work)}}
-.pv-badge{background:var(--practice-accent);animation-name:pv-badge}
-@keyframes pv-badge{0%,50%{opacity:0;transform:scale(.4)}58%,100%{opacity:1;transform:none}}
-.pv-come{animation-name:pv-come}
-@keyframes pv-come{0%,56%{opacity:0;transform:translateY(-60%)}66%,100%{opacity:1;transform:none}}
-
-.pv-lane-in{animation-name:pv-lane}
-@keyframes pv-lane{0%,14%{transform:translateX(100%)}28%,86%{transform:none}96%,100%{transform:translateX(100%)}}
-.pv-bars{display:flex;align-items:flex-end;gap:var(--spacing-xxs);height:45%;margin-top:var(--spacing-sm)}
-.pv-bars i{flex:1;border-radius:var(--radius-xs) var(--radius-xs) 0 0;background:var(--practice-accent-strong);transform-origin:bottom;animation-name:pv-bar}
-@keyframes pv-bar{0%,28%{transform:scaleY(0)}40%,86%{transform:scaleY(1)}96%,100%{transform:scaleY(0)}}
-
-.pv-fb{animation-name:pv-fb}
-@keyframes pv-fb{0%,20%{opacity:1}30%,86%{opacity:0}96%,100%{opacity:1}}
-.pv-page{opacity:0;animation-name:pv-page}
-@keyframes pv-page{0%,20%{opacity:0;transform:translateX(30%)}32%,86%{opacity:1;transform:none}96%,100%{opacity:0;transform:translateX(30%)}}
-.pv-hd{height:var(--spacing-xs);width:60%;border-radius:var(--radius-xs);margin-bottom:var(--spacing-xs);background:color-mix(in srgb,var(--foreground) 14%,transparent);animation-name:pv-hd}
-@keyframes pv-hd{0%,48%{background:color-mix(in srgb,var(--foreground) 14%,transparent)}58%,100%{background:var(--practice-accent)}}
 `;

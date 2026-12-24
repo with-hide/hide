@@ -6,7 +6,7 @@ import type { Catalog, Catalogs } from "../../schema";
 // flight's fare, a course's question board, tax papers.
 const en = {
   "practice.automation.title": "Use a bot as your assistant",
-  "practice.automation.summary": "See what Hide tells you on its own, hand it jobs by the clock, by a condition and as a wake-up call, answer its question, and see everything at a glance.",
+  "practice.automation.summary": "Name a time or a condition and Hide tells you first",
   "practice.automation.report.title": "Hide tells you first",
   "practice.automation.report.text": "Hide looked at what you gave it and told you what it found. Each line under its words is the **thread** that job ran in.",
   "practice.automation.daily.quest": "Hand over a job by the clock",
@@ -72,7 +72,7 @@ const en = {
 
 const ko = {
   "practice.automation.title": "봇을 비서처럼 쓰기",
-  "practice.automation.summary": "Hide가 먼저 알려 주는 걸 보고, 시간·조건·알람으로 일을 맡기고, 질문에 답한 뒤 맡긴 일을 한눈에 봐요.",
+  "practice.automation.summary": "시간이나 조건을 말하면 Hide가 먼저 알려 줘요",
   "practice.automation.report.title": "Hide가 먼저 알려 줘요",
   "practice.automation.report.text": "Hide가 맡은 일을 확인하고 찾은 걸 먼저 말했어요. 말 아래 줄 하나가 그 일을 한 **스레드**예요.",
   "practice.automation.daily.quest": "시간으로 맡기기",
@@ -138,7 +138,7 @@ const ko = {
 
 const zhCN = {
   "practice.automation.title": "把机器人当助理用",
-  "practice.automation.summary": "看 Hide 主动告诉你的事，按时间、按条件、按提醒把事交给它，回答它的问题，再一眼看清交出去的事。",
+  "practice.automation.summary": "说出时间或条件，Hide 会先告诉你",
   "practice.automation.report.title": "Hide 先告诉你",
   "practice.automation.report.text": "Hide 查看了交给它的事，先说了它发现的内容。话下面的每一行，是做那件事的**话题**。",
   "practice.automation.daily.quest": "按时间交给它",
@@ -204,7 +204,7 @@ const zhCN = {
 
 const ja = {
   "practice.automation.title": "ボットをアシスタントとして使う",
-  "practice.automation.summary": "Hide が先に知らせてくれることを見て、時間・条件・アラームで仕事を任せ、質問に答え、任せたことをひと目で見ます。",
+  "practice.automation.summary": "時間や条件を伝えると、Hide から先に知らせます",
   "practice.automation.report.title": "Hide が先に知らせます",
   "practice.automation.report.text": "Hide が任された仕事を確認し、見つけたことを先に伝えました。言葉の下の行ひとつが、その仕事をした**スレッド**です。",
   "practice.automation.daily.quest": "時間で任せる",

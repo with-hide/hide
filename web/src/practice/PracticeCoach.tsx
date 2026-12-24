@@ -669,7 +669,7 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     <div className="pc-layer" data-practice-layer data-keyboard-stays="true" onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.preventDefault()} data-practice-step={step.id} data-practice-index={index} data-practice-steps={chapter.steps.length} data-practice-ended={ended || undefined} data-practice-settling={settling || undefined} data-practice-waiting={(step.wait && !over && !ended) || undefined} data-practice-scene={(scene && !ended) || undefined}>
       <style>{COACH_CSS}</style>
       {/* What the coach points with, all of it stepping aside while the shell's palette or switcher is up; the chord, marks and hand still sit above the bubble (`z-index` in the style). */}
-      {ended ? (chapter.id === FIRST_CHAPTER && next ? <ChoiceCard chapter={chapter} next={next} say={say} onNext={finish} onRestart={onRestart} onHub={onHub} onLeave={onLeave} /> : <EndCard chapter={chapter} next={next} title={title} say={say} onFinish={finish} onRestart={onRestart} onHub={onHub} />) : palette ? null : (
+      {ended ? (chapter.id === FIRST_CHAPTER && next ? <ChoiceCard next={next} say={say} onNext={finish} onRestart={onRestart} onHub={onHub} onLeave={onLeave} /> : <EndCard chapter={chapter} next={next} title={title} say={say} onFinish={finish} onRestart={onRestart} onHub={onHub} />) : palette ? null : (
         <>
           {zones.length ? <div className="pc-zdim" /> : null}
           {zones.map((rect, at) => rect ? (
@@ -721,15 +721,15 @@ type EndProps = { chapter: PracticeChapter; next: PracticeChapter | null; title:
 function EndCard({ chapter, next, title, say, onFinish, onRestart, onHub }: EndProps) {
   const tasks = chapter.steps.filter((step) => step.quest);
   const toHub = say("practice.toHub");
-  const upNext = next ? say("practice.upNext", { number: next.number, title: say(`practice.${next.id}.title`) }) : null;
-  const go = next ? say("practice.toChapter", { number: next.number }) : toHub;
+  const upNext = next ? say("practice.upNext", { title: say(`practice.${next.id}.title`) }) : null;
+  const go = next ? say("practice.toChapter") : toHub;
   return (
     <>
       <div className="pc-zdim pc-end-dim" />
       <div className="pc-end" data-practice-end>
         <div className="pc-end-head">
           <span className="pc-badge">✓</span>
-          <div><div className="pc-kick">{say("practice.ended", { number: chapter.number })}</div><h3>{title}</h3></div>
+          <div><div className="pc-kick">{say("practice.ended")}</div><h3>{title}</h3></div>
         </div>
         {tasks.length ? (
           <ul className="pc-learned">
@@ -747,16 +747,16 @@ function EndCard({ chapter, next, title, say, onFinish, onRestart, onHub }: EndP
   );
 }
 
-type ChoiceProps = { chapter: PracticeChapter; next: PracticeChapter; say: Say; onNext: () => void; onRestart: () => void; onHub: () => void; onLeave: () => void };
+type ChoiceProps = { next: PracticeChapter; say: Say; onNext: () => void; onRestart: () => void; onHub: () => void; onLeave: () => void };
 
 /**
  * The first chapter finished: a newcomer has only looked around, so the card asks what next instead of
  * leading on, the three ways drawn alike; ⏎ is still the next chapter, as on every end card.
  */
-function ChoiceCard({ chapter, next, say, onNext, onRestart, onHub, onLeave }: ChoiceProps) {
+function ChoiceCard({ next, say, onNext, onRestart, onHub, onLeave }: ChoiceProps) {
   const ways = [
     { key: "leave", title: say("practice.choice.useNow"), line: say("practice.choice.useNowLine"), press: onLeave, enter: false },
-    { key: "next", title: say("practice.choice.keepOn", { number: next.number }), line: say(`practice.${next.id}.title`), press: onNext, enter: true },
+    { key: "next", title: say("practice.choice.keepOn"), line: say(`practice.${next.id}.title`), press: onNext, enter: true },
     { key: "hub", title: say("practice.choice.pick"), line: say("practice.choice.pickLine"), press: onHub, enter: false },
   ];
   const again = say("practice.hubAgain");
@@ -766,7 +766,7 @@ function ChoiceCard({ chapter, next, say, onNext, onRestart, onHub, onLeave }: C
       <div className="pc-end" data-practice-end data-practice-choice>
         <div className="pc-end-head">
           <span className="pc-badge">✓</span>
-          <div><div className="pc-kick">{say("practice.ended", { number: chapter.number })}</div><h3>{say("practice.choice.choose")}</h3></div>
+          <div><div className="pc-kick">{say("practice.ended")}</div><h3>{say("practice.choice.choose")}</h3></div>
         </div>
         <div className="pc-ways">
           {ways.map((way) => (
