@@ -867,7 +867,8 @@ test.describe("Korean phone screens", () => {
     await expect(sheet).toBeVisible();
     await expect(sheet.getByText("내 차례 1 · 작업 중 2", { exact: true })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "기기 추가" })).toBeVisible();
-    await sheet.getByRole("button", { name: "닫기", exact: true }).click();
+    // Its close is a screen reader's: it takes the keyboard, and draws nothing.
+    await sheet.getByRole("button", { name: "닫기", exact: true }).press("Enter");
     await expect(sheet).toHaveCount(0);
     await expect(trigger).toBeFocused();
   });

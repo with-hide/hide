@@ -2,12 +2,13 @@
 // (`phone-relay-fixture.ts`): the app opens straight on every computer's list when two are saved, its bar is 에이전트 · 미션 · PR
 // (mission-135 merged 알림 into 에이전트), the bots of every computer lead the 에이전트 tab with their computer's letters, one of
 // another computer opening its room there, and the device choice is one line that folds open (c1); 에이전트 is one list in the
-// desktop's order and alone carries 내 차례's number, and a row's time counts from the moment the desktop's row does (c2); a screen's head is the desktop pane head's three rows, and back, the page's or the system's, returns to
-// where a screen was opened from (c3).
+// desktop's order and alone carries 내 차례's number, and a row's time counts from the moment the desktop's row does (c2); a screen's head is two lines beside its
+// back button, and back, the page's or the system's, returns to where a screen was opened from (c3); and how a sheet moves (mission-184).
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import { pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
+import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: true, isMobile: true });
 
@@ -129,13 +130,13 @@ test("에이전트 holds 내 차례 above the working agent in one list with the
   for (const tab of ["missions", "prs"]) await expect(page.locator(`[data-phone-tab="${tab}"]`)).not.toHaveAttribute("data-phone-tab-count");
 });
 
-test("a screen's head is the pane head's three rows, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
+test("a screen's head is two lines beside its back button over its tabs, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
   relay.state.conductor = true;
   relay.state.missionAsk = true;
   relay.state.bots = true;
   await pairRelay(page, relay);
 
-  // The session screen: back, status, logo and title on one line; project and the mission chip; then its tabs, full width.
+  // The session screen: back, and beside it status, logo and title on one line over the project and the mission chip; then its tabs, full width.
   await page.locator('[data-phone-group="needs_you"] [data-phone-agent="test-device|pane-one"]').tap();
   const detail = page.locator('[data-phone-detail="test-device|pane-one"]');
   await expect(detail).toBeVisible();
@@ -146,7 +147,8 @@ test("a screen's head is the pane head's three rows, and back returns to where a
   const chip = line.locator('[data-phone-detail-mission="mission-one"]');
   await expect(chip).toBeVisible();
   const [backBox, leadBox, titleBox, lineBox, viewsBox] = await Promise.all([back, detail.locator("[data-phone-head-lead]"), title, line, views].map(async (part) => (await part.boundingBox())!));
-  expect(Math.abs(backBox.y + backBox.height / 2 - (titleBox.y + titleBox.height / 2))).toBeLessThan(4);
+  expect(Math.abs(backBox.y + backBox.height / 2 - (titleBox.y + lineBox.y + lineBox.height) / 2)).toBeLessThan(4);
+  expect(Math.abs(lineBox.x - leadBox.x)).toBeLessThan(1);
   expect(backBox.x).toBeLessThan(leadBox.x);
   expect(leadBox.x).toBeLessThan(titleBox.x);
   expect(lineBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
@@ -173,4 +175,82 @@ test("a screen's head is the pane head's three rows, and back returns to where a
   await expect(page.locator('[data-phone-bot-room="hide"]')).toBeVisible();
   await systemBack(page);
   await onTab(page, "agents");
+});
+
+// What a component test cannot see of a sheet and the reply field (mission-184): the sheet's own animation, which Radix waits for as it
+// closes, the finger's pull on the page the browser scrolls, and the focus a browser moves on a press.
+test("a sheet comes up from the bottom, scrolls its list, goes down under a pull, and a press on send keeps the cursor", async ({ page, relay }) => {
+  await page.setViewportSize({ width: 393, height: 480 });
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  await page.locator('[data-phone-tab="prs"]').tap();
+  await page.locator("[data-phone-pr]").first().tap();
+  await page.locator('[data-phone-pr-delegate]').first().tap();
+  const sheet = page.locator('[data-slot="sheet-content"]');
+  const moving = () => sheet.evaluate((element) => element.getAnimations().map((one) => (one as CSSAnimation).animationName));
+  expect(await moving()).toEqual(["sheet-rise"]);
+  await expect.poll(moving).toEqual([]);
+  const top = async () => Math.round((await sheet.boundingBox())!.y);
+  // As tall as it may be: a finger's height of the page is left over it.
+  expect(await top()).toBe(44);
+  const touch = await page.context().newCDPSession(page);
+  const swipe = async (from: number, to: number, check: () => Promise<void>) => {
+    const at = (y: number) => [{ x: 40, y }];
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
+    for (let step = 1; step <= 10; step += 1) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(from + ((to - from) * step) / 10) });
+    await check();
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const list = () => sheet.locator('[data-slot="sheet-body"]').evaluate((element) => element.scrollTop);
+  await swipe(110, 70, async () => { await expect.poll(list).toBeGreaterThan(10); });
+  // Scrolled down, a pull is the list's; at the list's top it is the sheet's.
+  await swipe(70, 80, async () => { expect(await top()).toBe(44); });
+  await sheet.locator('[data-slot="sheet-body"]').evaluate((element) => { element.scrollTop = 0; });
+  await swipe(70, 400, async () => { await expect.poll(top).toBeGreaterThan(300); });
+  await expect(sheet).toHaveAttribute("data-state", "closed");
+  await expect(sheet).toHaveCount(0);
+
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  await page.locator('[data-phone-agent="local|a1"]').tap();
+  await expect(page.locator("[data-phone-conversation]")).toBeVisible();
+  const reply = page.locator("[data-phone-reply]");
+  await reply.tap();
+  await reply.fill("이대로 올려 주세요");
+  await page.locator("[data-phone-send]").tap();
+  await expect(reply).toHaveValue("");
+  await expect(reply).toBeFocused();
+});
+
+// A class in the page proves neither (mission-184): the look is the `press` variant's, a coarse pointer's alone, and what the app selects
+// is the cascade's to say.
+test("a finger lights a row and dims a button while it is down, and the app selects no name but selects what was said", async ({ page, relay }) => {
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  const touch = await page.context().newCDPSession(page);
+  /** The look of `selector` before a finger, under it and once it is gone. */
+  const under = async (selector: string, property: "backgroundColor" | "opacity") => {
+    const at = page.locator(selector).first();
+    const look = () => at.evaluate((element, name) => getComputedStyle(element)[name], property);
+    const before = await look();
+    const box = (await at.boundingBox())!;
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    const down = await look();
+    await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await expect.poll(look).toBe(before);
+    return [before, down];
+  };
+  const [row, lit] = await under('[data-phone-tab="missions"]', "backgroundColor");
+  expect(lit).not.toBe(row);
+  await page.locator('[data-phone-tab="prs"]').tap();
+  await page.locator("[data-phone-pr]").first().tap();
+  expect(await under("[data-phone-pr-merge]", "opacity")).toEqual(["1", "0.55"]);
+
+  await page.reload();
+  await page.evaluate(() => { document.documentElement.dataset.appHost = "true"; });
+  const selects = (selector: string) => page.locator(selector).first().evaluate((element) => {
+    getSelection()!.selectAllChildren(element);
+    return getSelection()!.toString().trim() !== "";
+  });
+  expect(await selects("header h1")).toBe(false);
+  expect(await selects("[data-phone-section-head], [data-phone-group] h2")).toBe(false);
+  await page.locator('[data-phone-agent="local|a1"]').tap();
+  expect(await selects('[data-desk-thread-line="user"] p')).toBe(true);
 });

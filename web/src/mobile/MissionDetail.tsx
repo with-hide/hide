@@ -9,6 +9,7 @@ import { ProgressCells } from "../components/mission-tone";
 import { HeldRowMenu, NetHandBack } from "../components/safety-net-choices";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
+import { PRESS_FADE, PRESS_ROW } from "../components/ui/press";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -341,6 +342,7 @@ function DecisionCard({ mission, reachable }: { mission: PhoneMission; reachable
                   key={index}
                   className={cn(
                     "flex min-h-(--size-touch-target) min-w-0 cursor-pointer items-start gap-sm rounded-md border px-md py-sm text-body",
+                    PRESS_FADE, PRESS_ROW,
                     marked === index ? "border-foreground/40 bg-accent" : recommended ? "border-mission-hold/50 bg-mission-hold/5" : "border-border",
                   )}
                 >
