@@ -95,13 +95,13 @@ export const ENV_REGISTRY: readonly EnvKey[] = [
     requirement: "optional",
     shape: "an http or https URL on this machine (127.0.0.1, localhost or [::1]) of a folder holding an update file (latest-mac.yml, latest.yml or latest-linux.yml), its `.sig` and the files it names",
     fallback: "the release `updater.ts` chooses from with-hide/hide's GitHub releases",
-    note: "Points a packaged release build's updater at another feed, for the CI update test (PRD auto-update D-29); the build must still be one that updates itself, and the feed's update must be signed as a release's is; the host logs `update.feed_override` at launch whenever it is set",
+    note: "Points a packaged release build's updater at another feed, for the CI update test (PRD auto-update D-29); the build must still be one that updates itself, and the feed's update must be signed with the key HIDE_UPDATE_FEED_KEY names beside it; the host logs `update.feed_override` at launch whenever it is set",
   },
   {
     key: "HIDE_UPDATE_FEED_KEY",
     requirement: "optional",
-    shape: "an Ed25519 public key as base64 SPKI, set only beside HIDE_UPDATE_FEED_URL",
-    fallback: "the two update keys built into the app (`scripts/update-signature.mjs`)",
+    shape: "an Ed25519 public key as base64 SPKI, set together with HIDE_UPDATE_FEED_URL",
+    fallback: "none: the app reads GitHub's releases and checks them against the two keys built into it (`scripts/update-signature.mjs`)",
     note: "The one key an update of that feed on this machine must be signed with, so the CI update test signs its feed with a key it throws away and the app checks it as it checks a release. It never applies to a GitHub release. Setting it takes this account's environment and a server on this machine, which already is running code as this account",
   },
   {
@@ -198,9 +198,10 @@ export function loadEnv(source: Record<string, string | undefined>): DesktopEnv 
   const updateFeed = (): FeedOverride | null => {
     const url = feed("HIDE_UPDATE_FEED_URL");
     const publicKey = source.HIDE_UPDATE_FEED_KEY || null;
-    if (publicKey !== null && !source.HIDE_UPDATE_FEED_URL) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "set without HIDE_UPDATE_FEED_URL" });
-    if (publicKey !== null && !/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/.test(publicKey)) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "not an Ed25519 public key" });
-    return url === null ? null : { url, publicKey };
+    // Each is nothing without the other: a feed whose key nobody told could only be refused, and a key never applies to a release.
+    if ((publicKey === null) !== !source.HIDE_UPDATE_FEED_URL) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "must be set together with HIDE_UPDATE_FEED_URL" });
+    else if (publicKey !== null && !/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/.test(publicKey)) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "not an Ed25519 public key" });
+    return url === null || publicKey === null ? null : { url, publicKey };
   };
   const env: DesktopEnv = {
     cliPath: absolute("HIDE_CLI_PATH"),

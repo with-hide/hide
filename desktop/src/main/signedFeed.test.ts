@@ -12,6 +12,8 @@ import { signUpdateInfo, UPDATE_PUBLIC_KEYS, requireUpdateKeys } from "../../../
 import type { HostLog } from "./log";
 import { AppUpdates, type UpdaterLike } from "./updater";
 
+/** The file every packaged app carries for electron-updater. */
+const SHIPPED_CONFIG = path.resolve(__dirname, "..", "..", "resources", "app-update.yml");
 const FEED = "http://127.0.0.1:8123/";
 const NAME = { win32: "latest.yml", darwin: "latest-mac.yml", linux: process.arch === "x64" ? "latest-linux.yml" : `latest-linux-${process.arch}.yml` }[process.platform as "win32" | "darwin" | "linux"];
 
@@ -37,10 +39,9 @@ afterEach(() => { for (const folder of folders.splice(0)) fs.rmSync(folder, { re
 function app(served: Map<string, string>, options: { current?: string; release?: string } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "hide-signed-feed-"));
   folders.push(folder);
-  fs.writeFileSync(path.join(folder, "app-update.yml"), "updaterCacheDirName: hide-updater\n");
   const current = options.current ?? "0.4.0";
   const updater = new NsisUpdater(null, {
-    version: current, name: "hide", isPackaged: true, appUpdateConfigPath: path.join(folder, "app-update.yml"), userDataPath: folder, baseCachePath: folder,
+    version: current, name: "hide", isPackaged: true, appUpdateConfigPath: SHIPPED_CONFIG, userDataPath: folder, baseCachePath: folder,
     whenReady: async () => undefined, relaunch: () => undefined, quit: () => undefined, onQuit: () => undefined,
   });
   updater.logger = null;
@@ -62,12 +63,12 @@ function app(served: Map<string, string>, options: { current?: string; release?:
   } });
   const events: [string, Record<string, unknown>][] = [];
   const updates = new AppUpdates("windows", current, updater as unknown as UpdaterLike, {
-    releases: async () => [{ tag_name: `v${options.release}`, draft: false, prerelease: false, assets: ["latest.yml", `hide-v${options.release}-windows-x64-setup.exe`].map((name) => ({ name, state: "uploaded" })) }],
+    releases: async () => [{ tag_name: `v${options.release}`, draft: false, prerelease: false, assets: ["latest.yml", "latest.yml.sig", `hide-v${options.release}-windows-x64-setup.exe`].map((name) => ({ name, state: "uploaded", size: 512 })) }],
     now: () => 1, later: () => () => undefined, saveChoices: () => undefined,
   }, { event: (event: string, fields: Record<string, unknown> = {}) => events.push([event, fields]) } as unknown as HostLog, {
     prerelease: false, dismissed: null, feedOverride: options.release ? null : { url: FEED, publicKey: key.spki },
   });
-  return { updates, read, downloads, events, pending: () => fs.existsSync(path.join(folder, "hide-updater", "pending")) };
+  return { updates, updater, read, downloads, events, pending: () => fs.existsSync(path.join(folder, "hide-updater", "pending")) };
 }
 
 const signed = (text: string, pem = key.pem, name = NAME) => new Map([[NAME, text], [`${NAME}.sig`, signUpdateInfo(name, Buffer.from(text), pem)]]);
@@ -121,9 +122,22 @@ describe("an update's signature", () => {
   });
 });
 
+describe("the file electron-updater ships with", () => {
+  it("names no feed, so a check outside the signed one reads nothing", async () => {
+    const { updater, read, downloads } = app(signed(updateInfo("0.5.0")));
+    updater.on("error", () => undefined);
+    await expect(updater.checkForUpdates()).rejects.toThrow("Unsupported provider");
+    expect(read).toEqual([]);
+    expect(downloads).toEqual([]);
+  });
+});
+
 describe("the update keys this source ships", () => {
   // Red until the operator's two public keys are in scripts/update-signature.mjs: no release may be made without them.
   it("are two different Ed25519 keys, the one in use and the spare", () => {
     expect(() => requireUpdateKeys(UPDATE_PUBLIC_KEYS)).not.toThrow();
+    // The private publisher reads a released source's keys from this file's text: a third, such as a retired one in a comment, stops the next release.
+    const source = fs.readFileSync(path.resolve(__dirname, "../../../scripts/update-signature.mjs"), "utf8");
+    expect(source.match(/MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=/g)).toEqual([...UPDATE_PUBLIC_KEYS]);
   });
 });

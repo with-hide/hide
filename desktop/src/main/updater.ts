@@ -11,8 +11,8 @@
 //                minimum version above this app in its body
 //                (`<!-- hide-min-version: X.Y.Z -->`): the card then cannot be
 //                closed, and says the work keeps running across the restart
-//   chooses      the highest release of with-hide/hide whose update file and
-//                file for this system are both up, stable only unless preview
+//   chooses      the highest release of with-hide/hide whose update file, its
+//                signature and the file for this system are all up, stable only unless preview
 //                releases are on, never lower than this app (D-22, D-23)
 //   trusts       that release's update file only when it is signed with one
 //                of the two keys this app was built with, on every system
@@ -39,7 +39,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AppUpdater } from "electron-updater";
-import { UPDATE_PUBLIC_KEYS } from "../../../scripts/update-signature.mjs";
+import { signatureName, UPDATE_PUBLIC_KEYS } from "../../../scripts/update-signature.mjs";
 import type { UpdatePhase, UpdateStatus } from "../../../web/src/host";
 import { compareVersions, parseVersion, type Version } from "../../../web/src/releases";
 import { readJsonFile, writeJsonFile } from "./jsonFile";
@@ -100,10 +100,16 @@ function* channelReleases(releases: unknown, prerelease: boolean): Generator<Cha
   }
 }
 
+/** The most an update file and its signature may hold; both are read whole, and a real one is under 2 KB. */
+const UPDATE_INFO_CAP = 64 * 1024;
+const SIGNATURE_CAP = 512;
+
 /**
  * The release to update to: one of the channel's releases with this system's
- * update file and update both uploaded, newer than `current`. A release still
- * uploading is skipped. Null when none is.
+ * update file, its signature and the update all uploaded, newer than
+ * `current`. A release still uploading, one with no signature and one whose
+ * update file or signature is over its cap by GitHub's own count are skipped,
+ * so none of them hides a release this app can take. Null when none is.
  */
 export function chooseRelease(releases: unknown, input: { current: string; prerelease: boolean; system: UpdateSystem }): ChosenRelease | null {
   const current = parseVersion(input.current);
@@ -112,8 +118,13 @@ export function chooseRelease(releases: unknown, input: { current: string; prere
   for (const { tag, version, parsed, assets } of channelReleases(releases, input.prerelease)) {
     if (compareVersions(parsed, current) <= 0 || (best && compareVersions(parsed, best.parsed) <= 0)) continue;
     const { info, file } = updateFiles(version, input.system);
-    const uploaded = (name: string) => assets.some((asset) => asset && typeof asset === "object" && (asset as Record<string, unknown>).name === name && (asset as Record<string, unknown>).state === "uploaded");
-    if (!uploaded(info) || !uploaded(file)) continue;
+    const uploaded = (name: string, cap = Infinity) =>
+      assets.some((asset) => {
+        if (!asset || typeof asset !== "object") return false;
+        const { name: named, state, size } = asset as Record<string, unknown>;
+        return named === name && state === "uploaded" && typeof size === "number" && size <= cap;
+      });
+    if (!uploaded(info, UPDATE_INFO_CAP) || !uploaded(signatureName(info), SIGNATURE_CAP) || !uploaded(file)) continue;
     best = { tag, version, parsed };
   }
   return best ? { tag: best.tag, version: best.version } : null;
@@ -189,8 +200,8 @@ export function readUpdateChoices(file: string): UpdateChoices {
   return { prerelease: record.prerelease === true, dismissed };
 }
 
-/** Another feed than with-hide/hide's releases, and the one key its update must be signed with; the app's own keys when null. */
-export type FeedOverride = { url: string; publicKey: string | null };
+/** Another feed than with-hide/hide's releases, and the one key its update must be signed with. */
+export type FeedOverride = { url: string; publicKey: string };
 
 /** The slice of electron-updater this module drives, so tests can stand in for it. */
 export type UpdaterLike = Pick<AppUpdater, "setFeedURL" | "checkForUpdates" | "downloadUpdate" | "quitAndInstall" | "on"> & {
@@ -277,7 +288,7 @@ export class AppUpdates {
   /** Looks soon after launch and then every two hours, until `stop`. */
   start(): void {
     // The override decides what the app installs, so a stray one is visible in the log.
-    if (this.feedOverride) this.log.event("update.feed_override", { url: this.feedOverride.url, own_key: this.feedOverride.publicKey !== null });
+    if (this.feedOverride) this.log.event("update.feed_override", { url: this.feedOverride.url });
     if (typeof this.system !== "string") {
       this.log.event("update.off", { reason: this.system.off, version: this.current });
       return;
@@ -400,7 +411,7 @@ export class AppUpdates {
       // Only a feed on this machine may name its own key; a release is always checked against this app's.
       updater.setFeedURL(
         this.feedOverride
-          ? signedFeed(this.feedOverride.url, this.feedOverride.publicKey === null ? UPDATE_PUBLIC_KEYS : [this.feedOverride.publicKey])
+          ? signedFeed(this.feedOverride.url, [this.feedOverride.publicKey])
           : signedFeed(`${RELEASE_DOWNLOADS}/${chosen!.tag}`, UPDATE_PUBLIC_KEYS),
       );
       const result = await updater.checkForUpdates();

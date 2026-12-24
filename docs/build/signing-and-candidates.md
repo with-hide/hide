@@ -114,9 +114,10 @@ An installed app takes an update only when the release's update file is signed w
 The publisher signs with the first of the two only; a spare that has to sign moves to the first place first, with a new spare after it.
 `scripts/update-signature.mjs` is the one owner of the format, for the app, the gate and the private publisher: `<update file>.sig` holds the base64 of an Ed25519 signature over the update file's name and exact bytes, which name the version and every installer's SHA-512.
 The app checks it inside electron-updater's own read of the file (`desktop/src/main/signedFeed.ts`), so the bytes that were checked are the ones the download follows, and refuses a file whose version is not the tag's.
-Public runs make no signature: the private publisher signs the three update files after it assembled the packages, with a key only its signing environment holds, and the gate refuses a release whose signature is missing or by another key, because every app that asks for one could then never take that release.
+Public runs make no signature: the private publisher signs the three update files after it assembled the packages, with a key only its signing environment holds, and the gate refuses a release whose signature is missing or by another key, because no app that asks for one could take that release.
+An app passes over a release with no signature and takes the next signed one above it; one signed with a key the app does not hold reads as a failed look until a newer one it accepts is out.
 A release therefore needs the public source it is made from to carry both keys, and a source from before them, or with a key the publisher does not sign with, is refused.
-`HIDE_UPDATE_FEED_URL` does not skip the check: a feed on this machine is checked against the app's keys, or against the one key `HIDE_UPDATE_FEED_KEY` names, which `desktop/e2e/packaged-update.spec.ts` makes and throws away.
+`HIDE_UPDATE_FEED_URL` does not skip the check: a feed on this machine is checked against the one key `HIDE_UPDATE_FEED_KEY` has to name beside it, which `desktop/e2e/packaged-update.spec.ts` makes and throws away.
 Whoever can set those two already runs code as the account; a release cannot set either.
 
 The signature covers the desktop app's own update and nothing else a release carries.

@@ -33,16 +33,15 @@ describe("the environment registry", () => {
   });
 
   it("takes an update feed only as an http or https URL", () => {
-    expect(loadEnv({ HIDE_UPDATE_FEED_URL: "http://127.0.0.1:8080/feed" }).updateFeed).toEqual({ url: "http://127.0.0.1:8080/feed", publicKey: null });
     for (const value of ["file:///tmp/feed", "not a url"]) expect(() => loadEnv({ HIDE_UPDATE_FEED_URL: value })).toThrow("HIDE_UPDATE_FEED_URL: not an http or https URL");
     for (const value of ["https://example.test/feed", "http://10.0.0.2:8080/"]) expect(() => loadEnv({ HIDE_UPDATE_FEED_URL: value })).toThrow("HIDE_UPDATE_FEED_URL: not a loopback address");
   });
 
-  it("takes an update key only for a feed on this machine, so it can never apply to a release", () => {
+  it("takes a feed on this machine and its update key together or not at all, so the key can never apply to a release", () => {
     const publicKey = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).toString("base64");
     const url = "http://127.0.0.1:8080/feed";
     expect(loadEnv({ HIDE_UPDATE_FEED_URL: url, HIDE_UPDATE_FEED_KEY: publicKey }).updateFeed).toEqual({ url, publicKey });
-    expect(() => loadEnv({ HIDE_UPDATE_FEED_KEY: publicKey })).toThrow("HIDE_UPDATE_FEED_KEY: set without HIDE_UPDATE_FEED_URL");
+    for (const alone of [{ HIDE_UPDATE_FEED_KEY: publicKey }, { HIDE_UPDATE_FEED_URL: url }]) expect(() => loadEnv(alone)).toThrow("HIDE_UPDATE_FEED_KEY: must be set together with HIDE_UPDATE_FEED_URL");
     expect(() => loadEnv({ HIDE_UPDATE_FEED_URL: url, HIDE_UPDATE_FEED_KEY: "a key" })).toThrow("HIDE_UPDATE_FEED_KEY: not an Ed25519 public key");
   });
 

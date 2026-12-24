@@ -224,7 +224,7 @@ export async function verifyAssets(tag, directory, { sourceSha, updateKeys = UPD
   }
   for (const system of SYSTEMS) {
     await verifyUpdateInfo(tag.slice(1), system, directory);
-    // An app that asks for a signature could never update past a release without one it accepts.
+    // No app that asks for a signature could take a release without one it accepts.
     const { updateInfo } = systemFiles(tag.slice(1), system);
     requireSignedUpdateInfo(updateInfo, await fs.readFile(path.join(directory, updateInfo)), await fs.readFile(path.join(directory, signatureName(updateInfo)), "utf8"), updateKeys);
   }
