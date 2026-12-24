@@ -5,6 +5,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { StartPanelHost } from "../StartPanel";
+import type { AiProvider, BackgroundAi } from "../snapshot";
 import { useStartPanel } from "../startDraft";
 import { worktreeKey } from "../startTargets";
 import { useShellStore } from "../store";
@@ -29,6 +30,9 @@ export function StartPanelScene({ params }: { params: URLSearchParams }) {
     navigator.focused_checkout_id = project.checkouts[0]!.id;
     navigator.focused_device_id = "local";
     fixture.rest.ui_state = { ...fixture.rest.ui_state, agent_start: { kind: "claude", models: {} } };
+    // What Claude's CLI said of its models, for the menus' names and defaults.
+    const claude = { id: "claude", agent: "claude-code", device_id: null, state: "ready", selectable: true, models: ["opus", "fable", "sonnet", "haiku"], model_labels: { opus: "Opus 5.6", fable: "Fable 5.2", sonnet: "Sonnet 5.6", haiku: "Haiku 5.5" }, cli_default_model: "opus", model_efforts: { opus: { default: "xhigh" }, fable: { default: "xhigh" }, sonnet: { default: "high" }, haiku: { default: "medium" } } } as unknown as AiProvider;
+    fixture.rest.status = { ...fixture.rest.status, background_ai: { ...fixture.rest.status?.background_ai, providers: [claude] } as BackgroundAi };
     return fixture;
   }, [content]);
   const actions = useMemo(() => createActions(() => false), []);

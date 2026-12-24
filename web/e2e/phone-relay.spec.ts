@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { LOOK_CHUNK, NEWER_STARTS, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 const test = relayTest;
@@ -458,11 +458,57 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   await expect(page.locator("[data-phone-sleep]")).toHaveCount(0);
   await page.locator("[data-phone-back]").click();
   await page.locator("[data-phone-start]").click();
+  // The computer is one from before its lists and efforts: a bare default over its models' ids, and no effort to choose or send.
+  await expect(page.locator("[data-phone-start-model]")).toHaveText("Default");
+  await expect(page.locator("[data-phone-start-effort]")).toHaveCount(0);
   await page.locator("[data-phone-start-text]").fill("Start the next task");
   await page.locator("[data-phone-start-submit]").click();
   await expect(page.locator('[data-phone-detail="test-device|pane-one"]')).toBeVisible();
   expect(relay.received.filter((frame) => frame.type === "wake_agent")).toHaveLength(1);
-  expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ text: "Start the next task", target: "checkout-one" }]);
+  const started = relay.received.filter((frame) => frame.type === "start_agent");
+  expect(started).toMatchObject([{ text: "Start the next task", target: "checkout-one", kind: "claude" }]);
+  expect(started[0]).not.toHaveProperty("effort");
+});
+
+test.describe("the start sheet", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  // docs/ui-behavior/phone-app.md, the start sheet: the menus open over their words with the keyboard left in the text, the project
+  // list slides over the words in the same sheet, and the model and effort chosen are what the start names.
+  test("chooses in place with the desktop's names, turns to its lists inside the sheet, and sends the effort", async ({ page, relay }) => {
+    relay.state.starts = NEWER_STARTS;
+    await pair(page, relay);
+    await page.locator("[data-phone-start]").tap();
+    const text = page.locator("[data-phone-start-text]");
+    const model = page.locator("[data-phone-start-model]");
+    const effort = page.locator("[data-phone-start-effort]");
+    await expect(model).toHaveText("Default · Opus 5.6");
+    await expect(effort).toHaveText("Default · xhigh");
+    await text.fill("Start the next task");
+    await model.tap();
+    await expect(page.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
+    await expect(text).toBeFocused();
+    await page.locator('[data-phone-start-model-option="sonnet"]').tap();
+    await expect(text).toBeFocused();
+    await expect(effort).toHaveText("Default · high");
+    await effort.tap();
+    await page.locator('[data-phone-start-effort-option="max"]').tap();
+    await expect(effort).toHaveText("max");
+
+    const side = page.locator("[data-phone-start-side]");
+    await page.locator("[data-phone-start-project]").tap();
+    await expect(side).toHaveAttribute("data-phone-start-side", "list");
+    await expect(page.locator("[data-phone-start-list] [data-phone-start-option]")).toBeInViewport();
+    await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(1);
+    await page.locator("[data-phone-start-list-back]").tap();
+    await expect(side).toHaveAttribute("data-phone-start-side", "words");
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue("Start the next task");
+
+    await page.locator("[data-phone-start-submit]").tap();
+    await expect(page.locator('[data-phone-detail="test-device|pane-one"]')).toBeVisible();
+    expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ kind: "claude", model: "sonnet", effort: "max" }]);
+  });
 });
 
 test("an HTML file is drawn in the bundle's sandboxed look frame, running its script in an origin of its own", async ({ page, relay }) => {

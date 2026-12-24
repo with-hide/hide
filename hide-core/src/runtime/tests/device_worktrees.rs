@@ -437,8 +437,19 @@ fn a_device_worktree_for_a_branch_that_exists_there_is_refused_by_its_helper() {
     dispatch(
         &shared,
         "create_worktree",
-        serde_json::json!({"device_id": DEVICE, "repository_root": repo.root, "branch": "parked"}),
+        serde_json::json!({"device_id": DEVICE, "repository_root": repo.root, "branch": "parked",
+            "agent_kind": "claude", "model": "opus", "effort": "high"}),
     );
+    {
+        // The choice is the launch's from the ask on, whatever becomes of the branch.
+        let runtime = shared.lock().unwrap();
+        let id = runtime.snapshot.task_operation.as_ref().unwrap().id;
+        let launch = runtime.task_agent_choice(id);
+        assert_eq!(
+            (launch.model.as_deref(), launch.effort.as_deref()),
+            (Some("opus"), Some("high"))
+        );
+    }
     wait(&shared, "the create to settle", |runtime| {
         runtime
             .snapshot

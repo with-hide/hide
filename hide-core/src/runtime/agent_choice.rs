@@ -1,10 +1,11 @@
-//! The agent kind and model a start names, the words they become on the
+//! The agent kind, model and effort a start names, the words they become on the
 //! agent's command line, and the choice every start surface preselects next
 //! (PRD home-device-rail D-18, D-20).
 //!
 //! Every start (⌘N, New worktree, an issue's Start, 맡기기, the phone) goes
 //! through here, so a pick on any of them is the next default on all of
-//! them, and a model reaches the CLI the same way wherever it was chosen.
+//! them, and a model or an effort reaches the CLI the same way wherever it
+//! was chosen.
 //!
 //! The model and effort a pane's agent was started with, and the profile it
 //! runs with (PRD agent-profiles D-27), are kept here too
@@ -17,56 +18,43 @@ use super::*;
 use crate::model::PaneConversation;
 use hide_agent_adapter::{AccountKey, ProfileId};
 
-/// The model a start names, trimmed, with an empty one meaning the CLI's own
-/// default. It is checked by the adapter's one rule: a kind that starts no
-/// agent (`terminal`) or whose CLI declares no model takes none, and a name
-/// must be one `hide_agent_adapter::valid_model` admits; the CLI itself
-/// judges whether it knows it (D-18: a model the CLI refuses fails on its
-/// pane, never silently swapped).
-pub(crate) fn chosen_model(
+/// The model and effort a start names, trimmed, an empty one meaning the
+/// CLI's own default, with the words they become on the agent's command
+/// line. They are checked by the adapter's one rule: a kind that starts no
+/// agent (`terminal`) or whose CLI declares no model or effort takes none, a
+/// model must be one `hide_agent_adapter::valid_model` admits and an effort
+/// one the agent lists. The CLI itself judges whether it knows the model and
+/// the model takes the effort (D-18: a choice the CLI refuses fails on its
+/// pane, never silently swapped). A refusal names what was refused,
+/// `unknown_model` or `unknown_effort`, and why.
+pub(crate) fn chosen_launch(
     agent_kind: Option<&str>,
     model: Option<&str>,
-) -> Result<Option<String>, String> {
-    let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
-        return Ok(None);
-    };
-    let Some(kind) = agent_kind else {
-        return Err("A terminal starts no agent, so it takes no model".into());
+    effort: Option<&str>,
+) -> Result<(hide_agent_adapter::LaunchChoice, Vec<String>), (&'static str, String)> {
+    let named = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
     };
     let choice = hide_agent_adapter::LaunchChoice {
-        model: Some(model.to_owned()),
+        model: named(model),
+        effort: named(effort),
+    };
+    let words = |choice: &hide_agent_adapter::LaunchChoice| match agent_kind {
+        Some(kind) => choice_arguments(kind, choice),
+        None if choice.is_default() => Ok(Vec::new()),
+        None => Err("A terminal starts no agent, so it takes no model or effort".into()),
+    };
+    // Judged apart, so the refusal names the one that is wrong.
+    let model_alone = hide_agent_adapter::LaunchChoice {
         effort: None,
+        ..choice.clone()
     };
-    choice_arguments(kind, &choice).map_err(|reason| format!("{model}: {reason}"))?;
-    Ok(Some(model.to_owned()))
-}
-
-/// The agent CLI's own arguments for a new start: the permission choice of
-/// the machine it starts on (`agent_permission`), then the model a
-/// `chosen_model` admitted, in the form the kind's adapter declares. None for
-/// a kind that starts no agent.
-pub(crate) fn agent_arguments(
-    kind: Option<&str>,
-    model: Option<&str>,
-    permission: &crate::agent_permission::AgentPermission,
-) -> Vec<String> {
-    let Some(kind) = kind else {
-        return Vec::new();
-    };
-    let Some(dialect) = hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start) else {
-        return Vec::new();
-    };
-    let mut args = crate::agent_permission::arguments(kind, permission);
-    if let Some(model) = model {
-        args.extend(
-            dialect
-                .options()
-                .model
-                .iter()
-                .map(|part| part.replace("{}", model)),
-        );
-    }
-    args
+    words(&model_alone).map_err(|reason| ("unknown_model", reason))?;
+    let words = words(&choice).map_err(|reason| ("unknown_effort", reason))?;
+    Ok((choice, words))
 }
 
 /// The arguments a restart of a `kind` agent adds after its resume or fork
@@ -742,20 +730,30 @@ impl Runtime {
         }
     }
 
-    /// Remembers the kind and model a start named, so every start surface
-    /// preselects them next (D-18, D-20). `terminal` is never remembered, and
-    /// a start with no model chose the CLI default, which is remembered too.
-    pub(super) fn remember_agent_choice(&mut self, agent_kind: Option<&str>, model: Option<&str>) {
+    /// Remembers the kind, model and effort a start named, so every start
+    /// surface preselects them next (D-18, D-20). `terminal` is never
+    /// remembered, and a start with no model or no effort chose the CLI's
+    /// default, which is remembered too.
+    pub(super) fn remember_agent_choice(
+        &mut self,
+        agent_kind: Option<&str>,
+        launch: &hide_agent_adapter::LaunchChoice,
+    ) {
         let Some(kind) = agent_kind.and_then(hide_agent_adapter::start_kind) else {
             return;
         };
         let choice = &mut self.snapshot.ui_state.agent_start;
         let before = choice.clone();
         choice.kind = Some(kind.to_owned());
-        match model {
-            Some(model) => choice.models.insert(kind.to_owned(), model.to_owned()),
-            None => choice.models.remove(kind),
-        };
+        for (kept, named) in [
+            (&mut choice.models, &launch.model),
+            (&mut choice.efforts, &launch.effort),
+        ] {
+            match named {
+                Some(named) => kept.insert(kind.to_owned(), named.clone()),
+                None => kept.remove(kind),
+            };
+        }
         if *choice != before {
             self.persist_ui_state();
         }

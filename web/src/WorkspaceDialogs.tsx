@@ -7,9 +7,9 @@ import { projectBaseBranch } from "./projectSettings";
 
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { rememberedSelection, modelToSend, type AgentSelection } from "./agentPicker";
+import { launchToSend, rememberedSelection, type AgentSelection } from "./agentPicker";
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
-import { AgentPicker } from "./components/agent-picker";
+import { AgentPicker, useStartCatalog } from "./components/agent-picker";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Toast } from "./components/ui/toast";
@@ -284,6 +284,7 @@ function NewWorktreeDialog({ actions, workspace, onClose }: { actions: Actions; 
   const missingBase = projectBaseBranch(useShellStore((state) => state.rest), workspace).missing;
   // The remembered kind and model, not a terminal (PRD home-device-rail B36); Terminal only is the menu's first item.
   const [agent, setAgent] = useState<AgentSelection>(() => rememberedSelection(useShellStore.getState().rest?.ui_state?.agent_start));
+  const catalog = useStartCatalog(agent.kind, workspace);
   const [purpose, setPurpose] = useState("");
   const [request, setRequest] = useState<{ afterId: number; branch: string; at: number } | null>(null);
   const operation = useShellStore((s) => s.rest?.task_operation);
@@ -311,7 +312,7 @@ function NewWorktreeDialog({ actions, workspace, onClose }: { actions: Actions; 
       branch: name,
       baseBranch: base || null,
       agentKind: agent.kind === "terminal" ? null : agent.kind,
-      model: modelToSend(agent),
+      launch: launchToSend(agent, catalog),
       purpose: purpose.trim() ? normalizePurpose(purpose.trim()) : null,
     });
   };
@@ -351,7 +352,7 @@ function NewWorktreeDialog({ actions, workspace, onClose }: { actions: Actions; 
             </label>
             <div className="text-body text-subtle-foreground">
               {t("workspace.startInPane")}
-              <AgentPicker actions={actions} value={agent} onChange={setAgent} withTerminal disabled={working} className="mt-xxs" />
+              <AgentPicker actions={actions} value={agent} catalog={catalog} onChange={setAgent} withTerminal disabled={working} className="mt-xxs" />
             </div>
             <label className="block text-body text-subtle-foreground">
               {t("workspace.optionalPurpose")}
@@ -685,7 +686,7 @@ export function WorkspaceNotices({ actions }: { actions: Actions }) {
         dismissLabel={t("workspace.dismiss")}
         actions={
           <>
-            <Button variant="text" size="inline" disabled={!liveConnected || checking} onClick={() => actions.startAgent({ target: { checkoutPath: path }, deviceId: device, provider: (receipt.agent_kind ?? "terminal") as AgentKind, requestId: receipt.request_id, tabTarget: receiptTarget(receipt), confirmOnly: true })} data-live-start-check="true">
+            <Button variant="text" size="inline" disabled={!liveConnected || checking} onClick={() => actions.startAgent({ target: { checkoutPath: path }, deviceId: device, launch: null, provider: (receipt.agent_kind ?? "terminal") as AgentKind, requestId: receipt.request_id, tabTarget: receiptTarget(receipt), confirmOnly: true })} data-live-start-check="true">
               {t("groups.confirm")}
             </Button>
             {receipt.pane_id ? (

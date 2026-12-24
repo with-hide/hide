@@ -8,6 +8,7 @@
 
 import { taskRowSince } from "../rowSince";
 import type { TFunction } from "i18next";
+import type { AgentLists } from "../agentPicker";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
@@ -508,7 +509,15 @@ export type StartTarget = {
   profiles?: Partial<Record<StartKind, string>>;
 };
 
-export type StartKindEntry = { id: StartKind; models: string[] };
+export type StartKindEntry = {
+  id: StartKind;
+  models: string[];
+  /** The efforts a start of it takes on this computer, none for an agent that takes no effort; absent from a computer that takes no effort from a phone. */
+  efforts?: string[];
+};
+
+/** An agent's model lists on one machine, as the computer's own picker reads them (`agentPicker.ts`): `device_id` null is the computer itself, and a profile's list goes by the profile's name. */
+export type StartAgentLists = Omit<AgentLists, "profile_models"> & { profile_models: (Omit<NonNullable<AgentLists["profile_models"]>[number], "version">)[] };
 
 /** What the start sheet lists, as hided sends it while the sheet is open. */
 export type StartCatalog = {
@@ -516,8 +525,10 @@ export type StartCatalog = {
   /** The core's machine's system as its device row says it (`macos aarch64`), from which the phone says This Mac, This PC or This computer. */
   core_platform: string | null;
   kinds: StartKindEntry[];
-  /** The kind and each kind's model the last start chose, shared with the desktop. */
-  remembered: { kind: StartKind | null; models: Partial<Record<StartKind, string>> };
+  /** The model lists by machine and profile, with their names and defaults; absent from an older computer, whose models are `kinds`' alone. */
+  agents?: StartAgentLists[];
+  /** The kind and each kind's model and effort the last start chose, shared with the desktop. */
+  remembered: { kind: StartKind | null; models: Partial<Record<StartKind, string>>; efforts?: Partial<Record<StartKind, string>> };
   /** How many places past hided's cap were left out, the ones used longest ago; absent from an older Mac. */
   omitted?: number;
 };
@@ -744,9 +755,9 @@ export type PhoneMessage =
   /** The Hide Bot thread whose page the phone shows, or none: the computer reads it as it reads an open agent. */
   | { type: "bot_viewing"; thread: number | null }
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
-  | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string }
+  | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string; effort?: string }
   | { type: "start_sheet"; open: boolean }
-  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string }
+  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string; effort?: string }
   /**
    * Each registration says which notices this phone opens beyond an agent's: `own`, a Hide Bot, mission or automation line of
    * 내 차례 (`ownTarget`). A computer sends those only to a phone that said so; an older phone opened them as an agent's.

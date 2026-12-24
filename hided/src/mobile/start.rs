@@ -2,9 +2,10 @@
 //!
 //! The start sheet reads a catalog built from the core's snapshot: every
 //! device's checkouts as targets (none for a device with no project: the
-//! sheet then says to add one on the computer), the two agent kinds with the
-//! models the provider catalog lists, and the choice the last start
-//! remembered. A target travels as an id; the folder it names stays here in
+//! sheet then says to add one on the computer), the agent kinds with the
+//! models the provider catalog lists on each target's machine and in the
+//! profile a start there runs with, the efforts each kind takes, and the
+//! choice the last start remembered. A target travels as an id; the folder it names stays here in
 //! `Catalog::routes` and never reaches the phone. `start_agent` resolves the
 //! id, dispatches the same `agent_start_in_checkout` event the desktop sends
 //! with `stay_behind`, so the desktop's screen does not follow it, and
@@ -37,7 +38,7 @@ const KEPT_ANSWERS: usize = 32;
 /// `omitted` counts the rest; the start it offers is never refused.
 const MAX_TARGETS: usize = 256;
 const MAX_PROMPT_CHARS: usize = 4000;
-const MAX_MODEL_CHARS: usize = 128;
+const MAX_CHOICE_CHARS: usize = 128;
 const MAX_TARGET_CHARS: usize = 512;
 /// How often a repeated request waits again for the first one's answer.
 const REPEAT_POLL: Duration = Duration::from_millis(100);
@@ -91,6 +92,9 @@ pub struct Catalog {
     /// computer in its own language.
     core_platform: Option<String>,
     kinds: Vec<Value>,
+    /// Each agent's model lists on each target's machine (`agent_lists`), as
+    /// the desktop's picker reads them; an older phone reads `kinds` alone.
+    agents: Vec<Value>,
     remembered: Value,
     routes: HashMap<String, Route>,
     /// How many places past `MAX_TARGETS` were left out.
@@ -180,10 +184,13 @@ impl Catalog {
                 .find(|device| str_of(device, "id") == target.device_id);
             target.profiles = profile_names(rest, device, &target.project_id);
         }
+        catalog.agents = agent_lists(rest, devices, node, &catalog.targets);
         for kind in KINDS {
-            let provider = array_of(rest.pointer("/status/background_ai/providers"))
-                .iter()
-                .find(|provider| str_of(provider, "id") == kind);
+            let adapter = hide_agent_adapter::adapter(kind);
+            let provider = catalog.agents.iter().find(|row| {
+                row["device_id"].is_null()
+                    && adapter.is_some_and(|adapter| str_of(row, "agent") == adapter.id)
+            });
             let models: Vec<&str> = array_of(provider.and_then(|provider| provider.get("models")))
                 .iter()
                 .filter_map(Value::as_str)
@@ -191,7 +198,14 @@ impl Catalog {
             // The provider's own reason for an empty list can carry a path
             // or stderr, which never reaches a phone; an empty list is all
             // the sheet needs to offer the CLI default alone.
-            catalog.kinds.push(json!({"id": kind, "models": models}));
+            catalog.kinds.push(json!({
+                "id": kind,
+                "models": models,
+                // The efforts a start of it takes, none for an agent that
+                // takes no effort at its start.
+                "efforts": adapter.and_then(|adapter| adapter.start)
+                    .map_or(&[][..], |dialect| dialect.options().efforts),
+            }));
         }
         catalog
     }
@@ -303,10 +317,77 @@ impl Catalog {
             "targets": self.targets,
             "core_platform": self.core_platform,
             "kinds": self.kinds,
+            "agents": self.agents,
             "remembered": self.remembered,
             "omitted": self.omitted,
         })
     }
+}
+
+/// What a phone draws an agent's model menu from: the fields of an agent's
+/// row of `status.background_ai`, and of a profile's list on it.
+const LIST_FIELDS: [&str; 4] = [
+    "models",
+    "model_labels",
+    "cli_default_model",
+    "model_efforts",
+];
+
+fn list_of(row: &Value) -> serde_json::Map<String, Value> {
+    LIST_FIELDS
+        .iter()
+        .filter_map(|field| Some(((*field).to_owned(), row.get(field)?.clone())))
+        .collect()
+}
+
+/// The model lists of each agent on the machines of `targets`, `device_id`
+/// null for the core's own: the rows the desktop's picker reads
+/// (`web/src/agentPicker.ts`, `catalogFor`), with the lists of the profiles a
+/// start in one of `targets` runs with, each read at the profile's version
+/// now and named by the operator's name for it, never by its id. A row's own
+/// reason for an empty list can carry a path or stderr, so none is here.
+fn agent_lists(rest: &Value, devices: &[Value], node: &str, targets: &[Target]) -> Vec<Value> {
+    let rows = array_of(rest.pointer("/status/background_ai/providers"));
+    rows.iter()
+        .filter_map(|row| {
+            let device = row.get("device_id").and_then(Value::as_str);
+            let machine = device.unwrap_or(node);
+            let there = targets.iter().filter(|target| target.device_id == machine);
+            if device.is_some() && there.clone().next().is_none() {
+                return None;
+            }
+            let adapter = hide_agent_adapter::adapter(str_of(row, "agent"))?;
+            let kind = hide_agent_adapter::start_kind(adapter.engine_kind)?;
+            let used: HashSet<&str> = there
+                .filter_map(|target| target.profiles.as_ref()?.get(kind))
+                .map(String::as_str)
+                .collect();
+            let listed = devices
+                .iter()
+                .find(|device| str_of(device, "id") == machine)
+                .and_then(|device| device.pointer("/kit/profiles/profiles"));
+            let profiles: Vec<Value> = array_of(row.get("profile_models"))
+                .iter()
+                .filter_map(|read| {
+                    let profile = array_of(listed).iter().find(|profile| {
+                        profile["id"] == read["profile"] && profile["version"] == read["version"]
+                    })?;
+                    let name = str_of(profile, "name");
+                    used.contains(name).then(|| {
+                        let mut list = list_of(read);
+                        list.insert("profile".to_owned(), json!(name));
+                        Value::Object(list)
+                    })
+                })
+                .collect();
+            let mut list = list_of(row);
+            list.insert("agent".to_owned(), json!(adapter.id));
+            list.insert("device_id".to_owned(), json!(device));
+            list.insert("state".to_owned(), json!(str_of(row, "state")));
+            list.insert("profile_models".to_owned(), json!(profiles));
+            Some(Value::Object(list))
+        })
+        .collect()
 }
 
 /// The profile a start of each kind in the project `workspace` runs with, by
@@ -426,6 +507,41 @@ pub struct Request<'a> {
     pub target: &'a str,
     pub kind: &'a str,
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+}
+
+/// A choice a phone's message may leave out: absent or null is the agent's
+/// own default.
+pub(super) fn chosen<'a>(message: &'a Value, field: &str) -> Result<Option<&'a str>, &'static str> {
+    match message.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(named)) => Ok(Some(named)),
+        Some(_) => Err("invalid_request"),
+    }
+}
+
+/// Puts the model and effort a start names in its core event's payload, or
+/// says which is no name a phone may send: empty, long or with a control
+/// character. The core judges whether the agent takes it.
+pub(super) fn put_choice(
+    payload: &mut Value,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(), &'static str> {
+    for (field, named, refused) in [
+        ("model", model, "unknown_model"),
+        ("effort", effort, "unknown_effort"),
+    ] {
+        let Some(named) = named else { continue };
+        if named.is_empty()
+            || named.chars().count() > MAX_CHOICE_CHARS
+            || named.chars().any(char::is_control)
+        {
+            return Err(refused);
+        }
+        payload[field] = json!(named);
+    }
+    Ok(())
 }
 
 pub(super) fn prompt_problem(text: &str) -> Option<&'static str> {
@@ -444,13 +560,6 @@ pub(super) fn prompt_problem(text: &str) -> Option<&'static str> {
     None
 }
 
-/// Whether a model name is one a phone may send: short, with no control character.
-pub(super) fn model_valid(model: &str) -> bool {
-    !model.is_empty()
-        && model.chars().count() <= MAX_MODEL_CHARS
-        && !model.chars().any(char::is_control)
-}
-
 /// The core event for one request, or why it is not one.
 fn event(request: &Request<'_>, catalog: &Catalog) -> Result<Value, &'static str> {
     if let Some(problem) = prompt_problem(request.text) {
@@ -463,11 +572,6 @@ fn event(request: &Request<'_>, catalog: &Catalog) -> Result<Value, &'static str
     let Some(route) = catalog.routes.get(request.target) else {
         return Err("unknown_target");
     };
-    if let Some(model) = request.model
-        && !model_valid(model)
-    {
-        return Err("unknown_model");
-    }
     let mut payload = json!({
         "provider": kind,
         "prompt": request.text,
@@ -476,9 +580,7 @@ fn event(request: &Request<'_>, catalog: &Catalog) -> Result<Value, &'static str
         // desktop's visible tab or keyboard.
         "stay_behind": true,
     });
-    if let Some(model) = request.model {
-        payload["model"] = json!(model);
-    }
+    put_choice(&mut payload, request.model, request.effort)?;
     if let Some(device_id) = &route.device_id {
         payload["device_id"] = json!(device_id);
     }
@@ -808,8 +910,10 @@ mod tests {
                      "checkouts": [{"id": "rc1", "path": "/srv/contong", "label": "main", "branch": "main"}]},
                 ]}}],
                 "background_ai": {"providers": [
-                    {"id": "claude", "models": ["opus", "sonnet"], "models_unavailable_reason": null},
-                    {"id": "codex", "models": [], "models_unavailable_reason": "codex app-server failed: /Users/example/.codex/config.toml"},
+                    {"id": "claude", "agent": "claude-code", "device_id": null, "state": "ready", "models": ["opus", "sonnet"],
+                     "model_labels": {"opus": "Opus 5.5"}, "cli_default_model": "opus",
+                     "model_efforts": {"opus": {"default": "high", "takes": ["low", "high"]}}, "models_unavailable_reason": null},
+                    {"id": "codex", "agent": "codex", "device_id": null, "state": "ready", "models": [], "models_unavailable_reason": "codex app-server failed: /Users/example/.codex/config.toml"},
                 ]},
             },
             "ui_state": {"agent_start": {"kind": "codex", "models": {"claude": "opus"}}},
@@ -1006,9 +1110,17 @@ mod tests {
         let frame = Catalog::of(&rest(), "local").frame();
         assert_eq!(
             frame["kinds"][0],
-            json!({"id": "claude", "models": ["opus", "sonnet"]})
+            json!({
+                "id": "claude", "models": ["opus", "sonnet"],
+                "efforts": ["low", "medium", "high", "xhigh", "max"],
+            })
         );
-        assert_eq!(frame["kinds"][1], json!({"id": "codex", "models": []}));
+        assert_eq!(frame["kinds"][1]["models"], json!([]));
+        let takes_none = |kind: &Value| kind["id"] == "grok" && kind["efforts"] == json!([]);
+        assert!(
+            frame["kinds"].as_array().unwrap().iter().any(takes_none),
+            "{frame}"
+        );
         assert!(!frame.to_string().contains("/Users/example"), "{frame}");
         assert_eq!(frame["remembered"]["kind"], "codex");
         let empty = Catalog::of(&json!({}), "local").frame();
@@ -1020,6 +1132,75 @@ mod tests {
         );
     }
 
+    /// The phone draws the desktop's menus from the desktop's rows: each
+    /// machine's list with its names, default and efforts, and the list of
+    /// the profile a start there runs with, by the operator's name for it. A
+    /// list read before the profile's last edit, one no target runs with, a
+    /// machine with no target and a list's own failure text are left out.
+    #[test]
+    fn the_agents_carry_each_machines_lists_and_the_profiles_a_start_there_runs_with() {
+        let mut value = rest();
+        let frame = Catalog::of(&value, "local").frame();
+        assert_eq!(
+            frame["agents"][0],
+            json!({
+                "agent": "claude-code", "device_id": null, "state": "ready",
+                "models": ["opus", "sonnet"], "model_labels": {"opus": "Opus 5.5"},
+                "cli_default_model": "opus",
+                "model_efforts": {"opus": {"default": "high", "takes": ["low", "high"]}},
+                "profile_models": [],
+            })
+        );
+        assert!(!frame.to_string().contains("/Users/example"), "{frame}");
+
+        value["navigator"]["devices"][0]["kit"] = json!({"profiles": {
+            "state": "listed", "defaults": {},
+            "profiles": [
+                {"id": "p-secret-1", "kind": "claude-code", "name": "work", "version": 3},
+                {"id": "p-secret-2", "kind": "claude-code", "name": "side", "version": 1},
+            ],
+        }});
+        value["status"]["start_profiles"] = json!({
+            "w1": {"device_id": "local", "profiles": {"claude-code": "p-secret-1"}},
+        });
+        let read = |id: &str, version: u64, model: &str| json!({"profile": id, "version": version, "models": [model], "models_unavailable_reason": "/Users/example/x"});
+        value["status"]["background_ai"]["providers"][0]["profile_models"] =
+            json!([read("p-secret-1", 3, "glm"), read("p-secret-2", 1, "side")]);
+        for device in ["mini", "elsewhere"] {
+            let mut row = value["status"]["background_ai"]["providers"][0].clone();
+            row["device_id"] = json!(device);
+            row["models"] = json!([device]);
+            value["status"]["background_ai"]["providers"]
+                .as_array_mut()
+                .unwrap()
+                .push(row);
+        }
+        let frame = Catalog::of(&value, "local").frame();
+        assert_eq!(
+            frame["agents"][0]["profile_models"],
+            json!([{"profile": "work", "models": ["glm"]}])
+        );
+        let machines: Vec<_> = frame["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["device_id"].clone(), row["models"].clone()))
+            .collect();
+        assert_eq!(machines.len(), 3, "{machines:?}");
+        assert_eq!(machines[2], (json!("mini"), json!(["mini"])));
+        // An older phone's list stays the core's own.
+        assert_eq!(frame["kinds"][0]["models"], json!(["opus", "sonnet"]));
+        let text = frame.to_string();
+        assert!(
+            !text.contains("secret") && !text.contains("/Users/example"),
+            "{text}"
+        );
+
+        value["navigator"]["devices"][0]["kit"]["profiles"]["profiles"][0]["version"] = json!(4);
+        let edited = Catalog::of(&value, "local").frame();
+        assert_eq!(edited["agents"][0]["profile_models"], json!([]));
+    }
+
     fn request<'a>(target: &'a str, model: Option<&'a str>) -> Request<'a> {
         Request {
             request_id: "r1",
@@ -1027,6 +1208,7 @@ mod tests {
             target,
             kind: "claude",
             model,
+            effort: None,
         }
     }
 
@@ -1047,6 +1229,13 @@ mod tests {
         assert_eq!(remote["payload"]["device_id"], "mini");
         assert_eq!(remote["payload"]["checkout_path"], "/srv/contong");
         assert!(remote["payload"].get("model").is_none());
+        // A phone from before efforts names none, and a newer one's reaches the core.
+        assert!(remote["payload"].get("effort").is_none());
+        let deep = Request {
+            effort: Some("high"),
+            ..request("c1", None)
+        };
+        assert_eq!(event(&deep, &catalog).unwrap()["payload"]["effort"], "high");
     }
 
     #[test]
@@ -1096,6 +1285,13 @@ mod tests {
             "too_long"
         );
         assert_eq!(refuse(request("c1", Some(""))), "unknown_model");
+        assert_eq!(
+            refuse(Request {
+                effort: Some("a\nb"),
+                ..request("c1", None)
+            }),
+            "unknown_effort"
+        );
     }
 
     #[test]
