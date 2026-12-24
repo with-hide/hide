@@ -1349,9 +1349,8 @@ it("asks again for a picture whose read opening or closing the worker cut off, a
     const again = socket.sent.filter((message) => message.type === "still_open").at(-1)!;
     expect(again.still).toBe(newest);
     expect(again.request_id).not.toBe(cut.request_id);
-    // Back to the steps: closing the worker ends that read too, and the picture is asked for once more, after the close.
+    // Back to the steps, which stayed up under the worker: closing it ends that read too, and the picture is asked for once more, after the close.
     await click('[data-phone-back="true"]');
-    await click('[data-phone-mission-map-toggle="map"]');
     const kinds = socket.sent.map((message) => message.type).filter((type) => ["still_open", "open", "close"].includes(type as string));
     expect(kinds).toEqual(["still_open", "open", "still_open", "close", "still_open"]);
     const last = socket.sent.filter((message) => message.type === "still_open").at(-1)!;
