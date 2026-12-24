@@ -10401,6 +10401,7 @@
             "refusals": [
                 "mission_node_held",
                 "mission_node_started",
+                "mission_node_finished",
                 "mission_gate_before_start",
                 "mission_node_unknown",
                 "mission_not_conductor",
@@ -15553,7 +15554,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:014fba611feab9b88ce97d4c93f7017846a69e71e1c87ba92fec3af099c639d9",
+    "digest": "sha256:b1dfdcafa3951976648d002bfd68fe9e32de14a0453261af47fa90f32d070648",
     "envelopes": {
         "access": {
             "answer": "value",
