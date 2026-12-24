@@ -3,7 +3,7 @@
 // the words for each refusal, named by catalog key. Pure, so every rule is
 // tested without a socket.
 
-import type { Notice, PhoneUsage, StartCatalog, StartKind, StartKindEntry, StartTarget } from "./protocol";
+import { inputFailure, type Notice, type PhoneUsage, type StartCatalog, type StartKind, type StartKindEntry, type StartTarget } from "./protocol";
 import { PROVIDER_KINDS, catalogFor, effortToSend, effortsFor, providerLabel, takesModel, type ModelCatalog } from "../agentPicker";
 import { agentAdapter } from "../agentAdapters";
 import { accountLeft, weeklyLeft } from "../agentProfiles";
@@ -179,13 +179,11 @@ export function startFailure(reason: string | null): Notice {
       return { key: "mobile.start.unavailable" };
     case "agent_failed":
       return { key: "mobile.start.agentFailed" };
-    // The files' own refusals, in the reply's words.
+    // The files' own refusals are a reply's.
     case "attachment_lost":
-      return { key: "mobile.input.attachmentLost" };
     case "attachment_failed":
-      return { key: "mobile.input.attachmentFailed" };
     case "device_unreachable":
-      return { key: "mobile.input.deviceUnreachable" };
+      return inputFailure(reason);
     default:
       return { key: "mobile.start.failed" };
   }

@@ -115,7 +115,7 @@ function StartForm({ field }: { field: RefObject<HTMLTextAreaElement | null> }) 
               pending={pending}
               ready={ready}
               lead={attaches ? <AttachButton disabled={away || pending || target?.files !== true} onPick={() => pickInto(START_BOX)} /> : undefined}
-              trail={dictation ? <DictateButton dictation={dictation} /> : undefined}
+              trail={dictation ? <DictateButton dictation={dictation} sending={pending} /> : undefined}
               onOpen={() => turn("agent")}
               onSend={() => submitStart()}
               send={t("mobile.start.submit")}

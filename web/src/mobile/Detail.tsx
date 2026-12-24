@@ -715,7 +715,7 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
           away={offline}
           over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} /> } : undefined}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => pickInto(REPLY_BAR)} /> : undefined}
-          trail={dictation && !ended ? <DictateButton dictation={dictation} /> : undefined}
+          trail={dictation && !ended ? <DictateButton dictation={dictation} sending={pending?.kind === "text"} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
             "aria-label": t("mobile.reply"),

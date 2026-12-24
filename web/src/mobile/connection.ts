@@ -1516,7 +1516,7 @@ function onStartResult(frame: Extract<ServerFrame, { type: "start_result" }>): v
   if (!sheet.pending || frame.request_id !== sheet.pending) return;
   if (!frame.ok || !frame.device_id || !frame.pane_id) {
     if (!mayHaveStarted(frame.reason)) lastStart = null;
-    // The computer no longer holds a file the start named: every file goes up again, and the start is sent once they are in.
+    // The computer no longer holds a file the start named: every file goes up again, and the send can be pressed once they are in.
     if (frame.reason === "attachment_lost") reuploadFiles(START_BOX);
     patch({ startSheet: { ...sheet, pending: null, error: startFailure(frame.reason) } });
     return;

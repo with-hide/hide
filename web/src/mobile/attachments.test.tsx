@@ -398,7 +398,7 @@ it("draws no + in the start sheet for a computer whose starts take no file, and 
 // docs/ui-behavior/voice-input.md, On the phone: an agent's reply field and the start sheet dictate as a bot's box does.
 it("dictates into an agent's reply and the start sheet after what is written, sends nothing, and offers no microphone to a terminal or an app without its own recognizer", async () => {
   const { installOwnVoice } = await import("../voice/onDevice");
-  const { container, type, of, connection, unmount } = await openStart(true);
+  const { container, serve, submit, type, of, connection, unmount } = await openStart(true);
   let final = "";
   const install = () => installOwnVoice({ system: "ios", start: async () => ({ onDevice: true }), stop: async () => final, cancel: async () => undefined, listen: () => () => undefined }, () => "en-US");
   let uninstall = () => undefined as void;
@@ -418,6 +418,13 @@ it("dictates into an agent's reply and the start sheet after what is written, se
     await speak(inSheet("[data-phone-sheet-side]")!, "the login");
     expect(inSheet<HTMLTextAreaElement>("[data-phone-start-text]")!.value).toBe("Look at the login");
     expect([...of("input"), ...of("start_agent")]).toEqual([]);
+    // On their way, the words take what the box holds with them: nothing is spoken into it until they are answered.
+    await submit();
+    expect(container.querySelector<HTMLButtonElement>("[data-voice-button]")!.disabled).toBe(true);
+    await serve({ type: "input_result", request_id: (of("input")[0] as { request_id: string }).request_id, ok: false, reason: "asleep" });
+    expect(container.querySelector<HTMLButtonElement>("[data-voice-button]")!.disabled).toBe(false);
+    await pressIn("[data-phone-start-submit]");
+    expect(inSheet<HTMLButtonElement>("[data-voice-button]")!.disabled).toBe(true);
     // Cancelled, the words stay as they were.
     await act(async () => container.querySelector<HTMLElement>("[data-voice-button]")!.click());
     await act(async () => container.querySelector<HTMLElement>("[data-voice-cancel]")!.click());

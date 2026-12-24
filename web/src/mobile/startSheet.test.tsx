@@ -124,6 +124,21 @@ it("lists only the chosen project's checkouts in the branch list, its main one f
   expect(document.activeElement).toBe(find("[data-phone-start-text]"));
 });
 
+// The installed apps press the sheet's first `data-phone-back`, and close the sheet as Escape does where there is none
+// (ShellActivity.pressPageBack, ShellViewController.swipeBack).
+it("gives the app's back a turned page to go back from, and nothing once it turned back, so the next one closes the sheet", async () => {
+  await open(catalog(TARGETS));
+  const appBack = () => find('[role="dialog"][data-state="open"]')!.querySelector<HTMLElement>("button[data-phone-back]:not(:disabled)");
+  expect(appBack()).toBeNull();
+  for (const word of ["[data-phone-start-agent]", "[data-phone-start-project]"]) {
+    await press(word);
+    expect(appBack()).not.toBeNull();
+    await act(async () => appBack()!.click());
+    expect(side()).toBe("words");
+    expect(appBack()).toBeNull();
+  }
+});
+
 it("draws no branch for a folder, and an older Mac's places as projects of their own", async () => {
   await open(catalog([target("c3", "notes", null, true)]));
   expect(find("[data-phone-start-branch]")).toBeNull();

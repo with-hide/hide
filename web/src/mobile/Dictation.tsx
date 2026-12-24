@@ -31,9 +31,9 @@ export function usePhoneDictation(key: string | null, read: () => string, write:
   return { ...box, spoken: box.line ? voiceLine(box.line, null, { onDownload: nothing, onCancelDownload: nothing }, t, i18n.language) : null, typed: () => clearVoiceLine(own) };
 }
 
-/** 🎤 beside the send. */
-export function DictateButton({ dictation }: { dictation: PhoneDictation }) {
-  return <VoiceButton size="phone" chord={null} on={false} downloading={null} onPress={dictation.press} />;
+/** 🎤 beside the send; `sending` keeps words from being spoken into a box about to be emptied. */
+export function DictateButton({ dictation, sending = false }: { dictation: PhoneDictation; sending?: boolean }) {
+  return <VoiceButton size="phone" chord={null} on={false} downloading={null} disabled={sending} onPress={dictation.press} />;
 }
 
 /** The sound's loudness as the microphone hears it, for the listening row. */
