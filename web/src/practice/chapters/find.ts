@@ -1,33 +1,25 @@
-// Flow 4: finding a session from yesterday with ⌘K, reading what was asked
-// of it, opening the pull request it made, and keeping a task to look at again.
+// Finding earlier work: yesterday's session in ⌘K by a word said to it, its
+// record, the pull request it made, and a task kept to look at again.
 
 import { chapter } from "../chapter";
-import { FIND_WORLD, findsLogin, findsPr, LOGIN_SESSION, PR_NUMBER, shownDetail, type FindModel } from "../worlds/find";
+import { FIND_WORLD, findsLogin, LOGIN_SESSION, PR_NUMBER, shownDetail, type FindModel } from "../worlds/find";
 
-const FIELD = "[data-palette-input]";
-const LOGIN = { type: { input: FIELD, text: "login" } };
-const PR = { type: { input: FIELD, text: `#${PR_NUMBER}` } };
+const LOGIN = { type: { input: "[data-palette-input]", text: "login" } };
+const TASK = '[data-task-row="copy"]';
 
-// Every step done inside ⌘K names the command that opens it and the words to
-// type: ⏎ opens the palette Esc closed, types into its empty field, and past
-// words is the palette's own ⏎, which opens the row it highlights.
 export default chapter<FindModel>({
   id: "find",
-  number: 4,
-  version: 2,
+  number: 3,
+  version: 3,
+  // Version 2 opened search, the record and the pull request in steps of their own, so a learner partway through starts over, and one who finished stays finished.
+  resumeStep: () => 0,
   world: FIND_WORLD,
   steps: [
-    { id: "open", quest: true, target: "[data-sidebar-search]", command: "search", gesture: { click: true }, done: (model) => model.searched },
-    // Any word of yesterday's session finds it, not only the one the bubble suggests.
-    { id: "type", quest: true, target: "[data-palette]", command: "search", gesture: LOGIN, done: findsLogin },
-    { id: "pick", target: "[data-palette]", command: "search", gesture: LOGIN, done: (model) => { const top = shownDetail(model); return top?.kind === "record" && top.session.session_id === LOGIN_SESSION.session_id; } },
-    { id: "record", target: '[data-card="record"]' },
-    // By number or by a word of its title, as ⌘K lists a pull request.
-    { id: "pr", quest: true, target: "[data-agent-area]", command: "search", gesture: PR, done: findsPr },
-    { id: "prPick", target: "[data-palette]", command: "search", gesture: PR, done: (model) => { const top = shownDetail(model); return top?.kind === "pull_request" && top.number === PR_NUMBER; } },
-    { id: "card", target: '[data-card="pull_request"]' },
-    { id: "star", quest: true, target: '[data-task-row="copy"]', gesture: { menu: { at: '[data-task-row="copy"]', path: ['[data-menu-item="revisit"]'] } }, done: (model) => model.starred.includes("copy") },
-    { id: "revisit", target: '[data-task-state="revisit"]' },
-    { id: "end", target: "[data-sidebar-search]" },
+    // ⏎ opens the palette, then types into its empty field. Any word of yesterday's session finds it, not only the one the card suggests.
+    { id: "type", quest: true, target: "[data-palette], body:not(:has([data-palette])) [data-sidebar-search]", command: "search", gesture: LOGIN, done: findsLogin },
+    // Past the words ⏎ is the palette's own, which opens the row it highlights; closed with Esc, it opens and types again.
+    { id: "pick", target: "[data-palette], body:not(:has([data-palette])) [data-sidebar-search]", command: "search", gesture: LOGIN, done: (model) => { const top = shownDetail(model); return top?.kind === "record" && top.session.session_id === LOGIN_SESSION.session_id; } },
+    { id: "pr", quest: true, target: `[data-record-pr-row="${PR_NUMBER}"]`, gesture: { click: true }, done: (model) => { const top = shownDetail(model); return top?.kind === "pull_request" && top.number === PR_NUMBER; } },
+    { id: "star", quest: true, target: TASK, gesture: { menu: { at: TASK, path: ['[data-menu-item="revisit"]'] } }, done: (model) => model.starred.includes("copy") },
   ],
 });
