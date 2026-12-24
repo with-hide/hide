@@ -4,7 +4,7 @@
 // comes while older ones are read.
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 
 const PHONE = { width: 393, height: 852 };
@@ -18,6 +18,12 @@ const spoken = () => Array.from({ length: 40 }, (_, index) => ({
 
 const box = async (part: Locator) => (await part.boundingBox())!;
 const left = (scroller: Locator) => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+
+/** Opens a screen from its row and waits until it has slid in, so what is measured on it stands in its place. */
+async function enter(page: Page, row: string) {
+  await page.locator(row).first().tap();
+  await atRest(page);
+}
 
 /** A finger pulls the conversation down by `by`, back to older messages: what the reader does, not a move of the page's own. */
 async function readUp(scroller: Locator, by: number) {
@@ -43,7 +49,7 @@ test("a session's head is two lines with the conversation and the terminal at it
   relay.state.conductor = relay.state.missionAsk = true;
   relay.state.spoken = spoken();
   await pairRelay(page, relay);
-  await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+  await enter(page, '[data-phone-agent$="|pane-one"]');
   const head = page.locator("[data-phone-detail] header");
   const [title, line, back, talk, terminal] = [head.locator("[data-phone-head-title]"), head.locator("[data-phone-head-line]"), head.locator("[data-phone-back]"), head.locator('[data-phone-view="conversation"]'), head.locator('[data-phone-view="terminal"]')];
   const middle = async (part: Locator) => { const at = await box(part); return at.y + at.height / 2; };
@@ -69,7 +75,7 @@ test("a session's head is two lines with the conversation and the terminal at it
 test("reading further up a session keeps its place as a message comes, and one press goes back to the end (c2)", async ({ page, relay }) => {
   relay.state.spoken = spoken();
   await pairRelay(page, relay);
-  await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+  await enter(page, '[data-phone-agent$="|pane-one"]');
   const scroller = page.locator("[data-desk-thread-conversation]");
   await expect(page.getByText("40번째 답이에요.")).toBeInViewport();
   await expect(page.locator("[data-thread-latest]")).toHaveCount(0);
@@ -90,7 +96,7 @@ test("pressing a session's box moves nothing over it, and the last line stays in
   relay.state.spoken = spoken();
   relay.state.tray = true;
   await pairRelay(page, relay);
-  await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+  await enter(page, '[data-phone-agent$="|pane-one"]');
   const [last, tray, field] = [page.getByText("40번째 답이에요."), page.locator("[data-phone-over-box] [data-desk-thread-asks]"), page.locator("[data-phone-reply]")];
   await expect(tray).toBeVisible();
   await expect(last).toBeInViewport();
@@ -107,7 +113,7 @@ test("a bot's 확인할 것 is one line until it is pressed, and neither it nor 
   relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = relay.state.checks = true;
   relay.state.interfaceLanguage = "ko";
   await pairRelay(page, relay);
-  await page.locator('[data-phone-bot="hide"] button').tap();
+  await enter(page, '[data-phone-bot="hide"] button');
   const scroller = page.locator('[data-phone-bot-room="hide"] > div.overflow-auto');
   const [last, checks, head, field] = [page.locator('[data-desk-message-hold="29"]').first(), page.locator("[data-desk-checks]"), page.locator("[data-desk-checks-head]"), page.locator('[data-phone-bot-input="bot:hide"]')];
   await expect(last).toBeInViewport();
@@ -150,7 +156,7 @@ for (const width of [393, 360]) {
     relay.state.interfaceLanguage = "ko";
     await page.setViewportSize({ width, height: PHONE.height });
     await pairRelay(page, relay);
-    await page.locator('[data-phone-bot="hide"] button').tap();
+    await enter(page, '[data-phone-bot="hide"] button');
     const scroller = page.locator('[data-phone-bot-room="hide"] > div.overflow-auto');
     const [last, checks, field, bar, write] = [page.locator('[data-desk-message-hold="29"] p, [data-desk-message-hold="29"] .cm-line').last(), page.locator("[data-desk-checks]"), page.locator('[data-phone-bot-input="bot:hide"]'), page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar]'), page.locator('[data-desk-check-act="write"]')];
     await page.locator("[data-desk-checks-head]").tap();
@@ -191,7 +197,7 @@ for (const width of [393, 360]) {
     relay.state.bots = relay.state.botRoom = true;
     await page.setViewportSize({ width, height: PHONE.height });
     await pairRelay(page, relay);
-    await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+    await enter(page, '[data-phone-agent$="|pane-one"]');
     await page.locator('[data-phone-view="conversation"]').tap();
     const answer = page.locator("[data-desk-thread-ask-answer]");
     const written = async (last: Locator, field: Locator, foot: Locator) => {
@@ -204,7 +210,7 @@ for (const width of [393, 360]) {
     };
     await written(page.getByText("40번째 답이에요."), page.locator("[data-phone-reply]"), page.locator("[data-phone-send]"));
     await page.locator('[data-phone-back="true"]').tap();
-    await page.locator('[data-phone-bot="hide"] button').tap();
+    await enter(page, '[data-phone-bot="hide"] button');
     await page.locator('[data-phone-bot-room="hide"] [data-desk-line="42"] [data-desk-line-open]').tap();
     await written(page.getByText("끝나면 여기 알려 드릴게요."), page.locator('[data-phone-bot-input="thread:42"]'), page.locator('[data-phone-bot-box="thread:42"] [data-desk-agent-bar]'));
   });

@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { missionOpen } from "../missions";
 import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
@@ -661,7 +661,7 @@ it("answers a decision with one request once a marked choice is sent with 답하
     expect(page.querySelector("[data-phone-mission-ask]")!.textContent).toBe("Decision needed");
     await click("[data-phone-mission-ask]");
     expect(page.querySelector("[data-phone-answer-input]")).not.toBeNull();
-    expect(container.querySelector("[data-phone-tabs]")).toBeNull();
+    expect(container.querySelector(`${ON_VIEW} [data-phone-tabs]`)).toBeNull();
 
     // A press only marks the row; 답하기 sends it, and cannot before one is marked.
     expect(container.querySelector<HTMLButtonElement>("[data-phone-choice-send]")!.disabled).toBe(true);
@@ -1349,9 +1349,8 @@ it("asks again for a picture whose read opening or closing the worker cut off, a
     const again = socket.sent.filter((message) => message.type === "still_open").at(-1)!;
     expect(again.still).toBe(newest);
     expect(again.request_id).not.toBe(cut.request_id);
-    // Back to the steps: closing the worker ends that read too, and the picture is asked for once more, after the close.
+    // Back to the steps, which stayed up under the worker: closing it ends that read too, and the picture is asked for once more, after the close.
     await click('[data-phone-back="true"]');
-    await click('[data-phone-mission-map-toggle="map"]');
     const kinds = socket.sent.map((message) => message.type).filter((type) => ["still_open", "open", "close"].includes(type as string));
     expect(kinds).toEqual(["still_open", "open", "still_open", "close", "still_open"]);
     const last = socket.sent.filter((message) => message.type === "still_open").at(-1)!;

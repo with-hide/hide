@@ -29,7 +29,7 @@ import { ConnectionLine } from "./OfflineText";
 import { PrDelegateSheet } from "./PrDelegateSheet";
 import { prActions, prGroupOf, prHostOf, prOf, settled } from "./prModel";
 import { noticeText, type AgentKey, type PhonePr, type PhonePrProject } from "./protocol";
-import { agentOf, closePr, outOfReach, usePhone } from "./store";
+import { agentOf, outOfReach, usePhone } from "./store";
 
 export function PrDetail() {
   const pr = usePhone((s) => prOf(s.prs?.items ?? null, s.prOpen));
@@ -47,7 +47,7 @@ function Page({ pr }: { pr: PhonePr }) {
   return (
     <main className="flex h-full flex-col" data-phone-pr-page={pr.key} data-phone-pr-head={pr.card?.head ?? undefined}>
       <PageHead
-        back={{ label: t("mobile.prs.title"), onClick: () => goBack(closePr), tag: "prs" }}
+        back={{ label: t("mobile.prs.title"), onClick: goBack, tag: "prs" }}
         title={<span data-phone-pr-number="true">{pullLabel(pr)}</span>}
         line={
           <span className="min-w-0 font-mono wrap-anywhere" data-phone-pr-branch="true">

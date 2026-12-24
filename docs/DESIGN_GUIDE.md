@@ -122,8 +122,8 @@ The phone app (`web/src/mobile`) builds its screens from the same parts and toke
 - A device is drawn as the device sheet draws it (`web/src/mobile/HostList.tsx`): its icon or letters in a small rounded `bg-secondary` tile, its name on one line, at the right `내 차례 2` in `text-warning` and `작업 중 5`, each only while there is one, or its state when it is not connected, and a `text-primary` check on the one shown.
 - A phone list wraps its rows in the desktop's `ListMotion`, each row, group head and fold with its `data-motion-key` on the element that stands alone (never on one that holds another), so a row that changes groups slides there.
 - The heads take the top safe area with `phone-safe-top`, and what sits at the bottom of a screen takes `phone-safe-bottom`, which keeps `--spacing-sm` of room under it besides the home bar's inset (a place with another room sets `--phone-foot`); nothing else pads for the notch or the home bar.
-- Every screen scrolls in the one box `App` draws it in (`data-phone-scroller`), never the page, so a part that follows the scroll reads that box (`scrollerOf`, `web/src/mobile/keptTop.ts`).
-- What slides over the phone's screen moves on `--ease-glide` (`ease-glide`), a sheet for `--motion-sheet`, by a keyframe where it has to outlive a close, and stands still under reduced motion.
+- Every screen scrolls in the box `PageStack` draws it in (`data-phone-scroller`), never the page, so a part that follows the scroll reads that box (`scrollerOf`, `web/src/mobile/keptTop.ts`).
+- What slides over the phone's screen moves on `--ease-glide` (`ease-glide`), a screen for `--motion-page` (`slide.ts`), a sheet for `--motion-sheet`, by a keyframe where it has to outlive a close, and stands still under reduced motion.
 - Check a phone screen at 393 by 852 in Light and Dark, with a long Korean title and with `--interface-scale` raised, as the compare captures for a phone pull request do.
 
 ## Tokens at a glance

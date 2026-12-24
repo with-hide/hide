@@ -29,9 +29,9 @@ import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
-import { FindBar, FindButton } from "./FindBar";
+import { FindBar, FindButton, useFinding } from "./FindBar";
 import { HeldKeyField } from "./HeldKeyField";
 import { QuickKeys } from "./QuickKeys";
 import { useTerminalKeys } from "./terminalKeys";
@@ -53,6 +53,7 @@ import { removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   agentWorking,
   askIdentity,
+  keyTag,
   listedAgents,
   MAX_MESSAGES,
   messageCount,
@@ -72,7 +73,7 @@ import {
   type PhoneAgent,
   agentSince,
 } from "./protocol";
-import { agentOf, openMission, outOfReach, takesLines, usePhone } from "./store";
+import { agentOf, openMission, outOfReach, setReplyDraft, takesLines, usePhone } from "./store";
 import { agentLinks, progress } from "./missionModel";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
@@ -115,13 +116,9 @@ const CELL = "relative h-(--size-control-lg) w-(--size-touch-target) rounded-sm 
 
 export function Detail({ onBack }: { onBack: () => void }) {
   const { t } = useInterfaceTranslation();
-  // The words being written, kept here so the bar keeps them as it moves between the conversation, which hands it its tray, and the other tabs.
-  const [text, setText] = useState("");
   // The find bar over the conversation, on a computer that finds.
   const finds = usePhone((s) => s.finds);
-  const [finding, setFinding] = useState(false);
-  // The question of the tray the next reply answers (`답하기`), for the agent it was pressed on.
-  const [question, setQuestion] = useState<{ agent: string; id: string; text: string } | null>(null);
+  const [finding, setFinding] = useFinding();
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
   const folded = usePhone((s) => s.folded);
@@ -150,10 +147,12 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const unlisted = gone && !onTerminal;
   const note = rowsNote ?? (unlisted ? AGENT_UNLISTED : gone && !rows ? rowsProblem("gone") : null);
   const offline = usePhone(outOfReach);
-  const open = detail ? `${detail.key.device_id}|${detail.key.pane_id}` : null;
-  const answers = question !== null && question.agent === open && showsConversation ? question : null;
+  // The words being written to this agent and the question of its tray they answer (`답하기`), which the store keeps until they are taken.
+  const key = detail?.key ?? null;
+  const draft = usePhone((s) => (key ? s.replyDrafts[keyTag(key)] : undefined));
+  const answers = showsConversation ? (draft?.question ?? null) : null;
   const answerQuestion = (ask: AskLine | null) => {
-    setQuestion(ask && open ? { agent: open, id: ask.id, text: ask.text } : null);
+    if (key) setReplyDraft(key, { question: ask ? { id: ask.id, text: ask.text } : undefined });
     // Within the press: a phone's browser raises the keyboard for nothing later.
     document.querySelector<HTMLElement>("[data-phone-reply]")?.focus();
   };
@@ -162,12 +161,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const [tray, setTray] = useState<HTMLElement | null>(null);
   const bar = (
     <ReplyBar
-      text={text}
-      setText={setText}
+      text={draft?.text ?? ""}
+      setText={(text) => { if (key) setReplyDraft(key, { text }); }}
       answers={answers}
       onAnswers={answerQuestion}
-      // The computer took the reply: nobody pressed anything, so the cursor stays where it is.
-      onAnswered={() => setQuestion(null)}
       ended={gone || sleep !== null}
       about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
       offline={offline}
@@ -646,7 +643,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onTerminal }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void }) {
+function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, keys, ask, working, onTerminal }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void }) {
   const { t } = useInterfaceTranslation();
   const disabled = ended || offline;
   const pending = usePhone((s) => s.pendingInput);
@@ -664,17 +661,8 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
   const queue = usePhone((s) => s.detail?.queue ?? null);
   // Words left in the terminal's input: the strip over the reply, as over the desktop's box; `터미널에서 고치기` opens the terminal.
   const leftover = usePhone((s) => s.detail?.leftover ?? null);
-  useEffect(
-    () =>
-      onReplyResult((ok) => {
-        if (!ok) return;
-        setText("");
-        onAnswered();
-      }),
-    [],
-  );
   // The words go after what is written, unsent; a reply to the terminal is typed.
-  const dictation = usePhoneDictation(keys || agentKey === null ? null : `phone:reply:${agentKey.device_id}|${agentKey.pane_id}`, () => text, setText);
+  const dictation = usePhoneDictation(keys || agentKey === null ? null : `phone:reply:${agentKey.device_id}|${agentKey.pane_id}`, () => (agentKey ? usePhone.getState().replyDrafts[keyTag(agentKey)]?.text ?? "" : ""), setText);
   const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text;
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
   const blocked = disabled || pending !== null;

@@ -5,18 +5,16 @@
 // The page draws it from two values: `--sheet-pull`, how far down the sheet stands, and `--sheet-dim`, how much of the dim behind
 // it is left; `data-pulled` says a finger has it (`held`) or let it go (`rest`) (`web/src/index.css`, `.sheet-rise`).
 
+import { SLOP, Trail } from "./fling";
+
 const CLOSE_SHARE = 0.3;
-/** A fling, in px a millisecond over the last `FLING_MS`; a tap whose finger slips a little is never one. */
-const FLING_SPEED = 0.5;
-const FLING_PX = 30;
-const FLING_MS = 100;
-/** How far a finger goes before its direction, or that it is no tap, is known. */
-const SLOP = 5;
+/** Told on the sheet, and up from it, as a finger's pull closes it: the phone app answers with a tap of its own (`main.tsx`). */
+export const SHEET_PULLED = "sheet-pulled";
 
 /** What a finger moves for itself. */
 const OWN_DRAG = "input, textarea, select, [contenteditable='true'], [role='slider']";
 
-type Pull = { id: number; target: Element; x: number; y: number; /** Set once the sheet is the finger's. */ held: { from: number; height: number; at: number } | null; trail: { at: number; time: number }[] };
+type Pull = { id: number; target: Element; x: number; y: number; /** Set once the sheet is the finger's. */ held: { from: number; height: number; at: number } | null; trail: Trail };
 
 const scrolledDown = (target: Element, surface: Element): boolean => {
   for (let one: Element | null = target; one; one = one === surface ? null : one.parentElement) if (one.scrollTop > 0) return true;
@@ -40,7 +38,7 @@ export function followPull(surface: HTMLElement, dim: HTMLElement | null, close:
   };
   const down = (event: PointerEvent) => {
     if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element) || event.target.closest(OWN_DRAG)) return;
-    pull = { id: event.pointerId, target: event.target, x: event.clientX, y: event.clientY, held: null, trail: [] };
+    pull = { id: event.pointerId, target: event.target, x: event.clientX, y: event.clientY, held: null, trail: new Trail() };
   };
   const move = (event: PointerEvent) => {
     if (!pull || event.pointerId !== pull.id) return;
@@ -63,7 +61,7 @@ export function followPull(surface: HTMLElement, dim: HTMLElement | null, close:
     // Past a tap's own slip the press under the finger is no press any more.
     if (by >= SLOP && !surface.hasPointerCapture(event.pointerId)) surface.setPointerCapture(event.pointerId);
     pull.held.at = Math.max(0, pull.held.from + by);
-    pull.trail = [...pull.trail.filter((one) => event.timeStamp - one.time <= FLING_MS), { at: pull.held.at, time: event.timeStamp }];
+    pull.trail.add(pull.held.at, event.timeStamp);
     place(pull.held.at, pull.held.height, "held");
   };
   const end = (event: PointerEvent) => {
@@ -71,11 +69,11 @@ export function followPull(surface: HTMLElement, dim: HTMLElement | null, close:
     const { held, trail } = pull;
     pull = null;
     if (!held) return;
-    const first = trail.find((one) => event.timeStamp - one.time <= FLING_MS);
-    const speed = first && event.timeStamp > first.time ? (held.at - first.at) / (event.timeStamp - first.time) : 0;
-    const closes = event.type === "pointerup" && (held.at > held.height * CLOSE_SHARE || (held.at > FLING_PX && speed > FLING_SPEED));
+    const closes = event.type === "pointerup" && (held.at > held.height * CLOSE_SHARE || trail.flung(held.at, event.timeStamp));
     place(closes ? held.at : 0, held.height, "rest");
-    if (closes) close();
+    if (!closes) return;
+    surface.dispatchEvent(new CustomEvent(SHEET_PULLED, { bubbles: true }));
+    close();
   };
   // The browser scrolls from touch moves, so the sheet's are refused it.
   const touch = (event: TouchEvent) => {
