@@ -3248,8 +3248,9 @@ impl Runtime {
         // The operator stopped its mission: its hooks hand it nothing, so a
         // prompt they type to it moves it alone. `hide inbox` still reads.
         let halted = matches!(command, Command::Pull { .. }) && self.halt_holds(&actor);
-        let queued =
-            queued.or_else(|| halted.then(|| serde_json::json!(mailbox::Intake::default())));
+        let queued = queued.or_else(|| {
+            halted.then(|| serde_json::json!(crate::delivery::mailbox::Intake::default()))
+        });
         let also_reads = self.node_exchanges(&actor, &command);
         // Pane agents register automatically once their session is observed
         // (`observe_unregistered_agents`), and the store's upkeep registers
