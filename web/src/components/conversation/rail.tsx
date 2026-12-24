@@ -242,7 +242,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
       <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 flex-col group-hover/letter:text-subtle-foreground">
         <p className="flex min-w-0 items-baseline gap-xs">
-          {shown ? <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground group-hover/letter:text-foreground" data-letter-peer="true">{shown}</span> : null}
+          {shown ? <span className={cn("pointer-events-auto min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground group-hover/letter:text-foreground", size === "phone" && PHONE_REACH)} data-letter-peer="true">{shown}</span> : null}
           <span className="flex min-w-0 shrink-0 items-baseline gap-xs" data-letter-meta="true">
             {pieces.map((piece, index) => (
               <Fragment key={index}>
@@ -285,6 +285,12 @@ export function RailLetterLine({ letter, tag, open, onToggle, link, name, note, 
   );
 }
 
+/**
+ * A session's name pressed on the phone: a touch target tall (`--size-touch-target`), its line where it stood. The name and what
+ * cuts it with `…` both take it, since what is cut is cut from the press too.
+ */
+export const PHONE_REACH = "-my-[calc((var(--size-touch-target)_-_1lh)_/_2)] py-[calc((var(--size-touch-target)_-_1lh)_/_2)]";
+
 /** Each end's mark on the rail: a check for a finished turn, a step's grey dot for one cut short, a red square for an ended program. */
 const END_MARK: Record<EndState, RailMark> = { done: "done", cut: "step", exited: "stopped" };
 
@@ -301,7 +307,7 @@ export function RailEnd({ end, name, link, size }: { end: SessionEnd; name?: Rea
   return (
     <RailItem mark={END_MARK[state]} link={link} size={size} data-conversation-end={state}>
       <p className="flex min-w-0 items-baseline gap-xs">
-        <span className="min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-end-session="true">{name ?? end.session.name}</span>
+        <span className={cn("min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground", size === "phone" && PHONE_REACH)} data-end-session="true">{name ?? end.session.name}</span>
         <span className="shrink-0" data-end-words="true">{words}</span>
         {end.atMs === null ? null : <ClockWords at={end.atMs} />}
       </p>

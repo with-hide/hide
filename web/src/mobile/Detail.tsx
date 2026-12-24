@@ -1,20 +1,21 @@
 import { ConnectionLine } from "./OfflineText";
-// One agent's detail on the phone (PRD mobile-companion B24-B28, D-18): the
-// row's head; the agent's conversation from its own transcript, the
+// One agent's detail on the phone (PRD mobile-companion B24-B28, D-18): its
+// head in two lines; the agent's conversation from its own transcript, the
 // operator's messages as ❯ blocks and the agent's Markdown at full width, with
 // older messages a pull to the top away; or the pane's recent rows read-only
 // in the terminal's colours, wrapped at the phone's width because the pane is
 // as wide as the desktop (a box-drawn rule is clipped to one line instead).
-// Conversation | Terminal switches between them while the pane has a conversation; a
+// The two small cells at the head's right switch between them while the pane has a conversation; a
 // pane without one shows its terminal alone. The quick keys and one-line
 // reply are on every detail, whatever its group.
 
 import { agentAdapter } from "../agentAdapters";
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
-import { CircleAlertIcon, MoonIcon } from "lucide-react";
+import { CircleAlertIcon, MessageSquareIcon, MoonIcon, TerminalIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
-import { useElapsed } from "../components/elapsed";
+import { createPortal } from "react-dom";
+import { Elapsed, useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
@@ -25,24 +26,25 @@ import type { AskLine } from "../components/open-asks";
 import { AnswerBand } from "../components/desk/post-menu";
 import { sessionAnswer } from "../deskQuote";
 import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
-import { Composer, PageHead, StatusStrip } from "./layout";
+import { Composer, PageHead } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
 import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
-import { FindBar, FindButton, useFindWriting } from "./FindBar";
+import { FindBar, FindButton } from "./FindBar";
 import { HeldKeyField } from "./HeldKeyField";
 import { QuickKeys } from "./QuickKeys";
 import { useTerminalKeys } from "./terminalKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
-import { LookCards, LookScreen, LooksList, lookOutputs } from "./Looks";
+import { LookCards, LookScreen, LooksChip, LooksList, lookOutputs } from "./Looks";
 import { viewsInOrder } from "../components/conversation/rows";
 import { ThreadView, type TurnViews } from "../components/desk/thread-view";
 import { lineHolding, threadFindCount } from "../threadView";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
 import type { DeskSessionRef } from "../desk";
-import { AskCardView, AskStrip } from "./AskCard";
+import { AskCardView } from "./AskCard";
+import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
@@ -107,13 +109,11 @@ function shownTab(detail: NonNullable<ReturnType<typeof usePhone.getState>["deta
  */
 const opensOnConversation = (agent: Pick<PhoneAgent, "device_label" | "agent_kind">): boolean => agent.device_label === null && agentAdapter(agent.agent_kind) !== undefined;
 
-/** A detail tab: drawn a control tall, pressed a touch target tall through the band its `after` adds above and below. */
-const TAB = "relative h-(--size-control) px-sm text-body after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']";
+/** A cell of the head's switch: a touch target wide, drawn a control tall and pressed a touch target tall through the band its `after` adds above and below. */
+const CELL = "relative h-(--size-control-lg) w-(--size-touch-target) rounded-sm px-none after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']";
 
 export function Detail({ onBack }: { onBack: () => void }) {
   const { t } = useInterfaceTranslation();
-  // Whether a reply is being written: the ask folds to one line above it then (Doop 06).
-  const [composing, setComposing] = useState(false);
   // The words being written, kept here so the bar keeps them as it moves between the conversation, which hands it its tray, and the other tabs.
   const [text, setText] = useState("");
   // The find bar over the conversation, on a computer that finds.
@@ -153,10 +153,13 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const answers = question !== null && question.agent === open && showsConversation ? question : null;
   const answerQuestion = (ask: AskLine | null) => {
     setQuestion(ask && open ? { agent: open, id: ask.id, text: ask.text } : null);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-phone-reply]")?.focus());
+    // Within the press: a phone's browser raises the keyboard for nothing later.
+    document.querySelector<HTMLElement>("[data-phone-reply]")?.focus();
   };
-  // The reply bar, every tab's; over the conversation it takes the tray the conversation hands it, directly over its field.
-  const bar = (tray: ReactNode) => (
+  // The reply bar, every half's, in the one place: what the conversation stands over it goes into `tray`, a place before it, so the
+  // bar is never drawn anew under a cursor when the conversation comes or gives way to the terminal.
+  const [tray, setTray] = useState<HTMLElement | null>(null);
+  const bar = (
     <ReplyBar
       text={text}
       setText={setText}
@@ -170,9 +173,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
       keys={onTerminal}
       ask={showsConversation ? (detail?.ask ?? null) : null}
       working={agent ? agentWorking(agent) : false}
-      onComposing={setComposing}
       onTerminal={() => setTab("terminal")}
-      tray={tray}
     />
   );
   const noteLine = note ? (
@@ -191,7 +192,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
     return (
       <main key="viewer" className="flex h-full flex-col" data-phone-detail={detail ? `${detail.key.device_id}|${detail.key.pane_id}` : ""}>
         <LookScreen look={viewing} rows={detail?.looks?.rows ?? []} back={back}>{noteLine}</LookScreen>
-        {bar(null)}
+        {bar}
       </main>
     );
   }
@@ -201,38 +202,24 @@ export function Detail({ onBack }: { onBack: () => void }) {
         back={{ label: t("mobile.list"), onClick: onBack, tag: "true" }}
         lead={agent ? <AgentLead agent={agent} /> : null}
         title={agent?.title ?? detail?.offList ?? ""}
-        line={agent ? <PlaceParts agent={agent} alone /> : null}
-        titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
-        action={finds && showsConversation ? <FindButton open={finding} onPress={() => setFinding(!finding)} /> : undefined}
+        action={(
+          // Over the line under it, so a press at the cells' lower edge is theirs.
+          <span className="relative flex items-center gap-xs">
+            {finds && showsConversation ? <FindButton last={false} open={finding} onPress={() => setFinding(!finding)} /> : null}
+            {hasConversation || hasLooks ? <ViewSwitch tab={tab} conversation={hasConversation} /> : null}
+          </span>
+        )}
       >
-        {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
-        {(hasConversation || hasLooks) && detail ? (
-          // The third line, the width of the head: each segment drawn a control tall and pressed a touch target tall (mission-131).
-          <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="mt-sm">
-            <TabsList className="grid w-full grid-flow-col auto-cols-fr" data-phone-views="">
-              {hasConversation ? (
-                <TabsTrigger value="conversation" className={TAB} data-phone-view="conversation">
-                  {t("mobile.tab.conversation")}
-                </TabsTrigger>
-              ) : null}
-              <TabsTrigger value="terminal" className={TAB} data-phone-view="terminal">
-                {t("mobile.tab.terminal")}
-              </TabsTrigger>
-              {hasLooks ? (
-                <TabsTrigger value="looks" className={cn(TAB, "gap-xs")} data-phone-view="looks">
-                  {t("mobile.tab.looks")}
-                  {unseen > 0 ? (
-                    <span className="inline-flex h-(--size-badge-height) min-w-(--size-badge-height) items-center justify-center rounded-full bg-warning px-xs font-mono text-micro text-status-foreground" data-phone-looks-unseen={unseen}>
-                      {unseen}
-                    </span>
-                  ) : null}
-                </TabsTrigger>
-              ) : null}
-            </TabsList>
-          </Tabs>
+        {detail ? (
+          <AgentLine agent={agent ?? null} state={!sleep}>
+            {agent && !sleep ? <DetailChildrenChip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
+            {hasLooks ? <LooksChip count={detail.looks!.rows.length} unseen={unseen > 0} on={tab === "looks"} onPress={() => setTab("looks")} data-phone-view="looks" data-state={tab === "looks" ? "active" : "inactive"} /> : null}
+            <DetailLinks agentKey={detail.key} />
+          </AgentLine>
         ) : null}
+        {/* As far under the chips as a finger that presses one, or the copy beside the place, reaches past its own line. */}
+        {agent ? <PhoneHumanTurn agent={agent} inset="mt-xl" /> : null}
       </PageHead>
-      {agent && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
       <ConnectionLine className="px-lg" />
       {noteLine}
       {finding && showsConversation ? <SessionFindBar onClose={() => setFinding(false)} /> : null}
@@ -246,15 +233,16 @@ export function Detail({ onBack }: { onBack: () => void }) {
       ) : !showsConversation ? (
         <Scrollback text={rows?.text ?? ""} more={rows?.more ?? false} lines={rows?.lines ?? 0} loading={!rows} alternateScreen={rows?.alternateScreen ?? false} conversation={hasConversation} />
       ) : (
-        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={composing ? null : (detail?.ask ?? null)} disabled={gone || offline || sleep !== null} bar={bar} />
+        <SessionConversation conversation={conversation} agent={agent ?? null} answering={answers?.id ?? null} onAnswer={answerQuestion} ask={detail?.ask ?? null} disabled={gone || offline || sleep !== null} tray={tray} />
       )}
-      {showsConversation ? null : bar(null)}
+      <OverBox place={setTray} />
+      {bar}
     </main>
   );
 }
 
 /**
- * The missions and pull requests this agent belongs to, one chip each after its project · branch, in the desktop pane header's
+ * The missions and pull requests this agent belongs to, one chip each on the head's second line, in the desktop pane header's
  * order (mission-131): the desktop's mission face (its mark, `!` for the operator's turn, `k/n`) and a pull request's state mark and
  * `#number`; the chip's name says the mission's title and a worker's step. A chip opens that page on its tab and closes the detail,
  * and the page's back opens this detail again (`goBack`). Nothing at all, not even its room, when the agent belongs to nothing.
@@ -269,7 +257,7 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   // Each chip sits inside a press area of a touch target's height, so a row of them stays light.
   const chip = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
   return (
-    <div className="flex min-w-0 flex-wrap gap-x-sm" data-phone-detail-links="true">
+    <div className="flex max-w-full min-w-0 shrink-0 flex-wrap gap-x-sm gap-y-xl" data-phone-detail-links="true">
       {links.missions.map(({ mission, node, turn }) => {
         const { done, total } = progress(mission);
         return (
@@ -305,20 +293,51 @@ function SessionFindBar({ onClose }: { onClose: () => void }) {
   return <FindBar count={(term) => threadFindCount(find, () => true, term, t)} onStep={findInConversation} onClose={onClose} />;
 }
 
-/** Where the agent stands, under the head (Doop 02, 09, 10): the state's word in its mark's colour, the row's line and how long ago it changed. */
-function AgentStrip({ agent }: { agent: PhoneAgent }) {
+/** The head's switch between the agent's conversation and its terminal, two small cells; neither is lit while 볼 것 stands. */
+function ViewSwitch({ tab, conversation }: { tab: DetailTab; conversation: boolean }) {
   const { t } = useInterfaceTranslation();
-  // The word that leads the row's line (`작업 중`, `자식 2개 기다림`) is the strip's word, so it is said once.
-  const parts = agent.line ? lineParts(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, agent.line) : null;
-  const line = parts ? [parts.text, parts.tail].filter(Boolean).join(" · ") || null : null;
-  // An agent asking the operator reads as their turn, not as the core's idle.
-  const word = parts?.lead ?? (agent.mark === "turn" ? t("agents.mark.turn") : statusText(t, agent.status_code));
-  // The children chip leads the strip, as it leads the desktop pane header's turn row.
-  return <StatusStrip lead={<DetailChildrenChip agent={agent} />} word={word} tone={STRIP_TONE[agent.mark] ?? "text-muted-foreground"} line={line} since={agentSince(agent)} />;
+  return (
+    <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)}>
+      <TabsList className="gap-none rounded-md" data-phone-views="">
+        {conversation ? <TabsTrigger value="conversation" className={CELL} aria-label={t("mobile.tab.conversation")} data-phone-view="conversation"><MessageSquareIcon aria-hidden="true" className="size-(--size-icon-lg)" /></TabsTrigger> : null}
+        <TabsTrigger value="terminal" className={CELL} aria-label={t("mobile.tab.terminal")} data-phone-view="terminal"><TerminalIcon aria-hidden="true" className="size-(--size-icon-lg)" /></TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
 }
 
-/** The strip's word takes the colour of the row's mark. */
-const STRIP_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
+/** The column the head's second line starts in: under the title, after the back button. */
+const HEAD_INSET = "ml-[calc(var(--size-touch-target)-var(--spacing-md)+var(--spacing-xs))]";
+
+/**
+ * The head's second line, the head's width: where the agent stands, the state's word in its mark's colour and how long ago it
+ * changed (`state`, not while it sleeps, which the page says), its chips (`children`), then its project · branch, which gives way
+ * first and is cut with `…`. A chip takes no more height than the words, its press reaching past the line, so one that comes or goes
+ * moves nothing under the head; those the line cannot hold go on under it, as far apart as two presses are tall.
+ */
+function AgentLine({ agent, state, children }: { agent: PhoneAgent | null; state: boolean; children: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const waiting = agent?.line ? lineParts(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, agent.line).lead : null;
+  // An agent asking the operator reads as their turn, not as the core's idle; one that waits for its children or for replies says so.
+  const word = agent && state ? (waiting ?? (agent.mark === "turn" ? t("agents.mark.turn") : statusText(t, agent.status_code))) : null;
+  return (
+    <div className={cn("-mt-xs flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xl text-body text-muted-foreground [&_button]:-my-md", HEAD_INSET)} data-phone-head-line="" data-phone-status={word ?? undefined}>
+      {agent && word ? <span className={cn("shrink-0", STATE_TONE[agent.mark])}>{word}</span> : null}
+      {agent && word ? <Elapsed since={agentSince(agent)} className="shrink-0 font-mono" /> : null}
+      {children}
+      {/* Where a few letters of it have no room it goes whole: they wrap under the empty first piece, out of the one line that shows. */}
+      {agent ? (
+        <span className="-my-xs flex h-(--size-control-sm) min-w-0 flex-1 basis-0 flex-wrap content-start overflow-hidden">
+          <span className="h-full w-0" />
+          <span className="flex h-full min-w-(--size-touch-target) flex-1 basis-0 items-center gap-xs">{word ? <span aria-hidden="true">·</span> : null}<PlaceParts agent={agent} alone /></span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The state's word takes the colour of the row's mark; a resting agent's is as quiet as its place. */
+const STATE_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
   going: "text-status-working",
   waiting: "text-status-working",
   turn: "text-warning",
@@ -472,7 +491,7 @@ const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions:
  * (`open_asks`), the Views not looked at yet (볼 것's list, opening on 볼 것) and what it still runs, a running child opening its
  * detail. A pull to the top reads the page before.
  */
-function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, bar }: { /** Null while it is being read; the reply box stands from then, so its arrival takes no words or keyboard away. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
+function SessionConversation({ conversation: read, agent, answering, onAnswer, ask, disabled, tray }: { /** Null while it is being read. */ conversation: Conversation | null; agent: PhoneAgent | null; answering: string | null; onAnswer: (ask: AskLine | null) => void; ask: PhoneAsk | null; disabled: boolean; /** The place over the reply bar where its tray stands (`OverBox`). */ tray: HTMLElement | null }) {
   const { t } = useInterfaceTranslation();
   const conversation = read ?? NOT_READ;
   const { before } = conversation;
@@ -533,7 +552,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
     if (target) openDetail(target);
   }, [agents, key, keys]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background" data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
+    <div className={cn(TALK_SHARE, "flex flex-col bg-background")} data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
       {capped ? <p className="shrink-0 px-lg py-xs text-center text-body text-muted-foreground" data-phone-message-limit={MAX_MESSAGES}>{t("mobile.messageLimit", { limit: MAX_MESSAGES })}</p> : null}
       <ThreadView
         job={null}
@@ -548,7 +567,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         reading={read === null}
         bots={bots}
         composer={null}
-        inputBox={bar}
+        inputBox={(over) => (tray ? createPortal(over, tray) : null)}
         ask={ask && !apart ? <AskCard ask={ask} disabled={disabled} /> : null}
         found={found}
         onLatest={apart ? readLatest : undefined}
@@ -626,15 +645,9 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onComposing, onTerminal, tray }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void; tray: ReactNode }) {
+function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about, offline, keys, ask, working, onTerminal }: { text: string; setText: (text: string) => void; /** The question the reply answers (`답하기`), over the field. */ answers: { text: string } | null; onAnswers: (ask: null) => void; onAnswered: () => void; /** Nobody is there to reply to: the agent is gone or sleeps. */ ended: boolean; about: { name: string; kind: LookKind } | null; offline: boolean; keys: boolean; ask: PhoneAsk | null; working: boolean; onTerminal: () => void }) {
   const { t } = useInterfaceTranslation();
   const disabled = ended || offline;
-  const [composing, setComposingHere] = useState(false);
-  const finding = useFindWriting();
-  const setComposing = (next: boolean) => {
-    setComposingHere(next);
-    onComposing(next);
-  };
   const pending = usePhone((s) => s.pendingInput);
   const stopWaits = usePhone((s) => s.stopWaits);
   const error = usePhone((s) => s.inputError);
@@ -667,10 +680,9 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
   const chords = usePhone((s) => s.terminalChords);
   const holding = useTerminalKeys((s) => s.held.length > 0);
   return (
-    <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-xs">
-      {ask && composing ? <div className="-mx-lg -mt-xs mb-xs"><AskStrip ask={ask} /></div> : null}
+    <BoxFoot className={keys ? "pt-xs" : undefined}>
       {keys ? <QuickKeys disabled={disabled} /> : null}
-      <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
+      <div className={cn("pb-md", keys && "mt-sm")}>
         {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
         {leftover ? (
           <div className="mb-xs">
@@ -684,8 +696,6 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {/* The conversation's tray stands directly over the field while reading, and steps aside while the keyboard is up, for this field or the find's, so the conversation stays readable. */}
-        {composing || finding ? null : tray}
         <div className="relative min-w-0">
         <Composer
           value={text}
@@ -697,15 +707,13 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
           }
           disabled={ended}
           away={offline}
-          over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} onFocus={() => setComposing(true)} onBlur={() => setComposing(false)} /> } : undefined}
+          over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} /> } : undefined}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
             "aria-label": t("mobile.reply"),
             "aria-invalid": tooLong || undefined,
             "data-phone-reply": "true",
-            onFocus: () => setComposing(true),
-            onBlur: () => setComposing(false),
           }}
           send={{ "data-phone-send": "true" }}
           onStop={queues && working && !ask ? () => sendInterrupt() : undefined}
@@ -718,6 +726,6 @@ function ReplyBar({ text, setText, answers, onAnswers, onAnswered, ended, about,
           {noticeText(t, shown)}
         </p>
       ) : null}
-    </footer>
+    </BoxFoot>
   );
 }

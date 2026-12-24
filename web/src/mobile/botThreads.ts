@@ -58,7 +58,7 @@ export function boxKey(box: BotBox): string {
 
 type Waiting =
   | { kind: "after"; thread: number; cursor: number }
-  | { kind: "read"; thread: number; before: number | null; refresh: boolean; rowsRev: number | null }
+  | { kind: "read"; thread: number; before: number | null; refresh: boolean; rowsRev: number | null; /** The held pages, which end before the thread does, give way to the page read. */ anew?: true }
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
   | { kind: "threads"; settle: (page: PhoneThreadsPage | null) => void }
@@ -157,6 +157,11 @@ export function readThread(thread: number, before: number | null = null, refresh
   const held = heldPage(thread);
   if (before !== null && held) patch({ [held.slot]: { ...held.page, olderReading: true, olderFailed: false } });
   return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before, refresh: false, rowsRev: talkOf(thread)?.rowsRev ?? null });
+}
+
+/** Reads the newest page in place of the held ones, which end before the thread does (`newer`): the way back to its end. */
+export function readNewest(thread: number): boolean {
+  return call(requestId(), { read: { thread } }, { kind: "read", thread, before: null, refresh: false, rowsRev: talkOf(thread)?.rowsRev ?? null, anew: true });
 }
 
 /**
@@ -557,7 +562,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       const held = heldPage(pending.thread);
       if (frame.ok) keepStarted(pending.thread, frame.value as PhoneThreadPage, pending.rowsRev);
       else if (frame.code === "thread_not_found") dropRow(pending.thread);
-      if (held) patch({ [held.slot]: pending.before !== null ? olderPage(held.page, frame) : newestPage(held.page, frame) });
+      if (held) patch({ [held.slot]: pending.before !== null ? olderPage(held.page, frame) : newestPage(pending.anew && frame.ok && held.page.page ? { ...held.page, page: { ...held.page.page, newer: false } } : held.page, frame) });
       if (pending.before === null && pending.refresh && (state.threadOpen === pending.thread || held?.slot === "botTalk")) readThread(pending.thread);
       return;
     }

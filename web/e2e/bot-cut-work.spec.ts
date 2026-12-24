@@ -78,6 +78,7 @@ test("work a killed Hide cut is one question in its thread, over the main box an
     context = paired.context;
     const { phone } = paired;
     await phone.locator('[data-phone-bot="hide"] button').tap();
+    await phone.locator("[data-desk-checks-head]").tap();
     await expect(phone.locator("[data-desk-checks] [data-desk-check-question]")).toHaveText(QUESTION);
     await screenshot(phone, "cut-checks-phone");
     await phone.locator("[data-desk-checks] [data-desk-check-open]").tap();
