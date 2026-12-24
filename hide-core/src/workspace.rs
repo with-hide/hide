@@ -50,8 +50,8 @@ pub fn local_device(
         agent_count: 0,
         test: None,
         host: crate::model::DeviceHostSnapshot {
-            consent: "this_machine".to_owned(),
-            state: "ready".to_owned(),
+            consent: crate::model::HostConsentState::ThisMachine,
+            state: crate::model::DeviceHostState::Ready,
             platform: Some(format!(
                 "{} {}",
                 std::env::consts::OS,
@@ -145,6 +145,7 @@ pub fn registration(
         path: path::to_wire_lossy(&path),
         device_id: device_id.to_owned(),
         pinned: false,
+        temporary: None,
     })
 }
 

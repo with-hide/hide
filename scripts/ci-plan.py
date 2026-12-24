@@ -157,12 +157,15 @@ PEER_LINK_CONTRACT = "contracts/peer-link.json"
 # in its source (`include_str!`), so a change to it is a change to that crate,
 # and the packaging scripts read it too (READERS, MACOS_LANE_INPUTS).
 APP_IDENTITY_CONTRACT = "contracts/app-identity.json"
-# What `cargo deny` reads (`scripts/verify-cargo.sh deny`): a pull request
-# that changes one has every crate's license and the advisory database
-# checked in its Rust lane. The nightly checks too, and finds an advisory
-# published against a crate main already has; main's push run does not, so a
-# new advisory never stops merges (CONTRIBUTING.md, CI gates).
-DENY_PATHS = ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh")
+# What `cargo deny` (`scripts/verify-cargo.sh deny`) and the npm audit
+# (`scripts/audit-shipped-packages.py`) read: a pull request that changes one
+# has every crate's license and the advisory database checked in its Rust
+# lane, and the npm packages that ship in `checks`. The nightly checks too, and
+# finds an advisory published against a package main already has; main's push
+# run does not, so a new advisory never stops merges (CONTRIBUTING.md, CI
+# gates).
+DENY_PATHS = ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh",
+              "pnpm-lock.yaml", "pnpm-workspace.yaml", "scripts/audit-shipped-packages.py")
 # The WSL device lane (`wsl-device.yml`) connects a real WSL 2 distribution
 # through `wsl.exe`, and the runner's own OpenSSH Server and an sshd in that
 # distribution over Windows' own `ssh.exe`: the crates the links cross (the
@@ -185,10 +188,12 @@ WSL_CRATE_FILES = (
 # The vt lane builds the terminal parser, whose Zig build differs by system,
 # and runs the pane holder's tests, since the holder links the parser and its
 # tests start it on all three systems (docs/TESTING.md, The pane holder); the
-# holder's version folders and a state folder's pane records are hide-kit
-# code those tests check.
+# holder's version folders, a state folder's pane records and its bots' rooms
+# are hide-kit code those tests check, and an agent held in a room
+# (`hide-holder/tests/it/desk/`) hide-desk's.
 VT_CRATES = {"hide-vt", "hide-holder", "hide-holder-protocol"}
-VT_CRATE_FILES = ("hide-kit/src/holders.rs", "hide-kit/src/panes.rs")
+VT_CRATE_FILES = ("hide-kit/src/holders.rs", "hide-kit/src/panes.rs", "hide-kit/src/panes/rooms.rs", "hide-desk/src/host.rs",
+                  "hide-desk/src/rpc.rs", "hide-desk/src/session.rs", "hide-desk/src/read_ahead.rs")
 # The node's holder code and the node the holder restart lane drives
 # (`holder-restart.yml`); with the holder's crates and VT_CRATE_FILES, the
 # crate paths that plan it.
@@ -267,12 +272,14 @@ READERS = (
     # The contracts a test holds the code to; the code does not read them.
     # hide-core's memory_hook test reads the WebSocket schema, and hided's
     # desktop notices test holds a handed notice's codes and length to it.
-    # The web shell's types are generated from it by hand (`gen:types`) and
-    # committed, so no web lane reads it.
-    ("contracts/hided-ws.schema.json", {"rust"}, {"hide-core", "hided"}),
-    # hide-core's `model::wire_enum_tests`, and web/src/userTurn.test.ts,
-    # prMark.test.ts.
-    ("contracts/snapshot-wire-enums.json", {"rust", "checks"}, {"hide-core"}),
+    # The web shell's types are generated from it (`gen:types`) and committed,
+    # and web/scripts/gen-types.test.mjs holds them to it.
+    ("contracts/hided-ws.schema.json", {"rust", "checks"}, {"hide-core", "hided"}),
+    # hide-core's `schema` test, and web/scripts/gen-types.test.mjs.
+    ("contracts/snapshot-types.schema.json", {"rust", "checks"}, {"hide-core"}),
+    # hide-core's `agent_state::notice_table` tests, and
+    # web/src/noticeSurfaces.test.ts.
+    ("contracts/notice-surfaces.json", {"rust", "checks"}, {"hide-core"}),
     # hide-agent-adapter's contract test; web/src/agentAdapters.ts imports it
     # into the shell, which plans what a web shell file plans.
     ("contracts/agent-adapters.json", {"rust", "checks", "web-e2e"}, {"hide-agent-adapter"}),
@@ -283,10 +290,11 @@ READERS = (
     ("hide-agent-hooks/tests/fixtures/bell-prompt-identity.json", {"policy"}, set()),
     # hide-agent-adapter's contract test.
     ("contracts/usage-coverage.json", {"rust"}, {"hide-agent-adapter"}),
-    # desktop/scripts/device-helpers.mjs reads the device kit contract, and
-    # its tests run in the desktop unit suite; `classify` plans hide-node's
-    # lanes for it.
-    (DEVICE_KIT_CONTRACT, {"checks", "windows-check"}, set()),
+    # desktop/scripts/device-helpers.mjs reads the device kit contract (tested
+    # by the desktop unit suite), and site/tests/cli-install.test.mjs holds the
+    # CLI-only installers to its format, manifest and asset pattern (`docs` and
+    # `windows-check`); `classify` plans hide-node's lanes for it.
+    (DEVICE_KIT_CONTRACT, {"checks", "windows-check", "docs"}, set()),
     # desktop/scripts/app-identity.mjs reads the app identity contract, and
     # its test runs in the desktop unit suite; `classify` plans hide-kit's
     # lanes for it.
@@ -317,7 +325,7 @@ MACOS_LANE_INPUTS = {
             "desktop/playwright.config.ts", "desktop/vitest.config.ts", "desktop/scripts/build.mjs",
             # global-setup.ts -> fused-electron.ts applies the shipped fuses.
             "desktop/scripts/fuses.mjs", "desktop/scripts/fuses.d.mts",
-            "web/src/*", "web/public/*", "web/index.html", "web/e2e/*", "web/vite.config.ts",
+            "web/src/*", "web/test/*", "web/public/*", "web/index.html", "web/e2e/*", "web/vite.config.ts",
             "contracts/agent-adapters.json",
         ),
         # The app never loads the phone page; web specs run only in web-e2e.
@@ -334,7 +342,7 @@ MACOS_LANE_INPUTS = {
             "contracts/conpty.json", "contracts/device-kits.json", APP_IDENTITY_CONTRACT, "scripts/fetch-conpty.py",
             "scripts/verify-cargo.sh", "scripts/verify-web.sh", "scripts/toolchain-env.sh", "scripts/package-e2e.sh", "scripts/package-e2e-report.py",
             "hided/build.rs", "hided/src/cli.rs", "hide-kit/*", "hide-agent-hooks/*",
-            "desktop/src/main/updater*", "scripts/check-release-assets.mjs", "desktop/e2e/packaged-*",
+            "desktop/src/main/updater*", "desktop/src/main/signedFeed*", "scripts/check-release-assets.mjs", "scripts/update-signature.*", "desktop/e2e/packaged-*",
         ),
     },
 }
@@ -675,13 +683,16 @@ def item_end(tokens, opener, scan):
 
 class Change:
     """A pull request's change read from git: each Rust file's text on both
-    sides and the line ranges its hunks replace."""
+    sides and the line ranges its hunks replace. The prefixes are named, so a
+    clone's `diff.noprefix` or `diff.mnemonicPrefix` cannot move the names
+    the headers are read by."""
 
     def __init__(self, base, head, root=ROOT):
         self.base, self.head, self.root = base, head, root
         self.hunks, self.texts, self.modules = {}, {}, {}
         raw = subprocess.check_output(
-            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", base, head, "--", "*.rs"],
+            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+             base, head, "--", "*.rs"],
             cwd=root, stderr=subprocess.PIPE,
         ).decode("utf-8", errors="replace")
         name = None
@@ -912,7 +923,8 @@ def windows_lanes(status, name, crates, root=ROOT, change=None):
     path = PurePosixPath(name)
     lanes, _, _ = classify(path, status, crates, root) if status in ("A", "M", "D") else (None, None, None)
     rust = (name == "Cargo.lock" or (lanes is not None and (
-        path.parts[0] in crates or path.parts[:2] == ("vendor", "portable-pty"))))
+        path.parts[0] in crates
+        or path.parts[:2] in (("vendor", "portable-pty"), ("vendor", "whisper-rs-sys")))))
     if rust:
         return own - set(RUST_WINDOWS_OFF), why
     return own, why
@@ -973,6 +985,7 @@ POLICY_ONLY = (
     # The contribution intake: forms, the approved list and the gate that reads it.
     ".github/ISSUE_TEMPLATE/*", ".github/DISCUSSION_TEMPLATE/*", ".github/APPROVED_CONTRIBUTORS",
     "scripts/tests/*",
+    "scripts/run-script-tests.py",
     # Scripts only `policy`, another workflow or nobody runs.
     "scripts/check-capability-readers-off-lock.sh",
     "scripts/check-harness-ignore-anchor.sh",
@@ -980,6 +993,7 @@ POLICY_ONLY = (
     "scripts/check-iroh-stays-behind-the-seam.py",
     "scripts/check-code-host-seam.py",
     "scripts/check-timed-waits.py", "scripts/timed-waits-baseline.json",
+    "scripts/check-poisoned-locks.py",
     "scripts/check-ai-prompt-language.py", "scripts/check-pr-screenshots.py",
     "scripts/check-agent-screen-rules.py", "scripts/check-device-kits-single-source.py",
     "scripts/check-agent-folders.sh", "scripts/check-docs.py",
@@ -1097,6 +1111,7 @@ HELP_SOURCES = (
     "hided/src/automation_cli.rs",
     "hided/src/session_cli.rs",
     "hided/src/thread_cli.rs",
+    "hided/src/app_cli.rs",
     "hided/src/device_cli.rs",
     "hided/src/phone_cli.rs",
     "hided/src/access_cli.rs",
@@ -1112,6 +1127,11 @@ NAMED_LANES = (
     # and the Rust module scanner it reads a crate's test modules with.
     ("scripts/ci-repeat.py", {"repeat"}),
     ("scripts/rust_scan.py", {"repeat"}),
+    # The lines of each test of a spec, which the repeat lane's count reads to
+    # leave out a known flaky test whose own lines did not change, and its
+    # unit test, which the web package's Vitest runs in `checks`.
+    ("web/scripts/e2e-test-lines.mjs", {"repeat", "checks"}),
+    ("web/scripts/e2e-test-lines.test.mjs", {"checks"}),
     # The vt lane's own scripts; `prepare-vt-inputs.py`, which every Rust lane
     # runs through `verify-cargo.sh`, plans every lane.
     ("scripts/check-vt-build-refusals.sh", {"vt"}),
@@ -1176,6 +1196,7 @@ NAMED_LANES = (
     ("web/eslint-rules/*", {"checks"}),
     ("web/scripts/check-e2e-test-size.mjs", {"checks"}),
     ("web/scripts/gen-types.mjs", {"checks", "web-e2e"}),
+    ("web/scripts/gen-types.test.mjs", {"checks"}),
     # `vite build` in `checks` and in the web and desktop e2e builds (Linux,
     # Windows, macOS), and its `test` block is vitest's in `checks` and
     # `windows check`.
@@ -1194,6 +1215,8 @@ NAMED_LANES = (
     ("desktop/scripts/fuses.mjs", {"checks", "windows-desktop"}),
     ("desktop/scripts/fuses.d.mts", {"checks", "windows-desktop"}),
     ("desktop/scripts/installers.mjs", {"checks"}),
+    # Bundled into the desktop host, whose updater checks an update with it; the packaged update test signs its feed with it.
+    ("scripts/update-signature.*", {"checks", "windows-desktop"}),
     ("desktop/scripts/macos-signing.mjs", {"checks"}),
     ("desktop/scripts/release-binaries.mjs", {"checks"}),
     ("desktop/scripts/smoke-windows-installer.mjs", {"checks"}),
@@ -1293,6 +1316,10 @@ def classify(path, status, crates, root):
         # design-contract.yml checks the library; no pr.yml lane reads it.
         return set(), f"design library: {path}", set()
     if parts[0] == "site":
+        # The Windows CLI install script and its test run in `windows-check`
+        # besides the site's `docs` lane.
+        if path.as_posix() in ("site/public/cli.ps1", "site/tests/cli-install.test.mjs"):
+            return set(DOCS_LANES) | {"windows-check"}, f"site Windows CLI installer: {path}", set()
         # One Astro project: the landing page in `public/` and the user docs, built by `docs`.
         return set(DOCS_LANES), f"site: {path}", set()
     if is_unit_test(path.as_posix()):
@@ -1301,6 +1328,9 @@ def classify(path, status, crates, root):
     if parts[:2] == ("vendor", "portable-pty"):
         # The root manifest patches it in for the holder, its one user.
         crate = crates.get("hide-holder")
+    if parts[:2] == ("vendor", "whisper-rs-sys"):
+        # The root manifest patches it in for hide-voice, its one user.
+        crate = crates.get("hide-voice")
     if path.as_posix() == DEVICE_KIT_CONTRACT:
         crate = crates.get("hide-node")
     if path.as_posix() == PEER_LINK_CONTRACT:
@@ -1355,7 +1385,9 @@ def classify(path, status, crates, root):
             # The phone app's static sources: only its own build reads them
             # (`web/scripts/build-phone.mjs`), and the desktop app never does.
             return {"checks", "web-e2e"}, f"phone app sources: {path}", set()
-        if parts[1] in ("src", "public") or path.as_posix() == "web/index.html":
+        # `web/test/` holds what the unit tests share: the gallery imports it, and
+        # Tailwind's web-root scan reads it, as they do `web/src`.
+        if parts[1] in ("src", "public", "test") or path.as_posix() == "web/index.html":
             lanes = {"checks", "web-e2e"}
             # The user docs build their live parts from the shell's own components; a unit
             # test is not among them.
@@ -1602,10 +1634,14 @@ def still_stands(verified, base, head, entries, crates, root=ROOT):
 
 
 def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None, nightly_agent_checks=False,
-         body_edit=False):
+         body_edit=False, branch_commit=False):
     """The lanes for base..head. `last_green` answers the commits of the pull
     request's latest green run, or raises; None skips the reuse check.
-    `body_edit` is a run started by an edit of the pull request's body."""
+    `body_edit` is a run started by an edit of the pull request's body.
+    `branch_commit` is the agent pins job's dispatch on its pull request's
+    branch (agent-pins.yml), whose pull request run GitHub holds for approval: the
+    branch is one commit on the base the pull request goes into, so that
+    commit's change is the pull request's and plans as one does."""
     if nightly_agent_checks:
         if event not in ("schedule", "workflow_dispatch"):
             raise ValueError("only nightly's scheduled or dispatched call can own the agent checks")
@@ -1637,7 +1673,7 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
             # Rust lane runs the whole workspace and needs no package list.
             reason = f"crate graph unavailable: {error}"
             return every_system(select([], {}, root, reason), [reason])
-    if event != "pull_request":
+    if event != "pull_request" and not branch_commit:
         result = select([], crates, root, f"{event}: every lane runs on main")
         result["deny"] = event != "push"
         return every_system(result, [f"{event}: every macOS and Windows job runs"])
@@ -1647,8 +1683,8 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
         parents = subprocess.check_output(
             ["git", "rev-list", "--parents", "-n", "1", head], cwd=root, text=True, stderr=subprocess.PIPE
         ).split()
-        if len(parents) != 3:
-            raise ValueError(f"{head} is not a merge commit")
+        if len(parents) != (2 if branch_commit else 3):
+            raise ValueError(f"{head} is not {'one commit on its base' if branch_commit else 'a merge commit'}")
         entries = changed_entries(base, head, root)
         change = Change(base, head, root)
     except (subprocess.CalledProcessError, UnicodeDecodeError, ValueError) as error:
@@ -1656,6 +1692,8 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
         reason = f"comparison unavailable: {error_detail(error)}"
         return every_system(select([], crates, root, reason), [reason])
     result = select(entries, crates, root)
+    if branch_commit:
+        return pull_request_systems(result, entries, crates, root, change)
     result["commits"] = {"base": parents[1], "head": parents[2]}
     # `policy` alone is what a reuse plans; nothing to save. A body edit still
     # asks which head the last green run checked, for `body_only` below.
@@ -1842,6 +1880,8 @@ def main():
                              help="the run was started by an edit of the pull request's body")
     plan_parser.add_argument("--nightly-agent-checks", choices=("true", "false"), default="false",
                              help="nightly owns agy and the journey in its direct jobs")
+    plan_parser.add_argument("--branch-commit", choices=("true", "false"), default="false",
+                             help="the agent pins job's dispatch: plan the branch's one commit as a pull request")
     plan_parser.add_argument("--record", type=Path, help="write the plan record a pull request's next run reads here")
     sub.add_parser("aggregate", help="check toJSON(needs), read from NEEDS")
     scope_parser = sub.add_parser("nightly-scope", help="write what one nightly run does as job outputs")
@@ -1880,7 +1920,8 @@ def main():
             def last_green():
                 return last_green_run(repo, pull["number"], head_repo, pull["head"]["ref"], run_id)
         result = plan(args.event, args.base, args.head, draft=draft, last_green=last_green,
-                      nightly_agent_checks=args.nightly_agent_checks == "true", body_edit=args.body_edit == "true")
+                      nightly_agent_checks=args.nightly_agent_checks == "true", body_edit=args.body_edit == "true",
+                      branch_commit=args.branch_commit == "true")
         print(json.dumps(result, indent=2))
         if args.record and pull is not None and not draft:
             args.record.write_text(json.dumps(plan_record(result, pull["number"], run_id), indent=2) + "\n", encoding="utf-8")

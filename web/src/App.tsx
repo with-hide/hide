@@ -11,6 +11,7 @@ import { pruneDrafts, settleDraft } from "./editor/draft";
 import { ConnectionBadge } from "./badge";
 import { configureFileBytes } from "./fileBytes";
 import { installKeyboard, observeRecent, reconcileHeldCycle } from "./keyboard";
+import { deskPlace, observeThreadRoom, observeThreadVisit } from "./areaCycle";
 import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
@@ -23,7 +24,7 @@ import { QuickAdd } from "./QuickAdd";
 import { Palette } from "./Palette";
 import { usePracticeChannel } from "./practice/channel";
 import { installProbe, probeEnabled } from "./probe";
-import { configurePlaceVisits, expectPlace, expectSurface, focusSignature } from "./recent";
+import { configurePlaceVisits, expectPlace, expectSurface, focusSignature, placeKey } from "./recent";
 import { FirstRunWizard } from "./FirstRunWizard";
 import { WhatsNewHost } from "./components/whats-new";
 import { useAgentNotifications } from "./agentNotices";
@@ -35,7 +36,7 @@ import { SettingsGate } from "./SettingsSheet";
 import { StartPanelHost } from "./StartPanel";
 import { GroupNameDialog } from "./AgentGroupControls";
 import { InlineStartHost } from "./AgentTabStart";
-import { FONT_SIZE_BASE, usableAccent, usableFontSize, usableTerminalFontFamily, usableTerminalFontSize } from "./settings";
+import { usableTerminalFontFamily, usableTerminalFontSize } from "./settings";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { Sidebar } from "./sidebar";
 import { RemoteStage } from "./RemoteStage";
@@ -43,7 +44,7 @@ import { TitleRow } from "./TitleRow";
 import { holdsCommandKey, hostBridge, readEditorAvailability } from "./host";
 import { RegionFailed, RenderBoundary, ShellFailed, SidebarFailed, TitleRowFailed } from "./RenderBoundary";
 import { focusedRemoteDevice, frontCheckout } from "./snapshot";
-import { OPEN_ANSWER_TIMEOUT_MS, openingProgress, startupScreen, waitingForSavedWorkspace } from "./navigation";
+import { arrivedPane, OPEN_ANSWER_TIMEOUT_MS, openingProgress, startupScreen, waitingForSavedWorkspace } from "./navigation";
 import { START_ANSWER_TIMEOUT_MS } from "./startAnswer";
 import { useShellStore } from "./store";
 import { remoteBridge } from "./remoteView";
@@ -51,9 +52,8 @@ import { shownGuestPane, takeComputerWork } from "./computerWork";
 import { takeProgramCopy } from "./clipboard";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { WorkspaceDialogs, WorkspaceNotices } from "./WorkspaceDialogs";
-import { applyEditorTheme } from "./editor/theme";
-import { applyTerminalFontFamily, applyTerminalFontSize, applyTerminalTheme, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
-import { PALETTE_HIDE_CLASS, primaryValue, readColorTheme, readTheme, resolveTheme } from "./theme";
+import { applyTerminalFontFamily, applyTerminalFontSize, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, settleLastScreens, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
+import { useAppearance } from "./appearance";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useUsageWindowHint } from "./components/usage";
 import { useUiStore } from "./ui";
@@ -64,6 +64,7 @@ import { AutomationScreen } from "./AutomationScreen";
 import { configureAccessCalls } from "./accessCall";
 import { configureAutomationCalls } from "./automationCall";
 import { configureDeskThreadCalls } from "./deskThreadCall";
+import { configureVoice } from "./voice/dictation";
 import { configureGuestCloseCalls } from "./guestCloseCall";
 import { OpeningStatus } from "./OpeningStatus";
 import { LinkOpenContext, type LinkOpener } from "./linkOpen";
@@ -129,6 +130,7 @@ export function App() {
         feedChunks(chunks);
       },
       onCopy: (copy) => void takeProgramCopy(copy, { inFront: document.hasFocus(), shows: terminalShown }, actions.copyText, (message) => useShellStore.getState().noteDiagnostic(message)),
+      onThreadCalled: (thread, bot) => actions.openDeskThread(thread, bot ?? undefined),
     });
     dispatchRef.current = session.dispatch;
     socketOpenRef.current = session.open;
@@ -138,6 +140,8 @@ export function App() {
     configureAccessCalls(session.dispatch);
     configureGuestCloseCalls(session.dispatch);
     configurePlaceVisits(actions.placeVisit);
+    // Dictation speaks to this window's own daemon through its actions, its audio on the same socket.
+    configureVoice({ events: actions, sendAudio: session.sendBinary });
     const keyboard = installKeyboard(actions);
     // Which machine's screen this window shows, told to each new connection;
     // an action that changes it tells it after its own events.
@@ -159,8 +163,11 @@ export function App() {
     // state. The operator's next press or click ends a commit's wait.
     // Focus that lands outside both areas (the sidebar, a palette) is not a
     // move between surfaces.
+    // In a Hide Bot thread's left, the keyboard going into one of its items (the session there, a tab of its desk) is
+    // that item's visit in the thread's order; its list and file tree are where one is picked, never one.
     const observeFocus = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.closest("[data-agent-area], [data-view-area]")) observeRecent(useShellStore.getState().rest, true);
+      if (event.target instanceof Element && !event.target.closest("[data-desk-tool-column]")) observeThreadVisit(useShellStore.getState().rest);
     };
     // A chord the shell answered (the next cycle) and a bare modifier are
     // not the operator acting on the surface a commit is bringing forward.
@@ -183,16 +190,22 @@ export function App() {
     // state, so the page's screen and where it stands are watched here.
     const unsubscribeScreen = useUiStore.subscribe((state, previous) => {
       const moved = state.screen !== previous.screen
+        // Each bot's room and each thread at its right is a place of its own; a move to another one while Desk is in front is a visit.
+        || (state.screen?.kind === "desk" && placeKey(deskPlace(state.deskRoom)) !== placeKey(deskPlace(previous.deskRoom)))
         || state.missions.selected !== previous.missions.selected
         || state.automations.selected !== previous.automations.selected
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
+      if (state.deskRoom !== previous.deskRoom) observeThreadRoom(useShellStore.getState().rest, state.deskRoom, previous.deskRoom);
+      // A held thread cycle ends with its thread at the right, and a session it holds leaves with its line.
+      if (state.cycle?.kind === "thread" && (state.deskRoom !== previous.deskRoom || state.screen !== previous.screen)) state.setCycle(reconcileHeldCycle(state.cycle, useShellStore.getState().rest));
     });
     // A failure the operator can act on is a notice rather than only a diagnostic (design 13); it is raised
     // before the rest of this subscriber runs, as it always was.
     const unsubscribeNotices = watchErrorNotices();
     const unsubscribe = useShellStore.subscribe((state, previous) => {
+      if (state.rest !== previous.rest || state.connection !== previous.connection || state.coreLink !== previous.coreLink) settleLastScreens();
       if (state.rest === previous.rest) return;
       // A terminal lives as long as the core streams its pane; released or
       // vanished panes lose theirs here, never on a tab switch (D-05).
@@ -218,8 +231,12 @@ export function App() {
         expectSurface(null);
         expectPlace(null);
       }
+      // A tab that leaves the desk of the thread a held cycle walks leaves its candidates too.
+      const held = useUiStore.getState().cycle;
+      if (held?.kind === "thread" && state.rest?.desk_view !== previous.rest?.desk_view) useUiStore.getState().setCycle(reconcileHeldCycle(held, state.rest));
       if (state.rest?.navigator === previous.rest?.navigator && state.rest?.workspace_view === previous.rest?.workspace_view && state.rest?.focused === previous.rest?.focused) return;
-      observeRecent(state.rest, focusSignature(state.rest) !== focusSignature(previous.rest));
+      const moved = focusSignature(state.rest) !== focusSignature(previous.rest);
+      observeRecent(state.rest, moved);
       const cycle = useUiStore.getState().cycle;
       if (cycle) useUiStore.getState().setCycle(reconcileHeldCycle(cycle, state.rest));
     });
@@ -242,56 +259,17 @@ export function App() {
       keyboard();
       windowScreen();
       configurePlaceVisits(() => {});
+      configureVoice(null);
       socketOpenRef.current = () => false;
       session.close();
     };
   }, [actions]);
 
-  // Appearance is the core's: the stored accent drives the primary token and
-  // the stored interface size scales the interface text tokens, so a reload
-  // restores both from the snapshot (B4). A value outside what the sheet
-  // offers leaves the token default rather than drawing a guess.
-  const accentHex = useShellStore((s) => usableAccent(s.rest?.ui_state?.accent_hex));
-  const fontSize = useShellStore((s) => usableFontSize(s.rest?.ui_state?.font_size));
-  useEffect(() => {
-    const root = document.documentElement.style;
-    const primary = primaryValue(accentHex);
-    if (primary) root.setProperty("--primary", primary);
-    else root.removeProperty("--primary");
-    if (fontSize) root.setProperty("--interface-scale", String(fontSize / FONT_SIZE_BASE));
-    else root.removeProperty("--interface-scale");
-  }, [accentHex, fontSize]);
+  useAppearance();
   const terminalFontSize = useShellStore((s) => usableTerminalFontSize(s.rest?.ui_state?.terminal_font_size));
   useEffect(() => applyTerminalFontSize(terminalFontSize), [terminalFontSize]);
   const terminalFontFamily = useShellStore((s) => usableTerminalFontFamily(s.rest?.ui_state?.terminal_font_family));
   useEffect(() => applyTerminalFontFamily(terminalFontFamily), [terminalFontFamily]);
-
-  // The theme is the core's too (D-14, D-15): System follows the OS
-  // appearance while it changes, and the terminals are re-colored in place.
-  // The color theme rides on the same root as one more class
-  // (hide-color-theme D-10), so a change of either re-colors once.
-  const storedTheme = useShellStore((s) => s.rest?.ui_state?.theme);
-  const storedColorTheme = useShellStore((s) => s.rest?.ui_state?.color_theme);
-  useEffect(() => {
-    const { choice, unknown } = readTheme(storedTheme);
-    if (unknown) useShellStore.getState().noteDiagnostic("ui_state.theme is not one this page knows; Dark is shown");
-    const palette = readColorTheme(storedColorTheme);
-    if (palette.unknown) useShellStore.getState().noteDiagnostic("ui_state.color_theme is not one this page knows; Hide is shown");
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const theme = resolveTheme(choice, query.matches);
-      const root = document.documentElement.classList;
-      root.toggle("dark", theme === "dark");
-      root.toggle("light", theme === "light");
-      root.toggle(PALETTE_HIDE_CLASS, palette.choice === "hide");
-      applyTerminalTheme();
-      applyEditorTheme();
-    };
-    apply();
-    if (choice !== "system") return;
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
-  }, [storedTheme, storedColorTheme]);
 
   // A reconnect cancels an in-flight drag or cycle; the registration text
   // stays because its component is not remounted (PRD S2 B14).
@@ -467,6 +445,9 @@ function CenterScreen({ actions }: { actions: Actions }) {
       return;
     }
     if (progress === "landed") {
+      // The operator came here from elsewhere: the pane arrived at draws its ring once it holds the keys.
+      const arrived = arrivedPane(useShellStore.getState().rest, opening.target);
+      if (arrived) store.setArrival(arrived);
       // A Workspace already in front keeps an Overview the operator opened
       // over it while the core was still answering: the layer is theirs, not
       // the open's. From All projects or an Overview screen the Workspace
@@ -477,6 +458,18 @@ function CenterScreen({ actions }: { actions: Actions }) {
     }
     store.setOpening(store.screen?.kind === "workspace" ? null : { ...opening, failure: progress });
   }, [opening, progress]);
+  // An arrival not yet drawn ends with the operator's next key or press: what they do next is no longer the arrival.
+  const arrival = useUiStore((s) => s.arrival !== null);
+  useEffect(() => {
+    if (!arrival) return undefined;
+    const end = () => useUiStore.getState().setArrival(null);
+    window.addEventListener("keydown", end, true);
+    window.addEventListener("pointerdown", end, true);
+    return () => {
+      window.removeEventListener("keydown", end, true);
+      window.removeEventListener("pointerdown", end, true);
+    };
+  }, [arrival]);
   useEffect(() => {
     if (!opening || opening.failure) return undefined;
     const timer = window.setTimeout(() => {

@@ -3,12 +3,11 @@
 // four groups of `prModel.ts`, each row with its state mark, number, title and
 // the one line the desktop list says for it (the core's reason and the
 // approvals). While GitHub cannot be read the last list stays, dimmed, under
-// one line; while the Mac cannot be reached it stays under the unreachable
+// one line; while the Mac cannot be reached it stays under the connection
 // line. What the groups, the line and the reading are is `prModel.ts` and the
 // desktop's own rules; this draws them.
 
 import { pullLabel, pullWords } from "../codeHost";
-import { Loader2Icon } from "lucide-react";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -16,22 +15,21 @@ import { PR_LOOK } from "../prMark";
 import { ReasonLine } from "../prReason";
 import { ApprovalCount } from "../PrReviewers";
 import { approvalCount, prReview } from "../prReview";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine, ListConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { openCount, groupPrs, projectTag, prsReading, prsStatusLines, type PrEntry, type PrGroup } from "./prModel";
 import { blockedLines } from "../prWork";
 import { openPrPage } from "./connection";
 import { SettingsButton, TabBar } from "./TabBar";
+import { useKeptTop } from "./keptTop";
 import { ScreenHead } from "./layout";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 
 export function PrsScreen() {
   const { t } = useInterfaceTranslation();
   const prs = usePhone((s) => s.prs);
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  // The last list stays, dimmed, under the unreachable line (B45).
-  const offline = unreachable && !connected;
+  // The last list stays, dimmed, under the line (B45).
+  const offline = usePhone(outOfReach);
   const groups = prs ? groupPrs(prs.items, prs.projects) : [];
   const reading = prs ? prsReading(prs.projects, Date.now()) : null;
   const count = openCount(groups);
@@ -42,25 +40,21 @@ export function PrsScreen() {
   const stale = reading?.state === "stale";
   const dim = offline || stale;
   const names = prs && prs.projects.length === 1 ? projectTag(prs.projects[0]!) : null;
+  const screen = useKeptTop(`prs:${usePhone((s) => s.room) ?? ""}`, { whole: prs !== null });
   return (
-    <main className="flex min-h-full flex-col" data-phone-prs="true">
+    <main ref={screen} className="flex min-h-full flex-col" data-phone-prs="true">
       <ScreenHead
         title={t("mobile.prs.title")}
         line={prs && count > 0 ? (
-          <p className="break-keep wrap-anywhere" data-phone-prs-open={count}>
+          <p className="break-keep" data-phone-prs-open={count}>
             {[names, t("mobile.prs.count", { count })].filter(Boolean).join(" · ")}
           </p>
         ) : null}
         action={<SettingsButton />}
       />
-      {offline ? (
-        <div role="status" className="flex items-center gap-sm px-xl py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : statusLines.length > 0 ? (
+      {statusLines.length === 0 ? <ListConnectionLine /> : offline ? <ConnectionLine /> : (
         <p role="status" className="px-xl py-sm text-body text-subtle-foreground" data-phone-prs-state={stale ? "stale" : "hosts"}>{statusLines.join(" · ")}</p>
-      ) : null}
+      )}
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {blocked ? (
           <p className="px-xl py-lg text-body text-muted-foreground" data-phone-prs-state="blocked" data-phone-prs-gh={blocked}>{reading?.state === "blocked" ? blockedLines(reading, t).join(" · ") : null}</p>
@@ -127,7 +121,7 @@ function Row({ entry, showProject }: { entry: PrEntry; showProject: boolean }) {
           reason={pr.reason}
           group={pr.group}
           approvals={review && approvalCount(review) ? <ApprovalCount review={review} /> : null}
-          className="whitespace-normal break-keep text-body wrap-anywhere"
+          className="whitespace-normal break-keep text-body"
           data-phone-pr-line="true"
         />
         {showProject ? <span className="min-w-0 truncate text-muted-foreground">{project.label}</span> : null}

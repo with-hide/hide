@@ -248,6 +248,26 @@ impl ClosedItem {
         }
     }
 
+    /// The checkout path of the pane holding registration `id` inside this
+    /// closed item, if any.
+    pub fn registration_checkout_path(&self, id: &str) -> Option<&str> {
+        match self {
+            Self::Pane { context, pane, .. } => pane
+                .registration()
+                .filter(|registration| registration.id == id)
+                .map(|_| context.checkout_path.as_str()),
+            Self::Tab { context, panes, .. } => panes
+                .iter()
+                .filter_map(ClosedPane::registration)
+                .any(|registration| registration.id == id)
+                .then_some(context.checkout_path.as_str()),
+            Self::Tree { members, .. } => members
+                .iter()
+                .find_map(|member| member.item.registration_checkout_path(id)),
+            Self::Draft { .. } | Self::File { .. } => None,
+        }
+    }
+
     fn clear_start_claims(&mut self) {
         match self {
             Self::Pane { pane, .. } => {
@@ -773,6 +793,33 @@ mod tests {
                     .map(String::from)
                     .collect()
             )
+        );
+    }
+
+    #[test]
+    fn resume_arguments_follow_based_on_copies() {
+        let _tables = crate::test_tables::own();
+        let catalog = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "mycodex.toml".to_owned(),
+                text: concat!(
+                    "schema = 1\n",
+                    "id = \"mycodex\"\n",
+                    "name = \"My Codex\"\n",
+                    "based_on = \"codex\"\n",
+                    "executables = [\"mycodex\"]\n",
+                )
+                .to_owned(),
+            },
+        ]);
+        hide_agent_adapter::replace_copies(&catalog.definitions);
+        assert_eq!(
+            resume_arguments(&ClosedAgent {
+                kind: "mycodex".into(),
+                session_id: Some("session-copy".into()),
+                ..Default::default()
+            }),
+            Some(vec!["resume".to_owned(), "session-copy".to_owned()])
         );
     }
 

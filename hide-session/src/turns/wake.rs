@@ -1,11 +1,15 @@
-//! Background work a Claude Code session started and that will wake the agent
-//! again when it ends (PRD agent-blocked-state B18, D-26).
+//! Background work a Claude Code or agy (Antigravity CLI) session started and
+//! that will wake the agent again when it ends (PRD agent-blocked-state B18,
+//! D-26).
 //!
-//! Only a record the agent's own process wrote proves a device: the start
-//! text its tool returned, the `task-notification` that ends it, a `TaskStop`
-//! call whose result says it stopped the task, and the `SessionStart` hook
-//! record that marks a new process (a device never outlives the process that
-//! started it). Anything the records do not show is not a device.
+//! Only a record the agent's own process wrote proves a device: in Claude
+//! Code, the start text its tool returned, the `task-notification` that ends
+//! it, a `TaskStop` call whose result says it stopped the task, and the
+//! `SessionStart` hook record that marks a new process (a device never
+//! outlives the process that started it); in agy, the step it leaves running
+//! for a call it moved to the background, the message the task sends when it
+//! ends, and the notice that a restart stopped every task ([`antigravity`]).
+//! Anything the records do not show is not a device.
 //!
 //! A record too large to keep is read by structure, never by its words: which
 //! record kind it is, which tool a call names and which call a result answers
@@ -19,9 +23,19 @@ use super::{NATIVE_ID_LIMIT_BYTES, StopOutcome, TurnMark, WakeMark, native::TOOL
 use crate::SkipReason;
 use crate::claude_attachment::Attachment;
 
-const BACKGROUND_STARTED: &str = "Command running in background with ID: ";
+/// How the message of a shell command that runs on opens, each before its id.
+const COMMAND_STARTED: [&str; 3] = [
+    "Command running in background with ID: ",
+    "Command was moved to the background (ID: ",
+    "Command was manually backgrounded by user with ID: ",
+];
 const TIMED_OUT: &str = "Command did not complete within its ";
 const MOVED_TO_BACKGROUND: &str = "was moved to the background (ID: ";
+/// An MCP server's call that runs on: `MCP tool "<name>" was moved to the
+/// background as task <id>…`, `…is still running after 30s. It was moved to the
+/// background as task <id>…`, `…, running in the background as task <id>`.
+const MCP_TOOL: &str = "MCP tool \"";
+const BACKGROUND_TASK: &str = " the background as task ";
 const MONITOR_STARTED: &str = "Monitor started (task ";
 const AGENT_LAUNCHED: &str = "Async agent launched successfully";
 const NOTIFICATION: &str = "<task-notification>";
@@ -33,7 +47,50 @@ const TASK_STOP: &str = "TaskStop";
 /// result of any other tool is not read for a start by a record too large to
 /// keep; a record that is kept is read for a start whatever tool wrote it.
 pub(crate) fn starts_work(name: &str) -> bool {
-    matches!(name, "Bash" | "Monitor" | "Agent" | "Task")
+    matches!(name, "Bash" | "PowerShell" | "Monitor" | "Agent" | "Task")
+}
+
+/// Whether the records follow what a call to the tool `name` starts: it ends
+/// with its call, or its result says what runs on ([`task_start`]). Every other
+/// tool counts as one that may leave work nothing names, a tool a later Claude
+/// Code adds among them, since the operator's own CLI updates by itself: today
+/// a timer that wakes the agent later (`CronCreate`, `ScheduleWakeup`), a
+/// `Workflow`, and a subagent taken up again (`SendMessage`). An MCP server's
+/// tools (`mcp__…`) are the one exception to the names: a call of theirs moved
+/// to the background is read, and what the server does by itself after its
+/// answer is not the agent's work and is not seen.
+pub(crate) fn followed(name: &str) -> bool {
+    starts_work(name)
+        || name.starts_with("mcp__")
+        || matches!(
+            name,
+            "AskUserQuestion"
+                | "CronDelete"
+                | "CronList"
+                | "Edit"
+                | "EnterPlanMode"
+                | "ExitPlanMode"
+                | "Glob"
+                | "Grep"
+                | "LSP"
+                | "ListMcpResourcesTool"
+                | "MultiEdit"
+                | "NotebookEdit"
+                | "Read"
+                | "ReadMcpResourceTool"
+                | "Skill"
+                | "TaskCreate"
+                | "TaskGet"
+                | "TaskList"
+                | "TaskOutput"
+                | "TaskStop"
+                | "TaskUpdate"
+                | "TodoWrite"
+                | "ToolSearch"
+                | "WebFetch"
+                | "WebSearch"
+                | "Write"
+        )
 }
 
 /// Whether a call to the tool `name` asks to stop a task.
@@ -201,8 +258,10 @@ fn id_of(id: &str) -> Option<String> {
 /// Background work a tool result's own message says its call started.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TaskStart<'a> {
-    /// A shell command, run there at once or moved there after it timed out.
+    /// A shell command, run there at once or moved there while it ran.
     Command(&'a str),
+    /// An MCP server's call, moved there while it ran.
+    McpCall(&'a str),
     /// A monitor, with the text after its id, which may say when it expires.
     Monitor {
         id: &'a str,
@@ -211,16 +270,67 @@ pub(crate) enum TaskStart<'a> {
     Subagent(&'a str),
 }
 
-/// What `text`, a tool result's text, says its call started in the
-/// background: the one reading of a start, which the wait and the thread's
-/// start mark both take.
-pub(crate) fn task_start(text: &str) -> Option<TaskStart<'_>> {
+/// What the tool result `block` of the user record `record` says its call
+/// started in the background: the one reading of a start, which the wait and
+/// the thread's start mark both take. The record's own fields say it first,
+/// whatever the words are and wherever they stand (a command that timed out
+/// says it after its output); the words are read for what has no field.
+pub(crate) fn task_start<'a>(record: &'a Value, block: &'a Value) -> Option<TaskStart<'a>> {
+    if block["is_error"] == true {
+        return None;
+    }
+    let result = &record["toolUseResult"];
+    if let Some(id) = result["backgroundTaskId"].as_str() {
+        return Some(TaskStart::Command(id));
+    }
+    // A subagent, or a skill that runs as one, that goes on past its call.
+    if result["status"] == "async_launched"
+        || (result["status"] == "forked" && result["background"] == true)
+    {
+        return result["agentId"].as_str().map(TaskStart::Subagent);
+    }
+    match &block["content"] {
+        Value::String(text) => started_by(text),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .find_map(started_by),
+        _ => None,
+    }
+}
+
+/// Whether the result in `record` says its call left something in a state this
+/// reader cannot follow: a teammate it spawned (`teammate_spawned`), whose end
+/// no record names, an agent elsewhere (`remote_launched`), a state a later
+/// Claude Code adds, or one that goes on with no id. Work may run on there that
+/// no start names. A forked skill's result is written once the skill ended,
+/// unless it says `background`.
+pub(crate) fn start_unknown(record: &Value) -> bool {
+    let result = &record["toolUseResult"];
+    match result["status"].as_str() {
+        None | Some("completed") => false,
+        Some("forked") if result["background"] != true => false,
+        Some("async_launched" | "forked") => !result["agentId"].is_string(),
+        Some(_) => true,
+    }
+}
+
+/// What a tool result's `text` says its call started.
+fn started_by(text: &str) -> Option<TaskStart<'_>> {
     let timed_out = opening(text, TIMED_OUT).and_then(|rest| after(rest, MOVED_TO_BACKGROUND));
-    if let Some(id) = opening(text, BACKGROUND_STARTED)
+    if let Some(id) = COMMAND_STARTED
+        .iter()
+        .find_map(|marker| opening(text, marker))
         .or(timed_out)
         .and_then(token)
     {
         return Some(TaskStart::Command(id));
+    }
+    if let Some(id) = opening(text, MCP_TOOL)
+        .and_then(|rest| after(rest, BACKGROUND_TASK))
+        .and_then(token)
+    {
+        return Some(TaskStart::McpCall(id));
     }
     if let Some(rest) = opening(text, MONITOR_STARTED)
         && let Some(id) = token(rest)
@@ -277,51 +387,38 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
             };
             push(marks, Some(WakeMark::Answered { call, outcome }));
         }
-        if failed {
+        let Some(start) = task_start(item, block) else {
             continue;
-        }
-        let texts: Vec<&str> = match block.get("content") {
-            Some(Value::String(text)) => vec![text],
-            Some(Value::Array(parts)) => parts
-                .iter()
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect(),
-            _ => continue,
         };
-        for text in texts {
-            let Some(start) = task_start(text) else {
-                continue;
-            };
-            let (id, subagent, rest) = match start {
-                TaskStart::Command(id) => (id, false, None),
-                TaskStart::Subagent(id) => (id, true, None),
-                TaskStart::Monitor { id, rest } => (id, false, Some(rest)),
-            };
-            let expires = match rest {
-                None => None,
-                Some(rest) => {
-                    // A monitor that announces an expiry but has no time to
-                    // count it from cannot be proven alive.
-                    let expires = match after(rest, "expires in ").and_then(duration_ms) {
-                        Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
-                        None => Some(None),
-                    };
-                    let Some(expires) = expires else {
-                        push(marks, None);
-                        continue;
-                    };
-                    expires
-                }
-            };
-            push(
-                marks,
-                id_of(id).map(|id| WakeMark::Started {
-                    id,
-                    expires_at_unix_ms: expires,
-                    subagent,
-                }),
-            );
-        }
+        let (id, subagent, rest) = match start {
+            TaskStart::Command(id) | TaskStart::McpCall(id) => (id, false, None),
+            TaskStart::Subagent(id) => (id, true, None),
+            TaskStart::Monitor { id, rest } => (id, false, Some(rest)),
+        };
+        let expires = match rest {
+            None => None,
+            Some(rest) => {
+                // A monitor that announces an expiry but has no time to
+                // count it from cannot be proven alive.
+                let expires = match after(rest, "expires in ").and_then(duration_ms) {
+                    Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
+                    None => Some(None),
+                };
+                let Some(expires) = expires else {
+                    push(marks, None);
+                    continue;
+                };
+                expires
+            }
+        };
+        push(
+            marks,
+            id_of(id).map(|id| WakeMark::Started {
+                id,
+                expires_at_unix_ms: expires,
+                subagent,
+            }),
+        );
     }
 }
 
@@ -367,6 +464,155 @@ fn assistant(item: &Value, marks: &mut Vec<WakeMark>) {
             );
         }
     }
+}
+
+/// The line of the step agy leaves running for a call it moved to the
+/// background, and the line after it that says what the task runs.
+const AGY_STARTED: &str = "Tool is running as a background task with task id: ";
+const AGY_DESCRIPTION: &str = "Task Description: ";
+/// How the description of a `schedule` call's one-shot timer opens
+/// (`Timer: 6m, Prompt: <what it will say>`).
+const AGY_TIMER: &str = "Timer: ";
+/// How a message to the conversation opens: `[Message] timestamp=<when>
+/// sender=<task, subagent or system> priority=<…> content=<text>`.
+const AGY_MESSAGE: &str = "[Message] ";
+const AGY_SENDER: &str = " sender=";
+const AGY_CONTENT: &str = " content=";
+/// agy's own messages, which no task sends.
+const AGY_SYSTEM: &str = "system";
+/// agy's notice, on the first prompt after it restarted, that the restart
+/// ended every task the process before it ran.
+const AGY_ALL_STOPPED: &str = "[Notice] All your subagents and background tasks have been stopped";
+/// The one message a task sends that does not end it: a command still
+/// running past the time its call set.
+const AGY_STILL_RUNNING: &str = "Background command is still running after ";
+
+/// A call agy moved to the background, as the result step it leaves
+/// `RUNNING` names it: the task's id and what it runs. The one reading of an
+/// agy start, which the wait and the conversation's start mark both take; a
+/// finished step that only quotes the words (a command that printed a
+/// transcript) starts nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AgyStart<'a> {
+    pub id: &'a str,
+    pub description: &'a str,
+}
+
+pub(crate) fn agy_task_start(step: &Value) -> Option<AgyStart<'_>> {
+    if step.get("type").and_then(Value::as_str) != Some("GENERIC")
+        || step.get("status").and_then(Value::as_str) != Some("RUNNING")
+    {
+        return None;
+    }
+    let content = step.get("content").and_then(Value::as_str)?;
+    let field = |name: &str| {
+        content
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .map(str::trim)
+    };
+    Some(AgyStart {
+        id: field(AGY_STARTED)?,
+        description: field(AGY_DESCRIPTION)?,
+    })
+}
+
+/// The wake marks one agy step carries; empty for most steps.
+///
+/// agy writes no record when a process starts. The conversation's first step
+/// is written by the process that began it, and a later process says it
+/// began only on its first prompt, in a notice that the restart stopped every
+/// task: until that prompt, the tasks of the process before still read as
+/// running. A task ends with the message it sends the conversation (a
+/// command's result, a canceled task's, a timer's prompt). A timer with a
+/// condition ends early and silently when a message it waits for comes
+/// first, so a timer counts only until it is due.
+pub(crate) fn antigravity(step: &Value) -> Result<Option<TurnMark>, SkipReason> {
+    let mut marks = Vec::new();
+    if crate::antigravity::step_index(step) == Some(0) {
+        push(&mut marks, Some(WakeMark::Boot));
+    }
+    // A timer that cannot be timed is not proven alive.
+    if let Some(start) = agy_task_start(step)
+        && let Some(expires_at_unix_ms) = agy_expiry(step, start.description)
+    {
+        push(
+            &mut marks,
+            id_of(start.id).map(|id| WakeMark::Started {
+                id,
+                expires_at_unix_ms,
+                subagent: false,
+            }),
+        );
+    }
+    if let Some((sender, content)) = agy_message(step) {
+        match sender {
+            AGY_SYSTEM if content.starts_with(AGY_ALL_STOPPED) => {
+                push(&mut marks, Some(WakeMark::Boot));
+            }
+            AGY_SYSTEM => {}
+            _ if content.starts_with(AGY_STILL_RUNNING) => {}
+            // A subagent's message names a conversation no device carries.
+            task => push(&mut marks, id_of(task).map(|id| WakeMark::Ended { id })),
+        }
+    }
+    Ok((!marks.is_empty()).then_some(TurnMark::Wake(marks)))
+}
+
+/// When the task a start step names is due on its own: `Some(None)` for a
+/// task that is not, the timer's due time for a timer, and `None` for a timer
+/// whose time cannot be read.
+fn agy_expiry(step: &Value, description: &str) -> Option<Option<u64>> {
+    let Some(timer) = description.strip_prefix(AGY_TIMER) else {
+        return Some(None);
+    };
+    let ms = agy_duration_ms(timer.split(',').next().unwrap_or_default())?;
+    let at = crate::timestamp_ms(step.get("created_at")).ok()?;
+    Some(Some(at.saturating_add(ms)))
+}
+
+/// The sender and the text of the message agy hands the agent in a system
+/// step it wrote itself, from the line that opens with `[Message]`: the one
+/// reading of a message, which the wait and the conversation's end line both
+/// take. A step a hook injected (`SYSTEM_SDK`) that quotes one says nothing.
+pub(crate) fn agy_message(step: &Value) -> Option<(&str, &str)> {
+    if step.get("type").and_then(Value::as_str) != Some("SYSTEM_MESSAGE")
+        || step.get("source").and_then(Value::as_str) != Some("SYSTEM")
+    {
+        return None;
+    }
+    let content = step.get("content").and_then(Value::as_str)?;
+    let (at, _) = content
+        .match_indices(AGY_MESSAGE)
+        .find(|(at, _)| *at == 0 || content[..*at].ends_with('\n'))?;
+    let message = &content[at + AGY_MESSAGE.len()..];
+    let sender = after(message.lines().next()?, AGY_SENDER)?;
+    let sender = &sender[..sender.find(' ').unwrap_or(sender.len())];
+    Some((sender, after(message, AGY_CONTENT)?))
+}
+
+/// `6m`, `10s`, `1h30m`: a timer's whole duration, or none.
+fn agy_duration_ms(text: &str) -> Option<u64> {
+    let mut rest = text.trim();
+    let mut total = 0u64;
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        let value: u64 = rest[..digits].parse().ok()?;
+        rest = &rest[digits..];
+        let unit = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let scale = match &rest[..unit] {
+            "ms" => 1,
+            "s" => 1_000,
+            "m" => 60_000,
+            "h" => 3_600_000,
+            _ => return None,
+        };
+        rest = &rest[unit..];
+        total = total.checked_add(value.checked_mul(scale)?)?;
+    }
+    (total > 0).then_some(total)
 }
 
 #[cfg(test)]
@@ -428,6 +674,94 @@ mod tests {
                 subagent: true,
             }]
         );
+    }
+
+    /// Every way Claude Code (2.1.312, in the pinned adapter, and 2.1.357) says that a call runs on past its result:
+    /// the words of its shell tool, an MCP server's and a skill's, and the
+    /// fields its shell tool and a skill write beside them. Read again when
+    /// the adapter's pin is raised (docs/install/first-launch.md).
+    #[test]
+    fn every_message_of_a_call_that_runs_on_names_its_task() {
+        for words in [
+            "Command running in background with ID: b1. Output is being written to: /x",
+            "Command did not complete within its 600s timeout and was moved to the background (ID: b1). Output is being written to: /x",
+            "Command was moved to the background (ID: b1) so that a message that arrived while it was running can reach you; it was not interrupted.",
+            "Command was moved to the background (ID: b1) after running for 120s. Output is being written to: /x",
+            "Command was manually backgrounded by user with ID: b1. Output is being written to: /x",
+            "MCP tool \"db query\" is still running after 30s. It was moved to the background as task b1 and keeps running; you'll receive a notification",
+            "MCP tool \"db query\" was moved to the background as task b1 so that a message that arrived while it was running can reach you",
+            "MCP tool \"db query\" started server-side task t9, running in the background as task b1.",
+        ] {
+            assert_eq!(marks(result(words)), [started("b1")], "{words}");
+        }
+        // The fields say it where the words stand after the command's output.
+        let mut behind = result("line 1\nCommand did not complete within its 5s timeout");
+        behind["toolUseResult"] = json!({"stdout": "line 1", "backgroundTaskId": "b1"});
+        assert_eq!(marks(behind), [started("b1")]);
+        let mut skill = result("Read(1)\nSkill \"review\" launched (forked execution)");
+        skill["toolUseResult"] =
+            json!({"success": true, "status": "forked", "background": true, "agentId": "a1"});
+        assert_eq!(
+            marks(skill.clone()),
+            [WakeMark::Started {
+                id: "a1".into(),
+                expires_at_unix_ms: None,
+                subagent: true,
+            }]
+        );
+        // A subagent says it by its state, whatever its words are.
+        let mut launched = result("Launched.");
+        launched["toolUseResult"] = json!({"status": "async_launched", "agentId": "a1"});
+        assert_eq!(marks(launched), marks(skill.clone()));
+        // A skill that ended with its call, and a call its server took back.
+        skill["toolUseResult"]["background"] = json!(false);
+        assert!(marks(skill).is_empty());
+        assert!(
+            marks(result(
+                "MCP tool \"db query\" started server-side task t9, but it was not moved to the background: 3 tasks have been moved there"
+            ))
+            .is_empty()
+        );
+    }
+
+    /// A result in a state nobody checked may have left work running.
+    #[test]
+    fn a_result_in_a_state_not_known_is_told_from_one_that_ended() {
+        for (result, unknown) in [
+            (
+                json!({"status": "teammate_spawned", "teammate_id": "t1"}),
+                true,
+            ),
+            (json!({"status": "remote_launched"}), true),
+            (json!({"status": "a_new_state"}), true),
+            (json!({"status": "async_launched"}), true),
+            (json!({"status": "async_launched", "agentId": "a1"}), false),
+            (json!({"status": "forked", "background": true}), true),
+            (json!({"status": "forked", "agentId": "a1"}), false),
+            (json!({"status": "completed"}), false),
+            (json!({"stdout": ""}), false),
+            (json!("Error: it failed"), false),
+        ] {
+            let record = json!({"toolUseResult": result});
+            assert_eq!(start_unknown(&record), unknown, "{result}");
+        }
+    }
+
+    /// A tool nobody checked is one whose work may run on.
+    #[test]
+    fn only_a_tool_known_to_end_or_to_say_what_runs_on_is_followed() {
+        for name in ["Bash", "PowerShell", "Read", "Skill", "mcp__db__query"] {
+            assert!(followed(name), "{name}");
+        }
+        for name in [
+            "CronCreate",
+            "ScheduleWakeup",
+            "Workflow",
+            "SendMessage",
+            "ANewTool",
+        ] {
+            assert!(!followed(name), "{name}");
+        }
     }
 
     #[test]
@@ -570,6 +904,123 @@ mod tests {
                 call: "toolu_1".into(),
                 outcome: StopOutcome::Failed
             }]
+        );
+    }
+
+    const AGY_TASK: &str = "2612d036-7219-453e-9e0b-bc2b7f4c97a8/task-308";
+
+    fn agy_marks(step: &Value) -> Vec<WakeMark> {
+        match antigravity(step).unwrap() {
+            Some(TurnMark::Wake(marks)) => marks,
+            None => Vec::new(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// agy 1.5.30's result step for a call it moved to the background, as
+    /// written on 2026-12-15.
+    fn agy_started(status: &str, description: &str) -> Value {
+        json!({"step_index": 308, "source": "MODEL", "type": "GENERIC", "status": status,
+            "created_at": "2026-12-15T00:51:38Z",
+            "content": format!("Created At: 2026-12-15T09:51:38+09:00\nTool is running as a background task with task id: {AGY_TASK}\nTask Description: {description}\nTask logs are available at: file:///x/task-308.log\n")})
+    }
+
+    fn agy_sent(sender: &str, content: &str) -> Value {
+        json!({"step_index": 311, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE",
+            "created_at": "2026-12-15T00:57:45Z",
+            "content": format!("The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T00:57:44Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>")})
+    }
+
+    #[test]
+    fn an_agy_command_runs_from_its_running_step_until_its_message() {
+        assert_eq!(
+            agy_marks(&agy_started(
+                "RUNNING",
+                "bash scripts/verify-web.sh site test"
+            )),
+            [started(AGY_TASK)]
+        );
+        // A finished step that quotes the words (a command that printed a
+        // transcript) starts nothing.
+        assert!(agy_marks(&agy_started("DONE", "bash x")).is_empty());
+        for content in [
+            format!(
+                "Task id \"{AGY_TASK}\" finished with result:\nDuration: 47s\nCommand exited with code 2."
+            ),
+            format!(
+                "Task id \"{AGY_TASK}\" was canceled with result:\nTool execution was canceled"
+            ),
+        ] {
+            assert_eq!(
+                agy_marks(&agy_sent(AGY_TASK, &content)),
+                [WakeMark::Ended {
+                    id: AGY_TASK.into()
+                }]
+            );
+        }
+        // A command past its call's time goes on running.
+        assert!(
+            agy_marks(&agy_sent(
+                AGY_TASK,
+                "Background command is still running after 600s: rsync -a ./web/dist/ mini:x/"
+            ))
+            .is_empty()
+        );
+        // The same words injected by a hook are no message of a task.
+        let mut injected = agy_sent(AGY_TASK, "Task id \"x\" finished with result:");
+        injected["source"] = json!("SYSTEM_SDK");
+        assert!(agy_marks(&injected).is_empty());
+    }
+
+    #[test]
+    fn an_agy_timer_runs_until_its_prompt_or_its_due_time() {
+        let at = crate::parse_rfc3339_unix_ms("2026-12-15T00:51:38Z").unwrap();
+        assert_eq!(
+            agy_marks(&agy_started(
+                "RUNNING",
+                "Timer: 6m, Prompt: Check if origin/m157 moved"
+            )),
+            [WakeMark::Started {
+                id: AGY_TASK.into(),
+                expires_at_unix_ms: Some(at + 6 * 60_000),
+                subagent: false,
+            }]
+        );
+        assert_eq!(agy_duration_ms("10s"), Some(10_000));
+        assert_eq!(agy_duration_ms("1h30m"), Some(90 * 60_000));
+        // A timer whose time cannot be read is not proven alive.
+        assert!(agy_marks(&agy_started("RUNNING", "Timer: soon, Prompt: x")).is_empty());
+        // A timer ends with its own prompt, sent as its message.
+        assert_eq!(
+            agy_marks(&agy_sent(AGY_TASK, "Check if origin/m157 moved")),
+            [WakeMark::Ended {
+                id: AGY_TASK.into()
+            }]
+        );
+    }
+
+    #[test]
+    fn an_agy_process_begins_at_the_conversation_and_at_its_restart_notice() {
+        let first = json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "content": "<USER_REQUEST>\nhi\n</USER_REQUEST>"});
+        assert_eq!(agy_marks(&first), [WakeMark::Boot]);
+        let mut later = first.clone();
+        later["step_index"] = json!(73);
+        assert!(agy_marks(&later).is_empty());
+        assert_eq!(
+            agy_marks(&agy_sent(
+                "system",
+                "[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message."
+            )),
+            [WakeMark::Boot]
+        );
+        // agy's other notices begin nothing and end nothing.
+        assert!(
+            agy_marks(&agy_sent(
+                "system",
+                "Subagent 7956974a-cd2e-41c0-bd3b-4c12822badd5 has gone idle."
+            ))
+            .is_empty()
         );
     }
 

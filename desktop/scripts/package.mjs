@@ -36,9 +36,11 @@ import { applyFuses, assertFuses } from "./fuses.mjs";
 import { APP_ID, buildInstallers } from "./installers.mjs";
 import { assertNotarized, developerIdOptions, macosSigning, notarizeApp } from "./macos-signing.mjs";
 import { APP_IDENTITY, SIGNED_AS_APP, identityDrift } from "./app-identity.mjs";
+import { LIVE_SPEECH_HELPER, NOTIFICATION_HELPER, assertHelperEmbeddedPlist, buildLiveSpeechHelper, buildNotificationHelper } from "./macos-helpers.mjs";
 import { orderOnMain, resolveVersion } from "./build-identity.mjs";
 import { DEVICE_BUNDLE_MANIFEST, DEVICE_KITS } from "./device-helpers.mjs";
 import { checkReleaseBinaries, recordReleaseBinaries, RELEASE_PROGRAMS } from "./release-binaries.mjs";
+import { fetchAgentDesktop, pinnedTarget } from "./agent-desktop.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = path.resolve(root, "..");
@@ -168,6 +170,23 @@ if (platform === "win32") {
   run("python", ["scripts/fetch-conpty.py", "--out", target], { stdio: ["ignore", "pipe", "inherit"] });
   extraResource.push(target);
 }
+// Ask with a hotkey reads the screen with agent-desktop, which the app runs
+// from its resources folder (desktop/src/main/ask/agentDesktop.ts). The fetch
+// refuses an archive or a file of any digest other than
+// contracts/agent-desktop.json's, which fails the package; Linux has none this
+// round, so its package carries no reader and the hotkey is not offered there.
+const READER_TARGET = `${platform}-${arch}`;
+const readerContract = JSON.parse(fs.readFileSync(path.join(repo, "contracts", "agent-desktop.json"), "utf8"));
+const readerFiles = platform === "linux" ? [] : Object.keys(pinnedTarget(readerContract, READER_TARGET).files);
+if (readerFiles.length > 0) {
+  const fetched = await fetchAgentDesktop(READER_TARGET, path.join(out, "agent-desktop"));
+  for (const name of readerFiles) {
+    const target = path.join(staged, name);
+    fs.copyFileSync(path.join(fetched, name), target);
+    fs.chmodSync(target, 0o755);
+    extraResource.push(target);
+  }
+}
 const notices = path.join(resources, "THIRD_PARTY_NOTICES");
 if (!fs.existsSync(notices)) throw new Error(`third-party notices are missing: ${notices}`);
 extraResource.push(notices);
@@ -184,37 +203,24 @@ const APP_BUNDLE_ID = APP_ID;
 const LOCAL_NETWORK_REASON = APP_IDENTITY.usage.NSLocalNetworkUsageDescription;
 
 /**
- * macOS's notification permission helper (PRD first-run-onboarding D-12):
- * one Swift file compiled for this machine's architecture, with the app's
- * identifier embedded as its Info.plist, since macOS keys notification
- * settings to it. A failed compile stops the package; nothing is shipped in
- * its place.
+ * What macOS shows the first time the operator dictates (docs/ui-behavior/voice-input.md): why Hide listens, in place
+ * of Electron's own sentence, which names no reason. The contract states it, as the local network one.
  */
-function buildNotificationHelper() {
-  const source = path.join(root, "native", "notification-status", "main.swift");
-  const work = path.join(out, "notification-status");
-  fs.rmSync(work, { recursive: true, force: true });
-  fs.mkdirSync(work, { recursive: true });
-  const plist = path.join(work, "Info.plist");
-  fs.writeFileSync(
-    plist,
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key>
-  <string>${APP_BUNDLE_ID}</string>
-  <key>CFBundleName</key>
-  <string>hide-notification-status</string>
-</dict>
-</plist>
-`,
-  );
-  const binary = path.join(work, "hide-notification-status");
-  run("/usr/bin/xcrun", ["swiftc", "-O", source, "-target", `${system.arch}-apple-macosx11.0`, "-o", binary, "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", plist], { stdio: "inherit" });
-  return binary;
-}
-const notificationHelper = platform === "darwin" ? buildNotificationHelper() : null;
+const MICROPHONE_REASON = APP_IDENTITY.usage.NSMicrophoneUsageDescription;
+
+/**
+ * What macOS shows the first time on-device live dictation words ask for Apple Speech recognition
+ * (docs/ui-behavior/voice-input.md). The contract states it, as the microphone and local network ones.
+ */
+const SPEECH_RECOGNITION_REASON = APP_IDENTITY.usage.NSSpeechRecognitionUsageDescription;
+
+const notificationHelper = platform === "darwin"
+  ? buildNotificationHelper({ root, arch: system.arch, workDir: path.join(out, "notification-status"), outfile: path.join(out, "notification-status", NOTIFICATION_HELPER) })
+  : null;
+const liveSpeechHelper = platform === "darwin"
+  ? buildLiveSpeechHelper({ root, arch: system.arch, workDir: path.join(out, "live-speech"), outfile: path.join(out, "live-speech", LIVE_SPEECH_HELPER) })
+  : null;
+const macosHelpers = [notificationHelper, liveSpeechHelper].filter(Boolean);
 
 const [outputDir] = await packager({
   dir: root,
@@ -235,14 +241,19 @@ const [outputDir] = await packager({
   // a device, and without the key blocks every path to an address on the
   // same network, so two Macs on one Wi-Fi would connect only through the
   // relay (PRD device-connect-iroh D-83).
-  extendInfo: { NSLocalNetworkUsageDescription: LOCAL_NETWORK_REASON },
+  extendInfo: {
+    NSLocalNetworkUsageDescription: LOCAL_NETWORK_REASON,
+    NSMicrophoneUsageDescription: MICROPHONE_REASON,
+    NSSpeechRecognitionUsageDescription: SPEECH_RECOGNITION_REASON,
+  },
   // The packager's own default (native modules unpacked), plus the status page: with the shipped
   // fuses `loadFile` cannot read a file inside the archive (`src/main/statusPage.ts`).
   asar: { unpack: "**/{.**,**}/**/*.node", unpackDir: "dist/static" },
   prune: true,
   extraResource,
-  // Only the bundles and the status page ship; sources, tests and tooling do not.
-  ignore: (file) => file !== "" && file !== "/package.json" && !file.startsWith("/dist"),
+  // Only the bundles and the status page ship inside app.asar; the dev copy of the live-speech helper stays out,
+  // because its signed bundle copy lives in Contents/MacOS beside the app executable.
+  ignore: (file) => (file !== "" && file !== "/package.json" && !file.startsWith("/dist")) || file === `/dist/${LIVE_SPEECH_HELPER}`,
   // The app reads its version from its own package.json (Electron's
   // `app.getVersion()`), and the updater compares releases with it, so the
   // copy that ships names the release rather than the workspace's 0.1.0.
@@ -263,20 +274,22 @@ const [outputDir] = await packager({
     async ({ buildPath }) => {
       await applyFuses(platform === "darwin" ? path.join(buildPath, "hide.app") : path.join(buildPath, platform === "win32" ? "hide.exe" : "hide"), { adHocSign: platform === "darwin" });
     },
-    ...(notificationHelper
+    ...(macosHelpers.length > 0
     ? [
         async ({ buildPath }) => {
-          const target = path.join(buildPath, "hide.app", "Contents", "MacOS", path.basename(notificationHelper));
-          fs.copyFileSync(notificationHelper, target);
-          fs.chmodSync(target, 0o755);
-          run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", APP_BUNDLE_ID, "--timestamp=none", target], { stdio: "inherit" });
+          for (const helper of macosHelpers) {
+            const target = path.join(buildPath, "hide.app", "Contents", "MacOS", path.basename(helper));
+            fs.copyFileSync(helper, target);
+            fs.chmodSync(target, 0o755);
+            run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", APP_BUNDLE_ID, "--timestamp=none", target], { stdio: "inherit" });
+          }
         },
       ]
     : []),
   ],
   ...(signing && signing.mode !== "adhoc"
-    ? developerIdOptions(signing, shipped.map(([name]) => name), path.join(resources, "entitlements"),
-        { [path.basename(notificationHelper)]: APP_BUNDLE_ID }, Object.fromEntries(SIGNED_AS_APP.map((name) => [name, APP_BUNDLE_ID])))
+    ? developerIdOptions(signing, [...shipped.map(([name]) => name), ...readerFiles], path.join(resources, "entitlements"),
+        Object.fromEntries(macosHelpers.map((helper) => [path.basename(helper), APP_BUNDLE_ID])), Object.fromEntries(SIGNED_AS_APP.map((name) => [name, APP_BUNDLE_ID])))
     : {}),
 });
 
@@ -287,7 +300,7 @@ const bundle = platform === "darwin" ? path.join(outputDir, "hide.app") : output
 // What ships has the fuses, read back from the built app rather than trusted from the hook.
 await assertFuses(platform === "darwin" ? bundle : path.join(bundle, platform === "win32" ? "hide.exe" : "hide"));
 const bundledResources = platform === "darwin" ? path.join(bundle, "Contents", "Resources") : path.join(bundle, "resources");
-for (const [name] of shipped) {
+for (const name of [...shipped.map(([shippedName]) => shippedName), ...readerFiles]) {
   const file = path.join(bundledResources, name);
   fs.accessSync(file, fs.constants.X_OK);
   if (!fs.statSync(file).isFile()) throw new Error(`${name} did not land as a file in ${bundledResources}`);
@@ -309,15 +322,27 @@ if (platform === "darwin") {
   // file from the contract, so the app has to say what the contract says.
   const drift = identityDrift(JSON.parse(run("/usr/bin/plutil", ["-convert", "json", "-o", "-", path.join(bundle, "Contents", "Info.plist")])));
   if (drift.length > 0) throw new Error(`hide.app's Info.plist differs from contracts/app-identity.json:\n${drift.join("\n")}`);
-  const helper = path.join(bundle, "Contents", "MacOS", path.basename(notificationHelper));
-  if (!fs.statSync(helper, { throwIfNoEntry: false })?.isFile()) throw new Error(`the notification permission helper did not land at ${helper}`);
+  for (const built of macosHelpers) {
+    const name = path.basename(built);
+    const helper = path.join(bundle, "Contents", "MacOS", name);
+    if (!fs.statSync(helper, { throwIfNoEntry: false })?.isFile()) throw new Error(`the macOS helper did not land at ${helper}`);
+    assertHelperEmbeddedPlist(helper, {
+      CFBundleIdentifier: APP_BUNDLE_ID,
+      CFBundleName: name,
+      ...(name === LIVE_SPEECH_HELPER ? { NSSpeechRecognitionUsageDescription: SPEECH_RECOGNITION_REASON } : {}),
+    });
+  }
   // A Developer ID bundle was signed inside the packager; a release's is notarized below.
   if (signing.mode === "adhoc") run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", "--timestamp=none", bundle], { stdio: "inherit" });
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", bundle], { stdio: "inherit" });
-  // Signing the bundle again must not have given the helper another identity.
-  const signed = spawnSync("/usr/bin/codesign", ["-dv", helper], { encoding: "utf8" }).stderr;
-  if (!signed.includes(`Identifier=${APP_BUNDLE_ID}\n`)) throw new Error(`the notification permission helper is not signed as ${APP_BUNDLE_ID}: ${signed.trim()}`);
-  if (signing.mode !== "adhoc" && !/flags=0x[0-9a-f]+\([^)]*runtime/.test(signed)) throw new Error(`the notification permission helper is not signed under the hardened runtime: ${signed.trim()}`);
+  // Signing the bundle again must not have given any helper another identity.
+  for (const built of macosHelpers) {
+    const name = path.basename(built);
+    const helper = path.join(bundle, "Contents", "MacOS", name);
+    const signed = spawnSync("/usr/bin/codesign", ["-dv", helper], { encoding: "utf8" }).stderr;
+    if (!signed.includes(`Identifier=${APP_BUNDLE_ID}\n`)) throw new Error(`${name} is not signed as ${APP_BUNDLE_ID}: ${signed.trim()}`);
+    if (signing.mode !== "adhoc" && !/flags=0x[0-9a-f]+\([^)]*runtime/.test(signed)) throw new Error(`${name} is not signed under the hardened runtime: ${signed.trim()}`);
+  }
   // The programs that answer consent as the app outside it meet the
   // requirement the app's consent is kept under; one that does not would be
   // asked about under the path of each build, as before 1.3.0. A release

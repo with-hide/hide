@@ -1,11 +1,10 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { patchLines } from "./editor/patch";
 import { diffModel, fileModel, pickedAnchor } from "./editor/useLineComments";
 import { english } from "./i18n/catalogs";
 import type { ViewComment, ViewFeedback, ViewFeedbackSend } from "./snapshot";
 import { commentsOn, deletedHere, dragRect, fractionRect, groupOn, linesAnchor, pageNotePlace, QUOTED_LINES, relocation, sendDisplay, SEND_REASON_KEYS, sendShown, SHOWN_MS } from "./viewFeedback";
+import { wireWords } from "../test/wireWords";
 
 const lines = (anchor: { start: number; end: number; lines: string[] }) => ({ kind: "lines" as const, ...anchor });
 
@@ -145,8 +144,7 @@ describe("the line under a View", () => {
   });
 
   it("has words for every reason the core gives a Send that did not go", () => {
-    const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8"));
-    expect(Object.keys(SEND_REASON_KEYS)).toEqual(contract.view_feedback_send_reason);
+    expect(Object.keys(SEND_REASON_KEYS).sort()).toEqual(wireWords("ViewFeedbackSendReason").sort());
     for (const key of Object.values(SEND_REASON_KEYS)) expect(english[key]).toBeTruthy();
   });
 });

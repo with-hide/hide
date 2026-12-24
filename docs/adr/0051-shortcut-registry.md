@@ -70,7 +70,7 @@ The table below is written in macOS chords; Windows and Linux press each one thr
 | Start agent (the start panel) | - | none (Chrome keeps ⌘N); the sidebar's `새 에이전트` and ⌘K `에이전트 시작…`, found by typing, open it | ⌘N, also File › Start agent |
 | Next / previous recent tab (the Agent pane or focused View tab) | ⌃Tab / ⌃⇧Tab | ⌥` / ⌥⇧` | ⌃Tab / ⌃⇧Tab, committed on releasing ⌃ |
 | Next / previous panel (all projects) | none by default | none by default; bindable in Settings | none by default; the menu selects immediately |
-| Next / previous recent project (Recent Projects) | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab |
+| Next / previous recent project or bot (Recent Projects) | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab | ⌥Tab / ⌥⇧Tab |
 | Search, Open file | ⌘K, ⌘P | same chords, answered by the palettes | same chords |
 | Overview | ⌘⇧O | shared modal or page | same chord |
 | Add to backlog (the quick add) | ⌘⇧M | ⌥⇧M (moved: Chrome keeps ⌘⇧M for its profiles) | ⌘⇧M |
@@ -78,7 +78,7 @@ The table below is written in macOS chords; Windows and Linux press each one thr
 | Save file | ⌘S | ⌘S | ⌘S |
 | Toggle left sidebar, Find in pane, Keep open | ⌘B, ⌘F, ⌘⇧K | same chords | same chords |
 | Toggle right lane | - | ⌘E | ⌘E |
-| Toggle Explorer tool | - | ⌘⇧E | ⌘⇧E |
+| Show or hide files (the tree in the viewing column's list column) | - | ⌘⇧E | ⌘⇧E |
 | Split right / down | ⌘D / ⌘⇧D | ⌘D / ⌘⇧D | ⌘D / ⌘⇧D |
 | Zoom pane (Expand while the keyboard is in the right lane) | ⌘⌥↩ | ⇧⌘↩ | ⇧⌘↩ |
 | Close pane | ⌘⇧W | ⌥⇧W (moved: Chrome reserves ⌘⇧W) | ⌘⇧W |

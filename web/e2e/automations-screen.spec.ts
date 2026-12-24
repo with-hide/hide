@@ -218,7 +218,7 @@ test("a task taller than the window stays in its own box wide and folds to four 
     expect(await box.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     expect({ bar: await top(bar), facts: await top(facts), runs: await top(runs) }).toEqual(before);
 
-    // A narrow screen is one column: the task cut to four lines with `전체 보기`, the runs right after it.
+    // A narrow screen is one column: the task cut to four lines with `더 보기`, the runs right after it.
     await page.setViewportSize({ width: 900, height: 800 });
     const toggle = page.locator("[data-automation-task-toggle]");
     await expect(toggle).toHaveAttribute("data-automation-task-toggle", "folded");
@@ -282,8 +282,8 @@ test("a run started now is live in the screen and typed into, asks in Needs You 
     const raised = page.locator(`[data-project-list] [data-raised-group="needs_you"] [data-pane="${pane}"]`);
     await expect(raised).toHaveCount(1, { timeout: 30_000 }); // wait-ok: the core read the blocked state and raised the run in Needs You
     await expect(raised.locator("[data-agent-task]")).toContainText("야간 점검");
-    // It wears the automation's repeat arrow where its logo stands (operator decisions 2026-11-21, 2026-12-02).
-    await expect(raised.locator('[data-automation-mark="repeat"]')).toHaveCount(1);
+    // It wears the automation's bolt where its logo stands (operator decisions 2026-11-21, 2026-12-02, 2026-12-23).
+    await expect(raised.locator('[data-automation-mark]')).toHaveCount(1);
     await page.locator("[data-automation-run-head] [data-automation-back]").click();
     await raised.locator("[data-agent-open]").click();
     await expect(screen(page)).toHaveAttribute("data-automation-screen", "run");
@@ -360,13 +360,14 @@ test("a run's screen draws its terminal beside the run's desk, which leads with 
     await expect(summaryTab.locator("button")).toHaveCount(0);
     await expect(terminal).toBeVisible();
 
-    // The summary lists what the agent opened; the file's tab closed, its row opens it again in front.
+    // The summary lists what the agent opened; Close all views takes the file's tab and leaves the fixed summary (issue 3988), whose row opens it again in front.
     await summaryTab.click();
     const row = desk.locator('[data-automation-run-result-kind="file"]');
     await expect(row).toContainText("report.md");
-    await fileTab.hover();
-    await fileTab.locator("button").click();
+    await summaryTab.click({ button: "right" });
+    await page.locator('[role="menu"] [data-menu-item="close_all_views"]').click();
     await expect(fileTab).toHaveCount(0);
+    await expect(summaryTab).toHaveCount(1);
     await expect(row).toHaveCount(1);
     await row.locator("[data-automation-run-result-open]").click();
     await expect(fileTab).toHaveAttribute("aria-selected", "true", { timeout: 30_000 }); // wait-ok: the core opened the closed View again from what it kept
@@ -440,10 +441,10 @@ test("a once automation waits in its group, runs once at its minute, stands to r
     await setAgentState(stack.daemon, pane, "working");
     await setAgentState(stack.daemon, pane, "idle");
 
-    // S-4: its line stands in Done with the clock and its run's result, and the count of Needs You does not take it in.
+    // S-4: its line stands in Done with the bolt and its run's result, and the count of Needs You does not take it in.
     const look = page.locator(`[data-project-list] [data-raised-group="done"] [data-automation-look="${id}"]`);
     await expect(look).toHaveCount(1, { timeout: 60_000 }); // wait-ok: the core recorded the run as ended and put its line to read
-    await expect(look.locator('[data-automation-mark="once"]')).toHaveCount(1);
+    await expect(look.locator('[data-automation-mark]')).toHaveCount(1);
     await expect(look.locator('[data-automation-look-line="ok"]')).toContainText("Automation · once · Done");
     await expect(page.locator(`[data-project-list] [data-raised-group="needs_you"] [data-automation-look="${id}"]`)).toHaveCount(0);
     expect(await askingCount(page)).toBe(askingBefore);

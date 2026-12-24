@@ -34,6 +34,11 @@ pub enum Query {
 /// path>` when the folder it ran the command in is a path: it acts as its
 /// connection's code-owned identity in delivery commands, and its Workspace
 /// commands resolve that folder as a checkout caller's do (D-28).
+/// A Workspace command a coding agent's background session ran is
+/// `background:<session>:<the caller id the daemon proved>`: the proved part
+/// alone says which checkout the command acts on, and `session`, which the
+/// command's own environment names, only whose its Views are
+/// (`Runtime::view_caller`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Caller<'a> {
     Pane(&'a str),
@@ -49,8 +54,15 @@ pub enum Caller<'a> {
         connection: &'a str,
         path: Option<&'a str>,
     },
+    Background {
+        session: &'a str,
+        proved: &'a str,
+    },
 }
 
+const BACKGROUND_CALLER_PREFIX: &str = "background:";
+/// The longest session id a background caller names; an agent's are UUIDs.
+const BACKGROUND_SESSION_BYTES: usize = 128;
 const CHECKOUT_CALLER_PREFIX: &str = "checkout:";
 const GATEWAY_CALLER_PREFIX: &str = "gateway:";
 const ACCESS_CALLER_PREFIX: &str = "access:";
@@ -75,6 +87,17 @@ impl<'a> Caller<'a> {
             .and_then(|grant| grant.parse().ok())
         {
             return Caller::Desk { grant };
+        }
+        if let Some((session, proved)) = id
+            .strip_prefix(BACKGROUND_CALLER_PREFIX)
+            .and_then(|rest| rest.split_once(':'))
+            .filter(|(session, _)| background_session(session))
+            && matches!(
+                Caller::parse(proved),
+                Caller::Pane(_) | Caller::Checkout { gateway: false, .. }
+            )
+        {
+            return Caller::Background { session, proved };
         }
         if let Some(rest) = id.strip_prefix(ACCESS_CALLER_PREFIX) {
             let (connection, path) = match rest.split_once(':') {
@@ -109,6 +132,39 @@ impl<'a> Caller<'a> {
                 path,
                 gateway,
             })
+    }
+
+    /// The caller the daemon proved, which a background session's command
+    /// carries with its session.
+    pub fn proved(self) -> Self {
+        match self {
+            Caller::Background { proved, .. } => Caller::parse(proved),
+            caller => caller,
+        }
+    }
+}
+
+/// Whether `session` is spelled as a session id a caller id can carry.
+fn background_session(session: &str) -> bool {
+    !session.is_empty()
+        && session.len() <= BACKGROUND_SESSION_BYTES
+        && session
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// The caller id of a Workspace command that background session `session`
+/// ran as `proved`, a pane or a checkout caller: `proved` itself for any
+/// other caller, which acts for no agent's session, and for a session no
+/// caller id can carry.
+pub fn background_caller_id(session: &str, proved: &str) -> String {
+    if !background_session(session) {
+        return proved.to_owned();
+    }
+    let id = format!("{BACKGROUND_CALLER_PREFIX}{session}:{proved}");
+    match Caller::parse(&id) {
+        Caller::Background { .. } => id,
+        _ => proved.to_owned(),
     }
 }
 
@@ -276,6 +332,11 @@ pub struct ViewOpener {
     pub pane_id: Option<String>,
     /// Whether it is the caller's own session (`--session here`).
     pub here: bool,
+    /// Whether the caller drives an outside page this session opened
+    /// (`hided/src/browser_control.rs`), which a background session's own
+    /// word is not enough for (`Opener::driven_by`); never in an answer.
+    #[serde(skip)]
+    pub drives: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -301,14 +362,18 @@ pub struct BrowserRouteSource {
     pub checkout_path: String,
     pub url: String,
     pub load: u64,
-    /// An outside HTML file's page: the grant of this machine's desktop
-    /// window that holds the file, through which its page and the files it
-    /// declares are read, since the core never holds its path; `url` is then
+    /// An outside HTML file's page: the grant this machine reads its page
+    /// and the files it declares by, since the core never holds its path; `url` is then
     /// `ExternalFile::page_address`. Only another machine's screen is
     /// answered one (`resolve_for_screen`); a node whose core runs elsewhere
     /// is not, since its window cannot read this machine's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
+    /// The viewer an outside file opens in, beside its `grant`: an HTML
+    /// file's page is routed, and an image, a PDF or a text file is read
+    /// whole by the screen's own viewers and never loaded as a page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_kind: Option<ExternalKind>,
 }
 
 /// The `hide browser` page commands, as `workspace info` names them. They
@@ -649,6 +714,30 @@ mod tests {
                 gateway: true
             }
         );
+        // A background session's command carries the caller the daemon
+        // proved, whose the checkout is; only a pane or a checkout caller
+        // is one, and a session no id can carry leaves the proved caller.
+        for proved in ["w8P:pM", "remote:mini:pane:w1:p2", id.as_str()] {
+            let background = super::background_caller_id("793ac980-ec4c", proved);
+            let caller = Caller::parse(&background);
+            assert_eq!(
+                caller,
+                Caller::Background {
+                    session: "793ac980-ec4c",
+                    proved
+                }
+            );
+            assert_eq!(caller.proved(), Caller::parse(proved));
+        }
+        for (session, proved) in [
+            ("793ac980-ec4c", super::desk_caller_id(7)),
+            ("793ac980-ec4c", gateway.clone()),
+            ("793ac980-ec4c", super::access_caller_id("c0ffee", None)),
+            ("a:b", "w8P:pM".to_owned()),
+            ("", "w8P:pM".to_owned()),
+        ] {
+            assert_eq!(super::background_caller_id(session, &proved), proved);
+        }
         // An external tool names its connection, and the folder its
         // command ran in when the kernel named one.
         assert_eq!(

@@ -10,12 +10,14 @@
 //! the runtime holds under its lock; the file is written off it
 //! (`LatestFile`).
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::latest_file::{LatestFile, read_capped};
+use crate::latest_file::{LatestFile, read_or_set_aside};
 use crate::model::{InputQueueCleared, InputQueueLine, InputQueueSnapshot, InputQueueState};
 
 /// Lines one pane holds, Desk's own line's cap (`DESK_QUEUED_MAX`): a send
@@ -31,9 +33,11 @@ pub const FILE_BYTES_MAX: u64 = hide_node_link::attachments::MAX_REQUEST_BYTES;
 pub const UNDO_MS: u64 = 10_000;
 
 /// Why a line did not go, drawn under it while the line is paused (B23,
-/// B24); `contracts/snapshot-wire-enums.json`: `input_queue_failure`.
+/// B24).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "InputQueueFailure"))]
 pub enum Failure {
     /// The engine never answered: the line may be in the conversation, so it
     /// is not typed again until the operator says so.
@@ -142,7 +146,7 @@ pub struct Cleared {
     pub until_ms: u64,
     /// Why the last `되돌리기` could not bring them back (`queue_full`,
     /// `queue_files_full`): they stay, for one once there is room.
-    pub refused: Option<&'static str>,
+    pub refused: Option<QueueRefusal>,
 }
 
 /// What the agent in a pane does now, as far as where new words go.
@@ -205,6 +209,16 @@ pub struct Queues {
     /// `remote:<device>:pane:<id>`).
     #[serde(default)]
     pub panes: BTreeMap<String, Queue>,
+}
+
+/// Why `되돌리기` could not bring a cleared line back: the waiting line would
+/// hold too much.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum QueueRefusal {
+    QueueFull,
+    QueueFilesFull,
 }
 
 /// A send the line refused, its words staying in the box (B8, B9).
@@ -390,7 +404,7 @@ impl Queues {
     }
 
     /// A `되돌리기` refused for `reason`: the screen says so beside it.
-    pub fn refuse_restore(&mut self, pane: &str, reason: &'static str) {
+    pub fn refuse_restore(&mut self, pane: &str, reason: QueueRefusal) {
         if let Some(cleared) = self
             .panes
             .get_mut(pane)
@@ -402,7 +416,7 @@ impl Queues {
 
     /// `되돌리기`: the cleared lines come back first, in their order, paused
     /// (B17); refused once the line could not hold them.
-    pub fn restore(&mut self, pane: &str, now: u64) -> Result<bool, &'static str> {
+    pub fn restore(&mut self, pane: &str, now: u64) -> Result<bool, QueueRefusal> {
         let saved = self.saved_bytes();
         let Some(queue) = self.panes.get_mut(pane) else {
             return Ok(false);
@@ -416,15 +430,15 @@ impl Queues {
         // Refused before anything moves: what was cleared stays to be put
         // back once there is room (B17).
         if waiting.lines.len() + queue.lines.len() > LINES_MAX {
-            return Err(FULL);
+            return Err(QueueRefusal::QueueFull);
         }
         let (files, bytes) = files_of(&queue.lines);
         let (more_files, more_bytes) = files_of(&waiting.lines);
         if files + more_files > FILES_MAX || bytes.saturating_add(more_bytes) > FILE_BYTES_MAX {
-            return Err(FILES_FULL);
+            return Err(QueueRefusal::QueueFilesFull);
         }
         if saved + waiting.lines.iter().map(|line| line.size).sum::<usize>() > SAVED_BYTES_MAX {
-            return Err(FULL);
+            return Err(QueueRefusal::QueueFull);
         }
         let Some(cleared) = queue.cleared.take() else {
             return Ok(false);
@@ -830,17 +844,16 @@ impl InputQueueStore {
     }
 
     /// The last run's lines, read before the runtime lock is taken. A file
-    /// that cannot be read starts with none and says why in the log.
+    /// that cannot be read is kept, starts with none and says why in
+    /// the log.
     pub(crate) fn restore(&self) -> Queues {
-        match read_capped(&self.path, READ_CAP)
-            .and_then(|bytes| bytes.map(|bytes| decode(&bytes)).transpose())
-        {
+        match read_or_set_aside(&self.path, READ_CAP, decode) {
             Ok(queues) => queues.unwrap_or_default(),
-            Err(message) => {
+            Err(unread) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "input_queue",
                     "kind": "input_queue.restore_failed",
-                    "message": message,
+                    "message": unread.to_string(),
                 }));
                 Queues::default()
             }
@@ -1183,10 +1196,13 @@ mod tests {
                 0,
             )
             .unwrap();
-        assert_eq!(queues.restore(PANE, 1), Err(FILES_FULL));
-        queues.refuse_restore(PANE, FILES_FULL);
+        assert_eq!(queues.restore(PANE, 1), Err(QueueRefusal::QueueFilesFull));
+        queues.refuse_restore(PANE, QueueRefusal::QueueFilesFull);
         let cleared = queues.snapshot(PANE).unwrap().cleared.unwrap();
-        assert_eq!((cleared.count, cleared.refused), (1, Some(FILES_FULL)));
+        assert_eq!(
+            (cleared.count, cleared.refused),
+            (1, Some(QueueRefusal::QueueFilesFull))
+        );
         assert!(queues.remove(PANE, second));
         assert_eq!(queues.restore(PANE, 2), Ok(true));
         assert_eq!(texts(&queues), ["a"]);

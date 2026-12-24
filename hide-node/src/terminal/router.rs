@@ -95,7 +95,9 @@ struct Routes {
     /// only their output reaches the screen's hub, and a device that leaves
     /// takes their output with it.
     attached: HashMap<String, HashSet<String>>,
-    /// The pane the last screen key went to, by the core's ids, and when.
+    /// The pane the last screen key went to, by the core's ids, and when;
+    /// none once the core moved the keyboard after it
+    /// ([`TerminalRoutes::keyboard_moved`]).
     keyed: Option<(String, Instant)>,
     /// Each device's reports in its current window.
     rates: HashMap<String, ReportRate>,
@@ -663,6 +665,15 @@ impl TerminalNode for Router {
         }
     }
 
+    /// To the guest's tap that holds the pane; any other pane is typed
+    /// into through its engine, never here.
+    fn type_prompt(&self, pane: &str, agent: &str, text: Vec<u8>) -> bool {
+        match self.route(pane) {
+            Route::Guest { node, pane } => node.type_prompt(&pane, agent, text),
+            Route::Local | Route::Device { .. } | Route::Unrouted => false,
+        }
+    }
+
     fn view(&self, pane: &str, size: GridSize, new_view: bool) {
         match self.route(pane) {
             Route::Local => self.local.view(pane, size, new_view),
@@ -735,6 +746,17 @@ impl TerminalRoutes for Router {
         lock(&self.routes)
             .unstarted
             .insert(device.to_owned(), reason.to_owned());
+    }
+
+    fn keyboard_moved(&self) {
+        lock(&self.routes).keyed = None;
+    }
+
+    fn typed_since_move(&self, pane: &str) -> bool {
+        lock(&self.routes)
+            .keyed
+            .as_ref()
+            .is_some_and(|(keyed, _)| keyed == pane)
     }
 }
 
@@ -955,16 +977,16 @@ mod tests {
         DeviceSink::report(
             &router,
             "mini",
-            TerminalReport::FirstFrame {
+            TerminalReport::FrameShown {
                 pane: "w2:p3".into(),
-                generation: 2,
+                at_unix_ms: 2,
             },
         );
         assert_eq!(
             reports.0.lock().unwrap().as_slice(),
-            [TerminalReport::FirstFrame {
+            [TerminalReport::FrameShown {
                 pane: "remote:mini:pane:w2:p3".into(),
-                generation: 2
+                at_unix_ms: 2
             }]
         );
     }

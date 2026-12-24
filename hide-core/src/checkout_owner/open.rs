@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::Engine;
+use crate::recover::lock;
 use serde_json::json;
 
 use crate::checkout_owner::OwnerOpen;
@@ -128,6 +129,7 @@ impl WorkspaceCreationFailure {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_workspace_creation(
     context: LiveContext,
     node: crate::node::NodeId,
@@ -135,6 +137,7 @@ pub fn spawn_workspace_creation(
     label: String,
     initialize_git: bool,
     new_folder: bool,
+    temporary: Option<crate::model::TemporaryProject>,
     base_registrations: Vec<WorkspaceRegistration>,
 ) -> Result<(), String> {
     thread::Builder::new()
@@ -149,11 +152,7 @@ pub fn spawn_workspace_creation(
             let worktrees = context
                 .runtime
                 .upgrade()
-                .and_then(|runtime| {
-                    let read = runtime.lock().ok().map(|guard| guard.worktree_catalog());
-                    drop(runtime);
-                    read
-                })
+                .map(|runtime| lock(&runtime).worktree_catalog())
                 .unwrap_or_default();
             // The node makes the folder and the repository, and answers the
             // real path the project is registered by. hided judged the path
@@ -174,6 +173,10 @@ pub fn spawn_workspace_creation(
             let result = made
                 .and_then(|created| {
                     workspace::registration(&created.path, &label, node.as_str())
+                        .map(|registration| WorkspaceRegistration {
+                            temporary: temporary.clone(),
+                            ..registration
+                        })
                         .map(|registration| (registration, created.git_error))
                         .map_err(WorkspaceCreationFailure::failed)
                 })
@@ -204,9 +207,13 @@ pub fn spawn_workspace_creation(
                         &worktrees,
                         &before_paths,
                     );
-                    let needs_engine_workspace = before_catalog
-                        .iter()
-                        .any(|workspace| workspace.id == registration.id);
+                    // A temporary project opens no terminal of its own: the
+                    // agent that added it starts its agents there, and an
+                    // empty tab would keep it listed with nothing at work.
+                    let needs_engine_workspace = registration.temporary.is_none()
+                        && before_catalog
+                            .iter()
+                            .any(|workspace| workspace.id == registration.id);
                     // The project's first workspace is its checkout's owner
                     // (PRD checkout-workspace-binding B12), never a plain
                     // workspace a later tab would pass over.
@@ -262,10 +269,8 @@ pub fn spawn_workspace_creation(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_workspace_creation(&request_path, result, elapsed_ms),
-                Err(_) => return,
-            };
+            let changed =
+                lock(&runtime).ingest_workspace_creation(&request_path, result, elapsed_ms);
             drop(runtime);
             if changed {
                 context.notifier.notify();
@@ -679,6 +684,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_registered_project_gets_its_checkouts_owner_not_a_plain_workspace() {
         let dir = tempfile::tempdir().unwrap();
         let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();

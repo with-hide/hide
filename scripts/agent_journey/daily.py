@@ -41,6 +41,7 @@ import time
 
 from agent_live_check.processes import Limits, OwnedProcesses, ProcessError
 from agent_live_check.protection import private_directory, write_private
+from agent_live_check.runtime import runnable
 
 from . import account, provider_limit
 from .cells import EXCLUDED_AGENTS, FAIL, NOT_MEASURED, PASS
@@ -87,9 +88,15 @@ RUN_SECONDS = 2 * STEP_SECONDS + LOCK_WAIT_SECONDS + BUILD_SECONDS + JOURNEY_SEC
 # agent's limits (agent_live_check.processes.Limits), on a 16 GiB mini.
 BUILD_LIMITS = Limits(descendants=512, rss_bytes=12 * 1024 ** 3)
 SYSTEM_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-BUILDS = [["cli"], ["build", "-p", "hide-session", "--example", "journey_conversation"],
-          ["build", "-p", "hide-memory", "--example", "journey_memory"],
-          ["build", "-p", "hide-agent-adapter", "--example", "journey_composer"]]
+# Each build of the journey's binaries and the programs it leaves in target/debug, which the journey runs.
+BUILDS = [(["cli"], ("hided", "hide", "hide-agent-hooks", "hide-holder")),
+          (["build", "-p", "hide-session", "--example", "journey_conversation"], ("examples/journey_conversation",)),
+          (["build", "-p", "hide-memory", "--example", "journey_memory"], ("examples/journey_memory",)),
+          (["build", "-p", "hide-agent-adapter", "--example", "journey_composer"], ("examples/journey_composer",))]
+# A build that ran out of room, read from its output in the words its tools print for ENOSPC: the system's
+# own (cargo, and rustc for its debug-info strip, through LLVM) and ld's number. No other signal of it
+# reaches the runner, and nothing the build printed goes further than this match.
+NO_ROOM = re.compile(r"No space left on device|errno=28\b")
 # The one prompt an agent answers outside Hide, in its own folders, when a
 # cell of its failed, and the arguments each CLI takes it with
 # non-interactively.
@@ -334,17 +341,48 @@ def stores_size(home):
     return sum(size(home / name) for name in STORES)
 
 
+def build_lock_usable(path):
+    """Whether this account can hold the machine's shared cargo lock now and
+    make it again when someone removes it: `lockf` creates a lock that is not
+    there, so a lock in a folder the account cannot create files in, such as
+    another account's home, stops every run from the day it is removed
+    (2026-12-12, lockf's exit 73). Opens it as `lockf` does, from the
+    checkout it runs in, creating it."""
+    path = CHECKOUT / path
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        return False
+    try:
+        os.close(os.open(path, os.O_RDONLY | os.O_CREAT, 0o666))
+    except OSError:
+        return False
+    return True
+
+
 def build(settings, stream, env):
     """The journey's binaries, built while holding the shared cargo lock,
     under an owner of the build's own limits; the lock goes with the build's
     tree (`lockf` holds it for its child)."""
+    # Before any build: a lock the account cannot hold is the machine's
+    # setup to change, never the code's build failure.
+    if not build_lock_usable(settings["cargo_lock"]):
+        raise Stage("build lock unavailable")
     within_caps(stream)
-    script = " && ".join("bash scripts/verify-cargo.sh " + " ".join(argv) for argv in BUILDS)
+    script = " && ".join("bash scripts/verify-cargo.sh " + " ".join(argv) for argv, _ in BUILDS)
     argv = ["/usr/bin/lockf", "-k", "-t", str(LOCK_WAIT_SECONDS), settings["cargo_lock"], "/bin/bash", "-c", script]
     with OwnedProcesses(run_seconds=LOCK_WAIT_SECONDS + BUILD_SECONDS + STEP_SECONDS, limits=BUILD_LIMITS) as owner:
-        code, _ = step(owner, "build", argv, stream, env, LOCK_WAIT_SECONDS + BUILD_SECONDS)
+        code, output = step(owner, "build", argv, stream, env, LOCK_WAIT_SECONDS + BUILD_SECONDS)
         if code == LOCK_TIMEOUT_EXIT:
             raise Stage("build lock not free")
+        # On macOS rustc strips a linked program's debug info with rust-objcopy and only warns when that
+        # fails: a disk that fills there leaves a broken file in the program's place, the build exits 0
+        # (2026-12-05, #3610), and cargo counts the program built, so no later build makes it again.
+        # Without target the next build makes every program anew.
+        no_room = NO_ROOM.search(output.text())
+        broken = not code and not all(runnable(CHECKOUT / "target/debug" / program)
+                                      for _, programs in BUILDS for program in programs)
+        if no_room or broken:
+            remove(CHECKOUT / "target")
+            raise Stage("no room to build" if no_room else "build left a broken program")
         if code:
             raise Stage("build failed")
         # The controller's spawn provider, built here as CI builds it: inside
@@ -626,6 +664,10 @@ def setup(args):
         # journey's 15 s command cap (on the mini, 2026-11-28).
         print("refused: the journey's checkout must be a full clone, not a partial one", file=sys.stderr)
         return 2
+    if not build_lock_usable(args.cargo_lock):
+        print("refused: the shared cargo lock must be in a folder this account can create it in, such as /tmp, "
+              "never another account's home: a run makes it again when someone removes it", file=sys.stderr)
+        return 2
     (Path.home() / account.MARKER).write_text("The daily real-login journey's account (scripts/agent_journey/account.py).\n")
     for folder in ("logs", "bin", "clis", "cargo-home"):
         (root / folder).mkdir(parents=True, exist_ok=True)
@@ -672,7 +714,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("run", help="one run now (the LaunchAgent's command)")
     made = commands.add_parser("setup", help="once, as the journey account")
-    made.add_argument("--cargo-lock", type=Path, required=True, help="the machine's shared cargo lock file")
+    made.add_argument("--cargo-lock", type=Path, required=True,
+                      help="the machine's shared cargo lock file, in a folder every account that builds there can "
+                           "create files in, such as /tmp")
     made.add_argument("--toolchain-bin", type=Path, required=True, help="the folder of the machine's rustup cargo")
     made.add_argument("--rustup-home", type=Path, required=True, help="the machine's RUSTUP_HOME, read only")
     asked = commands.add_parser("request", help="ask the account's session to run now")

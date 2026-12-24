@@ -28,7 +28,7 @@ use tokio_tungstenite::{
     },
 };
 
-use super::{Mobile, Road, phone, store::RelayKeys};
+use super::{Mobile, Road, bot_relay, phone, store::RelayKeys};
 
 const DEADLINE: Duration = Duration::from_secs(10);
 type RelayStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
@@ -47,11 +47,15 @@ pub(super) const OUTBOUND_QUEUE: usize = 32;
 /// order (PRD mobile-companion-ui D-18). 3 adds a page View's screenshot, a
 /// `look_head` of mode `page`. 4 adds the pull request tab's `prs` frame and
 /// its requests. 5 adds the `html` kind of a View, which an older list has no
-/// icon or word for, and its `look_head` of mode `html`. An addition (a frame type, an optional field, a request sent
-/// only from what those draw) keeps the number; it is raised only for a change
-/// an older side would misread (`docs/ARCHITECTURE.md`, the phone app), and
+/// icon or word for, and its `look_head` of mode `html`. 6 places a phone's own
+/// lines and counts its 에이전트 tab from the core's notice list (the `notices`
+/// frame, mission-135): the missions, automations and bots frames no longer
+/// carry the lists and group table a bundle of 5 places them by. An addition
+/// (a frame type, an optional field, a request sent only from what those draw)
+/// keeps the number; it is raised only for a change an older side would
+/// misread (`docs/ARCHITECTURE.md`, the phone app), and
 /// `web/src/mobile/phoneVersion.ts` carries it too.
-pub const PHONE_PROTOCOL: u32 = 5;
+pub const PHONE_PROTOCOL: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -110,6 +114,12 @@ impl Keys {
     pub fn room(&self) -> String {
         hide_relay_protocol::admission::room_id(&self.device.public_key())
     }
+    pub fn device_public_key(&self) -> [u8; 32] {
+        self.device.public_key()
+    }
+    pub fn noise_public_key(&self) -> [u8; 32] {
+        self.noise.public_key()
+    }
     pub fn qr(&self, code: &str, name: &str) -> Result<String, Error> {
         let code: [u8; 16] = URL_SAFE_NO_PAD
             .decode(code)
@@ -163,7 +173,11 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         if *stopping.borrow() {
             break;
         }
-        if !mobile.wanted() {
+        if !mobile.relay_socket_wanted() {
+            // No link runs now. The change that wants one again comes after
+            // the `borrow_and_update` above, so it wakes this wait even when
+            // it lands before the wait begins.
+            mobile.relay_state(State::Off);
             tokio::select! {
                 _ = changes.changed() => {},
                 _ = stopping.changed() => break,
@@ -207,6 +221,12 @@ pub async fn supervise(mobile: Arc<Mobile>) {
                 _ => "link_lost",
             },
         );
+        // A link nothing wants any more shows no failure and waits for no
+        // retry: it is simply off, which the wait above says.
+        if !mobile.relay_socket_wanted() {
+            attempt = 0;
+            continue;
+        }
         match result {
             Err(LinkError::Refused(reason)) => mobile.relay_state(State::Refused(reason)),
             _ => mobile.relay_state(State::Retrying),
@@ -237,7 +257,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
 /// closing beside a paired phone) keeps the link being made.
 async fn unwanted(mobile: &Mobile, changes: &mut tokio::sync::watch::Receiver<u64>) {
     loop {
-        if changes.changed().await.is_err() || !mobile.wanted() {
+        if changes.changed().await.is_err() || !mobile.relay_socket_wanted() {
             return;
         }
     }
@@ -594,7 +614,7 @@ async fn serve_link(
                 _ => None,
             },
             changed = changes.changed() => {
-                if changed.is_err() || (peers.is_empty() && !mobile.wanted()) {
+                if changed.is_err() || (peers.is_empty() && mobile.release_relay()) {
                     let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
                     return Ok(());
                 }
@@ -620,7 +640,7 @@ async fn serve_link(
         // The last phone's session ended with nothing left to carry (it was
         // revoked, say): the link ends after its routing close, so that phone
         // heard why first.
-        if peers.len() < carried && peers.is_empty() && !mobile.wanted() {
+        if peers.len() < carried && peers.is_empty() && mobile.release_relay() {
             let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
             return Ok(());
         }
@@ -661,10 +681,26 @@ pub(super) async fn serve(
         let Some(Ok(axum::extract::ws::Message::Text(text))) = first else {
             return Err(Error::InvalidMessage);
         };
-        if text.len() > phone::MAX_FRAME {
+        if text.len() > hide_relay_protocol::bot::MAX_REQUEST {
             return Err(Error::SizeLimit);
         }
         let first = serde_json::from_str(&text).map_err(|_| Error::InvalidMessage)?;
+        if hide_relay_protocol::bot::is_bot(&first) {
+            if road != Road::Relay {
+                return Err(Error::InvalidMessage);
+            }
+            bot_relay::serve_socket(
+                socket,
+                text.to_string(),
+                mobile,
+                road.connection_id(connection),
+            )
+            .await;
+            return Ok::<_, Error>(());
+        }
+        if text.len() > phone::MAX_FRAME {
+            return Err(Error::SizeLimit);
+        }
         if !phone::is_phone(&first) {
             return Err(Error::InvalidMessage);
         }

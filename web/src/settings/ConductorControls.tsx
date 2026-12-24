@@ -295,7 +295,7 @@ function ModelMenu({ kind, value, models, label, reason, loading, onChange }: { 
     <Select value={value ?? DEFAULT_MODEL} disabled={reason !== null || loading} onValueChange={(next) => onChange(next === DEFAULT_MODEL ? null : next)}>
       <SelectTrigger aria-label={t("conductor.column.model")} className="w-full min-w-0" data-candidate-model={value ?? ""} data-candidate-model-kind={kind}><SelectValue /></SelectTrigger>
       <SelectContent>
-        <SelectItem value={DEFAULT_MODEL}>{t("conductor.defaultModel")}</SelectItem>
+        <SelectItem value={DEFAULT_MODEL}>{t("desk.bar.default")}</SelectItem>
         {listed.map((model) => <SelectItem key={model} value={model}>{label(model)}</SelectItem>)}
       </SelectContent>
     </Select>

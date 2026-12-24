@@ -97,6 +97,7 @@ impl StateRead<'_> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeliveryWatch"))]
 pub struct View {
     pub id: String,
     pub parent_pane_id: String,
@@ -1725,6 +1726,7 @@ mod tests {
             hook_confirmed: Some(true),
             waiting_answer: open,
             reply_to: None,
+            answers: None,
             created_at_unix_ms: now,
             finished_at_unix_ms: (!open).then_some(now),
             bell_errors: 0,
@@ -1738,6 +1740,7 @@ mod tests {
             handed: false,
             handed_at_unix_ms: None,
             from: None,
+            sent_to: None,
             to: None,
             immediate: false,
             forced: false,
@@ -1749,6 +1752,7 @@ mod tests {
             bell_failure: None,
             bell_ended: Some(0),
             core_id: None,
+            return_acknowledged_at_unix_ms: None,
         }
     }
 

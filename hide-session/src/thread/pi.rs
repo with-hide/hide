@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::build::{
     BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff, Origin,
-    Outcome, Part, Step, Thread,
+    Outcome, Part, Step, Thread, TurnCut,
 };
 use super::{Lines, Session};
 
@@ -26,19 +26,33 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
-    if record["type"] == "custom_message" && record["customType"] == "async-result" {
-        async_results(record, thread);
+    if record["type"] == "custom_message" {
+        if record["customType"] == "async-result" {
+            async_results(record, thread);
+        } else {
+            thread.skip("program_notice");
+        }
+        return;
+    }
+    // Where Pi or omp compacted; its summary stays out.
+    if crate::native_file::pi_compaction(record) {
+        thread.compacted();
         return;
     }
     // A change of the model or the thinking level is written when it is
     // made, before any reply runs with it.
     match record["type"].as_str() {
-        Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
-        Some("thinking_level_change") => {
-            if let Some(level) = record["thinkingLevel"].as_str() {
-                thread.named_effort(level);
-            }
-        }
+        Some("custom") => thread.skip("program_notice"),
+        // Pi names the provider and the model apart; omp names them as one
+        // `provider/model` (omp 18.7.0, `google/gemini-3.1-pro-preview`).
+        Some("model_change") => match record["model"].as_str() {
+            Some(model) => thread.named_model(model),
+            None => name_model(&record["provider"], &record["modelId"], thread),
+        },
+        Some("thinking_level_change") => match record["thinkingLevel"].as_str() {
+            Some(level) => thread.named_effort(level),
+            None => thread.effort_unnamed(),
+        },
         _ => {}
     }
     if record["type"] != "message" {
@@ -78,13 +92,48 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
                     _ => thread.skip("pi_block_unknown"),
                 }
             }
+            reply_end(message, id, thread);
         }
         (Some("toolResult"), Value::Array(blocks)) => result(message, blocks, session, thread),
         (Some("user" | "assistant" | "toolResult"), _) => thread.unreadable("pi_message_shape"),
-        // Pi's own records (bash runs the operator typed, custom messages,
-        // compaction summaries) are not the conversation drawn here.
+        (Some("custom"), _) => thread.skip("program_notice"),
+        // Bash runs the operator typed and compaction summaries are
+        // not the conversation drawn here.
         _ => {}
     }
+}
+
+/// Where a reply says its turn was cut short. Pi marks a turn the operator
+/// stopped with `stopReason` `aborted`, and one the provider failed with
+/// `error`, its text in `errorMessage`; Pi records no usage limit as its own
+/// kind, so its limit reads as the error it is written as, and Pi 1.0.4
+/// writes a stop during a call as `error` too ("This operation was
+/// aborted"), read as it wrote it. omp 18.7.0 also writes `errorId`, whose
+/// flags say why, and a reply that has one is read by them alone: the
+/// operator's interrupt is the stop, a usage limit the limit, its own silent
+/// abort (a step it ended itself, `__omp.silent_abort__`) and any other abort
+/// no turn's end, and any other error the error. A reply Pi retried has more
+/// of the agent's after it, which a screen reads as a turn that went on.
+fn reply_end(message: &Value, id: Option<&str>, thread: &mut Thread) {
+    // omp's `errorId` flags, as its 18.7.0 error classes number them.
+    const OMP_USAGE_LIMIT: u64 = 1 << 19;
+    const OMP_SILENT_ABORT: u64 = 1 << 25;
+    const OMP_USER_INTERRUPT: u64 = 1 << 26;
+    let stop = message["stopReason"].as_str();
+    let cut = match message["errorId"].as_u64() {
+        Some(flags) if flags & OMP_SILENT_ABORT != 0 => return,
+        Some(flags) if flags & OMP_USER_INTERRUPT != 0 => TurnCut::Interrupted,
+        Some(flags) if flags & OMP_USAGE_LIMIT != 0 => TurnCut::Limit,
+        Some(_) if stop == Some("error") => TurnCut::Error,
+        Some(_) => return,
+        None => match stop {
+            Some("aborted") => TurnCut::Interrupted,
+            Some("error") => TurnCut::Error,
+            _ => return,
+        },
+    };
+    let record = id.map_or_else(|| message["timestamp"].to_string(), str::to_owned);
+    thread.turn_cut(cut, &record);
 }
 
 /// The section mark omp writes before each job's result:
@@ -94,7 +143,10 @@ const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
 /// The model Pi names as `provider/model`, the name its `/model` takes and
 /// its model list gives; a model with no provider is named alone.
 fn name_model(provider: &Value, model: &Value, thread: &mut Thread) {
-    let Some(model) = model.as_str() else { return };
+    let Some(model) = model.as_str() else {
+        thread.model_unnamed();
+        return;
+    };
     match provider.as_str().filter(|provider| !provider.is_empty()) {
         Some(provider) => thread.named_model(&format!("{provider}/{model}")),
         None => thread.named_model(model),
@@ -241,7 +293,8 @@ fn tool_call(block: &Value, cwd: &str, thread: &mut Thread) {
         "todo" => return,
         "bash" => Call::new(id, name, ToolKind::Execute)
             .title(arguments["command"].as_str().unwrap_or_default())
-            .shell(HookDialect::Pi),
+            .shell(HookDialect::Pi)
+            .cwd(cwd),
         "read" => Call::new(id, name, ToolKind::Read).title(format!("Read {shown}")),
         "write" => {
             let mut call = Call::new(id, name, ToolKind::Edit).title(format!("Write {shown}"));
@@ -385,6 +438,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn an_omp_blob_is_named_beside_its_sessions() {
         let session = Path::new("/work/home/.omp/agent/sessions/-work-app/1_abc.jsonl");
         let hash = "3203ebae6246af7400f28a78c7ae071feb6735f393367ce13a1c6bceb3c5822c";

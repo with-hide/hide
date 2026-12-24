@@ -7,7 +7,7 @@ const key = "local:/repo#1";
 const detail = (phase: IssueDetail["phase"]): IssueDetail => ({
   workspace_id: project.id, device_id: project.device_id, task_key: key, phase,
   body: phase === "ready" ? "Node's private memo" : null, failure: null,
-  labels: [], author: null, created_at_unix_ms: null, assignees: [], comment_count: null, comments: [],
+  labels: [], author: null, created_at_unix_ms: null, assignees: [], comment_count: null, comments: [], comments_cursor: null, comments_has_more: false, comments_limited: false, comments_loading: false,
 });
 
 describe("the active detail's project and device identity", () => {

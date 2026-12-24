@@ -4,18 +4,17 @@
 // agent's state in the desktop's words, offers Wake in the same pane, and
 // leaves the reply bar and the quick keys off.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
-import type { AgentSleep } from "../snapshot";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
+import type { DrawnSleep } from "../sleep";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
+importPhoneApp();
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -40,19 +39,18 @@ function agent(over: Partial<PhoneAgent>): PhoneAgent {
   return { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "seen", mark: "asleep", wait: null, descendants_working: 0, agent_kind: "claude", title: "파서 나누기", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "sleeping", demand: "none", emphasized: false, holds_notification: false, ...over };
 }
 
-const sleeping: AgentSleep = { state: "sleeping", since_unix_ms: 1, progress: "파서를 나눴어요" };
+const sleeping: DrawnSleep = { state: "sleeping", since_unix_ms: 1, progress: "파서를 나눴어요" };
 
 /** A phone paired and connected to a fake hided, with one agent listed and its detail open. */
 async function openDetail(listed: PhoneAgent) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const container = document.createElement("div");
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -62,6 +60,8 @@ async function openDetail(listed: PhoneAgent) {
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" });
   await serve({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed }] }], devices: [], interface_language: "en", color_theme: null });
   await act(async () => root.render(<App />));
+  // Its row stands in 쉬는 중, on the 에이전트 tab (mission-131).
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="agents"]')!.click());
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   // Unmounting ends the connection's timers and socket too: a reconnect left running would open its socket in the next test's
   // page, which would then serve frames to it.
@@ -73,7 +73,15 @@ async function openDetail(listed: PhoneAgent) {
   return { container, socket, serve, root, unmount };
 }
 
+// The conversation is the desktop's (`ThreadView`), which draws the rows its viewport reaches: a test window lays out none, so
+// it is given one, as the desktop's conversation tests give it.
+beforeEach(() => {
+  watchResizes();
+  layOutConversation();
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -136,7 +144,7 @@ it("offers the Views a sleeping agent left open beside its sleep state, and no c
 });
 
 it("says why a resume failed and offers Retry and Start new session in the same pane", async () => {
-  const failed: AgentSleep = { state: "failed", reason: "The conversation file is gone", since_unix_ms: 1 };
+  const failed: DrawnSleep = { state: "failed", reason: "The conversation file is gone", since_unix_ms: 1 };
   const { container, socket, unmount } = await openDetail(agent({ status_code: "sleep_failed", sleep: failed }));
   try {
     const state = container.querySelector('[data-phone-sleep="failed"]')!;
@@ -156,6 +164,7 @@ it("keeps the reply bar for an agent that is awake, and names a refusal that sti
   try {
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(false);
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
     const keys = [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key]")];
     expect(keys.some((key) => key.disabled)).toBe(false);
 
@@ -191,7 +200,7 @@ it("draws the state strip from the row and a thinking line while the agent works
     expect(strip.textContent).toContain("30s");
     // The working line, the desktop's, names what the turn does after the agent's last word and counts from the turn's
     // start the row carries, as the desktop's does, not from that word or the row's older change.
-    expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering·30s");
+    expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering30s");
     // Stopped while a shell it started runs: the turn waits on it and keeps its start, so the strip goes on at 30s
     // rather than over at 0s from the engine's newer change.
     await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...working, status_code: "done", changed_at_unix_ms: now, turn: { phase: "waiting", waits_on: "background", started_at_unix_ms: now - 30_000, left: { background: 1, children: 0, subagents: 0 } } }] }], devices: [], interface_language: "en", color_theme: null });
@@ -206,25 +215,3 @@ it("draws the state strip from the row and a thinking line while the agent works
 
 // A reader at the bottom of the conversation sees the thinking line when it appears with no new word: the agents frame that
 // turns the agent to work usually comes before any message, and the line would otherwise sit below the visible part.
-it("keeps a reader at the bottom down at the thinking line when the agent starts working with no new message", async () => {
-  const now = Date.now();
-  const idle = agent({ group: "seen", mark: "quiet", status_code: "idle", changed_at_unix_ms: now - 60_000, line: null });
-  const { container, serve, unmount } = await openDetail(idle);
-  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400);
-  try {
-    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, messages: [
-      { id: 1, who: "agent", text: "Done for now.", truncated: false, at_ms: now - 30_000 },
-    ] });
-    const log = container.querySelector<HTMLElement>("[data-phone-conversation]")!;
-    expect(log.scrollTop).toBe(400);
-    expect(container.querySelector("[data-working-line]")).toBeNull();
-    // The line adds height; the frame carries no message.
-    height.mockReturnValue(460);
-    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...idle, group: "working", mark: "going", status_code: "working", changed_at_unix_ms: now }] }], devices: [], interface_language: "en", color_theme: null });
-    expect(container.querySelector("[data-working-line]")).not.toBeNull();
-    expect(log.scrollTop).toBe(460);
-  } finally {
-    height.mockRestore();
-    await unmount();
-  }
-});

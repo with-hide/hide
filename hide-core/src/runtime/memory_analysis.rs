@@ -15,6 +15,9 @@
 //! [`Runtime::take_memory_handoff`] and are recorded on one owned thread by
 //! the same [`record_receipt`] the walk uses, so a session handed from one
 //! reader to the other names each receipt by the same turn and never doubles.
+//! A Hide Bot seat hands the receipt its bot's brief carried to the same
+//! thread once the session holds it, since its first message is the
+//! operator's turn to every reader and never read back as Memory's.
 
 #[cfg(test)]
 use super::memory::project_sessions;
@@ -29,6 +32,7 @@ use crate::labels::worker::{MemoryHandoff, MemorySession, SightedMemoryReceipt};
 use crate::model::MemoryAnalysisState;
 use crate::node::NodeId;
 use crate::node_access::NodeLink;
+use crate::recover::{Resident, lock};
 use hide_ai::{AiError, AiRouter, CancelToken};
 use hide_memory::{
     AnalysisBatch, ApplyOptions, ApplySummary, Candidate, CandidateRelation, CursorReader,
@@ -414,7 +418,14 @@ impl Runtime {
             .collect()
     }
 
-    fn record_memory_receipts(&mut self, device: &str, receipts: Vec<SightedMemoryReceipt>) {
+    /// Queues `receipts` that `device`'s sessions carried for Memory's one
+    /// recording thread, which records each by [`record_receipt`] off the
+    /// lock.
+    pub(super) fn record_memory_receipts(
+        &mut self,
+        device: &str,
+        receipts: Vec<SightedMemoryReceipt>,
+    ) {
         let work = &mut self.memory_work;
         work.receipts_pending.extend(
             receipts
@@ -439,46 +450,42 @@ impl Runtime {
         };
         self.memory_work.receipts_in_flight = true;
         let database = self.memory_database_path();
-        let spawn = thread::Builder::new()
-            .name("hide-memory-receipts".to_owned())
-            .spawn(move || {
-                let mut recorded_any = false;
-                loop {
-                    let Some(runtime) = context.runtime.upgrade() else {
+        let spawn = Resident::spawn("hide-memory-receipts", move || {
+            let mut recorded_any = false;
+            loop {
+                let Some(runtime) = context.runtime.upgrade() else {
+                    return;
+                };
+                let batches = {
+                    let mut guard = lock(&runtime);
+                    let pending = std::mem::take(&mut guard.memory_work.receipts_pending);
+                    if pending.is_empty() {
+                        guard.memory_work.receipts_in_flight = false;
+                        // The open Memory tab counts deliveries.
+                        if recorded_any {
+                            guard.refresh_project_memory();
+                        }
                         return;
-                    };
-                    let batches = match runtime.lock() {
-                        Ok(mut guard) => {
-                            let pending = std::mem::take(&mut guard.memory_work.receipts_pending);
-                            if pending.is_empty() {
-                                guard.memory_work.receipts_in_flight = false;
-                                // The open Memory tab counts deliveries.
-                                if recorded_any {
-                                    guard.refresh_project_memory();
-                                }
-                                return;
-                            }
-                            guard.receipt_batches(pending)
-                        }
-                        Err(_) => return,
-                    };
-                    drop(runtime);
-                    // A defect in one batch must not leave the flag set, which
-                    // would stop every later batch from starting a worker.
-                    recorded_any = true;
-                    let recorded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        for (node, link, batch) in batches {
-                            record_sighted_receipts(&node, link.as_ref(), &database, batch);
-                        }
-                    }));
-                    if recorded.is_err() {
-                        crate::diagnostic!(json!({
-                            "component": "memory",
-                            "kind": "receipts.worker_panicked",
-                        }));
                     }
+                    guard.receipt_batches(pending)
+                };
+                drop(runtime);
+                // A defect in one batch must not leave the flag set, which
+                // would stop every later batch from starting a worker.
+                recorded_any = true;
+                let recorded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    for (node, link, batch) in batches {
+                        record_sighted_receipts(&node, link.as_ref(), &database, batch);
+                    }
+                }));
+                if recorded.is_err() {
+                    crate::diagnostic!(json!({
+                        "component": "memory",
+                        "kind": "receipts.worker_panicked",
+                    }));
                 }
-            });
+            }
+        });
         if let Err(error) = spawn {
             self.memory_work.receipts_in_flight = false;
             crate::diagnostic!(json!({
@@ -592,10 +599,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.finish_memory_pass(outcome),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).finish_memory_pass(outcome);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -946,9 +950,9 @@ fn apply_pass_report(context: &RuntimeWorkerContext, report: PassReport) {
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.apply_memory_report(report),
-        Err(_) => false,
+    let changed = {
+        let mut guard = lock(&runtime);
+        guard.apply_memory_report(report)
     };
     drop(runtime);
     if changed {
@@ -975,17 +979,9 @@ pub(crate) fn report_memory_change(
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let applied = match runtime.lock() {
-        Ok(mut guard) => {
-            guard.note_memory_change(project_id, change);
-            true
-        }
-        Err(_) => false,
-    };
+    lock(&runtime).note_memory_change(project_id, change);
     drop(runtime);
-    if applied {
-        context.notifier.notify();
-    }
+    context.notifier.notify();
 }
 
 /// What one pass needs, taken under the lock when it starts.
@@ -2316,7 +2312,7 @@ fn record_sighted_receipts(
         if sighted.context_reset {
             match store.observe_context_reset(
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 sighted.offset,
             ) {
@@ -2329,7 +2325,7 @@ fn record_sighted_receipts(
             record_receipt(
                 &mut store,
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 true,
                 &sighted.text,
@@ -2678,6 +2674,7 @@ fn memory_signals(
         head: None,
         improvement: None,
         said: Some(said),
+        item: None,
     };
     let mut signals = Vec::new();
     if !summary.repeated.is_empty() {
@@ -2823,6 +2820,7 @@ fn send_corrections(
             head: None,
             improvement: None,
             said: None,
+            item: None,
         })
         .collect();
     client.send(crate::suggestions::worker::Command::ObserveProject {
@@ -4539,6 +4537,24 @@ mod tests {
             .map(|request| request.text)
             .collect::<Vec<_>>();
         assert_eq!(requests, [typed]);
+    }
+
+    #[test]
+    fn a_closed_bot_session_is_not_analyzed_for_another_project() {
+        let fixture = Fixture::new();
+        let folder = fixture.home.join("desk/bots/b1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut lines = fixture.lines.clone();
+        for line in &mut lines {
+            line["cwd"] = json!(folder);
+        }
+        fixture.write(&lines);
+        fixture.answer(&[]);
+        assert!(fixture.pass(false, true).is_empty());
+        assert!(fixture.backend.inputs.lock().unwrap().is_empty());
+
+        fixture.write(&fixture.lines);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
     }
 
     #[test]

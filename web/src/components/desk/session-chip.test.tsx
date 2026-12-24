@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskJob, DeskMention, DeskSessionRef, SessionFacts } from "../../desk";
 import type { SnapshotRest } from "../../snapshot";
 import { useShellStore } from "../../store";
+import { missionsAsking } from "../../../test/notices";
 import { TooltipProvider } from "../ui/tooltip";
 import { DeskReply } from "./desk-chat";
-import { SessionCard, SessionChipProvider } from "./session-chip";
+import { SessionCard, SessionChip, SessionChipProvider } from "./session-chip";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
@@ -15,7 +16,7 @@ const card: DeskJob = {
   id: "pane:w1:p7", agent_id: null, pane_id: "w1:p7", title: "agent-journey", agent_kind: "codex", project: { workspace_id: "w", label: "herdr-ide" }, location: { kind: "worktree", label: "journey-agy" },
   state: "open", activity: "working", queue_position: null, now: "Linux e2e 결과 기다리는 중", plan: { done: 3, total: 5 }, question: null, summary: null, pull_requests: [{ number: 1921, state: "pending" }],
   outputs: [{ id: "o1", kind: "image", label: "a.png", thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: null, url: null }, { id: "o2", kind: "doc", label: "b.md", thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: null, url: null }],
-  joined: false, reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
+  joined: false, reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], outputs_more: false, thread: null, bot: null,
 };
 
 let mounted: ReturnType<typeof createRoot>[] = [];
@@ -89,6 +90,21 @@ it("shows a session's card with its place, line, plan, pull request, outputs and
   expect(opened).toEqual(["thread", "agent-14586"]);
 });
 
+// Operator 2026-12-04: each part only when known, and no line when none is.
+it("says the agent, model and effort under the title in words, leaving out what is not known", async () => {
+  const line = async (job: DeskJob, run?: { model: string | null; effort: string | null }) => {
+    const host = await render(<SessionCard job={job} run={run} since={null} parent={null} />);
+    const drawn = host.querySelector("[data-desk-session-card-agent]");
+    expect(drawn?.querySelector("img, svg") ?? null).toBeNull();
+    return drawn?.textContent ?? null;
+  };
+  expect(await line(card, { model: "Sol", effort: "high" })).toBe("Codex · Sol · high");
+  expect(await line(card, { model: null, effort: "high" })).toBe("Codex · high");
+  expect(await line(card, { model: "Sol", effort: null })).toBe("Codex · Sol");
+  expect(await line(card)).toBe("Codex");
+  expect(await line({ ...card, agent_kind: "" })).toBeNull();
+});
+
 it("draws each mission the reply item carries in place of its token, a title with parentheses whole, and leaves the text of one it does not carry", async () => {
   const missions = [{ id: "mission-63", title: "결제 흐름 정리 (11-25)" }];
   const text = "@mission(mission-63 결제 흐름 정리 (11-25)) runs; @mission(mission-9 not read) waits.";
@@ -115,13 +131,17 @@ it("draws a session named inside a table cell, a list item and a quote as a chip
 it("draws each mission the app holds as its one-line chip in its name's place, in a paragraph, a table's cell and a list's item, with no row after any block, and keeps the title of one it does not hold", async () => {
   const saved = useShellStore.getState();
   const mission = (id: string, title: string, decision: string | null = null) => ({ id, title, status: "running", nodes: [], conductor: { present: true }, decision, question: null, delay: null, closed_at_unix_ms: null });
-  useShellStore.setState({ rest: { missions: { items: [mission("mission-63", "결제 흐름 정리"), mission("mission-64", "설치 정리", "뼈대의 check 줄을 건너뛸까요?"), mission("mission-65", "문서 정리")] } } as unknown as SnapshotRest });
+  // The core lists mission-64, which asks a decision, in 내 차례.
+  useShellStore.setState({ rest: { navigator: { notices: missionsAsking(["mission-64"]) }, missions: { items: [mission("mission-63", "결제 흐름 정리"), mission("mission-64", "설치 정리", "뼈대의 check 줄을 건너뛸까요?"), mission("mission-65", "문서 정리")] } } as unknown as SnapshotRest });
   try {
     const missions = [{ id: "mission-63", title: "결제 흐름 정리" }, { id: "mission-64", title: "설치 정리" }, { id: "mission-65", title: "문서 정리" }, { id: "mission-9", title: "모르는 미션" }];
     const text = "| 미션 | 상태 |\n| --- | --- |\n| @mission(mission-63 결제 흐름 정리) | running |\n\n- 머지 대기: @mission(mission-64 설치 정리)\n\n@mission(mission-65 문서 정리)도 돌고 @mission(mission-9 모르는 미션)은 몰라요.\n\nSecond paragraph names no mission.";
     const host = await render(<DeskReply text={text} missions={missions} onMission={() => {}} />);
-    // The table is drawn once the lazily loaded Markdown language parsed the reply.
-    await act(() => vi.waitFor(() => expect(host.querySelector(".cm-md-table [data-mission-chip]")).not.toBeNull()));
+    // The table and the list below it are drawn as the lazily loaded Markdown language's parse reaches each.
+    await act(() => vi.waitFor(() => {
+      expect(host.querySelector(".cm-md-table [data-mission-chip]")).not.toBeNull();
+      expect(host.querySelector(".cm-md-list-mark")).not.toBeNull();
+    }));
     const chips = [...host.querySelectorAll("[data-mission-chip]")];
     // Each mission is drawn once, on one line where the words name it.
     expect(chips.map((chip) => [chip.getAttribute("data-mission-chip"), chip.getAttribute("data-mission-chip-lines"), chip.closest(".cm-md-table") !== null])).toEqual([
@@ -154,10 +174,9 @@ it("keeps the answer's title in a table cell for a mission the app does not hold
     const known = "@mission(mission-63 결제 흐름 정리)";
     const text = `| 미션 |\n| --- |\n| ${known} |\n| @mission(mission-9 모르는 미션) |\n\n${known} 다음, ${known} 마무리.\n\n\`${known}\` 는 토큰이에요.\n\n\`\`\`\n${known}\n\`\`\``;
     const host = await render(<DeskReply text={text} missions={missions} onMission={() => {}} />);
-    await act(() => vi.waitFor(() => expect(host.querySelector(".cm-md-table [data-mission-chip]")).not.toBeNull()));
-    const chips = [...host.querySelectorAll("[data-mission-chip]")];
     // The table holds one chip, for the mission the app holds; the paragraph naming it twice holds two, each in its place.
-    expect(chips.map((chip) => [chip.getAttribute("data-mission-chip"), chip.getAttribute("data-mission-chip-lines"), chip.closest(".cm-md-table") !== null])).toEqual([["mission-63", "1", true], ["mission-63", "1", false], ["mission-63", "1", false]]);
+    // The parse reaches the table before the code below it, and a token in code is a chip until the parse has read that far.
+    await act(() => vi.waitFor(() => expect([...host.querySelectorAll("[data-mission-chip]")].map((chip) => [chip.getAttribute("data-mission-chip"), chip.getAttribute("data-mission-chip-lines"), chip.closest(".cm-md-table") !== null])).toEqual([["mission-63", "1", true], ["mission-63", "1", false], ["mission-63", "1", false]])));
     expect(host.querySelector(".cm-md-table")?.textContent).toContain("모르는 미션");
     expect(host.querySelector(".cm-md-table")?.textContent).not.toContain("@mission(");
     // Inline code and a code block keep the token as written.
@@ -198,4 +217,43 @@ it("marks the chip of the session open beside Desk as the open one, and no other
   expect(marked(await open("w1:p1"))).toEqual(["Windows 설치 폴더 OneDrive 문제"]);
   document.body.innerHTML = "";
   expect(marked(await open("w1:p9"))).toEqual([]);
+});
+
+it("draws an automation a bot's reply names as its chip of name, schedule and next time, which opens it, and keeps the name of one the app does not hold (PRD bot-automation B7)", async () => {
+  const saved = useShellStore.getState();
+  const automation = { id: "85hleh", name: "아침 이슈 정리", task: "새 이슈 정리", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: Date.UTC(2026, 11, 7, 0, 0), paused: false, records: [] };
+  useShellStore.setState({ automations: { items: [automation], zone: "UTC" } } as unknown as Partial<ReturnType<typeof useShellStore.getState>>);
+  try {
+    const opened: string[] = [];
+    const automations = [{ id: "85hleh", name: "아침 이슈 정리" }, { id: "gone1", name: "지운 자동화" }];
+    const text = "매주 월요일에 쓸게요: @automation(85hleh 아침 이슈 정리). 예전 것: @automation(gone1 지운 자동화).";
+    const host = await render(<DeskReply text={text} automations={automations} onAutomation={(id) => opened.push(id)} />);
+    const chip = host.querySelector<HTMLElement>("[data-desk-automation-chip]")!;
+    expect(chip.getAttribute("data-desk-automation-chip")).toBe("85hleh");
+    expect(chip.textContent).toContain("아침 이슈 정리");
+    expect(chip.getAttribute("aria-label")!.split(" · ").length).toBe(3);
+    expect([...host.querySelectorAll("[data-desk-automation-mention]")].map((one) => one.textContent)).toEqual(["지운 자동화"]);
+    expect(host.textContent).not.toContain("@automation(");
+    await act(async () => chip.click());
+    expect(opened).toEqual(["85hleh"]);
+  } finally {
+    useShellStore.setState(saved, true);
+  }
+});
+
+// Verify round 1 of mission-132 letters: centred in its line, the name stood 0.72 px under the words beside it on a
+// letter's, an end's and a new session's rail node and in a reply's words. It stands on their baseline, its mark centred.
+it("stands its name on the baseline of the words around it in every look, its agent mark centred on the name", async () => {
+  const session: DeskSessionRef = { name: "release-check", mark: null, agent_kind: "codex", pane_id: "w1:p2" };
+  const host = await render(<>{(["line", "plain", "marked"] as const).map((look) => <p key={look}>words <SessionChip session={session} look={look} card={false} onPress={vi.fn()} /> words</p>)}</>);
+  const chips = Array.from(host.querySelectorAll<HTMLElement>("[data-desk-session-chip]"));
+  expect(chips).toHaveLength(3);
+  for (const chip of chips) {
+    expect(chip.className.split(" ")).toEqual(expect.arrayContaining(["align-baseline", "items-baseline"]));
+    expect(chip.className).not.toMatch(/\b(align-middle|items-center)\b/);
+  }
+  const marks = chips.map((chip) => chip.querySelector("svg, img")?.getAttribute("class") ?? null);
+  expect(marks[0]).toContain("self-center");
+  expect(marks[1]).toBeNull();
+  expect(marks[2]).toContain("self-center");
 });

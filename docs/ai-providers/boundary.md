@@ -1,6 +1,6 @@
 # The Hide AI boundary and the output language
 
-- Code: `hide-ai/src/lib.rs`, `hide-ai/src/schema.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/output_language.rs`, `hide-memory/src/engine.rs`, `scripts/check-ai-prompt-language.py`
+- Code: `hide-ai/src/lib.rs`, `hide-ai/src/schema.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/desk/summary.rs`, `hide-core/src/runtime/output_language.rs`, `hide-memory/src/engine.rs`, `scripts/check-ai-prompt-language.py`
 - Index: [AI_PROVIDERS.md](../AI_PROVIDERS.md)
 
 ## Ownership split
@@ -20,16 +20,16 @@ No feature's prompt names a language of its own, and `scripts/check-ai-prompt-la
 The language is part of the duplicate key, so a request made after the language changed never joins one from before it and is never handed an answer in the old language.
 The core decides it in one place, `Runtime::output_language` (`hide-core/src/runtime/output_language.rs`): the explicit interface language (`ui_state.interface_language`, English for a stored value that is invalid), else this machine's primary language as a shell resolves it ([LOCALIZATION.md](../LOCALIZATION.md)), else English, with `language.system_fallback` in the diagnostic log.
 The machine's language is read once per daemon before the runtime exists, because macOS answers it through a child process; a request that runs on a connected device carries the core's language, never the device's.
-Labels with their missed work, pull request summaries, Memory's extraction, re-verification and promotion check, the Memory promotion agent's reasons ask in that language; the Start dialog's worktree name asks in none, because a Git name is lowercase ASCII whatever the operator reads.
+Labels with their missed work, bot handovers, pull request summaries, Memory's extraction, re-verification and promotion check, the Memory promotion agent's reasons ask in that language; the Start dialog's worktree name asks in none, because a Git name is lowercase ASCII whatever the operator reads.
 A text already written stays in the language it was written in, and only what is asked after a change follows the new language.
 The answer is checked against its schema only: an answer in another language is shown as it is, never refused or asked again.
 
 `hide-ai` owns everything about providers: which are installed and logged in, the child process and its protocol, timeouts and cancellation, the retry policy, fallback between providers, duplicate suppression, and the structured error a caller branches on.
 No feature type lives in the crate, and no provider detail leaks out of it.
 
-The session label requests use `context_label.v31`, retaining nullable goals at both boundaries, with the goal and line lengths of the request's language (8 to 30 and 40 characters in Korean, Simplified Chinese and Japanese, 8 to 60 and 80 in English).
+The session label requests use `context_label.v32`, retaining nullable goals at both boundaries, with the goal and line lengths of the request's language (8 to 30 and 40 characters in Korean, Simplified Chinese and Japanese, 8 to 60 and 80 in English).
 Both boundaries also return `goal_update` (`keep`, `refine` or `replace`; a replace opens a new goal flow when what is being made changes, PRD session-record-goal-flow D-09) and `requests`, a one-line summary for each request the input lists as unsummarized, each with the request it `answers` when it replies to the agent, at most eight per call, the turn's own request always among them, and `closed_result`, with a `replace` one line saying how the flow it closes ended and otherwise empty (PRD session-record-fact-status D-02); they add output tokens to calls already made and no call.
-The END request adds a work judgment: at most three short missed items (a problem found outside the assigned work, a proposed follow-up nobody has taken, or a question or decision that waits on the operator), and resolved item ids.
+The END request adds a work judgment: at most three short missed items (a problem found outside the assigned work, a proposed follow-up nobody has taken, or a question or decision that waits on the operator), and resolved item ids; a question's text is one sentence that stands alone, what is wrong or was found and what the operator is to decide, and a turn that ends on a new question is said in it (since `context_label.v32`, [questions.md](../status-model/questions.md#one-sentence-for-a-question)).
 It also says `only_asks_again`, optional and false unless set, true only when the answer does nothing but ask open questions again (since `context_label.v31`); the core keeps a turn quiet only on true, and a question asked again never decides the end: without that word a turn whose every question repeats an open one ends with work left ([status-model.md](../status-model.md#a-question-still-waiting)).
 It names no outputs: since `context_label.v29` a session record's `결과물` are the Views the session opened and the GitHub issues it made, facts Hide reads itself, because a name Hide AI wrote opened nothing.
 The END input opens with `<session-role>`, `root` for the operator's own session and `delegated` for one a parent agent started, whose `you` is that parent.
@@ -43,6 +43,8 @@ For it the END input adds `<tool-use>`, Hide's own count of the turn's tool call
 The START request and the END's tail are unchanged, so a label reads the same turn it read before.
 The fixed instructions consolidate repeated goal, line, stop-state and work-judgment rules; the model effort and request boundaries are unchanged, and the context limit is too but for that head of a long turn at END.
 There is no additional call per turn, and requests from periods with summaries Off or failed judgments are never backfilled by the provider.
+A Hide Bot thread is read as one more conversation of the same requests, START and END, with no request of its own ([ADR 0021, Hide Bot threads](../adr/0021-agent-labels.md#hide-bot-threads)): the turns are the thread's, from the record Hide keeps of it, and the operator's posts are its requests.
+Its END lists, after the conversation's own open items, the questions of the sessions the thread started that its reply was handed, as `child-<n>`, with the reply whole as `<complete-reply>` and one more sentence in the instructions (`RELAY_INSTRUCTION`); a line naming one of them is that child's question relayed and never a line of the thread's own.
 END waits for a known ledger context instead of treating missing parent authority or open work as empty.
 
 The Start dialog of the Overview uses feature id `worktree_name` (`hide-core/src/ai.rs::suggest_worktree_name`): it sends the issue's title and at most 2,000 characters of its body, asks for `{slug}` against a schema, and the core keeps only lowercase ASCII words joined by hyphens, at most 48 characters, behind the issue-number prefix the dialog passed; the deadline is 30 seconds, a failure leaves the dialog's own name in place, and Settings › Issues turns the feature off.

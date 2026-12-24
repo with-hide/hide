@@ -8,6 +8,9 @@
 
 import type { MessageKey } from "./i18n/catalogs";
 import type { SnapshotRest } from "./snapshot";
+import type { Peer, PeerSshBlocked } from "./generated/snapshot";
+
+export type { Peer, PeerHide, PeerSshBlocked } from "./generated/snapshot";
 
 /** The daemon's `pairing` frame (hide-peer `pairing::View`). */
 export type PairingView = {
@@ -47,7 +50,7 @@ export type PairJoin = {
 };
 
 /** What a window asks hided's pairing (`hided/src/pairing.rs` `Ask`). */
-export type PairingVerb = "share" | "end_share" | "join" | "compare" | "dismiss_join" | "answer" | "pause" | "resume" | "remove" | "request" | "dismiss_request" | "retry" | "update" | "look_ssh" | "pair_ssh" | "look_wsl" | "pair_wsl" | "rename" | "look_switch" | "switch" | "add_server";
+export type PairingVerb = "share" | "end_share" | "join" | "compare" | "dismiss_join" | "answer" | "pause" | "resume" | "remove" | "request" | "dismiss_request" | "retry" | "update" | "app_update" | "auto_match" | "auto_match_here" | "look_ssh" | "pair_ssh" | "look_wsl" | "pair_wsl" | "rename" | "look_switch" | "switch" | "add_server";
 
 /** What a machine reached over SSH said about pairing that way (hided `pairing_ssh::Looked`). */
 export type SshLook = { state: "ready" | "update_here" | "absent" | "update_there" | "unread" | "refused" | "not_running" | "not_reached"; system?: string; app?: boolean | null };
@@ -90,55 +93,6 @@ export type SwitchCondition =
 
 export type PairRequest = { key: string; state: "waiting" | "declined" | "unanswered" | "unreachable" };
 
-/** A machine this one is paired with (hide-core `PeerMachine`). */
-export type Peer = {
-  /** Its connection id. */
-  key: string;
-  device_id: string;
-  /** The name it is shown under: the one the operator chose, else its own. */
-  name: string;
-  /** `name` is the one the operator chose (`PeerMachine::named`); absent from an older daemon. */
-  named?: boolean;
-  /**
-   * The system it said it runs on in its last hello, spelled as a device's
-   * `host.platform` (hide-core `PeerMachine::system`); absent before a hello
-   * of a build that says it.
-   */
-  system?: string;
-  /** This machine opens it. */
-  opens?: "confirming" | "active" | "paused" | "paused_there" | "removing" | "unpaired" | null;
-  /** It opens this machine. */
-  opened_by?: "active" | "paused" | null;
-  connected: boolean;
-  path?: "direct" | "tailscale" | "relay" | "local" | "ssh" | null;
-  reason?: "relay_unreachable" | "relay_monthly_limit" | null;
-  /**
-   * Which side must update before the two connect, or where this machine's
-   * update of the Hide it started there stands (B23).
-   */
-  update?: "here" | "there" | "here_asked" | "there_asked" | "updating" | "update_not_reached" | "update_rolled_back" | "update_busy" | "update_failed" | null;
-  /**
-   * The device of this computer that is this machine and still reaches it
-   * over SSH or WSL (hide-core `PeerMachine::helper_device`): that device's
-   * row and tile are the machine's only ones.
-   */
-  helper_device?: string | null;
-  /**
-   * This computer's SSH route to it, while the route waits for the operator
-   * (hide-core `PeerMachine::ssh`): why it did not connect over SSH. Never
-   * the alias, which is this computer's own.
-   */
-  ssh?: { blocked: PeerSshBlocked } | null;
-  /**
-   * Connected, and both builds copy settings (hide-core `PeerMachine::settings_copy`):
-   * a computer that opens this one may copy its settings here. Absent from an older daemon.
-   */
-  settings_copy?: boolean;
-};
-
-/** Why an SSH route waits for the operator (`contracts/snapshot-wire-enums.json`: `peer_ssh_blocked`). */
-export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
-
 /**
  * Why this machine's update of the Hide it started on `peer` did not happen,
  * for a cause Retry can change; none when it did not fail, and none for
@@ -154,6 +108,39 @@ function updateFailure(update: Peer["update"]): MessageKey | null {
       return "pairing.update.rolledBack";
     case "update_busy":
       return "pairing.update.busy";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether this computer's ask of that computer's update ended with no
+ * answer in its time (issue 3786): whether it updated is not known, so
+ * nothing says it was not updated.
+ */
+export function appUpdateUnconfirmed(update: Peer["update"]): boolean {
+  return update === "update_unconfirmed";
+}
+
+/**
+ * Why that computer's app did not update on this computer's ask
+ * (issue 3786), or null when it was no such ask that failed. Its
+ * Update asks again.
+ */
+export function appUpdateFailure(update: Peer["update"]): MessageKey | null {
+  switch (update) {
+    case "update_none_newer":
+      return "pairing.update.noneNewer";
+    case "update_check_failed":
+      return "pairing.update.checkFailed";
+    case "update_download_failed":
+      return "pairing.update.downloadFailed";
+    case "update_not_installed":
+      return "pairing.update.notInstalled";
+    case "update_install_failed":
+      return "pairing.update.installFailed";
+    case "update_unconfirmed":
+      return "pairing.update.unconfirmed";
     default:
       return null;
   }
@@ -276,6 +263,9 @@ export function peerState(peer: Peer): { state: MachineState; key: MessageKey; t
   if (peer.update === "updating") return line("updating", "pairing.state.updating", "muted");
   const failed = updateFailure(peer.update);
   if (failed) return line("update_failed", "pairing.state.updateFailed", "warn", "retry", failed);
+  // That computer's app did not update on this computer's ask: Update asks again.
+  const appFailed = appUpdateFailure(peer.update);
+  if (appFailed) return line("update_failed", appUpdateUnconfirmed(peer.update) ? "pairing.state.updateUnconfirmed" : "pairing.state.updateFailed", "warn", peer.opens === "active" ? "update_there" : null, appFailed);
   if (peer.opens === "unpaired") return line("unpaired", "pairing.state.unpaired", "warn", "remove_outgoing");
   if (peer.opens === "removing") return line("removing", "pairing.state.removing", "warn");
   // A pair with two directions says which one is paused: "paused" beside

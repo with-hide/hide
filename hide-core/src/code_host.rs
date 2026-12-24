@@ -16,6 +16,8 @@
 //! accessor answers `None`, and the caller refuses the request as
 //! unsupported rather than reading the absence as an empty success.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,7 @@ pub(crate) mod read;
 /// port when the address names one), and its path on that server (`owner/name`
 /// on GitHub). Only its host's unit makes one, so the three always agree.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RepositoryRef {
     pub host: String,
     pub authority: String,
@@ -40,6 +43,7 @@ pub struct RepositoryRef {
 /// read the change request: common code and the screen compare and open it
 /// by these, and never read its address again to find them.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangeRequestRef {
     pub repository: RepositoryRef,
     pub number: u32,
@@ -85,6 +89,29 @@ pub(crate) fn change_request(
     }
 }
 
+/// An issue as its host names it, made by the host's unit: what a mission
+/// node's issue line shows and opens.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+pub struct IssueRef {
+    pub repository: RepositoryRef,
+    pub number: u32,
+    /// How the host writes its number (`#12`).
+    pub label: String,
+    /// Its own page.
+    pub url: String,
+}
+
+/// Issue `number` of `repository`, with the label and page `unit`, the
+/// repository's host, makes for it.
+pub(crate) fn issue(unit: &dyn CodeHost, repository: RepositoryRef, number: u32) -> IssueRef {
+    IssueRef {
+        label: unit.issue_label(number),
+        url: unit.issue_url(&repository, number),
+        repository,
+        number,
+    }
+}
+
 /// A change request as a person or an agent writes it on a command line
 /// (`hide links pr`, a `--pr` option): its number, written bare, with a
 /// registered host's label (`#12`, `!12`) or as a registered host's address.
@@ -107,6 +134,7 @@ impl WrittenChangeRequest {
         ChangeRequestPlace {
             host: self.host.clone(),
             repository: self.repository.clone(),
+            repo: None,
         }
     }
 }
@@ -122,12 +150,17 @@ pub struct ChangeRequestPlace {
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+    /// The key of the mission's repository it was written with,
+    /// `<key>#<number>` (PRD mission-multi-repo D-7), which the node must
+    /// work in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 impl ChangeRequestPlace {
     /// Whether it names nothing beside the number.
     pub fn is_bare(&self) -> bool {
-        self.host.is_none() && self.repository.is_none()
+        self.host.is_none() && self.repository.is_none() && self.repo.is_none()
     }
 }
 
@@ -195,6 +228,7 @@ pub fn written_change_request(word: &str) -> Option<WrittenChangeRequest> {
 /// the unit alone ([`declaration`]), so a button the screen draws and an
 /// event the core takes ask the same question.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct HostDeclaration {
     /// The unit's key ([`CodeHost::key`]): `github`, `gitlab`.
     pub key: String,
@@ -216,7 +250,9 @@ pub(crate) const COMPONENT: &str = "code_host";
 /// One optional operation of the contract, named as the accessor that
 /// offers it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "HostOperation"))]
 pub enum Operation {
     Merge,
     UpdateBranch,
@@ -236,6 +272,7 @@ pub enum Operation {
 /// program it runs, the oldest release of it Hide reads with, and the
 /// command that signs it in. Words around them are the screen's.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct HostAccess {
     pub program: String,
     pub minimum_version: String,
@@ -499,6 +536,17 @@ pub(crate) trait CodeHost: Sync {
     /// How the host writes a change request's number (`#12`).
     fn number_label(&self, number: u32) -> String;
 
+    /// Issue `number`'s page.
+    fn issue_url(&self, repository: &RepositoryRef, number: u32) -> String;
+
+    /// The repository and number an issue's address names, and nothing
+    /// else: the address [`CodeHost::issue_url`] makes reads back.
+    fn issue_at(&self, url: &str) -> Option<(RepositoryRef, u32)>;
+
+    /// How the host writes an issue's number (`#12`), which may differ from
+    /// how it writes a change request's.
+    fn issue_label(&self, number: u32) -> String;
+
     /// How a text Hide writes for an agent or the operator names change
     /// request `number` (`PR #12`).
     fn change_request_name(&self, number: u32) -> String;
@@ -689,6 +737,15 @@ impl CodeHosts {
                 .map(|(repository, _)| repository)
         })?;
         let (_, number) = host.change_request_at(url)?;
+        Some((host, repository, number))
+    }
+
+    /// The host, repository and number an issue's address names, by the
+    /// same rule as [`CodeHosts::repository`].
+    pub(crate) fn issue_at(self, url: &str) -> Option<(Host, RepositoryRef, u32)> {
+        let (host, repository) =
+            self.best(|host| host.issue_at(url).map(|(repository, _)| repository))?;
+        let (_, number) = host.issue_at(url)?;
         Some((host, repository, number))
     }
 
@@ -1010,7 +1067,7 @@ pub(crate) struct CardRead {
     pub files_total: u32,
     pub threads: Option<Vec<crate::model::PrCardThread>>,
     pub merge: Option<crate::model::PrCardMerge>,
-    pub failed: Vec<&'static str>,
+    pub failed: Vec<crate::model::PrCardPart>,
     /// When the head commit's checks last completed: the latest completed
     /// run's time (PRD pr-card-and-session-record-redesign D-15); `None`
     /// while none has completed or the answer lacks it.
@@ -1031,7 +1088,7 @@ pub(crate) struct CardRead {
 /// rule that names no host and no reason.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct WriteFailure {
-    pub reason: &'static str,
+    pub reason: crate::model::PrWriteFailure,
     pub detail: String,
     pub read_again: bool,
 }

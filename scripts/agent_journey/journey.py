@@ -15,7 +15,7 @@ import sqlite3
 import time
 
 from agent_live_check.process_table import snapshot
-from agent_live_check.processes import Cancelled, ProcessError
+from agent_live_check.processes import GUARDIAN_ENDED, Cancelled, ProcessError
 from agent_live_check.protection import write_private
 from agent_live_check.system import git, same_path
 
@@ -66,9 +66,16 @@ TOOL_LETTER = ("this agent takes a letter only at a tool call its model makes wh
                "or a bell whose turn can take it")
 LETTER_BODY = "Reply with exactly the token on the next line of this letter.\n"
 LETTER_PROMPT = "Reply with exactly the token on the second line of the letter attached to this prompt."
-# The prompt of the turn a busy letter waits behind: the fake model holds a
-# turn whose prompt carries its hold mark (fake_model.HOLD_MARK).
-HELD_PROMPT = "Reply with exactly {} (journey-hold)"
+# The prompt of the turn a busy letter waits behind, which has to outlast the
+# second or two the journey takes to see it working and send the letter. The
+# fake model holds a turn whose prompt carries its hold mark
+# (fake_model.HOLD_MARK); a real one holds nothing, so the prompt asks for an
+# answer that takes it several seconds to write: the token alone took Claude
+# Code under a second and Grok 1.3 s (with-hide/hide#4034). The numbers stop
+# short of 429, which on a screen reads as a provider's refusal
+# (provider_limit.USAGE_LIMIT).
+HELD_PROMPT = ("(journey-hold) Write the numbers from 1 to 300 in order, separated by spaces, "
+               "then on the last line exactly {}")
 # How long a held turn takes to read working on the row.
 WORKING_SECONDS = 30
 # How long a scene cell waits for Hide to have checked the agent's composer
@@ -179,12 +186,20 @@ def long_brief(value):
     a command line and an option parser can take apart: it starts with `-`,
     holds tabs and hundreds of lines, and is as long as a brief may be, its
     request last, so a start that cut it, read it as options or submitted it
-    twice shows in the agent's record (cells.record_verdict)."""
-    head = "-JOURNEY brief, not an option\tof the agent\n\n## Notes\n"
+    twice shows in the agent's record (cells.record_verdict).
+    It says what it is and numbers its filler, so a model reads an ordinary
+    request: with one note about `hide` commands repeated two hundred times,
+    Grok 4.7 in the measured clone of this repository refused the token in
+    3 of 6 starts ("I can't reply with that exact token") and failed the
+    daily real-login `start` of 2026-12-19 (with-hide/hide#4176); this one
+    it answered in 8 of 8."""
+    head = ("-JOURNEY brief: the first prompt of Hide's start check, as long as a brief may be.\n"
+            "The numbered notes only fill it to that length; none of them asks for anything.\n\n## Notes\n")
     tail = f"\n\n## Request\n{prompt(value)}\n"
-    line = "- Note:\tkeep `hide agent show` and `--brief-file` as they are; nothing to change here.\n"
     room = BRIEF_CAP - len((head + tail).encode())
-    notes = (line * (room // len(line.encode()) + 1)).encode()[:room].decode()
+    # Each line is longer than 40 bytes, so these fill the room before the cut.
+    lines = (f"- Note {n}:\tfiller line {n} of the length check.\n" for n in range(1, room // 40 + 2))
+    notes = "".join(lines).encode()[:room].decode()
     text = head + notes + tail
     assert len(text.encode()) == BRIEF_CAP, len(text.encode())
     return text
@@ -313,7 +328,7 @@ class Journey:
         failed cell, at its failure (failure.py)."""
         if not self.running:
             return None
-        step, mark = self.running
+        step, mark, _ = self.running
         kept, limit = self.failure_logs.keep(self.run / f"{self.name}-{name}-hided.log", mark, step, name)
         if limit:
             self.record.setdefault("hided_logs_cut", []).append({"cell": name, "file": kept, "limit": limit})
@@ -337,6 +352,9 @@ class Journey:
             cells.settle_agent(self.table, self.id, refused)
             return False
         if status == cells.FAIL:
+            if ended := self.capped():
+                # The cap's ending comes first: what failed after it followed from it.
+                reason = ended[0].removeprefix(GUARDIAN_ENDED) + "; then: " + reason
             kept = (self.kept(name, "pane.txt", lambda: self.capture(name, pane)),
                     self.kept(name, "hooks.json", lambda: self.hook_record(name, pane)),
                     self.kept(name, "hided.log", lambda: self.daemon_log(name)))
@@ -474,12 +492,14 @@ class Journey:
         step's open cell with that reason, and cancellation stops the run. A
         cell the controller refused, because an earlier command's processes
         were never confirmed ended, is not measured, naming that command: the
-        cell that ran it already failed, and this one never ran."""
+        cell that ran it already failed, and this one never ran. A process of
+        the agent that the run's memory cap ended during the step is kept in
+        the agent's record (`capped`)."""
         self.provider_mark = self.mark_provider()
         # The step's times, in the report whatever its cells read.
         times = {"step": name, "started_ms": failure.now_ms()}
         self.record.setdefault("steps", []).append(times)
-        self.running = (times, self.failure_logs.mark())
+        self.running = (times, self.failure_logs.mark(), len(self.runtime.ended("hided")))
         try:
             if name in MEASURES:
                 MEASURES[name](self, *args)
@@ -494,8 +514,17 @@ class Journey:
                         self.settle(cell, (cells.FAIL, str(error)))
                     break
         finally:
+            if ended := self.capped():
+                self.record.setdefault("memory_cap", []).extend(ended)
             times["ended_ms"] = failure.now_ms()
             self.running = None
+
+    def capped(self):
+        """What the run's memory cap ended while the running step ran, one
+        line per process (processes.over_memory_cap): the process holding the
+        most, an agent's, ended alone, and the daemon goes on to the next
+        agent (with-hide/hide#3514)."""
+        return self.runtime.ended("hided")[self.running[2]:] if self.running else []
 
     def spawn_verdict(self, answer, pane=None):
         """The spawn's verdict, explained from the candidate's hook records when
@@ -598,8 +627,10 @@ class Journey:
         turn, read, observed = self.wait_turn(0, first)
         native = self.engine_agent() or {}
         self.reference = native.get("agent_session") or self.reference
+        # What Hide's reader read, as launch_brief keeps it: Grok's screen
+        # showed none of its refusal (with-hide/hide#4176).
         self.record["start"] = {"activities": observed, "turn": turn, "engine_agent": native,
-                                "row": self.daemon.row(self.pane)}
+                                "row": self.daemon.row(self.pane), "read": read}
         checks = [spawned, turn, cells.emitter_verdict(self.reference)]
         if self.brief_start:
             spawn_record = self.spawn_record("journey-" + self.name)
@@ -777,8 +808,8 @@ class Journey:
         return sent["value"]["id"]
 
     def letter_busy(self):
-        """A letter sent with --now while the agent works on a turn the
-        fake model holds: that turn keeps its own answer, and the letter
+        """A letter sent with --now while the agent works on a held turn
+        (HELD_PROMPT): that turn keeps its own answer, and the letter
         goes in once, after it, through a declared delivery path."""
         if not cells.measurable(self.table, self.id, "letter_busy"):
             return
@@ -816,7 +847,6 @@ class Journey:
                                         + ": ".join(filter(None, cells.refusal(record["sent"])))),
                         self.evidence("letter_busy", record))
             return
-        record["sent_at_ms"] = int(time.time() * 1000)
         turn, read, record["activities"] = self.wait_turn(since, value, seconds=LETTER_SECONDS)
         record["turn"] = turn
         shown = self.shown(letter, record, lambda shown: shown.get("state") == "delivered", CONFIRM_SECONDS)
@@ -833,7 +863,10 @@ class Journey:
         verdict = cells.with_turn(cells.busy_letter_verdict(
             shown, read, self.session, held, value, declared=self.row["busy_letter"],
             input_rungs=self.row["input"] if self.own_rungs else ["typed"],
-            rungs=record["rungs"], responses=record["responses"], sent_at=record["sent_at_ms"],
+            # Hide's own time for the letter: the command that sent it answers
+            # later, and the held turn can end in between (with-hide/hide#4034).
+            sent_at=record["sent"]["value"]["created_at_unix_ms"], activities=record["activities"],
+            rungs=record["rungs"], responses=record["responses"],
             stops=record["stops"], observed_at=record["observed_at_ms"]), turn)
         self.settle("letter_busy", verdict, self.evidence("letter_busy", record))
 
@@ -1235,11 +1268,11 @@ class Journey:
     def close(self, keep=None):
         """Ends the panes this journey opened that no later cell types into:
         each one but `keep` after a step, so a fork's ends with its cell, and
-        every one once its cells are settled. The run's guardian caps the
-        private Herdr's processes at 2 GiB together, and a fork, the session
-        it came from and an untrusted start of omp held 2.17 GB at once on
-        Linux (2026-10-18); a pane that does not close is named, and the run's
-        teardown ends it."""
+        every one once its cells are settled. The daemon's tree has room for
+        the agent twice, a fork beside its source (cli.DAEMON_LIMITS), and a
+        fork, the session it came from and an untrusted start of omp held
+        2.17 GB at once on Linux (2026-10-18); a pane that does not close is
+        named, and the run's teardown ends it."""
         if keep is None and self.stop_observer:
             self.stop_observer.close()
         closed = self.record.setdefault("closed", {})

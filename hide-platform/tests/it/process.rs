@@ -2389,6 +2389,45 @@ fn the_image_of_a_process_is_the_file_it_started_from_wherever_that_file_goes() 
     assert_eq!(image_of(pid).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
+/// A program file with a second name, as a hard-linked build has: macOS names
+/// it by whichever was used last, so opening it by the other name while the
+/// process's image is read must not lose the image. An owner that cannot read
+/// its own image starts no tied child.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_image_of_a_process_is_read_while_its_file_is_opened_by_another_name() {
+    let _serial = serial();
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().join("program");
+    copy_program(&std::env::current_exe().unwrap(), &program);
+    let other = root.path().join("other");
+    std::fs::hard_link(&program, &other).unwrap();
+    let file = file_id(&program).unwrap();
+    let mut child = role_command_from(&program, "sleep").spawn().unwrap();
+    ready_number(child.stdout.take().unwrap());
+    let pid = child.id();
+
+    let read = std::sync::atomic::AtomicBool::new(false);
+    let lost: Vec<String> = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !read.load(std::sync::atomic::Ordering::Relaxed) {
+                drop(std::fs::File::open(&other).unwrap());
+            }
+        });
+        let lost = (0..5_000)
+            .filter_map(|_| match image_of(pid) {
+                Ok(image) if image.file == file => None,
+                other => Some(format!("{other:?}")),
+            })
+            .collect();
+        read.store(true, std::sync::atomic::Ordering::Relaxed);
+        lost
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(lost.is_empty(), "{} of 5000, first {}", lost.len(), lost[0]);
+}
+
 /// What tells a record from an earlier boot: the same id for as long as the
 /// machine runs, on the systems whose start times count from the boot.
 #[test]
@@ -2901,6 +2940,64 @@ fn a_running_programs_path_and_account_are_kernel_facts_on_every_system() {
         // SAFETY: getuid has no arguments and cannot fail.
         if unsafe { libc::getuid() } != 0 {
             assert!(!hide_platform::process::same_account(1).unwrap());
+        }
+    }
+}
+
+/// A caller's walk to the account boundary goes through root processes it
+/// cannot inspect: the setuid root `login` macOS's Terminal starts every
+/// shell under, whose parent is the Terminal. Unix names any process's
+/// parent, as `ps` lists it, and so does `parent_of`; macOS's libproc
+/// refuses a root process's details to this account (#3562).
+#[cfg(unix)]
+#[test]
+fn another_accounts_process_names_its_parent_as_ps_lists_it() {
+    // SAFETY: getuid has no arguments and cannot fail.
+    if unsafe { libc::getuid() } == 0 {
+        return;
+    }
+    let listing = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,uid="])
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{listing:?}");
+    let rows: Vec<[u32; 3]> = String::from_utf8(listing.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|row| {
+            let fields: Vec<u32> = row
+                .split_whitespace()
+                .map(|field| field.parse().ok())
+                .collect::<Option<_>>()?;
+            fields.try_into().ok()
+        })
+        .collect();
+    // A root process started by another one, launchd's or init's children,
+    // and the root of the tree itself.
+    let (pid, parent) = rows
+        .iter()
+        .find(|[pid, parent, uid]| *uid == 0 && *pid > 1 && *parent >= 1 && is_alive(*pid))
+        .map(|[pid, parent, _]| (*pid, *parent))
+        .expect("a root process under another");
+    let (root, root_parent) = rows
+        .iter()
+        .find(|[pid, ..]| *pid == 1)
+        .map(|[pid, parent, _]| (*pid, *parent))
+        .expect("the root of the tree");
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        name_of(pid).unwrap_err().kind(),
+        ErrorKind::PermissionDenied,
+        "libproc refuses root process {pid} to this account"
+    );
+    for (pid, parent) in [(pid, parent), (root, root_parent)] {
+        // A process that ends between the two reads names no parent.
+        match parent_of(pid) {
+            Ok(read) => assert_eq!(read, parent, "the parent of root process {pid}"),
+            Err(error) => {
+                assert_eq!(error.kind(), ErrorKind::NotFound, "process {pid}: {error}");
+                assert!(!is_alive(pid));
+            }
         }
     }
 }
@@ -3700,6 +3797,63 @@ mod line_input {
         // And what it does again before it runs the line.
         set_canonical(&terminal.slave, true);
         assert_eq!(line_input(pid).unwrap(), LineInput::Lines { limit: LIMIT });
+    }
+
+    /// A session that controls `terminal` and keeps it on `kept` alone, or
+    /// on no descriptor, with `stdin` for its standard input.
+    fn session_keeping(terminal: &File, kept: Option<i32>, stdin: Stdio) -> Session {
+        let mut command = Command::new("sleep");
+        command
+            .arg("30")
+            .stdin(stdin)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let terminal = terminal.as_raw_fd();
+        // SAFETY: only async-signal-safe calls between fork and exec, on a
+        // descriptor the parent keeps open until the spawn returns; the copy
+        // `dup2` makes stays open past the exec, the original does not.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setsid() < 0
+                    || libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0
+                    || kept.is_some_and(|kept| libc::dup2(terminal, kept) < 0)
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Session(command.spawn().unwrap())
+    }
+
+    /// with-hide/hide#4367: csh and tcsh close their standard streams and
+    /// keep the terminal on another descriptor.
+    #[test]
+    fn a_terminal_a_shell_moved_off_its_standard_streams_is_read_the_same() {
+        let _one = serial();
+        let terminal = terminal();
+        let shell = session_keeping(&terminal.slave, Some(99), Stdio::null());
+        let pid = shell.0.id();
+        assert_eq!(line_input(pid).unwrap(), LineInput::Lines { limit: LIMIT });
+        set_canonical(&terminal.slave, false);
+        assert_eq!(line_input(pid).unwrap(), LineInput::Keys);
+    }
+
+    /// Another terminal the process holds is not the one it controls: how
+    /// that one takes keys never answers for a terminal that cannot be read.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_terminal_that_is_not_the_controlling_one_is_never_read_for_it() {
+        let _one = serial();
+        let (controlled, other) = (terminal(), terminal());
+        set_canonical(&other.slave, false);
+        let shell = session_keeping(
+            &controlled.slave,
+            None,
+            other.slave.try_clone().unwrap().into(),
+        );
+        let error = line_input(shell.0.id()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
     }
 
     #[test]

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, openPairing, pairOn } from "./testPage";
 
 // The phone's session with hided, its socket and the clock substituted (the
-// pairing page's stand-in, pairingPage.ts): what a half-open session to a
+// pairing page's stand-in, testPage.ts): what a half-open session to a
 // sleeping Mac looks like from the page is a socket that stays open and says
 // nothing.
 class FakeSocket {
@@ -51,6 +51,8 @@ function setVisibility(next: "visible" | "hidden"): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
+importPhoneApp(() => import("./connection"));
+
 beforeEach(() => {
   FakeSocket.all = [];
   visibility = "visible";
@@ -59,7 +61,6 @@ beforeEach(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
   // A retry's jitter at its middle: each retry waits exactly its step.
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  pairingPage();
 });
 
 afterEach(() => {
@@ -69,12 +70,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.localStorage.clear();
-  vi.resetModules();
 });
 
-/** A fresh copy of the module (it keeps its socket in module state) with its store, started and greeted. */
+/** A fresh page of the connection with its store, started and greeted. */
 async function connectedPhone() {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
@@ -86,7 +86,7 @@ async function connectedPhone() {
   return { socket, usePhone };
 }
 
-it("asks a quiet hided after 20 s, gives the socket up 10 s later, shows the unreachable state and retries", async () => {
+it("asks a quiet hided after 20 s, gives the socket up 10 s later and retries", async () => {
   const { socket, usePhone } = await connectedPhone();
   await vi.advanceTimersByTimeAsync(19_999);
   expect(socket.pings()).toEqual([]);
@@ -98,8 +98,7 @@ it("asks a quiet hided after 20 s, gives the socket up 10 s later, shows the unr
   await vi.advanceTimersByTimeAsync(1);
   // Not waiting for the browser's close of a half-open socket.
   expect(socket.closed).toBe(true);
-  expect(usePhone.getState().connected).toBe(false);
-  expect(usePhone.getState().unreachable).toBe(true);
+  expect(usePhone.getState()).toMatchObject({ connected: false, away: "retrying" });
   expect(FakeSocket.all).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(FakeSocket.all).toHaveLength(2);
@@ -109,7 +108,84 @@ it("asks a quiet hided after 20 s, gives the socket up 10 s later, shows the unr
   next.receive(HELLO);
   socket.onclose?.();
   expect(usePhone.getState().connected).toBe(true);
-  expect(usePhone.getState().unreachable).toBe(false);
+});
+
+/** Another socket for each retry: `take` answers it, or the relay closes it at once as it does while the computer is off. */
+async function through(ms: number, take: (socket: FakeSocket) => boolean): Promise<void> {
+  let seen = FakeSocket.all.length;
+  for (let at = 0; at < ms; at += 100) {
+    await vi.advanceTimersByTimeAsync(100);
+    for (; seen < FakeSocket.all.length; seen += 1) {
+      const next = FakeSocket.all[seen]!;
+      if (take(next)) { next.open(); next.receive(HELLO); } else { next.readyState = FakeSocket.CLOSED; next.onclose?.(); }
+    }
+  }
+}
+
+// mission-177 c2: one state, counted from the loss itself, whatever the retries in between do.
+it("says nothing of a loss that ends within 5 s, reconnecting after 5 s, and off or asleep after 30 s", async () => {
+  const { outOfReach } = await import("./store");
+  const { socket, usePhone } = await connectedPhone();
+  const said = ["connected"];
+  usePhone.subscribe((state) => { const word = state.connected ? "connected" : state.away; if (said.at(-1) !== word) said.push(word); });
+  socket.onclose?.();
+  await through(2_000, () => true);
+  expect(said).toEqual(["connected", "retrying", "connected"]);
+  expect(outOfReach(usePhone.getState())).toBe(false);
+
+  FakeSocket.all.at(-1)!.onclose?.();
+  await through(4_900, () => false);
+  expect(usePhone.getState()).toMatchObject({ connected: false, away: "retrying" });
+  await through(100, () => false);
+  expect(usePhone.getState().away).toBe("reconnecting");
+  await through(24_900, () => false);
+  expect(usePhone.getState().away).toBe("reconnecting");
+  await through(100, () => false);
+  expect(usePhone.getState().away).toBe("unreachable");
+  await through(12_000, () => true);
+  expect(said).toEqual(["connected", "retrying", "connected", "retrying", "reconnecting", "unreachable", "connected"]);
+  // The next loss counts from its own start.
+  FakeSocket.all.at(-1)!.onclose?.();
+  expect(usePhone.getState().away).toBe("retrying");
+});
+
+it("counts a loss only while the page is looked at, so coming back never opens on a line", async () => {
+  const { socket, usePhone } = await connectedPhone();
+  setVisibility("hidden");
+  socket.onclose?.();
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(usePhone.getState()).toMatchObject({ connected: false, away: "retrying" });
+  setVisibility("visible");
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(usePhone.getState().away).toBe("retrying");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(usePhone.getState().away).toBe("reconnecting");
+  // Left again while the line stood, it comes back to the dot.
+  setVisibility("hidden");
+  expect(usePhone.getState().away).toBe("retrying");
+});
+
+it("counts nothing on a pairing page that waits for its press, however often the app is left and opened", async () => {
+  await freshPage();
+  const connection = await import("./connection");
+  current = connection;
+  const { usePhone } = await import("./store");
+  await openPairing(connection);
+  setVisibility("hidden");
+  setVisibility("visible");
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(usePhone.getState()).toMatchObject({ screen: "pair", away: "retrying" });
+  expect(FakeSocket.all).toHaveLength(0);
+});
+
+it("says a computer that takes no phones is off at once, since it said so itself", async () => {
+  const { socket, usePhone } = await connectedPhone();
+  socket.receive({ type: "refused", reason: "mobile_off" });
+  socket.onclose?.();
+  expect(usePhone.getState()).toMatchObject({ connected: false, away: "unreachable" });
+  await vi.advanceTimersByTimeAsync(1_000);
+  FakeSocket.all.at(-1)!.open();
+  expect(usePhone.getState().away).toBe("unreachable");
 });
 
 it("stays connected while hided answers, whether with a pong or any other frame", async () => {
@@ -142,8 +218,7 @@ it("asks at once on returning to the foreground and does not ask a page nobody l
   await vi.advanceTimersByTimeAsync(9_999);
   expect(usePhone.getState().connected).toBe(true);
   await vi.advanceTimersByTimeAsync(1);
-  expect(usePhone.getState().connected).toBe(false);
-  expect(usePhone.getState().unreachable).toBe(true);
+  expect(usePhone.getState()).toMatchObject({ connected: false, away: "retrying" });
 });
 
 /** A relay connection's hello: hided says how long it keeps a connection it hears nothing from (`SILENT_LIMIT` in `phone.rs`). */
@@ -231,7 +306,7 @@ it("asks a socket whose last answered send is just inside the limit", async () =
 });
 
 it("counts silence from the first frame sent, not from when a slow socket was made", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
@@ -288,6 +363,37 @@ it("asks, and keeps, a socket that sent hided something within its silence limit
   expect(FakeSocket.all).toHaveLength(1);
 });
 
+it("keeps its link while the app's own browser covers the page, and asks nothing once the page is left another way", async () => {
+  const { socket, usePhone } = await connectedPhone();
+  socket.receive(RELAY_HELLO);
+  const webPage = await import("./webPage");
+  const under = vi.spyOn(webPage, "underWebPage").mockReturnValue(true);
+  setVisibility("hidden");
+  let sentAt = Date.now();
+  let longest = 0;
+  for (let second = 0; second < 300; second += 1) {
+    const before = socket.pings().length;
+    await vi.advanceTimersByTimeAsync(1_000);
+    if (socket.pings().length === before) continue;
+    longest = Math.max(longest, Date.now() - sentAt);
+    sentAt = Date.now();
+    socket.receive({ type: "pong", id: socket.pings().at(-1) });
+  }
+  expect(longest).toBeGreaterThan(0);
+  expect(longest).toBeLessThan(RELAY_HELLO.silent_limit_ms);
+  under.mockReturnValue(false);
+  setVisibility("visible");
+  socket.receive({ type: "pong", id: socket.pings().at(-1) });
+  expect(FakeSocket.all).toHaveLength(1);
+  expect(usePhone.getState().connected).toBe(true);
+
+  // The home screen, or another tab of a browser: hided hears nothing and lets the phone go (B33).
+  setVisibility("hidden");
+  const asked = socket.pings().length;
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(socket.pings()).toHaveLength(asked);
+});
+
 it("keeps a socket that answers the foreground check", async () => {
   const { socket, usePhone } = await connectedPhone();
   await vi.advanceTimersByTimeAsync(5_000);
@@ -302,7 +408,7 @@ it("keeps a socket that answers the foreground check", async () => {
 });
 
 it("gives up a new socket that never says hello after 15 s and tries again", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
@@ -312,7 +418,8 @@ it("gives up a new socket that never says hello after 15 s and tries again", asy
   expect(socket.closed).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(socket.closed).toBe(true);
-  expect(usePhone.getState().unreachable).toBe(true);
+  // Out of reach since Connect was pressed, not since this socket was given up.
+  expect(usePhone.getState()).toMatchObject({ connected: false, away: "reconnecting" });
   await vi.advanceTimersByTimeAsync(1_000);
   expect(FakeSocket.all).toHaveLength(2);
 });
@@ -334,4 +441,39 @@ it("leaves the app's notifications alone when a computer refuses some other requ
   const { useAppPush } = await import("./appPush");
   socket.receive({ type: "refused_request", request: "start_sheet", reason: "not_allowed" });
   expect(useAppPush.getState().outdated).toBe(false);
+});
+
+// A computer that paces its sends by what the phone read (docs/relay-protocol/routing.md, Who paces what) is told every
+// message, counted from the session's first; one whose hello does not ask is told nothing (an older computer).
+it("confirms every message, one it cannot read too, to a computer whose hello paces by them", async () => {
+  await freshPage();
+  const connection = await import("./connection");
+  current = connection;
+  await pairOn(connection);
+  const socket = FakeSocket.all[0]!;
+  socket.open();
+  expect(socket.sent[0]).toMatchObject({ client_kind: "phone", acks: true });
+  socket.receive({ ...HELLO, acks: true });
+  socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
+  socket.onmessage?.({ data: "not json" });
+  socket.receive({ type: "pong", id: 1 });
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([1, 2, 3, 4].map((received) => ({ type: "ack", received })));
+});
+
+// Operator 2026-12-22: a computer that let the phone go waits to hear that its refusal was read, and only then stops waiting for it.
+it("confirms a refusal, the first word of a computer that let it go while it was away", async () => {
+  vi.resetModules();
+  const connection = await import("./connection");
+  current = connection;
+  await pairOn(connection);
+  const socket = FakeSocket.all[0]!;
+  socket.open();
+  socket.receive({ type: "refused", reason: "revoked" });
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([{ type: "ack", received: 1 }]);
+});
+
+it("confirms nothing to a computer whose hello does not ask", async () => {
+  const { socket } = await connectedPhone();
+  socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([]);
 });

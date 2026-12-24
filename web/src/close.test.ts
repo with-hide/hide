@@ -5,9 +5,10 @@ import { agentClosing, foldQuietRows, statusUnknownNotice, stopWorkCopy, subtree
 import { subtreeSummaryWords } from "./components/subtree-list";
 import { createInterfaceI18n } from "./i18n/instance";
 import type { AgentRow, PaneRow } from "./snapshot";
+import { blankPane } from "./blankRows";
 
 function pane(id: string, extra: Partial<PaneRow> = {}): PaneRow {
-  return {
+  return { ...blankPane(),
     id,
     device_id: "local",
     device_pane_id: id,
@@ -138,7 +139,7 @@ describe("subtreeOf", () => {
 });
 
 describe("agentClosing", () => {
-  const op = (kind: string, target_id: string, phase: string) => ({ id: `${kind}:${target_id}`, kind, target_id, scope_id: "s", phase, stage: "", message: null, retryable: false });
+  const op = (kind: string, target_id: string, phase: string) => ({ id: `${kind}:${target_id}`, kind, target_id, scope_id: "s", phase, stage: "", message: null, retryable: false, started_at_unix_ms: 0, deadline_at_unix_ms: null });
 
   it("says closing while a tree close or a pane close still names the pane", () => {
     expect(agentClosing([op("tree.close", "p2", "waiting")], "p2")).toBe(true);
@@ -150,7 +151,7 @@ describe("agentClosing", () => {
 });
 
 describe("treeCloseProgress", () => {
-  const op = (target_id: string, phase: string, stage = "tree", scope_id = "tree:1") => ({ id: `${scope_id}:${target_id}`, kind: "tree.close", target_id, scope_id, phase, stage, message: null, retryable: false });
+  const op = (target_id: string, phase: string, stage = "tree", scope_id = "tree:1") => ({ id: `${scope_id}:${target_id}`, kind: "tree.close", target_id, scope_id, phase, stage, message: null, retryable: false, started_at_unix_ms: 0, deadline_at_unix_ms: null });
 
   it("counts the panes a running tree close has closed on its target's row only", () => {
     const operations = [op("c1", "completed"), op("c2", "completed"), op("c3", "closing"), op("p1", "waiting", "target"), op("other", "waiting", "target", "tree:2")];

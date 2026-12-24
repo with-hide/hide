@@ -18,8 +18,10 @@ import { hideAiPlace, type AutomationNames } from "./hideAiOrigin";
 import { focusedRemoteDevice, frontCheckout, listedWorkspaces, localDeviceId, type AgentRow, type Device, type HideAi, type RemoteStatus, type SnapshotRest, type Workspace } from "./snapshot";
 import type { Tool } from "./workspace";
 import { startAnswer } from "./startAnswer";
+import type { AgentGroup } from "./generated/snapshot";
 
-export type AgentGroup = "needs_you" | "done" | "working" | "seen";
+export type { AgentGroup } from "./generated/snapshot";
+
 export const AGENT_GROUPS: readonly { group: AgentGroup; label: MessageKey }[] = [
   { group: "needs_you", label: "agents.group.needs_you" },
   { group: "done", label: "agents.group.done" },
@@ -382,6 +384,16 @@ export function openingLanded(rest: SnapshotRest | null, target: OpenTarget): bo
   if (front.id === target.checkoutId) return true;
   // A device project with no engine workspace yet gets one at its folder, under a new id.
   return target.path !== null && front.path === target.path && (rest?.navigator?.focused_device_id ?? localDeviceId(rest)) === target.deviceId;
+}
+
+/**
+ * The pane an open that landed arrives at, which draws its arrival ring (`PaneArriveRing`): the pane asked for, or the
+ * one the core focused in the Workspace brought forward. A start's new pane is no arrival, since it appears by itself.
+ */
+export function arrivedPane(rest: SnapshotRest | null, target: OpenTarget): string | null {
+  if ("paneId" in target) return target.paneId;
+  if ("checkoutId" in target) return rest?.focused?.pane_id ?? null;
+  return null;
 }
 
 /** A vanished local target is cancelled silently; other refusals keep their existing message. */

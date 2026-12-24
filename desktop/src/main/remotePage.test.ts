@@ -86,6 +86,11 @@ describe("an ask of another machine's screen", () => {
     expect(parseGo({ device: "host-a", key: KEY, work: { ...start, provider: "" } })).toBeUndefined();
     expect(parseGo({ device: "host-a", key: KEY, work: { ...start, prompt: "x".repeat(MAX_PROMPT + 1) } })).toBeUndefined();
     expect(parseGo({ device: "host-a", key: KEY, work: { op: "close", pane: "w1:p2" } })).toBeUndefined();
+    // A line of that computer's 내 차례 opens by a kind it knows and an id.
+    expect(parseGo({ device: "host-a", key: KEY, work: { op: "open", line: { kind: "list", id: "1790000000000-2" } } })?.work).toEqual({ op: "open", line: { kind: "list", id: "1790000000000-2" } });
+    expect(parseGo({ device: "host-a", key: KEY, work: { op: "open", line: { kind: "pane", id: "w1:p2" } } })).toBeUndefined();
+    expect(parseGo({ device: "host-a", key: KEY, work: { op: "open", line: { kind: "mission", id: "" } } })).toBeUndefined();
+    expect(parseGo({ device: "host-a", key: KEY, work: { op: "open" } })).toBeUndefined();
     expect(parseGo({ device: "host-a", key: KEY, work: { op: "show", pane: "" } })).toBeUndefined();
     // A show asked with a request keeps it, a well-formed one only (D-55).
     expect(parseGo({ device: "host-a", key: KEY, work: { op: "show", pane: "guest:mac:pane:w1:p2", request: "s-1" } })?.work).toEqual({ op: "show", pane: "guest:mac:pane:w1:p2", request: "s-1" });

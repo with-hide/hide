@@ -193,8 +193,10 @@ fn a_shell_on_an_earlier_builds_holder_is_renewed_under_its_id_and_a_current_one
     assert!(after.incarnation > before.incarnation);
     let holder = after.holder.unwrap();
     assert_ne!(holder, earlier_holder);
-    assert!(holder.runs());
-    wait_until("the earlier holder ends", || !earlier_holder.runs());
+    assert!(holder.judge() == Liveness::Runs);
+    wait_until("the earlier holder ends", || {
+        earlier_holder.judge() == Liveness::Gone
+    });
     // The same pane, on the new holder, takes what is typed into it, and
     // its facts are followed from the new holder.
     answers(&next, "the renewed pane's shell answers");
@@ -235,7 +237,7 @@ fn a_shell_on_an_earlier_builds_holder_is_renewed_under_its_id_and_a_current_one
         HolderRenewal::Current
     );
     assert_eq!(pane_record(&folder), after);
-    assert!(holder.runs());
+    assert!(holder.judge() == Liveness::Runs);
 
     // The next node finds both panes running, never closed or to be
     // started again.
@@ -259,7 +261,7 @@ fn a_renewal_that_cannot_happen_leaves_the_earlier_holder_running() {
     let earlier_holder = before.holder.unwrap();
     let unchanged = |connection: &Connection, why: &str| {
         assert_eq!(pane_record(&folder), before, "{why}");
-        assert!(earlier_holder.runs(), "{why}");
+        assert!(earlier_holder.judge() == Liveness::Runs, "{why}");
         answers(connection, why);
     };
 
@@ -309,7 +311,7 @@ fn a_renewal_that_cannot_happen_leaves_the_earlier_holder_running() {
         "{kept:?}"
     );
     assert_eq!(pane_record(&folder), before);
-    assert!(earlier_holder.runs());
+    assert!(earlier_holder.judge() == Liveness::Runs);
     // The program is still the pane's: interrupted, its shell answers.
     next.linked
         .input(PANE, PaneInput::Bytes(vec![0x03]))
@@ -355,7 +357,7 @@ fn a_shell_with_a_background_job_is_kept_until_a_later_renewal_finds_it_alone() 
         "{kept:?}"
     );
     assert_eq!(pane_record(&folder), before);
-    assert!(earlier_holder.runs());
+    assert!(earlier_holder.judge() == Liveness::Runs);
     assert!(
         jobs.iter()
             .all(|pid| hide_platform::process::descendants(shell)
@@ -374,16 +376,17 @@ fn a_shell_with_a_background_job_is_kept_until_a_later_renewal_finds_it_alone() 
         matches!(&renewed, Ok(HolderRenewal::Renewed { from, .. }) if *from == before.version_folder),
         "{renewed:?}"
     );
-    wait_until("the earlier holder ends", || !earlier_holder.runs());
+    wait_until("the earlier holder ends", || {
+        earlier_holder.judge() == Liveness::Gone
+    });
     answers(&next, "the renewed pane's shell answers");
 }
 
 /// This build's holder program is there but does not run: the earlier
 /// holder was ended before the new one failed, so the renewal says no
-/// holder of it runs the pane, never that the earlier one was kept. The
-/// pane's store says whether the failed start may have left anything
-/// (unsettled, as a holder that ends before it says why does) or not
-/// (lost); the core uses either pane as one a restore could not start.
+/// holder of it runs the pane (`RENEWAL_LOST`, definite once settlement
+/// confirmed the replacement exited and ended its record), never that the
+/// earlier one was kept or left unsettled.
 #[test]
 fn a_renewal_whose_new_holder_does_not_start_says_no_holder_runs_the_pane() {
     let folder = Folder::new();
@@ -397,14 +400,17 @@ fn a_renewal_whose_new_holder_does_not_start_says_no_holder_runs_the_pane() {
     asleep(&broken, true);
     let lost = renew_pane(&broken.linked, &shell_start(&folder));
     assert!(
-        matches!(&lost, Err(HolderError::Refused { code, .. })
-            if code == RENEWAL_LOST || code == RENEWAL_UNSETTLED),
+        matches!(&lost, Err(HolderError::Refused { code, .. }) if code == RENEWAL_LOST),
         "{lost:?}"
     );
-    wait_until("the earlier holder ends", || !earlier_holder.runs());
+    wait_until("the earlier holder ends", || {
+        earlier_holder.judge() == Liveness::Gone
+    });
     let after = pane_record(&folder);
     assert!(
-        after.holder.is_none_or(|holder| !holder.runs()),
+        after
+            .holder
+            .is_none_or(|holder| holder.judge() == Liveness::Gone),
         "no holder runs the pane: {after:?}"
     );
 }
@@ -470,12 +476,14 @@ fn a_close_during_a_renewal_ends_the_holder_the_renewal_leaves() {
         matches!(&renewed, Ok(HolderRenewal::Renewed { .. })),
         "{renewed:?}"
     );
-    wait_until("the earlier holder ends", || !earlier_holder.runs());
+    wait_until("the earlier holder ends", || {
+        earlier_holder.judge() == Liveness::Gone
+    });
     let closed = record::read(&layout::pane_record(&folder.state, &holder_pane(PANE))).unwrap();
     assert!(
-        closed
-            .as_ref()
-            .is_none_or(|record| record.holder.is_none_or(|holder| !holder.runs())),
+        closed.as_ref().is_none_or(|record| record
+            .holder
+            .is_none_or(|holder| holder.judge() == Liveness::Gone)),
         "no holder runs the closed pane: {closed:?}"
     );
     let after = renew_pane(&next.linked, &shell_start(&folder));
@@ -498,6 +506,14 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
     let earlier_holder = before.holder.unwrap();
     let next = Connection::open(folder.home.path(), &folder.state);
     next.linked.recovered(HANG_LIMIT).unwrap();
+    // On screen, as the core asks for a pane it shows: a node attaches a
+    // pane it found running only once its screen is asked for.
+    next.service.control(TerminalControl::Attach {
+        pane: PANE.to_owned(),
+        size: None,
+        manual: false,
+    });
+    next.reports.wait_state(PANE, "controlling");
     answers(&next, "the earlier holder's shell answers");
     let pid = i32::try_from(earlier_holder.pid).unwrap();
     // SAFETY: a signal to the test's own holder process.
@@ -526,6 +542,9 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
     // behind them. More keys than the cap would overflow the writer and make
     // that answer immediate, which is a different path.
     let piece = hide_node_link::terminal::MAX_UNSENT_KEY_BYTES / 8;
+    // The writer gives up on these keys by its own bound, which runs from
+    // here and not from the renewal's ask.
+    let written = Instant::now();
     for _ in 0..8 {
         next.service.type_into(
             KeyTarget::Pane(PANE.to_owned()),
@@ -550,19 +569,18 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
             message: "released".to_owned(),
         });
     }
-    let started = Instant::now();
     let kept = renew_pane(&next.linked, &shell_start(&folder));
     assert!(
         matches!(&kept, Ok(HolderRenewal::Kept { code, .. }) if code == "pane_input_unsettled"),
         "{kept:?}"
     );
     if !released {
-        assert!(started.elapsed() >= Duration::from_secs(4), "it waited");
+        assert!(written.elapsed() >= Duration::from_secs(4), "it waited");
     }
     // A released session's writer is let go a second after its release, its
     // keys not written: the renewal is told that, or waits it out.
     assert_eq!(pane_record(&folder), before);
-    assert!(earlier_holder.runs());
+    assert!(earlier_holder.judge() == Liveness::Runs);
 }
 
 #[cfg(unix)]

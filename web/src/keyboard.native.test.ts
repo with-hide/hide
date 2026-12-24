@@ -68,7 +68,7 @@ function draw(count = 2) {
   noteAreaFrame("view", { workspace, layout, geometry: areaGeometry(layout.root, { x: 0, y: 0, width: 1000, height: 800 }, sizes), sizes } as never);
   useShellStore.setState({ rest });
   noteKeyboardOwner({ kind: "view", workspace: "c", areaId: "a1" });
-  syncBrowserFront(workspace, rest.workspace_view!.layout, displays.map((display) => ({ ...workspace, view_id: display.id, area_id: "a1" })));
+  syncBrowserFront(workspace, rest.workspace_view!.layout, displays.map((display) => ({ ...workspace, view_id: display.id, area_id: "a1", tray: null, url: null, load: 0 })));
   unregister = registerBrowserSlot("d1", { isConnected: true, closest: () => null, getBoundingClientRect: () => ({ left: 0, top: 30, width: 1000, height: 770 }) } as unknown as HTMLElement);
 }
 
@@ -185,7 +185,7 @@ describe("close chords close what covers the screen first", () => {
   const press = (init: KeyboardEventInit) => window.dispatchEvent(new PlatformKeyboardEvent("keydown", init));
   const closeChord = { key: "w", code: "KeyW", metaKey: true };
   // The documents are drawn in the lane, so the chord's ordinary target is the focused View's page.
-  beforeEach(() => useUiStore.setState({ drawnLane: { mode: "overlay", view: "documents", tool: null, stacked: false } }));
+  beforeEach(() => useUiStore.setState({ drawnLane: { mode: "overlay", view: "documents", tool: null, explorer: false, stacked: false } }));
 
   it("closes the focused view when nothing covers it", () => {
     press(closeChord);

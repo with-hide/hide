@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hide_core::guest_panes::{MAX_PANES, pane_is_listed};
@@ -40,6 +40,10 @@ const TAP_WITHIN: Duration = Duration::from_secs(5);
 /// How long one frame to the node may wait on a node that reads nothing.
 const WRITE_WITHIN: Duration = Duration::from_secs(5);
 
+/// How long a close waits for the node to say its pane ended: what a node
+/// told to end now takes for all of its panes, and a second for the answer.
+const CLOSE_WITHIN: Duration = super::END_WITHIN;
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -56,7 +60,9 @@ fn now_unix_ms() -> u64 {
 /// caller_directory`): through its links, in the spelling paths cross
 /// machines in. `None` for a folder that is gone or cannot be spelled so.
 fn same_spelling(folder: &str) -> Option<String> {
-    let path = hide_platform::path::from_wire(folder).ok()?;
+    let path =
+        hide_platform::path::from_wire(&hide_platform::path::device_folder(folder.to_owned()))
+            .ok()?;
     let canonical = hide_platform::fs::identity::canonical(&path).ok()?;
     hide_platform::path::to_wire(&canonical).ok()
 }
@@ -139,6 +145,9 @@ pub struct GuestTap {
     /// Told after a pane joined or left the guest's list.
     changed: Box<dyn Fn() + Send + Sync>,
     state: Mutex<State>,
+    /// Told when a pane left the list or the connection to the node ended,
+    /// for a close that waits ([`GuestTap::terminate`]).
+    settled: Condvar,
 }
 
 impl GuestTap {
@@ -184,6 +193,7 @@ impl GuestTap {
                     .collect(),
                 ..State::default()
             }),
+            settled: Condvar::new(),
         })
     }
 
@@ -322,6 +332,8 @@ impl GuestTap {
         if let Some(reader) = state.reader.take() {
             reader.shutdown();
         }
+        drop(state);
+        self.settled.notify_all();
     }
 
     fn read(&self, endpoint: &Path) {
@@ -368,6 +380,7 @@ impl GuestTap {
             state.reader = None;
         }
         drop(state);
+        self.settled.notify_all();
         self.record("guest_tap.ended", json!({"reason": ended}));
     }
 
@@ -418,6 +431,7 @@ impl GuestTap {
                 });
                 self.save(&state);
                 drop(state);
+                self.settled.notify_all();
                 if unlisted > 0 {
                     self.record("guest_tap.panes_unlisted", json!({"panes": unlisted}));
                 }
@@ -449,6 +463,7 @@ impl GuestTap {
                 }
                 self.save(&state);
                 drop(state);
+                self.settled.notify_all();
                 self.hub.forget(&guest_pane_id(&self.device, &pane));
                 (self.changed)();
             }
@@ -580,12 +595,11 @@ impl GuestTap {
         }
     }
 
-    /// A key for `pane` that no connected tap took: refused to the screens
-    /// once a window per pane, and counted after that.
-    fn refuse_key(&self, pane: &str) {
+    /// A key for `pane` that no connected tap took at `now`: refused to the
+    /// screens once a window per pane, and counted after that.
+    fn refuse_key(&self, pane: &str, now: Instant) {
         let tell = {
             let mut state = lock(&self.state);
-            let now = Instant::now();
             let tell =
                 state.refused.refuse(pane, "terminal.input_discarded", now) == Refusal::Report;
             for counted in state.refused.due(now) {
@@ -605,17 +619,31 @@ impl GuestTap {
     }
 
     /// Ends the guest's pane for this machine's operator (B10): its node
-    /// closes it, whether or not the guest is connected. Refused
-    /// `node_unavailable` when the node's tap could not be told, so the
-    /// pane still runs and the window that asked says so.
+    /// closes it, whether or not the guest is connected, and the close is
+    /// answered once the node said the pane is gone. That the frame was
+    /// written proves nothing: a node that has just ended may leave the
+    /// write to succeed, as a Windows pipe does (with-hide/hide#4378).
+    /// Refused `node_unavailable` when the connection ended or the wait ran
+    /// out first, since the pane may still run; asked again, the node ends
+    /// a pane that is still there and nothing else. Blocks up to
+    /// [`CLOSE_WITHIN`] after the write, itself bounded by [`WRITE_WITHIN`].
     pub fn terminate(&self, pane: &str) -> Result<(), &'static str> {
+        let connection = lock(&self.state).connection;
         let told = self.send(&ToNode::Terminate {
             pane: pane.to_owned(),
         });
-        if told {
-            Ok(())
-        } else {
+        let (state, _) = self
+            .settled
+            .wait_timeout_while(lock(&self.state), CLOSE_WITHIN, |state| {
+                told && state.panes.contains_key(pane)
+                    && state.connection == connection
+                    && state.writer.is_some()
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.panes.contains_key(pane) {
             Err("node_unavailable")
+        } else {
+            Ok(())
         }
     }
 
@@ -703,8 +731,27 @@ impl TerminalNode for GuestTap {
             },
         };
         if !self.send(&frame) {
-            self.refuse_key(&pane);
+            self.refuse_key(&pane, Instant::now());
         }
+    }
+
+    /// A submission goes to a node that types one with the prompt's gap; to
+    /// a node of an older build, which would skip it, as the text and its
+    /// Enter in one write, as before (with-hide/hide issue 3903).
+    fn type_prompt(&self, pane: &str, agent: &str, text: Vec<u8>) -> bool {
+        let pane = pane.to_owned();
+        let frame = if lock(&self.state).version >= tap::SUBMIT_TAP {
+            ToNode::Submit {
+                pane,
+                agent: agent.to_owned(),
+                text,
+            }
+        } else {
+            let mut bytes = text;
+            bytes.push(b'\r');
+            ToNode::Input { pane, bytes }
+        };
+        self.send(&frame)
     }
 
     fn view(&self, pane: &str, size: GridSize, new_view: bool) {
@@ -734,6 +781,86 @@ pub(crate) mod tests {
     enum Drawn {
         Output(String, Vec<u8>, bool),
         Forgot(String),
+    }
+
+    /// A holder reports a pane's start folder in wire spelling. Read a
+    /// real child's directory independently and compare it to what a
+    /// folder check on this machine would have allowed.
+    #[test]
+    fn a_guest_panes_working_folder_matches_the_checked_folder() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("Folder with a long name");
+        std::fs::create_dir(&folder).unwrap();
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd.exe");
+            command.args(["/d", "/q", "/k", "echo ready"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "echo ready; read done"]);
+            command
+        };
+        let mut child = command
+            .current_dir(&folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        let read = std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready);
+        let observed = hide_platform::process::observed_cwd_of(child.id());
+        drop(child.stdin.take());
+        let _ = child.kill();
+        child.wait().unwrap();
+        read.unwrap();
+        assert_eq!(ready.trim(), "ready");
+        let observed = observed.unwrap();
+        let reported = hide_platform::path::to_wire(&observed).unwrap();
+        let check = |path: &std::path::Path| {
+            let root = hide_host::register::check(path, None, home.path())
+                .unwrap()
+                .root;
+            let pane = same_spelling(&reported).unwrap();
+            assert!(
+                hide_platform::path::same_device_folder(&pane, &root),
+                "{pane} vs {root}"
+            );
+            let alias = same_spelling(path.to_str().unwrap()).unwrap();
+            assert!(
+                hide_platform::path::same_device_folder(&alias, &root),
+                "{alias} vs {root}"
+            );
+        };
+        check(&folder);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let long = hide_platform::fs::identity::canonical(&folder).unwrap();
+            let mut alternate = long.to_str().unwrap().to_owned();
+            alternate[..1].make_ascii_lowercase();
+            check(std::path::Path::new(&alternate));
+            check(std::path::Path::new(&format!(r"\\?\{alternate}")));
+            // %~fsI returns the full name when 8.3 generation is off.
+            let short = Command::new("cmd.exe")
+                .current_dir(&folder)
+                .args(["/d", "/q", "/u", "/c"])
+                .raw_arg("for %I in (.) do @echo %~fsI")
+                .output()
+                .unwrap();
+            assert!(short.status.success());
+            let units: Vec<_> = short
+                .stdout
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            let short = String::from_utf16(&units).unwrap();
+            check(std::path::Path::new(short.trim()));
+        }
     }
 
     /// The screens' hub, as what reached it in order.
@@ -841,12 +968,16 @@ pub(crate) mod tests {
         let root = short_root();
         let file = root.path().join("h").join(panes::FILE);
         let (tap, _drawn, _changed, refused) = reporting_tap(&file);
-        for _ in 0..3 {
-            tap.type_into(
-                KeyTarget::Pane("w1:p1".into()),
-                ScreenInput::Keys(b"ls\r".to_vec()),
-                1,
-            );
+        let typed = Instant::now();
+        tap.type_into(
+            KeyTarget::Pane("w1:p1".into()),
+            ScreenInput::Keys(b"ls\r".to_vec()),
+            1,
+        );
+        // The keys after it are in its window by the time they are given,
+        // however long the first one's refusal took to tell.
+        for _ in 0..2 {
+            tap.refuse_key("w1:p1", typed);
         }
         let report = refused.recv_timeout(WITHIN).expect("the key was refused");
         assert!(matches!(
@@ -962,6 +1093,52 @@ pub(crate) mod tests {
         }
     }
 
+    /// with-hide/hide issue 3903: a send's text and Enter reach a node that
+    /// welcomed the tap at its submit version as one submission, which the
+    /// node types with the prompt's gap, and one of an older build, which
+    /// would skip that frame, as the keys they were before.
+    #[test]
+    fn a_prompt_goes_as_a_submission_only_to_a_node_that_reads_one() {
+        let root = short_root();
+        let file = root.path().join("h").join(panes::FILE);
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let (tap, _drawn, changed) = tap(&file);
+        for (version, pane, submitted) in [
+            (tap::PASTE_TAP, "w1:p1", false),
+            (tap::SUBMIT_TAP, "w2:p1", true),
+        ] {
+            tap.attach(&endpoint);
+            let mut node = listener.accept().unwrap();
+            assert!(matches!(heard(&mut node), ToNode::Hello { .. }));
+            say(
+                &mut node,
+                &ToHost::Welcome {
+                    version,
+                    panes: vec![size(pane, 24, 80)],
+                },
+            );
+            changed.recv_timeout(WITHIN).expect("the welcome was read");
+            assert!(tap.type_prompt(pane, "codex", b"/status".to_vec()));
+            let expected = if submitted {
+                ToNode::Submit {
+                    pane: pane.to_owned(),
+                    agent: "codex".to_owned(),
+                    text: b"/status".to_vec(),
+                }
+            } else {
+                ToNode::Input {
+                    pane: pane.to_owned(),
+                    bytes: b"/status\r".to_vec(),
+                }
+            };
+            assert_eq!(heard(&mut node), expected, "a node on tap {version}");
+        }
+        // No node is connected: nothing took it.
+        tap.detach();
+        assert!(!tap.type_prompt("w2:p1", "codex", b"/status".to_vec()));
+    }
+
     #[test]
     fn a_guests_panes_are_listed_drawn_and_typed_into_and_the_list_outlives_the_tap() {
         let root = short_root();
@@ -1072,7 +1249,11 @@ pub(crate) mod tests {
                 pane: "w1:p1".to_owned()
             }
         );
-        assert_eq!(tap.terminate("w1:p1"), Ok(()));
+        // A close is answered once the node said the pane is gone.
+        let closing = std::thread::spawn({
+            let tap = Arc::clone(&tap);
+            move || tap.terminate("w1:p1")
+        });
         assert_eq!(
             heard(&mut node),
             ToNode::Terminate {
@@ -1120,11 +1301,26 @@ pub(crate) mod tests {
         );
         changed.recv_timeout(WITHIN).expect("a pane left");
         assert_eq!(saved(&file), [("w1:p2".to_owned(), 0, 0)]);
+        assert_eq!(closing.join().unwrap(), Ok(()));
 
-        // The node's end of the connection goes: a close written into it
-        // fails, or finds the connection already ended, and either way no
-        // close is claimed for a pane that still runs.
+        // The node ends with the close written to it and not carried out:
+        // no close is claimed for a pane that still runs.
+        let closing = std::thread::spawn({
+            let tap = Arc::clone(&tap);
+            move || tap.terminate("w1:p2")
+        });
+        assert_eq!(
+            heard(&mut node),
+            ToNode::Terminate {
+                pane: "w1:p2".to_owned()
+            }
+        );
         drop(node);
+        assert_eq!(
+            closing.join().unwrap(),
+            Err("node_unavailable"),
+            "a close its node did not carry out is no close"
+        );
         assert_eq!(
             tap.terminate("w1:p2"),
             Err("node_unavailable"),
@@ -1146,9 +1342,18 @@ pub(crate) mod tests {
         assert!(listed[0].since_unix_ms >= first_seen);
         assert_eq!(
             listed[0].folder,
-            Some(folder),
+            Some(folder.clone()),
             "the folder is the file's too"
         );
+        // The host must keep the folder through the first list, before
+        // the node repeats its Folder frame, even for an undrawn pane.
+        again.take(ToHost::Welcome {
+            version: tap::NEWEST_TAP,
+            panes: vec![size("w1:p2", 0, 0)],
+        });
+        let restored = again.panes();
+        assert_eq!(restored[0].folder.as_ref(), Some(&folder));
+        assert_eq!(restored[0].since_unix_ms, listed[0].since_unix_ms);
     }
 
     fn names(tap: &GuestTap) -> Vec<(String, Option<String>)> {

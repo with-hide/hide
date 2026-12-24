@@ -5,7 +5,7 @@
 // line is read only: changing a value is asking the Conductor.
 
 import type { TFunction } from "i18next";
-import type { ConductorSettings, Mission, MissionEvent, MissionNodeBrief } from "./snapshot";
+import type { ConductorSettings, Mission, MissionEvent } from "./snapshot";
 
 export type MissionOptionKey = "merge" | "worktree" | "strength" | "cap";
 
@@ -32,9 +32,4 @@ export function missionOptions(mission: Pick<Mission, "scope" | "strength" | "ca
   }
   options.push({ key: "cap", short: t("mission.options.cap", { count: mission.cap }), value: t("mission.options.value.cap", { count: mission.cap }), changed: mission.cap !== settings.concurrency, why: null });
   return options;
-}
-
-/** Whether any node's result lands in a branch of the mission's own, so the head names the destination (B48): a mission's own change; research, verification and outside nodes land in none. */
-export function landsInDestination(nodes: readonly Pick<MissionNodeBrief, "kind">[]): boolean {
-  return nodes.some((node) => node.kind === "change");
 }

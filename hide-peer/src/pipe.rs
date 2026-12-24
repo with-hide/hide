@@ -37,7 +37,7 @@ use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -225,7 +225,7 @@ impl PipeTransport {
 }
 
 fn track(conns: &Mutex<Vec<Pipe>>, pipe: &Pipe) {
-    let mut conns = conns.lock().expect("the connection list's lock");
+    let mut conns = conns.lock().unwrap_or_else(PoisonError::into_inner);
     conns.retain(|known| known.ended().is_none());
     conns.push(pipe.clone());
 }
@@ -371,7 +371,7 @@ impl PeerTransport for PipeTransport {
 
     async fn close(&self) {
         self.closed.send_replace(true);
-        let conns = std::mem::take(&mut *self.conns.lock().expect("the connection list's lock"));
+        let conns = std::mem::take(&mut *self.conns.lock().unwrap_or_else(PoisonError::into_inner));
         for pipe in conns {
             pipe.close(CloseCode::Shutdown.number());
         }

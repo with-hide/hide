@@ -108,9 +108,9 @@ function compareAssets(remote, manifest, complete = false) {
   return names;
 }
 
-export async function prepareDraft({ tag, sha, directory, client }) {
+export async function prepareDraft({ tag, sha, directory, client, updateKeys }) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("the release event must identify an exact commit SHA");
-  const manifest = await verifyAssets(tag, directory, { sourceSha: sha });
+  const manifest = await verifyAssets(tag, directory, { sourceSha: sha, updateKeys });
   const marker = `<!-- hide-release-source:${sha} -->`;
   async function preflight() {
     if (await client.tag(tag) !== sha) throw new Error("the current tag no longer identifies the release event commit");
@@ -149,9 +149,9 @@ export async function prepareDraft({ tag, sha, directory, client }) {
  * draft under the event commit's tag; GitHub's answer must be that release,
  * now public and of the tag's kind.
  */
-export async function publishDraft({ tag, sha, directory, client }) {
+export async function publishDraft({ tag, sha, directory, client, updateKeys }) {
   const { prerelease } = releaseKind(tag);
-  const prepared = await prepareDraft({ tag, sha, directory, client });
+  const prepared = await prepareDraft({ tag, sha, directory, client, updateKeys });
   const published = await client.publish(prepared.id, { latest: !prerelease });
   if (published?.id !== prepared.id || published.tag_name !== tag || published.draft !== false || published.prerelease !== prerelease) {
     throw new Error("GitHub's answer is not the verified release, published");

@@ -15,6 +15,8 @@ pub(crate) use room::{Held, Holds, dropped, shed_finished_briefs};
 
 use crate::delivery::answer::{AgentView, Connection, RegisterCheck, Runtime};
 use crate::delivery::{Actor, ledger::Ledger, watch};
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -28,6 +30,14 @@ const DETAIL: char = '\u{1f}';
 /// [`split_refusal`] and answers the code alone.
 pub(crate) fn refusal(code: &str, detail: &str) -> String {
     format!("{code}{DETAIL}{detail}")
+}
+
+/// Which window can add a path the operator has to confirm.
+pub(crate) fn folder_refusal(code: String, target: &str) -> String {
+    match code.as_str() {
+        "spawn_outside_home" | "spawn_home_confirmation" => refusal(&code, target),
+        _ => code,
+    }
 }
 
 /// A spawn's `shell_starting` refusal: how long its new shell was waited
@@ -57,6 +67,12 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
     match refusal.split_once(DETAIL) {
         Some((
             code @ ("machine_unknown"
+            | "intent_conflict"
+            | "spawn_repo_required"
+            | "spawn_project_loading"
+            | FOLDER_GONE
+            | "spawn_outside_home"
+            | "spawn_home_confirmation"
             | "keys_not_sent"
             | "send_unconfirmed"
             | "operator_typing"
@@ -67,6 +83,8 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_cap_reached"
             | "mission_profile_unknown"
             | "mission_conducted"
+            | "mission_already_conducting"
+            | "mission_thread_session"
             | "mission_criteria_missing"
             | "mission_criteria_too_many"
             | "mission_dependency_unknown"
@@ -76,6 +94,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_paths_unordered"
             | "mission_paths_in_other_mission"
             | "mission_steps_invalid"
+            | "mission_issue_invalid"
             | "mission_criteria_unmet"
             | "mission_criteria_protected"
             | "mission_skip_follow_up_required"
@@ -89,6 +108,11 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_wait_unsupported"
             | "mission_wait_self"
             | "mission_wait_unknown"
+            | "mission_wait_memory_unread"
+            | "mission_wait_memory_above_total"
+            | "mission_wait_run_invalid"
+            | "mission_wait_run_folder_unknown"
+            | "wait_memory_above_total"
             | "mission_gate_too_many"
             | "mission_gate_invalid"
             | "mission_gate_too_long"
@@ -108,6 +132,12 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_gate_passed"
             | "mission_machine_node_refused"
             | "mission_machine_no_repository"
+            | "mission_repo_unknown"
+            | "mission_repo_key_invalid"
+            | "mission_repo_twice"
+            | "mission_repo_in_use"
+            | "mission_repos_too_many"
+            | "mission_commit_invalid"
             | "mission_nodes_unfinished"
             | "plan_invalid"
             | "plan_order_refused"
@@ -172,6 +202,33 @@ pub const FOLDER_GONE: &str = "spawn_folder_unreadable";
 pub(crate) const AGENT_LIMIT: usize = 2048;
 pub(crate) const SPAWN_LIMIT: usize = 4096;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderStart {
+    Open,
+    Listed,
+    Automation,
+}
+
+impl Command {
+    /// Only a caller naming a plain folder can open a project. An internal
+    /// task or a split must already have a place of its own.
+    pub(crate) fn folder_start(&self) -> FolderStart {
+        match self {
+            Self::Spawn {
+                task: Some(task), ..
+            } if task.kind == TaskKind::Automation => FolderStart::Automation,
+            Self::Spawn {
+                repo: Some(_),
+                branch: None,
+                task: None,
+                beside: false,
+                ..
+            } => FolderStart::Open,
+            _ => FolderStart::Listed,
+        }
+    }
+}
+
 // One per request, made and consumed by its caller and never kept in bulk
 // (a reservation keeps a `SpawnRecord`), so a spawn's size is not worth a box.
 #[allow(clippy::large_enum_variant)]
@@ -231,6 +288,11 @@ pub enum Command {
         actor: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_pane: bool,
+    },
+    /// Takes over a live agent whose parent existed and has ended with no
+    /// agent after it (`hide agent adopt <id>`).
+    Adopt {
+        id: String,
     },
     Spawn {
         parent: Option<String>,
@@ -416,13 +478,15 @@ pub const DEVICE_SPAWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::f
 /// its topology and bounds a close by the pane's end on its node
 /// ([`END_ANSWER_WAIT`]), so this bounds no call of its own.
 pub(crate) const PANE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-/// What `hide agent end` takes beyond an ordinary command: the end of its
-/// pane on the pane's node, this machine's or a device's, which ends the
-/// holder's tree and, when that tree ignores it, its pids
+/// What `hide agent end` takes beyond an ordinary command: the save of its
+/// conversation (`latest_file::DISK_WAIT`), then the end of its pane on the
+/// pane's node, this machine's or a device's, which ends the holder's tree
+/// and, when that tree ignores it, its pids
 /// (`hide_node_link::link_panes::END_WAIT`). Its other steps read the
 /// ledger and the topology. The CLI waits this and an ordinary command's
 /// wait.
-pub const END_ANSWER_WAIT: std::time::Duration = hide_node_link::link_panes::END_WAIT;
+pub const END_ANSWER_WAIT: std::time::Duration =
+    hide_node_link::link_panes::END_WAIT.saturating_add(crate::latest_file::DISK_WAIT);
 
 /// How long a spawn waits for the pass it asked of its child's machine's
 /// kit before it makes anything (`runtime::start_hook`). A pass asks Codex
@@ -497,7 +561,9 @@ pub enum TaskKind {
 /// The screen that owns what a Hide-started agent does: it shows the
 /// progress, opens the agent's pane and cleans up after the work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "HideAiHome"))]
 pub enum TaskHome {
     /// The Hide AI tool's 제안 tab, on the row the task's target names: a
     /// notebook line (`s12`), or a Memory card on its way into the
@@ -559,6 +625,8 @@ impl TaskKind {
     }
 }
 
+crate::schema::written_as_text!(TaskKind);
+
 impl Serialize for TaskKind {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
@@ -575,7 +643,9 @@ impl<'de> Deserialize<'de> for TaskKind {
 /// operator's language (`memory_promote` and the card `m72`), never as a
 /// sentence. `target` is the thing the work is about, when it has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "HideAiTask"))]
 pub struct SpawnTask {
     pub kind: TaskKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -608,6 +678,14 @@ pub struct AgentRecord {
     pub project: Option<String>,
     pub actor: Actor,
     pub ended: bool,
+    /// Ended intentionally by `hide agent end` (including `--keep-pane`), as
+    /// opposed to an automatic end (`agent_exited`, `agent_not_resumed`,
+    /// `pane_left`, `pane_absent`, `succeed`). Automatic observed registration
+    /// skips explicitly ended executions so `--keep-pane` stays ended, while
+    /// allowing an exited or unresumed conversation resumed in the same pane
+    /// to register again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended_explicitly: bool,
     /// Made by Fork agent: the conversation is another execution's, resumed
     /// as a new session. The registration owns the fact, so it follows the
     /// registration to the pane that wakes it. A fork made before forks were
@@ -654,6 +732,8 @@ struct AgentRecordOnDisk {
     project: Option<String>,
     actor: Actor,
     ended: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ended_explicitly: bool,
     #[serde(default)]
     forked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -683,6 +763,7 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             project: record.project,
             actor: record.actor,
             ended: record.ended,
+            ended_explicitly: record.ended_explicitly,
             forked: record.forked,
             successor: record.successor,
             end: record.end,
@@ -712,6 +793,7 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             project: disk.project,
             actor: disk.actor,
             ended: disk.ended,
+            ended_explicitly: disk.ended_explicitly,
             forked: disk.forked,
             successor: disk.successor,
             end: disk.end,
@@ -769,6 +851,10 @@ pub struct SpawnRecord {
     /// (with-hide/hide#2479).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folder: bool,
+    /// The start admitted an unregistered folder. A retry and a late
+    /// identity still owe the child its project after the engine lists it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_folder: bool,
     pub requested_path: Option<String>,
     pub args: Vec<String>,
     /// Part of the intent like `args`; a record written before it existed
@@ -1191,6 +1277,7 @@ pub(crate) enum Mutation {
         attempt: u8,
     },
     Advance {
+        open_folder: bool,
         seed_tab: Option<naming::SeedTab>,
         id: String,
         path: Option<String>,
@@ -1257,6 +1344,16 @@ pub(crate) enum Mutation {
         mission: String,
         heir: Box<AgentRecord>,
         former: String,
+    },
+    /// Takes over orphan registration `id` for `caller`, registering `heir`
+    /// in the same transaction when the caller has no live registration yet.
+    /// `mission_role` and `same_project` are read from the runtime under its
+    /// lock before the store transaction runs.
+    Adopt {
+        id: String,
+        heir: Option<Box<AgentRecord>>,
+        mission_role: bool,
+        same_project: bool,
     },
 }
 
@@ -1680,6 +1777,23 @@ impl<'a> ParentSeat<'a> {
     }
 }
 
+/// The registration that started `record`, which hears first about its work
+/// before the operator (mission-144 D1, a mission's safety net): its parent
+/// when it was spawned under one (a pane agent or a Hide Bot thread), else,
+/// for a handoff (no parent, not a fork), its origin (a thread that handed a
+/// Conductor off, or a pane agent that started it with `--beside`); either
+/// read as the live registration in its place now (`live_successor`). None
+/// for a registration the operator started, a fork, and one whose starter's
+/// line ended. Whether the seat it takes can be addressed is the caller's.
+pub(crate) fn starter<'a>(ledger: &'a Ledger, record: &AgentRecord) -> Option<&'a AgentRecord> {
+    let named = match (&record.parent, &record.origin) {
+        (Some(parent), _) => parent,
+        (None, Some(origin)) if !record.forked => origin,
+        _ => return None,
+    };
+    live_successor(ledger, named)?.ok()
+}
+
 /// The id `hide agent show` and `--parent` take for the caller itself.
 pub const HERE: &str = "here";
 
@@ -1772,7 +1886,7 @@ pub(crate) fn may_end(
     let parent = parent.and_then(|id| resolve_actor(ledger, id));
     if !own.is_some_and(|own| own.same_identity(caller))
         && !parent.is_some_and(|parent| parent.same_identity(caller))
-        && caller.access_connection().is_none()
+        && !caller.operator_owned()
     {
         return Err("parent_authority_required".into());
     }
@@ -1802,14 +1916,18 @@ fn registering(ledger: &Ledger, caller: &Actor, running: Option<&str>) -> bool {
     })
 }
 
-/// The live registrations whose agent Hide put to sleep, and those whose
-/// pane was closed for Reopen closed, by id, as the runtime reads them under
-/// its lock (`Runtime::sleeping_registrations`), and the profile each live
-/// agent runs with, as its row names it (`Runtime::registration_profiles`).
+/// The live registrations whose agent Hide put to sleep, those whose pane
+/// was closed for Reopen closed or holds its agent for a Retry
+/// (`Runtime::closed_registration_ids`), and those whose agent moved its
+/// conversation to its own background session, by id, as the runtime reads
+/// them under its lock (`Runtime::sleeping_registrations`), and the profile
+/// each live agent runs with, as its row names it
+/// (`Runtime::registration_profiles`).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RegistrationFacts {
     pub(crate) asleep: std::collections::BTreeSet<String>,
     pub(crate) closed: std::collections::BTreeSet<String>,
+    pub(crate) background: std::collections::BTreeSet<String>,
     pub(crate) profiles: std::collections::BTreeMap<String, String>,
 }
 
@@ -1819,14 +1937,18 @@ impl RegistrationFacts {
     pub(crate) const NONE: Self = Self {
         asleep: std::collections::BTreeSet::new(),
         closed: std::collections::BTreeSet::new(),
+        background: std::collections::BTreeSet::new(),
         profiles: std::collections::BTreeMap::new(),
     };
 }
 
 /// Where a registration's agent is in its life: ended with its record,
 /// asleep while Hide holds it asleep, closed while its pane is closed and
-/// Reopen closed can bring it back, running otherwise. The one decision
-/// `hide agent list`, `hide agent show` and `hide ps` answer from.
+/// Reopen closed can bring it back, or its pane's shell is gone and Retry can,
+/// in the background while the agent runs
+/// its conversation in its own background session outside the pane, running
+/// otherwise. The one decision `hide agent list`, `hide agent show` and
+/// `hide ps` answer from.
 pub(crate) fn life(record: &AgentRecord, sleeping: &RegistrationFacts) -> Runtime {
     if record.ended {
         Runtime::Ended
@@ -1834,6 +1956,8 @@ pub(crate) fn life(record: &AgentRecord, sleeping: &RegistrationFacts) -> Runtim
         Runtime::Asleep
     } else if sleeping.closed.contains(&record.id) {
         Runtime::Closed
+    } else if sleeping.background.contains(&record.id) {
+        Runtime::Background
     } else {
         Runtime::Running
     }
@@ -1891,7 +2015,9 @@ pub(crate) fn agent_view(
         profile: sleeping.profiles.get(&record.id).cloned(),
         runtime,
         // Only a running agent has a connection; a sleeping one has none
-        // until it wakes (status-model.md, Not connected).
+        // until it wakes, and one in its background none while its
+        // conversation runs outside its pane (status-model.md, Not
+        // connected).
         connection: if runtime == Runtime::Running {
             Connection::Connected
         } else {
@@ -2137,7 +2263,11 @@ pub(crate) fn apply_with(
                     "by": caller.name,
                 }));
             }
-            end_record(ledger, id, now);
+            if end_record(ledger, id, now)
+                && let Some(ended) = ledger.agents.iter_mut().find(|record| &record.id == id)
+            {
+                ended.ended_explicitly = true;
+            }
             Ok(view(
                 ledger
                     .agents
@@ -2294,6 +2424,7 @@ pub(crate) fn apply_with(
                 repo: repo.clone(),
                 branch: branch.clone().unwrap_or_else(|| repo.clone()),
                 folder: branch.is_none(),
+                open_folder: false,
                 requested_path: path.clone(),
                 args: args.clone(),
                 launch: launch.clone(),
@@ -2491,6 +2622,7 @@ pub(crate) fn apply_with(
             Ok(json!(record))
         }
         Mutation::Advance {
+            open_folder,
             seed_tab,
             id,
             path,
@@ -2551,6 +2683,7 @@ pub(crate) fn apply_with(
             if path.is_some() {
                 record.path = path.clone();
                 record.made |= *made;
+                record.open_folder |= *open_folder;
             };
             if pane.is_some() {
                 record.pane = pane.clone()
@@ -2801,21 +2934,11 @@ pub(crate) fn apply_with(
             if !caller.hide_itself() {
                 return Err("parent_authority_required".into());
             }
-            if heir.parent.is_some() || heir.origin.is_some() || heir.forked {
-                return Err("invalid_registration".into());
-            }
-            kept_session(&heir.session)?;
-            validate_registration_name(&heir.actor, heir)?;
-            let registered = insert_record(ledger, heir, false, holds).and_then(|view| {
-                view["id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| "agent_unavailable".into())
-            });
-            let adopted = registered.and_then(|conductor| {
-                adopt_mission_workers(ledger, mission, &conductor, Some(former))
-                    .map(|moved| json!({"id": conductor, "moved": moved}))
-            });
+            let adopted =
+                register_root_heir(ledger, &heir.actor, heir, holds).and_then(|conductor| {
+                    adopt_mission_workers(ledger, mission, &conductor, Some(former))
+                        .map(|moved| json!({"id": conductor, "moved": moved}))
+                });
             // Posted with no one waiting on its answer, so a refusal is said here.
             adopted.inspect_err(|code| {
                 crate::diagnostic!(json!({
@@ -2824,7 +2947,239 @@ pub(crate) fn apply_with(
                 }));
             })
         }
+        Mutation::Adopt {
+            id,
+            heir,
+            mission_role,
+            same_project,
+        } => {
+            let existing_caller = {
+                let mut own = live_self(ledger, caller);
+                match (own.next(), own.next()) {
+                    (Some(_), Some(_)) => return Err("ambiguous_participant".into()),
+                    (Some(record), None) => Some(record.id.clone()),
+                    (None, _) => None,
+                }
+            };
+            // A retry of an adopt that landed answers the record as it is now.
+            if let Adoptable::Orphan(former) =
+                check_adopt(ledger, caller, id, *mission_role, *same_project)?
+            {
+                let parent = match existing_caller {
+                    Some(id) => id,
+                    None => {
+                        let heir = heir.as_deref().ok_or("participant_unavailable")?;
+                        if !heir.actor.same_identity(caller) {
+                            return Err("invalid_registration".into());
+                        }
+                        register_root_heir(ledger, caller, heir, holds)?
+                    }
+                };
+                adopt_child(ledger, id, &former, &parent)?;
+                crate::diagnostic!(json!({
+                    "component": "coordination",
+                    "kind": "agent.adopted",
+                    "agent_id": id,
+                    "former_parent": former,
+                    "parent": parent,
+                }));
+            }
+            Ok(view(
+                ledger
+                    .agents
+                    .iter()
+                    .find(|record| &record.id == id)
+                    .ok_or("agent_unavailable")?,
+                ledger,
+                &RegistrationFacts::NONE,
+                caller.pane_reader(),
+            ))
+        }
     }
+}
+
+/// Every registration above `start` along `parent`, or `origin` where it
+/// has none (a fork's source), including `start` itself, bounded by the
+/// ledger's size so a damaged chain cannot loop.
+fn ancestors_of(ledger: &Ledger, start: &str) -> std::collections::HashSet<String> {
+    let mut lineage = std::collections::HashSet::from([start.to_owned()]);
+    let mut at = start.to_owned();
+    for _ in 0..ledger.agents.len() {
+        let Some(parent) = ledger
+            .agents
+            .iter()
+            .find(|record| record.id == at)
+            .and_then(|record| record.parent.clone().or_else(|| record.origin.clone()))
+        else {
+            break;
+        };
+        if !lineage.insert(parent.clone()) {
+            break;
+        }
+        at = parent;
+    }
+    lineage
+}
+
+/// What [`check_adopt`] found the caller may do with a registration.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Adoptable {
+    /// An orphan of the ended parent it names: the caller adopts it.
+    Orphan(String),
+    /// The caller's own child already, by an adopt whose answer was lost:
+    /// the same intent again answers the record (engineering 11).
+    Adopted,
+}
+
+/// Whether `caller` may adopt registration `id`: only a live agent whose
+/// parent existed and has ended with no agent after it, that is neither the
+/// caller itself nor one of its ancestors (by parent or by fork), holds no
+/// open mission node role, belongs to the caller's project, and has no start
+/// under an intent the caller already asked one under (two starts of one
+/// parent and intent would answer a retry of that intent with either).
+pub(super) fn check_adopt(
+    ledger: &Ledger,
+    caller: &Actor,
+    id: &str,
+    mission_role: bool,
+    same_project: bool,
+) -> Result<Adoptable, &'static str> {
+    let target = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == id)
+        .ok_or("agent_unavailable")?;
+    if target.ended {
+        return Err("agent_ended");
+    }
+    let own = live_self(ledger, caller).next();
+    if own.is_some_and(|own| target.parent.as_deref() == Some(own.id.as_str())) {
+        return Ok(Adoptable::Adopted);
+    }
+    if target.actor.same_identity(caller)
+        || own.is_some_and(|own| ancestors_of(ledger, &own.id).contains(id))
+    {
+        return Err("adopt_self_or_ancestor");
+    }
+    let former = target.parent.as_deref().ok_or("adopt_no_parent")?;
+    match live_successor(ledger, former) {
+        Some(Err(last)) if last.successor.is_none() => {}
+        _ => return Err("adopt_parent_alive"),
+    }
+    if mission_role {
+        return Err("adopt_mission_role");
+    }
+    if !same_project {
+        return Err("adopt_other_project");
+    }
+    if let Some(own) = own
+        && ledger.spawns.iter().any(|spawn| {
+            spawn.child.as_deref() == Some(id)
+                && spawn.parent == former
+                && holds_intent(ledger, &own.id, &spawn.intent)
+        })
+    {
+        return Err("adopt_intent_taken");
+    }
+    Ok(Adoptable::Orphan(former.to_owned()))
+}
+
+/// Registers `heir`, a root (no parent, no origin, not a fork), in the
+/// transaction that hands it children, converging on the registration it
+/// already has: the pane `hide agent adopt` or a mission's move registers.
+/// Its name is judged as `namer` asks it. Returns its id.
+fn register_root_heir(
+    ledger: &mut Ledger,
+    namer: &Actor,
+    heir: &AgentRecord,
+    holds: &dyn Holds,
+) -> Result<String, String> {
+    if heir.parent.is_some() || heir.origin.is_some() || heir.forked {
+        return Err("invalid_registration".into());
+    }
+    kept_session(&heir.session)?;
+    validate_registration_name(namer, heir)?;
+    insert_record(ledger, heir, false, holds)?["id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "agent_unavailable".into())
+}
+
+/// Whether `parent` already asked a start under `intent`.
+fn holds_intent(ledger: &Ledger, parent: &str, intent: &str) -> bool {
+    ledger
+        .spawns
+        .iter()
+        .any(|spawn| spawn.parent == parent && spawn.intent == intent)
+}
+
+/// Makes `new_parent` the parent of the start `index`, unless `new_parent`
+/// already asked one under the same intent, which keeps its own record so a
+/// retry of that intent finds one start (engineering 11). A start whose
+/// device was its old parent's keeps naming that device. Returns whether it
+/// moved. Every handover of starts (`hand_over`, `adopt_mission_workers`,
+/// `adopt_child`) moves them here.
+fn hand_spawn(ledger: &mut Ledger, index: usize, new_parent: &str) -> bool {
+    let spawn = &ledger.spawns[index];
+    if spawn.parent == new_parent || holds_intent(ledger, new_parent, &spawn.intent) {
+        return false;
+    }
+    let machine = spawn_machine(ledger, spawn).map(str::to_owned);
+    let new_machine = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == new_parent)
+        .map(|record| record.machine.as_str());
+    let spawn = &mut ledger.spawns[index];
+    if spawn.machine.is_none() && machine.as_deref() != new_machine {
+        spawn.machine = machine;
+    }
+    spawn.parent = new_parent.to_owned();
+    true
+}
+
+/// Moves one adopted child `child` from its ended parent `former` to
+/// `new_parent`, keeping its spawn receipt and watches with it through the
+/// shared [`hand_child`] handover helper and refreshing its turn-end word
+/// (`turn_end::said_from_letters`).
+fn adopt_child(
+    ledger: &mut Ledger,
+    child: &str,
+    former: &str,
+    new_parent: &str,
+) -> Result<(), String> {
+    let heir_actor = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == new_parent && !record.ended)
+        .map(|record| record.actor.clone())
+        .ok_or("agent_unavailable")?;
+    let heir = named(ledger, &heir_actor);
+    let mut auto_watch = None;
+    for index in 0..ledger.spawns.len() {
+        let spawn = &ledger.spawns[index];
+        if spawn.child.as_deref() != Some(child) || spawn.parent != former {
+            continue;
+        }
+        let watch = spawn.auto_watch_id.clone();
+        // `check_adopt` refused a start under an intent the new parent holds.
+        if !hand_spawn(ledger, index, new_parent) {
+            return Err("adopt_intent_taken".into());
+        }
+        auto_watch = auto_watch.or(watch);
+    }
+    if hand_child(
+        ledger,
+        child,
+        former,
+        new_parent,
+        &heir,
+        auto_watch.as_deref(),
+    ) {
+        let adopted = std::collections::BTreeSet::from([child.to_owned()]);
+        turn_end::said_from_letters(ledger, &adopted);
+    }
+    Ok(())
 }
 
 /// Makes the registration `conductor`, which conducts `mission` now, the
@@ -2851,24 +3206,7 @@ fn adopt_mission_workers(
         .clone();
     let heir = named(ledger, &heir);
     let former = former.filter(|former| *former != conductor);
-    // The new Conductor and the registrations above it, bounded by the
-    // ledger's own size so a damaged chain cannot loop.
-    let mut lineage = std::collections::HashSet::from([conductor.to_owned()]);
-    let mut at = conductor.to_owned();
-    for _ in 0..ledger.agents.len() {
-        let Some(parent) = ledger
-            .agents
-            .iter()
-            .find(|record| record.id == at)
-            .and_then(|record| record.parent.clone().or_else(|| record.origin.clone()))
-        else {
-            break;
-        };
-        if !lineage.insert(parent.clone()) {
-            break;
-        }
-        at = parent;
-    }
+    let lineage = ancestors_of(ledger, conductor);
     let mut moved = 0;
     for index in 0..ledger.spawns.len() {
         let spawn = &ledger.spawns[index];
@@ -2883,17 +3221,12 @@ fn adopt_mission_workers(
         {
             continue;
         }
-        if ledger
-            .spawns
-            .iter()
-            .any(|other| other.parent == conductor && other.intent == spawn.intent)
-        {
-            continue;
-        }
         let parent = spawn.parent.clone();
         let child = spawn.child.clone();
         let auto_watch = spawn.auto_watch_id.clone();
-        ledger.spawns[index].parent = conductor.to_owned();
+        if !hand_spawn(ledger, index, conductor) {
+            continue;
+        }
         moved += 1;
         if let Some(child) = child {
             hand_child(
@@ -2939,8 +3272,10 @@ fn adopt_mission_workers(
 }
 
 /// Moves the record of `child`, whose parent or origin is `former`, to
-/// `conductor`, and the watches `former` kept on it (its spawn's
-/// `auto_watch`, or any `former` started on it) to `heir`.
+/// `conductor`, clears its pending rest-report checkpoint when its parent
+/// moved, and moves the watches `former` kept on it (its spawn's
+/// `auto_watch`, or any `former` started on it) to `heir`. Returns whether
+/// `child`'s parent moved.
 fn hand_child(
     ledger: &mut Ledger,
     child: &str,
@@ -2948,16 +3283,21 @@ fn hand_child(
     conductor: &str,
     heir: &Actor,
     auto_watch: Option<&str>,
-) {
+) -> bool {
     let former_actor = ledger
         .agents
         .iter()
         .find(|record| record.id == former)
         .map(|record| record.actor.clone());
     let mut child_actor = None;
+    let mut parent_moved = false;
     if let Some(record) = ledger.agents.iter_mut().find(|record| record.id == child) {
         if record.parent.as_deref() == Some(former) {
             record.parent = Some(conductor.to_owned());
+            if let Some(turn) = &mut record.child_turn {
+                turn.report_at_rest = None;
+            }
+            parent_moved = true;
         }
         if record.origin.as_deref() == Some(former) {
             record.origin = Some(conductor.to_owned());
@@ -2977,6 +3317,7 @@ fn hand_child(
             watch.parent = heir.clone();
         }
     }
+    parent_moved
 }
 
 /// The device a spawn's child lives on: the one the caller named, else the
@@ -3013,11 +3354,104 @@ fn insert_record(
     check: bool,
     holds: &dyn Holds,
 ) -> Result<Value, String> {
-    if let Some(existing) = ledger
+    if let Some(index) = ledger
         .agents
         .iter()
-        .find(|existing| !existing.ended && existing.actor.same_identity(&record.actor))
+        .position(|existing| !existing.ended && existing.actor.same_identity(&record.actor))
     {
+        let existing = &ledger.agents[index];
+        // An unnamed root registered automatically when its session appeared
+        // (`register_observed`) may be given a name by `hide agent register`
+        // without changing its registration id or colliding; when `--parent`
+        // is given by that parent, the parent may also claim and name the
+        // unnamed root in place if it has never collaborated (no letters,
+        // watches, children, spawns, human turns, or held mission/plan roles)
+        // and is not parenting itself. Changing an already-named, parented,
+        // origin-bearing, forked, or collaborated record is still a conflict.
+        let is_unnamed_root = existing.name.is_none()
+            && existing.parent.is_none()
+            && existing.origin.is_none()
+            && !existing.forked
+            && record.origin.is_none()
+            && !record.forked
+            && record.name.is_some();
+        let claiming_with_parent = is_unnamed_root
+            && record.parent.is_some()
+            && record.parent.as_deref() != Some(existing.id.as_str())
+            && !ledger.letters.iter().any(|letter| {
+                letter.from.as_deref() == Some(existing.id.as_str())
+                    || letter.to.as_deref() == Some(existing.id.as_str())
+                    || letter.sender.same_identity(&existing.actor)
+                    || letter.recipient.same_identity(&existing.actor)
+            })
+            && !ledger.watches.iter().any(|watch| {
+                watch.parent.same_identity(&existing.actor)
+                    || watch.target.same_identity(&existing.actor)
+            })
+            && !ledger.agents.iter().any(|other| {
+                other.parent.as_deref() == Some(existing.id.as_str())
+                    || other.origin.as_deref() == Some(existing.id.as_str())
+            })
+            && !ledger.spawns.iter().any(|spawn| {
+                spawn.parent == existing.id || spawn.child.as_deref() == Some(existing.id.as_str())
+            })
+            && !ledger.human_turns.contains_key(&existing.id);
+        let can_update_unnamed_root = if is_unnamed_root && record.parent.is_none() {
+            true
+        } else if claiming_with_parent {
+            !holds.held()?.agents.contains(existing.id.as_str())
+        } else {
+            false
+        };
+        if can_update_unnamed_root {
+            if !record.actor.code_owned()
+                && record
+                    .name
+                    .as_deref()
+                    .is_some_and(crate::delivery::reserved_name)
+            {
+                return Err("reserved_name".into());
+            }
+            if ledger
+                .agents
+                .iter()
+                .enumerate()
+                .any(|(other_index, other)| {
+                    other_index != index
+                        && !other.ended
+                        && other.machine == record.machine
+                        && other.host_scope == record.host_scope
+                        && other.name == record.name
+                })
+            {
+                return Err("name_in_use".into());
+            }
+            if check {
+                return Ok(json!(RegisterCheck {
+                    registered: false,
+                    name: record.name.clone().ok_or("invalid_registration")?,
+                    pane: record.pane.clone(),
+                }));
+            }
+            let updated = &mut ledger.agents[index];
+            updated.name.clone_from(&record.name);
+            if updated.parent.is_none() && record.parent.is_some() {
+                updated.parent.clone_from(&record.parent);
+            }
+            if updated.terminal_id.is_none() && record.terminal_id.is_some() {
+                updated.terminal_id.clone_from(&record.terminal_id);
+            }
+            if updated.project.is_none() && record.project.is_some() {
+                updated.project.clone_from(&record.project);
+            }
+            let existing = &ledger.agents[index];
+            return Ok(view(
+                existing,
+                ledger,
+                &RegistrationFacts::NONE,
+                crate::address::Reader::On(&existing.machine),
+            ));
+        }
         if existing.parent != record.parent
             || existing.origin != record.origin
             || existing.name != record.name
@@ -3081,6 +3515,175 @@ pub(crate) fn register_party(
         return Ok(());
     }
     insert_record(ledger, record, false, holds).map(drop)
+}
+
+/// Pre-indexed view of a ledger's exclusions for automatic observed
+/// registration, shared by `Runtime::observe_unregistered_agents` and
+/// `register_observed` so both apply the exact same ledger-side rule in
+/// `O(agents + waits)` setup and `O(1)` per candidate.
+pub(crate) struct ObservedIndex<'a> {
+    /// Execution identities `(pane_id, device_id, session)` currently blocked
+    /// from observed registration: any live record blocks, and when all
+    /// records for an identity have ended, only the newest record's
+    /// `ended_explicitly` decides (so an old `--keep-pane` does not block
+    /// after a later explicit `register` that ended automatically).
+    identities: std::collections::HashSet<(&'a str, &'a str, Option<&'a str>)>,
+    /// `(machine, pane)` pairs occupied by a live registration (steady-state
+    /// until the ledger changes).
+    live_panes: std::collections::HashSet<(&'a str, &'a str)>,
+    /// `(machine, pane)` pairs held by a pending `identity_wait` (transient).
+    waiting_panes: std::collections::HashSet<(&'a str, &'a str)>,
+    /// `(machine, pane)` of the spawn currently executing in-process (transient).
+    running_spawn_pane: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> ObservedIndex<'a> {
+    pub(crate) fn of(ledger: &'a Ledger, active_spawn: Option<&str>) -> Self {
+        let mut live_identities = std::collections::HashSet::with_capacity(ledger.agents.len());
+        let mut newest_explicit = std::collections::HashMap::with_capacity(ledger.agents.len());
+        let mut live_panes = std::collections::HashSet::with_capacity(ledger.agents.len());
+        for existing in &ledger.agents {
+            let key = (
+                existing.actor.pane_id.as_str(),
+                existing.actor.device_id.as_str(),
+                existing.actor.session.as_deref(),
+            );
+            if !existing.ended {
+                live_identities.insert(key);
+                live_panes.insert((existing.machine.as_str(), existing.pane.as_str()));
+            }
+            newest_explicit.insert(key, existing.ended_explicitly);
+        }
+        let mut identities = live_identities;
+        for (key, explicit) in newest_explicit {
+            if explicit {
+                identities.insert(key);
+            }
+        }
+        let mut waiting_panes =
+            std::collections::HashSet::with_capacity(ledger.identity_waits.len());
+        for wait in &ledger.identity_waits {
+            waiting_panes.insert((wait.machine.as_str(), wait.pane.as_str()));
+        }
+        let running_spawn_pane = active_spawn.and_then(|spawn_id| {
+            ledger.spawns.iter().find_map(|spawn| {
+                (spawn.id == spawn_id).then(|| {
+                    spawn
+                        .pane
+                        .as_deref()
+                        .zip(spawn_machine(ledger, spawn))
+                        .map(|(pane, machine)| (machine, pane))
+                })?
+            })
+        });
+        Self {
+            identities,
+            live_panes,
+            waiting_panes,
+            running_spawn_pane,
+        }
+    }
+
+    /// Steady-state ledger blockers (a live registration, a newest-record
+    /// explicit end, or another live occupant in the pane) that only change
+    /// when a new ledger publishes.
+    pub(crate) fn settled_blocks(&self, actor: &Actor, machine: &str, pane: &str) -> bool {
+        self.identities.contains(&(
+            actor.pane_id.as_str(),
+            actor.device_id.as_str(),
+            actor.session.as_deref(),
+        )) || self.live_panes.contains(&(machine, pane))
+    }
+
+    /// Transient ledger/in-process blockers (`identity_wait` or running spawn).
+    pub(crate) fn transient_blocks(&self, machine: &str, pane: &str) -> bool {
+        self.waiting_panes.contains(&(machine, pane))
+            || self.running_spawn_pane == Some((machine, pane))
+    }
+
+    pub(crate) fn blocks(&self, actor: &Actor, machine: &str, pane: &str) -> bool {
+        self.settled_blocks(actor, machine, pane) || self.transient_blocks(machine, pane)
+    }
+}
+
+/// Registers each observed pane agent whose confirmed session Hide has not
+/// recorded yet, as an unnamed operator root (`Runtime::observe_unregistered_agents`).
+/// Runs in the delivery store's upkeep after `rebind`, `succeed` and `end_gone`
+/// so carried continuations, pane handovers and ended panes settle first.
+/// Never duplicates a live or explicitly-ended registration (`hide agent end
+/// --keep-pane`), allows automatically-ended executions (`agent_exited`,
+/// `agent_not_resumed`) resumed in the same pane to register anew, never
+/// occupies a pane with an active registration, `identity_wait` or running
+/// spawn, and leaves the ledger intact on `capacity`. Returns the registered
+/// records and whether registration stopped at capacity.
+pub(crate) fn register_observed(
+    ledger: &mut Ledger,
+    records: &[AgentRecord],
+    holds: &dyn Holds,
+) -> (Vec<AgentRecord>, bool) {
+    if records.is_empty() {
+        return (Vec::new(), false);
+    }
+    let active_spawn = running();
+    let eligible: Vec<&AgentRecord> = {
+        let index = ObservedIndex::of(ledger, active_spawn.as_deref());
+        let mut seen_identities: std::collections::HashSet<(&str, &str, Option<&str>)> =
+            std::collections::HashSet::new();
+        let mut seen_panes: std::collections::HashSet<(&str, &str)> =
+            std::collections::HashSet::new();
+        records
+            .iter()
+            .filter(|candidate| {
+                if candidate.actor.code_owned()
+                    || candidate.parent.is_some()
+                    || candidate.origin.is_some()
+                    || candidate.forked
+                    || candidate.actor.require_native_identity().is_err()
+                    || kept_session(&candidate.session).is_err()
+                {
+                    return false;
+                }
+                if index.blocks(&candidate.actor, &candidate.machine, &candidate.pane) {
+                    return false;
+                }
+                let id_key = (
+                    candidate.actor.pane_id.as_str(),
+                    candidate.actor.device_id.as_str(),
+                    candidate.actor.session.as_deref(),
+                );
+                let pane_key = (candidate.machine.as_str(), candidate.pane.as_str());
+                seen_identities.insert(id_key) && seen_panes.insert(pane_key)
+            })
+            .collect()
+    };
+    let mut registered = Vec::new();
+    let mut capped = false;
+    for candidate in eligible {
+        let mut record = candidate.clone();
+        record.name = None;
+        record.ended = false;
+        record.ended_explicitly = false;
+        record.successor = None;
+        match room::for_agent(ledger, holds).and_then(|()| allocate(ledger, "agent")) {
+            Ok(id) => {
+                record.id = id;
+                ledger.agents.push(record.clone());
+                registered.push(record);
+            }
+            Err(code) => {
+                crate::diagnostic!(json!({
+                    "component": "coordination",
+                    "kind": "agent.observe_registration_refused",
+                    "machine": candidate.machine,
+                    "pane_id": candidate.pane,
+                    "code": code,
+                }));
+                capped = true;
+                break;
+            }
+        }
+    }
+    (registered, capped)
 }
 
 /// Whether `actor` is an external tool whose connection `connections`, the
@@ -3232,63 +3835,6 @@ pub(crate) fn end_gone_cores(ledger: &mut Ledger, machines: &[String], now: u64)
     true
 }
 
-/// The watches an own-mode bot keeps on work that is not its own, by id
-/// (mission-87): a bot moved from the whole Hide to its own work keeps no
-/// watch on the operator's agents or another bot's. `own` names the
-/// connections in own mode; the bot's work is read from the ledger as the
-/// rows read it (`started::hide_started`), and only when such a bot keeps a
-/// watch.
-fn unowned_watches(ledger: &Ledger, own: &[String]) -> Vec<String> {
-    let in_own_mode = |watch: &&crate::delivery::watch::Watch| {
-        watch
-            .parent
-            .access_connection()
-            .is_some_and(|connection| own.iter().any(|id| id == connection))
-    };
-    if !ledger.watches.iter().any(|watch| in_own_mode(&watch)) {
-        return Vec::new();
-    }
-    let work = started::hide_started(ledger).tool_work;
-    ledger
-        .watches
-        .iter()
-        .filter(in_own_mode)
-        .filter(|watch| {
-            let connection = watch.parent.access_connection();
-            !ledger.agents.iter().any(|record| {
-                record.actor.same_identity(&watch.target)
-                    && work.iter().any(|work| {
-                        Some(work.connection.as_str()) == connection && work.agent_id == record.id
-                    })
-            })
-        })
-        .map(|watch| watch.id.clone())
-        .collect()
-}
-
-/// Whether an own-mode bot keeps a watch [`end_unowned_watches`] ends.
-pub(crate) fn unowned_watches_left(ledger: &Ledger, own: &[String]) -> bool {
-    !unowned_watches(ledger, own).is_empty()
-}
-
-/// Ends the watches own-mode bots keep on work not their own. The store's
-/// upkeep runs it before every batch with the connections the core holds in
-/// own mode, so a mode change converges before the bot's next command or
-/// the watch's next warning. Whether it changed anything.
-pub(crate) fn end_unowned_watches(ledger: &mut Ledger, own: &[String]) -> bool {
-    let ended = unowned_watches(ledger, own);
-    if ended.is_empty() {
-        return false;
-    }
-    ledger.watches.retain(|watch| !ended.contains(&watch.id));
-    crate::diagnostic!(json!({
-        "component": "coordination",
-        "kind": "access.unowned_watches_ended",
-        "watches": ended,
-    }));
-    true
-}
-
 /// Ends a registration that no agent took over, the watches on it, the
 /// letters still waiting for it (`no_recipient`, B2) and the answer waits of
 /// the letters it sent or received, in one transition. Returns whether it was
@@ -3321,8 +3867,12 @@ pub(crate) enum PaneGone {
     Absent,
     /// The pane is there, a shell: its engine restored it after a restart
     /// and did not resume the agent that ran in it, and no resume will be
-    /// typed (`ProjectionState::not_resumed`).
+    /// typed (`session_sync::NoAgent::NotResumed`).
     NotResumed,
+    /// The pane is there and its engine reads it as its shell alone: the
+    /// agent's program ended in it, cleanly or with a failure, and left the
+    /// shell (`session_sync::NoAgent::Exited`).
+    AgentExited,
 }
 
 impl PaneGone {
@@ -3331,6 +3881,7 @@ impl PaneGone {
             Self::Left => "pane_left",
             Self::Absent => "pane_absent",
             Self::NotResumed => "agent_not_resumed",
+            Self::AgentExited => "agent_exited",
         }
     }
 }
@@ -3349,20 +3900,51 @@ pub(crate) struct PaneRead {
     pub(crate) floor: Option<u64>,
     /// `None` until the snapshot's first publish.
     pub(crate) panes: Option<std::collections::HashSet<String>>,
+    /// The panes of [`Self::panes`] the engine reads as running nothing of
+    /// an agent, each with why (`ProjectedPane::no_agent`), but one held for
+    /// an agent that comes back there (a sleep record, a Reopen on its way).
+    pub(crate) shells: std::collections::HashMap<String, crate::session_sync::NoAgent>,
 }
 
-/// The live registrations on `device` whose panes the new read lacks, given
-/// the panes of the read before it. A registration made after the snapshot
-/// was asked for, whose pane no read has listed yet, is left alone: its pane
-/// may be one the read has not heard about.
+/// The live registrations on `device` that no agent runs for any more, each
+/// with why: the one judgement of a registration's end by the panes a read
+/// lists. Given the panes of the read before it, a registration whose pane
+/// the new read lacks has lost it ([`PaneGone::Left`], or
+/// [`PaneGone::Absent`] for one made before the snapshot was asked for; one
+/// made after, whose pane no read has listed yet, is left alone: its pane
+/// may be one the read has not heard about).
+///
+/// A registration whose pane the read lists as running nothing of an agent
+/// ([`PaneRead::shells`]) is ended with the pane's reason. A restore that
+/// did not resume the pane's agent ends the registration of that
+/// conversation, or of any when either names none ([`PaneGone::NotResumed`]),
+/// unless the pane still holds that agent ([`PaneRead::keeps`]).
+/// A shell alone ends it ([`PaneGone::AgentExited`]) once that is known to
+/// follow its agent: the registration was made before the snapshot was
+/// asked for, or the core saw its agent leave the pane (`seen_leave`). A
+/// read projected before a spawn's agent started and laid after the spawn
+/// registered it lists that pane as a fresh shell, and ends nothing; so a
+/// registration made after the snapshot whose agent no read ever listed
+/// does not end in a shell, only when its pane goes.
 pub(crate) fn gone_registrations(
     ledger: &Ledger,
     device: &str,
     read: &PaneRead,
     previous: Option<&std::collections::HashSet<String>>,
+    seen_leave: impl Fn(&AgentRecord) -> bool,
 ) -> Vec<(String, PaneGone)> {
     let Some(panes) = &read.panes else {
         return Vec::new();
+    };
+    let before_read = |record: &AgentRecord| {
+        record
+            .id
+            .strip_prefix("agent-")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|sequence| read.floor.is_some_and(|floor| sequence < floor))
+    };
+    let exited = |record: &AgentRecord| {
+        (before_read(record) || seen_leave(record)).then_some(PaneGone::AgentExited)
     };
     ledger
         .agents
@@ -3375,61 +3957,60 @@ pub(crate) fn gone_registrations(
                     .host_scope
                     .as_ref()
                     .is_none_or(|scope| *scope == record.host_scope)
-                && !panes.contains(&record.pane)
         })
         .filter_map(|record| {
+            if panes.contains(&record.pane) {
+                let shell = read.shells.get(&record.pane)?;
+                if read.keeps(record) {
+                    return None;
+                }
+                let reason = match shell {
+                    crate::session_sync::NoAgent::NotResumed(left)
+                        if not_resumed_conversation(left, record) =>
+                    {
+                        Some(PaneGone::NotResumed)
+                    }
+                    _ => exited(record),
+                };
+                return reason.map(|reason| (record.id.clone(), reason));
+            }
             if previous.is_some_and(|previous| previous.contains(&record.pane)) {
                 return Some((record.id.clone(), PaneGone::Left));
             }
-            let sequence = record
-                .id
-                .strip_prefix("agent-")
-                .and_then(|value| value.parse::<u64>().ok())?;
-            read.floor
-                .is_some_and(|floor| sequence < floor)
-                .then(|| (record.id.clone(), PaneGone::Absent))
+            before_read(record).then(|| (record.id.clone(), PaneGone::Absent))
         })
         .collect()
 }
 
-/// The live registrations on `device` whose agent a restore did not resume
-/// (`left`, the panes' engine says are shells now), none of which runs: the
-/// registration on each such pane, unless an agent shows in that pane now
-/// (`shown`, the panes of the same read that list one) or the registration
-/// belongs to another conversation than the one that was not resumed, which
-/// both name. A registration on another engine of the same machine is not
-/// judged by this one's read (`host_scope`, as [`gone_registrations`]).
-pub(crate) fn not_resumed_registrations(
-    ledger: &Ledger,
-    device: &str,
-    host_scope: Option<&str>,
-    left: &[crate::session_sync::NotResumed],
-    shown: &std::collections::HashSet<&str>,
-) -> Vec<(String, PaneGone)> {
-    ledger
-        .agents
-        .iter()
-        .filter(|record| {
-            !record.ended
-                && !record.actor.code_owned()
-                && record.actor.device_id == device
-                && host_scope.is_none_or(|scope| scope == record.host_scope)
-                && !shown.contains(record.pane.as_str())
-        })
-        .filter(|record| {
-            left.iter().any(|left| {
-                left.pane_id == record.pane
-                    && match (&left.session, &record.actor.session) {
-                        (Some(session), Some(registered)) => {
-                            crate::engine::tokens::session_digest(session).as_ref()
-                                == Some(registered)
-                        }
-                        _ => true,
-                    }
-            })
-        })
-        .map(|record| (record.id.clone(), PaneGone::NotResumed))
-        .collect()
+impl PaneRead {
+    /// Whether `record`'s pane still holds the agent it registers: the same
+    /// pane and the same conversation, which Retry or the next restore resumes
+    /// there, so the registration waits for it as one a restart is bringing
+    /// back does. `record` is on the machine this read is of.
+    pub(crate) fn keeps(&self, record: &AgentRecord) -> bool {
+        !record.ended
+            && self
+                .host_scope
+                .as_ref()
+                .is_none_or(|scope| *scope == record.host_scope)
+            && self
+                .shells
+                .get(&record.pane)
+                .and_then(crate::session_sync::NoAgent::kept)
+                .is_some_and(|left| not_resumed_conversation(left, record))
+    }
+}
+
+/// Whether `record` is the registration of the conversation a restore did
+/// not resume (`left`): the same one, or either names none. Another
+/// conversation's registration in that pane is judged as any in a shell.
+fn not_resumed_conversation(left: &crate::session_sync::NotResumed, record: &AgentRecord) -> bool {
+    match (&left.session, &record.actor.session) {
+        (Some(session), Some(registered)) => {
+            crate::engine::tokens::session_digest(session).as_ref() == Some(registered)
+        }
+        _ => true,
+    }
 }
 
 /// Ends each registration the core found gone that is still live, with the
@@ -3694,39 +4275,41 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
     // A request the old agent took in and owed an answer to was read by a
     // conversation that is over.
     ledger.end_answer_waits_of(&old.actor, now);
-    let intents: Vec<String> = ledger
-        .spawns
-        .iter()
-        .filter(|spawn| spawn.parent == successor)
-        .map(|spawn| spawn.intent.clone())
-        .collect();
-    for spawn in &mut ledger.spawns {
-        // A start the successor asked under the same intent keeps its own.
-        if spawn.parent == old.id && !intents.contains(&spawn.intent) {
-            spawn.parent = successor.to_owned();
+    for index in 0..ledger.spawns.len() {
+        if ledger.spawns[index].parent == old.id {
+            hand_spawn(ledger, index, successor);
         }
     }
     // The report of a start the old agent asked another machine for is the
     // successor's to take.
     ledger.hand_core_starts(&old.id, successor);
+    let children: Vec<String> = ledger
+        .agents
+        .iter()
+        .filter(|record| {
+            record.id != successor
+                && (record.parent.as_deref() == Some(old.id.as_str())
+                    || record.origin.as_deref() == Some(old.id.as_str()))
+        })
+        .map(|record| record.id.clone())
+        .collect();
     let mut adopted = std::collections::BTreeSet::new();
-    for record in &mut ledger.agents {
-        if record.id == successor {
-            continue;
-        }
-        if record.parent.as_deref() == Some(old.id.as_str()) {
-            record.parent = Some(successor.to_owned());
-            if let Some(turn) = &mut record.child_turn {
-                turn.report_at_rest = None;
-            }
-            adopted.insert(record.id.clone());
-        }
-        if record.origin.as_deref() == Some(old.id.as_str()) {
-            record.origin = Some(successor.to_owned());
+    for child in children {
+        if hand_child(ledger, &child, &old.id, successor, &heir, None) {
+            adopted.insert(child);
         }
     }
     // A child's word to its old parent was not said to this one, unless
-    // its letter was handed on above.
+    // its letter was handed on above; nor is the old agent's the
+    // successor's, unless its letter was, as the store reads it at a start
+    // (`LedgerStore::open`).
+    if ledger
+        .agents
+        .iter()
+        .any(|record| record.id == successor && record.said_at.is_none())
+    {
+        adopted.insert(successor.to_owned());
+    }
     turn_end::said_from_letters(ledger, &adopted);
     for watch in &mut ledger.watches {
         let mut moved = false;
@@ -3806,6 +4389,7 @@ mod tests {
                 session: crate::engine::tokens::session_digest(session),
             },
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -3854,6 +4438,7 @@ mod tests {
             project: None,
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -4298,6 +4883,7 @@ mod tests {
                 .to_owned();
             for step in [
                 Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: id.clone(),
                     path: Some("/fixture/topic".into()),
@@ -4514,6 +5100,7 @@ mod tests {
     fn rest_unregistered(ledger: &mut Ledger, caller: &Actor, id: &str, pane: &str, at: u64) {
         for mutation in [
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.into(),
                 path: Some("/fixture/topic".into()),
@@ -5229,6 +5816,7 @@ mod tests {
             &mut restored,
             &caller_one,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -5250,6 +5838,7 @@ mod tests {
                 &mut restored,
                 &caller_two,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id,
                     path: None,
@@ -5380,6 +5969,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -5954,6 +6544,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6022,6 +6613,7 @@ mod tests {
                 &mut ledger,
                 &actor,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/fixture/topic".into()),
@@ -6168,6 +6760,7 @@ mod tests {
         );
         for mutation in [
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6335,6 +6928,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6631,8 +7225,9 @@ mod tests {
                     host_scope: Some(scope.clone()),
                     floor: Some(ledger.next_id),
                     panes: Some([caller.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);
@@ -6666,8 +7261,9 @@ mod tests {
                     host_scope: Some(scope),
                     floor: Some(ledger.next_id),
                     panes: Some([child_actor.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);
@@ -6946,6 +7542,7 @@ mod tests {
                 command: command("once"),
             },
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -7412,9 +8009,12 @@ mod tests {
                 .unwrap()
                 .id
         };
-        let waiting = send(&mut ledger, &other, &parent.actor, "waiting");
+        // The child writes to the parent and the parent asks `other`, so no
+        // letter is taken as the answer to another's request
+        // (`mailbox::link_answers`).
+        let waiting = send(&mut ledger, &child.actor, &parent.actor, "waiting");
         let asked = send(&mut ledger, &parent.actor, &other, "asked");
-        let taken = send(&mut ledger, &other, &parent.actor, "taken");
+        let taken = send(&mut ledger, &child.actor, &parent.actor, "taken");
         {
             let letter = ledger.letters.iter_mut().find(|l| l.id == waiting).unwrap();
             letter.bell_attempts = Some(3);
@@ -7665,18 +8265,30 @@ mod tests {
             .id
         };
         let waiting = send(&mut ledger, "waiting");
-        let handed = send(&mut ledger, "handed");
+        let pulled = send(&mut ledger, "pulled");
         ledger
             .letters
             .iter_mut()
-            .find(|letter| letter.id == handed)
+            .find(|letter| letter.id == pulled)
             .unwrap()
-            .handed = true;
+            .handed_at_unix_ms = Some(4);
+        let delivered = send(&mut ledger, "delivered");
+        {
+            let letter = ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == delivered)
+                .unwrap();
+            letter.state = crate::delivery::ledger::State::Delivered;
+            letter.hook_confirmed = Some(true);
+        }
         assert!(end_record(&mut ledger, &parent.id, 9));
         use crate::delivery::ledger::State;
         assert_eq!(letter_of(&ledger, &waiting).state, State::NoRecipient);
         assert!(!letter_of(&ledger, &waiting).waiting_answer);
-        assert_eq!(letter_of(&ledger, &handed).state, State::Delivered);
+        assert_eq!(letter_of(&ledger, &pulled).state, State::NoRecipient);
+        assert!(!letter_of(&ledger, &pulled).waiting_answer);
+        assert_eq!(letter_of(&ledger, &delivered).state, State::Delivered);
         let inbox = crate::delivery::mailbox::apply(
             &mut ledger,
             &other,
@@ -7685,8 +8297,15 @@ mod tests {
             10,
         )
         .unwrap();
-        assert_eq!(inbox["returned"][0]["id"], waiting.as_str());
+        let returned_ids: Vec<&str> = inbox["returned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert_eq!(returned_ids, vec![waiting.as_str(), pulled.as_str()]);
         assert_eq!(inbox["returned"][0]["state"], "no_recipient");
+        assert_eq!(inbox["returned"][1]["state"], "no_recipient");
     }
 
     /// An answer goes to the agent that runs in its asker's place now; an
@@ -7809,5 +8428,409 @@ mod tests {
             assert!(letter.to.is_some());
         }
         assert_eq!(ledger.agents.len(), 2);
+    }
+
+    #[test]
+    fn adopting_an_orphan_moves_parent_spawn_watch_and_grants_end_authority() {
+        let mut ledger = Ledger::default();
+        let old_lead = record("lead-old", "lead-old-session", None);
+        let old_lead_id = register(&mut ledger, old_lead.clone(), &old_lead.actor);
+        let child = record("child", "child-session", Some(old_lead_id.clone()));
+        let child_id = register(&mut ledger, child.clone(), &old_lead.actor);
+        let watch = watch::start(&mut ledger, &old_lead.actor, &child.actor, 2).unwrap();
+        ledger.spawns.push(SpawnRecord {
+            seed_tab: None,
+            names: None,
+            id: "spawn-99".into(),
+            parent: old_lead_id.clone(),
+            mode: SpawnMode::Delegation,
+            machine: None,
+            intent: "child-task".into(),
+            name: "child-agent".into(),
+            kind: "codex".into(),
+            repo: "/repo".into(),
+            branch: "feat/child".into(),
+            folder: false,
+            open_folder: false,
+            requested_path: None,
+            args: Vec::new(),
+            launch: Default::default(),
+            path: Some("/repo-wt".into()),
+            made: true,
+            pane: Some("child".into()),
+            terminal: None,
+            typed: 1,
+            shell: None,
+            child: Some(child_id.clone()),
+            completed: true,
+            auto_watch_id: Some(watch.id.clone()),
+            task: None,
+            mission: None,
+            plan: None,
+            brief: None,
+            brief_sha256: None,
+            briefed: false,
+            brief_input: None,
+            launch_words: Vec::new(),
+            beside: false,
+            reserved_at_unix_ms: 1,
+            profile: None,
+            started_profile: None,
+        });
+        // Mark the child as having reported to its old parent before the old parent ended.
+        ledger
+            .agents
+            .iter_mut()
+            .find(|r| r.id == child_id)
+            .unwrap()
+            .said_at = Some(10);
+        // End the old lead with no successor.
+        apply(
+            &mut ledger,
+            &old_lead.actor,
+            &Mutation::End {
+                id: old_lead_id.clone(),
+                actor: None,
+            },
+            3,
+        )
+        .unwrap();
+        let new_lead = record("lead-new", "lead-new-session", None);
+        // Before adoption, another agent cannot end the orphan.
+        assert_eq!(
+            apply(
+                &mut ledger,
+                &new_lead.actor,
+                &Mutation::End {
+                    id: child_id.clone(),
+                    actor: None,
+                },
+                4,
+            )
+            .unwrap_err(),
+            "parent_authority_required"
+        );
+        // An unregistered new lead adopts the orphan: registered in the same transaction.
+        let adopted = apply(
+            &mut ledger,
+            &new_lead.actor,
+            &Mutation::Adopt {
+                id: child_id.clone(),
+                heir: Some(Box::new(new_lead.clone())),
+                mission_role: false,
+                same_project: true,
+            },
+            5,
+        )
+        .unwrap();
+        validate_records(&ledger).unwrap();
+        let new_lead_id = registered_id(&ledger, &new_lead.actor).unwrap();
+        assert_eq!(adopted["parent"].as_str(), Some(new_lead_id.as_str()));
+        let child_rec = ledger.agents.iter().find(|r| r.id == child_id).unwrap();
+        assert_eq!(child_rec.parent.as_deref(), Some(new_lead_id.as_str()));
+        assert_eq!(child_rec.said_at, None);
+        assert_eq!(ledger.spawns[0].parent, new_lead_id);
+        let moved_watch = ledger.watches.iter().find(|w| w.id == watch.id).unwrap();
+        assert!(moved_watch.parent.same_identity(&new_lead.actor));
+        assert!(moved_watch.generation > watch.generation);
+        // Now the new lead can end the child.
+        let ended = apply(
+            &mut ledger,
+            &new_lead.actor,
+            &Mutation::End {
+                id: child_id.clone(),
+                actor: None,
+            },
+            6,
+        )
+        .unwrap();
+        assert_eq!(ended["runtime"], "ended");
+    }
+
+    #[test]
+    fn adopt_refuses_each_ineligible_agent_with_its_own_reason_without_registering_caller() {
+        let mut ledger = Ledger::default();
+        let root_a = record("root-a", "root-a-session", None);
+        let root_a_id = register(&mut ledger, root_a.clone(), &root_a.actor);
+        let child_alive_parent = record("child-a", "child-a-session", Some(root_a_id.clone()));
+        let child_alive_id = register(&mut ledger, child_alive_parent, &root_a.actor);
+
+        let dead_parent = record("dead-p", "dead-p-session", None);
+        let dead_parent_id = register(&mut ledger, dead_parent.clone(), &dead_parent.actor);
+        let orphan = record("orphan", "orphan-session", Some(dead_parent_id.clone()));
+        let orphan_id = register(&mut ledger, orphan.clone(), &dead_parent.actor);
+        let grandchild = record("grand", "grand-session", Some(orphan_id.clone()));
+        let grandchild_id = register(&mut ledger, grandchild.clone(), &orphan.actor);
+        let ended_agent = record("gone", "gone-session", Some(dead_parent_id.clone()));
+        let ended_id = register(&mut ledger, ended_agent.clone(), &dead_parent.actor);
+        apply(
+            &mut ledger,
+            &dead_parent.actor,
+            &Mutation::End {
+                id: dead_parent_id,
+                actor: None,
+            },
+            2,
+        )
+        .unwrap();
+        apply(
+            &mut ledger,
+            &ended_agent.actor,
+            &Mutation::End {
+                id: ended_id.clone(),
+                actor: None,
+            },
+            3,
+        )
+        .unwrap();
+
+        // A parent that ended WITH a live successor is still alive.
+        let replaced_parent = record("rep-p", "rep-p-session", None);
+        let replaced_parent_id =
+            register(&mut ledger, replaced_parent.clone(), &replaced_parent.actor);
+        let succeeded_child = record("rep-c", "rep-c-session", Some(replaced_parent_id.clone()));
+        let succeeded_child_id = register(&mut ledger, succeeded_child, &replaced_parent.actor);
+        let succ = record("rep-p", "rep-p-session-2", None);
+        let successions = std::collections::BTreeMap::from([(
+            replaced_parent_id,
+            Succession { successor: succ },
+        )]);
+        assert_eq!(
+            succeed(&mut ledger, &successions, 4, &Held::default()).len(),
+            1
+        );
+
+        let caller = record("caller", "caller-session", None);
+        let agents_before = ledger.agents.len();
+        let ask = |ledger: &mut Ledger,
+                   who: &Actor,
+                   heir: Option<&AgentRecord>,
+                   id: &str,
+                   mission_role: bool,
+                   same_project: bool| {
+            apply(
+                ledger,
+                who,
+                &Mutation::Adopt {
+                    id: id.into(),
+                    heir: heir.cloned().map(Box::new),
+                    mission_role,
+                    same_project,
+                },
+                5,
+            )
+            .unwrap_err()
+        };
+
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                "agent-999",
+                false,
+                true
+            ),
+            "agent_unavailable"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &ended_id,
+                false,
+                true
+            ),
+            "agent_ended"
+        );
+        assert_eq!(
+            ask(&mut ledger, &orphan.actor, None, &orphan_id, false, true),
+            "adopt_self_or_ancestor"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &grandchild.actor,
+                None,
+                &orphan_id,
+                false,
+                true
+            ),
+            "adopt_self_or_ancestor"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &root_a_id,
+                false,
+                true
+            ),
+            "adopt_no_parent"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &child_alive_id,
+                false,
+                true
+            ),
+            "adopt_parent_alive"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &succeeded_child_id,
+                false,
+                true
+            ),
+            "adopt_parent_alive"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &orphan_id,
+                true,
+                true
+            ),
+            "adopt_mission_role"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &orphan_id,
+                false,
+                false
+            ),
+            "adopt_other_project"
+        );
+        // None of the refusals registered the unregistered caller.
+        assert_eq!(ledger.agents.len(), agents_before);
+        assert_eq!(
+            grandchild_id,
+            registered_id(&ledger, &grandchild.actor).unwrap()
+        );
+    }
+
+    /// A finished start of `parent` under `intent`, whose child is `child`
+    /// in pane `pane`.
+    fn started(id: &str, parent: &str, intent: &str, child: &str, pane: &str) -> SpawnRecord {
+        serde_json::from_value(json!({
+            "id": id, "parent": parent, "intent": intent, "name": "worker",
+            "kind": "codex", "repo": "/repo", "branch": "topic",
+            "requested_path": null, "args": [], "path": "/repo",
+            "pane": pane, "child": child, "completed": true,
+        }))
+        .unwrap()
+    }
+
+    /// An orphan `orphan` of the ended `dead-p`, and a live root `heir`.
+    fn orphan_and_heir(ledger: &mut Ledger) -> (AgentRecord, String, AgentRecord, String) {
+        let dead = record("dead-p", "dead-p-session", None);
+        let dead_id = register(ledger, dead.clone(), &dead.actor);
+        let orphan = record("orphan", "orphan-session", Some(dead_id.clone()));
+        let orphan_id = register(ledger, orphan.clone(), &dead.actor);
+        ledger
+            .spawns
+            .push(started("spawn-1", &dead_id, "review", &orphan_id, "orphan"));
+        apply(
+            ledger,
+            &dead.actor,
+            &Mutation::End {
+                id: dead_id,
+                actor: None,
+            },
+            2,
+        )
+        .unwrap();
+        let heir = record("heir", "heir-session", None);
+        let heir_id = register(ledger, heir.clone(), &heir.actor);
+        (orphan, orphan_id, heir, heir_id)
+    }
+
+    fn adopt(ledger: &mut Ledger, caller: &Actor, id: &str) -> Result<Value, String> {
+        apply(
+            ledger,
+            caller,
+            &Mutation::Adopt {
+                id: id.into(),
+                heir: None,
+                mission_role: false,
+                same_project: true,
+            },
+            5,
+        )
+    }
+
+    /// with-hide/hide#3719: a successor that already started its own child
+    /// under the intent the old lead's child was started with does not take
+    /// the old one, so a retry of that intent still finds its own child.
+    #[test]
+    fn adopt_refuses_an_orphan_started_under_an_intent_the_new_parent_holds() {
+        let mut ledger = Ledger::default();
+        let (_, orphan_id, heir, heir_id) = orphan_and_heir(&mut ledger);
+        let own = record("own", "own-session", Some(heir_id.clone()));
+        let own_id = register(&mut ledger, own, &heir.actor);
+        ledger
+            .spawns
+            .push(started("spawn-2", &heir_id, "review", &own_id, "own"));
+        assert_eq!(
+            adopt(&mut ledger, &heir.actor, &orphan_id).unwrap_err(),
+            "adopt_intent_taken"
+        );
+        validate_records(&ledger).unwrap();
+        let found = earlier_spawn(&ledger, &heir.actor, Some(&heir_id), "review").unwrap();
+        assert_eq!(found.child.as_deref(), Some(own_id.as_str()));
+        assert_ne!(
+            ledger
+                .agents
+                .iter()
+                .find(|r| r.id == orphan_id)
+                .unwrap()
+                .parent,
+            Some(heir_id)
+        );
+    }
+
+    /// An adopt asked again after it landed (its answer lost) answers the
+    /// child as it is, moving nothing again.
+    #[test]
+    fn adopt_asked_again_by_its_new_parent_answers_the_child() {
+        let mut ledger = Ledger::default();
+        let (_, orphan_id, heir, heir_id) = orphan_and_heir(&mut ledger);
+        let first = adopt(&mut ledger, &heir.actor, &orphan_id).unwrap();
+        assert_eq!(first["parent"].as_str(), Some(heir_id.as_str()));
+        let watches = ledger.watches.clone();
+        let again = adopt(&mut ledger, &heir.actor, &orphan_id).unwrap();
+        assert_eq!(again, first);
+        assert_eq!(ledger.watches, watches);
+        validate_records(&ledger).unwrap();
+    }
+
+    /// A fork of the orphan names it as its source, so the orphan is its
+    /// ancestor and the fork cannot become the orphan's parent.
+    #[test]
+    fn a_fork_of_an_orphan_cannot_adopt_it() {
+        let mut ledger = Ledger::default();
+        let (_, orphan_id, _, _) = orphan_and_heir(&mut ledger);
+        let fork = record("fork", "fork-session", None);
+        let fork_id = register(&mut ledger, fork.clone(), &fork.actor);
+        let forked = ledger.agents.iter_mut().find(|r| r.id == fork_id).unwrap();
+        forked.origin = Some(orphan_id.clone());
+        forked.forked = true;
+        assert_eq!(
+            adopt(&mut ledger, &fork.actor, &orphan_id).unwrap_err(),
+            "adopt_self_or_ancestor"
+        );
     }
 }

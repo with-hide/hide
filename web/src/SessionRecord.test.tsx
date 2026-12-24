@@ -11,6 +11,7 @@ import { sessionPull } from "../test/sessionPull";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { REFERENCE_FOLDS, sidebarScene } from "./gallery/sceneData";
+import { turnOf } from "./blankRows";
 
 const savedShell = useShellStore.getState();
 const savedUi = useUiStore.getState();
@@ -34,9 +35,9 @@ const pull = (number: number, state: PrState, extra: Partial<SessionPull> = {}) 
 const flow = (id: string, name: string, at: number, requests: WorkRequest[], result: WorkFlow["result"] = null): WorkFlow => ({ id, name, at_unix_ms: at, requests, request_count: requests.filter((one) => !one.letter_from).length, result });
 const status = (end: RecordStatus["end"], line: string, limited: string | null = null): RecordStatus => ({ end, line, at_unix_ms: AT + 20 * MIN, limited, settled: null });
 const EMPTY = { status: null, asks: [], folded_asks: [], flows: [], omitted_requests: 0, outputs: [], pr_groups: [], children: [] };
-const child: RecordValue = { ...EMPTY, session: CHILD, title: "Child work", fallback_title: "Codex", native_title: null, manual_title: null, state: "idle", cwd: null, path: null, started_at_unix_ms: AT + 2, ended_at_unix_ms: null, status: status("done", "Report sent") };
+const child: RecordValue = { project: null, repository: null, ...EMPTY, session: CHILD, title: "Child work", fallback_title: "Codex", native_title: null, manual_title: null, state: "idle", cwd: null, path: null, started_at_unix_ms: AT + 2, ended_at_unix_ms: null, status: status("done", "Report sent") };
 const BASE: RecordValue = {
-  ...EMPTY,
+  project: null, repository: null, ...EMPTY,
   session: SESSION, title: "Session goal", fallback_title: "Claude", native_title: null, manual_title: null, state: "idle", cwd: null, path: null, started_at_unix_ms: AT, ended_at_unix_ms: null,
   status: status("done", "Record written"),
   flows: [
@@ -60,7 +61,7 @@ async function mount(record: RecordValue | null, options: { summaries?: boolean;
   initializeInterfaceI18n("en");
   const rest = { navigator: { devices: [{ id: "local", kind: "local" }] }, status: { background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: options.summaries !== false, chosen: true, agent_summary: options.summaries !== false } } } as unknown as SnapshotRest;
   const shown = options.rest ?? rest;
-  useShellStore.setState({ rest: { ...shown, workspace_view: shown.workspace_view ?? desk(options.folded !== true, options.frontOf) } as SnapshotRest, sessionRecord: record ? { session: SESSION, loading: false, failure: null, record } : null });
+  useShellStore.setState({ rest: { ...shown, workspace_view: shown.workspace_view ?? desk(options.folded !== true, options.frontOf) } as SnapshotRest, sessionRecord: record ? { session: SESSION, loading: false, failure: null, record, views_omitted: 0 } : null });
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -146,7 +147,7 @@ it("folds the flow a new goal follows while the record stays open (B3)", async (
   const { container, showTrail, unmount } = await mount({ ...BASE, flows: [BASE.flows[0]!] });
   try {
     expect(flowOf(container, "flow-1").querySelectorAll("[data-record-request]")).toHaveLength(1);
-    await act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: false, failure: null, record: BASE } }));
+    await act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: false, failure: null, record: BASE, views_omitted: 0 } }));
     await showTrail();
     expect(flowOf(container, "flow-1").querySelector("[data-record-request]")).toBeNull();
     expect(flowOf(container, "flow-2").querySelectorAll("[data-record-request]")).toHaveLength(2);
@@ -225,7 +226,7 @@ it("lists what waits on the operator, puts one away with Skip and brings it back
   } finally { await unmount(); }
   // Put away here, then opened again elsewhere: once the core stops listing it and lists it again, it is open again.
   const reopened = await mount({ ...BASE, asks: [ask("ask-1", "Approve the PRD?")] });
-  const listed = (asks: MissedWork[]) => act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: false, failure: null, record: { ...BASE, asks } } }));
+  const listed = (asks: MissedWork[]) => act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: false, failure: null, record: { ...BASE, asks }, views_omitted: 0 } }));
   try {
     await act(async () => reopened.container.querySelector<HTMLButtonElement>('[data-record-ask-dismiss="ask-1"]')!.click());
     await listed([]);
@@ -383,7 +384,7 @@ it("asks again when the window lands on a new core session while the desk's fron
     // The same slot, a self-contained snapshot of a core that has read nothing.
     await act(async () => useShellStore.setState({ viewGeneration: useShellStore.getState().viewGeneration + 1, sessionRecord: null }));
     expect(restored.sent).toHaveLength(2);
-    await act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: true, failure: null, record: null } }));
+    await act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: true, failure: null, record: null, views_omitted: 0 } }));
     expect(restored.sent).toHaveLength(2);
   } finally { await restored.unmount(); }
 });
@@ -394,7 +395,7 @@ it("asks for no read while its desk is folded, which would bring the desk up aga
   const drawn = await mount(BASE);
   try {
     // The desk button folds the desk, and the core stops the card's read with it.
-    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, workspace_view: desk(false) } as SnapshotRest, sessionRecord: { session: null, loading: false, failure: null, record: null } }));
+    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, workspace_view: desk(false) } as SnapshotRest, sessionRecord: { session: null, loading: false, failure: null, record: null, views_omitted: 0 } }));
     expect(drawn.sent).toEqual([]);
   } finally { await drawn.unmount(); }
 });
@@ -447,7 +448,7 @@ it("holds one restore in flight and keeps a late launch failure on the record fo
     expect(restore().disabled).toBe(true);
     expect(text(restore())).toBe("Restoring…");
     const requestId = (starts()[0]!.payload as { request_id: string }).request_id;
-    const operation = { id: 42, kind: "agent_start" as const, phase: "ready" as const, repository_root: checkout.path, branch: null, base_branch: null, path: checkout.path, pane_id: "resumed", agent_kind: "claude", failure: null, agent_phase: "starting", agent_reason: null, agent_line: null, request_id: requestId };
+    const operation = { id: 42, device_id: null, kind: "agent_start" as const, phase: "ready" as const, repository_root: checkout.path, branch: null, base_branch: null, path: checkout.path, pane_id: "resumed", agent_kind: "claude", failure: null, agent_phase: "starting", agent_reason: null, agent_line: null, request_id: requestId };
     await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: operation } }));
     expect(restore().disabled).toBe(true);
     const failed = { ...operation, agent_phase: "failed", agent_reason: "agent_not_found", agent_line: null };
@@ -551,6 +552,7 @@ function liveScene(state: "working" | "question" | "done", options: { plan?: boo
   Object.assign(pane, {
     session_id: SESSION.session_id,
     status_code: state,
+    turn: turnOf(state),
     request: { verb: "working", verb_since_unix_ms: AT, request: { text: "Write the menu PRD with before and after shots\nand the decision table", cut: false, images: 0, at_unix_ms: AT, sender: { kind: "operator" } }, request_summary: "Write the menu PRD", later_by: null, pull_requests: [] },
   });
   useShellStore.setState({ connection: "live", agents: scene.agents });
@@ -611,7 +613,7 @@ const view = (id: string, patch: Partial<RecordView> = {}): RecordView => ({ dev
 
 it("draws an image as a thumbnail and every View with no picture as a compact row, then the issues, with +N for the rest (D-40)", async () => {
   const scene = sidebarScene("reference", REFERENCE_FOLDS, AT).rest;
-  const rest = { ...scene, status: { ...scene.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true } } } as SnapshotRest;
+  const rest = { ...scene, status: { ...scene.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } } as SnapshotRest;
   const checkout = rest.navigator!.workspaces!.find((row) => row.id === "hide")!.checkouts[0]!;
   const views = [
     view("doc", { checkout_path: checkout.path, path: `${checkout.path}/docs/doc.md`, lines: ["", "# Menu PRD", "body"] }),
@@ -623,7 +625,7 @@ it("draws an image as a thumbnail and every View with no picture as a compact ro
   const record = { ...BASE, outputs: [...BASE.outputs, issue(41, "open")] };
   const { container, sent, unmount } = await mount(record, { rest });
   try {
-    await act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: false, failure: null, record, views } }));
+    await act(async () => useShellStore.setState({ sessionRecord: { session: SESSION, loading: false, failure: null, record, views, views_omitted: 0 } }));
     const gallery = container.querySelector("[data-record-gallery]")!;
     expect(gallery.getAttribute("data-record-gallery")).toBe("7");
     const kinds = () => [...gallery.querySelectorAll("[data-record-view]")].map((tile) => `${tile.getAttribute("data-record-view")}:${tile.getAttribute("data-record-view-thumb")}`);
@@ -662,7 +664,7 @@ it("keeps what a record card tab out of its desk's front drew while the core rea
     const other: WorkSession = { device_id: "local", agent: "codex", session_id: "other" };
     await act(async () => useShellStore.setState((state) => ({
       rest: { ...state.rest!, workspace_view: desk(true, other) } as SnapshotRest,
-      sessionRecord: { session: other, loading: true, failure: null, record: null },
+      sessionRecord: { session: other, loading: true, failure: null, record: null, views_omitted: 0 },
     })));
     expect(container.querySelector("[data-record-loading]")).toBeNull();
     expect(text(container.querySelector("[data-record-content] h2"))).toContain("Session goal");

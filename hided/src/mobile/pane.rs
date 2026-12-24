@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use hide_core::engine::keys::chord_bytes;
 use hide_core::engine::{EngineError, EngineHandle};
 use hide_core::operator_input::Unwritten;
 
@@ -71,26 +72,50 @@ pub fn read(engine: &EngineHandle, pane_id: &str, lines: u32) -> Result<Rows, Pa
     })
 }
 
-/// The keys a phone may send, as key-combo strings.
-pub fn engine_key(key: &str) -> Option<&'static str> {
+/// The keys a phone may send, as key-combo strings. The last four came later:
+/// a phone sends them only to a computer whose `hello` says `terminal_keys`.
+/// Any other key is one pressed with modifiers, or one the row can be given,
+/// by its own name ([`chord_bytes`]), from a phone whose computer says
+/// `terminal_chords`.
+pub fn engine_key(key: &str) -> Option<&str> {
     match key {
         "enter" => Some("enter"),
         "escape" => Some("esc"),
         "up" => Some("up"),
         "down" => Some("down"),
         "ctrl_c" => Some("ctrl+c"),
+        "tab" => Some("tab"),
+        "shift_tab" => Some("shift-tab"),
+        "left" => Some("left"),
+        "right" => Some("right"),
+        // A lone character is text, which a reply types.
+        chord if chord.chars().count() > 1 && chord_bytes(chord).is_some() => Some(chord),
         _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use hide_core::engine::keys::PaneKey;
+
     use super::*;
 
     #[test]
     fn only_the_quick_keys_map_to_engine_keys() {
         assert_eq!(engine_key("escape"), Some("esc"));
         assert_eq!(engine_key("ctrl_c"), Some("ctrl+c"));
+        for (key, pressed) in [
+            ("tab", PaneKey::Tab),
+            ("shift_tab", PaneKey::ShiftTab),
+            ("left", PaneKey::Left),
+            ("right", PaneKey::Right),
+        ] {
+            assert_eq!(engine_key(key).and_then(PaneKey::parse), Some(pressed));
+        }
+        assert_eq!(engine_key("shift-tab"), None);
+        assert_eq!(engine_key("ctrl+r"), Some("ctrl+r"));
+        assert_eq!(engine_key("pageup"), Some("pageup"));
+        assert_eq!(engine_key("r"), None);
         assert_eq!(engine_key("ctrl_d"), None);
         assert_eq!(engine_key("prefix+c"), None);
     }

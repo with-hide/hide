@@ -5,6 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { LimitCell } from "../generated/hided-ws";
 import { StartSheet } from "./StartSheet";
 import type { ServerFrame, StartTarget } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
@@ -22,6 +23,7 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = null;
   usePhone.setState(initial, true);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -106,7 +108,31 @@ it("draws no branch for a folder, and an older Mac's places as projects of their
 
 it("puts who under the text: the agent, then the model with the CLI's default first", async () => {
   await open(catalog(TARGETS));
-  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Claude" + "CLI default");
+  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Claude" + "Default");
   await press("[data-phone-start-model]");
-  expect(all('[data-phone-start-list="model"] [data-phone-start-option]').map((row) => row.textContent)).toEqual(["CLI default", "opus"]);
+  expect(all('[data-phone-start-list="model"] [data-phone-start-option]').map((row) => row.textContent)).toEqual(["Default", "opus"]);
+});
+
+// PRD agent-profiles-phase2 D-11, B3: the agent list says how much is left of the week of the account a start here runs in, only on a
+// machine that lists profiles, and `—` where that is not known.
+it("says what is left of the account each agent starts in where the machine lists profiles, and the agents alone where it lists none", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 22, 9, 0, 0));
+  const read = (used: number): LimitCell => ({ state: "reading", freshness: "fresh", observed_at_ms: 0, value: { windows: [{ kind: "weekly", scope: { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Date.now() / 1000 + 3_600 } }] } });
+  const usage = { preferences: { pinned: [], hidden: [] }, agents: [{ agent: "claude", limits: read(10), profiles: [{ label: "work", limits: read(82) }, { label: "same", shared: true as const }] }, { agent: "codex", limits: read(40) }] };
+  const rows = () => [...find('[data-phone-start-list="kind"]')!.querySelectorAll<HTMLElement>("[data-phone-start-option]")].slice(0, 3).map((row) => row.textContent);
+  const at = async (...targets: StartTarget[]) => {
+    if (find('[data-phone-start-list="kind"]')) await act(async () => find('[data-phone-start-list="kind"] [data-phone-start-option="claude"]')!.click());
+    await act(async () => applyFrame(catalog(targets)));
+    await press("[data-phone-start-kind]");
+    return rows();
+  };
+  await open(catalog(TARGETS));
+  await act(async () => applyFrame({ type: "usage", ...usage }));
+  expect(await at(target("c1", "hide", "main", true))).toEqual(["Claude", "Codex", "Grok"]);
+  expect(await at({ ...target("c1", "hide", "main", true), profiles: { claude: "work" } })).toEqual(["Claude Code · work18% left", "Codex60% left", "Grok—"]);
+  expect(find("[data-phone-start-kind]")!.textContent).toBe("Claude Code · work");
+  // A profile in the agent's default account says that account's figure.
+  expect((await at({ ...target("c1", "hide", "main", true), profiles: { claude: "same" } }))[0]).toBe("Claude Code · same90% left");
+  expect(await at({ ...target("rc1", "contong", "main", true, "mini", "mini"), profiles: {} })).toEqual(["Claude Code—", "Codex—", "Grok—"]);
 });

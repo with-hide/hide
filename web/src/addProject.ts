@@ -1,8 +1,9 @@
 // Add a project's own rules: which hosts the dialog offers, how Browse folder
 // opens on each, what a line typed into the folder list asks for, the one
 // refusal the shell can tell from the snapshot before an event goes out, the
-// line a refusal is shown as, and Clone from URL's reading of a URL and its
-// default parent. Everything else about a path hided (this Mac) or the
+// line a refusal is shown as, Clone from URL's reading of a URL and its
+// default parent, and what a surface that opens the dialog for a project of
+// its own is handed. Everything else about a path hided (this Mac) or the
 // machine's node decides and answers, and the core parses a URL again before
 // Git sees it (`hide_host::clone`).
 
@@ -10,6 +11,18 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { machineName, ownMachineName, windowDeviceId, windowFirst } from "./screenMachine";
 import type { Device, WorkspaceRegistration } from "./snapshot";
+
+/**
+ * A surface that opens Add a project for a project of its own (`actions.openAddProject(device, opener)`).
+ * `purpose` is the line the dialog says under its title, none for a project simply added from there (a bot room's
+ * 파일 tab, which then unfolds it); `onAdded` is called once, with the first project
+ * the dialog adds while it is open, whichever way (Browse folder, Clone, Create, or the first row of an
+ * import that lands), or the project a chosen folder already was when the dialog goes to it instead.
+ */
+export type AddProjectOpener = {
+  purpose: "bot_start_folder" | null;
+  onAdded: (project: WorkspaceRegistration) => void;
+};
 
 /** `offline`: a device that is not connected now, listed dimmed and not chosen (PRD device-add-project B31). */
 export type Host = { id: string; label: string; offline: boolean };
@@ -117,9 +130,25 @@ export function folderLabel(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-/** The project `path` already is on `device`, if any; no event goes out for it, the dialog goes to it. */
+/**
+ * The project `path` already is on `device`, if any; no event goes out for it, the dialog goes to it.
+ * A temporary project (one an agent added) is not one yet: adding its folder sends the add, which takes it as the operator's.
+ */
 export function registeredProject(path: string, device: string, registrations: readonly WorkspaceRegistration[]): WorkspaceRegistration | undefined {
-  return registrations.find((row) => row.device_id === device && trimFolder(row.path) === path);
+  return registrations.find((row) => row.device_id === device && trimFolder(row.path) === path && !row.temporary);
+}
+
+/**
+ * The ids of `device`'s projects when an add is sent there. A temporary project is not one yet, so an add of its
+ * folder is answered when it becomes the operator's, as a new project is.
+ */
+export function projectIdsOn(device: string, registrations: readonly WorkspaceRegistration[]): ReadonlySet<string> {
+  return new Set(registrations.filter((row) => row.device_id === device && !row.temporary).map((row) => row.id));
+}
+
+/** The project an add sent to `device` added: one of its projects whose id was not among `known` then. */
+export function addedProject(device: string, known: ReadonlySet<string>, registrations: readonly WorkspaceRegistration[]): WorkspaceRegistration | undefined {
+  return registrations.find((row) => row.device_id === device && !row.temporary && !known.has(row.id));
 }
 
 /** True when `path` is already a project on `device`. */

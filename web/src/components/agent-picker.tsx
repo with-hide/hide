@@ -30,6 +30,34 @@ export type ItemMenu = { list: readonly StartItem[]; profile: string; showLeft: 
 
 const itemKey = (kind: ProviderKind | "terminal", profile: string) => `${kind}/${profile}`;
 
+/**
+ * One item of an agent menu as every menu that picks an agent and its profile draws it (D-01): the agent's mark with
+ * its profile's badge, then the agent's name with `· <profile>` for a profile other than the built-in one. The start
+ * panel's menu draws it, and a bot box's agent menu (mission-132), so the two read alike.
+ */
+export function AgentItemLabel({ kind, label, profile, className }: { kind: string; label: string; profile: string | null; className?: string }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <>
+      <AgentMark kind={kind} profile={profile} />
+      <span className={className}>{itemName(t, label, profile)}</span>
+    </>
+  );
+}
+
+/**
+ * The agent's name on an item of an agent menu: its product's name while the menu shows each account's usage, else the
+ * picker's short label (`Claude` rather than `Claude Code`), the same in the start panel's menu and a bot box's.
+ */
+export function agentItemName(kind: ProviderKind, showLeft: boolean): string {
+  return showLeft ? agentProductName(kind) : providerLabel(kind);
+}
+
+/** What an item's line ends in while its menu shows each account's usage (D-11): the weekly percent left, `—` where it is not known. */
+export function itemLeftWord(t: TFunction<"translation">, left: number | null): string {
+  return left === null ? "—" : t("agentProfiles.state.left", { percent: left });
+}
+
 /** Why the model menu has no list to open, for its tooltip; null while there is one. */
 function catalogReason(catalog: ModelCatalog, t: TFunction<"translation">): string | null {
   if (catalog.state === "loading") return t("agentPicker.catalogLoading");
@@ -136,9 +164,8 @@ export function AgentPickerView({
             {items.list.map((item) => {
               const key = itemKey(item.kind, item.profile);
               return (
-                <SelectItem key={key} value={key} trailing={items.showLeft ? (item.left === null ? "—" : t("agentProfiles.state.left", { percent: item.left })) : undefined} data-agent-kind-option={item.kind} data-agent-item-option={key} data-agent-item-left={item.left ?? ""}>
-                  <AgentMark kind={item.kind} profile={item.name} />
-                  {itemName(t, items.showLeft ? agentProductName(item.kind) : providerLabel(item.kind), item.name)}
+                <SelectItem key={key} value={key} trailing={items.showLeft ? itemLeftWord(t, item.left) : undefined} data-agent-kind-option={item.kind} data-agent-item-option={key} data-agent-item-left={item.left ?? ""}>
+                  <AgentItemLabel kind={item.kind} label={agentItemName(item.kind, items.showLeft)} profile={item.name} />
                 </SelectItem>
               );
             })}
@@ -202,7 +229,7 @@ function ModelSelect({
       {trigger}
       <SelectContent>
         <SelectItem value={DEFAULT_ITEM} data-agent-model-option="">
-          {t("agentPicker.cliDefault")}
+          {t("desk.bar.default")}
         </SelectItem>
         {models.map((id) => (
           <SelectItem key={id} value={id} data-agent-model-option={id}>

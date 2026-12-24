@@ -64,7 +64,7 @@ export const documentsEnglish = {
   "documents.projectsUnavailable": "{{count}} projects could not be listed",
   "documents.searchAllProjectFiles": "Search files in every project",
   "documents.typeToSearchAll": "Type a name to search every project",
-  "documents.namedLastInDesk": "named last in Hide Bot",
+  "documents.namedLastInDesk": "named last by the bot",
   "documents.otherProjects": "Other projects",
   "documents.indexTruncated": "The index is truncated at {{limit}} files",
   "documents.filesUnavailable": "Files could not be listed: {{reason}}",
@@ -121,6 +121,9 @@ export const documentsEnglish = {
   "documents.view.keepOpen": "Keep open",
   "documents.view.selectInTree": "Select in File Tree",
   "documents.view.closeView": "Close view",
+  "documents.view.closeAllViews": "Close all views",
+  "documents.view.allUnsaved": "Every view here has unsaved changes. Close them one at a time.",
+  "documents.view.allFixed": "A run's summary stays open.",
   "documents.view.noAreaRight": "There is no view area to the right.",
   "documents.view.noAreaLeft": "There is no view area to the left.",
   "documents.view.noAreaUp": "There is no view area above.",
@@ -154,6 +157,10 @@ export const documentsEnglish = {
   "documents.external.identity": "Outside file: {{path}}",
   "documents.external.elsewhereTab": "Shown only in the window that opened it",
   "documents.external.elsewhere": "This file is shown only in the Hide window that opened it: {{name}}",
+  "documents.external.missing": "The file is gone. It may have been moved or deleted.",
+  "documents.external.changed": "The file has changed and can no longer be shown here.",
+  "documents.external.wakeFull": "Too many outside files are open. Close another outside file's tab to show this one.",
+  "documents.external.full": "Too many outside files are open, so {{name}} did not open. Close an outside file's tab and open it again.",
 } as const;
 
 const ko = {
@@ -220,7 +227,7 @@ const ko = {
   "documents.projectsUnavailable": "프로젝트 {{count}}개의 파일 목록을 불러오지 못했어요",
   "documents.searchAllProjectFiles": "모든 프로젝트에서 파일 찾기",
   "documents.typeToSearchAll": "이름을 입력해 모든 프로젝트에서 검색",
-  "documents.namedLastInDesk": "Hide Bot이 마지막으로 말한 프로젝트",
+  "documents.namedLastInDesk": "봇이 마지막으로 말한 프로젝트",
   "documents.otherProjects": "다른 프로젝트",
   "documents.indexTruncated": "색인에는 파일 {{limit}}개까지만 들어가요",
   "documents.filesUnavailable": "파일 목록을 불러오지 못했어요: {{reason}}",
@@ -277,6 +284,9 @@ const ko = {
   "documents.view.keepOpen": "열어 두기",
   "documents.view.selectInTree": "파일 트리에서 선택",
   "documents.view.closeView": "보기 닫기",
+  "documents.view.closeAllViews": "모든 보기 닫기",
+  "documents.view.allUnsaved": "여기 있는 보기는 모두 저장하지 않은 변경이 있어요. 하나씩 닫아 주세요.",
+  "documents.view.allFixed": "회차 요약은 닫을 수 없어요.",
   "documents.view.noAreaRight": "오른쪽에 보기 영역이 없어요.",
   "documents.view.noAreaLeft": "왼쪽에 보기 영역이 없어요.",
   "documents.view.noAreaUp": "위쪽에 보기 영역이 없어요.",
@@ -310,6 +320,10 @@ const ko = {
   "documents.external.identity": "외부 파일: {{path}}",
   "documents.external.elsewhereTab": "연 창에서만 열림",
   "documents.external.elsewhere": "이 파일은 연 Hide 창에서만 볼 수 있어요: {{name}}",
+  "documents.external.missing": "파일이 없어요. 옮겼거나 지웠을 수 있어요.",
+  "documents.external.changed": "파일이 바뀌어 여기서 더 열 수 없어요.",
+  "documents.external.wakeFull": "외부 파일이 너무 많이 열려 있어요. 다른 외부 파일 탭을 닫으면 볼 수 있어요.",
+  "documents.external.full": "외부 파일이 너무 많이 열려 있어 {{name}} 파일을 열지 못했어요. 외부 파일 탭을 닫고 다시 열어 주세요.",
 } satisfies Catalog<typeof documentsEnglish>;
 
 const zhCN = {
@@ -376,7 +390,7 @@ const zhCN = {
   "documents.projectsUnavailable": "{{count}} 个项目无法列出文件",
   "documents.searchAllProjectFiles": "在所有项目中查找文件",
   "documents.typeToSearchAll": "输入名称,在所有项目中搜索",
-  "documents.namedLastInDesk": "Hide Bot 最近提到的项目",
+  "documents.namedLastInDesk": "机器人最近提到的项目",
   "documents.otherProjects": "其他项目",
   "documents.indexTruncated": "索引最多包含 {{limit}} 个文件",
   "documents.filesUnavailable": "未能列出文件：{{reason}}",
@@ -433,6 +447,9 @@ const zhCN = {
   "documents.view.keepOpen": "保持打开",
   "documents.view.selectInTree": "在文件树中选中",
   "documents.view.closeView": "关闭视图",
+  "documents.view.closeAllViews": "关闭所有视图",
+  "documents.view.allUnsaved": "这里的视图都有未保存的更改。请逐个关闭。",
+  "documents.view.allFixed": "本次摘要无法关闭。",
   "documents.view.noAreaRight": "右侧没有视图区域。",
   "documents.view.noAreaLeft": "左侧没有视图区域。",
   "documents.view.noAreaUp": "上方没有视图区域。",
@@ -466,6 +483,10 @@ const zhCN = {
   "documents.external.identity": "外部文件：{{path}}",
   "documents.external.elsewhereTab": "仅在打开它的窗口中显示",
   "documents.external.elsewhere": "此文件仅在打开它的 Hide 窗口中显示：{{name}}",
+  "documents.external.missing": "文件不见了。它可能已被移动或删除。",
+  "documents.external.changed": "文件已更改，无法再在此处显示。",
+  "documents.external.wakeFull": "打开的外部文件太多。关闭另一个外部文件的标签页即可显示此文件。",
+  "documents.external.full": "打开的外部文件太多，{{name}} 未能打开。请关闭一个外部文件的标签页后再打开。",
 } satisfies Catalog<typeof documentsEnglish>;
 
 const ja = {
@@ -532,7 +553,7 @@ const ja = {
   "documents.projectsUnavailable": "{{count}} 件のプロジェクトのファイルを一覧できません",
   "documents.searchAllProjectFiles": "すべてのプロジェクトからファイルを探す",
   "documents.typeToSearchAll": "名前を入力してすべてのプロジェクトを検索",
-  "documents.namedLastInDesk": "Hide Bot が最後に話したプロジェクト",
+  "documents.namedLastInDesk": "ボットが最後に話したプロジェクト",
   "documents.otherProjects": "ほかのプロジェクト",
   "documents.indexTruncated": "インデックスは {{limit}} ファイルまでです",
   "documents.filesUnavailable": "ファイルを一覧できませんでした: {{reason}}",
@@ -589,6 +610,9 @@ const ja = {
   "documents.view.keepOpen": "開いたままにする",
   "documents.view.selectInTree": "ファイルツリーで選択",
   "documents.view.closeView": "ビューを閉じる",
+  "documents.view.closeAllViews": "すべてのビューを閉じる",
+  "documents.view.allUnsaved": "すべてのビューに未保存の変更があります。1つずつ閉じてください。",
+  "documents.view.allFixed": "実行の要約は閉じられません。",
   "documents.view.noAreaRight": "右にビュー領域がありません。",
   "documents.view.noAreaLeft": "左にビュー領域がありません。",
   "documents.view.noAreaUp": "上にビュー領域がありません。",
@@ -622,6 +646,10 @@ const ja = {
   "documents.external.identity": "外部ファイル：{{path}}",
   "documents.external.elsewhereTab": "開いたウィンドウでのみ表示",
   "documents.external.elsewhere": "このファイルは開いた Hide ウィンドウでのみ表示されます：{{name}}",
+  "documents.external.missing": "ファイルがありません。移動または削除された可能性があります。",
+  "documents.external.changed": "ファイルが変更されたため、ここでは表示できなくなりました。",
+  "documents.external.wakeFull": "開いている外部ファイルが多すぎます。ほかの外部ファイルのタブを閉じると表示できます。",
+  "documents.external.full": "開いている外部ファイルが多すぎるため、{{name}}を開けませんでした。外部ファイルのタブを閉じてから、もう一度開いてください。",
 } satisfies Catalog<typeof documentsEnglish>;
 
 export const documentsCatalogs = { en: documentsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof documentsEnglish>;

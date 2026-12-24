@@ -8,6 +8,8 @@
 //! answered it (`pr_seen`), and a direct change's branch as Hide last read it
 //! in main (`in_main`), which `mission_outside` reads off the lock.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::missions::{Delivery, Mission, MissionStatus, Node, NodeKind, NodeState, NodeStatus};
@@ -16,7 +18,9 @@ use crate::missions::{Delivery, Mission, MissionStatus, Node, NodeKind, NodeStat
 /// goes there (research, a verify node, a change with no pull request or
 /// branch to follow), one not done, and a pull request closed unmerged.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionLanding"))]
 pub enum NodeLanding {
     /// In main, and how Hide knows.
     Landed { proof: LandingProof },
@@ -30,6 +34,7 @@ pub enum NodeLanding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub enum LandingProof {
     /// GitHub answered its pull request merged.
@@ -43,7 +48,9 @@ pub enum LandingProof {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionLandingAction"))]
 pub enum LandingAction {
     Merge,
     Join,
@@ -54,6 +61,7 @@ pub enum LandingAction {
 /// card's destination and its `머지할 차례` band (D-53), and what the
 /// operator's turn reads. Only for a change delivered by pull request.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNodeMerge"))]
 pub struct NodeMerge {
     pub by: MergeBy,
     /// Why the plan has the operator merge this node; none when the
@@ -61,19 +69,27 @@ pub struct NodeMerge {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     pub state: MergeStep,
-    /// Still-open held PRs in held order, from the same read as landing.
+    /// Still-open held PRs in held order, from the same read as landing,
+    /// by number: a summary of `pulls` a phone app from before it reads.
     pub prs: Vec<u32>,
+    /// The same pull requests with their repositories (PRD
+    /// mission-multi-repo D-7), which every screen reads as the authority.
+    pub pulls: Vec<crate::mission_repos::RepoPr>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionMergeBy"))]
 pub enum MergeBy {
     Operator,
     Conductor,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionMergeStep"))]
 pub enum MergeStep {
     /// Not merged, and not the operator's to do now.
     Ahead,
@@ -107,6 +123,7 @@ pub(super) fn node_merge(mission: &Mission, node: Node<'_>, ready: bool) -> Opti
             if why.is_some()
                 && ready
                 && node.status == NodeStatus::Done
+                && merges_after_other(mission, node).is_none()
                 && matches!(
                     mission.status,
                     MissionStatus::Running | MissionStatus::MergeWait
@@ -116,12 +133,24 @@ pub(super) fn node_merge(mission: &Mission, node: Node<'_>, ready: bool) -> Opti
         }
         _ => MergeStep::Ahead,
     };
+    let repo = node_repo_key(mission, node);
     Some(NodeMerge {
         by,
         why,
         state,
         prs: open_pulls(node.state).collect(),
+        pulls: open_pulls(node.state)
+            .map(|number| crate::mission_repos::RepoPr {
+                repo: repo.clone(),
+                number,
+            })
+            .collect(),
     })
+}
+
+/// The key of the repository `node` works in, its first (D-4, D-19).
+pub(super) fn node_repo_key(mission: &Mission, node: Node<'_>) -> String {
+    node.plan.repo_key(&mission.home_key()).to_owned()
 }
 
 /// Held PRs GitHub last read open. Unknown PRs are not evidence of an
@@ -276,15 +305,40 @@ fn holds_close(node: Node<'_>) -> bool {
 /// the stack's own rules move what is left (`stack_waiting`, the merge into
 /// the one above, `hide mission help`).
 pub(crate) fn stacked_below<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
-    mission.stacks_on(node).filter(|lower| {
-        pull_state(*lower) != Some(PullState::Merged) && in_main(lower.state).is_none()
-    })
+    mission.stacks_on(node).filter(|lower| unlanded(*lower))
+}
+
+/// The node `node` merges after (`Mission::merges_after`), in any
+/// repository, while that one's work has not reached main: `node` waits on
+/// its merge first (PRD mission-multi-repo D-8, B-9).
+pub(crate) fn merges_after_below<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
+    mission.merges_after(node).filter(|lower| unlanded(*lower))
+}
+
+/// The node of another repository `node` merges after, while that one's
+/// work has not reached main, its pull request not opened yet included:
+/// `node` may start and open its own (B-9), but is not ready, not finished
+/// on its readiness and not the operator's merge turn until that one's is
+/// in (PRD mission-multi-repo D-8, review S4). A node stacked on its own
+/// repository's keeps the stack's rules.
+pub(crate) fn merges_after_other<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
+    if mission.stacks_on(node).is_some() {
+        return None;
+    }
+    merges_after_below(mission, node)
+}
+
+/// Whether `node`'s work has not reached main: its pull request not merged
+/// and its branch not read there.
+fn unlanded(node: Node<'_>) -> bool {
+    pull_state(node) != Some(PullState::Merged) && in_main(node.state).is_none()
 }
 
 /// Where a stacked node starts and what its pull request is based on: the
 /// node below (`stacked_below`), its branch and its current pull request,
 /// which `hide mission show` and the map name.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNodeStack"))]
 pub struct NodeStack {
     pub on: String,
     /// The branch the stacked node starts from and its pull request's base;

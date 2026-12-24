@@ -1,12 +1,14 @@
 import { remoteTargetOfPane } from "./remote";
 import { DRAG_CHIP_CLASS, holdShellDrag } from "./shellDrag";
-import { localDeviceId, type AgentRow, type SnapshotRest } from "./snapshot";
+import { rowBotFace } from "./deskBots";
+import { localDeviceId, type AgentRow, type DeskSection, type SnapshotRest } from "./snapshot";
 
 // An agent reference is the one line that names another pane for the agent
 // in this one: `@<name> (pane <id> · <task>)`. The menu copies it, a
 // sidebar row dropped on a terminal types it, and a pane header's @ types the
 // one chosen from its list into that pane; the agent that reads it gives the
-// pane id to `hide pane read`, `hide pane send` and `hide letter send`.
+// pane id to `hide pane read`, `hide pane send` and `hide letter send`; a
+// Hide Bot thread's reads `(thread <n>, device <id>)`, which it gives to `hide thread read <n> --device <id>`.
 // A pane of this machine is named bare (`w9J:p52`); a pane of a connected
 // device carries its full address (`remote:<device>:pane:w2:p7`), because a
 // bare id names a pane only on the machine of whoever reads it.
@@ -27,6 +29,24 @@ export function referenceText(name: string, id: string, task?: string | null): s
   const doing = task ? oneLine(task, TASK_LIMIT) : "";
   const detail = [`pane ${id}`, doing && doing !== named ? doing : ""].filter(Boolean).join(" · ");
   return named && named !== id ? `@${named} (${detail})` : `@${detail}`;
+}
+
+/**
+ * A Hide Bot thread's reference, shaped as a pane's is: its bot, its number and its first post's title, then its
+ * address, `(thread 11, device <id>)`, which the reader gives to `hide thread read 11 --device <id>`. The number is
+ * the core's of the machine whose window copies it, so the address names that machine: read on another machine,
+ * which may keep a thread of the same number, the command refuses instead of reading that one.
+ */
+export function threadReference(bot: string, thread: number, title: string, device: string): string {
+  return `@${oneLine(`${bot} #${thread} ${title}`, TASK_LIMIT)} (thread ${thread}, device ${device})`;
+}
+
+/**
+ * A Hide Bot thread of this machine's core as its row's menu copies it and a pane's `@` types it (mission-132): its
+ * bot's name, its number and title, and `device`, this machine's id (`threadReference`).
+ */
+export function threadRowReference(row: { number: number; title: string; bot?: string | null }, desk: Pick<DeskSection, "bots"> | null | undefined, device: string): string {
+  return threadReference(rowBotFace(row, desk).name, row.number, row.title, device);
 }
 
 /** An agent's reference: the name the engine knows it by, else its kind, then its task label. */
@@ -50,6 +70,16 @@ export function referenceLands(rest: SnapshotRest | null, reference: string, tar
   if (reference === target) return false;
   const to = paneDevice(rest, target);
   return paneDevice(rest, reference) === to || to === localDeviceId(rest);
+}
+
+/**
+ * Whether this machine's Hide Bot thread references can be typed into `target` (mission-132): a pane of this machine,
+ * whose agent reads the threads of this machine's core; a device's agent would be refused
+ * (`thread_on_another_device`), and with no id of this machine known the address could name another one.
+ */
+export function threadsLand(rest: SnapshotRest | null, target: string): boolean {
+  const here = localDeviceId(rest);
+  return here !== "" && paneDevice(rest, target) === here;
 }
 
 /** One sidebar row's drag: which pane it names and the text a drop types. */

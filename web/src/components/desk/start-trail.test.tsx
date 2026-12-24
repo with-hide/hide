@@ -28,7 +28,7 @@ const job = (extra: Partial<DeskJob>): DeskJob => ({
   id: "intent-1", agent_id: null, pane_id: null, title: "readme", agent_kind: "claude", project: { workspace_id: "w", label: "proj" }, location: { kind: "checkout", label: "main" },
   state: "failed", activity: null, queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
   reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
-  ...extra,
+  outputs_more: false, thread: null, bot: null, ...extra,
 });
 
 // Review round 1 of pull request 3190, R3: 다시 시도 goes back to the queue, which holds only a start that failed there,
@@ -42,6 +42,6 @@ it("offers 다시 시도 only for a start that failed, never for a session that 
   await act(async () => retry!.click());
   expect(onRetry).toHaveBeenCalledTimes(1);
   expect((await render(<StartTrail job={job({ reason: "device_disconnected", failure: "device_unavailable" })} actions={actions} />)).querySelector("[data-desk-job-action='retry']")).not.toBeNull();
-  const ended = await render(<StartTrail job={job({ pane_id: "w1:p2", agent_id: "agent-2", reason: "exited" })} actions={actions} />);
+  const ended = await render(<StartTrail job={job({ state: "ended", pane_id: "w1:p2", agent_id: "agent-2" })} actions={actions} />);
   expect(ended.innerHTML).toBe("");
 });

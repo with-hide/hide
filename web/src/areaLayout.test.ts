@@ -45,6 +45,10 @@ describe("tabStripFit", () => {
       needing(1200, 6, 240), // room to spare: past the preferred width
       needing(1200, 6, 400), // a long name stops at the selected maximum
       needing(200, 6, 150), // below the title minimum after the others' marks: the stages as before
+      needing(1200, 1, 220), // a lone tab reads its whole name too
+      needing(1200, 1, 400), // and stops at the selected maximum
+      needing(200, 1, 230), // or at the room
+      needing(90, 1, 150), // a room below the title minimum keeps its stage
     ]).toEqual([
       "150 titled / 111.67 titled",
       "121.25 titled / 121.25 titled",
@@ -52,6 +56,10 @@ describe("tabStripFit", () => {
       "240 titled / 180 titled",
       "240 titled / 180 titled",
       "64 marks / 40 marks",
+      "220 titled / 180 titled",
+      "240 titled / 180 titled",
+      "200 titled / 180 titled",
+      "90 compact / 40 marks",
     ]);
   });
 

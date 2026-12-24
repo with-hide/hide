@@ -5,7 +5,7 @@
 // their own; `components/agent-picker.tsx` draws them.
 
 import type { AgentStartChoice, AiProvider, BackgroundAi } from "./snapshot";
-import { AGENT_ADAPTERS, agentAdapter } from "./agentAdapters";
+import { AGENT_ADAPTERS, agentAdapter, agentProductName } from "./agentAdapters";
 
 /** The kinds hide starts with a model choice; `terminal` is a tab alone and has no model. */
 export type ProviderKind = NonNullable<AgentStartChoice["kind"]>;
@@ -13,10 +13,12 @@ export const PROVIDER_KINDS: readonly ProviderKind[] = AGENT_ADAPTERS
   .filter((row) => row.can_start)
   .map((row) => row.agent_cli as ProviderKind);
 
-export function providerLabel(kind: ProviderKind): string {
-  const row = AGENT_ADAPTERS.find((row) => row.can_start && row.agent_cli === kind);
-  if (!row) throw new Error(`Missing start adapter: ${kind}`);
-  return row.picker_label;
+/**
+ * The picker's short label of a kind Hide starts (`Claude`). A kind with no start adapter (an agent a definition file adds to Hide
+ * Bot's, one a later computer names) is named as any agent without one is, by its product's name or the kind as written.
+ */
+export function providerLabel(kind: string): string {
+  return AGENT_ADAPTERS.find((row) => row.can_start && row.agent_cli === kind)?.picker_label ?? agentProductName(kind);
 }
 
 export type AgentKind = ProviderKind | "terminal";
@@ -50,11 +52,11 @@ export function selectKind(kind: AgentKind, start: AgentStartChoice | undefined)
  * could not be read and the agent's is offered in its place.
  */
 export type ModelCatalog =
-  | { state: "ready"; models: readonly string[]; labels?: Readonly<Record<string, string>>; fromDefault?: true }
+  | { state: "ready"; models: readonly string[]; labels?: Readonly<Record<string, string>>; runs?: Readonly<Record<string, string>>; fromDefault?: true }
   | { state: "loading" }
   | { state: "unavailable"; reason: string | null };
 
-type Listed = { models: readonly string[]; labels?: Readonly<Record<string, string>> };
+type Listed = { models: readonly string[]; labels?: Readonly<Record<string, string>>; runs?: Readonly<Record<string, string>> };
 
 /**
  * The agents' own lists seen so far, kept for the page's life so a second open shows one at once; one per
@@ -67,6 +69,7 @@ const ready = (listed: Listed): ModelCatalog => ({
   state: "ready",
   models: listed.models,
   ...(listed.labels && Object.keys(listed.labels).length > 0 ? { labels: listed.labels } : {}),
+  ...(listed.runs && Object.keys(listed.runs).length > 0 ? { runs: listed.runs } : {}),
 });
 
 /** A profile of the chosen machine, as the start surfaces name it: its id and its version now. */
@@ -85,7 +88,7 @@ export function catalogFor(ai: BackgroundAi | undefined, kind: ProviderKind, pro
   const provider: AiProvider | undefined = ai?.providers.find((row) => row.agent === agent);
   if (profile) return profileCatalog(provider, profile, catalogFor(ai, kind));
   if (provider && provider.models.length > 0) {
-    const listed = { models: provider.models, labels: provider.model_labels };
+    const listed = { models: provider.models, labels: provider.model_labels, runs: provider.model_runs };
     lastLists.set(kind, listed);
     return ready(listed);
   }
@@ -104,7 +107,7 @@ export function catalogFor(ai: BackgroundAi | undefined, kind: ProviderKind, pro
  */
 export function profileCatalog(provider: AiProvider | undefined, profile: ProfileItem, agentList: ModelCatalog): ModelCatalog {
   const own = provider?.profile_models?.find((row) => row.profile === profile.id && row.version === profile.version);
-  if (own && own.models.length > 0) return ready({ models: own.models, labels: own.model_labels });
+  if (own && own.models.length > 0) return ready({ models: own.models, labels: own.model_labels, runs: own.model_runs });
   // Its read at this version failed: the agent's own list stands in, and the reason is in the log.
   if (own) return agentList.state === "ready" ? { ...agentList, fromDefault: true } : agentList;
   // Not read at this version yet: the core reads every startable profile while a screen observes the lists,

@@ -63,7 +63,7 @@ describe("the @ menu's session tree (D-84, B48)", () => {
     row("deep", "손자 리뷰", "worker"),
     row("docs", "문서 리뷰"),
   ];
-  const section = { sessions, projects: [{ id: "/work/herdr-ide", name: "herdr-ide", sessions: [] }, { id: "/work/creator", name: "creator", sessions: [] }] };
+  const section = { sessions, projects: [{ id: "/work/herdr-ide", name: "herdr-ide", sessions: [] }, { id: "/work/creator", name: "creator", sessions: [] }], threads: [] };
   const ids = (rows: { session: MentionSession }[]) => rows.map((one) => one.session.id);
 
   it("shows parents only, each with its child count, and opens a parent whose child asks", () => {
@@ -96,6 +96,20 @@ describe("the @ menu's session tree (D-84, B48)", () => {
     const opened = mentionTree(section, "m21", { lead: true });
     expect(ids(opened.rows)).toEqual(["lead", "worker", "review"]);
     expect(mentionTree(section, "HOLDER", {}).rows).toHaveLength(1);
+  });
+
+  it("finds a thread Hide AI titled by its title's words and by words only its first post has (bot-thread-analysis B4)", () => {
+    const threads = [
+      { number: 81, bot: "jekyll", title: "봇 스레드 대화분석", text: "세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고", state: "working" as const },
+      { number: 80, bot: "jekyll", title: "입력창 모서리 둥글게", text: "이거 왼쪽 round? 좀 줘서", state: "done" as const },
+    ];
+    const found = (query: string) => mentionTree({ ...section, threads }, query, {}).threads.map((one) => one.number);
+    expect(found("대화분석")).toEqual([81]);
+    expect(found("목차는")).toEqual([81]);
+    expect(found("ROUND")).toEqual([80]);
+    expect(found("#8")).toEqual([81, 80]);
+    // A core before the first post rode the menu sends none; the title alone finds it.
+    expect(mentionTree({ ...section, threads: [{ number: 7, title: "옛 제목", state: "done" as const, bot: "hide", text: "" }] }, "옛", {}).threads).toHaveLength(1);
   });
 });
 
@@ -140,6 +154,7 @@ describe("what a Desk send carries (B49)", () => {
     expect(outgoing({ text: ` ${PROJECT} 에 ${SESSION} 붙여 ${SESSION} `, mentions: [session, project, { kind: "session", id: "w1:p9", name: "gone" }] })).toEqual({
       text: `${PROJECT} 에 ${SESSION} 붙여 ${SESSION}`,
       mentions: [project, session],
+      to: [],
     });
   });
 });

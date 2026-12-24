@@ -12,7 +12,7 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { TFunction } from "i18next";
 import { commandTitle } from "../../../web/src/commandTitle";
-import { CHECK_UPDATES_COMMAND, SETUP_COMMAND } from "../../../web/src/host";
+import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND } from "../../../web/src/host";
 import { AREA_COMMANDS, LANE_TOOL_COMMANDS, effectiveRegistry, isCycleCommand, isNumberedCommand, readStoredSet, REGISTRY, systemRegistry, type Chord, type Command, type CommandId, type EffectiveRegistry, type KeySystem } from "../../../web/src/shortcuts";
 
 const KEY_NAMES: Record<string, string> = {
@@ -52,7 +52,7 @@ export function accelerator(chord: Chord): string {
 
 /**
  * Which commands each menu carries, in order; null is a separator. The
- * numbered ⌘1-9 / ⌥1-9 / ⌥⌘1-9 selections and Move to Trash stay keyboard-only.
+ * numbered ⌘1-9 / ⌥1-9 / ⌥⌘1-9 / ⌥⇧1-9 selections and Move to Trash stay keyboard-only.
  * Cycles have an immediate click form, with input owned by the renderer or
  * native page rather than an app-menu accelerator.
  */
@@ -91,7 +91,7 @@ export const MENU_LAYOUT: Readonly<Record<"app" | "File" | "Edit" | "View" | "Pa
   Help: ["shortcuts"],
 };
 
-/** Commands the menu carries only while Settings › Labs › Desk has Desk on (D-76). */
+/** Commands the menu carries only while Settings › 봇 has Desk on (D-76). */
 
 
 export const KEYBOARD_ONLY: readonly CommandId[] = [
@@ -101,6 +101,8 @@ export const KEYBOARD_ONLY: readonly CommandId[] = [
   "explorer_cut",
   "explorer_copy",
   "explorer_paste",
+  // The message box that holds the keyboard answers it, so the menu leaves the chord to a terminal everywhere else.
+  "voice_input",
   ...REGISTRY.map((command) => command.id).filter(isNumberedCommand),
 ];
 
@@ -132,8 +134,30 @@ function items(layout: readonly (CommandId | null)[], send: (id: CommandId) => v
   });
 }
 
-/** What a menu item sends the shell: a registry command, or the host's own Set up Hide and Check for Updates…. */
-export type MenuCommand = CommandId | typeof SETUP_COMMAND | typeof CHECK_UPDATES_COMMAND;
+/** Quit's chord on Windows and Linux, which the app menu holds and the tray shows beside its own Quit (`tray.ts`). */
+export const QUIT_CHORD_PC = "Control+Shift+Q";
+
+/** Ask with a hotkey's switch as a menu shows it; the tray draws the same item (`tray.ts`). */
+export type AskHotkeyItem = { on: boolean; chord: string; toggle: (on: boolean) => void };
+
+/**
+ * The checkable Ask with a hotkey item, shown as Hide & Peek with its chord after the name in the label: an accelerator would give the
+ * checkbox the chord's real key on macOS too (`registerAccelerator` is Windows and Linux only) beside the global shortcut. A native menu reads a single
+ * `&` as a mnemonic mark and drops it, so the name's `&` is doubled. A click hands the new state to the switch.
+ */
+export function askHotkeyItem(item: AskHotkeyItem, t: TFunction<"translation">): MenuItemConstructorOptions {
+  return { id: "ask_hotkey", type: "checkbox", label: `${t("native.menu.askHotkey").replaceAll("&", "&&")} ${item.chord}`, checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
+}
+
+export type AskArrowItem = { on: boolean; toggle: (on: boolean) => void };
+
+/** The checkable item that shows, or stops showing, where Hide presses in the background (`ask/act/arrow.ts`). */
+export function askArrowItem(item: AskArrowItem, t: TFunction<"translation">): MenuItemConstructorOptions {
+  return { id: "ask_arrow", type: "checkbox", label: t("native.menu.askArrow"), checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
+}
+
+/** What a menu item sends the shell: a registry command, or the host's own Set up Hide and Check for Updates…, or Ask with a hotkey's Open Hide. */
+export type MenuCommand = CommandId | typeof SETUP_COMMAND | typeof CHECK_UPDATES_COMMAND | typeof OPEN_HIDE_BOT_COMMAND;
 
 export function menuTemplate(options: {
   appName: string;
@@ -145,6 +169,9 @@ export function menuTemplate(options: {
   registry?: readonly Command[];
   /** Desk availability, retained for callers of the host menu. */
   desk?: boolean;
+  /** Ask with a hotkey's switch while it is on: a checkable item under Settings that turns it off. */
+  askHotkey?: AskHotkeyItem;
+  askArrow?: AskArrowItem;
 }): MenuItemConstructorOptions[] {
   const { appName, send, developer, system, t } = options;
   const registry = options.registry ?? systemRegistry(system);
@@ -176,9 +203,11 @@ export function menuTemplate(options: {
         ...(mac ? [checkForUpdates] : []),
         { type: "separator" },
         ...items(MENU_LAYOUT.app, send, registry, t),
+        ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
+        ...(options.askArrow ? [askArrowItem(options.askArrow, t)] : []),
         { type: "separator" },
         ...macOnly,
-        { role: "quit", label: t("native.menu.quit", { appName }), ...pcKeys("Control+Shift+Q") },
+        { role: "quit", label: t("native.menu.quit", { appName }), ...pcKeys(QUIT_CHORD_PC) },
       ],
     },
     { label: t("native.menu.file"), submenu: items(MENU_LAYOUT.File, send, registry, t) },

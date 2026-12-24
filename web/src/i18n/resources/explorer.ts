@@ -5,6 +5,8 @@ import type { Catalog, Catalogs } from "../schema";
 
 export const explorerEnglish = {
   "explorer.noCheckout": "No checkout",
+  "explorer.opened": "Open",
+  "explorer.openedHint": "Open in the viewer · press to go to its tab",
   "explorer.refreshTree": "Refresh the file tree",
   "explorer.thisCheckout": "This checkout",
   "explorer.listingFailed": "{{name}} could not be listed: {{reason}}",
@@ -55,6 +57,8 @@ export const explorerEnglish = {
 
 const ko = {
   "explorer.noCheckout": "체크아웃 없음",
+  "explorer.opened": "열림",
+  "explorer.openedHint": "뷰어에 열려 있어요 · 누르면 그 탭으로 가요",
   "explorer.refreshTree": "파일 트리 새로고침",
   "explorer.thisCheckout": "이 체크아웃",
   "explorer.listingFailed": "{{name}}의 목록을 읽지 못했어요: {{reason}}",
@@ -105,6 +109,8 @@ const ko = {
 
 const zhCN = {
   "explorer.noCheckout": "没有检出目录",
+  "explorer.opened": "已打开",
+  "explorer.openedHint": "已在查看器中打开 · 点按前往该标签页",
   "explorer.refreshTree": "刷新文件树",
   "explorer.thisCheckout": "此检出目录",
   "explorer.listingFailed": "无法读取 {{name}} 的列表：{{reason}}",
@@ -155,6 +161,8 @@ const zhCN = {
 
 const ja = {
   "explorer.noCheckout": "チェックアウトなし",
+  "explorer.opened": "表示中",
+  "explorer.openedHint": "ビューアで開いています · 押すとそのタブへ移動します",
   "explorer.refreshTree": "ファイルツリーを更新",
   "explorer.thisCheckout": "このチェックアウト",
   "explorer.listingFailed": "{{name}}の一覧を読み込めません：{{reason}}",

@@ -13,6 +13,8 @@
 //! node's done while a line is unmet (`runtime/mission_criteria.rs`); this
 //! module holds the values and the rules that need nothing but them.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::missions::{GateWhen, Worker};
@@ -32,7 +34,9 @@ pub const GATE_CHARS: usize = 80;
 pub const GATE_KEY: &str = "human";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionCriterionKind"))]
 pub enum CriterionKind {
     /// One of the node's own criteria, in the Conductor's words.
     Own,
@@ -82,7 +86,9 @@ impl CriterionKind {
 /// mission-human-gate D-21): the decision card, the phone, or the
 /// Conductor's pane, where it relays the operator's words.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionGateVia"))]
 pub enum GateVia {
     Card,
     Phone,
@@ -100,7 +106,9 @@ impl GateVia {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionCriterionState"))]
 pub enum CriterionState {
     #[default]
     Open,
@@ -123,7 +131,9 @@ impl CriterionState {
 
 /// How several checkers decide one line (D-07).
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionCheckRule"))]
 pub enum Rule {
     #[default]
     All,
@@ -155,7 +165,9 @@ impl CheckKind {
 
 /// Who recorded a line (D-23).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionRecordedRole"))]
 pub enum Role {
     Worker,
     Checker,
@@ -167,6 +179,7 @@ pub enum Role {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct Recorded {
     pub role: Role,
     pub name: String,
@@ -192,6 +205,7 @@ pub(crate) fn operator(now: u64) -> Recorded {
 /// (`Criterion::budget_spent`), which a skip of such a line needs; an older
 /// build ignores it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct Skip {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,6 +217,7 @@ pub struct Skip {
 /// One agent of a review or verification: what the plan asked for, the
 /// registration the Conductor bound to it, and its own answer.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionChecker"))]
 pub struct Checker {
     pub worker: Worker,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,6 +254,7 @@ pub struct Checker {
 /// How many of the checkers that decide a review or verify line passed, as
 /// `Criterion::settle` counts them: the one number the map draws.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct Tally {
     pub passed: u32,
     pub total: u32,
@@ -265,6 +281,7 @@ pub struct CheckInput {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionCriterion"))]
 pub struct Criterion {
     /// `c1`-`c3` for the node's own, `check`, `ci`, `review`, `verify`,
     /// `d1`… for defects: stable while the line stays.
@@ -1056,7 +1073,9 @@ pub(crate) fn plan_lines(
 
 /// The lines a node has after a plan (`workflow::plan`): the plan's lines
 /// joined with the ones it held (`plan_lines`), then its gate set anew when
-/// the plan changed it. `with_check` is the mission's (`Blueprint::runs_check`);
+/// the plan changed it. `with_check` is whether the node's repository has a
+/// check command (`mission_repos::Repository::check`), in a mission made
+/// after finish lines;
 /// only a change node takes the `check` line.
 pub(crate) fn planned_lines(
     held: &[Criterion],

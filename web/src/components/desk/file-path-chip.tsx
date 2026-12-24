@@ -9,6 +9,7 @@ import { useShellStore } from "../../store";
 import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
+import { UnseenMark } from "./desk-job-card";
 import { PreviewTile } from "./preview-tile";
 import { useSessionChipBridge } from "./session-chip";
 
@@ -23,14 +24,18 @@ function fileName(path: string): string {
  * is (its kind's icon and its name). A project's file shows its tile and
  * full path under the pointer, a file outside every project its path. A
  * press reports the file and whether ⌘ (Ctrl off macOS) was held; where it
- * opens is `actions.openFileLink`'s, as a terminal's link to it.
+ * opens is `actions.openFileLink`'s, as a terminal's link to it. A file a bot
+ * or its sessions opened that no one looked at yet carries 개요's 볼 것 mark,
+ * as its row in 개요's files does (operator decision 2026-12-17).
  */
 export function FilePathChip({ file, onOpen }: { file: FoundAnswerPath; onOpen: (file: FoundAnswerPath, external: boolean) => void }) {
   const name = fileName(file.path);
+  const unseen = useShellStore((s) => file.kind === "project" && unseenFile(s.deskJobs?.glance.files ?? null, file.device, file.path, localDeviceId(s.rest)));
   const face = (
-    <Button variant="text" size="inline" className={cn(LOOK)} data-desk-file-chip={file.kind} onClick={(event) => onOpen(file, holdsCommandKey(event))}>
+    <Button variant="text" size="inline" className={cn(LOOK)} data-desk-file-chip={file.kind} data-desk-file-chip-unseen={unseen ? "true" : undefined} onClick={(event) => onOpen(file, holdsCommandKey(event))}>
       <FileMark icon={fileIcon(name)} />
       <span className="truncate">{name}</span>
+      {unseen ? <UnseenMark /> : null}
     </Button>
   );
   if (file.kind === "outside") return <Hint label={file.path}>{face}</Hint>;
@@ -44,6 +49,11 @@ export function FilePathChip({ file, onOpen }: { file: FoundAnswerPath; onOpen: 
       {face}
     </Hint>
   );
+}
+
+/** Whether a View of `path` on `device` that 개요's files list is not looked at yet; a View with no device is this machine's. */
+export function unseenFile(files: readonly { seen: boolean; device_id: string | null; path: string | null }[] | null, device: string, path: string, local: string): boolean {
+  return files?.some((one) => !one.seen && one.path === path && (one.device_id ?? local) === device) ?? false;
 }
 
 /**
@@ -76,7 +86,7 @@ export function useFilePathChips(text: string, place: AnswerPlace | null, live: 
   const [found, setFound] = useState<Map<string, FoundAnswerPath>>(() => new Map());
   const device = place?.device ?? null;
   const cwd = place?.cwd ?? null;
-  // A thread's folders are kept as one value while their content holds (`threadPlacesKey`), so they read again only on a change.
+  // A thread's folders are kept as one value while their content holds (`threadFoldersKey`), so they read again only on a change.
   const folders = place?.folders ?? NO_FOLDERS;
   useEffect(() => {
     if (written.length === 0 || device === null) return undefined;

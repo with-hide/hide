@@ -8,6 +8,7 @@
 
 import os from "node:os";
 import { HAS_LOGIN_SHELL } from "./cli";
+import type { FeedOverride } from "./updater";
 import { isAbsolute } from "./wirePath";
 
 export type EnvKey = {
@@ -92,9 +93,16 @@ export const ENV_REGISTRY: readonly EnvKey[] = [
   {
     key: "HIDE_UPDATE_FEED_URL",
     requirement: "optional",
-    shape: "an http or https URL on this machine (127.0.0.1, localhost or [::1]) of a folder holding an update file (latest-mac.yml, latest.yml or latest-linux.yml) and the files it names",
+    shape: "an http or https URL on this machine (127.0.0.1, localhost or [::1]) of a folder holding an update file (latest-mac.yml, latest.yml or latest-linux.yml), its `.sig` and the files it names",
     fallback: "the release `updater.ts` chooses from with-hide/hide's GitHub releases",
-    note: "Points a packaged release build's updater at another feed, for the CI update test (PRD auto-update D-29); the build must still be one that updates itself. The update file's sha512 comes from that same feed, so setting it trusts whoever serves the feed with what the app installs; the host logs `update.feed_override` at launch whenever it is set",
+    note: "Points a packaged release build's updater at another feed, for the CI update test (PRD auto-update D-29); the build must still be one that updates itself, and the feed's update must be signed with the key HIDE_UPDATE_FEED_KEY names beside it; the host logs `update.feed_override` at launch whenever it is set",
+  },
+  {
+    key: "HIDE_UPDATE_FEED_KEY",
+    requirement: "optional",
+    shape: "an Ed25519 public key as base64 SPKI, set together with HIDE_UPDATE_FEED_URL",
+    fallback: "none: the app reads GitHub's releases and checks them against the two keys built into it (`scripts/update-signature.mjs`)",
+    note: "The one key an update of that feed on this machine must be signed with, so the CI update test signs its feed with a key it throws away and the app checks it as it checks a release. It never applies to a GitHub release. Setting it takes this account's environment and a server on this machine, which already is running code as this account",
   },
   {
     key: "HIDE_RELEASES_FILE",
@@ -102,6 +110,13 @@ export const ENV_REGISTRY: readonly EnvKey[] = [
     shape: "an absolute path to a releases file in the shape of web/src/releases.json",
     fallback: "the releases file built into the app (`whatsNew.ts`)",
     note: "Points the window after an update and the update history at another releases file, for tests and live checks of a candidate app; the host logs `whats_new.file_override` at launch whenever it is set",
+  },
+  {
+    key: "HIDE_AGENT_DESKTOP_PATH",
+    requirement: "optional",
+    shape: "absolute path of an executable agent-desktop",
+    fallback: "the packaged app's own `agent-desktop` beside its other programs, or, run unpackaged, the copy `desktop/scripts/agent-desktop.mjs` fetched into `desktop/vendor/agent-desktop/<platform>-<arch>/`",
+    note: "Names the screen reader Ask with a hotkey runs (`ask/agentDesktop.ts`), for a live check of a candidate against another build; contracts/agent-desktop.json pins the one the app ships",
   },
   {
     key: "PATH",
@@ -118,9 +133,11 @@ export type DesktopEnv = {
   /** A language tag standing in for the system's; null on a normal launch. */
   systemLanguage: string | null;
   /** Another update feed than with-hide/hide's releases; null on a normal launch. */
-  updateFeedUrl: string | null;
+  updateFeed: FeedOverride | null;
   /** Another releases file than the one built in; null on a normal launch. */
   releasesFile: string | null;
+  /** Another agent-desktop than the app's own; null on a normal launch. */
+  agentDesktopPath: string | null;
   /** The login shell; null on Windows, and where neither SHELL nor the user database names one. */
   shell: string | null;
   home: string;
@@ -171,19 +188,28 @@ export function loadEnv(source: Record<string, string | undefined>): DesktopEnv 
       problems.push({ key, kind: "not an http or https URL" });
       return null;
     }
-    // Only a feed on this machine: what it serves is installed unsigned on Windows and Linux.
+    // Only a feed on this machine: it may name the key its update is signed with.
     if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
       problems.push({ key, kind: "not a loopback address" });
       return null;
     }
     return value;
   };
+  const updateFeed = (): FeedOverride | null => {
+    const url = feed("HIDE_UPDATE_FEED_URL");
+    const publicKey = source.HIDE_UPDATE_FEED_KEY || null;
+    // Each is nothing without the other: a feed whose key nobody told could only be refused, and a key never applies to a release.
+    if ((publicKey === null) !== !source.HIDE_UPDATE_FEED_URL) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "must be set together with HIDE_UPDATE_FEED_URL" });
+    else if (publicKey !== null && !/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/.test(publicKey)) problems.push({ key: "HIDE_UPDATE_FEED_KEY", kind: "not an Ed25519 public key" });
+    return url === null || publicKey === null ? null : { url, publicKey };
+  };
   const env: DesktopEnv = {
     cliPath: absolute("HIDE_CLI_PATH"),
     userDataDir: absolute("HIDE_DESKTOP_USER_DATA_DIR"),
     systemLanguage: source.HIDE_DESKTOP_SYSTEM_LANGUAGE || null,
-    updateFeedUrl: feed("HIDE_UPDATE_FEED_URL"),
+    updateFeed: updateFeed(),
     releasesFile: absolute("HIDE_RELEASES_FILE"),
+    agentDesktopPath: absolute("HIDE_AGENT_DESKTOP_PATH"),
     shell: HAS_LOGIN_SHELL ? (absolute("SHELL") ?? accountShell()) : null,
     home: (process.platform === "win32" ? absolute("USERPROFILE") : absolute("HOME")) ?? os.userInfo().homedir,
     localAppData: windows("LOCALAPPDATA"),

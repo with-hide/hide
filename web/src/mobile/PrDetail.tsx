@@ -22,13 +22,13 @@ import { checkSummary, splitFiles } from "../prCardModel";
 import { PR_LOOK } from "../prMark";
 import { approvalCount, prReview } from "../prReview";
 import { agentProductName } from "../agentAdapters";
-import { askMerge, cancelMerge, confirmMerge, lookAgainPr, openDelegate, openDetail } from "./connection";
+import { askMerge, cancelMerge, confirmMerge, goBack, lookAgainPr, openDelegate, openDetail } from "./connection";
 import { PageHead } from "./layout";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { PrDelegateSheet } from "./PrDelegateSheet";
 import { prActions, prGroupOf, prHostOf, prOf, settled } from "./prModel";
 import { noticeText, type AgentKey, type PhonePr, type PhonePrProject } from "./protocol";
-import { agentOf, closePr, usePhone } from "./store";
+import { agentOf, closePr, outOfReach, usePhone } from "./store";
 
 export function PrDetail() {
   const pr = usePhone((s) => prOf(s.prs?.items ?? null, s.prOpen));
@@ -39,16 +39,14 @@ export function PrDetail() {
 
 function Page({ pr }: { pr: PhonePr }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
   const projects = usePhone((s) => s.prs?.projects ?? []);
-  const dim = unreachable && !connected;
+  const dim = usePhone(outOfReach);
   const project = projects.find((candidate) => candidate.id === pr.project) ?? null;
   const base = pr.base_branch ?? "";
   return (
     <main className="flex h-full flex-col" data-phone-pr-page={pr.key} data-phone-pr-head={pr.card?.head ?? undefined}>
       <PageHead
-        back={{ label: t("mobile.prs.title"), onClick: closePr, tag: "prs" }}
+        back={{ label: t("mobile.prs.title"), onClick: () => goBack(closePr), tag: "prs" }}
         title={<span data-phone-pr-number="true">{pullLabel(pr)}</span>}
         line={
           <span className="min-w-0 font-mono wrap-anywhere" data-phone-pr-branch="true">
@@ -69,14 +67,9 @@ function Page({ pr }: { pr: PhonePr }) {
           </a>
         }
       />
-      {dim ? (
-        <div role="status" className="flex items-center gap-sm px-lg py-sm text-body text-subtle-foreground" data-phone-unreachable="true">
-          <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-          <span><OfflineText /></span>
-        </div>
-      ) : null}
+      <ConnectionLine className="px-lg" />
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        <h2 className="pt-lg break-keep text-headline font-semibold text-foreground wrap-anywhere" data-phone-pr-title="true">{pr.title}</h2>
+        <h2 className="pt-lg break-keep text-headline font-semibold text-foreground" data-phone-pr-title="true">{pr.title}</h2>
         <StatePill pr={pr} />
         {project && (project.device_label || projects.length > 1) ? (
           <p className="mt-xs text-body text-muted-foreground">{project.device_label ? `${project.device_label} · ${project.label}` : project.label}</p>
@@ -89,7 +82,7 @@ function Page({ pr }: { pr: PhonePr }) {
           <Files pr={pr} />
         </div>
       </div>
-      <Buttons pr={pr} projects={projects} connected={connected} />
+      <Buttons pr={pr} projects={projects} reachable={!dim} />
       <MergeSheet />
       <PrDelegateSheet />
     </main>
@@ -113,8 +106,8 @@ function StatePill({ pr }: { pr: PhonePr }) {
 function TableRow({ name, value, mark, className }: { name: ReactNode; value: ReactNode; mark?: Record<string, string | number>; className?: string }) {
   return (
     <div className={cn("flex min-h-(--size-touch-target) items-center justify-between gap-md border-b border-border px-lg py-sm text-body", className)} {...mark}>
-      <span className="min-w-0 break-keep text-muted-foreground wrap-anywhere">{name}</span>
-      <span className="min-w-0 break-keep text-right wrap-anywhere">{value}</span>
+      <span className="min-w-0 break-keep text-muted-foreground">{name}</span>
+      <span className="min-w-0 break-keep text-right">{value}</span>
     </div>
   );
 }
@@ -123,8 +116,9 @@ function TableRow({ name, value, mark, className }: { name: ReactNode; value: Re
 function Agents({ pr }: { pr: PhonePr }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
+  const folded = usePhone((s) => s.folded);
   const rows = pr.agents.flatMap((key) => {
-    const agent = agentOf(groups, key);
+    const agent = agentOf(groups, key, folded);
     return agent ? [agent] : [];
   });
   if (rows.length === 0) return null;
@@ -258,7 +252,7 @@ function Lines({ additions, deletions }: { additions: number; deletions: number 
  * the desktop card would not allow it, and while the phone cannot reach the
  * Mac; what the last merge did stands under the buttons.
  */
-function Buttons({ pr, projects, connected }: { pr: PhonePr; projects: readonly PhonePrProject[]; connected: boolean }) {
+function Buttons({ pr, projects, reachable }: { pr: PhonePr; projects: readonly PhonePrProject[]; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const pending = usePhone((s) => s.prPending?.key === pr.key);
   const notice = usePhone((s) => (s.prNotice?.key === pr.key ? s.prNotice.notice : null));
@@ -266,7 +260,7 @@ function Buttons({ pr, projects, connected }: { pr: PhonePr; projects: readonly 
   const view = prActions(pr, prHostOf(pr, projects));
   if (!view.open || (!view.mergeShown && !view.handover)) return null;
   const why = view.why;
-  const canAsk = connected && view.head !== null && !view.working && !view.repeats && !pending;
+  const canAsk = reachable && view.head !== null && !view.working && !view.repeats && !pending;
   const showWhy = why !== null && !(why.key === "ci" && pr.work?.check_counts);
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-md pb-md">
@@ -274,7 +268,7 @@ function Buttons({ pr, projects, connected }: { pr: PhonePr; projects: readonly 
         {showWhy ? (
           <p className="text-body text-muted-foreground" data-phone-pr-merge-why={why.key}>{t(`work.card.why.${why.key}`, { count: why.count, base: why.base, host: pullHost(pr).name })}</p>
         ) : null}
-        <WriteLine pr={pr} connected={connected} />
+        <WriteLine pr={pr} reachable={reachable} />
         {notice ? <p role="alert" className="text-body text-warning" data-phone-pr-notice="true">{noticeText(t, notice, { noun: t(pullHost(pr).noun) })}</p> : null}
         {delegated ? <p role="status" className="text-body text-pr-mergeable" data-phone-pr-delegated="true">{t("mobile.prs.delegated")}</p> : null}
         <div className="flex gap-sm">
@@ -292,7 +286,7 @@ function Buttons({ pr, projects, connected }: { pr: PhonePr; projects: readonly 
           {view.handover ? (
             <Button
               variant="secondary"
-              disabled={!connected}
+              disabled={!reachable}
               onClick={() => openDelegate(pr.key)}
               className="h-(--size-touch-target) flex-1 rounded-lg text-title"
               data-phone-pr-delegate="true"
@@ -307,7 +301,7 @@ function Buttons({ pr, projects, connected }: { pr: PhonePr; projects: readonly 
 }
 
 /** What the last merge did, in one line under the reason, as the desktop card says it (B42, B43). */
-function WriteLine({ pr, connected }: { pr: PhonePr; connected: boolean }) {
+function WriteLine({ pr, reachable }: { pr: PhonePr; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const write = pr.card?.write ?? null;
   if (!write) return null;
@@ -319,8 +313,8 @@ function WriteLine({ pr, connected }: { pr: PhonePr; connected: boolean }) {
   const reason = write.reason ?? "failed";
   return (
     <p role="alert" className="flex flex-wrap items-center gap-sm text-body text-warning" data-phone-pr-write="failed" data-phone-pr-write-reason={reason}>
-      <span className="min-w-0 break-keep wrap-anywhere">{t(`work.card.fail.${reason}`, { base: pr.base_branch ?? "", host: pullHost(pr).name })}</span>
-      <Button size="sm" variant="secondary" className="min-h-(--size-touch-target)" disabled={!connected || pr.card?.reading === true} onClick={lookAgainPr} data-phone-pr-look-again="true">
+      <span className="min-w-0 break-keep">{t(`work.card.fail.${reason}`, { base: pr.base_branch ?? "", host: pullHost(pr).name })}</span>
+      <Button size="sm" variant="secondary" className="min-h-(--size-touch-target)" disabled={!reachable || pr.card?.reading === true} onClick={lookAgainPr} data-phone-pr-look-again="true">
         {t("work.card.lookAgain")}
       </Button>
     </p>
@@ -336,7 +330,7 @@ function MergeSheet() {
   const { t } = useInterfaceTranslation();
   const confirm = usePhone((s) => s.prConfirm);
   const pr = usePhone((s) => (s.prConfirm ? prOf(s.prs?.items ?? null, s.prConfirm.key) : null));
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const open = confirm !== null && pr !== null;
   const base = pr?.base_branch ?? "";
   const words = pullWords(pr ?? { number: 0 });
@@ -351,10 +345,10 @@ function MergeSheet() {
         data-phone-pr-confirm={confirm?.queue ? "queue" : "merge"}
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
-        <SheetTitle className="break-keep text-headline wrap-anywhere">{t(confirm?.queue ? "mobile.prs.confirm.queue" : "mobile.prs.confirm.merge", { ...words, base })}</SheetTitle>
+        <SheetTitle className="break-keep text-headline">{t(confirm?.queue ? "mobile.prs.confirm.queue" : "mobile.prs.confirm.merge", { ...words, base })}</SheetTitle>
         <SheetDescription className="font-mono text-body text-muted-foreground">{detail}</SheetDescription>
         <div className="flex flex-col gap-sm">
-          <Button disabled={!connected} onClick={confirmMerge} className="h-(--size-touch-target) w-full rounded-lg text-title font-semibold" data-phone-pr-confirm-yes="true">
+          <Button disabled={away} onClick={confirmMerge} className="h-(--size-touch-target) w-full rounded-lg text-title font-semibold" data-phone-pr-confirm-yes="true">
             {t(confirm?.queue ? "work.card.confirm.doQueue" : "work.card.confirm.doMerge", words)}
           </Button>
           <Button variant="secondary" onClick={cancelMerge} className="h-(--size-touch-target) w-full rounded-lg text-title" data-phone-pr-confirm-no="true">

@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, MAX_THREAD_FOLDERS, threadPlaces, writtenPaths } from "./answerPaths";
+import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, MAX_THREAD_FOLDERS, threadFolders, writtenPaths } from "./answerPaths";
 import type { DeskOutput } from "./desk";
 import { requestFileBytesWithTotal } from "./fileBytes";
-import { hostBridge, type ProbedPath } from "./host";
+import { pathHost, type ProbedPath } from "./host";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { clearProbeCache } from "./terminalLinkProvider";
 
 vi.mock("./fileBytes", () => ({ requestFileBytesWithTotal: vi.fn() }));
-vi.mock("./host", async (original) => ({ ...(await original<typeof import("./host")>()), hostBridge: vi.fn() }));
+vi.mock("./host", async (original) => ({ ...(await original<typeof import("./host")>()), pathHost: vi.fn() }));
 
 /** The spellings `text` writes, as the chips would cover them. */
 const spelled = (text: string) => writtenPaths(text).map((one) => [text.slice(one.from, one.to), one.written]);
@@ -54,7 +54,7 @@ describe("findAnswerPaths", () => {
     clearProbeCache();
     probe.mockClear();
     useShellStore.setState({ rest });
-    vi.mocked(hostBridge).mockReturnValue({ probePaths: probe } as never);
+    vi.mocked(pathHost).mockReturnValue({ probePaths: probe } as never);
     vi.mocked(requestFileBytesWithTotal).mockReset().mockImplementation(async (path) => {
       if (!files.has(path)) throw new Error("not_found");
       return { bytes: new Uint8Array([1]), total: 10 };
@@ -81,14 +81,14 @@ describe("findAnswerPaths", () => {
 
   // Operator's install 2026-12-04: a thread that started no session, whose bot opened
   // /work/hide/course/materials/part1/deck.html (a plain folder inside the checkout /work/hide) and wrote
-  // `materials/part1/deck.html`, relative to where it worked: the thread lists that checkout's project, and the path is a chip.
-  // The View is on Hide Bot's desk, so the core names the desk's key as its checkout (`view_output`), not a folder.
-  it("reads a bot's relative path under the folders of a file it opened in the thread, and lists that file's project", async () => {
+  // `materials/part1/deck.html`, relative to where it worked: the path is a chip. The core records that checkout's
+  // project on the thread (its row's `projects`); the View is on Hide Bot's desk, so the core names the desk's key as
+  // its checkout (`view_output`), not a folder.
+  it("reads a bot's relative path under the folders of a file it opened in the thread", async () => {
     const opened: DeskOutput = { id: "d1", kind: "page", label: "deck.html", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "hide:desk", path: "/work/hide/course/materials/part1/deck.html", url: null };
-    const places = threadPlaces(rest, [], [opened]);
-    expect(places.projects).toEqual([{ id: "w1", label: "hide" }]);
-    expect(places.folders.map((folder) => folder.cwd)).toEqual(["/work/hide/course/materials/part1", "/work/hide/course/materials", "/work/hide/course", "/work/hide"]);
-    const found = await findAnswerPaths(["materials/part1/deck.html", "materials/gone.html"], { device: "core", cwd: null, folders: places.folders }, rest, "core");
+    const folders = threadFolders(rest, [{ id: "w1", label: "hide" }], [opened]);
+    expect(folders.map((folder) => folder.cwd)).toEqual(["/work/hide/course/materials/part1", "/work/hide/course/materials", "/work/hide/course", "/work/hide"]);
+    const found = await findAnswerPaths(["materials/part1/deck.html", "materials/gone.html"], { device: "core", cwd: null, folders }, rest, "core");
     expect([...found]).toEqual([["materials/part1/deck.html", { kind: "project", path: "/work/hide/course/materials/part1/deck.html", device: "core", root: "/work/hide" }]]);
   });
 
@@ -97,9 +97,9 @@ describe("findAnswerPaths", () => {
   // spelled from the root as registered, and the bot's relative path is read under them.
   it("gives a Windows file opened in another case than its checkout the folders between it and the root", async () => {
     const opened: DeskOutput = { id: "d4", kind: "page", label: "deck.html", thumb: null, seen: true, pr_state: null, device_id: "winbox", checkout: "hide:desk", path: "c:/src/repo/course/materials/part1/deck.html", url: null };
-    const places = threadPlaces(rest, [], [opened]);
-    expect(places.folders).toEqual(["C:/src/repo/course/materials/part1", "C:/src/repo/course/materials", "C:/src/repo/course", "C:/src/repo"].map((cwd) => ({ device: "winbox", cwd })));
-    const found = await findAnswerPaths(["materials/part1/deck.html"], { device: "core", cwd: null, folders: places.folders }, rest, "core");
+    const folders = threadFolders(rest, [], [opened]);
+    expect(folders).toEqual(["C:/src/repo/course/materials/part1", "C:/src/repo/course/materials", "C:/src/repo/course", "C:/src/repo"].map((cwd) => ({ device: "winbox", cwd })));
+    const found = await findAnswerPaths(["materials/part1/deck.html"], { device: "core", cwd: null, folders }, rest, "core");
     expect([...found]).toEqual([["materials/part1/deck.html", { kind: "project", path: "C:/src/repo/course/materials/part1/deck.html", device: "winbox", root: "C:/src/repo" }]]);
   });
 
@@ -108,11 +108,11 @@ describe("findAnswerPaths", () => {
   it("keeps every checkout root when a deep file fills the folder cap, and skips a View with no absolute path", () => {
     const deep: DeskOutput = { id: "d2", kind: "doc", label: "x.md", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "hide:desk/thread/10", path: "/work/hide/a/b/c/d/e/f/g/h/i/x.md", url: null };
     const loose: DeskOutput = { ...deep, id: "d3", checkout: null, path: "relative/x.md" };
-    const places = threadPlaces(rest, [{ id: "w2", label: "repo" }], [deep, loose]);
-    expect(places.folders).toHaveLength(MAX_THREAD_FOLDERS);
-    expect(places.folders[0]!.cwd).toBe("/work/hide/a/b/c/d/e/f/g/h/i");
-    expect(places.folders).toContainEqual({ device: "core", cwd: "/work/hide" });
-    expect(places.folders).toContainEqual({ device: "deepbox", cwd: "/home/me/repo" });
+    const folders = threadFolders(rest, [{ id: "w2", label: "repo" }], [deep, loose]);
+    expect(folders).toHaveLength(MAX_THREAD_FOLDERS);
+    expect(folders[0]!.cwd).toBe("/work/hide/a/b/c/d/e/f/g/h/i");
+    expect(folders).toContainEqual({ device: "core", cwd: "/work/hide" });
+    expect(folders).toContainEqual({ device: "deepbox", cwd: "/home/me/repo" });
   });
 
   it("makes a file of this computer outside every project an outside chip, and one a symlink leads into a project that project's file", async () => {

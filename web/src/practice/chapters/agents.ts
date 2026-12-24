@@ -19,24 +19,23 @@ export default chapter<AgentsModel>({
   version: 1,
   since: "1.2.5",
   world: AGENTS_WORLD,
-  quest: true,
   preview: "rows",
   steps: [
     // Hide's own split starts a second terminal beside the first; an agent is started in it as in any terminal.
-    { id: "beside", quest: true, target: pane(LEAD), side: "inside", command: "split_right", done: besideLead },
+    { id: "beside", quest: true, target: pane(LEAD), command: "split_right", done: besideLead },
     // Any words ask the lead for a reviewer: it starts one in a tab of its own, an agent of its own.
-    { id: "words", quest: true, target: pane(LEAD), side: "inside", gesture: say(LEAD, "Start a reviewer for the checkout fix"), done: (model) => model.stage >= 1 },
+    { id: "words", quest: true, target: pane(LEAD), gesture: say(LEAD, "Start a reviewer for the checkout fix"), done: (model) => model.stage >= 1 },
     // The docs agent finishes into Unread while the reviewer asks into Needs You.
-    { id: "arrives", target: "[data-task-list]", side: "right", wait: true, done: (model) => model.stage >= 3 },
-    { id: "ask", quest: true, target: row(REV), side: "right", gesture: { click: true }, done: (model) => model.looked || model.stage >= 4 },
-    { id: "answer", quest: true, target: pane(REV), side: "inside", gesture: say(REV, "Yes, run it"), done: (model) => model.stage >= 4 },
-    { id: "finishes", target: row(REV), side: "right", wait: true, done: (model) => model.stage >= 5 },
+    { id: "arrives", target: "[data-task-list]", wait: true, done: (model) => model.stage >= 3 },
+    { id: "ask", quest: true, target: row(REV), gesture: { click: true }, done: (model) => model.looked || model.stage >= 4 },
+    { id: "answer", quest: true, target: pane(REV), gesture: say(REV, "Yes, run it"), done: (model) => model.stage >= 4 },
+    { id: "finishes", target: row(REV), wait: true, done: (model) => model.stage >= 5 },
     // The reviewer is finished, so closing it asks nothing; Reopen closed tab brings it back with its conversation, its View still waiting.
-    { id: "close", quest: true, target: pane(REV), side: "inside", command: "close_tab", done: (model) => model.closed.length > 0 },
-    { id: "reopen", quest: true, target: "[data-agent-area]", side: "inside", command: "reopen_closed_tab", done: reopenedAsClosed },
-    { id: "switch", quest: true, target: "[data-agent-area]", side: "inside", command: "recent_area_tab", done: (model) => model.switched && !inReviewer(model) },
+    { id: "close", quest: true, target: pane(REV), command: "close_tab", done: (model) => model.closed.length > 0 },
+    { id: "reopen", quest: true, target: "[data-agent-area]", command: "reopen_closed_tab", done: reopenedAsClosed },
+    { id: "switch", quest: true, target: "[data-agent-area]", command: "recent_area_tab", done: (model) => model.switched && !inReviewer(model) },
     // The file under the row marked 볼 것 opens in focus mode beside the agent that opened it; the row goes to the agent only.
-    { id: "look", quest: true, target: REVIEWER_CHIP, side: "right", gesture: { click: true }, done: (model) => model.viewed },
-    { id: "changes", quest: true, target: '[data-lane-tool="explorer"]', side: "left", command: "toggle_lane_explorer", done: showsExplorer },
+    { id: "look", quest: true, target: REVIEWER_CHIP, gesture: { click: true }, done: (model) => model.viewed },
+    { id: "changes", quest: true, target: '[data-lane-tool="explorer"]', command: "toggle_lane_explorer", done: showsExplorer },
   ],
 });

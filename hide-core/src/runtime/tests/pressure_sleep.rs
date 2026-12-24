@@ -95,10 +95,7 @@ fn pressure(runtime: &mut Runtime, level: Result<MemoryPressure, String>, now: u
     runtime.ingest_memory_pressure(
         None,
         PressureReading {
-            answer: level.map(|level| PressureAnswer {
-                level,
-                source: PressureSource::System,
-            }),
+            answer: level.map(|level| PressureAnswer::level(level, PressureSource::System)),
             read_at_unix_ms: now,
         },
     );

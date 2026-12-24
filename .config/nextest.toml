@@ -37,6 +37,18 @@ path = "junit.xml"
 filter = 'binary_id(hided::it) & test(/^remote_delivery::/)'
 slow-timeout = { period = "60s", terminate-after = 4 }
 
+# A paired machine that goes away (hided/tests/it/pairing/away.rs) is waited
+# for through two absences, and the second, a sleep, first waits out the
+# peer connection's idle timeout before its window starts. With 45 s windows
+# it ran 211 s on an M-series Mac, a 25 s pause for a local screen capture
+# included, and on the Linux runner it was still in its second absence when
+# the default guard ended it at 120 s (2026-12-10).
+# With 30 s windows it took 102 to 109 s there in 10 runs; it is ended at
+# 240 s, and two hung attempts still end inside its step's 20-minute limit.
+[[profile.ci.overrides]]
+filter = 'binary_id(hided::it) & test(/^pairing::away::/)'
+slow-timeout = { period = "60s", terminate-after = 4 }
+
 # A Windows core's ssh walks (hided/tests/it/windows_ssh_device.rs) send
 # this build's programs over the runner's loopback ssh, uncompressed through
 # `ssh.exe`'s input, at 4 to 10 MiB/s (300 MiB for the Linux walk). In their
@@ -70,3 +82,20 @@ success-output = "final"
 [[profile.ci.overrides]]
 filter = 'binary_id(hide-holder::it) & (test(/^memory::/) | test(/^idle::/) | test(/^meaning::a_color_question/))'
 success-output = "final"
+
+# macOS checks a new executable at its first start, one at a time for the
+# whole machine (docs/testing/rust-tests.md, rule 8). On the Mac mini a debug
+# `hided` of 499 MB took 7 s as the clone `fs::copy` makes and 3 s
+# re-signed (2026-12-24). Most tests of these modules start one to three fresh
+# copies of it, so side by side they waited for each other past the 30 s a core
+# update gives a new core, and everything else that started a new file waited
+# behind all of them. The checks take turns whatever the tests do, so running
+# these one at a time costs little. A stripped copy (`support/shipped.rs`) took
+# 2 s and stays out.
+[test-groups]
+macos-new-hided = { max-threads = 1 }
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'binary_id(hided::it) & test(/^(always_on_update|bot_at_work|connect_build)::/)'
+test-group = 'macos-new-hided'

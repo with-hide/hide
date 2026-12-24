@@ -5,7 +5,7 @@
 // page. Runs on an isolated engine and hided, either engine; the operator's is
 // never touched.
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
@@ -69,6 +69,14 @@ async function openStack(page: Page, files: Record<string, Buffer | string>): Pr
 function close({ daemon, engine }: Stack): void {
   daemon.stop();
   engine.stop();
+}
+
+/**
+ * The page a link opens, kept off the network: a test runner with no way out commits Chromium's error page in the new
+ * tab as soon as the address fails, so a tab read after that names `chrome-error://` instead of the address it opened.
+ */
+async function answerLinks(context: BrowserContext): Promise<void> {
+  await context.route("https://example.com/**", (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));
 }
 
 test.describe.configure({ timeout: 90_000 });
@@ -189,9 +197,11 @@ test("a Markdown link opens on modifier-click only, and a plain click places the
     expect(context.pages()).toHaveLength(1);
     await page.locator(".cm-content").getByText("end").click();
     await expect(link).toHaveText("the site");
+    await answerLinks(context);
     const opened = context.waitForEvent("page");
     await link.click({ modifiers: ["ControlOrMeta"] });
-    expect((await opened).url()).toContain("example.com");
+    const tab = await opened;
+    await expect.poll(() => tab.url()).toBe("https://example.com/x");
   } finally {
     close(stack);
   }
@@ -289,9 +299,11 @@ test("a table draws as a header row and wrapping cells inside the column, its li
 
     // A link in a cell opens on modifier-click only and the table stays drawn: a web address in the browser, a relative file as a tab.
     const link = table.locator("a", { hasText: "지금" });
+    await answerLinks(context);
     const opened = context.waitForEvent("page");
     await link.click({ modifiers: ["ControlOrMeta"] });
-    expect((await opened).url()).toContain("example.com/now");
+    const tab = await opened;
+    await expect.poll(() => tab.url()).toBe("https://example.com/now");
     await table.locator("a", { hasText: "노트" }).click({ modifiers: ["ControlOrMeta"] });
     await expect(page.locator('[data-view-tab-bar] [role="tab"][aria-selected="true"]')).toHaveAttribute("aria-label", /\/notes\.md/);
     await page.locator(`[data-explorer-row="${stack.repo}/table.md"]`).click();
@@ -305,6 +317,27 @@ test("a table draws as a header row and wrapping cells inside the column, its li
     await below.click();
     await expect(table).toBeVisible();
     expect(later).toEqual([]);
+  } finally {
+    close(stack);
+  }
+});
+
+test("a table word no line can break scrolls inside the table, and every other line keeps wrapping at the column", async ({ page }) => {
+  const words = "에이전트가 남긴 긴 문장이 한 줄로 이어지면 화면 폭을 넘는지 봅니다. ".repeat(12);
+  const stack = await openStack(page, { "wide.md": `${words}\n\n| a | b |\n| --- | --- |\n| ${"z".repeat(200)} | 짧음 |\n\n${words}\n` });
+  try {
+    await page.locator(`[data-explorer-row="${stack.repo}/wide.md"]`).click();
+    const scroller = page.locator(".cm-md-table > div");
+    await expect(page.locator(".cm-md-table table")).toBeVisible({ timeout: 20_000 }); // wait-ok: the Markdown language pack loading before the first Live draw
+    // The table holds the word in its own box, which scrolls sideways.
+    expect(await scroller.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+    // The page itself never scrolls sideways, and a paragraph's lines end inside the column.
+    const body = page.locator(".cm-scroller").first();
+    expect(await body.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    const column = (await body.boundingBox())!;
+    const paragraph = (await page.locator(".cm-content > .cm-line", { hasText: "에이전트가" }).first().boundingBox())!;
+    expect(paragraph.x + paragraph.width).toBeLessThanOrEqual(column.x + column.width + 1);
+    await screenshot(page, "markdown-table-wide-word");
   } finally {
     close(stack);
   }

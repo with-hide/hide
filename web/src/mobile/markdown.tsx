@@ -12,7 +12,8 @@
 // record-card-readability D-11, B19, B20): the HTML GitHub draws in a body
 // (folded details, pictures, line breaks, emphasis, code, keys, sub and
 // superscript, links to http and https) becomes those elements, and so do
-// Markdown's own pictures. Each tag is read on its own against an
+// Markdown's own pictures. A picture is a link to its own address, as GitHub
+// draws it, unless it stands in a link, which it then is part of. Each tag is read on its own against an
 // allow-list and built as a React element, never inserted as markup; a tag
 // that is not on the list, or carries an attribute or an address that is not,
 // stays as the text it was, and an HTML comment is not drawn.
@@ -27,15 +28,14 @@
 // muted line saying why.
 
 import type { SyntaxNode } from "@lezer/common";
-import { GFM, parser } from "@lezer/markdown";
-import { Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CodeBlock, INLINE_CODE } from "../components/code-block";
 import { bareAddress, enclosingLink, fenceLanguage, linkAddress } from "../editor/markdownLive";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { LinkOpenContext } from "../linkOpen";
 import { drawMermaid, isMermaidInfo, showMermaidSvg, watchPalette, type MermaidDrawing } from "../markdownMermaid";
+import { markdownSyntax } from "../markdownSyntax";
 import { appHost } from "./appHost";
-const markdown = parser.configure(GFM);
 
 /** The syntax the drawing stands in for: `**`, `#`, `-`, `>`, backticks, brackets, pipes, a fence's language. */
 const MARKS = new Set(["EmphasisMark", "CodeMark", "HeaderMark", "ListMark", "QuoteMark", "LinkMark", "StrikethroughMark", "TableDelimiter", "CodeInfo"]);
@@ -64,7 +64,31 @@ type Source = { text: string; html: boolean; link: LinkRule; parts: readonly Inl
  * own rule, which keeps a relative file for its modifier-click to open.
  */
 export function renderMarkdown(text: string, options: { html?: boolean; link?: LinkRule; parts?: readonly InlinePart[] } = {}): ReactNode {
-  return blocks(markdown.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
+  return blocks(markdownSyntax.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
+}
+
+/** A web address in words that are no Markdown, by its offsets in them, and the address a press opens. */
+export type WordsLink = { from: number; to: number; href: string };
+
+/**
+ * The web addresses words hold, found by the parse an answer's words take and kept by the same link rule
+ * (`webAddress`), so words drawn as typed (the operator's, `MarkedWords`) draw each where an answer would draw a
+ * link: a bare address (`https://…`, `www.…`, a mail address), one between `<` and `>`, a link's target; an address in
+ * code or inside a link's words is none.
+ */
+export function wordsLinks(text: string): WordsLink[] {
+  const found: WordsLink[] = [];
+  markdownSyntax.parse(text).iterate({
+    enter: (node) => {
+      if (node.name !== "URL") return;
+      const link = enclosingLink(node.node);
+      if (!link || linkAddress(link)?.from !== node.from) return;
+      const raw = text.slice(node.from, node.to);
+      const href = webAddress(link.name === "Link" ? raw : bareAddress(raw));
+      if (href) found.push({ from: node.from, to: node.to, href });
+    },
+  });
+  return found;
 }
 
 /** A run of plain words, each part's token in it drawn as the part; `at` is where the run starts in the text, which keys each part. */
@@ -227,8 +251,9 @@ function MarkdownTable({ table, source }: { table: SyntaxNode; source: Source })
     return Array.from({ length: columns }, (_, index) => {
       const cell = cells[index] ?? null;
       const align = ALIGN_CLASS[aligns[index] ?? "left"];
+      // Not `break-keep`: a column scrolls the table sideways rather than break a word of prose, so only code, links and addresses break anywhere.
       return (
-        <Cell key={index} className={`px-sm py-xs align-top break-words break-keep [&_a]:wrap-anywhere [&_code]:wrap-anywhere [&_[data-markdown-url]]:wrap-anywhere ${align} ${Cell === "th" ? "font-medium text-subtle-foreground" : ""}`}>
+        <Cell key={index} className={`px-sm py-xs align-top break-words [word-break:keep-all] [&_a]:wrap-anywhere [&_code]:wrap-anywhere [&_[data-markdown-url]]:wrap-anywhere ${align} ${Cell === "th" ? "font-medium text-subtle-foreground" : ""}`}>
           {cell ? inline(cell, cellSource) : null}
         </Cell>
       );
@@ -597,18 +622,41 @@ function element(tag: Tag, children: ReactNode[], key: number): ReactNode {
 
 /**
  * A web link, drawn as the desktop's Live link is (`--file-blue`, underlined): a phone has no hover to reveal it.
+ * The operator's words draw theirs with it too (`MarkedWords`, `wordsLinks`).
  * Where the app draws this text (a pull request's body, a turn's answer), a click opens it by the one link rule
  * (`LinkOpenContext`, docs/ui-behavior/terminal.md, Terminal links); the phone has none, and it leaves for its browser.
  */
-function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
-  const opener = useContext(LinkOpenContext);
-  const open = opener ? (event: MouseEvent<HTMLAnchorElement>) => { event.preventDefault(); opener.open(href, opener.modifier(event)); } : undefined;
-  return <a href={href} title={title} target="_blank" rel="noopener noreferrer" onClick={open} className="text-file-blue underline underline-offset-2" data-markdown-html="a">{children}</a>;
+export function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
+  const open = useLinkPress(href);
+  return (
+    <a href={href} title={title} target="_blank" rel="noopener noreferrer" onClick={open} className="text-file-blue underline underline-offset-2" data-markdown-html="a">
+      <InLink.Provider value>{children}</InLink.Provider>
+    </a>
+  );
 }
 
-/** A picture, which reads its description where it cannot be read (B19). */
+/** Whether the words drawn are a link's, so a picture among them opens that link and is no link of its own. */
+const InLink = createContext(false);
+
+/** A press on a link to `href`, opened by the one link rule where the app gives one (`LinkOpenContext`); the phone's own anchor otherwise. */
+function useLinkPress(href: string): ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined {
+  const opener = useContext(LinkOpenContext);
+  return opener ? (event) => { event.preventDefault(); opener.open(href, opener.modifier(event)); } : undefined;
+}
+
+/**
+ * A picture, which reads its description where it cannot be read (B19). Drawn or as its description, a press opens its
+ * own address as a link does, as GitHub's pictures do, so a screenshot in a pull request's body opens large in a View
+ * beside it, where a picture this card could not load may load in the page's signed-in session; inside a link it is
+ * that link's. The document view's Live text draws its pictures by the same rule (`drawImage`).
+ */
 function Picture({ src, alt, title, width, height }: { src: string; alt: string; title?: string; width?: string; height?: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <span className="text-muted-foreground" data-markdown-html="img-alt">{alt}</span>;
-  return <img src={src} alt={alt} title={title} width={width} height={height} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="inline max-w-full rounded-xs" data-markdown-html="img" />;
+  const inLink = useContext(InLink);
+  const open = useLinkPress(src);
+  const shown = failed
+    ? <span className="text-muted-foreground" data-markdown-html="img-alt">{alt}</span>
+    : <img src={src} alt={alt} title={title} width={width} height={height} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="inline max-w-full rounded-xs" data-markdown-html="img" />;
+  if (inLink) return shown;
+  return <a href={src} target="_blank" rel="noopener noreferrer" onClick={open} data-markdown-html="img-link">{shown}</a>;
 }

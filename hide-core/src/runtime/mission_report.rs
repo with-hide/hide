@@ -265,7 +265,7 @@ impl Runtime {
         let command = letter(
             target,
             &mission.id,
-            &mission.blueprint.title,
+            mission.title(),
             mission.status,
             mission.report.as_deref(),
         );
@@ -324,7 +324,6 @@ impl Runtime {
         mission.origin_report = settled.clone();
         let conductor = mission.conductor.actor.clone();
         self.missions.reports_owed.retain(|owed| owed != id);
-        self.save_missions();
         if let Some(OriginReport::Refused { reason }) = settled {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.report_refused",
@@ -341,7 +340,12 @@ impl Runtime {
                 true,
                 now,
             );
+            // Queued to its store before the book says the report is settled,
+            // not written by then: a kill before the store writes it loses
+            // the notice, and the mission keeps the reason.
+            self.save_owed_notices();
         }
+        self.save_missions();
     }
 }
 
@@ -375,6 +379,7 @@ mod tests {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

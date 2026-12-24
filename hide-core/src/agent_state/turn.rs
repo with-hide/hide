@@ -30,30 +30,65 @@ impl AgentUse {
     }
 }
 
+/// What a tone says; a shell maps each to its own color.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "StatusToneKind"))]
+pub enum ToneKind {
+    Warning,
+    Working,
+    Success,
+    News,
+    #[default]
+    Subtle,
+}
+
 /// Semantic tone; a shell chooses its existing color token and opacity.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StatusTone"))]
 pub struct Tone {
-    pub kind: &'static str,
+    pub kind: ToneKind,
     pub read: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct TabState {
     pub mark_tone: Tone,
 }
 
-/// A row's second line. `mode` says why it is on screen and how the shell
-/// words it: `request` (an ask or a block's cause, until it is resolved),
-/// `news` (unread), `waiting` (an in-progress row's sentence, or, with no
-/// text, its proven cause the shell words), `kept` (the work left or the
-/// unproven wait of a read stop, at rest and subdued), `quiet` (shown only on
-/// the selected or hovered row), `vanished` (the awaited work died with its
-/// process), and `checks_passed` or `checks_failed` (the checks the row waited
-/// on ended). The shell words the empty-text modes in the operator's language.
+/// Why a row's second line is on screen, and so how the shell words it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LineMode {
+    /// An ask or a block's cause, until it is resolved.
+    Request,
+    /// Unread.
+    News,
+    /// An in-progress row's sentence, or, with no text, its proven cause the
+    /// shell words.
+    Waiting,
+    /// The work left or the unproven wait of a read stop, at rest and subdued.
+    Kept,
+    /// Shown only on the selected or hovered row.
+    Quiet,
+    /// The awaited work died with its process.
+    Vanished,
+    /// The checks the row waited on passed.
+    ChecksPassed,
+    /// The checks the row waited on failed.
+    ChecksFailed,
+}
+
+/// A row's second line. The shell words the modes with no text in the
+/// operator's language.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRowLine"))]
 pub struct RowLine {
     pub text: String,
-    pub mode: &'static str,
+    pub mode: LineMode,
     pub tone: Tone,
     /// The pull request a `checks` wait or a checks end names.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,7 +100,7 @@ pub struct RowLine {
 }
 
 impl RowLine {
-    fn new(text: &str, mode: &'static str, tone: Tone) -> Self {
+    fn new(text: &str, mode: LineMode, tone: Tone) -> Self {
         Self {
             text: text.to_owned(),
             mode,
@@ -76,10 +111,59 @@ impl RowLine {
     }
 }
 
+/// How a row stands in the tree a close would take with it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SubtreeState {
+    Working,
+    Unknown,
+    Waiting,
+    Unread,
+    #[default]
+    Quiet,
+}
+
+/// Which count of a scope a row is in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Bucket {
+    Turn,
+    Working,
+    Delegating,
+    #[default]
+    Resting,
+}
+
+/// The colour a search hit of the row takes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SearchTone {
+    Attention,
+    Working,
+    Done,
+    #[default]
+    Muted,
+}
+
+/// How the map draws the line that leads to the row.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    Question,
+    Working,
+    #[default]
+    Idle,
+}
+
 /// The decisions formerly repeated by each row, search, graph and board.
 /// Surface differences are intentional: a waiting root has a working mark
 /// but its chip still follows its own axes, and every demand remains visible.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentState"))]
 pub struct RowState {
     pub session: super::sessions::Row,
     pub attention: bool,
@@ -94,11 +178,11 @@ pub struct RowState {
     pub mark_tone: Tone,
     pub line: Option<RowLine>,
     pub branch_badge: Option<String>,
-    pub bucket: &'static str,
+    pub bucket: Bucket,
     pub attention_rank: u8,
-    pub search_tone: &'static str,
-    pub subtree: &'static str,
-    pub link: &'static str,
+    pub search_tone: SearchTone,
+    pub subtree: SubtreeState,
+    pub link: LinkState,
     pub link_rank: u8,
     pub verb: RequestVerb,
     pub request_todo: bool,
@@ -110,7 +194,7 @@ pub struct RowState {
     /// Every ask a Needs You row stands for, each as a key that stays the
     /// same for as long as that ask stands, whatever the row's read or group
     /// does meanwhile (`ask_keys`): the row is announced only for an ask it
-    /// has not stood with (`push::Transitions`). A Done row stands for the
+    /// has not stood with (`push::TurnRow::asks`). A Done row stands for the
     /// turn that finished, by its number, so each turn is announced once.
     /// Empty elsewhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -124,7 +208,11 @@ pub struct RowState {
 /// D-37). `what` is absent when no label line or letter says it; the shell
 /// then words the verb's own fallback. `more` counts the other asks under
 /// the same root, which only its pane band names.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.ask`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentAsk"))]
 pub struct Ask {
     pub verb: super::escalation::Verb,
     pub what: Option<String>,
@@ -139,7 +227,7 @@ pub struct Ask {
 }
 
 /// The key of a person's turn: its declaration, whoever raised it.
-fn human_key(id: &str) -> String {
+pub(crate) fn human_key(id: &str) -> String {
     format!("human:{id}")
 }
 
@@ -165,10 +253,11 @@ fn own_key(agent: &SidebarAgentSnapshot, what: &str) -> String {
     if let Some(lead) = &agent.laid_lead {
         return format!("laid:{lead}");
     }
-    match (agent.changed_at_unix_ms, agent.state_change_seq) {
-        (Some(at), _) => format!("own:{what}@{at}"),
-        (None, Some(seq)) => format!("own:{what}#{seq}"),
-        (None, None) => format!("own:{what}"),
+    // The engine's sequence starts again with the daemon, so a row without
+    // the time it changed is known by its demand alone.
+    match agent.changed_at_unix_ms {
+        Some(at) => format!("own:{what}@{at}"),
+        None => format!("own:{what}"),
     }
 }
 
@@ -231,7 +320,7 @@ fn own_ask_since(agent: &SidebarAgentSnapshot) -> Option<u64> {
 /// Whether a root's lead raised descendant waited longer than the row's own
 /// ask, so the row leads with it (needs-you-cleanup D-13). Without its own
 /// ask the raise leads; an undated one never outranks a dated own ask.
-fn raised_leads(agent: &SidebarAgentSnapshot) -> bool {
+pub(crate) fn raised_leads(agent: &SidebarAgentSnapshot) -> bool {
     let Some(lead) = agent.raised.first() else {
         return false;
     };
@@ -298,9 +387,6 @@ fn ask_of(agent: &SidebarAgentSnapshot, needs_you: bool) -> Option<Ask> {
     }
     let own = demand_verb(agent);
     let declared = agent.declared_human_turn.as_ref();
-    if ownership_of(agent) == Ownership::Tool {
-        return tool_ask(agent);
-    }
     // Everything else that waits on the operator under this root is counted
     // behind the lead, `외 N건` (D-13), the row's own question included
     // while its person's turn leads (PRD ask-human D-21).
@@ -348,38 +434,6 @@ fn ask_of(agent: &SidebarAgentSnapshot, needs_you: bool) -> Option<Ask> {
     })
 }
 
-/// What a tool's agent asks the operator: only a person's turn, its own or
-/// the lead one raised to it, and `외 N건` counts only the other persons'
-/// turns under it; the agent's question and every other raise are the
-/// tool's (PRD hide-external-control B28, B29). In Needs You for a View
-/// alone, it asks nothing, and the row says the View.
-fn tool_ask(agent: &SidebarAgentSnapshot) -> Option<Ask> {
-    let lead = agent.human_turn.as_ref()?;
-    let raised = agent
-        .raised
-        .iter()
-        .filter(|raised| raised.human_turn())
-        .collect::<Vec<_>>();
-    let more = raised.len() + usize::from(agent.declared_human_turn.is_some()) - 1;
-    if lead.own {
-        let declared = agent.declared_human_turn.as_ref()?;
-        return Some(Ask {
-            verb: super::escalation::Verb::Answer,
-            what: first_line_cut(&declared.place),
-            more,
-            subject: Some(declared.subject()),
-            key: human_key(&declared.id),
-        });
-    }
-    raised.first().map(|lead| Ask {
-        verb: lead.verb,
-        what: lead.what.clone(),
-        more,
-        subject: lead.subject.clone(),
-        key: raised_key(lead),
-    })
-}
-
 pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     let demand = demand_of(agent).name();
     let activity = agent.activity.as_str();
@@ -405,12 +459,12 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     // mark of the operator's (B24), only the waiting ring, but its line keeps
     // the warning colour, dimmed like a read one.
     let chip_kind = match agent.mark {
-        RowMark::Turn | RowMark::Look => "warning",
-        RowMark::Waiting if asking => "warning",
-        RowMark::Going | RowMark::Waiting => "working",
-        RowMark::Done => "success",
-        RowMark::Unread => "news",
-        RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => "subtle",
+        RowMark::Turn | RowMark::Look => ToneKind::Warning,
+        RowMark::Waiting if asking => ToneKind::Warning,
+        RowMark::Going | RowMark::Waiting => ToneKind::Working,
+        RowMark::Done => ToneKind::Success,
+        RowMark::Unread => ToneKind::News,
+        RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => ToneKind::Subtle,
     };
     let bright = needs_you || agent.escalation.is_some();
     let chip_tone = Tone {
@@ -419,18 +473,18 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     };
     let mark_tone = Tone {
         kind: match agent.mark {
-            RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => "subtle",
-            RowMark::Going | RowMark::Waiting => "working",
+            RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => ToneKind::Subtle,
+            RowMark::Going | RowMark::Waiting => ToneKind::Working,
             _ => chip_kind,
         },
         read: agent.mark == RowMark::Turn && chip_tone.read,
     };
     let subtle = Tone {
-        kind: "subtle",
+        kind: ToneKind::Subtle,
         read: false,
     };
     let news = Tone {
-        kind: "news",
+        kind: ToneKind::News,
         read: false,
     };
     let mut line = agent
@@ -440,37 +494,49 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         .filter(|text| !text.is_empty())
         .map(|text| {
             if asking {
-                RowLine::new(text, "request", chip_tone)
+                RowLine::new(text, LineMode::Request, chip_tone)
             } else if waiting {
                 // What a waiting row waits for stays on its second line while
                 // it waits, read or not (B12).
-                RowLine::new(text, "waiting", subtle)
+                RowLine::new(text, LineMode::Waiting, subtle)
             } else if agent.unread {
-                RowLine::new(text, "news", news)
+                RowLine::new(text, LineMode::News, news)
             } else if stopped_unfinished(agent) {
                 // Work left, or a wait nothing proves, stays said once read (B7).
-                RowLine::new(text, "kept", subtle)
+                RowLine::new(text, LineMode::Kept, subtle)
             } else {
-                RowLine::new(text, "quiet", subtle)
+                RowLine::new(text, LineMode::Quiet, subtle)
             }
         });
     if let Some(subject) = agent.ask_subject.clone().filter(|_| asking) {
         // The core's own question: the shell words it (hide-plan B14).
         line = Some(RowLine {
             subject: Some(subject),
-            ..RowLine::new("", "request", chip_tone)
+            ..RowLine::new("", LineMode::Request, chip_tone)
+        });
+    }
+    // Whoever's question leads, the ask's own wording is the line too, so the
+    // desktop's ask and the phone's line say the one selected value.
+    if let Some(subject) = ask
+        .as_ref()
+        .and_then(|ask| ask.subject.clone())
+        .filter(|subject| matches!(subject, crate::model::AskSubject::ChildUnanswered { .. }))
+    {
+        line = Some(RowLine {
+            subject: Some(subject),
+            ..RowLine::new("", LineMode::Request, chip_tone)
         });
     }
     if line.is_none() && waiting {
         // No sentence: the shell words the proven cause (B10).
-        line = Some(RowLine::new("", "waiting", subtle));
+        line = Some(RowLine::new("", LineMode::Waiting, subtle));
     }
     if line.is_none() && agent.asks_behind > 0 {
         // No sentence (Hide AI off, or its answer not in yet): the read
         // questions still waiting behind the news are the line, `외 N건`.
-        line = Some(RowLine::new("", "news", news));
+        line = Some(RowLine::new("", LineMode::News, news));
     }
-    if let Some(line) = line.as_mut().filter(|line| line.mode == "waiting") {
+    if let Some(line) = line.as_mut().filter(|line| line.mode == LineMode::Waiting) {
         line.pull_request = agent
             .checks_wait
             .filter(|_| agent.wait == Some(crate::model::AgentWait::Checks));
@@ -478,7 +544,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     if super::axes::wake_vanished(agent) {
         // The sentence is the web's, in the operator's language: the core
         // says only that the work it waited for is gone.
-        line = Some(RowLine::new("", "vanished", subtle));
+        line = Some(RowLine::new("", LineMode::Vanished, subtle));
     }
     if let Some(ended) = agent
         .checks_ended
@@ -488,13 +554,13 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         line = Some(RowLine {
             pull_request: Some(ended.number),
             ..if ended.passed {
-                RowLine::new("", "checks_passed", news)
+                RowLine::new("", LineMode::ChecksPassed, news)
             } else {
                 RowLine::new(
                     "",
-                    "checks_failed",
+                    LineMode::ChecksFailed,
                     Tone {
-                        kind: "warning",
+                        kind: ToneKind::Warning,
                         read: false,
                     },
                 )
@@ -502,13 +568,13 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         });
     }
     let bucket = if needs_you || group == "done" {
-        "turn"
+        Bucket::Turn
     } else if waiting {
-        "delegating"
+        Bucket::Delegating
     } else if group == "working" {
-        "working"
+        Bucket::Working
     } else {
-        "resting"
+        Bucket::Resting
     };
     let counts = agent.descendant_counts;
     let waits_on_children =
@@ -561,28 +627,28 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
             _ => 4,
         },
         search_tone: match chip_kind {
-            "warning" => "attention",
-            "working" => "working",
-            "success" => "done",
-            _ => "muted",
+            ToneKind::Warning => SearchTone::Attention,
+            ToneKind::Working => SearchTone::Working,
+            ToneKind::Success => SearchTone::Done,
+            ToneKind::News | ToneKind::Subtle => SearchTone::Muted,
         },
         subtree: if agent.requires_close_status_check {
-            "unknown"
+            SubtreeState::Unknown
         } else if demand != "none" && !demand.is_empty() {
-            "waiting"
+            SubtreeState::Waiting
         } else if activity == "working" {
-            "working"
+            SubtreeState::Working
         } else if matches!(RowMark::awake(agent), RowMark::Done | RowMark::Unread) {
-            "unread"
+            SubtreeState::Unread
         } else {
-            "quiet"
+            SubtreeState::Quiet
         },
         link: if asking {
-            "question"
+            LinkState::Question
         } else if working {
-            "working"
+            LinkState::Working
         } else {
-            "idle"
+            LinkState::Idle
         },
         link_rank: if asking {
             0
@@ -721,6 +787,20 @@ pub(crate) fn is_seen(agent: &SidebarAgentSnapshot) -> bool {
     agent.group == "seen"
 }
 
+/// Whether the row's turn is over and all it still waits on is the reply to
+/// a letter it sent (`AgentWait::Reply`): stopped, asking no one, and nothing
+/// it started runs. The recipient's answer is someone else's work, so an
+/// automation's run reads the turn's answer as the run's
+/// (`Runtime::follow_run`) while its terminal still waits for the reply.
+pub(crate) fn rests_on_a_reply(agent: &SidebarAgentSnapshot) -> bool {
+    agent.wait == Some(crate::model::AgentWait::Reply)
+        && agent.activity == "stopped"
+        && !is_running(agent)
+        && !agent.children_moving
+        && !super::axes::subagents_running(agent)
+        && !is_waiting_for_operator(agent)
+}
+
 pub(crate) fn rest_refusal(
     agent: &SidebarAgentSnapshot,
 ) -> Option<crate::model::AgentActionRefusal> {
@@ -737,10 +817,14 @@ pub(crate) fn rest_refusal(
 }
 use crate::model::{AgentStatusCode, PullRequestChecks, SidebarAgentSnapshot};
 use crate::request_view::AgentPullRequestSnapshot;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The four groups the sidebar reads top to bottom.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum AgentGroup {
     NeedsYou,
     Done,
@@ -748,14 +832,8 @@ pub enum AgentGroup {
     Seen,
 }
 
-/// A group is its name on the wire, as a row's `group` is.
-impl serde::Serialize for AgentGroup {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
-    }
-}
-
 impl AgentGroup {
+    /// The word a row's `group` holds, the one this serializes as.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::NeedsYou => "needs_you",
@@ -807,16 +885,12 @@ pub fn agent_group_for(
             AgentGroup::Seen
         };
     }
-    if matches!(ownership, Ownership::Tool | Ownership::Bot) {
-        // The tool reads its agent's state and answers it itself (PRD
-        // hide-external-control D-09, B28), so the agent's own question,
-        // approval or block calls no one here, and neither does a View it
-        // opened: the eye is drawn in the tool's cell and no list of the
-        // operator's counts it (D-38); only a person's turn, laid over the
-        // group as on every root, reaches the operator (B29). A Hide Bot
-        // thread is its session's parent seat and answers it the same way
-        // (PRD Hide Bot 2 D-22, D-33), and not even a person's turn calls
-        // from the row: the thread's own line does (B17).
+    if ownership == Ownership::Bot {
+        // A Hide Bot thread is its session's parent seat and answers it
+        // itself (PRD Hide Bot 2 D-22, D-33), so the agent's own question,
+        // approval or block calls no one here, nor does a View it opened,
+        // and not even a person's turn calls from the row: the thread's own
+        // line does (B17).
         return AgentGroup::Seen;
     }
     // Running work is never the operator's to read yet, whatever it opened:
@@ -868,35 +942,6 @@ pub fn agent_group_for(
     } else {
         AgentGroup::Seen
     }
-}
-
-/// Where an external tool's row stands in the tool's own cell (PRD
-/// hide-external-control D-45, D-46, B40): its agent's question, approval or
-/// block is the tool's turn to answer, read or not, since the tool reads it
-/// and not the operator; while it waits on a person, its own step or one
-/// raised to it, its work is in progress, never finished, since the step is
-/// the operator's, in their own Needs You (B29); otherwise it stands as the
-/// operator's own row would, with nothing of the operator's laid over it (a
-/// View to look at is the operator's too). An answer typed into its pane
-/// clears the demand, and with it the tool's turn (B43).
-pub(crate) fn tool_cell_group(agent: &SidebarAgentSnapshot) -> AgentGroup {
-    let (demand, activity, unread) = axes_of(agent);
-    if agent.blocked || demand != AgentDemand::None {
-        return AgentGroup::NeedsYou;
-    }
-    if agent.human_turn.is_some() {
-        return AgentGroup::Working;
-    }
-    agent_group_for(
-        demand,
-        activity,
-        agent.completed,
-        unread,
-        false,
-        Ownership::Operator,
-        agent.wait.is_some(),
-        false,
-    )
 }
 
 /// An intentionally closed execution has no live parent or unread demand.
@@ -1215,7 +1260,9 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
             crate::model::AskSubject::HumanTurn { place, .. } => first_line_cut(place),
             crate::model::AskSubject::OpenAsk { line, .. } => first_line_cut(line),
             crate::model::AskSubject::PlanReview { .. }
-            | crate::model::AskSubject::InputUnconfirmed { .. } => None,
+            | crate::model::AskSubject::InputUnconfirmed { .. }
+            | crate::model::AskSubject::ChildUnanswered { .. }
+            | crate::model::AskSubject::Screen { .. } => None,
         };
         (true, line)
     } else {
@@ -1268,16 +1315,9 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     agent.state = row_state(agent);
 }
 
-/// Whether the descendants raised to this root call the operator. A raise
-/// is the parent's failure to handle its child, which on a tool's root is
-/// the tool's to see; only a person's turn, which no tool can take, reaches
-/// the operator through it (PRD hide-external-control B29).
+/// Whether the descendants raised to this root call the operator.
 fn raise_calls(agent: &SidebarAgentSnapshot) -> bool {
     match ownership_of(agent) {
-        Ownership::Tool => agent
-            .raised
-            .iter()
-            .any(super::escalation::RaisedAsk::human_turn),
         // What rises to a Hide Bot thread's session is the thread's to
         // answer, a person's turn through the thread's own line (PRD Hide
         // Bot 2 B17, B19).
@@ -1287,16 +1327,13 @@ fn raise_calls(agent: &SidebarAgentSnapshot) -> bool {
 }
 
 /// What an operator's own row says about the Views it opened that they have
-/// not seen (PRD unseen-agent-views D-05, D-14), and a tool's row, whose
-/// agent opened them to be looked at, which the tool's cell draws as the
-/// eye and no list of the operator's counts (PRD hide-external-control
-/// D-38). A delegated row's go up as its ancestors' signals instead (D-10),
+/// not seen (PRD unseen-agent-views D-05, D-14). A delegated row's go up as its ancestors' signals instead (D-10),
 /// and a home's row has none (D-18).
 fn look_of(
     agent: &SidebarAgentSnapshot,
     otherwise: impl FnOnce(&SidebarAgentSnapshot) -> AgentGroup,
 ) -> Option<crate::model::LookSnapshot> {
-    if !matches!(ownership_of(agent), Ownership::Operator | Ownership::Tool) {
+    if ownership_of(agent) != Ownership::Operator {
         return None;
     }
     let newest = agent.unseen_views.first()?;
@@ -1318,6 +1355,7 @@ pub fn rederive(agent: &mut SidebarAgentSnapshot) {
 /// What a row asks of the operator now, in the order the view draws its
 /// groups (D-06).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RequestVerb {
     /// A question or an approval waits on the operator.
@@ -1402,458 +1440,6 @@ pub(crate) fn verb_of(
         return RequestVerb::Waiting;
     }
     RequestVerb::Idle
-}
-
-/// The notification state machine. Transport and subscription policy stay
-/// in hided; the status transition and descendant raise live with agent state.
-pub mod push {
-    use super::super::tally::phone::{AgentKey, PhoneAgent, Projection};
-    use super::human_key;
-    use std::collections::{BTreeMap, BTreeSet};
-    use std::time::Duration;
-    /// What a root agent's notification says, or would say.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum Effective {
-        NeedsYou,
-        /// In Needs You only for a View to look at, with nothing asked of the
-        /// operator on the row (status-model.md, A View to look at).
-        Look,
-        Done,
-        Working,
-        Seen,
-        Other,
-    }
-
-    impl Effective {
-        /// The state a notification announces for this one, if any.
-        fn announced(self) -> Option<NoticeState> {
-            match self {
-                Self::NeedsYou | Self::Look => Some(NoticeState::NeedsYou),
-                Self::Done => Some(NoticeState::Done),
-                Self::Working | Self::Seen | Self::Other => None,
-            }
-        }
-
-        fn from_group(group: &str) -> Self {
-            match group {
-                "needs_you" => Self::NeedsYou,
-                "done" => Self::Done,
-                "working" => Self::Working,
-                // 다시 볼 것 is read: it clears a phone notice as 확인함 does.
-                "seen" | "revisit" => Self::Seen,
-                _ => Self::Other,
-            }
-        }
-    }
-
-    /// The states a notification announces; the wire value is also the key of
-    /// the phone's translated word for it. The last is the human delivery
-    /// cause (`hide_core::delivery::worker::HumanNoticeKind`).
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum NoticeState {
-        NeedsYou,
-        Done,
-        ObserverUnconfirmed,
-        /// A new phone paired with this computer, told to the phones already
-        /// paired (PRD device-connect-iroh D-70); it names no agent.
-        PhonePaired,
-    }
-
-    impl NoticeState {
-        pub fn as_str(self) -> &'static str {
-            match self {
-                Self::NeedsYou => "needs_you",
-                Self::Done => "done",
-                Self::ObserverUnconfirmed => "observer_unconfirmed",
-                Self::PhonePaired => "phone_paired",
-            }
-        }
-    }
-
-    /// One notification to send to every subscribed phone. It carries data only:
-    /// the title and the place are the operator's own words, the state is a key
-    /// the phone words in its own language.
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    pub struct Notice {
-        pub key: AgentKey,
-        pub title: String,
-        pub state: NoticeState,
-        /// The row's own status code and already-chosen second-line sentence.
-        /// Delivery notices carry neither; no transport generates a sentence.
-        pub status_code: Option<String>,
-        pub detail: Option<String>,
-        /// What the core asks on the row for the agent, which the receiver
-        /// words in its own language.
-        pub subject: Option<crate::model::AskSubject>,
-        /// The project (`project`, or the part of `project · branch` before the
-        /// branch separator); empty when the agent has no place.
-        pub place: String,
-    }
-
-    /// Root rows use the group notices follow (`notice_group`: their core
-    /// group, which a raised descendant already moved to Needs You), and a
-    /// View to look at is its own state unless the row asks something itself;
-    /// a delegated row never notifies on its own (PRD B9).
-    /// Existing human delivery notices own undelivered-letter and
-    /// unconfirmed-watch notifications.
-    fn effective(projection: &Projection) -> BTreeMap<AgentKey, (Effective, &PhoneAgent)> {
-        let mut roots = BTreeMap::new();
-        for agent in projection.agents() {
-            let state = if agent.root_pane_id != agent.pane_id {
-                // Its root carries any raise; clear a delegated row's previous
-                // state without a disappearance grace.
-                Effective::Seen
-            } else if agent.human_notice {
-                Effective::Other
-            } else if agent.read {
-                // A read ask is read: it clears a notice and never announces
-                // again (needs-you-cleanup D-10, B12).
-                Effective::Seen
-            } else if agent.look.is_some()
-                && agent.group == "needs_you"
-                && agent.notice_group != "needs_you"
-            {
-                // A question, approval or block on the row keeps its own
-                // notice; a finished turn with a View to look at is the View's
-                // one notice, never a Done beside it.
-                Effective::Look
-            } else if agent.notification_finalized && agent.notice_group == "needs_you" {
-                // A later judgment updates the row, not a finalized notice.
-                Effective::Done
-            } else if agent.notification_pending && agent.notice_group == "done" {
-                // The lifecycle stopped before its asynchronous judgment.
-                // Explicit asks still announce immediately.
-                Effective::Working
-            } else {
-                Effective::from_group(&agent.notice_group)
-            };
-            roots.insert(agent.key(), (state, agent));
-        }
-        roots
-    }
-
-    /// The notice a root says in `state`, worded from its row as it is now.
-    fn notice_of(
-        key: &AgentKey,
-        agent: &PhoneAgent,
-        state: NoticeState,
-        look: bool,
-        subject: Option<crate::model::AskSubject>,
-    ) -> Notice {
-        Notice {
-            key: key.clone(),
-            title: agent.title.clone(),
-            state,
-            // `look` is the eye's word, `볼 것`, and the newest View is the
-            // sentence (`볼 것 · report.html · app`).
-            status_code: Some(if look {
-                "look".to_owned()
-            } else {
-                agent.status_code.clone()
-            }),
-            detail: if look {
-                agent.look.clone()
-            } else {
-                agent.detail.clone()
-            },
-            subject: if look { None } else { subject },
-            place: agent
-                .place
-                .as_deref()
-                .map(|place| place.split(" · ").next().unwrap_or(place).to_owned())
-                .unwrap_or_default(),
-        }
-    }
-
-    /// A notice's subject as another machine sent it, when this build can
-    /// read it: a window words only a subject it knows (PRD
-    /// device-connect-iroh D-60).
-    pub fn known_subject(subject: serde_json::Value) -> Option<serde_json::Value> {
-        serde_json::from_value::<crate::model::AskSubject>(subject)
-            .ok()
-            .and_then(|subject| serde_json::to_value(subject).ok())
-    }
-
-    /// The notice a root that waits on the operator says now: the person's
-    /// turn `declared` while it still stands on the row, otherwise the row's
-    /// own ask, so a notice held back for a moment says the row's latest state.
-    pub fn waiting_notice(
-        key: &AgentKey,
-        agent: &PhoneAgent,
-        declared: Option<&crate::model::AskSubject>,
-    ) -> Notice {
-        let subject = declared
-            .filter(|declared| agent.human_turns.values().any(|turn| turn == *declared))
-            .cloned()
-            .or_else(|| agent.subject.clone());
-        notice_of(key, agent, NoticeState::NeedsYou, false, subject)
-    }
-
-    /// Follows root agents across projections and says which entered Needs You
-    /// or Done, and which the desktop made Seen. The first projection it sees
-    /// only seeds it: nothing that was already waiting is announced.
-    ///
-    /// A root is announced in Needs You once per ask: it remembers every ask
-    /// each root has stood in Needs You with (`Known`, by
-    /// `RowState::ask_keys`) and every person's turn declared on it or raised
-    /// to it, and a root that comes back to Needs You with only asks it
-    /// already stood with says nothing, whatever took it away meanwhile: a
-    /// read that turned unread again, a View or a finished turn in between, a
-    /// device that was gone past `VANISHED_TTL` or a list that came back after
-    /// a reconnect.
-    #[derive(Default)]
-    pub struct Transitions {
-        last: Option<BTreeMap<AgentKey, Effective>>,
-        /// Agents that left the list, with their state and when: a device that
-        /// reconnects, or a list that was briefly empty, brings them back in the
-        /// state they had, which is no transition (and no second notice).
-        vanished: BTreeMap<AgentKey, (Effective, std::time::Instant)>,
-        known: Known,
-    }
-
-    /// How long a vanished agent's state is kept for its return.
-    pub const VANISHED_TTL: Duration = Duration::from_secs(10 * 60);
-
-    /// The asks one root keeps known at once; past it the one it stood with
-    /// first is forgotten.
-    pub const KNOWN_ASKS: usize = 32;
-
-    /// The roots whose asks are kept at once; past it the root that stood
-    /// longest ago is forgotten, as one never seen.
-    pub const KNOWN_ROOTS: usize = 1024;
-
-    /// The asks each root has stood in Needs You with, and the persons'
-    /// turns declared on it, by key. Kept past a read, a vanish and a reset:
-    /// an ask once said or once waiting when the ledger seeded is never said
-    /// again.
-    #[derive(Default)]
-    struct Known {
-        roots: BTreeMap<AgentKey, KnownRoot>,
-        /// Counts the passes that touched a root, so the cap drops the one
-        /// touched longest ago.
-        tick: u64,
-    }
-
-    struct KnownRoot {
-        touched: u64,
-        asks: std::collections::VecDeque<String>,
-    }
-
-    impl Known {
-        fn has(&self, key: &AgentKey, ask: &str) -> bool {
-            self.roots
-                .get(key)
-                .is_some_and(|root| root.asks.iter().any(|known| known == ask))
-        }
-
-        /// Records what `agent` stands with now: every person's turn on it,
-        /// and in Needs You or Done every ask it stands for.
-        fn stand(&mut self, key: &AgentKey, agent: &PhoneAgent, state: Effective) {
-            self.tick += 1;
-            let tick = self.tick;
-            let asks = agent
-                .human_turns
-                .keys()
-                .map(|id| human_key(id))
-                .chain(
-                    agent
-                        .ask_keys
-                        .iter()
-                        .filter(|_| keyed(state, agent))
-                        .cloned(),
-                )
-                .collect::<Vec<_>>();
-            if asks.is_empty() && !self.roots.contains_key(key) {
-                return;
-            }
-            let root = self.roots.entry(key.clone()).or_insert_with(|| KnownRoot {
-                touched: tick,
-                asks: std::collections::VecDeque::new(),
-            });
-            root.touched = tick;
-            for ask in asks {
-                if !root.asks.contains(&ask) {
-                    if root.asks.len() == KNOWN_ASKS {
-                        root.asks.pop_front();
-                    }
-                    root.asks.push_back(ask);
-                }
-            }
-            if self.roots.len() > KNOWN_ROOTS
-                && let Some(oldest) = self
-                    .roots
-                    .iter()
-                    .min_by_key(|(_, root)| root.touched)
-                    .map(|(key, _)| key.clone())
-            {
-                self.roots.remove(&oldest);
-            }
-        }
-    }
-
-    /// Whether the row's keys name what it is announced for in `state`:
-    /// the asks of a row in Needs You, and the finished turn of a row Done
-    /// in its own group (`RowState::ask_keys`). A finalized notice that says
-    /// Done for a row now in Needs You stands for no ask of it.
-    fn keyed(state: Effective, agent: &PhoneAgent) -> bool {
-        match state {
-            Effective::NeedsYou => true,
-            Effective::Done => agent.notice_group == "done",
-            _ => false,
-        }
-    }
-
-    impl Transitions {
-        /// Starts over from the next projection, which seeds it again. What
-        /// it knows was asked stays known.
-        pub fn reset(&mut self) {
-            self.last = None;
-            self.vanished.clear();
-        }
-
-        /// Whether a projection has seeded it since it was made or reset.
-        pub fn seeded(&self) -> bool {
-            self.last.is_some()
-        }
-
-        /// Whether the last projection observed has `key` waiting on the
-        /// operator's answer: a question, an approval, a block, a raised ask
-        /// or a person's turn, unread; never a finished turn or a View alone.
-        pub fn waits_on_operator(&self, key: &AgentKey) -> bool {
-            self.last
-                .as_ref()
-                .and_then(|last| last.get(key))
-                .is_some_and(|state| *state == Effective::NeedsYou)
-        }
-
-        /// Whether `key` was in the last projection observed: a root absent
-        /// from it is in the disappearance grace, not gone.
-        pub fn present(&self, key: &AgentKey) -> bool {
-            self.last
-                .as_ref()
-                .is_some_and(|last| last.contains_key(key))
-        }
-
-        /// The roots the last projection observed has waiting on the operator.
-        pub fn waiting(&self) -> impl Iterator<Item = &AgentKey> {
-            self.last.iter().flat_map(|last| {
-                last.iter()
-                    .filter(|(_, state)| **state == Effective::NeedsYou)
-                    .map(|(key, _)| key)
-            })
-        }
-
-        pub fn observe(&mut self, projection: &Projection) -> (Vec<Notice>, BTreeSet<AgentKey>) {
-            self.observe_at(projection, std::time::Instant::now())
-        }
-
-        pub fn observe_at(
-            &mut self,
-            projection: &Projection,
-            at: std::time::Instant,
-        ) -> (Vec<Notice>, BTreeSet<AgentKey>) {
-            let now = effective(projection);
-            let states: BTreeMap<AgentKey, Effective> = now
-                .iter()
-                .map(|(key, (state, _))| (key.clone(), *state))
-                .collect();
-            let Some(last) = self.last.replace(states) else {
-                // What waits when the ledger seeds was never news to it.
-                for (key, (state, agent)) in &now {
-                    self.known.stand(key, agent, *state);
-                }
-                return (Vec::new(), BTreeSet::new());
-            };
-            let mut notices = Vec::new();
-            let mut seen = BTreeSet::new();
-            for (key, (state, agent)) in &now {
-                let before = last
-                    .get(key)
-                    .copied()
-                    .or_else(|| self.vanished.remove(key).map(|(state, _)| state))
-                    .unwrap_or(Effective::Other);
-                // Each declaration not known before is a notice of its own,
-                // in its own words, also on a row already in Needs You (B17).
-                let declared_now: Vec<_> = agent
-                    .human_turns
-                    .iter()
-                    .filter(|(id, _)| !self.known.has(key, &human_key(id)))
-                    .map(|(_, subject)| subject)
-                    .collect();
-                // Asks the root already stood in Needs You with are no news
-                // when it comes back to them; a row that names none is judged
-                // by its move alone.
-                let ask_new = agent.ask_keys.is_empty()
-                    || agent.ask_keys.iter().any(|ask| !self.known.has(key, ask));
-                self.known.stand(key, agent, *state);
-                if before == *state && (declared_now.is_empty() || *state != Effective::NeedsYou) {
-                    continue;
-                }
-                // The row stays in Needs You, or the View's notice already
-                // carried the finished turn: nothing new to say.
-                let absorbed = matches!(
-                    (before, *state),
-                    (Effective::NeedsYou, Effective::Look) | (Effective::Look, Effective::Done)
-                );
-                let announced = state.announced().filter(|_| !absorbed);
-                if let Some(announced) = announced {
-                    let look = *state == Effective::Look;
-                    // The row's own notice when it moved, unless it came
-                    // back to Needs You with an ask already said, then every
-                    // new declaration it does not already say.
-                    let entered = (before != *state && (!keyed(*state, agent) || ask_new))
-                        .then(|| agent.subject.clone());
-                    let declarations = declared_now
-                        .iter()
-                        .filter(|subject| {
-                            !look
-                                && *state == Effective::NeedsYou
-                                && entered
-                                    .as_ref()
-                                    .is_none_or(|lead| lead.as_ref() != Some(**subject))
-                        })
-                        .map(|subject| Some((*subject).clone()))
-                        .collect::<Vec<_>>();
-                    for subject in entered.into_iter().chain(declarations) {
-                        notices.push(notice_of(key, agent, announced, look, subject));
-                    }
-                } else if (*state == Effective::Seen
-                    && matches!(before, Effective::NeedsYou | Effective::Done))
-                    || (before == Effective::Look && *state != Effective::NeedsYou)
-                    || (before == Effective::Done
-                        && agent.wait.as_deref() == Some("children")
-                        && !agent.unread)
-                {
-                    // A View looked at takes its notice back, whatever the
-                    // row's own group is then, and so does a finished turn
-                    // the operator read while its children still work: the
-                    // row waits on them again rather than resting
-                    // (status-model.md, A quiet row that waits). A verdict
-                    // judged again is no read and keeps the notice.
-                    seen.insert(key.clone());
-                }
-            }
-            for (key, before) in &last {
-                if !now.contains_key(key) {
-                    self.vanished.insert(key.clone(), (*before, at));
-                }
-            }
-            // An agent gone for good: its notification is closed on the next push.
-            self.vanished.retain(|key, (before, since)| {
-                let expired = at.duration_since(*since) >= VANISHED_TTL;
-                if expired
-                    && matches!(
-                        before,
-                        Effective::NeedsYou | Effective::Look | Effective::Done
-                    )
-                {
-                    seen.insert(key.clone());
-                }
-                !expired
-            });
-            (notices, seen)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -2035,7 +1621,6 @@ mod row_tests {
             unreceived_by: None,
             path: Vec::new(),
             checkout: None,
-            human_notice: false,
         }
     }
 
@@ -2106,7 +1691,7 @@ mod row_tests {
         assert_eq!(state.ask, None);
         assert_eq!(
             state.line.map(|line| (line.text, line.mode)),
-            Some(("디스크가 가득 차 멈췄어요".to_owned(), "request"))
+            Some(("디스크가 가득 차 멈췄어요".to_owned(), LineMode::Request))
         );
         assert_eq!(
             super::super::sessions::row(&agent).line.as_deref(),
@@ -2126,16 +1711,16 @@ mod row_tests {
         agent.mark = RowMark::Turn;
         let state = row_state(&agent);
         assert!(!state.attention);
-        assert_eq!(state.bucket, "resting");
-        assert_eq!(state.subtree, "waiting");
-        assert_eq!(state.search_tone, "attention");
+        assert_eq!(state.bucket, Bucket::Resting);
+        assert_eq!(state.subtree, SubtreeState::Waiting);
+        assert_eq!(state.search_tone, SearchTone::Attention);
         assert_eq!(
             state.line,
             Some(RowLine {
                 text: "진행할까요?".into(),
-                mode: "request",
+                mode: LineMode::Request,
                 tone: Tone {
-                    kind: "warning",
+                    kind: ToneKind::Warning,
                     read: true
                 },
                 pull_request: None,
@@ -2145,7 +1730,7 @@ mod row_tests {
         assert_eq!(
             state.mark_tone,
             Tone {
-                kind: "warning",
+                kind: ToneKind::Warning,
                 read: true
             }
         );
@@ -2161,7 +1746,7 @@ mod row_tests {
         assert!(!child.root);
         assert!(!child.selection_emphasizes_title);
         assert_eq!(child.branch_badge.as_deref(), Some("feature"));
-        assert_eq!(child.mark_tone.kind, "working");
+        assert_eq!(child.mark_tone.kind, ToneKind::Working);
         assert_eq!(child.chip_tone, state.chip_tone);
     }
 
@@ -2178,11 +1763,11 @@ mod row_tests {
         agent.mark = RowMark::of(&agent);
         assert_eq!(agent.mark, RowMark::Waiting);
         let state = row_state(&agent);
-        assert_eq!(state.mark_tone.kind, "working");
-        assert_eq!(state.chip_tone.kind, "working");
-        assert_eq!(state.search_tone, "working");
-        assert_eq!(state.bucket, "delegating");
-        assert_eq!(state.link, "working");
+        assert_eq!(state.mark_tone.kind, ToneKind::Working);
+        assert_eq!(state.chip_tone.kind, ToneKind::Working);
+        assert_eq!(state.search_tone, SearchTone::Working);
+        assert_eq!(state.bucket, Bucket::Delegating);
+        assert_eq!(state.link, LinkState::Working);
         assert!(state.working);
         assert!(!state.title_emphasized);
         assert!(state.selection_emphasizes_title);
@@ -2217,7 +1802,7 @@ mod row_tests {
         assert_eq!(
             agent.state.chip_tone,
             Tone {
-                kind: "warning",
+                kind: ToneKind::Warning,
                 read: true
             }
         );
@@ -2314,7 +1899,7 @@ mod row_tests {
         );
         assert_eq!(
             agent.state.line.as_ref().map(|line| line.mode),
-            Some("kept")
+            Some(LineMode::Kept)
         );
     }
 
@@ -2371,7 +1956,7 @@ mod row_tests {
                 "{end:?}"
             );
             let line = agent.state.line.as_ref().expect("a waiting line");
-            assert_eq!(line.mode, "waiting", "{end:?}");
+            assert_eq!(line.mode, LineMode::Waiting, "{end:?}");
         }
     }
 
@@ -2424,6 +2009,7 @@ mod row_tests {
 
         // The finished turn, not read yet, is to read; its line counts them.
         rows[0].own_unread = true;
+        rows[0].answer_unread = true;
         rows[0].unread = true;
         derive_from_axes(&mut rows[0]);
         assert_eq!(
@@ -2433,6 +2019,7 @@ mod row_tests {
 
         // Read, it waits on them again.
         rows[0].own_unread = false;
+        rows[0].answer_unread = false;
         rows[0].unread = false;
         derive_from_axes(&mut rows[0]);
         assert_eq!(rows[0].wait, Some(AgentWait::Subagents));
@@ -2525,7 +2112,7 @@ mod row_tests {
         sleeping.completed = true;
         sleeping.wait = Some(wait);
         sleeping.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "sleeping".into(),
+            state: crate::model::SleepState::Sleeping,
             reason: None,
             since_unix_ms: 1,
             progress: None,
@@ -2615,7 +2202,7 @@ mod row_tests {
         let mut counts = crate::model::MarkCountsSnapshot::default();
         agent.mark.count_into(&mut counts);
         assert_eq!(counts.going, 1);
-        assert_eq!(row_state(&agent).mark_tone.kind, "working");
+        assert_eq!(row_state(&agent).mark_tone.kind, ToneKind::Working);
 
         agent.set_activity("working");
         agent.completed = false;
@@ -2634,7 +2221,7 @@ mod row_tests {
         assert_eq!(phone.agents().next().expect("the awake row").sleep, None);
 
         agent.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "failed".into(),
+            state: crate::model::SleepState::Failed,
             reason: Some("The conversation file is gone".into()),
             since_unix_ms: 7,
             progress: Some("파서를 나눴어요".into()),
@@ -2674,7 +2261,7 @@ mod row_tests {
         agent.completed = true;
         agent.unread = true;
         agent.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "sleeping".into(),
+            state: crate::model::SleepState::Sleeping,
             reason: None,
             since_unix_ms: 1,
             progress: None,
@@ -2688,7 +2275,10 @@ mod row_tests {
         agent.mark.count_into(&mut counts);
         assert_eq!(counts, crate::model::MarkCountsSnapshot::default());
         // It keeps its place in a tree and its class in a close list.
-        assert_eq!((agent.state.tree_rank, agent.state.subtree), (3, "unread"));
+        assert_eq!(
+            (agent.state.tree_rank, agent.state.subtree),
+            (3, SubtreeState::Unread)
+        );
         // The phone draws no line under it, as the sidebar does not.
         let rest = json!({"navigator": {"agents": [&agent], "workspaces": []}});
         let phone = super::super::phone::project(&rest, "local");
@@ -2789,7 +2379,7 @@ mod row_tests {
         let line = agent.state.line.clone().expect("a cause line");
         assert_eq!(
             (line.mode, line.text.as_str(), line.pull_request),
-            ("waiting", "", Some(12))
+            (LineMode::Waiting, "", Some(12))
         );
 
         agent.wait = None;
@@ -2803,7 +2393,7 @@ mod row_tests {
         let line = agent.state.line.clone().expect("the checks' end");
         assert_eq!(
             (line.mode, line.pull_request, line.tone.kind),
-            ("checks_failed", Some(12), "warning")
+            (LineMode::ChecksFailed, Some(12), ToneKind::Warning)
         );
     }
 }

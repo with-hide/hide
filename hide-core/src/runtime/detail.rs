@@ -12,7 +12,7 @@ use super::workspace_view::WorkspaceKey;
 use super::*;
 use crate::model::{
     DetailItem, PRACTICE_CHAPTER_LIMIT, PRACTICE_STEP_LIMIT, PracticeProgress, SidebarLens,
-    SidebarProject, TaskView, practice_chapter_id_valid,
+    SidebarProject, SidebarSection, TaskView, practice_chapter_id_valid,
 };
 use crate::workspace_views::Place;
 use serde::Deserialize;
@@ -20,7 +20,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SidebarLensPayload {
-    /// `projects`, `tasks` or `prs`.
+    /// `projects` or `tasks`.
     pub(super) lens: String,
     /// Shows the sidebar in the same event: ⇧⌘B with the sidebar hidden
     /// shows it on the other lens (B2, D-47).
@@ -35,8 +35,25 @@ pub(super) struct TaskViewPayload {
     pub(super) view: String,
 }
 
-/// The project the sidebar's 태스크 and PR lists show, or every project for
-/// none. A 현황 tile turns the sidebar to its list in the same event.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TaskPrOnlyPayload {
+    pub(super) only_prs: bool,
+}
+
+/// One sidebar section layout change (`sidebar_sections_set`, mission-170):
+/// reorder all three sections, fold/unfold one section, or hide/show one
+/// hideable section.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum SidebarSectionsPayload {
+    Order { order: Vec<String> },
+    Fold { section: String, folded: bool },
+    Hide { section: String, hidden: bool },
+}
+
+/// The project the sidebar's 태스크 list shows, or every project for none.
+/// A 현황 tile turns the sidebar to its list in the same event.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SidebarProjectPayload {
@@ -113,7 +130,7 @@ impl Runtime {
             self.set_error(
                 "sidebar_lens.unknown",
                 format!(
-                    "{} is not a sidebar lens; expected projects, tasks or prs",
+                    "{} is not a sidebar lens; expected projects or tasks",
                     payload.lens
                 ),
                 false,
@@ -153,6 +170,104 @@ impl Runtime {
         true
     }
 
+    pub(super) fn set_task_pr_only(&mut self, payload: TaskPrOnlyPayload) -> bool {
+        if self.snapshot.ui_state.task_pr_only == payload.only_prs {
+            return false;
+        }
+        self.snapshot.ui_state.task_pr_only = payload.only_prs;
+        self.persist_ui_state();
+        true
+    }
+
+    pub(super) fn set_sidebar_sections(&mut self, payload: SidebarSectionsPayload) -> bool {
+        let changed = match payload {
+            SidebarSectionsPayload::Order { order: items } => {
+                let mut order = Vec::with_capacity(SidebarSection::ALL.len());
+                for name in &items {
+                    let Some(section) = SidebarSection::parse(name) else {
+                        self.set_error(
+                            "sidebar_sections.unknown",
+                            format!(
+                                "{name} is not a sidebar section; expected shortcuts, bots or list"
+                            ),
+                            false,
+                        );
+                        return true;
+                    };
+                    if order.contains(&section) {
+                        self.set_error(
+                            "sidebar_sections.invalid_order",
+                            "Sidebar section order must list each section once",
+                            false,
+                        );
+                        return true;
+                    }
+                    order.push(section);
+                }
+                if order.len() != SidebarSection::ALL.len() {
+                    self.set_error(
+                        "sidebar_sections.invalid_order",
+                        "Sidebar section order must include shortcuts, bots and list",
+                        false,
+                    );
+                    return true;
+                }
+                let sections = &mut self.snapshot.ui_state.sidebar_sections;
+                if sections.order == order {
+                    false
+                } else {
+                    sections.order = order;
+                    true
+                }
+            }
+            SidebarSectionsPayload::Fold { section, folded } => {
+                let Some(parsed) = SidebarSection::parse(&section) else {
+                    self.set_error(
+                        "sidebar_sections.unknown",
+                        format!(
+                            "{section} is not a sidebar section; expected shortcuts, bots or list"
+                        ),
+                        false,
+                    );
+                    return true;
+                };
+                self.snapshot
+                    .ui_state
+                    .sidebar_sections
+                    .set_folded(parsed, folded)
+            }
+            SidebarSectionsPayload::Hide { section, hidden } => {
+                let Some(parsed) = SidebarSection::parse(&section) else {
+                    self.set_error(
+                        "sidebar_sections.unknown",
+                        format!(
+                            "{section} is not a sidebar section; expected shortcuts, bots or list"
+                        ),
+                        false,
+                    );
+                    return true;
+                };
+                if hidden && !parsed.can_hide() {
+                    self.set_error(
+                        "sidebar_sections.cannot_hide_list",
+                        "The sidebar list section cannot be hidden",
+                        false,
+                    );
+                    return true;
+                }
+                self.snapshot
+                    .ui_state
+                    .sidebar_sections
+                    .set_hidden(parsed, hidden)
+            }
+        };
+        if !changed {
+            return false;
+        }
+        self.persist_ui_state();
+        true
+    }
+
     pub(super) fn set_sidebar_project(&mut self, payload: SidebarProjectPayload) -> bool {
         let lens = match payload.lens.as_deref() {
             None => None,
@@ -161,7 +276,7 @@ impl Runtime {
                 None => {
                     self.set_error(
                         "sidebar_lens.unknown",
-                        format!("{value} is not a sidebar lens; expected projects, tasks or prs"),
+                        format!("{value} is not a sidebar lens; expected projects or tasks"),
                         false,
                     );
                     return true;
@@ -265,10 +380,20 @@ impl Runtime {
             DetailPlace::Pane(pane) => Some(pane),
             DetailPlace::Owner => self.detail_owner_pane(&item),
         };
-        match pane {
+        // A session opened beside another belongs to the one it was pressed
+        // in, which is the session in use where no pane was named.
+        let beside = matches!(item, DetailItem::Session { .. })
+            .then(|| pane.clone().or_else(|| self.desk_pane_in_use()))
+            .flatten()
+            .map(|beside| (beside, item.clone()));
+        let opened = match pane {
             Some(pane) => self.open_card_for_pane(pane, item),
             None => self.open_card_in_front(item),
+        };
+        if let Some((beside, card)) = beside {
+            self.keep_session_card_beside(&card, &beside);
         }
+        opened
     }
 
     /// `item` on the tray of the Workspace in front, the tab and keyboard
@@ -348,8 +473,12 @@ impl Runtime {
         place: &Place,
         item: DetailItem,
     ) -> bool {
-        let existing =
-            self.claim_existing_view(key, place, |display| display.card.as_ref() == Some(&item));
+        let existing = self.claim_existing_view(key, place, |display| {
+            display
+                .card
+                .as_ref()
+                .is_some_and(|card| card.same_card(&item))
+        });
         if existing.is_none() && !self.make_view_room(key, place) {
             let error = crate::view_layout::LayoutError::DisplayLimit;
             self.set_error(error.kind(), error.message(), false);
@@ -597,9 +726,11 @@ impl Runtime {
             }
             // A map draws the mission or the plan the snapshot already
             // carries, a project's worktrees and cost what its row and the
-            // usage frame already carry, and a branch card its 제안 row.
+            // usage frame already carry, a branch card its 제안 row, and a
+            // session its pane.
             Some(
-                DetailItem::Mission { .. }
+                DetailItem::Session { .. }
+                | DetailItem::Mission { .. }
                 | DetailItem::Plan { .. }
                 | DetailItem::Worktrees { .. }
                 | DetailItem::Cost { .. }
@@ -774,38 +905,32 @@ impl Runtime {
             .filter(|pane| holds(&session.workspaces, pane))
     }
 
-    /// Whether the catalog that owns `pane` is here and does not list it: a
-    /// pane of this machine is judged against the navigator once it lists any
-    /// pane, a device's against that device's session once it has one, so a
-    /// launch before a session arrives, or a device that is offline, drops no
-    /// card.
+    /// Whether the catalog that owns `pane` is here and does not list it
+    /// (`machine_lists_panes`), so a launch before a session arrives, or a
+    /// device that is offline, drops no card.
     fn detail_pane_closed(&self, pane: &str) -> bool {
-        let lists = |workspaces: &[crate::model::WorkspaceSnapshot], any: bool| {
-            workspaces
+        let device = crate::address::pane_device(pane).unwrap_or(self.node.as_str());
+        self.machine_lists_panes(device) && !self.pane_listed(pane)
+    }
+
+    /// Whether the catalog of `device` is here to say which panes it has:
+    /// this machine's once it lists any pane, a device's once its session
+    /// arrived.
+    pub(super) fn machine_lists_panes(&self, device: &str) -> bool {
+        if device == self.node.as_str() {
+            return self
+                .snapshot
+                .navigator
+                .workspaces
                 .iter()
                 .flat_map(|workspace| &workspace.checkouts)
                 .flat_map(|checkout| &checkout.tabs)
-                .any(|tab| {
-                    if any {
-                        !tab.panes.is_empty()
-                    } else {
-                        tab.panes.iter().any(|row| row.id == pane)
-                    }
-                })
-        };
-        match crate::address::pane_device(pane) {
-            Some(device) => self
-                .snapshot
-                .status
-                .remote
-                .iter()
-                .find(|remote| remote.target_id == device)
-                .and_then(|remote| remote.session.as_ref())
-                .is_some_and(|session| !lists(&session.workspaces, false)),
-            None => {
-                let local = &self.snapshot.navigator.workspaces;
-                lists(local, true) && !lists(local, false)
-            }
+                .any(|tab| !tab.panes.is_empty());
         }
+        self.snapshot
+            .status
+            .remote
+            .iter()
+            .any(|remote| remote.target_id == device && remote.session.is_some())
     }
 }

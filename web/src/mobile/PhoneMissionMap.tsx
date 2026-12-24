@@ -5,17 +5,18 @@ import { agentMarkOf } from "../agentLogos";
 import { useMinuteClock } from "../components/elapsed";
 import { useWaitWords } from "../components/mission-hold";
 import { MissionGraphReport } from "../components/mission-graph-card";
+import { issueName } from "../components/mission-issues";
 import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, TurnTag, useNodeTimes, type NodeCardFacts, type NodeCardRun } from "../components/mission-node-card";
 import { SatelliteGroup, SatelliteMark } from "../components/mission-satellite-mark";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { MissionGraph } from "../MissionGraph";
 import { MissionMapCanvas } from "../MissionMapCanvas";
-import { branchLine, resultLine, waitCard } from "../missionLine";
+import { resultLine, waitCard } from "../missionLine";
 import { checkerState, checkerWords, failedVerdict, gateWaitedLong, holdReason } from "../missions";
 import type { MissionMapFlow } from "../snapshot";
 import { openDetail } from "./connection";
-import { phoneLineNode, stepState, workerOf } from "./missionModel";
+import { stepState, usePhoneBranchLine, workerOf } from "./missionModel";
 import type { PhoneChecker, PhoneMission, PhoneMissionNode } from "./protocol";
 import { agentOf, usePhone } from "./store";
 
@@ -69,11 +70,10 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   const { look, pace, gate, attention, turn, mergeDue, stopped, asleep, why: detail, word } = stepState(mission, node, t);
   const minute = useMinuteClock();
   const long = gateWaitedLong(gate, minute);
-  const agent = usePhone((s) => node.agent && agentOf(s.groups, node.agent) ? node.agent : null);
-  const line = useMemo(() => phoneLineNode(node, mission.nodes), [node, mission.nodes]);
-  const branch = useMemo(() => branchLine(line, mission.destination ?? null), [line, mission.destination]);
+  const agent = usePhone((s) => node.agent && agentOf(s.groups, node.agent, s.folded) ? node.agent : null);
+  const { line, branch, repo } = usePhoneBranchLine(mission, node);
   // A waiting step says what it waits for and how that stands, as the desktop's card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait B22); a step a Mac before waits sent with nothing it watches has none.
-  const waits = useMemo(() => waitCard(line, look, minute), [line, look, minute]);
+  const waits = useMemo(() => waitCard(line, look, minute, repo), [line, look, minute, repo]);
   const result = branch || waits || line.kind === "wait" ? null : resultLine(line);
   const waitLine = useWaitWords(node.wait);
   // The time as the desktop's card counts it (`nodeTook`); a stopped step's time since it stopped stays on the Mac (operator decision 2026-11-13).
@@ -85,7 +85,7 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   // `내 차례` stands at the right end of the line's first row as the desktop's marks do (D-56).
   const marks = turn ? <span className="flex min-w-0 items-center justify-end gap-x-xs overflow-hidden" data-node-foot-end="true"><TurnTag tag={gate?.state ?? "turn"} long={long} /></span> : null;
   const facts: NodeCardFacts = {
-    look, word, yours: mergeDue || turn, pace, failed: failedVerdict(node), gate, mergeDue, run, took,
+    look, word, yours: mergeDue || turn, pace, failed: failedVerdict(node), gate, mergeDue, issues: node.issues ?? [], run, took,
     doing: stopped ? { text: stopped, state: node.work?.state ?? "stopped", stopped: true } : asleep ? { text: asleep, state: "asleep", stopped: false } : null,
     wait: node.wait && waitLine ? { wait: node.wait, words: waitLine } : null,
     human: null,
@@ -100,7 +100,7 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
       node={node} facts={facts}
       gateVia={gate?.state === "passed" && gate.via ? `${t(`mission.gate.via.${gate.via}`)}${gate.said ? ` · “${gate.said}”` : ""}` : null}
       aria-label={[
-        node.title, word, run ? [run.model ?? run.name, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
+        node.title, word, node.issues?.length ? `${t("mission.issues")} ${node.issues.map(issueName).join(" ")}` : null, run ? [run.model ?? run.name, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
         bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${done}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
         bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
         asleep, detail, waitLine?.full ?? null,
@@ -131,14 +131,14 @@ function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): NodeCard
   if (run === undefined) return node.worker_agent ? { agent: node.worker_agent, model: null, name: agentProductName(node.worker_agent), mark: null, from: "worker" } : null;
   if (run === null) return null;
   return run.from === "launch"
-    ? { agent: run.agent, model: run.model ?? t("conductor.defaultModel"), mark: null, from: "launch" }
+    ? { agent: run.agent, model: run.model ?? t("desk.bar.default"), mark: null, from: "launch" }
     : { agent: run.agent, model: run.model ?? null, mark: t("mission.plannedMark"), from: "plan" };
 }
 
 /** A checker beside the card, in a press of a touch target's size: its tap opens its conversation while the phone lists its row, as the card's tap opens the worker's. */
 function PhoneSatellite({ checker }: { checker: PhoneChecker }) {
   const { t } = useInterfaceTranslation();
-  const row = usePhone((s) => checker.row && agentOf(s.groups, checker.row) ? checker.row : null);
+  const row = usePhone((s) => checker.row && agentOf(s.groups, checker.row, s.folded) ? checker.row : null);
   const state = checkerState(checker.state, checker.bound === true);
   const label = [agentMarkOf(checker.agent)?.label ?? checker.agent, checkerWords(checker.kind, state, t)].join(" · ");
   return (

@@ -9,6 +9,7 @@ import { useUiStore } from "../ui";
 import { WorkspaceScreen, WorkspaceTitle } from "../WorkspaceScreen";
 import { REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import type { SceneParams } from "./SidebarScene";
+import { blankWorkspaceView } from "../blankRows";
 
 export function ServerSessionScene({ scene: kind, theme, scale, content, state = "rest" }: SceneParams & { scene: "workspace-servers" | "checkout-git" }) {
   const fixture = useMemo(() => {
@@ -23,7 +24,7 @@ export function ServerSessionScene({ scene: kind, theme, scale, content, state =
     scene.agents = scene.agents.filter((row) => row.pane_id === pane.id);
     scene.rest.navigator!.focused_workspace_id = workspace.id;
     scene.rest.navigator!.focused_checkout_id = checkout.id;
-    scene.rest.workspace_view = {device_id:"local",path:checkout.path,open:false,tray: { tab_id: "t1", shown: false, count: 0 },tool:null,document_width:null,explorer_width:null,panel_width:null,lane_called:0,lane_calls:0,lane_called_side:"view"};
+    scene.rest.workspace_view = { ...blankWorkspaceView(),device_id:"local",path:checkout.path,open:false,tray: { tab_id: "t1", shown: false, count: 0, floats: false },tool:null,document_width:null,explorer:false,panel_width:null,lane_called:0,lane_calls:0,lane_called_side:"view"};
     if (kind === "checkout-git") {
       const head = "a".repeat(40);
       workspace.label = content === "long" ? "한글과 English가 섞인 매우 긴 프로젝트 이름" : "herdr-ide";
@@ -33,8 +34,8 @@ export function ServerSessionScene({ scene: kind, theme, scale, content, state =
       const ciObserved = state === "stale" ? { freshness: "failed" as const, read_at_unix_ms: Date.now() - 6 * 60_000 } : { freshness: "fresh" as const, read_at_unix_ms: Date.now() };
       scene.rest.workspace_view.git = {
         state: state === "loading" ? "loading" : state === "unavailable" ? "unavailable" : state === "stale" ? "stale" : "fresh", reason: null,
-        facts: ["loading","unavailable"].includes(state) ? null : {head_sha: state === "unborn" ? null : head,subject:content === "long" ? "매우 긴 커밋 제목과 English commit subject that needs truncation without hiding the path and file count" : "탭 전환 시 포커스 유지",commit_unix_seconds:Math.floor(Date.now()/1000)-720,changed_files:state === "clean" ? 0 : 5,conflicts:state === "conflict" ? 2 : 0,upstream:"origin/main",upstream_state:state === "no-upstream" ? "none" : state === "gone" ? "gone" : "tracked",ahead:state === "ahead" || state === "diverged" ? 2 : 0,behind:state === "clean" || state === "ahead" ? 0 : 3,last_fetch_unix_ms:Date.now()-3600000},
-        ci:{sha:head,state:state === "pending" || state === "failed" || state === "none" || state === "unknown" ? state : "passing",observed:ciObserved,url:null},
+        facts: ["loading","unavailable"].includes(state) ? null : {head_sha: state === "unborn" ? null : head,subject:content === "long" ? "매우 긴 커밋 제목과 English commit subject that needs truncation without hiding the path and file count" : "탭 전환 시 포커스 유지",commit_unix_seconds:Math.floor(Date.now()/1000)-720,changed_files:state === "clean" ? 0 : 5,conflicts:state === "conflict" ? 2 : 0,upstream:"origin/main",upstream_state:state === "no-upstream" ? "none" : state === "gone" ? "gone" : "tracked",ahead:state === "ahead" || state === "diverged" ? 2 : 0,behind:state === "clean" || state === "ahead" ? 0 : 3,last_fetch_unix_ms:Date.now()-3600000, recent_commits: [], incoming_commits: [], unpushed_commits: []},
+        ci:{sha:head,state:state === "pending" || state === "failed" || state === "none" || state === "unknown" ? state : "passing",observed:ciObserved,url:null}, observed: null, recent_ci: [], remote: null, commit_links: [], commit_pages: false, catch_up: null,
       };
       const header = scene.rest.workspace_view.git!;
       if (header.facts?.head_sha) {

@@ -16,10 +16,10 @@
 // accessible name says these words; the line itself is for the eye.
 
 import type { ReactNode } from "react";
-import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, FileTextIcon, GitBranchIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HourglassIcon, ListChecksIcon, RocketIcon, SearchIcon, ShieldCheckIcon, UserRoundIcon, WaypointsIcon, WorkflowIcon, type LucideIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, FileTextIcon, GitBranchIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HourglassIcon, ListChecksIcon, MemoryStickIcon, RocketIcon, SearchIcon, ShieldCheckIcon, SquareTerminalIcon, UserRoundIcon, WaypointsIcon, WorkflowIcon, type LucideIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { linePrLabel, lineToLabel, lineToWords, resultLineWords, waitConditionWords, waitFailureWords, waitTurnWords, type BranchLine, type LineMark, type ResultLine, type ResultTone, type WaitCard, type WaitState } from "../missionLine";
+import { lastRunWords, linePrLabel, lineToLabel, lineToWords, resultLineWords, waitConditionWords, waitFailureWords, waitTurnWords, waitUnreadWords, type BranchLine, type LineMark, type ResultLine, type ResultTone, type WaitCard, type WaitState } from "../missionLine";
 import { PR_LOOK } from "../prMark";
 import { ProgressCells } from "./mission-tone";
 import type { MissionNodePreset, PrState } from "../snapshot";
@@ -84,10 +84,13 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
   );
   const data = { "data-node-line": "branch", "data-line-mark": line.mark, "data-line-person": line.person ?? undefined };
   const number = line.pr ? <span className="text-foreground tabular-nums" data-line-pr={line.pr.number}>{linePrLabel(line.pr)}</span> : null;
+  // The repository's name leads the line while the mission works in several (PRD mission-multi-repo D-18), cut at its own width so the number keeps its row.
+  const repo = line.repo ? <span className={cn("font-semibold text-foreground", whole ? "break-all" : "min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate")} title={whole ? undefined : line.repo} data-line-repo={line.repo}>{line.repo}</span> : null;
   if (whole) {
     return (
       <span className={cn("flex min-w-0 flex-wrap items-center gap-x-xxs text-caption text-muted-foreground", className)} {...data}>
         <span className="flex items-center gap-xxs" data-line-head="true">
+          {repo}
           {icon}
           {number}
         </span>
@@ -110,7 +113,8 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
   if (line.pr && end) {
     return (
       <span className={cn("grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-xs text-caption text-muted-foreground", className)} {...data}>
-        <span aria-hidden="true" className="flex h-lh items-center gap-xxs" data-line-head="true">
+        <span aria-hidden="true" className="flex h-lh min-w-0 items-center gap-xxs" data-line-head="true">
+          {repo}
           {icon}
           {number}
         </span>
@@ -121,7 +125,8 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
   }
   return inline ? (
     <span className={cn("flow-root min-w-0 text-caption text-muted-foreground", className)} {...data}>
-      <span aria-hidden="true" className="mr-xs inline-flex h-lh items-center gap-xxs align-top" data-line-head="true">
+      <span aria-hidden="true" className="mr-xs inline-flex h-lh max-w-full items-center gap-xxs align-top" data-line-head="true">
+        {repo}
         {icon}
         {number}
       </span>
@@ -130,7 +135,7 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
     </span>
   ) : (
     <span className={cn("flex min-w-0 items-center gap-x-xs text-caption text-muted-foreground", className)} {...data}>
-      <span aria-hidden="true" className="flex h-lh shrink-0 items-center" data-line-head="true">{icon}</span>
+      <span aria-hidden="true" className="flex h-lh shrink-0 items-center gap-xxs" data-line-head="true">{repo}{icon}</span>
       {path}
     </span>
   );
@@ -203,6 +208,10 @@ function aimLook(card: WaitCard): { icon: LucideIcon; tone: string } {
       return { icon: WaypointsIcon, tone: "text-muted-foreground" };
     case "node":
       return { icon: WorkflowIcon, tone: "text-muted-foreground" };
+    case "memory":
+      return { icon: MemoryStickIcon, tone: "text-muted-foreground" };
+    case "run":
+      return { icon: SquareTerminalIcon, tone: "text-muted-foreground" };
   }
 }
 
@@ -221,13 +230,16 @@ export function WaitCardLines({ card }: { card: WaitCard }) {
   const { icon: Icon, tone } = aimLook(card);
   const condition = waitConditionWords(card.aim, t);
   const progress = open ? card.progress : null;
-  const foot = progress || (open && card.left != null) || card.state !== "waiting";
+  // A run wait's foot says how its last run ended; its command is the node panel's (operator decision d1, mission-151).
+  const run = card.aim.kind === "run" ? card.aim : null;
+  const foot = progress || (open && card.left != null) || card.state !== "waiting" || run != null;
   return (
     <>
       <span aria-hidden="true" className="flex min-w-0 items-center gap-xs text-caption" data-node-line="wait" data-wait-kind={card.aim.kind}>
         <Icon className={cn("size-(--size-icon-sm) shrink-0", card.state === "met" ? "text-muted-foreground" : tone)} data-line-icon={card.aim.kind} data-line-mark={card.aim.kind === "pr" || card.aim.kind === "ci" ? card.aim.mark : undefined} />
         <span className={cn("min-w-0 truncate", open ? "text-foreground" : "text-muted-foreground")} title={condition} data-wait-condition="true">{condition}</span>
       </span>
+
       {foot ? (
         <span aria-hidden="true" className="flex min-w-0 items-center gap-xs border-t border-border pt-xs text-caption text-muted-foreground" data-node-foot="true" data-wait-foot={card.state}>
           {progress ? (
@@ -236,7 +248,8 @@ export function WaitCardLines({ card }: { card: WaitCard }) {
               <span className="shrink-0 tabular-nums" data-wait-progress="true">{t("mission.wait.progress", { done: String(progress.done), total: String(progress.total) })}</span>
             </>
           ) : null}
-          {card.state === "unread" ? <span className="min-w-0 truncate text-mission-hold" data-wait-unread="true">{t("mission.wait.unread")}</span> : null}
+          {card.state === "unread" ? <span className="min-w-0 truncate text-mission-hold" data-wait-unread={card.unreadValue ?? "true"}>{waitUnreadWords(card.unreadValue, t)}</span> : null}
+          {run && open ? <span className="min-w-0 truncate" data-wait-last-run={run.last?.seen.ended ?? "none"}>{lastRunWords(run.ask, run.last, t)}</span> : null}
           {card.state === "met" ? <span className="text-mission-done" data-wait-met="true">{t("mission.wait.met")}</span> : null}
           {card.failure ? <span className="min-w-0 truncate text-mission-failed" data-wait-failed={card.failure.reason}>{waitFailureWords(card.failure, t)}</span> : null}
           {open && card.left != null ? (

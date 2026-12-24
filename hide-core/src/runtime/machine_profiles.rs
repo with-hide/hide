@@ -9,7 +9,10 @@
 //! from Herdr is its session, through the import.
 
 use super::*;
-use crate::model::{MachineProfileRefusal, MachineProfileSnapshot, MachineProfilesSnapshot};
+use crate::model::{
+    MachineProfileRefusal, MachineProfileSnapshot, MachineProfilesSnapshot, MachineProfilesState,
+};
+use crate::recover::lock;
 use crate::remote::{SshHostListing, WslListing};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -34,7 +37,7 @@ impl Runtime {
         }
         let (Some(home), Some(context)) = (self.home_path.clone(), self.worker_context.clone())
         else {
-            self.snapshot.status.machine_profiles.state = "failed".to_owned();
+            self.snapshot.status.machine_profiles.state = MachineProfilesState::Failed;
             self.snapshot.status.machine_profiles.error =
                 Some("This computer's machines are unavailable. Reconnect and retry".to_owned());
             return true;
@@ -53,7 +56,7 @@ impl Runtime {
             id,
             stop: Arc::clone(&stop),
         });
-        self.snapshot.status.machine_profiles.state = "loading".to_owned();
+        self.snapshot.status.machine_profiles.state = MachineProfilesState::Loading;
         self.snapshot.status.machine_profiles.error = None;
         let devices = Arc::clone(&self.devices);
         let spawned = thread::Builder::new()
@@ -70,10 +73,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = runtime
-                    .lock()
-                    .map(|mut guard| guard.settle_machine_profiles(id, hosts, &wsl))
-                    .unwrap_or(false);
+                let changed = lock(&runtime).settle_machine_profiles(id, hosts, &wsl);
                 if changed {
                     context.notifier.notify();
                 }
@@ -135,7 +135,7 @@ impl Runtime {
         });
         match answer {
             Err(error) => {
-                self.snapshot.status.machine_profiles.state = "failed".to_owned();
+                self.snapshot.status.machine_profiles.state = MachineProfilesState::Failed;
                 self.snapshot.status.machine_profiles.error = Some(error);
             }
             Ok((hosts, distributions)) => {
@@ -176,7 +176,7 @@ impl Runtime {
                     .chain(rows.into_iter().map(|(_, row)| row))
                     .collect();
                 self.snapshot.status.machine_profiles = MachineProfilesSnapshot {
-                    state: "ready".to_owned(),
+                    state: MachineProfilesState::Ready,
                     error: None,
                     profiles,
                     truncated: hosts.truncated,
@@ -269,11 +269,7 @@ impl Runtime {
             address,
             wsl_distro: None,
             added_as: None,
-            problem: entry
-                .address
-                .as_ref()
-                .err()
-                .map(|problem| problem.code().to_owned()),
+            problem: entry.address.as_ref().err().map(crate::schema::word),
             device_id: None,
             connect_state: "saved".to_owned(),
             connect_refusal: None,
@@ -355,7 +351,7 @@ impl Runtime {
             Some(MachineProfileRefusal::NoConsent)
         } else if profile.problem.is_some() {
             Some(MachineProfileRefusal::InvalidTarget)
-        } else if self.snapshot.status.machine_profiles.state != "ready" {
+        } else if self.snapshot.status.machine_profiles.state != MachineProfilesState::Ready {
             Some(MachineProfileRefusal::DiscoveryPending)
         } else {
             None
@@ -654,12 +650,15 @@ mod tests {
             &Err("the registry could not be read".to_owned()),
         );
         let profiles = &unreadable.snapshot.status.machine_profiles;
-        assert_eq!(profiles.state, "failed");
+        assert_eq!(profiles.state, MachineProfilesState::Failed);
         assert!(profiles.error.is_some());
         assert!(profiles.profiles.is_empty());
         assert_eq!(step(&unreadable), Some(crate::model::FirstRunStep::Devices));
         let empty = at_devices_with(Vec::new(), &Ok(Vec::new()));
-        assert_eq!(empty.snapshot.status.machine_profiles.state, "ready");
+        assert_eq!(
+            empty.snapshot.status.machine_profiles.state,
+            MachineProfilesState::Ready
+        );
         assert_eq!(
             step(&empty),
             Some(crate::model::FirstRunStep::Notifications)
@@ -758,7 +757,10 @@ mod tests {
     #[test]
     fn only_a_complete_empty_read_skips_the_step() {
         let empty = at_devices(Vec::new(), false);
-        assert_eq!(empty.snapshot.status.machine_profiles.state, "ready");
+        assert_eq!(
+            empty.snapshot.status.machine_profiles.state,
+            MachineProfilesState::Ready
+        );
         assert_eq!(
             step(&empty),
             Some(crate::model::FirstRunStep::Notifications)
@@ -848,7 +850,10 @@ mod tests {
             },
             &Ok(Vec::new()),
         );
-        assert_eq!(runtime.snapshot.status.machine_profiles.state, "failed");
+        assert_eq!(
+            runtime.snapshot.status.machine_profiles.state,
+            MachineProfilesState::Failed
+        );
         assert_eq!(step(&runtime), Some(crate::model::FirstRunStep::Devices));
     }
 }

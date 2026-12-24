@@ -4,6 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::{Engine, EngineError, SharedEngine, Wait};
+use crate::recover::{Resident, lock};
 use serde_json::json;
 
 use crate::checkout_owner::open::{OwnedTab, create_tab_in, open_owner_tab, replace_tab};
@@ -115,7 +116,7 @@ impl TabTarget {
 
     fn check_current(&self, id: u64) -> Result<(), String> {
         let runtime = self.runtime.upgrade().ok_or(TASK_GONE)?;
-        let runtime = runtime.lock().map_err(|_| TASK_GONE)?;
+        let runtime = lock(&runtime);
         self.check_current_in(&runtime, id)
     }
 
@@ -136,10 +137,7 @@ impl TabTarget {
         self.check_current(id)?;
         let saved = {
             let runtime = self.runtime.upgrade().ok_or("runtime stopped")?;
-            runtime
-                .lock()
-                .map_err(|_| "runtime unavailable")?
-                .save_group_start_effect(id, effect.clone())?
+            lock(&runtime).save_group_start_effect(id, effect.clone())?
         };
         saved
             .recv_timeout(Duration::from_secs(10))
@@ -164,7 +162,7 @@ impl TabTarget {
         )?;
         let ready = {
             let runtime = self.runtime.upgrade().ok_or("runtime stopped")?;
-            let mut runtime = runtime.lock().map_err(|_| "runtime unavailable")?;
+            let mut runtime = lock(&runtime);
             let device = runtime
                 .snapshot()
                 .task_operation
@@ -180,9 +178,8 @@ impl TabTarget {
         match ready.recv_timeout(Duration::from_secs(120)) {
             Ok(Ok(id)) => Ok(Some(id)),
             answer => {
-                if let Some(runtime) = self.runtime.upgrade()
-                    && let Ok(mut runtime) = runtime.lock()
-                {
+                if let Some(runtime) = self.runtime.upgrade() {
+                    let mut runtime = lock(&runtime);
                     runtime.cancel_checkout_start_geometry(request.id);
                 }
                 match answer {
@@ -200,11 +197,7 @@ impl TabTarget {
         self.check_current(task)?;
         if let Some(lease) = lease {
             let runtime = self.runtime.upgrade().ok_or("runtime stopped")?;
-            if !runtime
-                .lock()
-                .map_err(|_| "runtime unavailable")?
-                .checkout_start_geometry_is_current(task, lease)
-            {
+            if !lock(&runtime).checkout_start_geometry_is_current(task, lease) {
                 return Err(
                     "The tab's layout changed. Check the original start's status again.".into(),
                 );
@@ -223,10 +216,7 @@ pub fn spawn_worktree_preflight(
 ) -> Result<(), String> {
     thread::Builder::new().name("hide-core-worktree-preflight".into()).spawn(move || {
         let Some(runtime) = target.runtime.upgrade() else { return; };
-        let request = match runtime.lock() {
-            Ok(guard) => guard.worktree_preflight_request(id),
-            Err(_) => return,
-        };
+        let request = lock(&runtime).worktree_preflight_request(id);
         let Some(removal) = request else { return; };
         let result = match crate::node_access::call_as::<Option<hide_node_link::worktrees::Stopped>>(
             target.host.as_ref(),
@@ -247,9 +237,7 @@ pub fn spawn_worktree_preflight(
             )),
         };
         crate::diagnostic!(serde_json::json!({"component":"worktree_removal", "kind":"preflight_finished", "id":id, "accepted":result.is_ok()}));
-        if let Ok(mut guard) = runtime.lock() {
-            guard.ingest_worktree_preflight_result(id, outside, result);
-        }
+        lock(&runtime).ingest_worktree_preflight_result(id, outside, result);
         target.notifier.notify();
     }).map(|_| ()).map_err(|_| "Worktree preflight worker could not start. No panes were closed; retry the review.".to_owned())
 }
@@ -288,20 +276,10 @@ pub fn spawn_worktree_close(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let confirmed = match runtime.lock() {
-                Ok(mut guard) => {
-                    guard.ingest_worktree_close_result(id, &pane_ids, result);
-                    guard.confirmed_worktree_removal(id)
-                }
-                Err(error) => {
-                    trace(
-                        &checkout_path,
-                        &pane_ids,
-                        "publish_failed",
-                        Some(&error.to_string()),
-                    );
-                    return;
-                }
+            let confirmed = {
+                let mut guard = lock(&runtime);
+                guard.ingest_worktree_close_result(id, &pane_ids, result);
+                guard.confirmed_worktree_removal(id)
             };
             context.notifier.notify();
             let Some(request) = confirmed else {
@@ -322,20 +300,7 @@ pub fn spawn_worktree_close(
                     .err()
                     .map(|failure| failure.detail.as_str()),
             );
-            match runtime.lock() {
-                Ok(mut guard) => {
-                    guard.ingest_worktree_removal_result(id, outcome);
-                }
-                Err(error) => {
-                    trace(
-                        &checkout_path,
-                        &pane_ids,
-                        "publish_failed",
-                        Some(&error.to_string()),
-                    );
-                    return;
-                }
-            }
+            lock(&runtime).ingest_worktree_removal_result(id, outcome);
             context.notifier.notify();
         })
         .map(|_| ())
@@ -448,20 +413,7 @@ pub fn spawn_workspace_close(
                 CONFIRM_TIMEOUT,
             );
             if let Some(runtime) = context.runtime.upgrade() {
-                match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_workspace_close_result(&workspace_id, result);
-                    }
-                    Err(error) => {
-                        trace(
-                            &checkout_paths.join(","),
-                            &pane_ids,
-                            "publish_failed",
-                            Some(&error.to_string()),
-                        );
-                        return;
-                    }
-                }
+                lock(&runtime).ingest_workspace_close_result(&workspace_id, result);
                 context.notifier.notify();
             }
         })
@@ -485,20 +437,7 @@ pub fn spawn_worktree_open(
                 pane_id.as_deref(),
             );
             if let Some(runtime) = context.runtime.upgrade() {
-                match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_worktree_open_result(checkout_path.clone(), result);
-                    }
-                    Err(error) => {
-                        trace(
-                            &checkout_path,
-                            &[],
-                            "publish_failed",
-                            Some(&error.to_string()),
-                        );
-                        return;
-                    }
-                }
+                lock(&runtime).ingest_worktree_open_result(checkout_path.clone(), result);
                 context.notifier.notify();
             }
         })
@@ -551,6 +490,21 @@ impl From<String> for TaskFailure {
                 code: "task_operation.failed".to_owned(),
                 detail: text,
             }
+        }
+    }
+}
+
+/// A call the engine refused keeps the engine's own code, so whoever asked
+/// for the start hears why its terminal did not run (`holder_start_failed`).
+impl From<ControlFailure> for TaskFailure {
+    fn from(failure: ControlFailure) -> Self {
+        let detail = failure.message().to_owned();
+        match failure.code() {
+            Some(code) => Self {
+                code: code.to_owned(),
+                detail,
+            },
+            None => detail.into(),
         }
     }
 }
@@ -648,7 +602,7 @@ enum PurposeMirrorMessage {
 /// later token change makes a new intent.
 pub struct PurposeMirror {
     sender: SyncSender<PurposeMirrorMessage>,
-    worker: Option<thread::JoinHandle<()>>,
+    worker: Option<Resident>,
     observed: BTreeMap<(String, String, String), Option<String>>,
     issue_worktrees: BTreeSet<(String, String, String)>,
 }
@@ -662,9 +616,7 @@ impl PurposeMirror {
         node: Arc<dyn crate::node_access::NodeLink>,
     ) -> Result<Self, String> {
         let (sender, receiver) = sync_channel(Self::QUEUE_CAPACITY);
-        let worker = thread::Builder::new()
-            .name("hide-core-purpose-mirror".to_owned())
-            .spawn(move || {
+        let worker = Resident::spawn("hide-core-purpose-mirror", move || {
                 let git = NodeGit(node.as_ref());
                 while let Ok(message) = receiver.recv() {
                     let request = match message {
@@ -1026,23 +978,16 @@ fn spawn_worktree_task(
                     context.local,
                     &request,
                     |path, purpose| {
-                        if let Some(runtime) = context.runtime.upgrade()
-                            && let Ok(mut guard) = runtime.lock()
-                        {
+                        if let Some(runtime) = context.runtime.upgrade() {
+                            let mut guard = lock(&runtime);
                             guard.begin_created_purpose_write(path, purpose);
                         }
                     },
                 )
             });
             if let Some(runtime) = context.runtime.upgrade() {
-                if let Ok(mut guard) = runtime.lock() {
-                    guard.ingest_task_operation_result(
-                        request.id,
-                        result.map_err(TaskFailure::from),
-                    );
-                } else {
-                    return;
-                }
+                lock(&runtime)
+                    .ingest_task_operation_result(request.id, result.map_err(TaskFailure::from));
                 context.notifier.notify();
             }
             start_task_agent(
@@ -1068,11 +1013,7 @@ pub fn spawn_purpose_write(
             let git = NodeGit(context.node.as_ref());
             let result = write_purpose(context.engine.as_ref(), &git, &request);
             if let Some(runtime) = context.runtime.upgrade() {
-                if let Ok(mut guard) = runtime.lock() {
-                    guard.ingest_purpose_operation_result(request.id, result);
-                } else {
-                    return;
-                }
+                lock(&runtime).ingest_purpose_operation_result(request.id, result);
                 context.notifier.notify();
             }
         })
@@ -1176,9 +1117,7 @@ pub(crate) fn spawn_issue_write(
                 Ok(issue)
             })();
             if let Some(runtime) = target.runtime.upgrade() {
-                if let Ok(mut guard) = runtime.lock() {
-                    guard.ingest_issue_operation_result(&request, result);
-                }
+                lock(&runtime).ingest_issue_operation_result(&request, result);
                 target.notifier.notify();
             }
         })
@@ -1196,11 +1135,7 @@ pub fn spawn_remote_purpose_write(
             let git = EngineOnly;
             let result = write_purpose(context.engine.as_ref(), &git, &request);
             if let Some(runtime) = context.runtime.upgrade() {
-                if let Ok(mut guard) = runtime.lock() {
-                    guard.ingest_purpose_operation_result(request.id, result);
-                } else {
-                    return;
-                }
+                lock(&runtime).ingest_purpose_operation_result(request.id, result);
                 context.notifier.notify();
             }
         })
@@ -1241,6 +1176,9 @@ pub(crate) struct CheckoutStart {
     pub agent_already_attempted: bool,
     pub agent_phase: Option<String>,
     pub confirm_only: bool,
+    /// Every launch of this claim belonged to an earlier core run, which
+    /// ended with its answer; see [`crate::live::ControlFailure::NeverCreated`].
+    pub launched_earlier: bool,
     pub effect: Option<crate::start_claim::Effect>,
 }
 
@@ -1335,8 +1273,9 @@ fn start_task_agent(
     };
     // The start holds its profile from here (`launch::holds`): a removal
     // planned meanwhile is refused, and one under way refuses the start.
-    let pending = match runtime.lock() {
-        Ok(mut guard) => guard.pending_task_agent_start(id).map(|start| {
+    let pending = {
+        let mut guard = lock(&runtime);
+        guard.pending_task_agent_start(id).map(|start| {
             let machine = guard.task_agent_machine(id);
             let choice = guard.task_agent_choice(id);
             let held = guard.hold_profile_start(
@@ -1344,17 +1283,19 @@ fn start_task_agent(
                 crate::launch::Request::new(&start.kind, start.profile.clone())
                     .with_choice(&choice),
             );
-            (start, held)
-        }),
-        Err(_) => return,
+            (start, machine, held)
+        })
     };
-    let Some((start, held)) = pending else {
+    let Some((mut start, machine, held)) = pending else {
         return;
     };
-    let generation = runtime
-        .lock()
-        .ok()
-        .and_then(|runtime| runtime.task_session_control_generation(id, engine));
+    start.codex_daemon = crate::codex_launch::refresh_on_machine(
+        &Arc::downgrade(&runtime),
+        &machine,
+        &start.kind,
+        start.codex_daemon,
+    );
+    let generation = lock(&runtime).task_session_control_generation(id, engine);
     let reader = start
         .resume_scope
         .as_ref()
@@ -1372,7 +1313,7 @@ fn start_task_agent(
             let expected = start.clone();
             let current_intent = || -> Result<Option<crate::start_claim::BoundPane>, String> {
                 current()?;
-                let guard = runtime.lock().map_err(|_| TASK_GONE)?;
+                let guard = lock(&runtime);
                 if !guard.task_session_control_is_current(id, engine, generation)
                     || !guard.group_start_target_is_current(id)
                 {
@@ -1425,11 +1366,7 @@ fn start_task_agent(
             )
         }
     };
-    if let Ok(mut guard) = runtime.lock() {
-        guard.ingest_task_agent_result(id, outcome);
-    } else {
-        return;
-    }
+    lock(&runtime).ingest_task_agent_result(id, outcome);
     notifier.notify();
 }
 
@@ -1487,7 +1424,7 @@ fn launch_with_prompt_checked(
     {
         return TaskAgentOutcome::Failed(AgentFailure::with_detail(refusal.code, refusal.detail));
     }
-    if hide_agent_adapter::adapter(&kind)
+    if hide_agent_adapter::builtin_adapter(&kind)
         .filter(|adapter| {
             adapter
                 .session
@@ -1501,7 +1438,7 @@ fn launch_with_prompt_checked(
     {
         return TaskAgentOutcome::Failed(AgentFailure::reason("session_resume_scope_required"));
     }
-    if hide_agent_adapter::adapter(&kind)
+    if hide_agent_adapter::builtin_adapter(&kind)
         .and_then(|row| row.start)
         .is_none()
     {
@@ -1540,12 +1477,10 @@ pub fn spawn_task_agent_start(context: WorktreeTarget, id: u64) -> Result<(), St
     thread::Builder::new()
         .name("hide-core-task-agent-start".into())
         .spawn(move || {
-            let saved = context.runtime.upgrade().and_then(|runtime| {
-                runtime
-                    .lock()
-                    .ok()
-                    .and_then(|mut runtime| runtime.group_agent_start_save(id))
-            });
+            let saved = context
+                .runtime
+                .upgrade()
+                .and_then(|runtime| lock(&runtime).group_agent_start_save(id));
             if let Some(saved) = saved
                 && !saved
                     .recv_timeout(Duration::from_secs(10))
@@ -1553,9 +1488,8 @@ pub fn spawn_task_agent_start(context: WorktreeTarget, id: u64) -> Result<(), St
                     .and_then(Result::ok)
                     .is_some()
             {
-                if let Some(runtime) = context.runtime.upgrade()
-                    && let Ok(mut runtime) = runtime.lock()
-                {
+                if let Some(runtime) = context.runtime.upgrade() {
+                    let mut runtime = lock(&runtime);
                     runtime.ingest_task_agent_result(
                         id,
                         TaskAgentOutcome::Failed(AgentFailure::reason("agent_start.not_saved")),
@@ -1857,9 +1791,8 @@ pub(crate) fn spawn_targeted_checkout_start(
                 .and_then(|result| result)
                 .and_then(|()| target.check_current(request.id));
             if let Err(message) = result {
-                if let Some(runtime) = target.runtime.upgrade()
-                    && let Ok(mut runtime) = runtime.lock()
-                {
+                if let Some(runtime) = target.runtime.upgrade() {
+                    let mut runtime = lock(&runtime);
                     runtime.group_start_failed(
                         request.id,
                         request
@@ -1921,9 +1854,7 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
                 .as_deref()
                 .ok_or_else(|| "session_resume_agent_required".to_owned())?;
             let node = task_session_node(&runtime, request.id, kind)?;
-            let account = runtime
-                .lock()
-                .map_err(|_| TASK_GONE.to_owned())?
+            let account = lock(&runtime)
                 .task_agent_account(request.id, kind)
                 .map_err(str::to_owned)?;
             crate::live::confirm_session_launch(
@@ -1977,7 +1908,8 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
     let Some(runtime) = target.runtime.upgrade() else {
         return;
     };
-    let saved = if let Ok(mut guard) = runtime.lock() {
+    let saved = {
+        let mut guard = lock(&runtime);
         // The server can be replaced while its creation answer is returning.
         // Admit that answer and its focus under the same current-control check.
         let result = result.and_then(|outcome| {
@@ -1997,19 +1929,20 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
             );
         }
         if let Err(failure) = &result {
+            // A confirmation's own failure says nothing of the original
+            // start, which stays pending, unless it proved nothing was ever
+            // launched for it.
             guard.group_start_failed(
                 request.id,
                 failure.is_ambiguous()
-                    || request
-                        .start
-                        .as_ref()
-                        .is_some_and(|start| start.recovery_only),
+                    || (!failure.never_created()
+                        && request
+                            .start
+                            .as_ref()
+                            .is_some_and(|start| start.recovery_only)),
             );
         }
-        guard.ingest_task_operation_result(
-            request.id,
-            result.map_err(|failure| TaskFailure::from(failure.message().to_owned())),
-        );
+        guard.ingest_task_operation_result(request.id, result.map_err(TaskFailure::from));
         if request
             .start
             .as_ref()
@@ -2019,8 +1952,6 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
         } else {
             guard.group_agent_start_save(request.id)
         }
-    } else {
-        return;
     };
     drop(runtime);
     target.notifier.notify();
@@ -2029,9 +1960,8 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
         .as_ref()
         .is_some_and(|start| start.agent_already_attempted || start.confirm_only)
     {
-        if let Some(runtime) = target.runtime.upgrade()
-            && let Ok(mut runtime) = runtime.lock()
-        {
+        if let Some(runtime) = target.runtime.upgrade() {
+            let mut runtime = lock(&runtime);
             let outcome = match request
                 .start
                 .as_ref()
@@ -2057,9 +1987,8 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
             .and_then(Result::ok)
             .is_some();
         if !saved {
-            if let Some(runtime) = target.runtime.upgrade()
-                && let Ok(mut runtime) = runtime.lock()
-            {
+            if let Some(runtime) = target.runtime.upgrade() {
+                let mut runtime = lock(&runtime);
                 runtime.ingest_task_agent_result(
                     request.id,
                     TaskAgentOutcome::Failed(AgentFailure::reason("agent_start.not_saved")),
@@ -2120,7 +2049,7 @@ fn task_session_node(
     id: u64,
     kind: &str,
 ) -> Result<Arc<dyn crate::node_access::NodeLink>, String> {
-    let mut runtime = runtime.lock().map_err(|_| TASK_GONE)?;
+    let mut runtime = lock(runtime);
     let operation = runtime
         .snapshot()
         .task_operation
@@ -2147,11 +2076,7 @@ fn settle_task_session_profile(
         .runtime
         .upgrade()
         .ok_or_else(|| "runtime stopped".to_owned())?;
-    let Some(reference) = runtime
-        .lock()
-        .map_err(|_| TASK_GONE.to_owned())?
-        .task_profile_from_session(request.id)
-    else {
+    let Some(reference) = lock(&runtime).task_profile_from_session(request.id) else {
         return Ok(());
     };
     let kind = request
@@ -2167,9 +2092,7 @@ fn settle_task_session_profile(
             "session_resume_reader_changed".into(),
         ));
     }
-    runtime
-        .lock()
-        .map_err(|_| TASK_GONE.to_owned())?
+    lock(&runtime)
         .settle_session_profile(request.id, kind, &account)
         .map_err(|code| ControlFailure::Definite(code.to_owned()))?;
     Ok(())
@@ -2180,7 +2103,7 @@ fn task_pane_node(
     runtime: &Arc<Mutex<Runtime>>,
     id: u64,
 ) -> Result<Arc<dyn crate::node_access::NodeLink>, String> {
-    let mut runtime = runtime.lock().map_err(|_| TASK_GONE)?;
+    let mut runtime = lock(runtime);
     task_node(&mut runtime, id)
 }
 
@@ -2240,9 +2163,8 @@ pub fn spawn_home_retire(
                 hide_node_link::protocol::Call::HomeRetire { keep_empty, settle },
                 HOME_RETIRE_TIMEOUT,
             );
-            if let Some(runtime) = runtime.upgrade()
-                && let Ok(mut guard) = runtime.lock()
-            {
+            if let Some(runtime) = runtime.upgrade() {
+                let mut guard = lock(&runtime);
                 guard.ingest_home_retired(&device_id, settle, retired);
                 drop(guard);
                 notifier.notify();
@@ -2304,14 +2226,8 @@ pub fn spawn_branch_migration(
             let runner = NodeGit(host.as_ref());
             let result = migrate_branch(context.engine.as_ref(), host.as_ref(), &runner, &request);
             if let Some(runtime) = context.runtime.upgrade() {
-                if let Ok(mut guard) = runtime.lock() {
-                    guard.ingest_task_operation_result(
-                        request.id,
-                        result.map_err(TaskFailure::from),
-                    );
-                } else {
-                    return;
-                }
+                lock(&runtime)
+                    .ingest_task_operation_result(request.id, result.map_err(TaskFailure::from));
                 context.notifier.notify();
             }
         })
@@ -3096,6 +3012,21 @@ mod tests {
     use serde_json::Value;
     use std::collections::VecDeque;
     use std::process::Command;
+
+    /// A start whose terminal the engine refused answers with the engine's
+    /// code and keeps its sentence for the log (with-hide/hide#3847).
+    #[test]
+    fn a_refused_start_answers_the_engines_code() {
+        let refused = crate::live::mutation_failure("layout.apply")(EngineError::Refused {
+            code: "holder_start_failed".to_owned(),
+            message: "no terminal".to_owned(),
+        });
+        let failure = TaskFailure::from(refused);
+        assert_eq!(failure.code, "holder_start_failed");
+        assert!(failure.detail.ends_with("no terminal"), "{failure:?}");
+        let other = TaskFailure::from(ControlFailure::Definite("The folder moved.".to_owned()));
+        assert_eq!(other.code, "task_operation.failed");
+    }
 
     #[test]
     fn a_tab_whose_saved_folder_is_gone_is_refused_with_that_reason() {
@@ -4141,6 +4072,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_mismatch_is_rolled_back() {
         let missing = "/private/tmp/hide-created-path-missing";
         let server = server(vec![
@@ -4211,6 +4143,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture works in /tmp")]
     fn created_path_alias_is_not_a_mismatch() {
         let folder = tempfile::Builder::new()
             .prefix("hide-created-path-alias-")
@@ -4698,9 +4631,7 @@ mod tests {
             ("agy", &[][..], &["--dangerously-skip-permissions"]),
             ("omp", &["--", "-fix the tests"][..], &["--auto-approve"]),
         ] {
-            // No Windows journey cell proves a launch, so there every first
-            // prompt is typed.
-            let typed = prompt.is_empty() || cfg!(windows);
+            let typed = prompt.is_empty();
             let mut replies = vec![shell_ready(), started()];
             if typed {
                 replies.extend(typed_replies(kind));
@@ -4909,6 +4840,9 @@ mod tests {
         (*server).set_agent_definitions(Arc::new(hide_agent_adapter::definition::Catalog {
             definitions,
             rejected: Vec::new(),
+            logos: Default::default(),
+            set_aside: Vec::new(),
+            set_aside_total: 0,
         }));
         let outcome = launch_with_prompt(
             &*server,
@@ -4974,7 +4908,7 @@ mod tests {
     }
 
     /// D-26, B31: a multi-line prompt still travels as the CLI's own
-    /// argument, its line breaks as U+2028 and its tabs as spaces; nothing is
+    /// argument, its line breaks as LF and its tabs as spaces; nothing is
     /// typed into the pane, where a startup question would take it.
     #[test]
     fn a_multi_line_prompt_travels_as_one_argument_and_is_never_typed() {
@@ -5004,12 +4938,7 @@ mod tests {
         assert_eq!(methods_of(&requests), ["pane_processes", "start_agent"]);
         assert_eq!(
             requests[1]["params"]["args"],
-            json!([
-                "--model",
-                "opus",
-                "--",
-                "1\u{2028}fix the tests\u{2028}    then push"
-            ])
+            json!(["--model", "opus", "--", "1\nfix the tests\n    then push"])
         );
     }
 

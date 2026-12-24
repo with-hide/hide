@@ -1,17 +1,16 @@
-import { CheckIcon, CircleAlertIcon, FilePlusIcon, PencilIcon, ThumbsUpIcon } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { CheckIcon, CircleAlertIcon, FilePlusIcon, ThumbsUpIcon } from "lucide-react";
+import { Fragment, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { useElapsed, useMinuteClock } from "./components/elapsed";
 import { LinkedViewRow } from "./components/linked-view";
 import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
+import { MissionAnswerInput } from "./components/mission-answer-input";
 import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import type { LinkedView, Mission } from "./snapshot";
-import { composingKey } from "./keys";
-import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer, type PressedAnswer } from "./missionAnswer";
+import { reasonKey, useMissionAnswer } from "./missionAnswer";
 import { DECISION_VIEWS_SHOWN, decisionAnswered, gateAsked, gateWaitedLong } from "./missions";
 
 // The decision a mission waits on, answered where it is asked, first in the
@@ -25,16 +24,11 @@ import { DECISION_VIEWS_SHOWN, decisionAnswered, gateAsked, gateWaitedLong } fro
 // that answer is. One typed without the engine confirming it is typed again only
 // when the operator sends it again, so a question is answered once (B26).
 
-export function DecisionBanner({ mission, device, actions, onNode }: { mission: Mission; device: string | null; actions: Actions; onNode: (key: string) => void }) {
+export function DecisionBanner({ mission, device, actions, onNode, putAway }: { mission: Mission; device: string | null; actions: Actions; onNode: (key: string) => void; putAway?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const question = mission.question;
-  const [pressed, setPressed] = useState<PressedAnswer | null>(null);
   const [writing, setWriting] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
-  const [draft, setDraft] = useState("");
-  const writeButton = useRef<HTMLButtonElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const returnFocus = useRef(false);
   // While the mission's device does not answer, the wait is not counted on (B35).
   const waited = useElapsed(mission.stale ? null : (question?.asked_at_unix_ms ?? null));
   // A gate asked for more than 24 hours says so beside its wait, in grey; nothing passes on its own (PRD mission-human-gate D-22, B22).
@@ -43,54 +37,28 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
   const stopped = question?.node ? (mission.nodes.find((node) => node.key === question.node) ?? null) : null;
   // The other nodes it is about, in the order the Conductor named them (mission-49: one question for seven merged nodes).
   const others = (question?.nodes ?? []).flatMap((key) => mission.nodes.filter((node) => node.key === key));
-  const view = answerView(mission, device, pressed);
+  const { view, send } = useMissionAnswer(mission, device, actions);
   const views = mission.decision_views ?? [];
   const { key, options, sent, unreachable, closed } = view;
-
-  // What was pressed shows until the core answers for it, refuses it, or asks something else (B26).
-  usePressedAnswer(mission, pressed, view, () => setPressed(null));
-  useEffect(() => {
-    if (writing) field.current?.focus();
-    else if (returnFocus.current) {
-      returnFocus.current = false;
-      writeButton.current?.focus();
-    }
-  }, [writing]);
-
-  const choose = (index: number) => {
-    actions.answerMission(mission.id, key, { option: index + 1 });
-    setPressed({ key, text: options[index]!, failed: mission.answer_failed, resend: false });
-  };
-  const resend = () => {
-    if (!sent) return;
-    actions.answerMission(mission.id, key, { resend: true });
-    setPressed({ key, text: sent.text, failed: mission.answer_failed, resend: true });
-  };
-  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (composingKey(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      returnFocus.current = true;
-      setWriting(false);
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      const text = writtenAnswer(draft);
-      if (!text) return;
-      actions.answerMission(mission.id, key, { text });
-      setPressed({ key, text, failed: mission.answer_failed, resend: false });
-      setWriting(false);
-      setDraft("");
-    }
-  };
 
   // Why the operator cannot answer now, or why the last answer did not arrive (B28, B39).
   const reason = view.reason ? t(reasonKey(view.reason), { device }) : null;
 
   // Once answered, and while the answer is on its way, nothing here is the operator's turn: the banner shows the answer in grey (B3); an unconfirmed or failed delivery brings the decision colour back.
   const answered = decisionAnswered(mission);
-  // A question with nothing but its title and the write action carries that action on its title line, with no divider.
-  const bare = !sent && !writing && !question && !options.length && others.length === 0 && views.length === 0;
+  const mark = <StatusMark mark={answered ? "waiting" : "turn"} />;
+  const metadata = (
+    <>
+      {stopped ? (
+        // The node chip picks its node on the map below (PRD mission-map-git-criteria B25).
+        <button type="button" onClick={() => onNode(stopped.key)} className={cn("max-w-(--size-flow-title) shrink-0 truncate rounded-xs bg-secondary px-xs text-caption outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring", answered ? "text-muted-foreground" : "text-mission-hold")} title={t("mission.banner.stopped", { node: stopped.title })} data-mission-banner-node={stopped.key}>
+          {t("mission.banner.stopped", { node: stopped.title })}
+        </button>
+      ) : null}
+      {waited ? <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-mission-banner-waited="true">{t("mission.banner.waited", { elapsed: waited })}</span> : null}
+      {long ? <span className="shrink-0 text-caption text-muted-foreground" data-mission-banner-long="true">· {t("mission.gate.long")}</span> : null}
+    </>
+  );
   return (
     <div
       role="group"
@@ -100,20 +68,12 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
       data-mission-banner-tone={answered ? "sent" : "turn"}
       data-mission-answer={sent?.state ?? (closed ? "closed" : "open")}
     >
-      <div className={cn("flex min-w-0 items-center gap-sm", bare && "flex-wrap")}>
-        <StatusMark mark={answered ? "waiting" : "turn"} />
-        <span className={cn("min-w-0 flex-1 truncate text-body font-semibold", bare && "basis-(--size-flow-title)")} title={mission.decision ?? undefined} data-mission-question="true">{mission.decision}</span>
-        {stopped ? (
-          // The node chip picks its node on the map below (PRD mission-map-git-criteria B25).
-          <button type="button" onClick={() => onNode(stopped.key)} className={cn("max-w-(--size-flow-title) shrink-0 truncate rounded-xs bg-secondary px-xs text-caption outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring", answered ? "text-muted-foreground" : "text-mission-hold")} title={t("mission.banner.stopped", { node: stopped.title })} data-mission-banner-node={stopped.key}>
-            {t("mission.banner.stopped", { node: stopped.title })}
-          </button>
-        ) : null}
-        {waited ? <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-mission-banner-waited="true">{t("mission.banner.waited", { elapsed: waited })}</span> : null}
-        {long ? <span className="shrink-0 text-caption text-muted-foreground" data-mission-banner-long="true">· {t("mission.gate.long")}</span> : null}
-        {/* The Conductor row just above carries 터미널로 ›, or 이어받기 with no Conductor (PRD mission-tool B12, B13). */}
-        {bare ? <Button ref={writeButton} size="sm" variant="secondary" className="ml-auto shrink-0" disabled={closed} onClick={() => setWriting(true)} data-mission-write="true"><PencilIcon aria-hidden="true" />{t("mission.banner.write")}</Button> : null}
+      <div className={cn("flex min-w-0 gap-sm", putAway ? "items-start" : "flex-wrap items-center")}>
+        {putAway ? <span className="flex h-lh shrink-0 items-center text-body">{mark}</span> : mark}
+        <span className={cn("min-w-0 flex-1 break-keep text-body font-semibold", !putAway && "basis-(--size-flow-title)")} title={mission.decision ?? undefined} data-mission-question="true">{mission.decision}</span>
+        {putAway ? <span className="ml-auto flex h-lh shrink-0 items-center text-body">{putAway}</span> : metadata}
       </div>
+      {putAway ? <div className="flex min-w-0 flex-wrap items-center gap-sm">{metadata}</div> : null}
       {question?.why ? <p className="min-w-0 break-words text-caption text-muted-foreground" data-mission-banner-why="true">{question.why}</p> : null}
       {others.length > 0 ? (
         <div className="flex min-w-0 flex-wrap items-center gap-xs text-caption text-muted-foreground" data-mission-banner-also={others.length}>
@@ -134,23 +94,23 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
           <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-mission-hold" />
           <span className="min-w-0 truncate font-semibold" title={sent.text}>{sent.text}</span>
           <span className="shrink-0 text-caption text-mission-hold">· {t(sent.word)}</span>
-          <Button size="sm" variant="ghost" disabled={unreachable} onClick={resend} data-mission-resend="true">{t("mission.banner.resend")}</Button>
+          <Button size="sm" variant="ghost" disabled={unreachable} onClick={() => send({ resend: true }, sent.text)} data-mission-resend="true">{t("mission.banner.resend")}</Button>
         </p>
       ) : sent?.line === "unreadable" ? (
         // The answer waits on a Conductor session Hide cannot read: it is not delivered until a read lands.
-        <p className="flex min-w-0 items-center gap-xs text-body" data-mission-banner-sent={sent.state}>
+        <p className="flex min-w-0 items-center gap-xs text-body" data-mission-banner-sent={sent.state ?? "answered"}>
           <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-mission-failed" />
           <span className="min-w-0 truncate font-semibold" title={sent.text}>{sent.text}</span>
           <span className="min-w-0 truncate text-caption text-mission-failed" data-mission-banner-reason="session_unreadable">· {t(sent.word)}</span>
         </p>
       ) : sent ? (
-        <p className="flex min-w-0 items-center gap-xs text-body" data-mission-banner-sent={sent.state}>
+        <p className="flex min-w-0 items-center gap-xs text-body" data-mission-banner-sent={sent.state ?? "answered"}>
           <CheckIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-mission-done" />
           <span className="min-w-0 truncate font-semibold text-mission-done" title={sent.text}>{sent.text}</span>
-          <span className="min-w-0 truncate text-caption text-muted-foreground" data-mission-banner-hold={mission.answer?.hold ?? "other"}>· {t(sent.word)}</span>
-          {sent.canNow ? <Button size="sm" variant="ghost" onClick={() => actions.answerMission(mission.id, key, { now: true })} data-mission-now="true">{t("mission.banner.now")}</Button> : null}
+          {sent.word ? <span className="min-w-0 truncate text-caption text-muted-foreground" data-mission-banner-hold={mission.answer?.hold ?? "other"}>· {t(sent.word)}</span> : null}
+          {sent.canNow ? <Button size="sm" variant="ghost" onClick={() => send({ now: true }, sent.text)} data-mission-now="true">{t("mission.banner.now")}</Button> : null}
         </p>
-      ) : bare ? null : (
+      ) : (
         <div className="flex min-w-0 flex-col gap-sm">
           {/* With nothing linked to look at, asking for material is a row of its own above the choices; it never holds the answer back. */}
           {views.length === 0 && question && !writing ? (
@@ -180,31 +140,12 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
             })}
           </RadioGroup> : null}
           <div className="flex min-w-0 flex-wrap items-center gap-xs border-t border-mission-hold/20 pt-sm">
-          {writing ? (
-            <span className="flex min-w-0 flex-1 basis-(--size-flow-title) items-center gap-xs">
-              <Input
-                ref={field}
-                aria-label={t("mission.banner.input")}
-                maxLength={ANSWER_LIMIT}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={onKey}
-                className="h-(--size-control-sm)"
-                data-mission-answer-input="true"
-              />
-              <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-mission-answer-left={ANSWER_LIMIT - draft.length}>
-                {t("mission.banner.left", { count: ANSWER_LIMIT - draft.length })}
-              </span>
-            </span>
-          ) : (
-            <Button ref={writeButton} size="sm" variant="outline" disabled={closed} onClick={() => setWriting(true)} data-mission-write="true"><PencilIcon aria-hidden="true" />{t("mission.banner.write")}</Button>
-          )}
-          {/* A decision without choices, an old one included, is answered by writing only. */}
+          <MissionAnswerInput disabled={closed} toggle={options.length ? { writing, setWriting } : undefined} onSend={(text) => send({ text }, text)} />
           {/* A marked choice is not sent: the button turns primary and one line says so, until the press sends it and the choices give way to the sent line (PRD mission-human-gate B19). */}
           {options.length ? (
             <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-xs">
               {picked != null && !closed ? <span className="text-caption text-muted-foreground" data-mission-answer-hint="true">{t("mission.banner.marked")}</span> : null}
-              <Button size="sm" variant={picked != null && !closed ? "default" : "secondary"} disabled={closed || picked == null} onClick={() => picked != null && choose(picked)} data-mission-answer-send="true">{t("mission.banner.answer")}</Button>
+              <Button size="sm" variant={picked != null && !closed ? "default" : "secondary"} disabled={closed || picked == null} onClick={() => picked != null && send({ option: picked + 1 }, options[picked]!)} data-mission-answer-send="true">{t("mission.banner.answer")}</Button>
             </span>
           ) : null}
           </div>
@@ -222,8 +163,9 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
  * turn mark while the operator has not looked at it, a check once they have,
  * `닫힘` once it closed, and who linked it. Pressing an open one brings it
  * forward; pressing a closed one opens it again from what its link kept.
+ * A Hide Bot thread's mission card draws the same list (`thread-mission.tsx`).
  */
-function DecisionViews({ views, onOpen }: { views: LinkedView[]; onOpen: (view: LinkedView) => void }) {
+export function DecisionViews({ views, onOpen }: { views: LinkedView[]; onOpen: (view: LinkedView) => void }) {
   const { t } = useInterfaceTranslation();
   const [all, setAll] = useState(false);
   const shown = all ? views : views.slice(0, DECISION_VIEWS_SHOWN);

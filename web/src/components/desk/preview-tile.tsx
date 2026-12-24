@@ -85,7 +85,7 @@ function TileFace({ file, preview, onRetry }: { file: TileFile; preview: Preview
     return (
       <span className="flex size-full min-w-0 flex-col gap-xxs bg-card px-sm py-xs text-left" data-desk-tile-text="true">
         <span className="truncate text-caption font-semibold text-foreground">{preview.title || file.label}</span>
-        <span className="line-clamp-3 break-keep text-micro text-muted-foreground [overflow-wrap:anywhere]">{preview.lines.join(" ")}</span>
+        <span className="line-clamp-3 break-keep text-micro text-muted-foreground">{preview.lines.join(" ")}</span>
       </span>
     );
   }

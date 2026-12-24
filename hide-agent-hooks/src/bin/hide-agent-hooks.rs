@@ -286,6 +286,7 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
             guidance::stdout(
                 agent,
                 &hide_agent_hooks::session_start_context(
+                    hide_agent_hooks::runtime::Caller::current(),
                     None,
                     None,
                     None,
@@ -311,15 +312,19 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
     let printed = answer.is_some_and(|answer| print_line(&answer));
     // The letters the answer carries are received once it reached the agent:
     // a flush that failed leaves them pending for the next event.
-    if let Some(intake) = intake.filter(|_| printed)
+    if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty())
         && let Some(home) = home_directory()
     {
-        let _ = hide_agent_hooks::delivery::confirm_or_owe(
-            &home,
-            &intake.ids,
-            intake.session.as_deref(),
-            started + GUARD_BUDGET,
-        );
+        if printed {
+            let _ = hide_agent_hooks::delivery::confirm_or_owe(
+                &home,
+                &intake.ids,
+                intake.session.as_deref(),
+                started + GUARD_BUDGET,
+            );
+        } else {
+            hide_agent_hooks::delivery::diagnose(&home, "stdout");
+        }
     }
     let _ = std::panic::catch_unwind(|| report_basic(dialect, event, payload.as_ref(), started));
 }
@@ -575,7 +580,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
             let context = index.session_start(workspace.as_deref());
             // An answer with nothing in it has nothing to lose on its way.
             let printed = antigravity::inject(&context).is_none_or(|answer| print_line(&answer));
-            if let Some(pane) = hide_agent_hooks::pane::from_env() {
+            if let Some(pane) = hide_agent_hooks::pane::record_key() {
                 let owed = if printed {
                     index.start_owed()
                 } else {
@@ -658,7 +663,7 @@ fn antigravity_prompt(
         agent: Some(GuidanceAgent::Antigravity.id()),
         session: Some(conversation),
     };
-    let pane = hide_agent_hooks::pane::from_env();
+    let pane = hide_agent_hooks::pane::record_key();
     let owed = pane
         .as_deref()
         .and_then(|pane| counters::session_state(home, pane, who)?.start_owed);
@@ -1000,8 +1005,8 @@ fn guard_refusal(
     {
         return Some(reason);
     }
-    // Outside a pane there is nothing to redirect.
-    let pane = pane?;
+    // Outside a pane and a Hide Bot seat there is nothing to redirect.
+    let pane = pane.or_else(hide_agent_hooks::pane::caller)?;
     // Every shell call comes through here: this search decides the rest.
     if !hide_agent_hooks::opener_guard::may_hold_opening(payload) {
         return None;
@@ -1042,6 +1047,14 @@ fn plan_refusal(
 /// How the outer prompt hook tells the inner one what became of the input
 /// it read and passed on: cut at the read limit, or not read by its budget.
 const PAYLOAD_ARGUMENT: &str = "--payload";
+/// How the outer prompt hook passes its absolute Unix-ms deadline to the
+/// inner hook so inner startup latency does not eat into the headroom before
+/// the outer kill timer fires.
+const DEADLINE_ARGUMENT: &str = "--deadline-ms";
+/// Headroom left between the inner hook's own intake deadline and the outer
+/// hook's kill deadline so the inner hook finishes flushing, writing owed,
+/// and exiting cleanly before the outer supervisor terminates it.
+const INNER_HEADROOM: Duration = Duration::from_millis(150);
 
 fn run_prompt_hook(arguments: &[String], started: Instant) {
     let deadline = started + PROMPT_BUDGET;
@@ -1068,12 +1081,27 @@ fn run_prompt_hook(arguments: &[String], started: Instant) {
     });
 }
 
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 fn run_prompt_inner(arguments: &[String], payload: Option<&(Vec<u8>, bool)>, deadline: Instant) {
     let Ok(executable) = std::env::current_exe() else {
         return;
     };
     let mut command = Command::new(executable);
     command.arg("hook-inner").args(&arguments[1..]);
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .saturating_sub(INNER_HEADROOM)
+        .min(INTAKE_BUDGET);
+    let target_ms =
+        now_unix_ms().saturating_add(u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
+    command.args([DEADLINE_ARGUMENT, &target_ms.to_string()]);
     match payload {
         None => {
             command.args([PAYLOAD_ARGUMENT, "unread"]);
@@ -1117,10 +1145,20 @@ fn run_hook(arguments: &[String], started: Instant) {
         argument_value("--runtime", arguments).and_then(|value| AgentRuntime::parse(&value));
     let Some(home) = home_directory() else { return };
     // Memory and the letters are asked of the core at once, each by its own
-    // hook request, and both answers are in before the one write; Memory ends where
-    // the letter pull does, so it never makes the turn wait longer.
-    let memory_deadline = started + hide_agent_hooks::memory::MEMORY_BUDGET;
-    let delivery_deadline = started + INTAKE_BUDGET;
+    // hook request, and both answers are in before the one write; Memory ends
+    // no later than `delivery_deadline - CONFIRM_RESERVE` so it never pushes
+    // stdout flush and owed persistence into the outer kill deadline. When
+    // started by the outer prompt hook, `--deadline-ms` gives an absolute
+    // target so inner process start time does not shrink the headroom.
+    let intake_budget = argument_value(DEADLINE_ARGUMENT, arguments)
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|target_ms| Duration::from_millis(target_ms.saturating_sub(now_unix_ms())))
+        .map_or(INTAKE_BUDGET, |budget| budget.min(INTAKE_BUDGET));
+    let delivery_deadline = started + intake_budget;
+    let pull_cutoff = delivery_deadline
+        .checked_sub(hide_agent_hooks::delivery::CONFIRM_RESERVE)
+        .unwrap_or(started);
+    let memory_deadline = (started + hide_agent_hooks::memory::MEMORY_BUDGET).min(pull_cutoff);
     let memory_injection = arguments
         .iter()
         .any(|argument| argument == "--memory-injection")
@@ -1199,8 +1237,9 @@ fn run_hook(arguments: &[String], started: Instant) {
     let pulls = event == HookEvent::UserPromptSubmit && prompt_hook && takes_letters;
     let memory_runtime = runtime.filter(|_| memory_injection);
     // What the session's start did not give it, which this prompt asks for
-    // again (`hide_agent_hooks::memory`): one read of the pane's record.
-    let pane = hide_agent_hooks::pane::from_env();
+    // again (`hide_agent_hooks::memory`): one read of the pane's record, or
+    // a Hide Bot seat's own (ADR 0068).
+    let pane = hide_agent_hooks::pane::record_key();
     let owed = (event == HookEvent::UserPromptSubmit && memory_runtime.is_some())
         .then_some(pane.as_deref())
         .flatten()
@@ -1299,6 +1338,24 @@ fn run_hook(arguments: &[String], started: Instant) {
             .and_then(|_| stdout.flush())
             .is_ok();
     }
+    // Persist owed confirmation and confirm printed letters BEFORE any other
+    // disk work (`memory::keep_start_owed`), so a slow disk between stdout
+    // flush and `owed::owe` cannot let the outer deadline end the hook without
+    // an owed record.
+    if event == HookEvent::UserPromptSubmit
+        && let Some(intake) = intake.filter(|intake| !intake.ids.is_empty())
+    {
+        if flushed {
+            let _ = hide_agent_hooks::delivery::confirm_or_owe(
+                &home,
+                &intake.ids,
+                intake.session.as_deref(),
+                delivery_deadline,
+            );
+        } else {
+            hide_agent_hooks::delivery::diagnose(&home, "stdout");
+        }
+    }
     // What the session's start owes it from here: a start says it by its own
     // answer, and a prompt that asked again by what it then gave. An answer
     // that did not reach the agent, or an ask that ended with none, gave
@@ -1319,19 +1376,6 @@ fn run_hook(arguments: &[String], started: Instant) {
         }
     }
     if event == HookEvent::UserPromptSubmit {
-        // A count-only answer has no letter to confirm.
-        if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty()) {
-            if flushed {
-                let _ = hide_agent_hooks::delivery::confirm_or_owe(
-                    &home,
-                    &intake.ids,
-                    intake.session.as_deref(),
-                    delivery_deadline,
-                );
-            } else {
-                hide_agent_hooks::delivery::diagnose(&home, "stdout");
-            }
-        }
         return;
     }
     // A turn end whose stops could not be read keeps the counts, and says

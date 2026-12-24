@@ -132,6 +132,7 @@ describe("shortcut registry", () => {
       open_sidebar_prs: "⇧⌘R",
       desk_terminal: "⌘J",
       find_in_pane: "⌘F",
+      voice_input: "⇧⌘S",
       save_file: "⌘S",
       keep_open: "⇧⌘K",
       split_right: "⌘D",
@@ -161,6 +162,8 @@ describe("shortcut registry", () => {
       ...Object.fromEntries(DIGITS.map((digit) => [`select_tab_${digit}`, `⌘${digit}`])),
       ...Object.fromEntries(DIGITS.map((digit) => [`select_agent_${digit}`, `⌥${digit}`])),
       ...Object.fromEntries(DIGITS.map((digit) => [`select_device_${digit}`, `⌥⌘${digit}`])),
+      // ⌥⇧n opens the nth bot of the sidebar's bot section (mission-132).
+      ...Object.fromEntries(DIGITS.map((digit) => [`select_bot_${digit}`, `⌥⇧${digit}`])),
     };
     expect(Object.fromEntries(REGISTRY.map((command) => [command.id, displayCommand(command.id, "electron", REGISTRY, "mac")]))).toEqual(macosSet);
   });
@@ -168,11 +171,12 @@ describe("shortcut registry", () => {
   describe("numbered commands (electron-digit-shortcuts-hints D-02, B3, B4)", () => {
     it("holds nine of each family, on the desktop host only", () => {
       const numbered = REGISTRY.filter((command) => numberedCommand(command.id));
-      expect(numbered).toHaveLength(27);
+      expect(numbered).toHaveLength(36);
       for (const command of numbered) expect(command.browser, command.id).toBeNull();
       expect(numberedCommand("select_tab_3")).toEqual({ family: "tabs", number: 3 });
       expect(numberedCommand("select_agent_9")).toEqual({ family: "agents", number: 9 });
       expect(numberedCommand("select_device_1")).toEqual({ family: "devices", number: 1 });
+      expect(numberedCommand("select_bot_4")).toEqual({ family: "bots", number: 4 });
       expect(numberedCommand("new_tab")).toBeNull();
       expect(isNumberedCommand("select_device_1")).toBe(true);
       expect(isNumberedCommand("text_reset")).toBe(false);
@@ -183,6 +187,8 @@ describe("shortcut registry", () => {
       expect(matchHost(press("Digit7", { alt: true }), REGISTRY, "electron")?.id).toBe("select_agent_7");
       expect(matchHost(press("Digit2", { meta: true }), REGISTRY, "electron")?.id).toBe("select_tab_2");
       expect(matchHost(press("Digit2", { meta: true, alt: true }), REGISTRY, "electron")?.id).toBe("select_device_2");
+      expect(matchHost(press("Digit2", { alt: true, shift: true }), REGISTRY, "electron")?.id).toBe("select_bot_2");
+      expect(matchHost(press("Digit2", { alt: true, shift: true }), REGISTRY, "browser")).toBeNull();
       // macOS keeps ⇧⌘3, ⇧⌘4 and ⇧⌘5 for screenshots, so no family is on ⇧⌘.
       expect(matchHost(press("Digit2", { meta: true, shift: true }), REGISTRY, "electron")).toBeNull();
       expect(matchHost(press("Digit2", { meta: true }), REGISTRY, "browser")).toBeNull();
@@ -344,7 +350,7 @@ describe("browser pane chord overrides (S5 B9, B10)", () => {
         "toggle_sidebar_lens", "toggle_lane_project", "toggle_lane_memory", "toggle_lane_explorer", "toggle_lane_changes", "open_project_memory", "open_sidebar_prs", "desk_terminal",
         "focus_next_agent_area", "focus_previous_agent_area", "grow_agent_area", "shrink_agent_area",
         "focus_next_view_area", "focus_previous_view_area", "grow_view_area", "shrink_view_area",
-        "copy_path", "copy_relative_path",
+        "copy_path", "copy_relative_path", "voice_input",
       ].sort(),
     );
     for (const id of EDITABLE_PANE_COMMANDS) expect(REGISTRY.some((command) => command.id === id)).toBe(true);
@@ -490,6 +496,8 @@ describe("Windows and Linux (operator decision 2026-10-03)", () => {
       open_sidebar_prs: "Alt+Shift+R",
       desk_terminal: "Ctrl+Shift+J",
       find_in_pane: "Ctrl+Shift+F",
+      // ⇧⌘S by the rule: Ctrl+Shift+S is Save file's there.
+      voice_input: "Alt+Shift+S",
       save_file: "Ctrl+Shift+S",
       keep_open: "Alt+Shift+K",
       split_right: "Ctrl+Shift+D",
@@ -517,6 +525,8 @@ describe("Windows and Linux (operator decision 2026-10-03)", () => {
       ...Object.fromEntries(DIGITS.map((digit) => [`select_tab_${digit}`, `Ctrl+Shift+${digit}`])),
       ...Object.fromEntries(DIGITS.map((digit) => [`select_agent_${digit}`, `Alt+${digit}`])),
       ...Object.fromEntries(DIGITS.map((digit) => [`select_device_${digit}`, `Alt+Shift+${digit}`])),
+      // Alt+Shift is the devices' there, so the bots take the free four-key layer (mission-132).
+      ...Object.fromEntries(DIGITS.map((digit) => [`select_bot_${digit}`, `Ctrl+Alt+Shift+${digit}`])),
     };
     expect(Object.fromEntries(pc.map((command) => [command.id, displayCommand(command.id, "electron", pc, "pc")]))).toEqual(pcSet);
   });
@@ -534,13 +544,13 @@ describe("Windows and Linux (operator decision 2026-10-03)", () => {
     expect(pc.some((command) => command.electron?.meta || command.browser?.meta)).toBe(false);
   });
 
-  it("presses no chord with more than three keys but the ones that Chrome or a held cycle forces (operator decision 2026-10-03)", () => {
+  it("presses no chord with more than three keys but the ones that Chrome, a held cycle or a fourth digit family forces (operator decision 2026-10-03; mission-132)", () => {
     const heavy = pc.flatMap((command) =>
       (["browser", "electron"] as const)
         .filter((host) => { const chord = host === "electron" ? command.electron : command.browser; return chord && [chord.ctrl, chord.alt, chord.shift].filter(Boolean).length === 3; })
         .map((host) => `${command.id} ${host}`),
     );
-    expect(heavy.sort()).toEqual(["previous_recent_project browser", "previous_recent_project electron", "reopen_closed_tab browser", "toggle_sidebar_lens browser"]);
+    expect(heavy.sort()).toEqual(["previous_recent_project browser", "previous_recent_project electron", "reopen_closed_tab browser", ...DIGITS.map((digit) => `select_bot_${digit} electron`), "toggle_sidebar_lens browser"].sort());
   });
 
   it("binds every chord once on each host, and claims none that Chrome or the system keeps", () => {
@@ -580,6 +590,8 @@ describe("Windows and Linux (operator decision 2026-10-03)", () => {
     expect(matchHost(pcPress("Backquote", { ctrl: true, shift: true, alt: true }), pc, "electron")?.id).toBe("previous_recent_project");
     expect(matchHost(pcPress("Digit3", { ctrl: true, shift: true }), pc, "electron")?.id).toBe("select_tab_3");
     expect(matchHost(pcPress("Digit3", { alt: true, shift: true }), pc, "electron")?.id).toBe("select_device_3");
+    expect(matchHost(pcPress("Digit3", { ctrl: true, alt: true, shift: true }), pc, "electron")?.id).toBe("select_bot_3");
+    expect(matchHost(pcPress("Digit3", { ctrl: true, alt: true }), pc, "electron"), "Windows Terminal's tab switch reaches the terminal").toBeNull();
     expect(matchHost(pcPress("Digit3", { ctrl: true }), pc, "electron")).toBeNull();
     expect(matchHost(pcPress("Backquote", { ctrl: true, shift: true }), pc, "electron")?.id).toBe("recent_project");
     expect(matchHost(pcPress("KeyK", { ctrl: true, shift: true }), pc, "browser")?.id).toBe("search");

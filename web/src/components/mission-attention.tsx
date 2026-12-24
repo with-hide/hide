@@ -1,12 +1,13 @@
 import { useState } from "react";
 import type { Actions } from "../actions";
 import { useInterfaceTranslation } from "../i18n/client";
-import { attentionPr, criterionName } from "../missions";
+import { attentionPr, attentionRepo, criterionName, repoWorkspace } from "../missions";
 import { ReasonLine } from "../prReason";
 import { catalogWorkspaces, type Mission, type MissionAttention, type MissionCriterion, type MissionNode } from "../snapshot";
 import { useShellStore } from "../store";
 import { cn } from "../lib/utils";
 import { MissionPrMark } from "./mission-pr";
+import { repoName } from "../missionRepos";
 import { Button } from "./ui/button";
 
 // The operator's choices for a node that waits on someone to look (PRD
@@ -76,7 +77,10 @@ export function AttentionChoices({ mission, node, attention, actions, facts = tr
 /** The pull request a raise is about with why it stands where it does, and the node's failed lines in a few words, the full lines on hover. */
 export function AttentionFacts({ mission, node, attention }: { mission: Mission; node: MissionNode; attention: MissionAttention }) {
   const { t } = useInterfaceTranslation();
-  const project = useShellStore((s) => catalogWorkspaces(s.rest).find((row) => row.id === mission.workspace_id) ?? null);
+  // The pull request is read in the project of its repository (PRD mission-multi-repo D-9), the one repository its reference and mark name too.
+  const repo = attentionRepo(node, attention);
+  const workspace = repoWorkspace(mission, repo);
+  const project = useShellStore((s) => catalogWorkspaces(s.rest).find((row) => row.id === workspace) ?? null);
   const pr = attentionPr(node, attention, project?.pull_requests);
   const row = pr ? (project?.agent_scope.prs.rows.find((candidate) => candidate.number === pr.number) ?? null) : null;
   // The pull request's own words already say a failed CI; the node's own finish lines are counted, their sentences on hover.
@@ -85,7 +89,7 @@ export function AttentionFacts({ mission, node, attention }: { mission: Mission;
     <>
       {pr ? (
         <span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-attention-pr={pr.number} data-attention-pr-reason={row?.reason.kind ?? pr.state ?? "unread"}>
-          <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} />
+          <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, pr.repo)} />
           {row ? <ReasonLine reason={row.reason} group={row.group} className="text-caption" /> : pr.state ? <span className="min-w-0 truncate">{t(`agentSessions.pr.${pr.state}`)}</span> : null}
         </span>
       ) : null}

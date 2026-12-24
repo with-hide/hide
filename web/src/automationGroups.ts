@@ -1,4 +1,4 @@
-// How the automation screen and the phone's tab order a core's automations
+// How the automation screen orders a core's automations
 // (mission-104 S-1, S-5): the repeating ones, the once ones still waiting,
 // and the once ones done. The core says which is which (`schedule.kind`,
 // `done`); this module only places them.
@@ -20,9 +20,4 @@ export function automationGroups<T extends Placed>(items: readonly T[]): Automat
   const waiting = items.filter((item) => item.schedule.kind === "once" && !item.done).sort((a, b) => onceKey(a).localeCompare(onceKey(b)));
   const done = items.filter((item) => item.schedule.kind === "once" && item.done).sort((a, b) => onceKey(b).localeCompare(onceKey(a)));
   return { repeating, waiting, done };
-}
-
-/** The phone's list: the core's order with the done once automations after the rest (S-5). */
-export function doneLast<T extends Placed>(items: readonly T[]): T[] {
-  return [...items.filter((item) => !item.done), ...items.filter((item) => item.done)];
 }

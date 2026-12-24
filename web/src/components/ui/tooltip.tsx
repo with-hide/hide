@@ -1,5 +1,5 @@
 import { Tooltip as TooltipPrimitive } from "radix-ui";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { visiblePageRects } from "../../browserViews";
 import { cn } from "../../lib/utils";
 import { shellDragging } from "../../shellDrag";
@@ -20,11 +20,42 @@ function TooltipProvider({ delayDuration = 500, disableHoverableContent = true, 
 /** The element a hint is about, so its content can place itself beside it. */
 const TriggerContext = createContext<RefObject<HTMLElement | null> | null>(null);
 
-function Tooltip(props: ComponentProps<typeof TooltipPrimitive.Root>) {
+/** The content a tooltip shows while open. */
+const ContentContext = createContext<RefObject<HTMLElement | null> | null>(null);
+
+/**
+ * Radix closes every open tooltip when another opens, by a `tooltip.open`
+ * event on the document. A card that can be hovered stays open when that
+ * other tooltip is a hint inside it, opened while the pointer is on the card:
+ * the card's listener, added as it mounts, runs before the one its content
+ * adds as it opens, and the close it causes is ignored.
+ */
+function Tooltip({ onOpenChange, ...props }: ComponentProps<typeof TooltipPrimitive.Root>) {
   const trigger = useRef<HTMLElement | null>(null);
+  const content = useRef<HTMLElement | null>(null);
+  const anotherOpening = useRef(false);
+  const hoverable = props.disableHoverableContent === false;
+  useLayoutEffect(() => {
+    if (!hoverable) return;
+    const mark = () => {
+      anotherOpening.current = true;
+      queueMicrotask(() => (anotherOpening.current = false));
+    };
+    document.addEventListener("tooltip.open", mark);
+    return () => document.removeEventListener("tooltip.open", mark);
+  }, [hoverable]);
   return (
     <TriggerContext.Provider value={trigger}>
-      <TooltipPrimitive.Root data-slot="tooltip" {...props} />
+      <ContentContext.Provider value={content}>
+        <TooltipPrimitive.Root
+          data-slot="tooltip"
+          {...props}
+          onOpenChange={(next) => {
+            if (!next && anotherOpening.current && content.current?.matches(":hover")) return;
+            onOpenChange?.(next);
+          }}
+        />
+      </ContentContext.Provider>
     </TriggerContext.Provider>
   );
 }
@@ -63,11 +94,13 @@ export function escapeConsumed(event: { defaultPrevented: boolean; nativeEvent: 
  */
 function TooltipContent({ ref, className, side = "top", align = "center", sideOffset = 4, children, ...props }: ComponentProps<typeof TooltipPrimitive.Content>) {
   const trigger = useContext(TriggerContext);
+  const content = useContext(ContentContext);
   const [clear, setClear] = useState<HintSide | null>(null);
   const measure = useCallback(
     (node: HTMLDivElement | null) => {
       if (typeof ref === "function") ref(node);
       else if (ref) ref.current = node;
+      if (content) content.current = node;
       const pages = visiblePageRects();
       const anchor = trigger?.current;
       if (!node || !anchor || pages.length === 0) return setClear(null);
@@ -84,7 +117,7 @@ function TooltipContent({ ref, className, side = "top", align = "center", sideOf
         }),
       );
     },
-    [ref, trigger, side, align, sideOffset],
+    [ref, trigger, content, side, align, sideOffset],
   );
   return (
     <TooltipPrimitive.Portal>

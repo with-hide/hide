@@ -8,120 +8,30 @@
 
 import { findArea } from "./areaLayout";
 import { workspaceKey } from "./viewLayout";
-import type { Checkout, DetailItem, SnapshotRest, StripTab, ViewLayoutSnapshot } from "./snapshot";
+import type { Checkout, DetailItem, SnapshotRest, StripTab } from "./snapshot";
 
 export { TOOLS, type Tool } from "./laneTools";
 import type { Tool } from "./laneTools";
+import type { LaneCallSide as LaneSide, WorkspaceView } from "./generated/snapshot";
 
-/** What a tool is about: the Project (the Project tool) or the front checkout (Explorer, Changes). The rail and the tool column's header draw it (PRD work-tab-pr-lens D-37). */
+export type { CheckoutCi, CheckoutCommit as CheckoutCommitRecord, CheckoutGitHeader, LaneCallSide as LaneSide, PairMode, PairView, SessionDrafts, TraySnapshot, WorkspaceView } from "./generated/snapshot";
+
+/** What a tool is about: the Project (the Project tool) or the front checkout (Changes). The rail and the tool column's header draw it (PRD work-tab-pr-lens D-37). */
 export type ToolScope = "project" | "checkout";
-export const TOOL_SCOPES: Record<Tool, ToolScope> = { project: "project", memory: "project", explorer: "checkout", changes: "checkout" };
+export const TOOL_SCOPES: Record<Tool, ToolScope> = { project: "project", memory: "project", changes: "checkout" };
 
 /**
  * What the viewing column shows (PRD lane-desk-pair-view D-06): the desk of
- * the Agent tab in front while the core says it is shown and has a tab, else
- * nothing. Read with the lane closed too, so a closed lane's shape is known.
+ * the Agent tab in front while the core says it is shown and has a tab, or
+ * while the file tree stands in its list column, its desk's empty place
+ * beside the tree then (mission-152); else nothing. Read with the lane closed
+ * too, so a closed lane's shape is known.
  */
 export type LaneView = "documents" | "none";
 
-export function laneViewOf(view: Pick<WorkspaceView, "tray"> | null, hasViews: boolean): LaneView {
-  return view?.tray.shown && hasViews ? "documents" : "none";
+export function laneViewOf(view: Pick<WorkspaceView, "tray" | "explorer"> | null, hasViews: boolean): LaneView {
+  return view?.explorer === true || (view?.tray.shown && hasViews) ? "documents" : "none";
 }
-
-/** The front Workspace's presentation as the core published it. */
-export type WorkspaceView = {
-  device_id: string;
-  path: string;
-  git?: CheckoutGitHeader | null;
-  /** Whether the lane is open; closed, its columns keep their shape for ⌘E (B15). */
-  open: boolean;
-  /** The tool column's tool, or null while there is none. */
-  tool: Tool | null;
-  /** The documents' width in CSS pixels, or null for the default until it is resized (D-09). */
-  document_width: number | null;
-  /** The Explorer column's width, the same way. */
-  explorer_width: number | null;
-  /** The width the Project tool and Changes share, the same way. */
-  panel_width: number | null;
-  /** The core's latest width acknowledgement, absent before any named request. Never saved. */
-  width_request_id?: string | null;
-  /** The number of this Workspace's last lane call, 0 for none since the core started (`readCalls`). */
-  lane_called: number;
-  /** How many lane calls the core has numbered, in any Workspace. */
-  lane_calls: number;
-  /** Which column the last call brought forward (B19): the viewing column for an open, a card, the desk button or ⌘E, the tool column for a tool, a reveal or a folder link. */
-  lane_called_side: LaneSide;
-  /** The Workspace the operator last chose, now or before a restart, so the page opens on it (PRD right-lane D-11). */
-  resumed?: boolean;
-  /** The desk of the Agent tab in front (PRD lane-desk-pair-view D-06): its tab, whether the lane shows it, how many Views are on it (the rail's number, D-29) and its pair view. `layout` is its View areas. */
-  tray: TraySnapshot;
-  /** The window's pair view mode (D-45, D-47): on or off, and the left pane's share of the body in thousandths once the divider was dragged. */
-  pair_mode?: PairMode;
-  /** The panes of this Workspace's Agent tabs with a View to show beside the desk, their agent's or one opened from their links (B19, D-54): the pane head draws its ◧ cell on these only (D-53). */
-  panes_with_views?: string[];
-  /** The View areas (S7) of the desk in front; absent only from a core that predates them. */
-  layout?: ViewLayoutSnapshot;
-  /** Null on a device this core dials, whose engine shows one tab. */
-  agent_layout?: import("./agentLayout").AgentLayout | null;
-  /** The operator's comments on this checkout's Views; absent while there are none and no Send to say. */
-  feedback?: import("./snapshot").ViewFeedback;
-  /** For each pane of the checkout, the Views of unsaved documents its close would close with its session (PRD session-files D-14); absent while there are none. */
-  session_drafts?: SessionDrafts[];
-};
-
-/** One Agent tab's desk as the screen draws it. */
-/** `floats`: the desk floats with the tool beside it over the agents, since a View came onto it while that tool floated (D-50); a shown desk that does not float stands. */
-export type TraySnapshot = { tab_id: string; shown: boolean; count: number; floats?: boolean; pair?: PairView | null };
-export type PairMode = { on: boolean; ratio?: number | null };
-/** An Agent tab in pair view: the pane drawn beside its desk, or `alone` at the body's full width while its desk holds no tab the strip shows (D-53, D-64) or ⌘E or the rail's desk button folded it (D-57, D-63); `shown`, the core's count of the desk's tabs the strip shows, says whether the desk can stand at all; and on the desk on screen the tabs another agent of that tab owns, which fold into `Others N` (D-41). */
-export type PairView = { tab_id: string; pane_id: string; alone?: boolean; shown?: number; folded?: string[] };
-
-/** The Views of unsaved documents one pane's session alone opened. */
-export type SessionDrafts = { pane_id: string; views: { display_id: string; tab_id: string }[] };
-
-/** Whole-checkout facts from its owning node, never Changes' scoped rows. */
-export type CheckoutGitHeader = {
-  state: "loading" | "fresh" | "stale" | "unavailable";
-  /** The Git read behind `facts`; absent before the first answer. */
-  observed?: import("./observed").Observation | null;
-  reason: string | null;
-  recent_ci?: CheckoutCi[];
-  facts: {
-    recent_commits?: CheckoutCommitRecord[];
-    head_sha: string | null;
-    subject: string | null;
-    commit_unix_seconds: number | null;
-    changed_files: number;
-    conflicts: number;
-    upstream: string | null;
-    upstream_state: "none" | "gone" | "tracked";
-    ahead: number | null;
-    behind: number | null;
-    last_fetch_unix_ms: number | null;
-    /** The upstream's commits HEAD does not have yet, newest first, at most five; `behind` counts them all. */
-    incoming_commits?: CheckoutCommitRecord[];
-    /** The recent commits no remote-tracking ref holds. */
-    unpushed_commits?: string[];
-  } | null;
-  ci: CheckoutCi | null;
-  /** What Hide's background fetch last saw of the remote; absent from an older core. */
-  remote?: { auto: boolean; observed: import("./observed").Observation | null } | null;
-  /** The GitHub page of each recent or incoming commit a remote holds, made by the core. */
-  commit_links?: { sha: string; url: string }[];
-  /** The origin is a GitHub repository, so a commit with no page is not pushed. */
-  commit_pages?: boolean;
-  /** The operator's `받기` while it runs, or why it did not; absent otherwise and from an older core. */
-  catch_up?: { state: "running" } | { state: "refused"; files: number } | { state: "busy" } | { state: "failed" } | null;
-};
-
-export type CheckoutCommitRecord = { sha: string; subject: string; commit_unix_seconds: number | null };
-export type CheckoutCi = {
-  sha: string;
-  /** GitHub's last answer for the commit; `observed` says how current it is (B22). */
-  state: "loading" | "passing" | "pending" | "failed" | "none" | "unknown" | "unavailable";
-  observed: import("./observed").Observation | null;
-  url: string | null;
-};
 
 /** The pixel sizes the body is laid out with, read from their tokens (D-09). */
 export type LaneSizes = {
@@ -131,8 +41,6 @@ export type LaneSizes = {
   viewIdeal: number;
   /** The document width a page opened in the lane widens it to (`pageLaneWidth`). */
   lanePage: number;
-  explorerMin: number;
-  explorerIdeal: number;
   /** The Project tool and Changes. */
   panelMin: number;
   panelIdeal: number;
@@ -159,10 +67,7 @@ export type LaneSizes = {
 export type LaneMode = "closed" | "docked" | "overlay" | "expanded" | "pair";
 
 /** The Workspace widths the columns draw from (D-09). */
-export type LaneWidthField = "document_width" | "explorer_width" | "panel_width";
-
-/** Which of the two columns a rail button or a stack brings in front. */
-export type LaneSide = "view" | "tool";
+export type LaneWidthField = "document_width" | "panel_width";
 
 /** A column as it is drawn: the stored width it draws from and lands on, its width now, and the least it goes to. */
 export type LaneColumn = { field: LaneWidthField; width: number; min: number };
@@ -189,7 +94,6 @@ export type LaneInput = {
   view: LaneView;
   tool: Tool | null;
   documentWidth: number | null;
-  explorerWidth: number | null;
   panelWidth: number | null;
   expanded: boolean;
   /** The desk floats with the tool (`tray.floats`, D-50); else a drawn desk stands where it fits. */
@@ -216,7 +120,6 @@ function viewWant(input: LaneInput): Want | null {
 function toolWant(input: LaneInput): Want | null {
   const { sizes } = input;
   if (input.tool === null) return null;
-  if (input.tool === "explorer") return { field: "explorer_width", want: Math.max(sizes.explorerMin, input.explorerWidth ?? sizes.explorerIdeal), min: sizes.explorerMin };
   return { field: "panel_width", want: Math.max(sizes.panelMin, input.panelWidth ?? sizes.panelIdeal), min: sizes.panelMin };
 }
 

@@ -127,9 +127,11 @@ pub(crate) struct Outside {
     reopens: BTreeMap<String, u64>,
     /// The missions whose destination the last read of a branch of theirs
     /// could not find, locally or as last fetched (PRD mission-destination
-    /// D-33): Hide does not close one by itself. Memory only: a restart
-    /// reads again.
-    lost: BTreeSet<String>,
+    /// D-33), by mission and repository root: Hide does not close one by
+    /// itself while any of its repositories' is lost, and another
+    /// repository's answer finds none of them again (PRD mission-multi-repo
+    /// D-6, review S11). Memory only: a restart reads again.
+    lost: BTreeSet<(String, String)>,
     /// When each project with something followed was last looked at, which
     /// the tick's level look counts from; one entry per followed project,
     /// the rest let go each tick.
@@ -216,7 +218,7 @@ impl Outside {
 
     /// Whether the last read could not find `mission`'s destination.
     pub(super) fn destination_lost(&self, mission: &str) -> bool {
-        self.lost.contains(mission)
+        self.lost.iter().any(|(lost, _)| lost == mission)
     }
 
     /// Why the last read could not answer for `node` of `mission`.
@@ -256,8 +258,9 @@ pub(crate) enum Found {
         replaced: bool,
     },
     InMain(Option<String>),
-    /// A change request, or its CI, ended so (met or failed).
-    Ended(WaitOutcome),
+    /// A change request, or its CI, ended so (met or failed), with the head
+    /// a CI target's end was read on, when the read named it.
+    Ended(WaitOutcome, Option<String>),
     Unread(String),
     /// The base the branch is judged against could not be read, with why:
     /// unread, and for a mission's own destination the mission does not
@@ -278,12 +281,16 @@ pub(crate) enum Watch {
         reopens: u64,
         round: u64,
     },
-    /// An agent's wait on a pull request, CI or branch, with the branch head
-    /// last read ahead of main (`AgentWait::branch_ahead`): an answer for a
-    /// wait that ended or was cancelled since is dropped.
+    /// A stored wait on a pull request, CI or branch, an agent's or an
+    /// automation's, with the branch head last read ahead of main
+    /// (`OwnedWait::branch_ahead`): an answer for a wait that ended or was
+    /// cancelled since is dropped.
     Agent {
         target: WaitTarget,
         ahead: Option<String>,
+        /// The head a repeating automation's CI end already woke it for
+        /// (`OwnedWait::passed_head`).
+        passed_head: Option<String>,
     },
     /// A direct change's branch, as the node names it, to its mission's
     /// destination (`base`; none is the default branch), asked after the
@@ -298,6 +305,15 @@ pub(crate) enum Watch {
 }
 
 impl Watch {
+    /// The head whose CI end it passes over, for a stored wait that keeps
+    /// one.
+    fn passed_head(&self) -> Option<&str> {
+        match self {
+            Self::Agent { passed_head, .. } => passed_head.as_deref(),
+            Self::Outside { .. } | Self::Landing { .. } => None,
+        }
+    }
+
     /// The wait target it reads, for a waiting node or an agent's wait.
     fn target(&self) -> Option<&WaitTarget> {
         match self {
@@ -373,7 +389,7 @@ fn branch_line(found: &Found) -> Option<&'static str> {
         ),
         Found::Ahead(_) => Some("Waiting: the branch has commits main does not have yet."),
         Found::InMain(_) => Some("In main: the branch's own work reached main."),
-        Found::Open | Found::Ended(_) | Found::Unread(_) | Found::BaseUnread(_) => None,
+        Found::Open | Found::Ended(..) | Found::Unread(_) | Found::BaseUnread(_) => None,
     }
 }
 
@@ -438,23 +454,35 @@ fn followed(mission: &Mission) -> bool {
         }) || landing(mission).next().is_some())
 }
 
-/// How a listed change request answers `target`, when the list holds it.
-fn listed_found(target: &WaitTarget, listed: Option<&GithubProjectSnapshot>) -> Option<Found> {
+/// How a listed change request answers `watch`, when the list holds it.
+fn listed_found(watch: &Watch, listed: Option<&GithubProjectSnapshot>) -> Option<Found> {
+    let target = watch.target()?;
     let number = target.change_request()?;
     let pull = listed?
         .pull_requests
         .iter()
         .find(|pull| pull.number == number)?;
-    Some(found_of(target, pull))
+    Some(found_of(target, pull, watch.passed_head()))
 }
 
 /// How a change request's entry, listed or read by its number as the list
 /// would hold it, answers `target`: a CI target whose checks could not be
 /// read is unread, so a failure it holds stands and the mark says so, never
-/// open.
-fn found_of(target: &WaitTarget, pull: &crate::model::PullRequestSnapshot) -> Found {
+/// open. A CI end on head `passed`, which already woke a repeating
+/// automation, is open: that wait is for a newer push's checks (S10).
+fn found_of(
+    target: &WaitTarget,
+    pull: &crate::model::PullRequestSnapshot,
+    passed: Option<&str>,
+) -> Found {
+    let ci = matches!(target, WaitTarget::Ci(_));
     match crate::waits::judge_listed(target, pull) {
-        Some(outcome) => Found::Ended(outcome),
+        Some(WaitOutcome::CiPassed | WaitOutcome::CiFailed { .. })
+            if passed.is_some() && pull.head_oid.as_deref() == passed =>
+        {
+            Found::Open
+        }
+        Some(outcome) => Found::Ended(outcome, ci.then(|| pull.head_oid.clone()).flatten()),
         None if matches!(target, WaitTarget::Ci(_))
             && pull.ci_end() == crate::model::CiEnd::Unread =>
         {
@@ -479,20 +507,23 @@ fn outside_asks(
     let listed = listed.filter(|listed| listed.pulls_current());
     let mut found = Vec::new();
     let mut asks = Vec::new();
-    let mut place = |ask: Ask| match ask
-        .watch
-        .target()
-        .and_then(|target| listed_found(target, listed))
-    {
+    let mut place = |ask: Ask| match listed_found(&ask.watch, listed) {
         Some(answer) => found.push((ask, answer)),
         None => asks.push(ask),
     };
+    // A node is read in the repository it works in (PRD mission-multi-repo
+    // D-9, B-12).
+    let in_project = |mission: &Mission, node: Node<'_>| {
+        mission
+            .node_repository(node)
+            .is_some_and(|repository| repository.root == project)
+    };
     for mission in &book.missions {
-        if !mission.status.open() || mission.device_id != device || mission.project != project {
+        if !mission.status.open() || mission.device_id != device {
             continue;
         }
         for node in mission.nodes() {
-            if !judged(node) {
+            if !judged(node) || !in_project(mission, node) {
                 continue;
             }
             let Some(target) = node.plan.wait_target.clone().filter(WaitTarget::code_host) else {
@@ -521,19 +552,26 @@ fn outside_asks(
             watch: Watch::Agent {
                 target: wait.target.clone(),
                 ahead: wait.branch_ahead.clone(),
+                passed_head: wait.passed_head.clone(),
             },
         });
     }
     for mission in &book.missions {
-        if !mission.status.open() || mission.device_id != device || mission.project != project {
+        if !mission.status.open() || mission.device_id != device {
             continue;
         }
         for node in landing(mission) {
+            let Some(repository) = mission
+                .node_repository(node)
+                .filter(|repository| repository.root == project)
+            else {
+                continue;
+            };
             let ask = Ask {
                 owner: Owner::node(&mission.id, &node.key),
                 watch: Watch::Landing {
                     branch: node.branch.clone(),
-                    base: mission.blueprint.destination.clone(),
+                    base: repository.destination,
                     reopens: outside.reopens_of(&mission.id),
                     done: node.finished_at_unix_ms,
                 },
@@ -556,7 +594,7 @@ fn outcome_of(found: &Found) -> Option<Option<WaitOutcome>> {
     match found {
         Found::Open | Found::Ahead(_) | Found::NoOwnWork { .. } => Some(None),
         Found::InMain(_) => Some(Some(WaitOutcome::Merged)),
-        Found::Ended(outcome) => Some(Some(outcome.clone())),
+        Found::Ended(outcome, _) => Some(Some(outcome.clone())),
         Found::Unread(_) | Found::BaseUnread(_) => None,
     }
 }
@@ -584,6 +622,9 @@ pub(super) fn settle_wait_node(
     match &outcome {
         None => {
             next.status = NodeStatus::Working;
+            // When it started waiting, which orders the waits on free memory
+            // of one machine (mission-151).
+            next.started_at_unix_ms.get_or_insert(now);
             // Open again, as CI on a new push: the failed checks' line this
             // wrote no longer stands.
             if let Some(WaitOutcome::CiFailed { .. }) = next.wait_outcome.take() {
@@ -629,13 +670,22 @@ impl Runtime {
     /// The projects of `device` with a waiting node or agent wait on a pull
     /// request, its CI or a branch, or a branch a waiting mission waits on.
     pub(super) fn outside_projects(&self, device: &str) -> BTreeSet<String> {
+        self.code_host_projects(device, followed)
+    }
+
+    /// The repositories the selected missions and open code-host waits need.
+    pub(super) fn code_host_projects(
+        &self,
+        device: &str,
+        include: fn(&Mission) -> bool,
+    ) -> BTreeSet<String> {
         let mut projects: BTreeSet<String> = self
             .missions
             .book
             .missions
             .iter()
-            .filter(|mission| mission.device_id == device && followed(mission))
-            .map(|mission| mission.project.clone())
+            .filter(|mission| mission.device_id == device && include(mission))
+            .flat_map(Mission::worked_roots)
             .collect();
         projects.extend(
             self.snapshot
@@ -656,7 +706,12 @@ impl Runtime {
             .missions
             .iter()
             .filter(|mission| followed(mission))
-            .map(|mission| (mission.device_id.clone(), mission.project.clone()))
+            .flat_map(|mission| {
+                mission
+                    .worked_roots()
+                    .into_iter()
+                    .map(|root| (mission.device_id.clone(), root))
+            })
             .collect();
         places.extend(
             self.snapshot
@@ -791,11 +846,10 @@ impl Runtime {
             .collect();
         let missions = &mut self.missions;
         let book = &missions.book;
-        missions.outside.lost.retain(|id| {
+        missions.outside.lost.retain(|(id, root)| {
             read.contains(id.as_str())
-                || book
-                    .get(id)
-                    .is_some_and(|kept| kept.device_id != device || kept.project != project)
+                || root != project
+                || book.get(id).is_some_and(|kept| kept.device_id != device)
         });
         let mut changed = self.settle_outside(found);
         if asks.is_empty() {
@@ -1026,10 +1080,11 @@ impl Runtime {
 
     /// Moves each ask to what was found: a waiting node open or unread is
     /// in progress, met is done and failed is raised to the Conductor
-    /// (`settle_wait_node`); an agent's wait met or failed ends with its
-    /// notice (`end_agent_wait`); a direct change in main keeps the commit
-    /// Hide read there, open or unread keeps none, and a mission that was
-    /// waiting only on such branches is done. An ask a replan, a cancel or
+    /// (`settle_wait_node`); a stored wait met or failed ends, an agent's
+    /// with its notice and an automation's by waking its thread
+    /// (`end_wait`); a direct change in main keeps the commit Hide read
+    /// there, open or unread keeps none, and a mission that was waiting only
+    /// on such branches is done. An ask a replan, a cancel or
     /// an end settled since is left as it is.
     fn settle_outside(&mut self, answers: Vec<(Ask, Found)>) -> bool {
         let now = super::memory::now_ms();
@@ -1056,6 +1111,12 @@ impl Runtime {
                 continue;
             };
             let reopens = self.missions.outside.reopens_of(&mission_id);
+            // The repository the node's branch is read in, whose destination
+            // an answer finds or loses.
+            let root = mission
+                .node(&node_key)
+                .and_then(|node| mission.node_repository(node))
+                .map_or_else(|| mission.project.clone(), |repository| repository.root);
             let current = match &ask.watch {
                 Watch::Outside {
                     target,
@@ -1080,7 +1141,9 @@ impl Runtime {
                     .position(|node| {
                         node.key == node_key
                             && node.branch == *branch
-                            && mission.blueprint.destination == *base
+                            && mission
+                                .node_repository(node)
+                                .is_some_and(|repository| repository.destination == *base)
                             && node.finished_at_unix_ms == *done
                             && reopens == *asked
                     })
@@ -1099,11 +1162,17 @@ impl Runtime {
                 // nothing of it.
                 match &found {
                     Found::BaseUnread(_) => {
-                        self.missions.outside.lost.insert(mission_id.clone());
+                        self.missions
+                            .outside
+                            .lost
+                            .insert((mission_id.clone(), root.clone()));
                     }
                     Found::Unread(_) => {}
                     _ => {
-                        self.missions.outside.lost.remove(&mission_id);
+                        self.missions
+                            .outside
+                            .lost
+                            .remove(&(mission_id.clone(), root.clone()));
                     }
                 }
             }
@@ -1323,10 +1392,11 @@ fn read_one(
         if let Some(target @ WaitTarget::Ci(_)) = watch.target() {
             return by_number
                 .as_listed(node, place, number)
-                .map(|pull| found_of(target, &pull));
+                .map(|pull| found_of(target, &pull, watch.passed_head()));
         }
         return by_number.standing(node, place, number).map(|standing| {
-            crate::waits::judge_standing(standing).map_or(Found::Open, Found::Ended)
+            crate::waits::judge_standing(standing)
+                .map_or(Found::Open, |outcome| Found::Ended(outcome, None))
         });
     }
     let head = head.ok_or("The node names no branch")??;

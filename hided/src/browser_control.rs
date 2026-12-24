@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::Uri;
+use hide_core::recover::lock;
 use hide_core::workspace_control::QueryResult;
 use hide_node::pane_proof::process_start;
 use hide_node::ssh::RemoteHost;
@@ -29,6 +30,11 @@ const MAX_REQUESTS: usize = 8;
 /// external tools.
 const MAX_RELAYS: usize = 4;
 const MAX_ANSWER_BYTES: u64 = 16 * 1024;
+/// The most of an outside file one `external_read` asks of the window, which
+/// is what the window accepts (`contracts/outside-reads.json`, the window's
+/// own reading of it in `desktop/src/main/browserCdp.ts`); no caller asks
+/// more, so a read never meets the window's refusal of its size.
+pub const MAX_EXTERNAL_READ_BYTES: u64 = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a node has to answer for its gateway: the gateway's own
 /// request, and the link around it.
@@ -37,6 +43,23 @@ const NODE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_NODES: usize = 16;
 
 pub type Failure = (&'static str, &'static str);
+
+/// Why a host call (`BrowserControl::host_call`) has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCallError {
+    /// No desktop window is registered on this machine.
+    NoWindow,
+    /// The window registry could not say which window (several).
+    Window(Failure),
+    /// Every request slot to the window is taken.
+    Busy,
+    /// The window did not answer within the call's time.
+    TimedOut,
+    /// The window serves no such call (an older desktop app).
+    NotServed,
+    /// The window refused the request or its answer could not be read.
+    Unreachable,
+}
 
 /// The answer to a caller whose window's capability URLs are on another
 /// machine's loopback: its page commands reach the window through Hide.
@@ -260,7 +283,7 @@ impl BrowserControl {
         }
         let started = process_start(registration.owner_pid).ok_or_else(unavailable)?;
         let endpoint = registration.endpoint.trim_end_matches('/');
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         if let Some(host) = hosts.get(&registration.owner_pid) {
             if host.started == started
@@ -294,7 +317,7 @@ impl BrowserControl {
     }
 
     pub fn release(&self, registration: &Registration) -> Result<(), Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         // A stale app cannot remove a later app's registration after PID reuse.
         if hosts.get(&registration.owner_pid).is_some_and(|host| {
             host.endpoint == registration.endpoint.trim_end_matches('/')
@@ -306,7 +329,7 @@ impl BrowserControl {
     }
 
     pub fn caller(&self, pid: i32, checkout_path: &str) -> Result<String, Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let host = hosts.get(&pid).ok_or_else(unavailable)?;
         Ok(hide_core::workspace_control::gateway_caller_id(
@@ -337,18 +360,39 @@ impl BrowserControl {
 
     /// The owner pids of the windows registered here and still running.
     pub fn owners(&self) -> Vec<i32> {
-        let Ok(mut hosts) = self.hosts.lock() else {
-            return Vec::new();
-        };
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let mut owners: Vec<i32> = hosts.keys().copied().collect();
         owners.sort_unstable();
         owners
     }
 
+    /// Each registered host instance that still runs, as its process id and
+    /// start (`<pid>.<start>`): a host on a reused process id is another
+    /// instance (mission-156 takeover, review S7).
+    pub fn owner_marks(&self) -> Vec<String> {
+        let mut hosts = lock(&self.hosts);
+        live(&mut hosts);
+        let mut marks: Vec<String> = hosts
+            .iter()
+            .map(|(pid, host)| format!("{pid}.{}", host.started))
+            .collect();
+        marks.sort_unstable();
+        marks
+    }
+
+    /// The mark of the host instance `pid` registered (`owner_marks`).
+    pub fn owner_mark(&self, pid: i32) -> Option<String> {
+        let mut hosts = lock(&self.hosts);
+        live(&mut hosts);
+        hosts
+            .get(&pid)
+            .map(|host| format!("{pid}.{}", host.started))
+    }
+
     /// Whether `pid` registered a window here that still runs.
     pub fn registered(&self, pid: i32) -> Result<(), Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         hosts
             .contains_key(&pid)
@@ -365,7 +409,7 @@ impl BrowserControl {
                 "Use the desktop app's loopback gateway",
             ));
         }
-        let mut nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let mut nodes = lock(&self.nodes);
         let before = nodes
             .remove(node)
             .map(|windows| windows.owners)
@@ -403,7 +447,7 @@ impl BrowserControl {
         pid: i32,
         checkout_path: &str,
     ) -> Result<String, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         let (_, key) = linked(&nodes)
             .find(|(name, _)| *name == node)
             .and_then(|(_, windows)| windows.owners.iter().find(|(owner, _)| *owner == pid))
@@ -416,7 +460,7 @@ impl BrowserControl {
 
     /// The one window registered here, if any; several are ambiguous.
     fn own_host(&self) -> Result<Option<Host>, Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         match hosts.len() {
             0 => Ok(None),
@@ -427,7 +471,7 @@ impl BrowserControl {
 
     /// The link of `node`'s one window, if it announced any.
     fn node_window(&self, node: &str) -> Result<Option<RemoteHost>, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         match linked(&nodes)
             .find(|(name, _)| *name == node)
             .map(|(_, windows)| windows)
@@ -440,7 +484,7 @@ impl BrowserControl {
 
     /// The link of the one node window there is, if any.
     fn only_node_window(&self) -> Result<Option<RemoteHost>, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         let mut windows = linked(&nodes).map(|(_, windows)| windows);
         match (windows.next(), windows.next()) {
             (None, _) => Ok(None),
@@ -486,6 +530,7 @@ impl BrowserControl {
     }
 
     /// Reads, through the window registered here, an outside file it granted
+    /// that macOS keeps from this process (`outside_files.rs`)
     /// (`desktop/src/main/externalFiles.ts`, `ExternalFiles.readPart`): the
     /// granted file itself, or with `file` one inside its folder that its
     /// page names, read now and up to `limit` bytes. The core holds only
@@ -512,23 +557,29 @@ impl BrowserControl {
         }))
     }
 
-    /// A phone's picture of `display_id` of `source`'s checkout, taken by the
-    /// window that draws it (`BrowserViews.still` in the desktop host): what
-    /// the page draws, in front or behind another tab, as a JPEG of at most
+    /// A picture of `display_id` of `source`'s checkout, taken by the window
+    /// that draws it (`BrowserViews.still` in the desktop host): what the
+    /// page draws, in front or behind another tab, as a JPEG of at most
     /// `limit` bytes, or the host's reason it has none. Only this machine's
     /// own window answers; a page in a node's window is `window_elsewhere`.
+    /// A still is a read of what the window drew, never a drive: its scope
+    /// names the View alone, so it loads, scripts and reads nothing
+    /// (`still_scope`). `file_pages` lets it picture a `file:` page, which a
+    /// mission node's picture of a View the core linked to the node does
+    /// (`page_stills.rs`) and the phone's page shot does not.
     pub fn display_still(
         &self,
         source: &QueryResult,
         display_id: &str,
         limit: u64,
+        file_pages: bool,
     ) -> Result<Result<Vec<u8>, String>, Failure> {
         const ELSEWHERE_STILL: Failure = (
             "window_elsewhere",
             "The page is in a window on another computer",
         );
         let _slot = self.acquire()?;
-        let scope = scope_of(source, Some(display_id), false)?.body;
+        let scope = still_scope(source, display_id, file_pages)?;
         let host = match self.window(None)? {
             Window::Core(host) => host,
             Window::Own(_) | Window::Elsewhere(_) => return Err(ELSEWHERE_STILL),
@@ -537,6 +588,32 @@ impl BrowserControl {
             window_bytes(&host, "/display-still", &scope, limit, unavailable())?
                 .map(|(bytes, _)| bytes),
         )
+    }
+
+    /// A host call on this machine's window (`DesktopHost.setHostCall` in
+    /// `desktop/src/main/host.ts`): `body` posted to `path` of its gateway
+    /// with the control token, answered within `timeout` and read up to
+    /// `limit` bytes. Only this machine's window is asked; what the call
+    /// means is its caller's (`hide app` is `app_cli::forward`).
+    pub fn host_call(
+        &self,
+        path: &str,
+        body: &Value,
+        timeout: Duration,
+        limit: u64,
+    ) -> Result<Value, HostCallError> {
+        let _slot = self.acquire().map_err(|_| HostCallError::Busy)?;
+        let host = self
+            .own_host()
+            .map_err(HostCallError::Window)?
+            .ok_or(HostCallError::NoWindow)?;
+        let response =
+            post_window_with(&host, path, body, timeout).map_err(|error| match error {
+                ureq::Error::Timeout(_) => HostCallError::TimedOut,
+                ureq::Error::StatusCode(404) => HostCallError::NotServed,
+                _ => HostCallError::Unreachable,
+            })?;
+        json_answer_limit(response, limit).map_err(|_| HostCallError::Unreachable)
     }
 
     /// Whether any desktop window is registered, here or on a linked node.
@@ -552,15 +629,13 @@ impl BrowserControl {
     /// changes or goes) is the backstop for one that never answers.
     #[allow(clippy::disallowed_methods)] // a production retry wait, not test code
     pub fn revoke_all(&self) {
-        let hosts: Vec<(i32, Host)> = match self.hosts.lock() {
-            Ok(mut hosts) => {
-                live(&mut hosts);
-                hosts
-                    .iter()
-                    .map(|(pid, host)| (*pid, host.clone()))
-                    .collect()
-            }
-            Err(_) => return,
+        let hosts: Vec<(i32, Host)> = {
+            let mut hosts = lock(&self.hosts);
+            live(&mut hosts);
+            hosts
+                .iter()
+                .map(|(pid, host)| (*pid, host.clone()))
+                .collect()
         };
         std::thread::scope(|scope| {
             for (pid, host) in &hosts {
@@ -685,6 +760,37 @@ struct Scope {
 
 /// The scope of a connection to `display_id`, or to `source`'s active area;
 /// a `file:` page's body names the `file` purpose.
+/// What a still names: the View's checkout, area and id, and nothing that
+/// loads a page (no file purpose, no grant), so the window pictures the page
+/// it already holds or answers that it holds none. A web page is pictured
+/// for any caller; a `file:` page, a checkout's or an outside one, only with
+/// `file_pages`, else it is refused as a drive of it would be.
+fn still_scope(source: &QueryResult, display_id: &str, file_pages: bool) -> Result<Value, Failure> {
+    let views = source.views.as_deref().ok_or_else(unavailable)?;
+    let view = views
+        .iter()
+        .find(|view| {
+            view.view_id == display_id
+                && (view.kind == "browser" || (view.kind == "external" && view.grant.is_some()))
+        })
+        .ok_or((
+            "browser_display_missing",
+            "Run hide view list and choose a browser display",
+        ))?;
+    let file = view.kind == "external" || hide_platform::path::is_file_url(&view.target);
+    if file && !file_pages {
+        return Err(FILE_PAGE_PANE_ONLY);
+    }
+    if !file {
+        supported_address(&view.target)?;
+    }
+    Ok(json!({
+        "workspace": format!("{}\0{}", source.context.device_id, source.context.checkout_path),
+        "area_id": view.area_id,
+        "display_id": view.view_id,
+    }))
+}
+
 fn scope_of(
     source: &QueryResult,
     display_id: Option<&str>,
@@ -785,15 +891,6 @@ fn revoke_agent() -> ureq::Agent {
         .into()
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .max_redirects(0)
-        .proxy(None)
-        .build()
-        .into()
-}
-
 /// Every question hided asks this machine's window: a JSON body posted to
 /// `path` of its gateway with the control token, which the window checks in
 /// one place (`BrowserCdpGateway.controlled`).
@@ -802,7 +899,22 @@ fn post_window(
     path: &str,
     body: &Value,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    agent()
+    post_window_with(host, path, body, REQUEST_TIMEOUT)
+}
+
+fn post_window_with(
+    host: &Host,
+    path: &str,
+    body: &Value,
+    timeout: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let client: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .proxy(None)
+        .build()
+        .into();
+    client
         .post(format!("{}{path}", host.endpoint))
         .header("Authorization", format!("Bearer {}", host.token))
         .header("Content-Type", "application/json")
@@ -810,11 +922,18 @@ fn post_window(
 }
 
 /// A window's JSON answer, read up to `MAX_ANSWER_BYTES`.
-fn json_answer(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, Failure> {
+fn json_answer(response: ureq::http::Response<ureq::Body>) -> Result<Value, Failure> {
+    json_answer_limit(response, MAX_ANSWER_BYTES)
+}
+
+fn json_answer_limit(
+    mut response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<Value, Failure> {
     let bytes = response
         .body_mut()
         .with_config()
-        .limit(MAX_ANSWER_BYTES)
+        .limit(limit)
         .read_to_vec()
         .map_err(|_| unavailable())?;
     serde_json::from_slice(&bytes).map_err(|_| unavailable())
@@ -977,7 +1096,7 @@ fn connection_scope(
             Reach::Web
         } else if !file_pages {
             return Err(FILE_PAGE_PANE_ONLY);
-        } else if external && !view.openers.iter().any(|opener| opener.here) {
+        } else if external && !view.openers.iter().any(|opener| opener.drives) {
             return Err(OUTSIDE_PAGE_NOT_OPENED);
         } else {
             Reach::File {
@@ -1099,6 +1218,23 @@ impl BrowserAction {
 mod tests {
     use super::*;
 
+    /// What hided asks of a window's `/external-read` is what the window
+    /// accepts: both read `contracts/outside-reads.json`, and every caller's
+    /// ask stays inside it, so no read meets the window's size refusal.
+    #[test]
+    fn outside_reads_ask_no_more_than_the_window_accepts() {
+        let contract: Value =
+            serde_json::from_str(include_str!("../../contracts/outside-reads.json")).unwrap();
+        assert_eq!(
+            contract["max_read_bytes"].as_u64(),
+            Some(MAX_EXTERNAL_READ_BYTES)
+        );
+        const {
+            assert!(crate::mobile::looks::IMAGE_CAP <= MAX_EXTERNAL_READ_BYTES);
+            assert!(crate::mobile::looks::TEXT_CAP <= MAX_EXTERNAL_READ_BYTES);
+        }
+    }
+
     fn source() -> QueryResult {
         QueryResult {
             context: hide_core::workspace_control::Context {
@@ -1201,10 +1337,40 @@ mod tests {
         assert!(registry.acquire_relay().is_ok());
     }
 
+    /// The head and the whole body of one request. A stand-in that answers
+    /// and closes with part of the request unread resets the connection on
+    /// Windows, and the caller loses the answer.
+    fn read_request(stream: &mut std::net::TcpStream) -> (String, String) {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        loop {
+            let read = stream.read(&mut chunk).unwrap();
+            assert!(read > 0, "the request ended before its body did");
+            raw.extend_from_slice(&chunk[..read]);
+            let Some(end) = raw.windows(4).position(|four| four == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&raw[..end]).into_owned();
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|length| length.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            let body = &raw[end + 4..];
+            if body.len() >= length {
+                return (head, String::from_utf8_lossy(body).into_owned());
+            }
+        }
+    }
+
     /// A scripted gateway that answers `/connect` with a capability for
     /// itself and keeps each request body it was asked with.
     fn scripted_gateway() -> (String, Arc<Mutex<Vec<Value>>>) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -1213,26 +1379,7 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let body = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            break body.to_owned();
-                        }
-                    }
-                };
+                let (_, body) = read_request(&mut stream);
                 seen.lock()
                     .unwrap()
                     .push(serde_json::from_str(&body).unwrap());
@@ -1259,7 +1406,7 @@ mod tests {
     /// bytes and for any other display with the host's reason, keeping each
     /// path and body it was asked with.
     fn scripted_still_window() -> (String, Asked) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -1267,27 +1414,8 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let (path, body) = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
-                            break (path, body.to_owned());
-                        }
-                    }
-                };
+                let (head, body) = read_request(&mut stream);
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
                 let body: Value = serde_json::from_str(&body).unwrap();
                 let (kind, bytes) = if body["display_id"] == "browser-a" {
                     ("application/octet-stream", b"\xff\xd8\xffjpeg".to_vec())
@@ -1317,7 +1445,11 @@ mod tests {
         other.selected = false;
         source.views.as_mut().unwrap().push(other);
         // No window registered anywhere: nothing to ask.
-        assert!(registry.display_still(&source, "browser-a", 1024).is_err());
+        assert!(
+            registry
+                .display_still(&source, "browser-a", 1024, false)
+                .is_err()
+        );
 
         let (endpoint, asked) = scripted_still_window();
         registry
@@ -1328,24 +1460,77 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            registry.display_still(&source, "browser-a", 1024).unwrap(),
+            registry
+                .display_still(&source, "browser-a", 1024, false)
+                .unwrap(),
             Ok(b"\xff\xd8\xffjpeg".to_vec())
         );
         // A page behind another tab is asked for the same way, and the host's
         // reason it has none comes back as it was given.
         assert_eq!(
-            registry.display_still(&source, "browser-b", 1024).unwrap(),
+            registry
+                .display_still(&source, "browser-b", 1024, false)
+                .unwrap(),
             Err("not_drawn".to_owned())
         );
         // More bytes than the caller's cap is no picture.
-        assert!(registry.display_still(&source, "browser-a", 4).is_err());
+        assert!(
+            registry
+                .display_still(&source, "browser-a", 4, false)
+                .is_err()
+        );
         let asked = asked.lock().unwrap().clone();
         assert_eq!(asked[0].0, "/display-still");
         assert_eq!(asked[0].1["display_id"], "browser-a");
         assert_eq!(asked[0].1["area_id"], "area-a");
         // A display the checkout does not list is never asked about.
-        assert!(registry.display_still(&source, "browser-z", 1024).is_err());
+        assert!(
+            registry
+                .display_still(&source, "browser-z", 1024, false)
+                .is_err()
+        );
         assert_eq!(asked.len(), 3);
+    }
+
+    /// A mission node's still of a `file:` page names the View alone, with no
+    /// file purpose or grant that would load it, while the phone's still and
+    /// a drive of the same page by a caller that drives no file pages are
+    /// refused `file_page_pane_only`.
+    #[test]
+    fn a_node_still_pictures_a_file_page_and_a_drive_of_it_stays_refused() {
+        let registry = BrowserControl::default();
+        let mut source = source();
+        let view = &mut source.views.as_mut().unwrap()[0];
+        view.target = "file:///web/out/index.html".into();
+        let (endpoint, asked) = scripted_still_window();
+        registry
+            .register(Registration {
+                owner_pid: std::process::id() as i32,
+                endpoint,
+                token: "t".repeat(40),
+            })
+            .unwrap();
+        assert_eq!(
+            registry
+                .display_still(&source, "browser-a", 1024, true)
+                .unwrap(),
+            Ok(b"\xff\xd8\xffjpeg".to_vec())
+        );
+        let body = asked.lock().unwrap()[0].1.clone();
+        let mut keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["area_id", "display_id", "workspace"], "{body}");
+        assert_eq!(
+            registry
+                .display_still(&source, "browser-a", 1024, false)
+                .unwrap_err(),
+            FILE_PAGE_PANE_ONLY
+        );
+        assert_eq!(
+            scope_of(&source, Some("browser-a"), false).err().unwrap(),
+            FILE_PAGE_PANE_ONLY
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     /// A page whose only window is a linked node's is `window_elsewhere`,
@@ -1359,7 +1544,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .display_still(&source(), "browser-a", 1024)
+                .display_still(&source(), "browser-a", 1024, false)
                 .unwrap_err()
                 .0,
             "window_elsewhere"
@@ -1375,7 +1560,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .display_still(&source(), "browser-a", 1024)
+                .display_still(&source(), "browser-a", 1024, false)
                 .unwrap(),
             Ok(b"\xff\xd8\xffjpeg".to_vec())
         );
@@ -1463,13 +1648,15 @@ mod tests {
         view.grant = Some(GRANT.into());
         view.operator = opener.is_none();
         view.openers = opener
-            .map(|here| {
+            .map(|drives| {
                 vec![hide_core::workspace_control::ViewOpener {
                     name: "agent-1".into(),
                     provider: "claude".into(),
                     session: None,
                     pane_id: Some("w1:p1".into()),
-                    here,
+                    // Shown as its own is not enough to drive it.
+                    here: true,
+                    drives,
                 }]
             })
             .unwrap_or_default();
@@ -1720,5 +1907,48 @@ mod tests {
         assert!(registry.caller(pid, "/checkout").is_ok());
         registry.release(&make(token)).unwrap();
         assert!(registry.caller(pid, "/checkout").is_err());
+    }
+
+    #[test]
+    fn a_host_call_posts_with_the_control_token_and_names_why_it_has_no_answer() {
+        let registry = BrowserControl::default();
+        let body = json!({"conversationId": "thread:7", "action": {"kind": "read"}});
+        let call = |registry: &BrowserControl| {
+            registry.host_call("/echo", &body, Duration::from_secs(2), 1024)
+        };
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::NoWindow);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = "a".repeat(40);
+        let expected_auth = format!("authorization: bearer {token}");
+        let server = std::thread::spawn(move || {
+            use std::io::Write;
+            let answer = |status: &str, body: &str| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let head = read_request(&mut stream).0.to_lowercase();
+                assert!(head.starts_with("post /echo http/1.1"), "{head}");
+                assert!(head.contains(&expected_auth), "{head}");
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+            };
+            answer("200 OK", r#"{"status":"ok"}"#);
+            answer("404 Not Found", r#"{"error":"Not found"}"#);
+            answer("200 OK", &format!(r#"{{"pad":"{}"}}"#, "x".repeat(2048)));
+        });
+        registry
+            .register(Registration {
+                owner_pid: std::process::id() as i32,
+                endpoint: format!("http://127.0.0.1:{port}"),
+                token,
+            })
+            .unwrap();
+        assert_eq!(call(&registry).unwrap(), json!({"status": "ok"}));
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::NotServed);
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::Unreachable);
+        server.join().unwrap();
     }
 }

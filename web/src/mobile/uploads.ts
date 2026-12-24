@@ -1,15 +1,17 @@
-// The files attached to the reply being written (Doop 08, 09): each one uploaded to the computer as soon as it is picked, one at a
-// time, in `attach_chunk` frames of one phone message each (hided/src/mobile/uploads.rs owns the frames and their numbers), and sent
-// with the reply's words as one `input` naming their stages. The computer answers every upload frame once, so the phone counts the
+// The files attached to the message being written (Doop 08, 09), on the open detail's reply bar and on each Hide Bot box, every box
+// holding its own (`ComposerFile.box`, contract B22): each one uploaded to the computer as soon as it is picked, one at a time, in `attach_chunk` frames of one phone
+// message each (hided/src/mobile/uploads.rs owns the frames and their numbers), and sent with the words as one `input` or one
+// `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
 // frames of every kind it has out on the connection, whichever file they belong to, and keeps at most `WINDOW` unanswered: it never
 // fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
 // computer's copies with it (hided releases a connection's uploads no reply committed), so every file not yet sent is uploaded again
 // under a new stage once the phone is back; the relay's daily limit ends the upload with its own line. A reply owns the files it
-// named when it was sent: only those leave the bar once it lands, and a file picked while it was on its way stays; the reply is kept
-// with its files' thumbnails for the conversation it went to (`sentReplies.ts`).
+// named when it was sent: only those leave the bar once it lands, and a file picked while it was on its way stays; each photo is
+// kept by its stage as the desktop keeps a file it sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
 
-import { keyTag, type AgentKey, type PhoneMessage } from "./protocol";
-import { withReply, type SentReply } from "./sentReplies";
+import { useMemo } from "react";
+import { keepSent } from "../deskComposer";
+import type { PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 
 /** The largest file one reply attaches, after a photo was made smaller (hided `uploads::FILE_BYTES`). */
@@ -21,12 +23,19 @@ export const WINDOW = 4;
 /** Files one reply attaches, and their bytes together: the attachment store's batch caps (hided `attachments::MAX_FILES`, `MAX_BATCH_BYTES`). */
 export const MAX_FILES = 8;
 export const BATCH_BYTES = 40 * 1024 * 1024;
+/**
+ * The bytes every box together holds on the phone until they are sent, a photo's once made smaller: two full messages' worth. Counted
+ * as each file is put in (`addFile`, one at a time whatever is being read beside it), never over it. Past it nothing is dropped, since each is the operator's and not sent yet; the new file is left out with its line.
+ */
+export const HELD_BYTES = 2 * BATCH_BYTES;
 /** The longest name the computer keeps for a file, in UTF-8 bytes (hided `attachments::safe_component`). */
 const NAME_BYTES = 96;
 
 /** A file on the reply bar: a photo shows its thumbnail, any other file its name and size. */
 export type ComposerFile = {
   id: string;
+  /** The box it was picked in: the reply bar (`REPLY_BAR`) or a bot's (`boxKey`). */
+  box: string;
   name: string;
   /** The bytes that leave the phone: a photo's after it was made smaller. */
   size: number;
@@ -39,6 +48,9 @@ export type ComposerFile = {
   sent: number;
   reason: string | null;
 };
+
+/** A file as its box draws it (`ComposerFiles`), the scenes' and the practice's made-up ones too. */
+export type DrawnFile = Omit<ComposerFile, "box">;
 
 /** The one line under the files: what was left out, or why an upload stopped. */
 export type FileNotice =
@@ -53,9 +65,6 @@ export type FileNotice =
 /** A file as `addFile` takes it, once a photo was made smaller. */
 export type PreparedFile = { name: string; bytes: Uint8Array; kind: "photo" | "file"; thumb: string | null };
 
-/** A file of a sent reply, kept for its conversation on this phone. */
-export type SentFile = { stage: string; name: string; size: number; kind: "photo" | "file"; thumb: string | null };
-
 type Upload = { id: string; stage: string; bytes: Uint8Array; chunks: number; next: number; acked: number; ended: boolean };
 
 let sender: (message: PhoneMessage) => boolean = () => false;
@@ -68,7 +77,7 @@ let unanswered = 0;
 /** Stages to drop on the computer, sent ahead of any other upload frame once the window has room. */
 const cancels: string[] = [];
 let fileCounter = 0;
-/** Moves on when the bar is emptied for another conversation or computer: what was picked before then goes nowhere. */
+/** Moves on when a box is emptied, for another conversation or computer: what was picked before then goes nowhere. */
 let generation = 0;
 export const uploadGeneration = () => generation;
 
@@ -109,30 +118,39 @@ function update(id: string, change: Partial<ComposerFile>): void {
   patch({ files: files().map((file) => (file.id === id ? { ...file, ...change } : file)) });
 }
 
-/** A slot on the bar for a file being read or made smaller; null when the reply already attaches as many as it can. */
-export function reserveFile(name: string, kind: ComposerFile["kind"]): string | null {
-  if (files().length >= MAX_FILES) {
-    patch({ fileNotice: { kind: "too_many" } });
+/** The files picked in `box`, in the order picked. */
+const filesIn = (box: string): ComposerFile[] => files().filter((file) => file.box === box);
+
+/** The one line under `box`'s files; null clears it. */
+function say(box: string, notice: FileNotice | null): void {
+  const others = Object.entries(usePhone.getState().fileNotices).filter(([one]) => one !== box);
+  patch({ fileNotices: Object.fromEntries(notice ? [...others, [box, notice]] : others) });
+}
+
+/** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can. */
+export function reserveFile(box: string, name: string, kind: ComposerFile["kind"]): string | null {
+  if (filesIn(box).length >= MAX_FILES) {
+    say(box, { kind: "too_many" });
     return null;
   }
   fileCounter += 1;
   const id = `file-${fileCounter}`;
-  patch({ files: [...files(), { id, name: fileName(name), size: 0, kind, thumb: null, state: "preparing", sent: 0, reason: null }] });
+  patch({ files: [...files(), { id, box, name: fileName(name), size: 0, kind, thumb: null, state: "preparing", sent: 0, reason: null }] });
   return id;
 }
 
-/** Puts a prepared file in its slot and starts its upload; a file past `FILE_BYTES`, or past the reply's `BATCH_BYTES`, leaves the bar with one line, and the others stay. */
+/** Puts a prepared file in its slot and starts its upload; a file past `FILE_BYTES`, its message's `BATCH_BYTES` or the phone's `HELD_BYTES` leaves the bar with one line, and the others stay. */
 export function addFile(id: string, file: PreparedFile): void {
   const slot = files().find((candidate) => candidate.id === id);
   if (!slot) return;
   const name = fileName(file.name);
   if (file.bytes.length > FILE_BYTES) {
-    patch({ files: files().filter((candidate) => candidate.id !== id), fileNotice: { kind: "too_large", name, size: file.bytes.length } });
+    leaveFile(id, { kind: "too_large", name, size: file.bytes.length });
     return;
   }
-  const others = files().reduce((total, candidate) => total + (candidate.id === id ? 0 : candidate.size), 0);
-  if (others + file.bytes.length > BATCH_BYTES) {
-    patch({ files: files().filter((candidate) => candidate.id !== id), fileNotice: { kind: "too_much" } });
+  const bytes = (list: readonly ComposerFile[]) => list.reduce((total, candidate) => total + (candidate.id === id ? 0 : candidate.size), file.bytes.length);
+  if (bytes(filesIn(slot.box)) > BATCH_BYTES || bytes(files()) > HELD_BYTES) {
+    leaveFile(id, { kind: "too_much" });
     return;
   }
   held.set(id, file.bytes);
@@ -143,8 +161,10 @@ export function addFile(id: string, file: PreparedFile): void {
 /** A picked file that is not attached leaves the bar with the line that says why: too large before it was read, or unreadable. */
 export function leaveFile(id: string, notice: FileNotice): void {
   // A slot gone with the computer it was picked for says nothing on the next one.
-  if (!files().some((candidate) => candidate.id === id)) return;
-  patch({ files: files().filter((candidate) => candidate.id !== id), fileNotice: notice });
+  const slot = files().find((candidate) => candidate.id === id);
+  if (!slot) return;
+  patch({ files: files().filter((candidate) => candidate.id !== id) });
+  say(slot.box, notice);
 }
 
 /** Drops a stage on the computer: its frames already out stay counted until their answers come. */
@@ -168,24 +188,55 @@ export function retryFile(id: string): void {
   if (!file || file.state !== "failed" || !held.has(id)) return;
   stages.delete(id);
   update(id, { state: "uploading", sent: 0, reason: null });
-  if (usePhone.getState().fileNotice?.kind !== "too_large") patch({ fileNotice: null });
+  if (usePhone.getState().fileNotices[file.box]?.kind !== "too_large") say(file.box, null);
   pump();
 }
 
-/** Every file leaves the bar, and the computer drops what it took: the detail closed, or the computer no longer takes files. */
+/** Every file leaves its box, and the computer drops what it took: the computer no longer takes files. */
 export function dropFiles(): void {
   generation += 1;
-  for (const id of held.keys()) cancel(stages.get(id));
-  active = null;
-  held.clear();
-  stages.clear();
-  if (files().length > 0 || usePhone.getState().fileNotice) patch({ files: [], fileNotice: null });
+  for (const box of new Set([...files().map((file) => file.box), ...Object.keys(usePhone.getState().fileNotices)])) dropFilesOf(box);
+}
+
+/** The open detail's reply bar, as the box its files are picked in; a Hide Bot box is its `boxKey`. */
+export const REPLY_BAR = "reply";
+
+/** The files picked in `box` go, with their uploads: the detail closed, or its message was cleared. Every other box's stay. */
+export function dropFilesOf(box: string): void {
+  generation += 1;
+  for (const { id } of filesIn(box)) {
+    if (active?.id === id) active = null;
+    cancel(stages.get(id));
+    stages.delete(id);
+    held.delete(id);
+  }
+  patch({ files: files().filter((file) => file.box !== box) });
+  say(box, null);
   pump();
 }
 
-/** The files a reply names, in the bar's order, by what was picked and by the stage each is uploaded under, once the computer has every one; null while any still uploads or failed. */
-export function replyFiles(): { ids: string[]; stages: string[] } | null {
-  const list = files();
+/** What `from` still holds goes on as `to`'s, its uploads with it: a new thread's box once its first message made the thread. */
+export function moveFiles(from: string, to: string): void {
+  patch({ files: files().map((file) => (file.box === from ? { ...file, box: to } : file)) });
+  const notice = usePhone.getState().fileNotices[from];
+  if (notice) {
+    say(from, null);
+    say(to, notice);
+  }
+}
+
+const NO_FILES: readonly ComposerFile[] = [];
+
+/** The files on `box` and the line under them. */
+export function useBoxFiles(box: string): { files: readonly ComposerFile[]; notice: FileNotice | null } {
+  const all = usePhone((s) => s.files);
+  const files = useMemo(() => { const own = all.filter((file) => file.box === box); return own.length > 0 ? own : NO_FILES; }, [all, box]);
+  return { files, notice: usePhone((s) => s.fileNotices[box] ?? null) };
+}
+
+/** The files a message from `box` names, in its order, by what was picked and by the stage each is uploaded under, once the computer has every one; null while any still uploads or failed. `only` keeps to the files of an earlier press. */
+export function replyFiles(box: string, only: readonly string[] | null = null): { ids: string[]; stages: string[] } | null {
+  const list = filesIn(box).filter((file) => only === null || only.includes(file.id));
   if (list.some((file) => file.state !== "ready")) return null;
   const named = list.map((file) => stages.get(file.id));
   return named.every((stage): stage is string => typeof stage === "string") ? { ids: list.map((file) => file.id), stages: named } : null;
@@ -251,7 +302,8 @@ export function onAttachAck(frame: { stage: string; seq?: number; begun?: boolea
   if (frame.failed) {
     active = null;
     update(upload.id, { state: "failed", reason: frame.failed });
-    patch({ fileNotice: { kind: "failed" } });
+    const box = files().find((file) => file.id === upload.id)?.box;
+    if (box !== undefined) say(box, { kind: "failed" });
     pump();
     return;
   }
@@ -285,39 +337,42 @@ export function uploadsLost(reason: string | null): void {
   stages.clear();
   if (files().length === 0) return;
   if (reason === "daily_limit") {
-    patch({ files: files().map((file) => (file.state === "preparing" ? file : { ...file, state: "failed", sent: 0, reason })), fileNotice: { kind: "daily_limit" } });
+    patch({ files: files().map((file) => (file.state === "preparing" ? file : { ...file, state: "failed", sent: 0, reason })), fileNotices: Object.fromEntries(files().map((file) => [file.box, { kind: "daily_limit" as const }])) });
     return;
   }
   patch({ files: files().map((file) => (file.state === "ready" || file.state === "uploading" ? { ...file, state: "uploading", sent: 0 } : file)) });
 }
 
-/** The reply naming these files was refused because the computer no longer holds one of them: every file is uploaded again. */
-export function reuploadFiles(): void {
-  active = null;
-  for (const stage of stages.values()) cancel(stage);
-  stages.clear();
-  patch({ files: files().map((file) => (file.state === "preparing" || !held.has(file.id) ? file : { ...file, state: "uploading", sent: 0, reason: null })) });
+/** A message from `box` was refused because the computer no longer holds a file it named: every file of that box is uploaded again. */
+export function reuploadFiles(box: string): void {
+  for (const { id } of filesIn(box)) {
+    if (active?.id === id) active = null;
+    cancel(stages.get(id));
+    stages.delete(id);
+  }
+  patch({ files: files().map((file) => (file.box !== box || file.state === "preparing" || !held.has(file.id) ? file : { ...file, state: "uploading", sent: 0, reason: null })) });
   pump();
 }
 
 /**
- * The reply that named the files `ids` landed in `key`'s conversation: those files leave the bar, and the reply is kept with their
- * thumbnails under the stages it named (`sentReplies.ts`). A file picked while the reply was on its way is not the reply's, and stays.
+ * The computer took the files `ids` with the words that named them, a session's reply or a bot's post: they leave the bar, a file
+ * picked since stays, and each photo is kept by its stage with the bytes that went up, as the desktop keeps what it sent
+ * (`keepSent`), so the message draws it at once and opens it large.
  */
-export function filesSent(key: AgentKey, ids: readonly string[]): void {
-  const mine = files().filter((file) => ids.includes(file.id));
-  if (mine.length === 0) return;
-  const reply: SentReply = {
-    tag: keyTag(key),
-    files: mine.map((file) => ({ stage: stages.get(file.id) ?? "", name: file.name, size: file.size, kind: file.kind, thumb: file.thumb })),
-  };
-  patch({ sent: withReply(usePhone.getState().sent, reply) });
+export function filesTaken(ids: readonly string[]): void {
+  for (const file of files()) {
+    const stage = stages.get(file.id);
+    const bytes = held.get(file.id);
+    if (!ids.includes(file.id) || !stage) continue;
+    keepSent(stage, file.name, file.kind === "photo" && bytes ? new Blob([bytes as BlobPart], { type: "image/jpeg" }) : null);
+  }
   for (const id of ids) {
     held.delete(id);
     stages.delete(id);
   }
-  const left = files().filter((file) => !ids.includes(file.id));
-  patch(left.length > 0 ? { files: left } : { files: [], fileNotice: null });
+  const boxes = new Set(files().flatMap((file) => (ids.includes(file.id) ? [file.box] : [])));
+  patch({ files: files().filter((file) => !ids.includes(file.id)) });
+  for (const box of boxes) if (filesIn(box).length === 0) say(box, null);
 }
 
 /**
@@ -336,6 +391,5 @@ export function forgetUploads(): void {
 /** Forgets what this module holds; for tests. */
 export function resetUploads(): void {
   forgetUploads();
-  patch({ sent: [] });
   sender = () => false;
 }

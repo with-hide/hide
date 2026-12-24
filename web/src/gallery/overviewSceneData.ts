@@ -8,6 +8,7 @@ import type { AgentPullRequest, AgentRow, AgentState, BacklogItem, RowMark, Chec
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import states from "./agentStates.json";
 import { checkout, listedPull, REFERENCE_FOLDS, workspace } from "./sceneData";
+import { blankDevice } from "../blankRows";
 
 const MINUTE = 60_000;
 /** The hide project's issue key and the way a request names it, built from the number. */
@@ -84,7 +85,8 @@ function agent(spec: AgentSpec, now: number): AgentRow {
   } as AgentRow;
 }
 
-const card = (root: string, state: TaskCardScope["state"], members: string[], checkouts: string[], recency: string, stage?: TaskCardScope["stage"]): TaskCardScope => ({ root, state, members, checkouts, recency, ...(stage ? { stage } : {}) });
+/** A card in `group`, standing in its own state: the scene has no block and no wait. */
+const card = (root: string, group: TaskCardScope["group"], members: string[], checkouts: string[], recency: string, stage?: TaskCardScope["stage"]): TaskCardScope => ({ root, state: group, group, members, checkouts, recency, ...(stage ? { stage } : {}) });
 
 function scopeWith(cards: TaskCardScope[]): AgentScope {
   const needs = cards.filter((one) => one.state === "needs_you" || one.state === "blocked").length;
@@ -96,16 +98,16 @@ function issue(repository: string, number: number, title: string, ago: number, n
   const palette: Record<string, string> = { bug: "d73a4a", ux: "a2eeef", perf: "fbca04", docs: "0075ca" };
   return {
     key: `github:${repository}#${number}`, source: "github", id: `#${number}`, url: `https://example.invalid/${repository}/issues/${number}`, title, open: true,
-    created_at_unix_ms: now - ago, updated_at_unix_ms: now - ago, labels: labels.map((name) => ({ name, color: palette[name] ?? "cccccc" })),
+    created_at_unix_ms: now - ago, updated_at_unix_ms: now - ago, labels: labels.map((name) => ({ name, color: palette[name] ?? "cccccc" })), closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [],
   };
 }
 
 function memo(path: string, number: number, title: string, ago: number, now: number): Task {
-  return { key: `local:${path}#${number}`, source: "local", id: `L-${number}`, url: null, title, open: true, created_at_unix_ms: now - ago, updated_at_unix_ms: now - ago };
+  return { key: `local:${path}#${number}`, source: "local", id: `L-${number}`, url: null, title, open: true, created_at_unix_ms: now - ago, updated_at_unix_ms: now - ago, closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] };
 }
 
-const github = (name: string, isPublic: boolean | undefined, now: number): TaskSource => ({ kind: "github", label: "GitHub", name, reading: false, failure: null, last_read_at_unix_ms: now - 2 * MINUTE, ...(isPublic === undefined ? {} : { public: isPublic }) });
-const local = (now: number): TaskSource => ({ kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: now - MINUTE });
+const github = (name: string, isPublic: boolean | undefined, now: number): TaskSource => ({ kind: "github", label: "GitHub", name, reading: false, failure: null, last_read_at_unix_ms: now - 2 * MINUTE, chosen: false, ...(isPublic === undefined ? {} : { public: isPublic }) });
+const local = (now: number): TaskSource => ({ kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: now - MINUTE, chosen: false });
 
 /** A project's measured disk on the shared, nearly full volume. */
 const VOLUME_TOTAL = 494 * GB;
@@ -120,11 +122,11 @@ function disk(bytes: number, buildCache: number, dependencies: number): ProjectD
 /** A merged worktree's layers, which a cleanup would empty. */
 function mergedDisk(path: string, buildCache: number, dependencies: number, now: number): WorktreeDisk {
   const cell = (bytes: number, name: string) => ({ bytes, folders: 3, largest_name: name });
-  return { path, total_bytes: buildCache + dependencies + 40 * MB, unavailable_reason: null, measured_at_unix_ms: now - 5 * MINUTE, layers: { build_cache: cell(buildCache, "target"), dependencies: cell(dependencies, "node_modules"), other: cell(12 * MB, "dist"), source_bytes: 28 * MB }, volume_free_bytes: VOLUME_FREE };
+  return { path, total_bytes: buildCache + dependencies + 40 * MB, unavailable_reason: null, largest_child_name: "target", largest_child_bytes: buildCache, measured_at_unix_ms: now - 5 * MINUTE, layers: { build_cache: cell(buildCache, "target"), dependencies: cell(dependencies, "node_modules"), other: cell(12 * MB, "dist"), source_bytes: 28 * MB }, volume_free_bytes: VOLUME_FREE };
 }
 
 function merged(row: Checkout, number: number, title: string, now: number, buildCache: number, dependencies: number): Checkout {
-  return { ...row, pull_request: { url: `https://example.invalid/pull/${number}`, review: null, badge: "merged", is_draft: false, number, title, state: "merged" }, worktree: { ...row.worktree!, merged: true, disk: mergedDisk(row.path, buildCache, dependencies, now) } };
+  return { ...row, pull_request: { url: `https://example.invalid/pull/${number}`, review: null, badge: "merged", is_draft: false, number, title, state: "merged", closing_issues: [], checks: "unknown", head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null }, worktree: { ...row.worktree!, merged: true, disk: mergedDisk(row.path, buildCache, dependencies, now) } };
 }
 
 export type OverviewWorld = { rest: SnapshotRest; agents: AgentRow[]; record: SessionRecord; recordSession: WorkSession; recordPane: string; linkSummaries: LinkSummaries };
@@ -208,7 +210,7 @@ export function overviewWorld(now: number): OverviewWorld {
       card("b-1", "needs_you", ["b-1"], ["billing-api:main"], recency(9 * MINUTE)),
       card("b-2", "working", ["b-2"], ["billing-api:webhook"], recency(2 * MINUTE), 2),
     ]),
-    tasks: { source: github("example/billing-api", false, now), tasks: billingTasks, overflow: false },
+    tasks: { source: github("example/billing-api", false, now), tasks: billingTasks, overflow: false, sources: [] },
     disk: disk(2.3 * GB, 0.9 * GB, 0.6 * GB),
     last_activity_unix_ms: now - 2 * MINUTE,
     agent_presence: { working: true },
@@ -216,7 +218,7 @@ export function overviewWorld(now: number): OverviewWorld {
   const site = workspace("site", {
     checkouts: [{ ...checkout({ id: "site:main", workspace: "site", branch: "main", primary: true, age: 900, panes: ["s-1"], marks: { done: 1 } }, s), task_key: `local:${sitePath}#2` }],
     agent_scope: scopeWith([card("s-1", "done", ["s-1"], ["site:main"], recency(12 * MINUTE), 1)]),
-    tasks: { source: local(now), tasks: siteTasks, overflow: false },
+    tasks: { source: local(now), tasks: siteTasks, overflow: false, sources: [] },
     disk: disk(640 * MB, 210 * MB, 300 * MB),
     last_activity_unix_ms: now - 12 * MINUTE,
     agent_presence: { working: false },
@@ -224,7 +226,7 @@ export function overviewWorld(now: number): OverviewWorld {
   const notes = workspace("team-notes", {
     is_git: false,
     checkouts: [checkout({ id: "team-notes:folder", workspace: "team-notes", branch: null, folder: true }, s)],
-    tasks: { source: local(now), tasks: [], overflow: false },
+    tasks: { source: local(now), tasks: [], overflow: false, sources: [] },
     disk: disk(18 * MB, 0, 0),
     last_activity_unix_ms: now - 6 * 24 * 60 * MINUTE,
     agent_presence: { working: false },
@@ -236,14 +238,14 @@ export function overviewWorld(now: number): OverviewWorld {
 
   const recordSession: WorkSession = { device_id: "local", agent: "claude", session_id: "session-h-a1" };
   const backlog: BacklogItem[] = [
-    { intent: "scene-creating", workspace_id: "hide", title: "온보딩 첫 화면의 버튼 순서 정리", phase: "creating", task_key: null, failure: null, retry: false, missed: null, at_unix_ms: now - 4_000 },
+    { intent: "scene-creating", workspace_id: "hide", title: "온보딩 첫 화면의 버튼 순서 정리", phase: "creating", task_key: null, failure: null, retry: false, at_unix_ms: now - 4_000 },
   ];
   const issueWork: IssueWork = {
     backlog,
     missed_keys: [{ task_key: hideKey(161), device_id: null }],
     made_keys: [hideKey(161), hideKey(163)],
     detail: null,
-    name: null,
+    name: null, update: null,
   };
 
   const rest: SnapshotRest = {
@@ -256,10 +258,9 @@ export function overviewWorld(now: number): OverviewWorld {
       siblings_shown: 5,
       workspaces,
       inactive_projects: [],
-      no_agent_projects: [],
       sleeping_sessions: [],
       agents,
-      devices: [{ agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
+      devices: [{ ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
       focused_device_id: "local",
       focused_checkout_id: null,
     },
@@ -267,17 +268,17 @@ export function overviewWorld(now: number): OverviewWorld {
       left_sidebar_visible: false,
       collapsed_workspace_ids: [],
       session_collapsed_checkout_ids: [],
-      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned })),
+      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned, primary_checkout_id: null })),
     },
     issue_work: issueWork,
     // Summaries on, so a record draws its flows and summaries rather than the plain request list.
-    status: { background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true } },
+    status: { background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", usage_limit: null, fallback: [], refusal: null } },
   } as SnapshotRest;
 
   const request = (offset: number, text: string, ago: number, summary: string | null = null) => ({ offset, text, at_unix_ms: now - ago, author: "operator" as const, images: 0, summary, answers: null, letter_from: null, count: 1, goal_command: false });
   const blank = { asks: [], folded_asks: [], omitted_requests: 0, outputs: [], pr_groups: [], children: [] };
   const child = (pane: string, title: string): SessionRecord => ({
-    ...blank,
+    project: null, repository: null, ...blank,
     session: { device_id: "local", agent: pane === "h-a1c1" ? "codex" : "claude", session_id: `session-${pane}` }, title, fallback_title: "Agent", native_title: title, manual_title: null, state: pane === "h-a1c1" ? "working" : "idle",
     status: pane === "h-a1c1" ? null : { end: "done", line: `${title} 끝`, at_unix_ms: now - 10 * MINUTE, limited: null, settled: null },
     cwd: "/work/hide.worktrees/feat/sidebar-readable", path: null, started_at_unix_ms: now - 40 * MINUTE, ended_at_unix_ms: null,
@@ -285,7 +286,7 @@ export function overviewWorld(now: number): OverviewWorld {
   });
   const output = { kind: "pr" as const, repository: "example/hide", number: 140, title: "Sidebar readable at narrow widths", url: "https://example.invalid/example/hide/pull/140", state: "review", stale: false, last_read_at_unix_ms: now - MINUTE, created_at_unix_ms: now - 10 * MINUTE, source: recordSession, source_name: "사이드바 가독성 개선" };
   const record: SessionRecord = {
-    ...blank,
+    project: null, repository: null, ...blank,
     session: recordSession, title: "사이드바 가독성 개선", fallback_title: "Claude", native_title: "사이드바 가독성 개선", manual_title: null, state: "working",
     cwd: "/work/hide.worktrees/feat/sidebar-readable", path: null, started_at_unix_ms: now - 70 * MINUTE, ended_at_unix_ms: null,
     status: { end: "working", line: "한글 가독성 확인 중", at_unix_ms: now - 4 * MINUTE, limited: null, settled: null },

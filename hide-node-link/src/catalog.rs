@@ -64,6 +64,13 @@ pub struct PathFacts {
     /// and the core reads its `remotes` instead.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub remote_addresses: BTreeMap<String, Vec<String>>,
+    /// The address of each repository's `origin`, `None` where it has none,
+    /// by the repository's main root and without the user and password a
+    /// `scheme://` address can carry; an origin that is a path on the node
+    /// is that path. A repository whose config could not be read is not
+    /// listed, and neither is any from a node older than this field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub origins: BTreeMap<String, Option<String>>,
 }
 
 /// One path as its node reads it.

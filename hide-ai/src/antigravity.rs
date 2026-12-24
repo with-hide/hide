@@ -224,7 +224,10 @@ impl AntigravityCliBackend {
     fn environment(workspace: &Path) -> [(&'static str, String); 2] {
         [
             ("PATH", no_programs(workspace)),
-            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1".to_owned()),
+            (
+                hide_agent_adapter::ANTIGRAVITY_UPDATE_OFF.0,
+                hide_agent_adapter::ANTIGRAVITY_UPDATE_OFF.1.to_owned(),
+            ),
         ]
     }
 
@@ -412,8 +415,8 @@ fn parse_models(run: &runner::Run) -> ModelsOutcome {
         .map(|(id, name)| (id.trim(), name.trim()))
         .filter(|(id, _)| !id.is_empty() && !id.contains(char::is_whitespace))
         .map(|(id, name)| Model {
-            id: id.to_owned(),
             label: (!name.is_empty() && name != id).then(|| name.to_owned()),
+            ..Model::plain(id)
         })
         .collect();
     if run.succeeded() && !models.is_empty() {
@@ -679,8 +682,8 @@ mod tests {
             "",
         );
         let named = |id: &str, label: &str| Model {
-            id: id.to_owned(),
             label: Some(label.to_owned()),
+            ..Model::plain(id)
         };
         assert_eq!(
             parse_models(&listed),

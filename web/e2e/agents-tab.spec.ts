@@ -54,9 +54,9 @@ test("lists the installed agents with a status and a switch, and folds the other
   try {
     const sent = countSent(page);
     const list = await openAgents(page, daemon);
-    // B8, B9: the programs the home holds are Installed, in the fixed order; the rest are folded.
+    // B8, B9: the programs the home holds are the built-in agents listed, in the fixed order; the rest are folded.
     await expect(list.locator("[data-agent-row]")).toHaveCount(6, { timeout: 60_000 });
-    await expect(list).toContainText("Installed 4");
+    await expect(list).toContainText("Built-in agents 4");
     await expect(list).toContainText("Not installed 2");
     const rows = await list.locator("[data-agent-row]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-agent-row")));
     expect(rows).toEqual([`${daemon.node}:claude-code:on`, `${daemon.node}:codex:on`, `${daemon.node}:grok:off`, `${daemon.node}:omp:off`, "pi:not-installed", "antigravity:not-installed"]);

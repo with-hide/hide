@@ -387,7 +387,11 @@ fn a_device_whose_consent_was_taken_back_while_its_name_saved_opens_no_helper() 
     runtime.persist_current_ui_state();
     assert!(runtime.device_names_saving.is_empty());
     let host = row(&mut runtime, MACHINE).host;
-    assert_eq!(host.state, "not_allowed", "{host:?}");
+    assert_eq!(
+        host.state,
+        crate::model::DeviceHostState::NotAllowed,
+        "{host:?}"
+    );
     assert!(
         !runtime
             .device_hosts
@@ -397,7 +401,11 @@ fn a_device_whose_consent_was_taken_back_while_its_name_saved_opens_no_helper() 
 
     assert!(runtime.set_host_consent(MACHINE, true));
     let host = row(&mut runtime, MACHINE).host;
-    assert_ne!(host.state, "not_allowed", "{host:?}");
+    assert_ne!(
+        host.state,
+        crate::model::DeviceHostState::NotAllowed,
+        "{host:?}"
+    );
 }
 
 /// A new device is named only by a machine both readings agree on that is
@@ -562,13 +570,13 @@ fn an_agents_machine_given_as_an_alias_is_the_device() {
 fn only_a_start_a_policy_blocked_says_so_on_its_row_and_in_the_list() {
     use hide_node_link::device::EstablishError;
     for (code, cause) in [
-        (4551, Some("windows_not_started")),
-        (1260, Some("windows_not_started")),
+        (4551, Some(crate::model::DeviceProblem::WindowsNotStarted)),
+        (1260, Some(crate::model::DeviceProblem::WindowsNotStarted)),
         (193, None),
         (5, None),
     ] {
         assert_eq!(
-            crate::model::DeviceProblem::of_start_refused(code).map(|cause| cause.code()),
+            crate::model::DeviceProblem::of_start_refused(code),
             cause,
             "{code}"
         );
@@ -594,8 +602,8 @@ fn only_a_start_a_policy_blocked_says_so_on_its_row_and_in_the_list() {
     };
 
     assert_eq!(
-        failed(&mut runtime, not_started(Some(4551))).as_deref(),
-        Some("windows_not_started")
+        failed(&mut runtime, not_started(Some(4551))),
+        Some(crate::model::DeviceProblem::WindowsNotStarted)
     );
     let device = listed(&mut runtime);
     assert_eq!(device["state"], "failed", "{device}");

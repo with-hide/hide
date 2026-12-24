@@ -14,6 +14,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.lifecycle.Lifecycle;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.Bridge;
@@ -38,6 +39,9 @@ public class ShellActivity extends BridgeActivity {
     /** The page's choice ({@code HideApp.appearance}): light, dark or the system's. */
     private String appearance = "system";
 
+    /** Lets go of the web page opened over the app ({@code HideApp.openWeb}); null once the app has come to the front since. */
+    private Runnable web;
+
     /** The plugins a script of the app may call. A test names its own. */
     protected Set<String> exposedPlugins() {
         return BridgeGate.APP_PLUGINS;
@@ -50,6 +54,7 @@ public class ShellActivity extends BridgeActivity {
         registerPlugin(HideScannerPlugin.class);
         registerPlugin(HideAppPlugin.class);
         registerPlugin(HidePushPlugin.class);
+        registerPlugin(HideSpeechPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // A phone is held upright; a tablet or an unfolded phone turns as it likes (Android 16 ignores the lock there anyway).
@@ -143,12 +148,56 @@ public class ShellActivity extends BridgeActivity {
         applyAppearance();
     }
 
+    /**
+     * Whether the app is what the person looks at. Android pauses the app only a moment after a start, so a web page that was
+     * opened counts from its start.
+     */
+    boolean inFront() {
+        return web == null && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+    }
+
+    /** A web page is opening over the app; {@code closed} runs once, when the app is in front again or ends. */
+    void webOpened(Runnable closed) {
+        web = closed;
+    }
+
+    /** Whether the page that was asked for may still open: the app is in front, and was not left since. */
+    boolean opensWeb() {
+        return web != null && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+    }
+
+    void webClosed() {
+        Runnable closed = web;
+        web = null;
+        if (closed != null) closed.run();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        webClosed();
+    }
+
+    /** Beside a browser on a split screen the app is never paused, and only this says the person came back to it. */
+    @Override
+    public void onTopResumedActivityChanged(boolean top) {
+        super.onTopResumedActivityChanged(top);
+        if (top) webClosed();
+    }
+
+    @Override
+    public void onDestroy() {
+        webClosed();
+        super.onDestroy();
+    }
+
     void setAppearance(String scheme) {
         appearance = scheme;
         applyAppearance();
     }
 
-    private boolean dark() {
+    /** Whether the page shows dark: its own choice, or the system's. */
+    boolean dark() {
         if (!appearance.equals("system")) return appearance.equals("dark");
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }

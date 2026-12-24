@@ -10,6 +10,7 @@ use super::agents::FailureReport;
 use super::*;
 use crate::device_catalog::{self, DeviceFacts, Fact};
 use crate::node_access::{LinkError, call_as};
+use crate::recover::lock;
 use hide_project::ProjectFacts;
 use std::time::Duration;
 
@@ -208,10 +209,19 @@ impl Runtime {
                 .get(&key)
                 .is_some_and(|observation| observation.unreadable.is_some())
         };
+        let background = |pane: &str, session: Option<&str>| {
+            let key = if crate::address::is_device_scoped(pane) {
+                pane.to_owned()
+            } else {
+                crate::address::scoped_pane_id(target, pane)
+            };
+            self.agents_in_background.holds(target, &key, session)
+        };
         let updates = crate::sidebar::PaneUpdates {
             update_of: &update_of,
             badged: self.update_badges.get(target).unwrap_or(&none),
             unreadable: &unreadable,
+            background: &background,
         };
         let agents = &session.agents;
         let tokens = &session.pane_hook_tokens;
@@ -326,7 +336,8 @@ impl Runtime {
             .iter()
             .find(|status| status.target_id == target)
             .is_some_and(|status| {
-                status.catalog.state == "ready" && status.catalog.refused.is_empty()
+                status.catalog.state == crate::model::DeviceCatalogState::Ready
+                    && status.catalog.refused.is_empty()
             })
     }
 
@@ -585,11 +596,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_device_facts(&device, generation, answers, failure)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_device_facts(&device, generation, answers, failure)
                 };
                 drop(runtime);
                 if changed {
@@ -684,6 +693,13 @@ impl Runtime {
             let known = entry.projects.len();
             entry.projects.retain(|root, _| roots.contains(root));
             if entry.projects.len() < known {
+                // A listed clone's retained identity belongs to that
+                // catalog entry. Unlisted origins are owned by the spawn.
+                self.mission_folder_reads.retain(|folder| {
+                    folder.device != target
+                        || folder.origin.is_some()
+                        || entry.projects.contains_key(&folder.root)
+                });
                 crate::diagnostic!(serde_json::json!({
                     "component": "device_catalog",
                     "kind": "catalog.worktrees_pruned",
@@ -769,10 +785,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_device_worktrees(&device, generation, answer),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_device_worktrees(&device, generation, answer);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -823,6 +836,22 @@ impl Runtime {
             return self.request_device_worktrees(target, true);
         }
         entry.landed_at = Some(std::time::Instant::now());
+        // Only an accepted generation may retire an old host answer.
+        // Compare against the previous list before replacing its entries.
+        for (root, project) in &answers {
+            if project.is_some() || self.project_worktrees_on(target, root).is_some() {
+                self.observe_device_repository(
+                    target,
+                    root,
+                    project.as_ref().and_then(|row| row.repository.as_deref()),
+                    project.is_some(),
+                );
+            }
+        }
+        let entry = self
+            .device_worktrees
+            .get_mut(target)
+            .expect("the accepted device read");
         for (root, project) in answers {
             match project {
                 Some(project) => {
@@ -1086,6 +1115,7 @@ fn ask_repositories(
                 base_override: bases.get(root).and_then(|base| base.0.clone()),
                 remote_default: bases.get(root).and_then(|base| base.1.clone()),
                 reuse_unchanged: reuse.contains(root),
+                remeasure: Vec::new(),
             },
             WORKTREES_TIMEOUT,
         ) {
@@ -1149,6 +1179,7 @@ impl Runtime {
         path: String,
         label: String,
         confirmed_outside_home: Option<String>,
+        temporary: Option<crate::model::TemporaryProject>,
     ) -> bool {
         let channel = match self.node_link(device) {
             Ok(channel) => channel,
@@ -1192,7 +1223,7 @@ impl Runtime {
         };
         let Some(context) = self.worker_context.clone() else {
             let answer = ask();
-            return self.ingest_device_registration(device, &requested, label, answer);
+            return self.ingest_device_registration(device, &requested, label, temporary, answer);
         };
         let (target, folder) = (device.to_owned(), requested.clone());
         let spawned = thread::Builder::new()
@@ -1202,11 +1233,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_device_registration(&target, &folder, label, answer)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_device_registration(&target, &folder, label, temporary, answer)
                 };
                 drop(runtime);
                 if changed {
@@ -1264,10 +1293,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.settle_device_project(&target, &path, label, made),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).settle_device_project(&target, &path, label, made);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1315,7 +1341,7 @@ impl Runtime {
                         "target": device, "message": git_error,
                     }));
                 }
-                self.create_device_registration(device, created.path, label, None)
+                self.create_device_registration(device, created.path, label, None, None)
             }
             Err(failure) => {
                 crate::diagnostic!(serde_json::json!({
@@ -1336,6 +1362,7 @@ impl Runtime {
         device: &str,
         requested: &str,
         label: String,
+        temporary: Option<crate::model::TemporaryProject>,
         answer: Result<hide_node_link::register::Registrable, RegistrationRefusal>,
     ) -> bool {
         // A device removed while its helper judged the folder takes no
@@ -1375,7 +1402,11 @@ impl Runtime {
             .any(|registration| registration.id == id)
         {
             // Registering the same project again reaches the same state;
-            // only a read of what it brought forward is news.
+            // only a read of what it brought forward is news. The operator
+            // adding a temporary project takes it as theirs.
+            if temporary.is_none() {
+                self.take_temporary_project(&id);
+            }
             return self.settle_project_open(device, requested, Ok(()), Forward::Checkout);
         }
         let label = Some(label.trim())
@@ -1397,13 +1428,18 @@ impl Runtime {
                 path: registrable.root,
                 device_id: device.to_owned(),
                 pinned: false,
+                temporary: temporary.clone(),
             });
         self.persist_ui_state();
         crate::diagnostic!(serde_json::json!({
             "component": "registration", "kind": "workspace.registered",
             "target": device, "workspace_id": id,
         }));
-        self.want_registration_terminal(device, &path);
+        // A temporary project opens no terminal of its own, as on this
+        // machine (`spawn_workspace_creation`).
+        if temporary.is_none() {
+            self.want_registration_terminal(device, &path);
+        }
         self.request_device_facts(device);
         self.refresh_device_catalog(device);
         self.open_registration_terminals(device);

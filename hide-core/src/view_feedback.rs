@@ -14,6 +14,8 @@
 //! shapes, their bounds and the letter's text; the runtime decides when they
 //! change (`runtime/view_feedback.rs`).
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::view_layout::{Display, DisplayKind};
@@ -67,6 +69,7 @@ impl From<Option<Opener>> for OpenedBy {
 /// The agent that last opened a View (D-03), by what survives an engine
 /// restart: the machine, the engine terminal and the native session.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct Opener {
     /// The machine whose engine runs the agent.
     pub device_id: String,
@@ -101,6 +104,12 @@ pub struct Opener {
     /// here; none for every other agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<u64>,
+    /// The terminal the daemon proved the opening command by, when a
+    /// background session ran it: which session it was is the command's own
+    /// word, so that word alone never lets another command drive the page it
+    /// opened ([`Self::driven_by`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proved_terminal: Option<String>,
 }
 
 impl Opener {
@@ -125,6 +134,17 @@ impl Opener {
         self.device_id == scope.device_id
             && (self.terminal_id == scope.terminal_id
                 || (self.session.is_some() && self.session == scope.session))
+    }
+
+    /// Whether a command proved to run in `proved` drives the outside page
+    /// this opener opened: the proved session's own, or, for a background
+    /// session's command that says it is `named`, one that session opened
+    /// under this same proof.
+    pub fn driven_by(&self, proved: &SessionScope, named: Option<&SessionScope>) -> bool {
+        self.of_session(proved)
+            || (named.is_some_and(|named| self.of_session(named))
+                && self.device_id == proved.device_id
+                && self.proved_terminal.as_ref() == Some(&proved.terminal_id))
     }
 }
 
@@ -231,6 +251,7 @@ impl Target {
 /// fractions of a page box (0 to 1) for an image or PDF region, so a zoom
 /// keeps it on the same content (B13).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewRect"))]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -254,7 +275,9 @@ impl Rect {
 
 /// Where on its target a comment points.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "ViewCommentAnchor"))]
 pub enum Anchor {
     /// File or diff lines, numbered as the View showed them, with their text
     /// when the comment was left, which finds them again after an edit (D-14).

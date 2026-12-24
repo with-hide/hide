@@ -1,6 +1,6 @@
 # Install, build from source and verify
 
-- Code: `desktop/scripts/package.mjs`, `desktop/scripts/smoke-package.mjs`, `desktop/resources/`, `.github/workflows/package.yml`, `.github/workflows/release-candidate.yml`
+- Code: `desktop/scripts/package.mjs`, `desktop/scripts/smoke-package.mjs`, `desktop/resources/`, `.github/workflows/package.yml`, `.github/workflows/release-candidate.yml`, `site/public/cli`, `site/public/cli.ps1`, `site/public/vercel.json`, `site/tests/cli-install.test.mjs`
 - Index: [INSTALL.md](../INSTALL.md)
 
 ## Requirements
@@ -37,7 +37,7 @@ After this one install, hide updates itself ([Update](update-uninstall.md#update
 | Debian, Ubuntu (x64) | `hide-v<version>-linux-x64.deb` | `/opt/hide` |
 | Fedora and other rpm systems (x64) | `hide-v<version>-linux-x64.rpm` | `/opt/hide` |
 
-The release also carries `hide-v<version>-macos-arm64.zip`, the update files `latest-mac.yml`, `latest.yml` and `latest-linux.yml`, and `.blockmap` files; those are what the app's updater reads, and you do not need them to install.
+The release also carries `hide-v<version>-macos-arm64.zip`, the update files `latest-mac.yml`, `latest.yml` and `latest-linux.yml` with a `.sig` signature each, and `.blockmap` files; those are what the app's updater reads, and you do not need them to install.
 
 ### Install on macOS
 
@@ -113,15 +113,15 @@ The new app starts its own daemon at its next launch and brings that Herdr's sav
 
 ### What differs from the macOS app
 
-- Closing the last window quits the app on Windows and Linux, as other apps there do; on macOS the app keeps running with no window until you quit it.
+- Closing the last window keeps the app running on macOS, and on Windows and Linux only while Ask with a hotkey is on, so its chord still answers; reopen it from the Dock on macOS or the tray icon on Windows and Linux, and quit it from the app menu or the tray. With the hotkey off, Windows and Linux show no tray icon and closing the last window quits the app.
   Either way `hided` keeps running after the app is gone, as [First launch](first-launch.md#first-launch) describes.
 - The app's profile is `%APPDATA%\hide-desktop` on Windows and `~/.config/hide-desktop` on Linux, instead of `~/Library/Application Support/hide-desktop`.
 - First launch installs the `hide` command and, once the first-run wizard's agent choice is answered, each chosen agent's hook or extension and skill, as on macOS ([What the first launch installs](first-launch.md#what-the-first-launch-installs)).
   Settings > Devices shows their installation results on this computer's row.
 - Linux also installs `~/.local/bin/hide` as a link to the package's `resources/hide`, beside the package's own `/usr/bin/hide`.
-  Windows installs `%USERPROFILE%\.local\bin\hide.cmd`, which runs the runtime copy's `hide.exe` by a relative path and makes no link, because an ssh session refuses a junction no administrator made; neither Administrator access nor Developer Mode is needed.
-  A runtime copy the command folder cannot reach by a plain ASCII relative path, such as one on another drive, leaves the command part blocked with that reason.
-  A Windows device's helper makes no link: its `hide.cmd` names the helper's `current` folder, which holds copies of that build's `hide.exe` and `hide-agent-hooks.exe`, by a relative path, because an ssh session refuses a junction no administrator made ([ARCHITECTURE.md](../ARCHITECTURE.md#the-install-kit)).
+  Windows installs `%USERPROFILE%\.local\bin\hide.exe`, a hard link to the runtime copy's `hide.exe` (a copy only where Windows makes no hard link, such as another drive) that hands every call, its arguments as given, to the program `hide.shim` beside it names, and makes no link, because an ssh session refuses a junction no administrator made; neither Administrator access nor Developer Mode is needed.
+  It replaces the `hide.cmd` an earlier build wrote there, whose `cmd.exe` cut a multi-line argument at its first line and expanded `%NAME%` in it (with-hide/hide#4149).
+  A Windows device's helper makes no link either: its `hide.exe` and `hide.shim` name the `hide.exe` in the helper's `current` folder, which holds copies of that build's `hide.exe` and `hide-agent-hooks.exe` ([ARCHITECTURE.md](../ARCHITECTURE.md#the-install-kit)).
 - Opening a newer package replaces a running daemon of another build and refreshes the command and hook paths, as on macOS.
   A development or standalone `hide` still refuses to replace a packaged daemon.
 - A package's `hided` is also the node it installs on a device of its own system, and the Mac and Windows apps also download release kits for Linux x64 and ARM64 devices: a Linux package installs its own on a Linux x64 device, and a Windows package its own `hided.exe` on a Windows PC, which then gives that PC's files, Git and terminals to the Windows app ([What each system supports](systems.md#what-each-system-supports)).
@@ -137,6 +137,46 @@ On Windows a pane's PATH is the one Hide's core was started with, then the usual
 Run `hide status --json` to check that the installed command resolves.
 You can also call the command by its full path without changing PATH.
 Then `hide .` in any folder opens it as a project in Hide, adding it first when it is not one yet ([UI_BEHAVIOR.md](../UI_BEHAVIOR.md#opening-a-folder-from-a-terminal)).
+
+## Install only the hide command
+
+A computer that only needs to reach a bot in Hide on another Mac, Windows or Linux computer can install just the `hide` CLI without the app, daemon or `sudo`:
+
+- macOS (Apple Silicon) and Linux (`x86_64`, `aarch64`, glibc):
+
+```sh
+curl -fsSL https://withhide.dev/cli | sh
+```
+
+- Windows (`x64`, PowerShell 5.1 and 7):
+
+```powershell
+irm https://withhide.dev/cli.ps1 | iex
+```
+
+The script fetches `device-bundles.json` over HTTPS from the newest stable release of `with-hide/hide`, downloads this system's `hide-device-<platform>-<version>.tar.gz` pinned to that version (Intel Macs, Windows ARM and non-glibc/musl Linux distributions are refused with a clear message), checks the archive's SHA-256 before extracting, extracts only `hide` (`hide.exe` on Windows), and moves it into place.
+It installs into `~/.local/bin/hide` on macOS and Linux and `%LOCALAPPDATA%\hide\bin\hide.exe` on Windows, starts no app, daemon or service, and never modifies `PATH` (printing how to add the folder to `PATH` and the full path to run directly when it is missing).
+Any failed download, interrupted signal or checksum mismatch stops with an error and leaves nothing half-installed.
+
+If Hide is already installed on that computer, the script leaves Hide's own command untouched: on macOS and Linux an existing live symlink at `~/.local/bin/hide` stays in place with its path printed (a dangling symlink left after uninstalling Hide stops with a message to remove it first), and on Windows an existing `%USERPROFILE%\.local\bin\hide.exe` with its `hide.shim`, or the `hide.cmd` an earlier Hide wrote, stays in place with its path printed.
+Conversely, if you later install the full Hide app or connect that computer as a device on macOS or Linux, remove the standalone `~/.local/bin/hide` file first so Hide's install kit can place its managed symlink there.
+
+To update a CLI-only install, run the same install command again; it replaces the standalone `hide` file in place.
+To remove it, delete `~/.local/bin/hide` on macOS or Linux, or `%LOCALAPPDATA%\hide\bin\hide.exe` (and its folder) on Windows; delete `~/.hide/bot` as well if you want to clear saved bot credentials ([Uninstall](update-uninstall.md#uninstall)).
+
+Verification and trust boundary: the SHA-256 digest comes from the same GitHub release as the archive, so it catches download corruption and mismatched files, not a compromised release (anyone who can replace release assets can replace both).
+Piping from `withhide.dev` also makes the site a trust root that the desktop app's own updater does not use, and on macOS the script checks no Developer ID signature (unlike the signed, notarized `.dmg` and app updates).
+The script enforces HTTPS (TLS 1.2+, refusing HTTPS-to-HTTP redirects), pins the archive URL to the version read from the manifest, runs no `eval` on downloaded data, and requires no `sudo`.
+
+To use `hide` from that computer, make a bot connection in the bot's overview inside Hide on your Mac, Windows or Linux computer, then run `hide bot join <code>` and follow `hide guide bots`.
+
+Environment overrides (for tests and release candidates before a release is published):
+
+| Variable | Effect |
+| --- | --- |
+| `HIDE_GET_DIR` | Destination folder instead of `~/.local/bin` or `%LOCALAPPDATA%\hide\bin` |
+| `HIDE_GET_VERSION` | Specific release version (e.g. `1.4.3` or `v1.4.3`) instead of the newest stable release |
+| `HIDE_GET_BUNDLE_DIR` | Local folder containing `device-bundles.json` and the platform's `.tar.gz` bundle (no network requests) |
 
 ## Build and install from source
 

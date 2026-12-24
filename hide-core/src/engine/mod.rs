@@ -151,6 +151,18 @@ pub(crate) fn same_engine(left: &SharedEngine, right: &SharedEngine) -> bool {
 pub(crate) use answers::*;
 pub use answers::{PaneProof, PaneRows, PaneSession, PaneSessionKind, PaneText, ServerPong};
 
+/// A wait for an engine's save ([`Engine::saved_wait`]), taken on the core's
+/// owner thread and waited on off it.
+pub struct SavedWait(Box<dyn FnOnce(Duration) -> bool + Send>);
+
+impl SavedWait {
+    /// Returns once the write has finished, failed or not: false when
+    /// `within` passed first.
+    pub fn wait(self, within: Duration) -> bool {
+        (self.0)(within)
+    }
+}
+
 /// What `hide agent exec` reported of a profile's start
 /// (`HookCommand::AgentExec`), with the process that sent it as the pane's
 /// machine says it is that attempt's executor.
@@ -193,6 +205,12 @@ pub(crate) trait Engine: Send + Sync {
     /// core: what an engine that starts and reads agents itself starts,
     /// recognizes and reads them by.
     fn set_agent_definitions(&self, _catalog: Arc<hide_agent_adapter::definition::Catalog>) {}
+    /// What this engine's machine's install kit answered about its Codex CLI's
+    /// shared daemon (`CodexDaemon`). Called off the runtime lock whenever the
+    /// kit worker answers or the engine attaches; must return without blocking
+    /// the kit worker, handing any restored Codex panes waiting on this answer
+    /// to an engine restore thread.
+    fn set_codex_daemon(&self, _daemon: crate::codex_launch::CodexDaemon) {}
     /// The program a start of the `kind` agent types: its definition's first
     /// executable, as this engine reads the definitions now, which is also
     /// what the pane's node is asked how it starts (`start_prompt::program_of`).
@@ -390,6 +408,15 @@ pub(crate) trait Engine: Send + Sync {
     /// id.
     fn split_replacement(&self, wait: Wait, pane: &str, cwd: &str, env: Env) -> Answer<String>;
     fn close_pane(&self, wait: Wait, pane: &str) -> Answer<()>;
+    /// Retries starting the holder for a pane whose restore or initial start
+    /// failed: settles any stale record, clears the failure, starts a fresh
+    /// holder in its saved folder, and resumes its saved agent session if any.
+    fn retry_failed_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
+        Err(EngineError::Refused {
+            code: "retry_unsupported".to_owned(),
+            message: format!("pane {pane} cannot be retried on this engine"),
+        })
+    }
     fn focus_pane(&self, wait: Wait, pane: &str) -> Answer<()>;
     /// Names a pane; `None` clears its name.
     fn rename_pane(&self, wait: Wait, pane: &str, label: Option<&str>) -> Answer<()>;
@@ -465,6 +492,14 @@ pub(crate) trait Engine: Send + Sync {
     /// The last `lines` of a pane's text from `source` (`recent`,
     /// `visible`, ...), unwrapped and without styling.
     fn read_pane(&self, wait: Wait, pane: &str, source: &str, lines: u32) -> Answer<PaneText>;
+    /// An ordinary recent read and the active styled screen from that same
+    /// terminal state, when its node and holder can supply it by `by`.
+    fn read_pane_with_screen(
+        &self,
+        by: Instant,
+        pane: &str,
+        lines: u32,
+    ) -> Answer<(PaneText, Option<String>)>;
     /// The visible screen of a pane with its styling kept.
     fn read_screen(&self, wait: Wait, pane: &str) -> Answer<PaneText>;
     /// The last `lines` rows of a pane with soft wraps joined, escape
@@ -479,7 +514,8 @@ pub(crate) trait Engine: Send + Sync {
     /// the only keys, beside a wake's start, that a pane whose agent is
     /// asleep takes.
     fn send_sleep_keys(&self, wait: Wait, pane: &str, keys: &[&str]) -> Answer<()>;
-    /// Types `text` into a pane and submits it.
+    /// Types `text` into a pane and submits it, Enter after the prompt's
+    /// gap as [`Engine::send_text_then_keys`] presses it.
     fn submit_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()>;
     /// Presses one key in a pane.
     fn press_key(&self, wait: Wait, pane: &str, key: &str) -> Answer<()>;
@@ -488,6 +524,21 @@ pub(crate) trait Engine: Send + Sync {
     /// Puts `text` into a pane as one paste, bracketed when the program in
     /// the pane asked for bracketed paste, with no Enter after it.
     fn paste_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()>;
+    /// Types `text` into a pane, as one paste with `paste` (bracketed when
+    /// the program asked for bracketed paste), then presses `keys` in order
+    /// once the prompt's gap has passed since the text was written: one
+    /// submission whose gap the pane's holder keeps, as a prompt's
+    /// (`hide_node_link::prompt`), so an agent that reads fast keys as a
+    /// paste takes the keys as keys. The operator's keys typed meanwhile are
+    /// written after it. A refusal typed nothing.
+    fn send_text_then_keys(
+        &self,
+        wait: Wait,
+        pane: &str,
+        text: &str,
+        paste: bool,
+        keys: &[keys::PaneKey],
+    ) -> Answer<()>;
 
     // A pane's processes.
 
@@ -498,6 +549,17 @@ pub(crate) trait Engine: Send + Sync {
     /// into it reads nothing. An engine that restores nothing answers at once.
     fn wait_restored(&self, _within: Duration) -> Answer<()> {
         Ok(())
+    }
+    /// Writes what the engine has not saved yet and returns once it is on
+    /// disk, or `within` has passed: the core's stop, which the process may
+    /// not outlive. An engine that saves nothing answers at once.
+    fn save_now(&self, _within: Duration) {}
+    /// What waits, on any thread, for the write of the session `pane`'s
+    /// last hook named ([`Engine::hook_session`]), given once; none when
+    /// that hook named the session the pane already had, or for an engine
+    /// that saves nothing.
+    fn saved_wait(&self, _pane: &str) -> Option<SavedWait> {
+        None
     }
     /// The pane's shell and its foreground processes.
     fn pane_processes(&self, wait: Wait, pane: &str) -> Answer<PaneProcessGroup>;
@@ -731,12 +793,11 @@ impl EngineHandle {
         // with the engine resumes its agents with them (PRD
         // engine-bundle-4-herdr-removal D-24). This machine's panes are keyed
         // by their own ids there, as the engine's are.
-        let launches = crate::persistence::load(&state_dir.join(crate::node_migration::CORE_STATE))
-            .0
-            .pane_launches
-            .into_iter()
-            .filter(|(pane, _)| !crate::address::is_device_scoped(pane))
-            .collect();
+        let launches =
+            crate::persistence::pane_launches(&state_dir.join(crate::node_migration::CORE_STATE))
+                .into_iter()
+                .filter(|(pane, _)| !crate::address::is_device_scoped(pane))
+                .collect();
         let engine = own::OwnEngine::open(
             own::link_panes(Arc::clone(&node)),
             own::Place {

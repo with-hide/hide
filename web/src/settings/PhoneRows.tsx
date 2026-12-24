@@ -46,7 +46,8 @@ export function PhoneGroup({ actions, pairing, onPair, onPairingClose }: { actio
       </Group>
     );
   }
-  const problem = phoneProblem(mobile, t);
+  // With no phone that can connect the link may still run, for a bot connection or to tell a revoked phone so: its trouble is no phone's.
+  const problem = mobile.phones.some((row) => !row.rescan) ? phoneProblem(mobile, t) : null;
   const phone = (id: string | null) => (id === null ? null : (mobile.phones.find((row) => row.id === id) ?? null));
   const renamed = phone(renaming);
   const shown = phone(details);
@@ -329,7 +330,8 @@ function useSinceFrame(frame: object, tickMs: number, live: boolean): number {
   return Math.max(0, now - arrived);
 }
 
-function QrCode({ text }: { text: string }) {
+/** The pairing code as a QR, drawn in the QR's own two colours; the What's new devices scene draws it with an example code. */
+export function QrCode({ text }: { text: string }) {
   const { t } = useInterfaceTranslation();
   const cells = useMemo(() => {
     const code = qrcode(0, "M");

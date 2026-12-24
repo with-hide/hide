@@ -89,11 +89,12 @@ pub enum TurnMark {
     Prompt,
     /// The agent wrote a record of the turn.
     Reply,
-    /// The conversation went on in another session of the agent, outside
-    /// this one (Claude Code's `continued-in` record, written when `/bg` or
-    /// `←` moves the conversation to its background sessions): no turn of
-    /// this session runs after it until one of its own starts again.
-    ContinuedElsewhere,
+    /// The conversation went on in another session of the agent, `session`,
+    /// outside this one (Claude Code's `continued-in` record, written when
+    /// `/bg` or `←` moves the conversation to its background sessions): no
+    /// turn of this session runs after it until one of its own starts again,
+    /// or a process takes this session up again ([`WakeMark::Boot`]).
+    ContinuedElsewhere { session: String },
     /// A native interruption, without a turn identifier.
     Interrupted,
     /// A record too large to keep whose structure no bounded scan certifies
@@ -387,9 +388,15 @@ pub struct TurnTracker {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     wake_vanished: bool,
     /// The conversation went on in another session ([`TurnMark::ContinuedElsewhere`])
-    /// and no turn of this one started since.
+    /// and neither a turn of this one nor a process taking it up again
+    /// ([`WakeMark::Boot`]) started since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     continued_elsewhere: bool,
+    /// The session the conversation last went on in, read only while
+    /// `continued_elsewhere` holds. A tracker saved before it was kept has
+    /// the fact without the session until the record is read again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continued_in: Option<String>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -545,10 +552,19 @@ impl TurnTracker {
     }
 
     /// Whether the conversation went on in another session of the agent and
-    /// no turn of this one started since: what this session's records and its
-    /// hook last said is no longer what the pane shows.
+    /// neither a turn of this one nor a process taking it up again started
+    /// since: what this session's records and its hook last said is no longer
+    /// what the pane shows.
     pub fn continued_elsewhere(&self) -> bool {
         self.continued_elsewhere
+    }
+
+    /// The session the conversation went on in, while it is there
+    /// ([`Self::continued_elsewhere`]).
+    pub fn continued_in(&self) -> Option<&str> {
+        self.continued_in
+            .as_deref()
+            .filter(|_| self.continued_elsewhere)
     }
 
     /// How the last turn the records read ended, while no one has written
@@ -685,6 +701,12 @@ impl TurnTracker {
             match mark {
                 WakeMark::Boot => {
                     self.booted = true;
+                    // A process took this session up again, as `claude
+                    // --resume` in the pane does after its background
+                    // session was stopped: the conversation is this
+                    // session's again. A background session writes its own
+                    // file, never this one, so its start is not read here.
+                    self.continued_elsewhere = false;
                     // Claude writes one record per start hook, so a start is several
                     // Boots in a row; the later ones find nothing left to lose.
                     self.wake_vanished |= !self.wake.is_empty();
@@ -744,6 +766,12 @@ impl TurnTracker {
             return;
         }
         if offset < self.through {
+            // A restarted reader reads the last turn's records again: the
+            // move they hold names its session to a tracker saved before the
+            // session was kept.
+            if let TurnMark::ContinuedElsewhere { session } = mark {
+                self.continued_in = Some(session.clone());
+            }
             return;
         }
         self.through = offset + 1;
@@ -940,7 +968,10 @@ impl TurnTracker {
                 }
             }
             TurnMark::Unreadable => self.unreadable = true,
-            TurnMark::ContinuedElsewhere => self.continued_elsewhere = true,
+            TurnMark::ContinuedElsewhere { session } => {
+                self.continued_elsewhere = true;
+                self.continued_in = Some(session.clone());
+            }
             TurnMark::Wake(_) => unreachable!("wake marks are folded before the turn offset guard"),
         }
     }
@@ -1164,14 +1195,20 @@ mod tests {
 
     /// Claude Code moving the conversation to its background sessions (`/bg`
     /// or `←`) writes `continued-in` in the pane's session: the session went
-    /// on elsewhere until a turn of its own starts here again.
+    /// on elsewhere until a turn of its own starts here again, or a process
+    /// takes it up again (`claude --resume` writes its `SessionStart` hook's
+    /// record in this file, Claude Code 2.1.348, 2026-12-16), while a start
+    /// before the move does not bring it back.
     #[test]
     fn a_session_continued_elsewhere_holds_until_a_turn_of_its_own_starts() {
         let record = serde_json::json!({"type": "continued-in", "sessionId": "c1",
             "continuedInSessionId": "b2"});
+        let moved_to_b2 = TurnMark::ContinuedElsewhere {
+            session: "b2".to_owned(),
+        };
         assert_eq!(
             crate::turns::native::claude(&record).unwrap(),
-            Some(TurnMark::ContinuedElsewhere)
+            Some(moved_to_b2.clone())
         );
         let unnamed = serde_json::json!({"type": "continued-in", "continuedInSessionId": ""});
         assert_eq!(crate::turns::native::claude(&unnamed).unwrap(), None);
@@ -1179,12 +1216,30 @@ mod tests {
             TurnMark::Prompt,
             TurnMark::Reply,
             TurnMark::Completed { turn: None },
-            TurnMark::ContinuedElsewhere,
+            moved_to_b2,
         ];
         assert!(folded(&moved).continued_elsewhere());
+        assert_eq!(folded(&moved).continued_in(), Some("b2"));
         assert!(!folded(&moved[..3]).continued_elsewhere());
-        let back = [moved, vec![TurnMark::Prompt]].concat();
+        let back = [moved.clone(), vec![TurnMark::Prompt]].concat();
         assert!(!folded(&back).continued_elsewhere());
+        assert_eq!(folded(&back).continued_in(), None);
+        let boot = TurnMark::Wake(vec![WakeMark::Boot]);
+        let resumed = [moved.clone(), vec![boot.clone()]].concat();
+        assert!(!folded(&resumed).continued_elsewhere());
+        let started_before = [vec![boot], moved.clone()].concat();
+        assert!(folded(&started_before).continued_elsewhere());
+        // A tracker saved before the session was kept learns it as a
+        // restarted reader reads the last turn's records again.
+        let mut saved = serde_json::to_value(folded(&moved)).unwrap();
+        saved.as_object_mut().unwrap().remove("continued_in");
+        let mut saved: TurnTracker = serde_json::from_value(saved).unwrap();
+        assert!(saved.continued_elsewhere());
+        assert_eq!(saved.continued_in(), None);
+        for (offset, mark) in moved.iter().enumerate() {
+            saved.fold(offset as u64 * 10, mark);
+        }
+        assert_eq!(saved, folded(&moved));
     }
 
     #[test]

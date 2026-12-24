@@ -4,13 +4,13 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { UpdateStatus } from "../../../web/src/host";
 import type { HostLog } from "./log";
-import { AppUpdates, chooseRelease, CHECK_INTERVAL_MS, LOOK_AGAIN_AFTER_MS, FIRST_CHECK_DELAY_MS, macosLocation, minimumVersion, readUpdateChoices, saveUpdateChoices, updatesFile, updateSystem, type UpdateChoices, type UpdaterLike, type UpdateSystem } from "./updater";
+import { AppUpdates, type FeedOverride, chooseRelease, CHECK_INTERVAL_MS, LOOK_AGAIN_AFTER_MS, FIRST_CHECK_DELAY_MS, macosLocation, minimumVersion, readUpdateChoices, saveUpdateChoices, updatesFile, updateSystem, type UpdateChoices, type UpdaterLike, type UpdateSystem } from "./updater";
 
-const uploaded = (name: string) => ({ name, state: "uploaded" });
+const uploaded = (name: string) => ({ name, state: "uploaded", size: 512 });
 
 function release(tag: string, options: { prerelease?: boolean; draft?: boolean; files?: string[]; uploading?: string[]; body?: string } = {}) {
   const version = tag.slice(1);
-  const files = options.files ?? [`latest-mac.yml`, `hide-v${version}-macos-arm64.zip`, `latest.yml`, `hide-v${version}-windows-x64-setup.exe`, `latest-linux.yml`, `hide-v${version}-linux-x64.deb`, `hide-v${version}-linux-x64.rpm`];
+  const files = options.files ?? [...["latest-mac.yml", "latest.yml", "latest-linux.yml"].map((info) => `${info}.sig`), `latest-mac.yml`, `hide-v${version}-macos-arm64.zip`, `latest.yml`, `hide-v${version}-windows-x64-setup.exe`, `latest-linux.yml`, `hide-v${version}-linux-x64.deb`, `hide-v${version}-linux-x64.rpm`];
   return {
     tag_name: tag,
     draft: options.draft ?? false,
@@ -39,15 +39,28 @@ describe("the release an update takes (D-22, D-23)", () => {
   });
 
   it("skips a draft and a release whose files are still uploading", () => {
-    const uploading = release("v0.5.0", { files: ["latest-mac.yml"], uploading: ["hide-v0.5.0-macos-arm64.zip"] });
+    const uploading = release("v0.5.0", { files: ["latest-mac.yml", "latest-mac.yml.sig"], uploading: ["hide-v0.5.0-macos-arm64.zip"] });
     expect(choose([release("v0.6.0", { draft: true }), uploading, release("v0.4.0")], "0.3.0")).toEqual({ tag: "v0.4.0", version: "0.4.0" });
   });
 
   it("needs this system's own file, not another system's", () => {
-    const macOnly = release("v0.5.0", { files: ["latest-mac.yml", "hide-v0.5.0-macos-arm64.zip"] });
+    const macOnly = release("v0.5.0", { files: ["latest-mac.yml", "latest-mac.yml.sig", "hide-v0.5.0-macos-arm64.zip"] });
     expect(choose([macOnly], "0.3.0", false, "macos")).toEqual({ tag: "v0.5.0", version: "0.5.0" });
     expect(choose([macOnly], "0.3.0", false, "windows")).toBeNull();
     expect(choose([macOnly], "0.3.0", false, "rpm")).toBeNull();
+  });
+
+  it("skips a release with no signature, or whose update file or signature is far over its size, for the highest one it can take", () => {
+    const files = ["latest-mac.yml", "hide-v0.5.0-macos-arm64.zip"];
+    const sized = (name: string, size: number) => {
+      const whole = release("v0.5.0");
+      return { ...whole, assets: whole.assets.map((asset) => (asset.name === name ? { ...asset, size } : asset)) };
+    };
+    for (const refused of [release("v0.5.0", { files }), release("v0.5.0", { files, uploading: ["latest-mac.yml.sig"] }), sized("latest-mac.yml", 1024 ** 3), sized("latest-mac.yml.sig", 1024 ** 3)]) {
+      expect(choose([refused, release("v0.4.0")], "0.3.0")).toEqual({ tag: "v0.4.0", version: "0.4.0" });
+    }
+    // An installer has no such cap.
+    expect(choose([sized("hide-v0.5.0-macos-arm64.zip", 1024 ** 3)], "0.3.0")).toEqual({ tag: "v0.5.0", version: "0.5.0" });
   });
 
   it("takes a preview release only with preview releases on, and only one marked as a pre-release", () => {
@@ -135,13 +148,15 @@ class FakeUpdater {
   feeds: string[] = [];
   installs: [boolean | undefined, boolean | undefined][] = [];
   available: string | null = null;
+  /** electron-updater's own answer to whether `available` is above the running version. */
+  newer = true;
   download: Deferred<string[]> | null = null;
   checkError: Error | null = null;
   readonly handlers = new Map<string, (...args: never[]) => void>();
   setFeedURL(options: { url: string }) { this.feeds.push(options.url); }
   async checkForUpdates() {
     if (this.checkError) throw this.checkError;
-    return { isUpdateAvailable: this.available !== null, updateInfo: { version: this.available ?? "0.0.0" } };
+    return { isUpdateAvailable: this.available !== null && this.newer, updateInfo: { version: this.available ?? "0.0.0" } };
   }
   downloadUpdate() {
     this.download = deferred<string[]>();
@@ -152,7 +167,7 @@ class FakeUpdater {
   emit(event: string, value: unknown) { (this.handlers.get(event) as (value: unknown) => void)(value); }
 }
 
-function harness(options: { system?: UpdateSystem | { off: "development" | "location" }; releases?: unknown[]; prerelease?: boolean; dismissed?: string | null; feedOverride?: string | null; saveError?: Error } = {}) {
+function harness(options: { system?: UpdateSystem | { off: "development" | "location" }; releases?: unknown[]; prerelease?: boolean; dismissed?: string | null; feedOverride?: FeedOverride | null; saveError?: Error } = {}) {
   const updater = new FakeUpdater();
   const events: [string, Record<string, unknown>][] = [];
   const timers: { run: () => void; ms: number; cancelled: boolean }[] = [];
@@ -292,13 +307,31 @@ describe("the updater's states (D-17 to D-21)", () => {
     expect(timers).toHaveLength(1);
   });
 
-  it("refuses an update file that names another version than the chosen release", async () => {
-    const { updates, updater, events } = harness({ releases: [release("v0.5.0")] });
-    updater.available = "0.6.0";
+  it("refuses a genuine update file of another version under the chosen release's tag, older ones included", async () => {
+    for (const named of ["0.6.0", "0.4.0", "0.3.0"]) {
+      const { updates, updater, events } = harness({ releases: [release("v0.5.0")] });
+      updater.available = named;
+      updater.newer = named === "0.6.0";
+      await updates.check("operator");
+      expect(updater.download).toBeNull();
+      expect(updates.status().phase).toEqual({ kind: "failed", stage: "check" });
+      expect(events.at(-1)).toEqual(["update.check_failed", { detail: `the update file of v0.5.0 names version ${named}` }]);
+    }
+  });
+
+  it("passes over a release published without signatures, and takes the next signed one", async () => {
+    const unsigned = release("v0.5.0", { files: ["latest-mac.yml", "hide-v0.5.0-macos-arm64.zip"] });
+    const { updates, updater, setReleases } = harness({ releases: [unsigned, release("v0.4.0")] });
     await updates.check("operator");
-    expect(updater.download).toBeNull();
-    expect(updates.status().phase).toEqual({ kind: "failed", stage: "check" });
-    expect(events.at(-1)).toEqual(["update.check_failed", { detail: "the update file of v0.5.0 names version 0.6.0" }]);
+    expect(updates.status().phase).toEqual({ kind: "idle", checkedAt: 1_000 });
+    expect(updater.feeds).toEqual([]);
+    setReleases([release("v0.5.1"), unsigned, release("v0.4.0")]);
+    updater.available = "0.5.1";
+    const check = updates.check("interval");
+    await settle(() => updater.download !== null);
+    updater.download!.resolve([]);
+    await check;
+    expect(updates.status().phase).toEqual({ kind: "ready", version: "0.5.1" });
   });
 
   it("runs one check at a time", async () => {
@@ -325,17 +358,48 @@ describe("the updater's states (D-17 to D-21)", () => {
     updates.restart();
     updater.emit("error", new Error("pkexec dismissed"));
     expect(updates.status().phase).toEqual({ kind: "ready", version: "0.5.0" });
+    expect(updates.status().installFailed).toBe("0.5.0");
     expect(events.at(-1)).toEqual(["update.install_failed", { detail: "pkexec dismissed" }]);
     updates.restart();
     expect(updater.installs).toHaveLength(2);
   });
 
+  it("says a failed install until another attempt begins or another version is ready (issue 3786)", async () => {
+    const { updates, updater, seen, setReleases } = harness({ releases: [release("v0.5.0")] });
+    updater.available = "0.5.0";
+    let check = updates.check("operator");
+    await settle(() => updater.download !== null);
+    updater.download!.resolve([]);
+    await check;
+    expect(updates.status().installFailed).toBeNull();
+    updates.restart();
+    updater.emit("error", new Error("installer exited with 1"));
+    expect(seen.at(-1)).toMatchObject({ phase: { kind: "ready", version: "0.5.0" }, installFailed: "0.5.0" });
+    // An error with no install under way is not a failed install.
+    updater.emit("error", new Error("network"));
+    expect(updates.status().installFailed).toBe("0.5.0");
+    // The next restart is a new attempt, said at once.
+    updates.restart();
+    expect(seen.at(-1)).toMatchObject({ phase: { kind: "ready", version: "0.5.0" }, installFailed: null });
+    updater.emit("error", new Error("installer exited with 1"));
+    expect(updates.status().installFailed).toBe("0.5.0");
+    // A newer release replaces the ready one: the failure was the older one's.
+    setReleases([release("v0.6.0"), release("v0.5.0")]);
+    updater.download = null;
+    updater.available = "0.6.0";
+    check = updates.check("operator");
+    await settle(() => updater.download !== null);
+    expect(updates.status()).toMatchObject({ phase: { kind: "downloading", version: "0.6.0" }, installFailed: null });
+    updater.download!.resolve([]);
+    await check;
+  });
+
   it("reads a test feed in place of GitHub (D-29), and says so in the log at start", async () => {
-    const started = harness({ feedOverride: "http://127.0.0.1:8123/" });
+    const started = harness({ feedOverride: { url: "http://127.0.0.1:8123/", publicKey: "a key" } });
     started.updates.start();
     expect(started.events[0]).toEqual(["update.feed_override", { url: "http://127.0.0.1:8123/" }]);
     started.updates.stop();
-    const { updates, updater } = harness({ feedOverride: "http://127.0.0.1:8123/" });
+    const { updates, updater } = harness({ feedOverride: { url: "http://127.0.0.1:8123/", publicKey: "a key" } });
     updater.available = "0.5.0";
     const check = updates.check("operator");
     await settle(() => updater.download !== null);
@@ -388,19 +452,19 @@ describe("the updater's states (D-17 to D-21)", () => {
     expect(updates.status().phase).toEqual({ kind: "ready", version: "0.5.1" });
   });
 
-  it("installs a ready update when the last window closes on macOS, and only then", async () => {
+  it("installs a ready update when the last window closes on macOS and Windows, where the app stays running, and only then", async () => {
     const idle = harness();
     expect(idle.updates.installOnWindowClose()).toBe(false);
-    for (const system of ["macos", "windows"] as const) {
+    for (const system of ["macos", "windows", "deb"] as const) {
       const { updates, updater, events } = harness({ system, releases: [release("v0.5.0")] });
       updater.available = "0.5.0";
       const check = updates.check("operator");
       await settle(() => updater.download !== null);
       updater.download!.resolve([]);
       await check;
-      // Windows already quits with its last window; only macOS needs the answer.
-      expect(updates.installOnWindowClose()).toBe(system === "macos");
-      if (system === "macos") expect(events.at(-1)).toEqual(["update.install", { version: "0.5.0", trigger: "window_closed" }]);
+      // A Linux package's install asks for a password, so it waits for the operator's own quit.
+      expect(updates.installOnWindowClose()).toBe(system !== "deb");
+      if (system !== "deb") expect(events.at(-1)).toEqual(["update.install", { version: "0.5.0", trigger: "window_closed" }]);
     }
   });
 

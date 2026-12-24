@@ -6,11 +6,15 @@
 // view while another tab is shown. Coming back to a tab shows the last frame
 // at once; nothing is re-requested unless the size changed. An instance is
 // disposed only when the core reports the pane released or no longer lists
-// it (`retainTerminals`), never on a tab switch.
+// it (`retainTerminals`), never on a tab switch. A released pane's screen is
+// kept as text (`lastScreens.ts`) and drawn into the pane's next instance
+// until its first full frame, which clears it; it is not live, so meanwhile
+// it has no cursor and takes no selection, link or press (`Instance.last`).
 //
 // The wheel is the engine's too (PRD S2 B19): the pane has no local scrollback,
-// so a wheel batch becomes one `terminal_scroll` per animation frame and the
-// core answers with the viewport it now shows.
+// so a wheel batch becomes one `terminal_scroll` per animation frame, which
+// goes to the pane's node beside the core, and the pane's holder answers with
+// the viewport it now shows.
 //
 // A pointer gesture follows the routing policy (PRD S2 B20), as a native
 // terminal routes it: a program that takes the pointer (the holder says so,
@@ -24,20 +28,24 @@
 // (`selection.ts`), not by xterm.
 
 import { FitAddon } from "@xterm/addon-fit";
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
-import { afterComposition } from "./afterComposition";
+import { followComposition, type ComposedText } from "./composedText";
+import { followInputMethodEdits, type InputMethodEdits } from "./inputMethodEdits";
 import { submitExplorerImage, submitFiles } from "./attachments";
 import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } from "./explorerDrag";
 import { useUiStore } from "./ui";
 import { localDeviceId } from "./snapshot";
 import { keySystem } from "./host";
-import { terminalKey } from "./keys";
+import { composingKey, terminalKey } from "./keys";
 import { noteWriteComplete, probeEnabled } from "./probe";
 import { loadTerminalRenderer } from "./terminalRenderer";
 import { cellWidth, holdTerminalFont, setTerminalFontFamily, terminalFontFamily, watchPixelRatio, type TerminalFont } from "./terminalFonts";
+import { linkedCore } from "./keptThreads";
+import { forgetLastScreen, keepLastScreen, lastScreen, lastScreensKept, retainLastScreens } from "./lastScreens";
 import { remoteControl, remoteTargetOfPane } from "./remote";
 import { keyPayload, noteTerminalFocus } from "./keyTarget";
 import { autoscrollRows, bufferRow, drawnSelection, orderPoints, selectionToText, type CellRow, type HistoryPoint } from "./selection";
@@ -47,6 +55,7 @@ import { forgetBellLines, queueBellLines, type BellColors } from "./terminalBell
 import { osc8Handler, registerTerminalLinks, terminalLinkAtCell, terminalPathOwner, type LinkState, type TerminalContextLink, type TerminalLinkActions } from "./terminalLinkProvider";
 import { isHtmlFile } from "./address";
 import { pointerModifiers, wheelRows } from "./wheel";
+import { SHELL_DRAG_ATTRIBUTES, shellDragging } from "./shellDrag";
 import { useShellStore, type TerminalChunk } from "./store";
 import { outsideFilesShown } from "./externalFiles";
 import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
@@ -57,6 +66,7 @@ import type { ClipboardContent } from "./clipboard";
 /** What a terminal asks of the shell's actions: where a clicked link goes, and the clipboard its copy and paste use. */
 export type TerminalActions = TerminalLinkActions & {
   copyText(text: string, what: string): Promise<boolean>;
+  readsClipboard: boolean;
   readClipboard(what: string): Promise<ClipboardContent | null>;
 };
 
@@ -80,9 +90,13 @@ type Instance = {
   element: HTMLDivElement;
   /** The pane host it is shown in, or null while parked. */
   host: HTMLElement | null;
+  /** Shown in a View tab beside another session: taking the keys there chooses no pane, so its own tab stays where it is. */
+  beside: boolean;
   observer: ResizeObserver | null;
   /** A self-contained snapshot arrived while parked; the next show asks for a full frame. */
   stale: boolean;
+  /** It draws the pane's kept screen (`lastScreens.ts`), not a live one, until the first full frame. */
+  last: boolean;
   /** The grid the core last got from this instance, so a host resize that keeps it sends nothing; null when the core may not have one. */
   grid: { cols: number; rows: number } | null;
   /** What the core last got measured with that grid (`floorMeasure`), as sent. */
@@ -99,14 +113,10 @@ type Instance = {
   drawing: boolean;
   /** The copy text of a selection none of which is on screen, held in the textarea for ⌘C. */
   kept: string | null;
-  /**
-   * An input method just finished a composition and xterm has not sent it
-   * yet: it sends the composed text one task after `compositionend`, once the
-   * textarea holds the final syllable (its `CompositionHelper`).
-   */
-  commitPending: boolean;
-  /** Inputs waiting behind that commit or an earlier held input, in order. */
-  keysWaiting: number;
+  /** Sends what an input method changes outside a composition; from the terminal's first open. */
+  inputMethod: InputMethodEdits | null;
+  /** Sends what an input method composes; from the terminal's first open. */
+  composed: ComposedText | null;
   disposeHandlers: () => void;
 };
 
@@ -165,6 +175,8 @@ const instances = new Map<string, Instance>();
 
 let identityCatalog: SnapshotRest | null | undefined;
 const identities = new Map<string, string>();
+/** The terminals whose pane still runs what it ran: neither asleep nor failed to start again. */
+const standing = new Set<string>();
 let reconciledCatalog: SnapshotRest | null | undefined;
 
 function terminalIdentity(paneId: string): string | null {
@@ -172,11 +184,15 @@ function terminalIdentity(paneId: string): string | null {
   if (identityCatalog !== rest) {
     identityCatalog = rest;
     identities.clear();
+    standing.clear();
     for (const workspace of catalogWorkspaces(rest)) {
       for (const checkout of workspace.checkouts) {
         for (const tab of checkout.tabs) {
           for (const pane of tab.panes) {
-            if (pane.terminal_id) identities.set(pane.id, JSON.stringify([workspace.device_id, pane.terminal_id]));
+            if (!pane.terminal_id) continue;
+            const identity = JSON.stringify([workspace.device_id, pane.terminal_id]);
+            identities.set(pane.id, identity);
+            if (!pane.sleep && !pane.failed_terminal_id) standing.add(identity);
           }
         }
       }
@@ -236,7 +252,7 @@ export function mountTerminalPreview(paneId: string, host: HTMLElement): boolean
 /** Keys that end nothing by themselves: the chord they begin may be Copy. */
 const MODIFIER_KEYS = new Set(["Meta", "Control", "Shift", "Alt", "AltGraph", "CapsLock", "Fn", "OS"]);
 
-/** The most lines one `terminal_scroll` carries (the core reads a u16). */
+/** The most lines one `terminal_scroll` carries (hided reads a u16). */
 const SCROLL_LINES_MAX = 65535;
 
 let parking: HTMLDivElement | null = null;
@@ -414,6 +430,7 @@ export function feedChunks(chunks: TerminalChunk[]) {
 
 /** A self-contained snapshot may follow a core restart; every pane redraws from its next full frame. */
 export function resetAllTerminals() {
+  retainLastScreens(new Set());
   for (const instance of instances.values()) {
     endGesture(instance);
     clearSelection(instance);
@@ -423,8 +440,81 @@ export function resetAllTerminals() {
     forgetBellLines(instance.term);
     instance.lastView = null;
     instance.grid = null;
+    setLast(instance, false);
     if (!instance.host) instance.stale = true;
   }
+}
+
+/** Marks the instance as drawing its pane's kept screen; the mark also takes the pointer off the cells (`createInstance`). */
+function setLast(instance: Instance, last: boolean) {
+  instance.last = last;
+  instance.element.toggleAttribute("data-last-screen", last);
+}
+
+/** The terminals whose program still runs, by pane: a screen kept of any other is of a program that is gone. */
+function runningTerminals(): Map<string, string> {
+  const running = new Map<string, string>();
+  for (const pane of useShellStore.getState().rest?.terminal?.panes ?? []) {
+    const identity = terminalIdentity(pane.pane_id);
+    if (identity && standing.has(identity) && !pane.closed && !["ended", "unavailable", "closing"].includes(pane.transport_state)) running.set(pane.pane_id, identity);
+  }
+  return running;
+}
+
+/**
+ * Whether the pane's first full frame is on its way, the only time its kept
+ * screen may stand in for it: its program runs, and the core and the pane's
+ * device are linked.
+ */
+function comingBack(paneId: string, running = runningTerminals()): boolean {
+  return running.has(paneId) && !!linkedCore() && paneAcceptsInput(paneId);
+}
+
+/** Draws the pane's kept screen into its new instance, at the grid it was left at only: rows of another grid would wrap or stand elsewhere. */
+function drawLastScreen(instance: Instance) {
+  const { term, grid } = instance;
+  const kept = instance.identity ? lastScreen(instance.identity) : null;
+  if (!kept || grid?.cols !== kept.cols || grid.rows !== kept.rows || !comingBack(instance.paneId)) return;
+  setLast(instance, true);
+  if (term.unicode.activeVersion !== kept.widths) term.unicode.activeVersion = kept.widths;
+  writeNow(term, kept.text);
+  queueBellLines(term, bellLineColors);
+}
+
+/**
+ * Parses `text` before this returns. xterm's `write` parses in a later task,
+ * which the browser may paint before, and the pane then shows one blank
+ * frame; its core still has the write that does not wait, which its typings
+ * leave out. Without it the text comes one frame late.
+ */
+function writeNow(term: Terminal, text: string) {
+  const core = (term as unknown as { _core: { _writeBuffer?: { writeSync?(data: string): void } } })._core;
+  if (core._writeBuffer?.writeSync) core._writeBuffer.writeSync(text);
+  else term.write(text);
+}
+
+/** Takes a kept screen off again, once what is already on its way to the terminal was read: a full frame in it is live and stays. */
+function clearLastScreen(instance: Instance) {
+  instance.term.write("", () => {
+    if (!instance.last) return;
+    instance.term.reset();
+    forgetBellLines(instance.term);
+    setLast(instance, false);
+  });
+}
+
+/**
+ * Follows a change of the snapshot or of the core's link: takes the kept
+ * screen off every pane whose full frame is no longer on its way, and lets
+ * the one kept of a program that is gone go, so what runs there next never
+ * starts under it.
+ */
+export function settleLastScreens() {
+  const waiting = [...instances.values()].filter((instance) => instance.last);
+  if (waiting.length === 0 && lastScreensKept() === 0) return;
+  const running = runningTerminals();
+  for (const instance of waiting) if (!comingBack(instance.paneId, running)) clearLastScreen(instance);
+  retainLastScreens(new Set(running.values()));
 }
 
 export function terminalFor(paneId: string | null): Terminal | null {
@@ -472,7 +562,9 @@ export function focusTerminal(paneId: string) {
  */
 export function restoreFocus(previous: HTMLElement | null) {
   if (previous?.closest(".xterm")) {
-    const paneId = useShellStore.getState().focusedPaneId;
+    // A session's terminal in a View tab is not the pane the core has focused, and taking the keys back there reports nothing.
+    const beside = [...instances.values()].find((instance) => instance.beside && instance.host !== null && instance.element.contains(previous));
+    const paneId = beside?.paneId ?? useShellStore.getState().focusedPaneId;
     if (paneId) focusTerminal(paneId);
     return;
   }
@@ -489,6 +581,12 @@ export function terminalShown(paneId: string): boolean {
   return instances.get(paneId)?.host?.isConnected ?? false;
 }
 
+/** Whether the pane's terminal is shown in a session's tab on a desk now, outside its own tab (`attachTerminal`'s `beside`). */
+export function terminalShownBeside(paneId: string): boolean {
+  const instance = instances.get(paneId);
+  return instance?.beside === true && instance.host !== null;
+}
+
 /** Pane ids that currently hold an instance, shown or parked (measurement and e2e seam). */
 export function liveTerminalIds(): string[] {
   return [...instances.keys()];
@@ -501,7 +599,16 @@ export function attachedPaneIds(): string[] {
     .map((pane) => pane.pane_id);
 }
 
+/** Disposes an instance the core no longer streams, keeping its screen while the core still lists the pane, as `released`. */
+function letGo(paneId: string, instance: Instance) {
+  const listed = useShellStore.getState().rest?.terminal?.panes?.some((pane) => pane.pane_id === paneId);
+  if (listed && instance.identity) keepLastScreen(instance.identity, instance.term);
+  disposeInstance(paneId, instance);
+}
+
 function disposeInstance(paneId: string, instance: Instance) {
+  // `clearLastScreen` waits for a write to be read, which can come after this: with no kept screen left it resets nothing.
+  setLast(instance, false);
   instance.disposeHandlers();
   instance.font.release();
   instance.renderer?.dispose();
@@ -572,6 +679,7 @@ function sendGrid(paneId: string, instance: Instance, newView: boolean, onlyChan
     instance.grid = null;
     return;
   }
+  if (instance.last && (instance.grid?.cols !== term.cols || instance.grid.rows !== term.rows)) clearLastScreen(instance);
   // The measure goes with the grid even when the grid kept its size, since a
   // wider canvas or another cell moves what the floor says without moving it.
   const measured = isGuestPaneId(paneId) ? null : floorMeasure(instance);
@@ -586,6 +694,44 @@ function sendGrid(paneId: string, instance: Instance, newView: boolean, onlyChan
   });
   const resize = resizeEvent(paneId, term.cols, term.rows, measured);
   if (resize) instance.dispatch(resize);
+}
+
+/**
+ * A shown pane's host changed size. While a shell drag runs (a column's edge moving the box beside it, live) the box
+ * follows the pointer but the grid waits: the pane is marked pending and nothing is fitted or sent, and once the drag
+ * mark goes each pending pane still shown fits and sends its grid once (operator decision 2026-12-12, mission-148,
+ * Hide Bot thread 105). So a drag costs one `terminal_viewport` and one `terminal_resize` per pane, not one per pointer move,
+ * and the program in the pane reflows once.
+ */
+function hostResized(instance: Instance) {
+  if (!shellDragging()) {
+    sendGrid(instance.paneId, instance, false, true);
+    return;
+  }
+  gridsAfterDrag.add(instance.paneId);
+  watchDragEnd();
+}
+
+/** Panes whose host resized during a shell drag, fitted when it ends. */
+const gridsAfterDrag = new Set<string>();
+let dragWatch: MutationObserver | null = null;
+
+/** Watches the root's drag mark until it goes, then fits each pending pane once; one watch at a time, gone with the drag. */
+function watchDragEnd() {
+  if (dragWatch || typeof MutationObserver === "undefined") return;
+  dragWatch = new MutationObserver(() => {
+    if (shellDragging()) return;
+    dragWatch?.disconnect();
+    dragWatch = null;
+    const pending = [...gridsAfterDrag];
+    gridsAfterDrag.clear();
+    for (const paneId of pending) {
+      const instance = instances.get(paneId);
+      // A pane parked or closed meanwhile fits when it is shown again, as any attach does.
+      if (instance?.host) sendGrid(paneId, instance, false, true);
+    }
+  });
+  dragWatch.observe(document.documentElement, { attributes: true, attributeFilter: [...SHELL_DRAG_ATTRIBUTES] });
 }
 
 /**
@@ -907,6 +1053,13 @@ function onMouseDown(instance: Instance, event: MouseEvent) {
   if (event.button !== 0 || (event.ctrlKey && keySystem() === "mac")) return;
   endGesture(instance);
   if (instance.link.hovered) return;
+  if (instance.last) {
+    // Not the pane's screen now, so a press only takes the keyboard.
+    event.preventDefault();
+    event.stopPropagation();
+    instance.term.focus();
+    return;
+  }
   const geometry = cellGeometry(instance);
   if (!geometry) return;
   const program = terminalView(instance.term)?.mouse === true && !event.shiftKey && !event.altKey;
@@ -1103,7 +1256,7 @@ export function terminalSelectionText(paneId: string): string | null {
 /** Resolves only the cell right-clicked, using the link provider's existing bounds and cache. */
 export async function terminalLinkAt(paneId: string, point: { clientX: number; clientY: number }): Promise<TerminalContextLink | null> {
   const instance = instances.get(paneId);
-  const geometry = instance && cellGeometry(instance);
+  const geometry = instance && !instance.last && cellGeometry(instance);
   if (!instance || !geometry || point.clientX < geometry.rect.left || point.clientX >= geometry.rect.right
     || point.clientY < geometry.rect.top || point.clientY >= geometry.rect.bottom) return null;
   const cell = cellAt(geometry, point);
@@ -1129,9 +1282,11 @@ function dispatchKey(instance: Instance, payload: ReturnType<typeof keyPayload>,
   });
 }
 
-/** Input waits behind xterm's own composition commit or earlier held input. */
+/** Sends an input the shell took, behind composed text that has ended: by the time another input comes, the textarea holds it whole. */
 function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>, paste = false) {
-  if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
+  if (!payload) return;
+  instance.composed?.sendEnded();
+  dispatchKey(instance, payload, paste);
 }
 
 function pasteInput(instance: Instance, text: string, target = takeKeyPayload(instance.paneId)) {
@@ -1240,7 +1395,7 @@ export async function pasteClipboard(paneId: string, where: string): Promise<voi
 /** Selects the pane's whole text, for Copy to take; the pane keeps no scrollback, so that is what it shows. */
 export function selectAllText(paneId: string) {
   const instance = instances.get(paneId);
-  if (!instance) return;
+  if (!instance || instance.last) return;
   clearSelection(instance);
   instance.term.selectAll();
 }
@@ -1263,7 +1418,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   // (issue 1279). It stands inset from the pane's edges, so the text never
   // touches the pane border; the inset is on the box the fit measures, never a
   // padding inside it, so the grid sent out is the one that fits the inset box.
-  element.className = "absolute inset-x-sm inset-y-xs isolate";
+  // A kept screen takes no pointer on its cells, so no link lights up on it.
+  element.className = "absolute inset-x-sm inset-y-xs isolate [&[data-last-screen]_.xterm-screen]:pointer-events-none";
   element.dataset.terminal = paneId;
   const link: LinkState = { hovered: false };
   watchFontPixelRatio();
@@ -1272,6 +1428,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     fontFamily: font.family(),
     fontSize: fontSizeAt(scale),
     theme: terminalTheme(),
+    // Pin xterm's hollow box inactive cursor explicitly so every unfocused pane matches the focus-depth rule.
+    cursorInactiveStyle: "outline",
     // The pane holder owns the history; the pane shows the viewport the core sends.
     scrollback: 0,
     allowProposedApi: true,
@@ -1284,12 +1442,21 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  // The pane holder lays its frames out with current Unicode widths; xterm's default
-  // Unicode 6 tables give many emoji one cell where the holder gave two.
+  // Text is measured as the pane holder's parser measures it: by grapheme
+  // cluster unless the program turned that off, which the holder's view says
+  // (`terminalView.ts`, which switches between the two).
   term.loadAddon(new Unicode11Addon());
-  term.unicode.activeVersion = "11";
+  term.loadAddon(new UnicodeGraphemesAddon());
   followWraps(term);
   followView(term);
+  // Every full frame starts with a soft reset and a clear (`RESET` in
+  // `hide-holder/src/encode.rs`), and nothing else sends one: from here the
+  // screen is the pane's own.
+  term.parser.registerCsiHandler({ intermediates: "!", final: "p" }, () => {
+    if (instance.last) setLast(instance, false);
+    if (instance.identity) forgetLastScreen(instance.identity);
+    return false;
+  });
   const instance: Instance = {
     paneId,
     identity: terminalIdentity(paneId),
@@ -1303,8 +1470,10 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     font,
     element,
     host: null,
+    beside: false,
     observer: null,
     stale: false,
+    last: false,
     grid: null,
     floor: null,
     wheel: { rows: 0, remainder: 0, column: 0, row: 0, modifiers: 0, frame: null },
@@ -1313,8 +1482,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     lastView: null,
     drawing: false,
     kept: null,
-    commitPending: false,
-    keysWaiting: 0,
+    inputMethod: null,
+    composed: null,
     disposeHandlers: () => {},
   };
   // Right after a new tab or split was asked for, keys go to that request's
@@ -1323,37 +1492,39 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   const system = keySystem();
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
-    const action = terminalKey(event, system, hasCopyText(instance));
+    // ⌘ ends no composition, and the key it chords is the shell's: xterm reads
+    // either as the end of one, sends the text, and sends it again once the
+    // input method ends it.
+    if (composingKey(event) && (event.metaKey || event.key === "Meta")) return false;
+    const action = terminalKey(event, system, hasCopyText(instance), { readsClipboard: instance.actions.readsClipboard });
     // A key that is not a modifier ends the text kept off screen, as it ends
     // a drawn selection; the chord that copies it keeps it for its own read.
     // On macOS ⌘C is the browser's own copy, which `terminalKey` leaves alone.
     const copying = action?.kind === "copy"
       || (system === "mac" && event.metaKey && !event.shiftKey && !event.altKey && (event.code === "KeyC" || event.key.toLowerCase() === "c"));
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
-    if (!action) return true;
+    // An input method's key outside a composition sends its change from
+    // `inputMethodEdits`; xterm's own read of it would send the whole line.
+    if (!action) return !instance.inputMethod?.takes(event, !!instance.composed?.pending);
     event.preventDefault();
     if (action.kind === "bytes") {
       send(action.bytes);
       return false;
     }
     if (action.kind === "paste") {
-      // Read now so the accepted target survives focus changes; the text
-      // itself waits behind the composition commit in `pasteInput`.
+      // Read now so the accepted target survives focus changes.
       void pasteClipboard(instance.paneId, "terminal");
       return false;
     }
-    const run = () => {
-      // Clearing the selection once it is copied lets the next Ctrl+C
-      // interrupt; a refused copy keeps it. Nothing selected copies nothing.
-      if (hasCopyText(instance)) {
-        void copySelection(instance.paneId, "terminal").then((copied) => {
-          if (!copied) return;
-          clearSelection(instance);
-          term.clearSelection();
-        });
-      }
-    };
-    afterComposition(instance, run);
+    // Clearing the selection once it is copied lets the next Ctrl+C
+    // interrupt; a refused copy keeps it. Nothing selected copies nothing.
+    if (hasCopyText(instance)) {
+      void copySelection(instance.paneId, "terminal").then((copied) => {
+        if (!copied) return;
+        clearSelection(instance);
+        term.clearSelection();
+      });
+    }
     return false;
   });
   // A selection xterm draws itself (a double or triple click, select-all)
@@ -1366,20 +1537,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       setKept(instance, null);
     } else if (instance.selection) instance.selection.drawn = null;
   });
-  // xterm 6 flushes a pending composition before firing onKey, including
-  // when it has no text to send (CompositionHelper.keydown). The ordinary
-  // key's onData can then join input already waiting behind that commit.
-  term.onKey(() => { instance.commitPending = false; });
   term.onData((data) => {
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
-    // While commitPending, keep xterm's commit and protocol replies direct.
-    // term.open installs xterm's compositionend listener before ours
-    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149;
-    // terminals.ts:1435-1438),
-    // so its flush task precedes our clearing task even without an onKey.
-    // Otherwise every follower uses the same hold, with no new allocation
-    // or task on the ordinary path when nothing is waiting.
-    if (!instance.commitPending && instance.keysWaiting > 0) return sendKey(instance, payload);
     if (payload) dispatchKey(instance, payload);
   });
   const linkProvider = registerTerminalLinks(term, () => instance.paneId, link, () => instance.actions);
@@ -1417,6 +1576,7 @@ export function attachTerminal(
   dispatch: DispatchFn,
   actions: TerminalActions,
   scale: number,
+  beside = false,
 ): () => void {
   reconcileTerminalIds();
   let instance = instances.get(paneId);
@@ -1429,30 +1589,36 @@ export function attachTerminal(
   const shown = instance;
   host.append(shown.element);
   shown.host = host;
+  shown.beside = beside;
   shown.dispatch = dispatch;
   shown.actions = actions;
   if (fresh) {
     shown.term.open(shown.element);
-    // Added after xterm's own listener, so this clearing task runs right
-    // after xterm's send of the composed text (`commitPending`).
-    shown.term.textarea?.addEventListener("compositionend", () => {
-      shown.commitPending = true;
-      setTimeout(() => {
-        shown.commitPending = false;
-      }, 0);
+    const area = shown.term.textarea;
+    if (!area) throw new Error(`pane ${paneId}'s terminal opened without its input textarea`);
+    shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
+    shown.composed = followComposition(shown.term, area, () => takeKeyPayload(shown.paneId), (target, text) => {
+      // A pane that closed takes its unfinished syllable with it: closing it
+      // was the operator's own act, and a key to it would read as lost.
+      if (!target || ("pane_id" in target && !shown.host && !attachedPaneIds().includes(target.pane_id))) return;
+      dispatchKey(shown, { ...target, bytes_base64: bytesBase64(new TextEncoder().encode(text)) });
     });
+    // On the way down, before xterm or a selection writes over the textarea.
+    // A press in the pane leaves an open composition to the input method, which ends it for that press.
+    for (const type of ["blur", "paste", "contextmenu"]) shown.element.addEventListener(type, () => shown.composed?.leave(), { capture: true });
+    shown.element.addEventListener("mousedown", () => shown.composed?.sendEnded(), { capture: true });
     shown.renderer = loadTerminalRenderer(shown.term, (reason) => {
       if (probeEnabled()) useShellStore.getState().noteDiagnostic(`terminal.renderer pane=${paneId} mode=dom reason=${reason}`);
     });
     // Clicking into a pane is the operator moving keyboard focus; the core
     // owns the focus pane, so the click is an event and the header follows
     // the snapshot, not the click.
-    shown.term.textarea?.addEventListener("focus", () => {
+    area.addEventListener("focus", () => {
       holdKept(shown);
       noteTerminalFocus(shown.paneId);
       // Another machine's pane is no pane of this core's: the keyboard is
       // this window's own there, and the core is told of no focus.
-      if (followingSnapshot || isGuestPaneId(shown.paneId)) return;
+      if (followingSnapshot || shown.beside || isGuestPaneId(shown.paneId)) return;
       // A snapshot can lag a newer intent. Core owns focus idempotence and
       // coalescing, so every operator focus must reach it.
       // A remote pane's focus is its host's, so it goes there by the pane's
@@ -1466,13 +1632,15 @@ export function attachTerminal(
     });
   }
   // The observer also fires once when it starts watching, with the grid the
-  // attach below just sent; only a grid the host's new size changes goes out.
-  const observer = new ResizeObserver(() => sendGrid(shown.paneId, shown, false, true));
+  // attach below just sent; only a grid the host's new size changes goes out,
+  // and during a shell drag only once the drag ends (`hostResized`).
+  const observer = new ResizeObserver(() => hostResized(shown));
   observer.observe(host);
   shown.observer = observer;
   const needsFrame = fresh || shown.stale;
   shown.stale = false;
   sendGrid(paneId, shown, needsFrame);
+  if (fresh) drawLastScreen(shown);
   if (!fresh) shown.term.refresh(0, shown.term.rows - 1);
   return () => {
     reconcileTerminalIds();
@@ -1483,11 +1651,12 @@ export function attachTerminal(
     // not find Ctrl+C taken for a copy nobody can see.
     endGesture(shown);
     clearSelection(shown);
+    shown.composed?.leave();
     parkingLot().append(shown.element);
     // A pane closed while shown left the core's list before its view
     // unmounted, so the park decides for itself instead of waiting for a
     // later change to sweep it.
-    if (!attachedPaneIds().includes(shown.paneId)) disposeInstance(shown.paneId, shown);
+    if (!attachedPaneIds().includes(shown.paneId)) letGo(shown.paneId, shown);
   };
 }
 
@@ -1501,6 +1670,6 @@ export function retainTerminals() {
   const attached = new Set(attachedPaneIds());
   for (const [paneId, instance] of instances) {
     if (attached.has(paneId) || instance.host) continue;
-    disposeInstance(paneId, instance);
+    letGo(paneId, instance);
   }
 }

@@ -15,8 +15,8 @@ use std::time::Duration;
 use crate::holders::{
     HolderError, HolderIntent, HolderProcess, HolderProcesses, HolderProof, HolderRecovery,
     HolderRenewal, HolderRequest, HolderReservation, HolderScroll, HolderStart, PaneCall,
-    PaneEnded, PaneFactsSink, PaneHolders, PaneInput, PaneText, PaneWatchReport, ScreenRules,
-    StyledRead,
+    PaneEnded, PaneFactsSink, PaneHolders, PaneInput, PaneRead, PaneText, PaneWatchReport,
+    ScreenRules, StyledRead,
 };
 use crate::link::{LinkAnswer, LinkError, NodeLink};
 use crate::protocol::{Call, ShellLaunch};
@@ -341,8 +341,8 @@ impl PaneHolders for LinkPanes {
         }
     }
 
-    fn terminate(&self, pane: &str) -> Result<(), HolderError> {
-        self.done(
+    fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError> {
+        self.answer(
             PaneCall::Terminate {
                 pane: pane.to_owned(),
             },
@@ -355,10 +355,28 @@ impl PaneHolders for LinkPanes {
             PaneCall::Read {
                 pane: pane.to_owned(),
                 lines,
+                screen_within_ms: None,
             },
             ASK_WAIT,
         )?;
         Ok((text.text, text.truncated))
+    }
+
+    fn read_with_screen(
+        &self,
+        pane: &str,
+        lines: u16,
+        within: Duration,
+    ) -> Result<PaneRead, HolderError> {
+        let within = within.min(ASK_WAIT);
+        self.answer(
+            PaneCall::Read {
+                pane: pane.to_owned(),
+                lines,
+                screen_within_ms: Some(within.as_millis() as u64),
+            },
+            within,
+        )
     }
 
     fn read_styled(&self, pane: &str, read: StyledRead) -> Result<(String, bool), HolderError> {
@@ -481,6 +499,9 @@ impl PaneHolders for LinkPanes {
             });
         }
         issued.0 = recovery.owner;
+        // The owner may have numbered for an earlier link already; a number
+        // it took is never issued again.
+        issued.1 = issued.1.max(recovery.last_request);
         Ok(recovery)
     }
 
@@ -533,4 +554,145 @@ fn decode<T: serde::de::DeserializeOwned>(answer: LinkAnswer) -> Result<T, Holde
     decoded.map_err(|error| HolderError::Unreachable {
         message: format!("the node answered a pane request in an unexpected shape: {error}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const BODY: &str = "❯ next";
+    const BUDGET: Duration = Duration::from_secs(1);
+
+    /// The read shape a node from before the optional field reads.
+    #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    enum OldPaneCall {
+        Read { pane: String, lines: u16 },
+    }
+
+    struct ReadLink {
+        old_node: bool,
+    }
+
+    impl NodeLink for ReadLink {
+        fn call(&self, call: Call, timeout: Duration) -> Result<LinkAnswer, LinkError> {
+            let Call::Pane { call } = call else {
+                panic!("expected a pane read");
+            };
+            let wire = serde_json::to_value(&call).unwrap();
+            assert_eq!(
+                serde_json::from_value::<OldPaneCall>(wire.clone()).unwrap(),
+                OldPaneCall::Read {
+                    pane: "p1".to_owned(),
+                    lines: 10
+                },
+            );
+            let answer = json!({"Ok": {"text": BODY, "truncated": false}});
+            if timeout == ASK_WAIT {
+                assert_eq!(wire, json!({"ask": "read", "pane": "p1", "lines": 10}));
+                return Ok(answer.into());
+            }
+            assert_eq!(timeout, BUDGET);
+            assert_eq!(wire["screen_within_ms"], 1000);
+            if self.old_node {
+                return Ok(answer.into());
+            }
+            Err(LinkError::Unknown(
+                "fixture's styled read exceeded its deadline".to_owned(),
+            ))
+        }
+    }
+
+    #[test]
+    fn a_pane_read_keeps_the_old_node_wire_and_passes_the_style_deadline() {
+        let link = |old_node| LinkPanes::new(Arc::new(ReadLink { old_node }), Arc::new(drop));
+        assert_eq!(
+            link(true).read_with_screen("p1", 10, BUDGET).unwrap(),
+            PaneRead {
+                body: PaneText {
+                    text: BODY.to_owned(),
+                    truncated: false
+                },
+                screen: None
+            },
+        );
+        let new = link(false);
+        assert!(matches!(
+            new.read_with_screen("p1", 10, BUDGET),
+            Err(HolderError::Unreachable { .. })
+        ));
+        assert_eq!(new.read("p1", 10).unwrap(), (BODY.to_owned(), false));
+    }
+
+    /// A node's recovery answer, as written by its build.
+    struct Recovered(serde_json::Value);
+
+    impl NodeLink for Recovered {
+        fn call(&self, call: Call, _: Duration) -> Result<LinkAnswer, LinkError> {
+            match call {
+                Call::Pane {
+                    call: PaneCall::Recovered { .. },
+                } => Ok(json!({ "Ok": self.0 }).into()),
+                other => panic!("expected the recovery, got {other:?}"),
+            }
+        }
+    }
+
+    /// A link to a node whose owner already numbered for an earlier link
+    /// numbers after what it took; an older node's answer, which names no
+    /// number, is read and numbered from one, as before.
+    #[test]
+    fn a_link_numbers_its_requests_after_those_its_owner_took() {
+        let link = |answer| LinkPanes::new(Arc::new(Recovered(answer)), Arc::new(drop));
+        let lists = json!({ "closed": [], "ended": [], "present": [], "recoverable": [] });
+        let mut answer = lists.clone();
+        answer["owner"] = json!(7);
+        answer["last_request"] = json!(5);
+        let linked = link(answer);
+        linked.recovered(BUDGET).unwrap();
+        assert_eq!(
+            linked.request().unwrap(),
+            HolderRequest {
+                owner: 7,
+                number: 6
+            }
+        );
+        let mut older = lists;
+        older["owner"] = json!(7);
+        let linked = link(older);
+        assert_eq!(linked.recovered(BUDGET).unwrap().last_request, 0);
+        assert_eq!(linked.request().unwrap().number, 1);
+    }
+
+    struct TerminateAnswer(serde_json::Value);
+
+    impl NodeLink for TerminateAnswer {
+        fn call(&self, call: Call, _: Duration) -> Result<LinkAnswer, LinkError> {
+            match call {
+                Call::Pane {
+                    call: PaneCall::Terminate { .. },
+                } => Ok(self.0.clone().into()),
+                other => panic!("expected terminate, got {other:?}"),
+            }
+        }
+    }
+
+    /// A current node answers `PaneCall::Terminate` with the settled record's
+    /// incarnation; an older node answers `null`, which decodes as `Ok(None)`
+    /// (unknown incarnation) rather than `NoPane`.
+    #[test]
+    fn terminate_reads_settled_incarnation_and_keeps_older_null_wire() {
+        let link = |answer| LinkPanes::new(Arc::new(TerminateAnswer(answer)), Arc::new(drop));
+        assert_eq!(link(json!({ "Ok": 42 })).terminate("p1").unwrap(), Some(42));
+        assert_eq!(link(json!({ "Ok": null })).terminate("p1").unwrap(), None);
+        let no_pane = serde_json::to_value(Err::<Option<u64>, _>(HolderError::NoPane {
+            message: "gone".to_owned(),
+        }))
+        .unwrap();
+        assert!(matches!(
+            link(no_pane).terminate("p1"),
+            Err(HolderError::NoPane { .. })
+        ));
+    }
 }

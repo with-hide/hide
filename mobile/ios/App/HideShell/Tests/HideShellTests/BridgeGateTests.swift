@@ -52,6 +52,7 @@ final class BridgeGateTests: XCTestCase {
 
     /// Loads the page with `bridge` handled by `attach` and returns what reached the recorder once the page is done.
     private func run(attach: (WKUserContentController, Recorder) -> Void) throws -> [String] {
+        WebKitStart.once()
         let recorder = Recorder()
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(AppScheme(), forURLScheme: "capacitor")
@@ -95,16 +96,16 @@ final class BridgeGateTests: XCTestCase {
         XCTAssertEqual(verdict([:]), .refuse("malformed"))
     }
 
-    /// The list a page may call is Capacitor's console and the app's own four plugins, by the names their classes carry.
+    /// The list a page may call is Capacitor's console and the app's own five plugins, by the names their classes carry.
     func testTheShippedPluginListIsTheConsoleAndTheAppsOwnPlugins() {
-        let own = [HideKeychainPlugin().jsName, HideScannerPlugin().jsName, HideAppPlugin().jsName, HidePushPlugin().jsName]
+        let own = [HideKeychainPlugin().jsName, HideScannerPlugin().jsName, HideAppPlugin().jsName, HidePushPlugin().jsName, HideSpeechPlugin().jsName]
         XCTAssertEqual(BridgeGate.appPlugins, Set(["Console"] + own))
     }
 
     /// A frame that is not the app's main frame reaches none of the app's plugins, and neither does a foreign origin.
     func testNoFrameButTheMainFrameReachesAnAppPlugin() {
         let gate = BridgeGate(inner: Recorder())
-        for plugin in ["HideKeychain", "HideScanner", "HideApp", "HidePush"] {
+        for plugin in ["HideKeychain", "HideScanner", "HideApp", "HidePush", "HideSpeech"] {
             let call: [String: Any] = ["type": "message", "pluginId": plugin, "methodName": "list", "callbackId": "1", "options": [:]]
             XCTAssertEqual(gate.verdict(isMainFrame: false, scheme: "capacitor", host: "localhost", body: call), .refuse("not_main_frame"), plugin)
             XCTAssertEqual(gate.verdict(isMainFrame: true, scheme: "https", host: "app.withhide.dev", body: call), .refuse("foreign_origin"), plugin)
@@ -120,9 +121,11 @@ final class NavigationPolicyTests: XCTestCase {
             XCTAssertTrue(policy.allows(URL(string: allowed)), allowed)
         }
         // Only https goes outside the app, by a navigation or by a new window.
-        XCTAssertTrue(policy.opensOutside(URL(string: "https://github.com")))
-        for inside in ["capacitor://localhost/", "about:blank", "tel:1", "http://example.com"] {
-            XCTAssertFalse(policy.opensOutside(URL(string: inside)), inside)
+        for outside in ["https://github.com", "https://my_app.example.com/", "https://user@example.com:443/x", "https://[2001:db8::1]/"] {
+            XCTAssertTrue(NavigationPolicy.opensOutside(URL(string: outside)), outside)
+        }
+        for inside in ["capacitor://localhost/", "about:blank", "tel:1", "http://example.com", "https:", "https:github.com", "https:///x", "https://:443/x", "https://user@/x", "https://@/x", "https://user@:443/x", "https://user:pass@/x", "https://a@b@/x", "https://[]/x"] {
+            XCTAssertFalse(NavigationPolicy.opensOutside(URL(string: inside)), inside)
         }
         for refused in ["tel:+821012345678", "sms:1", "http://example.com", "capacitor://other/x", "file:///etc/passwd",
                         "data:text/html,hi", "javascript:alert(1)", "itms-apps://apps.apple.com/app/x", "hide://pair"] {

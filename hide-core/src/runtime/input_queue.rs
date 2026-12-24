@@ -13,6 +13,7 @@
 use super::*;
 use crate::delivery::doorbell::Hold;
 use crate::input_queue::{Agent, Failure, InputQueueStore, InterruptStep, Queues, Route, Sent};
+use crate::recover::lock;
 
 /// How long a line the pane could not take now waits before it is tried
 /// again (the agent moved, the pane's machine did not answer, its file could
@@ -471,11 +472,13 @@ impl Runtime {
             .get(pane)
             .map(|observation| observation.actor.kind.clone())
             .ok_or("pane_gone")?;
-        let keys =
-            hide_agent_adapter::definition::find(hide_agent_adapter::definition::builtins(), &kind)
-                .and_then(|definition| definition.interrupt.as_ref())
-                .map(|interrupt| interrupt.keys.clone())
-                .ok_or(INTERRUPT_UNSUPPORTED)?;
+        let keys = hide_agent_adapter::definition::find(
+            hide_agent_adapter::definition::builtins(),
+            hide_agent_adapter::runtime_kind(&kind),
+        )
+        .and_then(|definition| definition.interrupt.as_ref())
+        .map(|interrupt| interrupt.keys.clone())
+        .ok_or(INTERRUPT_UNSUPPORTED)?;
         self.input_queue.queues.interrupting(pane, true);
         crate::diagnostic!(serde_json::json!({
             "component": "input_queue", "kind": "input_queue.interrupt",
@@ -628,7 +631,7 @@ impl Runtime {
                 // the write looks once more, last, that it still works.
                 let still = || {
                     let runtime = context.runtime.upgrade().ok_or("closed")?;
-                    let runtime = runtime.lock().map_err(|_| "unavailable")?;
+                    let runtime = lock(&runtime);
                     runtime.interrupt_still(&pane_id)
                 };
                 let (written, pressed) = press(&still);
@@ -851,7 +854,7 @@ impl Runtime {
                 // the line was taken for.
                 let still = || {
                     let runtime = context.runtime.upgrade().ok_or("closed")?;
-                    let runtime = runtime.lock().map_err(|_| "unavailable")?;
+                    let runtime = lock(&runtime);
                     runtime
                         .delivery_observations
                         .get(&pane_key)
@@ -1000,9 +1003,9 @@ fn apply_queue(context: &RuntimeWorkerContext, change: impl FnOnce(&mut Runtime)
     let Some(runtime) = context.runtime.upgrade() else {
         return;
     };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => change(&mut guard),
-        Err(_) => return,
+    let changed = {
+        let mut guard = lock(&runtime);
+        change(&mut guard)
     };
     drop(runtime);
     if changed {

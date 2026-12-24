@@ -12,8 +12,8 @@ A claim is verified by the check that observes what a caller of the behavior obs
 | Core state, a runtime event, an engine fixture, the hided wire | `bash scripts/verify-cargo.sh test` | [CONTRIBUTING.md: CI gates](../../CONTRIBUTING.md#ci-gates) |
 | Local mailbox intake, safe doorbells, durable watches and activity privacy | Named library checks plus actual isolated runtime observations | [delivery.md: Verification](../delivery.md#verification) |
 | Web or desktop logic that needs no window | `bash scripts/verify-web.sh` | [CONTRIBUTING.md: CI gates](../../CONTRIBUTING.md#ci-gates) |
-| A flow a user performs in the web shell | `pnpm --dir web e2e` | [Before an e2e run](native-qa.md#before-an-e2e-run) |
-| A desktop app behavior: window, menu, native view, relaunch, a daemon that goes away | `pnpm --dir desktop e2e` | [BUILD.md: The desktop app](../BUILD.md#the-desktop-app) |
+| A flow a user performs in the web shell | `bash scripts/verify-web.sh web build` then `bash scripts/verify-web.sh web e2e` | [Before an e2e run](native-qa.md#before-an-e2e-run) |
+| A desktop app behavior: window, menu, native view, relaunch, a daemon that goes away | `bash scripts/verify-web.sh desktop e2e --grep-invert @needs-focus` | [BUILD.md: The desktop app](../BUILD.md#the-desktop-app) |
 | A file the desktop host loads from its own bundle (the status page) | `desktop/e2e/status-page.spec.ts` with `HIDE_E2E_PACKAGED_APP` naming a package | [ARCHITECTURE.md: The desktop host](../ARCHITECTURE.md#the-desktop-host) |
 | A browser display | The commands in its guide | [BROWSER_DISPLAYS.md: Verification](../BROWSER_DISPLAYS.md#verification) |
 | A screen matches its approved design | Gallery or isolated candidate captures under the approved conditions | [DESIGN_WORKFLOW.md](../DESIGN_WORKFLOW.md#visual-review) |
@@ -51,7 +51,8 @@ CI retries a failed e2e or Rust test once, so a green lane can hide a test whose
 The `Report flaky and failed tests` step and the open `quarantine` issues say which; read them before claiming a flow verified, and treat a flaky test as unproven ([TESTING.md](../TESTING.md#flaky-tests) owns the policy).
 
 A scenario someone would check by hand becomes a spec when it can; [TESTING.md](../TESTING.md) says how to write it.
-Playwright drives the renderer over its own connection rather than through OS input, so a spec needs no keyboard focus and cannot type into another app.
+Ordinary renderer specs send input through Playwright.
+Desktop specs tagged `@needs-focus` can take foreground focus and use system input, so follow [the foreground restrictions](native-qa.md#before-an-e2e-run).
 Manual QA covers what a spec cannot reach yet, and the pull request's Evidence says the check was manual.
 
 ## Probing a real agent

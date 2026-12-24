@@ -3,7 +3,7 @@ import { agentSections, liveDescendantCounts } from "../test/legacyAgentScope";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInterfaceI18n } from "./i18n/instance";
-import { agentGroupTitle, agentPlaces, allAgents as listAgents, elsewhereNeedsYou, allProjectsCount, boardProjects, mainSections as drawMainSections, openingProgress, overviewProject, startupScreen } from "./navigation";
+import { agentGroupTitle, agentPlaces, allAgents as listAgents, elsewhereNeedsYou, allProjectsCount, arrivedPane, boardProjects, mainSections as drawMainSections, openingProgress, overviewProject, startupScreen } from "./navigation";
 import type { SnapshotRest } from "./snapshot";
 
 const project = (id: string, device: string, pinned = false) => ({ agent_scope: emptyScope(),
@@ -288,6 +288,14 @@ describe("an open from Main or an Overview", () => {
     expect(openingProgress(rest("c2"), toPane)).toBe("landed");
   });
 
+  it("arrives at the pane asked for, or the one focused in the Workspace brought forward, and never at a start's", () => {
+    const front = { ...rest("c2"), focused: { pane_id: "p2" } } as SnapshotRest;
+    expect(arrivedPane(front, { paneId: "p1" })).toBe("p1");
+    expect(arrivedPane(front, { checkoutId: "c2", deviceId: "local", path: "/w2" })).toBe("p2");
+    expect(arrivedPane(rest("c2"), { checkoutId: "c2", deviceId: "local", path: "/w2" })).toBeNull();
+    expect(arrivedPane(front, { startRequestId: "mine" })).toBeNull();
+  });
+
   it("presents a start only after its correlated pane is selected and listed", () => {
     const opening = { target: { startRequestId: "mine" }, errorBefore: null, failure: null };
     const ready = { ...rest("c2"), focused: { pane_id: "p2" }, task_operation: {
@@ -295,7 +303,7 @@ describe("an open from Main or an Overview", () => {
     } } as SnapshotRest;
     expect(openingProgress(ready, opening)).toBe("landed");
     expect(openingProgress({ ...ready, navigator: rest("c1").navigator }, opening)).toBeNull();
-    expect(openingProgress({ ...ready, focused: { ...ready.focused, pane_id: "p1" } }, opening)).toBeNull();
+    expect(openingProgress({ ...ready, focused: { surface: "terminal", ...ready.focused, pane_id: "p1" } }, opening)).toBeNull();
     expect(openingProgress({ ...ready, task_operation: { ...ready.task_operation!, request_id: "another" } }, opening)).toBeNull();
     expect(openingProgress({ ...ready, task_operation: { ...ready.task_operation!, phase: "working" } }, opening)).toBeNull();
     expect(openingProgress({ ...ready, task_operation: { ...ready.task_operation!, phase: "failed" } }, opening)).toBe("cancelled");
@@ -314,10 +322,10 @@ describe("an open from Main or an Overview", () => {
 
   it("waits for the requested tool on the target checkout and device", () => {
     const opening = { target: { workspaceId: "w", checkoutId: "c2", deviceId: "local", path: "/w2", tool: "project" as const }, errorBefore: null, failure: null };
-    const arrived = { ...rest("c2"), workspace_view: { device_id: "local", path: "/w2", open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" } } as SnapshotRest;
+    const arrived = { ...rest("c2"), workspace_view: { device_id: "local", path: "/w2", open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" } } as SnapshotRest;
     expect(openingProgress(rest("c2"), opening)).toBeNull();
     expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, tool: null } }, opening)).toBeNull();
-    expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: null } }, opening)).toBeNull();
+    expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, open: true, tray: { tab_id: "t1", shown: true, count: 0, floats: false }, tool: null } }, opening)).toBeNull();
     expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, device_id: "other" } }, opening)).toBeNull();
     expect(openingProgress({ ...arrived, workspace_view: { ...arrived.workspace_view!, path: "/w" } }, opening)).toBeNull();
     expect(openingProgress({ ...arrived, navigator: rest("c1").navigator }, opening)).toBeNull();

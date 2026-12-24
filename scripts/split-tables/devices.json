@@ -24,8 +24,9 @@
       "title": "The phone companion",
       "code": [
         "web/src/settings/PhoneRows.tsx",
-        "web/src/settings/ExternalToolsTab.tsx",
         "web/src/mobile/HostList.tsx",
+        "web/src/mobile/link.ts",
+        "web/src/mobile/keptList.ts",
         "web/src/mobile/demoSocket.ts"
       ],
       "sections": [

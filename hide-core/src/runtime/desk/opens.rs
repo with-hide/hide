@@ -4,7 +4,9 @@
 //! decision 2026-12-04), as a press in that thread opens it. Whether the desk
 //! is drawn is the window's: a window showing that thread's desk shows it for
 //! the open (`desk_view.opened`), and one on another screen or another thread
-//! moves nothing. `hide diff open` is refused Desk: Desk's desk has no diff
+//! moves nothing. With no screen attached it lands behind the desk's tab in
+//! front, as nobody sees it come, and the desk stays as folded as it was when
+//! one is back. `hide diff open` is refused Desk: Desk's desk has no diff
 //! tab, and the core reads a diff only for the checkout in front
 //! (`changes_request`).
 //!
@@ -17,12 +19,19 @@
 //! other address loads on the core's machine, where Desk runs, as an address
 //! the operator types on Desk's desk does. Either is Desk's agent's open for
 //! the operator to look at, as its file is, and no agent drives it.
+//!
+//! A file outside every project Hide shows, on any machine, is a file of the
+//! core's machine, where Desk runs: the desktop window there grants it, or
+//! hided itself with no window open, as a pane agent's outside file is,
+//! and the core receives the grant alone (`open_external`) and puts it on the
+//! thread's desk as that outside file's tab.
 
 use std::collections::VecDeque;
 
 use crate::runtime::Runtime;
 use crate::runtime::desk::views::PageRefused;
-use crate::runtime::workspace_control::{DESK_REFUSAL, path_within};
+use crate::runtime::workspace_control::{DESK_REFUSAL, outside_file_refused, path_within};
+use crate::view_layout::{ExternalFile, ExternalKind};
 use crate::workspace_control::{
     Action, ActionMaterial, ActionPreparation, ActionResult, ActionSource, Context, Refusal,
 };
@@ -99,15 +108,28 @@ enum Shown<'a> {
     FilePage(String, &'a str),
     /// `hide browser open` of any other address: its page.
     Address(&'a str),
+    /// A file outside every project, which the window on the core's machine
+    /// granted: an HTML file as its page, any other in its viewer.
+    Outside(ExternalFile),
 }
 
 impl Shown<'_> {
-    /// The file a checkout's host reads before it opens; an address has none.
+    /// The file a checkout's host reads before it opens; an address and an
+    /// outside file, which the window read, have none.
     fn path(&self) -> Option<&str> {
         match self {
             Self::File(path) => Some(*path),
             Self::FilePage(path, _) => Some(path.as_str()),
-            Self::Address(_) => None,
+            Self::Address(_) | Self::Outside(_) => None,
+        }
+    }
+
+    /// Whether the open is a page, whose answer names its display and load.
+    fn page(&self) -> bool {
+        match self {
+            Self::File(_) => false,
+            Self::FilePage(..) | Self::Address(_) => true,
+            Self::Outside(file) => file.kind == ExternalKind::Html,
         }
     }
 }
@@ -139,6 +161,9 @@ fn shown_of(action: &Action) -> Result<Shown<'_>, Refusal> {
                 .map(|(path, suffix)| Shown::FilePage(path, suffix))
                 .ok_or(INVALID_ADDRESS)
         }
+        Action::OpenExternal { grant, name, kind } => ExternalFile::admitted(grant, name, *kind)
+            .map(Shown::Outside)
+            .map_err(|_| outside_file_refused()),
         Action::OpenDiff { .. } => Err(DIFF_UNSUPPORTED),
         _ => Err(DESK_REFUSAL),
     }
@@ -157,7 +182,10 @@ impl Runtime {
     /// The checkout of a connected machine whose folder holds `path`, the
     /// deepest on each machine. A path two machines' projects hold is
     /// refused rather than read as either: the same folder on two machines
-    /// is two files.
+    /// is two files. A path only a machine that is not connected holds is
+    /// that machine's, refused until it is back: hided leaves a path under
+    /// any machine's project to the core, so it is never this one's outside
+    /// file.
     fn desk_open_target(&self, path: &str) -> Result<Target, Refusal> {
         if !hide_platform::path::is_wire_absolute(path) {
             return Err(Refusal {
@@ -166,13 +194,16 @@ impl Runtime {
             });
         }
         let mut found: Vec<Target> = Vec::new();
+        let mut held_offline = false;
         for workspace in self.catalog_workspaces() {
-            if !self.workspace_connected(&workspace.device_id) {
-                continue;
-            }
+            let connected = self.workspace_connected(&workspace.device_id);
             for checkout in &workspace.checkouts {
                 let root = checkout.path.trim_end_matches('/');
                 if root.is_empty() || !path_within(path, root) {
+                    continue;
+                }
+                if !connected {
+                    held_offline = true;
                     continue;
                 }
                 match found
@@ -195,6 +226,7 @@ impl Runtime {
             }
         }
         match found.len() {
+            0 if held_offline => Err(CHECKOUT_UNAVAILABLE),
             0 => Err(OUTSIDE_PROJECTS),
             1 => Ok(found.remove(0)),
             _ => Err(AMBIGUOUS_DEVICE),
@@ -254,6 +286,30 @@ impl Runtime {
     /// Opens Desk's file or page in front of Desk's desk once its host has
     /// read the file, if any. The same request id asked again answers the
     /// open already made.
+    /// The turn under way in the seat holding `grant` carries `file` on its
+    /// reply, once, the newest [`crate::model::DESK_REPLY_FILES`] kept (PRD
+    /// external-connections B15); an open outside a turn carries nothing.
+    fn desk_turn_carries(&mut self, grant: u64, file: crate::model::DeskReplyFile) {
+        let Some(thread) = self
+            .desk
+            .seats
+            .granted(grant)
+            .and_then(|seat| self.desk_seat_thread(seat))
+        else {
+            return;
+        };
+        let carried = self.desk_turn_keep(thread, |kept| {
+            kept.files.retain(|kept| *kept != file);
+            kept.files.push(file);
+            if kept.files.len() > crate::model::DESK_REPLY_FILES {
+                kept.files.remove(0);
+            }
+        });
+        if carried {
+            self.desk.threads.save_body(thread);
+        }
+    }
+
     pub(in crate::runtime) fn desk_commit_open(
         &mut self,
         device_id: &str,
@@ -284,6 +340,17 @@ impl Runtime {
             });
         }
         let device = read.as_ref().map(|(target, _)| target.device_id.clone());
+        let worked_in = read.as_ref().map(|(target, _)| target.workspace_id.clone());
+        // A file its reply carries, read where it is (PRD external-connections
+        // B15).
+        let carried = match (&shown, &read) {
+            (Shown::File(_), Some((target, material))) => Some(crate::model::DeskReplyFile {
+                device: target.device_id.clone(),
+                root: target.root.clone(),
+                path: material.path.clone(),
+            }),
+            _ => None,
+        };
         // It lands on the desk of the thread whose seat asked, the room's
         // when no thread sits there (operator decision 2026-12-04). A refusal
         // is the agent's to read, and neither counts as an open nor stands
@@ -291,6 +358,7 @@ impl Runtime {
         let thread = self.desk_grant_thread(grant);
         let slot = crate::desk::DeskSlot::of_thread(thread);
         let key = self.desk_key(slot);
+        let kept = (!self.ui_attached).then(|| self.keep_front(&key));
         let view = match (&shown, read) {
             (Shown::File(_), Some((target, material))) => self
                 .desk_open_read_file(&key, &target.workspace_id, &target.checkout_id, material)
@@ -310,25 +378,41 @@ impl Runtime {
             (Shown::Address(url), _) => self
                 .desk_place_page(key.clone(), url, None)
                 .map_err(page_refused),
+            (Shown::Outside(file), _) => self
+                .desk_place_outside(&key, file.clone())
+                .map_err(|_| FILE_REFUSED),
             // A file's open always has its host's read (`Shown::path`).
             (_, None) => Err(CHECKOUT_UNAVAILABLE),
-        }?;
+        };
+        if let Some(kept) = kept {
+            self.restore_front(kept);
+        }
+        let view = view?;
         // The View it landed in is Desk's agent's open, for the operator to
         // look at (한눈에), as a pane agent's open marks its View.
         let opener = self.desk_opener(thread);
         self.stamp_view_opener(&key, &view, Some(opener));
+        if matches!(shown, Shown::Outside(_)) {
+            self.mark_outside_agent_opened(&key, &view);
+        }
         self.mark_view_unseen(&key, &view);
+        // The thread worked in the project whose checkout holds the file or
+        // page its bot opened, recorded once; an address names no project
+        // (operator decision 2026-12-04).
+        if let (Some(thread), Some(project)) = (thread, worked_in.as_deref()) {
+            self.desk_thread_worked_in(thread, project);
+        }
+        if let Some(file) = carried {
+            self.desk_turn_carries(grant, file);
+        }
         self.note_desk_agent_open(slot);
-        let page = match shown {
-            Shown::File(_) => None,
-            _ => {
-                let load = self
-                    .desk_views_at(&key)
-                    .and_then(|layout| layout.display(&view))
-                    .map_or(0, |display| display.load);
-                Some((view, load))
-            }
-        };
+        let page = shown.page().then(|| {
+            let load = self
+                .desk_views_at(&key)
+                .and_then(|layout| layout.display(&view))
+                .map_or(0, |display| display.load);
+            (view, load)
+        });
         let answer = self.desk_open_result(request_id, page);
         let answered = &mut self.desk.opens.answered;
         if answered.len() >= OPENS_ANSWERED {
@@ -344,7 +428,8 @@ impl Runtime {
             "component": "desk",
             "kind": "desk.open",
             "open": self.desk.views_opened,
-            "page": !matches!(shown, Shown::File(_)),
+            "page": shown.page(),
+            "outside": matches!(shown, Shown::Outside(_)),
             "device": device,
         }));
         Ok(answer)

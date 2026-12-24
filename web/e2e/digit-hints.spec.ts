@@ -66,6 +66,8 @@ test("no keycap on a ⌘ or ⌥ hold, nothing on ⌘2 or ⌥2, and the sheet say
     await expect(sheet.locator('[data-shortcut-absent="select_agent_1"]')).toHaveText("not on this host");
     await expect(sheet.locator('[data-shortcut="select_device_1"]')).toContainText("Select device 1-9");
     await expect(sheet.locator('[data-shortcut-absent="select_device_1"]')).toHaveText("not on this host");
+    await expect(sheet.locator('[data-shortcut="select_bot_1"]')).toContainText("Select bot 1-9");
+    await expect(sheet.locator('[data-shortcut-absent="select_bot_1"]')).toHaveText("not on this host");
     await expect(sheet.locator('[data-shortcut="select_device_2"]')).toHaveCount(0);
     await screenshot(page, "digit-hints-browser-sheet");
     await page.keyboard.press("Escape");

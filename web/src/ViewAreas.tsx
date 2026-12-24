@@ -1,5 +1,5 @@
 import { ExternalDisplay } from "./ExternalDisplay";
-import { outsidePageRouted, useExternalGrant } from "./externalFiles";
+import { outsideFromScreen, useExternalGrant } from "./externalFiles";
 import { Link2Icon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
@@ -11,9 +11,11 @@ import { focusBrowserDisplay, hostKey, useBrowserStore } from "./browserViews";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
-import { revealHost } from "./host";
+import { hostBridge, revealHost } from "./host";
+import { FileOpenedBy } from "./components/desk/file-opened-by";
 import { CommentCount, FeedbackRow, ViewCommentsOff } from "./ViewComments";
-import { CardBody, DetailIcon, useCardTitle } from "./CardBody";
+import { focusTerminal } from "./terminals";
+import { CardBody, DetailIcon, SessionTabMark, useCardTitle } from "./CardBody";
 import { cardTitle } from "./cardTitle";
 import { StatusMark } from "./components/status-mark";
 import { DisplayEditor, DocumentKeeper, PendingDocumentHeader } from "./Editor";
@@ -31,6 +33,7 @@ import { findArea, locateDisplay } from "./areaLayout";
 import { DeskExpandButton, DeskPairButton, DeskWideButton, PairOthers } from "./DeskPairControls";
 import { DESK_SCREEN, type DeskWorkspace } from "./deskDesk";
 import { drawnPair, pairFolds } from "./pairView";
+import { stripToClose } from "./stripClose";
 import { workspaceViewOf } from "./workspace";
 
 /**
@@ -46,8 +49,10 @@ export function ViewAreas({ actions }: { actions: Actions }) {
   if (!layout) {
     return <AreaEmpty state="view-layout-missing" text={t("documents.view.noLayout")} />;
   }
+  // Beside the file tree the empty desk is where a file the operator picks opens, at the desk's width, so a pick moves
+  // nothing (mission-152, decision ㄱ); otherwise a desk drawn with no tab is one whose file is still on its way.
   if (layout.display_count === 0) {
-    return <AreaEmpty state="view-opening" text={t("documents.view.opening")} />;
+    return view.explorer ? <AreaEmpty state="pick" text={t("desk.room.explorerEmpty")} /> : <AreaEmpty state="view-opening" text={t("documents.view.opening")} />;
   }
   // One tree per Workspace: a front that moves to another Workspace ends a
   // drag, a divider drag or a menu begun on this one, whose ids (a1, d2, s1)
@@ -56,7 +61,8 @@ export function ViewAreas({ actions }: { actions: Actions }) {
 }
 
 /** What Desk's own desk draws differently (PRD desk-own-desk D-01, D-16, B18, B40): its strip's `⤢` and `✕`, which hide the desk and leave its tabs. */
-export type DeskTreeEnds = { onClose: () => void; expanded: boolean; onExpand: () => void };
+/** The desk's own ends, its `✕` and `⤢`; none while the desk is the panel's 파일 tab (`panel`), whose head widens and folds it (mission-168). */
+export type DeskTreeEnds = { onClose: () => void; expanded: boolean; onExpand: () => void; panel: boolean };
 
 /**
  * Desk's own desk (PRD desk-own-desk D-01, B1-B6, B12): the same View areas
@@ -143,6 +149,12 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
         focusBrowserDisplay(key, browserId);
         return;
       }
+      // A session's tab hands the keys to its terminal, or to the box of the conversation over it.
+      const session = "tab" in request && request.tab ? undefined : area.querySelector<HTMLElement>("[data-session-card]")?.dataset.sessionCard;
+      if (session) {
+        focusTerminal(session);
+        return;
+      }
       const tab = area.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       const content = "tab" in request && request.tab ? null : editorContent(area);
       (content ?? tab)?.focus({ preventScroll: true });
@@ -184,6 +196,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
     inStrip,
     barEnd: inStrip ? (area) => <PairOthers hidden={area.displays.filter((display) => display.id !== area.active && !inStrip(display))} label={(display) => tabLabel(display, t)} actions={actions} /> : undefined,
     keyboardArea: owner.kind === "view" && owner.workspace === checkoutId ? owner.areaId : null,
+    veil: pair === null,
     label: (display) => tabLabel(display, t),
     sameContent: showsSameDocument,
     tab: (display, interaction) => <DisplayTab display={display} workspace={workspace} interaction={interaction} actions={actions} project={suffix?.get(display.id) ?? null} />,
@@ -195,7 +208,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
     ),
     empty: () => <AreaEmpty state="no-view" text={t("documents.view.empty")} />,
     floating: (display) => <>{displayMark(display)}<span className={`truncate ${display.preview ? "italic" : ""}`}>{tabLabel(display, t)}</span></>,
-    menu: (id, geometry, sizes) => [{ id: "new_tab", icon: "add", label: t("panes.area.newTab"), unavailable: null }, ...displayMenu(layout, geometry, sizes, id, { host: revealHost(), device: workspace.device_id, node: windowDeviceId(useShellStore.getState().rest?.navigator?.devices) })],
+    menu: (id, geometry, sizes) => [{ id: "new_tab", icon: "add", label: t("panes.area.newTab"), unavailable: null }, ...displayMenu(layout, geometry, sizes, id, { host: revealHost(), device: workspace.device_id, node: windowDeviceId(useShellStore.getState().rest?.navigator?.devices) }, stripToClose({ workspace, layout }, id))],
     runMenu: (id, displayId) => id === "new_tab" ? actions.openBrowser("", workspace, locateDisplay(layout.root, displayId)?.area.id) : actions.runViewMenu(id as ViewMenuId, displayId),
     focus: actions.focusView,
     focusArea: actions.focusViewArea,
@@ -208,7 +221,9 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
     tabListLabel: t("documents.view.tabList"),
     actionsLabel: t("documents.view.actions"),
     // The desk's ✕ is the same part in focus mode, where it folds the desk as ⌘E does (`closeDocuments`, D-57, D-63); Expand stands beside it in both, and the ◧ is a way in only and is not drawn there (D-42).
-    close: desk
+    close: desk?.panel
+      ? undefined
+      : desk
       ? { label: t("desk.room.closePanel"), onClose: desk.onClose, attributes: { "data-desk-panel-close": "true" }, beside: <DeskWideButton expanded={desk.expanded} onExpand={desk.onExpand} /> }
       : { label: pair === null ? t("panes.lane.closeDocuments") : t("panes.lane.foldDesk", { chord: commandLabel("toggle_lane") }), onClose: actions.closeDocuments, attributes: { "data-lane-documents-close": "true" }, beside: <><DeskExpandButton />{pair === null ? <DeskPairButton displayId={front} actions={actions} /> : null}</> },
     onDraw: (frame) => noteDrawnViews(frame ? { ...frame, workspace } : null),
@@ -225,7 +240,8 @@ function DisplayBody({ display, workspace: desk, actions }: { display: ViewDispl
   // A file on Desk's desk is its own checkout's document, named from that checkout's folder (PRD desk-own-desk B2).
   const workspace = display.origin ?? desk;
   const project = useShellStore((s) => (display.origin ? originProject(s.rest, display.origin) : null));
-  const place = display.origin && project !== null ? { root: display.origin.path, project } : undefined;
+  const here = useShellStore((s) => display.origin?.device_id === windowDeviceId(s.rest?.navigator?.devices));
+  const place = display.origin && project !== null ? { root: display.origin.path, project, here: here && hostBridge() !== null, opener: <FileOpenedBy device={display.origin.device_id} path={display.path} actions={actions} /> } : undefined;
   if (display.kind === "browser") return <BrowserDisplay display={display} workspace={desk} actions={actions} />;
   if (display.kind === "external") return <ExternalDisplay display={display} workspace={desk} actions={actions} />;
   if (display.kind === "card") return display.card ? <CardBody item={display.card} ownerPane={display.owner_pane ?? null} actions={actions} /> : <AreaEmpty state="view-unavailable" text={display.reason ?? ""} />;
@@ -260,16 +276,16 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
   const named = useCardTitle(sent.card ?? null, true);
   const full = useCardTitle(sent.card ?? null);
   const display = sent.kind === "card" ? { ...sent, label: named } : sent;
-  const { selected, areaActive } = interaction;
+  const { selected } = interaction;
   const fit = tabFit(selected, interaction.fit);
   const { t } = useInterfaceTranslation();
   const dirty = useShellStore((s) => editorTabFor(s.editor, display.tab_id)?.dirty ?? false);
   const saving = useShellStore((s) => display.tab_id !== null && s.savingTabs.has(display.tab_id));
   const tabOnly = useShellStore((s) => display.tab_id !== null && s.bufferWarnings.has(display.tab_id));
   // An outside file's tab is dimmed in a window that holds no grant for it
-  // (PRD outside-path-in-hide B19), but for an HTML file another machine's
-  // screen loads from that machine.
-  const routed = display.kind === "external" && outsidePageRouted(display.external?.kind);
+  // (PRD outside-path-in-hide B19), but for a file an agent opened, which
+  // another machine's screen shows from that machine.
+  const routed = display.kind === "external" && outsideFromScreen(display.external);
   const outside = useExternalGrant(display.external?.grant ?? "", display.kind === "external" && !routed);
   const elsewhere = display.kind === "external" && !routed && outside === null;
   const unavailable = display.state === "unavailable";
@@ -314,8 +330,8 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
       data-unavailable={unavailable ? "true" : "false"}
       data-view-state={display.state}
       data-external={display.kind === "external" ? (elsewhere ? "elsewhere" : "held") : undefined}
-      className={`group relative flex min-w-0 flex-1 cursor-default select-none items-center gap-xs ${fit.tab} text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
-        selected ? `text-foreground ${areaActive ? "bg-background" : "bg-secondary"}` : "text-subtle-foreground hover:bg-accent"
+      className={`group relative my-xxs flex min-w-0 flex-1 cursor-default select-none items-center gap-xs rounded-md ${fit.tab} text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
+        selected ? "bg-secondary text-foreground" : "text-subtle-foreground hover:bg-accent"
       } ${interaction.dragging ? "opacity-[var(--opacity-dimmed)]" : ""}`}
       onPointerDown={fixed ? undefined : interaction.press}
       onClick={() => {
@@ -330,6 +346,7 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
       }}
     >
       {look && interaction.fit !== "marks" ? <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{look}</span> : null}
+      {sent.card?.kind === "session" && interaction.fit !== "marks" ? <SessionTabMark item={sent.card} /> : null}
       <span className={`relative flex size-(--size-icon) shrink-0 items-center justify-center ${unavailable || elsewhere ? "text-muted-foreground opacity-[var(--opacity-dimmed)]" : ""}`}>
         {interaction.fit === "marks" ? look ?? collapsedDisplayMark(display) : displayMark(display)}
         {interaction.fit === "marks" && (saving || dirty || tabOnly) ? (
@@ -364,7 +381,6 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
           </Button>
         </Hint>
       )}
-      {selected && areaActive ? <span className="absolute inset-x-0 bottom-0 h-[var(--size-tab-indicator)] bg-primary" /> : null}
     </div>
     </Hint>
   );

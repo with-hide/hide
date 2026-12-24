@@ -1,4 +1,5 @@
 //! Immutable semantic sections shared by transports and internal readers.
+use super::rest_patch::RestPatch;
 use super::*;
 use serde::ser::SerializeMap;
 
@@ -61,13 +62,14 @@ macro_rules! wire_key {
 }
 
 /// Each field has one semantic replacement and one stamp. This is a fixed
-/// projection of the supported snapshot, not a row-patch protocol.
+/// projection of the supported snapshot; the rows inside a field are the
+/// patch's ([`RestPatch`]).
 macro_rules! section {
     // A section that carries its snapshot whole. Naming every field of the
     // snapshot makes one the section does not list a compile error, where
     // it used to be a value no window ever got: a field serde leaves out
     // while it is empty is missing from both sides of a comparison of keys
-    // (the external tools' cells, then the paired machines).
+    // (the paired machines).
     (whole $name:ident, $source:ident, $s:ident,
      { $($field:ident: $ty:ty => $value:expr),* $(,)? }) => {
         section!($name, $source, $s, { $($field: $ty => $value),* }, {});
@@ -96,41 +98,66 @@ macro_rules! section {
                 $(revision = revision.max(self.$group.revision());)*
                 revision
             }
-            fn write<S: serde::Serializer>(&self, serializer: S, have: u64, legacy: bool) -> Result<S::Ok, S::Error> {
+            fn write<S: serde::Serializer>(&self, serializer: S, have: u64, form: RestForm) -> Result<S::Ok, S::Error> {
                 let mut map = serializer.serialize_map(None)?;
                 $(if self.$field.revision > have {
-                    // A legacy complete rest omitted an absent Workspace.
-                    if !(legacy && self.legacy_omit(wire_key!($field $($wire)?))) {
+                    if !self.omits(wire_key!($field $($wire)?), form) {
                         map.serialize_entry(wire_key!($field $($wire)?), self.$field.value.as_ref())?;
                     }
                 })*
                 $(if self.$group.revision() > have {
-                    map.serialize_entry(stringify!($group), &SectionWire { section: &self.$group, have, legacy })?;
+                    map.serialize_entry(stringify!($group), &SectionWire { section: &self.$group, have, form })?;
                 })*
                 map.end()
             }
         }
         impl Serialize for $name {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                self.write(serializer, 0, false)
+                self.write(serializer, 0, RestForm::Fields)
+            }
+        }
+        /// Of the whole section; a change sends the fields that moved.
+        #[cfg(test)]
+        impl JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                let mut fields = serde_json::Map::new();
+                $(fields.insert(wire_key!($field $($wire)?).into(), generator.subschema_for::<$ty>().into());)*
+                $(fields.insert(stringify!($group).into(), generator.subschema_for::<$group_ty>().into());)*
+                let names: Vec<&String> = fields.keys().collect();
+                schemars::json_schema!({ "type": "object", "required": names, "properties": fields })
             }
         }
         impl Serialize for SectionWire<'_, $name> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                self.section.write(serializer, self.have, self.legacy)
+                self.section.write(serializer, self.have, self.form)
             }
         }
     }
 }
 
+/// How a reader takes `rest`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RestForm {
+    /// Every field, by a reader that never negotiated.
+    Legacy,
+    /// The changed fields, each whole.
+    Fields,
+    /// The changed fields but those a [`RestPatch`] beside them carries.
+    Rows,
+}
+
 struct SectionWire<'a, T> {
     section: &'a T,
     have: u64,
-    legacy: bool,
+    form: RestForm,
 }
 
 section!(whole NavigatorSections, NavigatorSnapshot, s, {
     agent_scope: crate::agent_state::Scope => s.agent_scope,
+    notices: crate::agent_state::Notices => s.notices,
     siblings_shown: usize => s.siblings_shown,
     root_path: Option<String> => s.root_path,
     changes_root_path: Option<String> => s.changes_root_path,
@@ -139,6 +166,7 @@ section!(whole NavigatorSections, NavigatorSnapshot, s, {
     focused_checkout_id: Option<String> => s.focused_checkout_id,
     devices: Vec<DeviceSnapshot> => s.devices,
     peers: Vec<crate::peer_machines::PeerMachine> => s.peers,
+    own_updates: Option<crate::peer_machines::OwnUpdates> => s.own_updates,
     guest_panes: Vec<crate::guest_panes::GuestPanes> => s.guest_panes,
     peer_work: Vec<crate::peer_work::PeerWork> => s.peer_work,
     workspaces: Vec<WorkspaceSnapshot> => s.workspaces,
@@ -147,7 +175,6 @@ section!(whole NavigatorSections, NavigatorSnapshot, s, {
     hide_ai_checkouts: Vec<HideAiCheckoutSnapshot> => s.hide_ai_checkouts,
     sleeping_sessions: Vec<crate::agent_sleep::SleepingSessionSnapshot> => s.sleeping_sessions,
     archived_sessions: Vec<crate::session_archive::ArchivedSessionSnapshot> => s.archived_sessions,
-    tools: Vec<crate::agent_state::ToolCell> => s.tools,
 });
 
 section!(whole TerminalSections, TerminalSnapshot, s, {
@@ -164,6 +191,7 @@ section!(whole StatusSections, StatusSnapshot, s, {
     server_discovery: ServerDiscoverySnapshot => s.server_discovery,
     tab_rename: Option<TabRenameSnapshot> => s.tab_rename,
     session_rename: Option<SessionRenameSnapshot> => s.session_rename,
+    mission_rename: Option<MissionRenameSnapshot> => s.mission_rename,
     engine: ProviderStatusSnapshot => s.engine,
     herdr_import: Option<HerdrImportSnapshot> => s.herdr_import,
     herdr_import_devices: Vec<HerdrImportSnapshot> => s.herdr_import_devices,
@@ -232,33 +260,35 @@ section!(RestSections, Snapshot, s, {
 pub struct RestWire<'a> {
     pub rest: &'a RestSections,
     pub have_revision: u64,
-    pub legacy: bool,
+    pub form: RestForm,
 }
 
 impl Serialize for RestWire<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.rest.write(serializer, self.have_revision, self.legacy)
+        self.rest.write(serializer, self.have_revision, self.form)
     }
 }
 
 impl RestSections {
-    fn legacy_omit(&self, field: &str) -> bool {
-        (field == "workspace_view" && self.workspace_view.is_none())
-            || (field == "desk_view" && self.desk_view.is_none())
+    fn omits(&self, field: &str, form: RestForm) -> bool {
+        // A legacy complete rest omitted an absent Workspace.
+        form == RestForm::Legacy
+            && (field == "workspace_view" && self.workspace_view.is_none()
+                || field == "desk_view" && self.desk_view.is_none())
     }
 }
 impl NavigatorSections {
-    fn legacy_omit(&self, _: &str) -> bool {
-        false
+    fn omits(&self, field: &str, form: RestForm) -> bool {
+        form == RestForm::Rows && RestPatch::carries(field)
     }
 }
 impl TerminalSections {
-    fn legacy_omit(&self, _: &str) -> bool {
+    fn omits(&self, _: &str, _: RestForm) -> bool {
         false
     }
 }
 impl StatusSections {
-    fn legacy_omit(&self, _: &str) -> bool {
-        false
+    fn omits(&self, field: &str, form: RestForm) -> bool {
+        form == RestForm::Rows && RestPatch::carries(field)
     }
 }

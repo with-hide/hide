@@ -15,10 +15,22 @@
 //! moves nothing; one on the page before the oldest kept one, or after the
 //! newest of a detached thread, joins them; any other replaces them and
 //! detaches the thread from the record's end.
+//!
+//! The same find reads a Hide Bot conversation in place of the open
+//! session's (`bot`): one thread's replies and first post, or one bot's room
+//! of posts, from the core whose room it is (`Runtime::desk_find_record`). A
+//! hit is the item the window draws, a reply's id or a post's thread
+//! number, and the window reads back to it (`through`) when it does not
+//! hold it. One find stands at a time: a bot conversation's ends the
+//! session's, and the session's the bot conversation's.
 
 use super::*;
-use crate::model::{SessionThreadFindSnapshot, ThreadFindHit, ThreadPageSnapshot};
+use crate::model::{
+    BotConversation, FindUnavailable, SessionThreadFindSnapshot, ThreadFindHit, ThreadPageSnapshot,
+};
 use crate::node_access::NodeLink;
+use crate::runtime::desk::{DeskFindRecord, RoomPost};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Hits a search keeps; past it the record's older part is not counted.
@@ -29,7 +41,9 @@ const MAX_TERM_CHARS: usize = 256;
 /// A busy node is asked again this many times, `BUSY_RETRY_MS` apart.
 const BUSY_TRIES: usize = 3;
 
-pub(in crate::runtime) struct ThreadFind {
+/// A find and what it found, newest hit first: a session's record's hits
+/// (`Hit`), or a bot conversation's item ids.
+pub(in crate::runtime) struct ThreadFind<H = Hit> {
     term: String,
     /// Set when the search is no longer wanted: another term, a cleared
     /// one, or the thread closed or replaced (`Drop`). The walk reads it
@@ -37,13 +51,13 @@ pub(in crate::runtime) struct ThreadFind {
     cancel: Arc<AtomicBool>,
     searching: bool,
     /// Newest first.
-    hits: Vec<Hit>,
+    hits: Vec<H>,
     at: Option<usize>,
     truncated: bool,
-    unavailable: Option<&'static str>,
+    unavailable: Option<FindUnavailable>,
 }
 
-impl Drop for ThreadFind {
+impl<H> Drop for ThreadFind<H> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
     }
@@ -86,7 +100,7 @@ struct Scope {
     older: Option<ThreadRead>,
 }
 
-impl ThreadFind {
+impl<H> ThreadFind<H> {
     fn searching(term: String) -> Self {
         Self {
             term,
@@ -99,8 +113,40 @@ impl ThreadFind {
         }
     }
 
-    fn current(&self) -> Option<&Hit> {
+    fn current(&self) -> Option<&H> {
         self.at.and_then(|at| self.hits.get(at))
+    }
+
+    /// Shows the next older hit (`1`) or newer (`-1`), round from either
+    /// end; the first step shows the newest.
+    fn step(&mut self, step: i8) {
+        let len = self.hits.len() as isize;
+        self.at = Some(self.at.map_or(0, |at| {
+            (at as isize + isize::from(step.signum())).rem_euclid(len) as usize
+        }));
+    }
+
+    /// A walk's answer taken: the find shows its newest hit.
+    fn take(&mut self, walked: Walked<H>) {
+        self.searching = false;
+        self.truncated = walked.truncated;
+        self.unavailable = walked.unavailable;
+        self.at = (!walked.hits.is_empty()).then_some(0);
+        self.hits = walked.hits;
+    }
+
+    /// The find section for this find, with no hit named yet.
+    fn section(&self, generation: u64) -> SessionThreadFindSnapshot {
+        SessionThreadFindSnapshot {
+            generation,
+            term: self.term.clone(),
+            index: self.at.map_or(0, |at| at + 1),
+            total: self.hits.len(),
+            truncated: self.truncated,
+            searching: self.searching,
+            unavailable_reason: self.unavailable,
+            ..SessionThreadFindSnapshot::default()
+        }
     }
 
     /// Marks the find as searching again without a walk, as a find whose
@@ -117,13 +163,14 @@ impl ThreadFind {
         self.hits.clear();
         self.at = None;
         self.truncated = false;
-        self.unavailable = Some("record_changed");
+        self.unavailable = Some(FindUnavailable::RecordChanged);
     }
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::runtime) struct ThreadFindPayload {
+    /// The open session thread's; a bot conversation's find reads none.
     pub generation: u64,
     /// An empty term ends the find.
     pub term: String,
@@ -131,17 +178,220 @@ pub(in crate::runtime) struct ThreadFindPayload {
     /// search lands on the newest hit whatever it says.
     #[serde(default)]
     pub step: i8,
+    /// A Hide Bot conversation to search in place of the open session's.
+    #[serde(default)]
+    pub bot: Option<BotConversation>,
+}
+
+/// A find over a Hide Bot conversation: the place it searched, the room's
+/// project filter it searched under, and what it found there.
+pub(in crate::runtime) struct BotFind {
+    place: BotConversation,
+    filter: Option<crate::model::DeskBotFilter>,
+    find: ThreadFind<u64>,
 }
 
 /// What a walk found before it ended.
-#[derive(Default)]
-pub(super) struct Walked {
-    pub(super) hits: Vec<Hit>,
+pub(super) struct Walked<H = Hit> {
+    pub(super) hits: Vec<H>,
     pub(super) truncated: bool,
-    pub(super) unavailable: Option<&'static str>,
+    pub(super) unavailable: Option<FindUnavailable>,
+}
+
+impl<H> Default for Walked<H> {
+    fn default() -> Self {
+        Self {
+            hits: Vec::new(),
+            truncated: false,
+            unavailable: None,
+        }
+    }
+}
+
+impl Walked<u64> {
+    /// A bot conversation's hits, newest first, past [`MAX_HITS`] cut.
+    fn capped(mut hits: Vec<u64>) -> Self {
+        let truncated = hits.len() > MAX_HITS;
+        hits.truncate(MAX_HITS);
+        Self {
+            hits,
+            truncated,
+            unavailable: None,
+        }
+    }
+}
+
+/// A room's posts searched whole off the lock, newest first: a post its
+/// row held whole was judged under it, and one cut there is read from its
+/// thread's file, at most [`MAX_PAGES`] files, past which, or past
+/// [`MAX_HITS`] hits, the room's older posts are not counted.
+fn walk_room_posts(
+    posts: Vec<RoomPost>,
+    dir: &Path,
+    needle: &str,
+    cancel: &AtomicBool,
+) -> Walked<u64> {
+    let mut walked = Walked::default();
+    let mut reads = 0;
+    for post in posts {
+        let number = match post {
+            RoomPost::Hit(number) => number,
+            RoomPost::Read(number) => {
+                if cancel.load(Ordering::SeqCst) {
+                    return Walked::default();
+                }
+                if reads == MAX_PAGES {
+                    walked.truncated = true;
+                    break;
+                }
+                reads += 1;
+                match crate::desk::thread_store::read_body(dir, number) {
+                    Ok(Some(body)) if body.head.text.to_lowercase().contains(needle) => number,
+                    Ok(Some(_)) => continue,
+                    Ok(None) | Err(_) => {
+                        walked.unavailable = Some(FindUnavailable::Unavailable);
+                        break;
+                    }
+                }
+            }
+        };
+        if walked.hits.len() == MAX_HITS {
+            walked.truncated = true;
+            break;
+        }
+        walked.hits.push(number);
+    }
+    walked
+}
+
+/// Searches what a find over a Hide Bot conversation reads, off the lock
+/// where a file has to be read.
+fn walk_bot(record: DeskFindRecord, needle: &str, cancel: &AtomicBool) -> Walked<u64> {
+    let unread = || Walked {
+        unavailable: Some(FindUnavailable::Unavailable),
+        ..Walked::default()
+    };
+    match record {
+        DeskFindRecord::Hits(hits) => Walked::capped(hits),
+        DeskFindRecord::Missing => unread(),
+        DeskFindRecord::File { thread, dir, held } => {
+            let body = held.or_else(|| {
+                crate::desk::thread_store::read_body(&dir, thread)
+                    .ok()
+                    .flatten()
+                    .map(Box::new)
+            });
+            let Some(body) = body else { return unread() };
+            let (hits, incomplete) =
+                crate::runtime::desk::desk_body_hits(&body, &dir, needle, MAX_HITS + 1, cancel);
+            Walked {
+                unavailable: incomplete.then_some(FindUnavailable::Unavailable),
+                ..Walked::capped(hits)
+            }
+        }
+        DeskFindRecord::Posts { posts, dir } => walk_room_posts(posts, &dir, needle, cancel),
+    }
+}
+
+/// What a term's search finds, for a screen that steps through the hits
+/// itself (a phone): nothing of it stands in the core, so it ends no
+/// window's find. The hits are newest first, of a record's newer part when
+/// `truncated`, and up to where it could be read when `unavailable` says why
+/// it stopped short.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct FoundWords<H> {
+    pub hits: Vec<H>,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<FindUnavailable>,
+}
+
+/// Where a hit stands in a session's record: the read that brings its page
+/// back, and its update's place there.
+#[derive(Clone, Debug)]
+pub struct RecordHit {
+    pub read: ThreadRead,
+    pub update: usize,
+}
+
+/// Why a page of a record was not read, to the search of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecordUnread {
+    /// The record was replaced under the read's cursor.
+    Replaced,
+    Unavailable,
+}
+
+/// The needle a term is searched by; none for a term that ends a find.
+fn needle_of(term: &str) -> Option<String> {
+    let term: String = term.chars().take(MAX_TERM_CHARS).collect();
+    (!term.trim().is_empty()).then(|| term.to_lowercase())
+}
+
+/// Searches a session's whole record for `term`, read page by page through
+/// `page_of`, by the rule and bounds of a window's find.
+pub fn find_in_record(
+    mut page_of: impl FnMut(ThreadRead) -> Result<ThreadPage, RecordUnread>,
+    term: &str,
+    cancel: &AtomicBool,
+) -> FoundWords<RecordHit> {
+    let Some(needle) = needle_of(term) else {
+        return FoundWords {
+            hits: Vec::new(),
+            truncated: false,
+            unavailable: None,
+        };
+    };
+    let whole = Scope {
+        newer: None,
+        held: Vec::new(),
+        older: Some(ThreadRead::Newest),
+    };
+    let page = |read| {
+        page_of(read).map_err(|unread| match unread {
+            RecordUnread::Replaced => ReadFailure::Stale,
+            RecordUnread::Unavailable => ReadFailure::Refused,
+        })
+    };
+    let walked = walk(page, &needle, cancel, whole);
+    FoundWords {
+        hits: walked
+            .hits
+            .iter()
+            .map(|hit| RecordHit {
+                read: hit.read(),
+                update: hit.update,
+            })
+            .collect(),
+        truncated: walked.truncated,
+        unavailable: walked.unavailable,
+    }
 }
 
 impl Runtime {
+    /// The search of Hide Bot thread `thread` for `term`, its record taken
+    /// under the lock and read by the caller off it.
+    pub(crate) fn desk_find_words(
+        &self,
+        thread: u64,
+        term: &str,
+    ) -> impl FnOnce() -> Result<FoundWords<u64>, String> + Send + 'static {
+        let needle = needle_of(term).unwrap_or_default();
+        let record = if needle.is_empty() {
+            DeskFindRecord::Hits(Vec::new())
+        } else {
+            self.desk_find_record(&BotConversation::Thread(thread), &needle)
+        };
+        move || {
+            let walked = walk_bot(record, &needle, &AtomicBool::new(false));
+            Ok(FoundWords {
+                hits: walked.hits,
+                truncated: walked.truncated,
+                unavailable: walked.unavailable,
+            })
+        }
+    }
+
     /// A find's term or step from the screen. A term other than the find's
     /// starts a search of the whole record (the screen sends it on Enter,
     /// not on each key); the same term steps through what it found, round
@@ -152,6 +402,15 @@ impl Runtime {
         &mut self,
         payload: ThreadFindPayload,
     ) -> bool {
+        if let Some(place) = payload.bot {
+            return self.find_in_bot_conversation(place, &payload.term, payload.step);
+        }
+        let ended = self.session_thread.bot_find.take().is_some();
+        let changed = self.find_in_open_session(payload);
+        changed | (ended && self.publish_thread_find())
+    }
+
+    fn find_in_open_session(&mut self, payload: ThreadFindPayload) -> bool {
         let Some(open) = self
             .session_thread
             .open
@@ -169,15 +428,11 @@ impl Runtime {
             if find.searching {
                 return false;
             }
-            if !find.hits.is_empty() && find.unavailable != Some("record_changed") {
+            if !find.hits.is_empty() && find.unavailable != Some(FindUnavailable::RecordChanged) {
                 if reading {
                     return false;
                 }
-                let len = find.hits.len() as isize;
-                let at = find.at.map_or(0, |at| {
-                    (at as isize + isize::from(payload.step.signum())).rem_euclid(len) as usize
-                });
-                find.at = Some(at);
+                find.step(payload.step);
                 return self.show_find_hit();
             }
         }
@@ -197,9 +452,14 @@ impl Runtime {
         let needle = term.to_lowercase();
         let walked_by = Arc::clone(&cancel);
         let search = move || match link {
-            Ok(link) => walk(link.as_ref(), &reference, &needle, &cancel, scope),
+            Ok(link) => walk(
+                |read| ask(link.as_ref(), reference.request(read)),
+                &needle,
+                &cancel,
+                scope,
+            ),
             Err(_) => Walked {
-                unavailable: Some("unavailable"),
+                unavailable: Some(FindUnavailable::Unavailable),
                 ..Walked::default()
             },
         };
@@ -229,7 +489,7 @@ impl Runtime {
                     generation,
                     &failed,
                     Walked {
-                        unavailable: Some("unavailable"),
+                        unavailable: Some(FindUnavailable::Unavailable),
                         ..Walked::default()
                     },
                 ) || changed;
@@ -323,11 +583,7 @@ impl Runtime {
                 "reason": reason, "hits": walked.hits.len(),
             }));
         }
-        find.searching = false;
-        find.truncated = walked.truncated;
-        find.unavailable = walked.unavailable;
-        find.at = (!walked.hits.is_empty()).then_some(0);
-        find.hits = walked.hits;
+        find.take(walked);
         self.show_find_hit()
     }
 
@@ -392,16 +648,105 @@ impl Runtime {
             ReadKind::Newer => thread.newer = ThreadOlder::Loading,
             _ => thread.older = ThreadOlder::Loading,
         }) | self.publish_thread_find();
-        self.spawn_thread_read(
-            (generation, epoch),
-            &device,
-            reference.request(hit.read()),
-            kind,
-        );
+        self.spawn_thread_read((generation, epoch), &device, &reference, hit.read(), kind);
         changed
     }
 
-    /// The find section for the open thread: no find is an empty term.
+    /// A find's term or step over a Hide Bot conversation, read as a
+    /// session's is: a term other than the find's, another place, or a room
+    /// filtered otherwise since, searches the conversation's whole record;
+    /// the same term steps through what it found, and searches again when it
+    /// found nothing; an empty one ends the find. Starting one ends the open
+    /// session's find. A thread whose body memory does not hold is read from
+    /// its file on a worker, outside the lock.
+    fn find_in_bot_conversation(&mut self, place: BotConversation, term: &str, step: i8) -> bool {
+        let term: String = term.chars().take(MAX_TERM_CHARS).collect();
+        if term.trim().is_empty() {
+            return self.session_thread.bot_find.take().is_some() && self.publish_thread_find();
+        }
+        if let Some(open) = self.session_thread.open.as_mut() {
+            open.find = None;
+        }
+        let filter = self.desk_find_filter(&place);
+        if let Some(bot) = self
+            .session_thread
+            .bot_find
+            .as_mut()
+            .filter(|bot| bot.place == place && bot.filter == filter && bot.find.term == term)
+        {
+            if bot.find.searching {
+                return self.publish_thread_find();
+            }
+            if !bot.find.hits.is_empty() {
+                bot.find.step(step);
+                return self.publish_thread_find();
+            }
+        }
+        let needle = term.to_lowercase();
+        let record = self.desk_find_record(&place, &needle);
+        let find = ThreadFind::searching(term);
+        let cancel = Arc::clone(&find.cancel);
+        // The search it replaces is dropped, which stops its walk.
+        self.session_thread.bot_find = Some(BotFind {
+            place: place.clone(),
+            filter,
+            find,
+        });
+        if matches!(record, DeskFindRecord::Hits(_) | DeskFindRecord::Missing) {
+            return self.ingest_bot_find(&cancel, walk_bot(record, &needle, &cancel));
+        }
+        let walking = Arc::clone(&cancel);
+        let search = move || walk_bot(record, &needle, &walking);
+        let changed = self.publish_thread_find();
+        let Some(context) = self.worker_context.clone() else {
+            return self.ingest_bot_find(&cancel, search()) || changed;
+        };
+        let walked_by = Arc::clone(&cancel);
+        let spawned = thread::Builder::new()
+            .name("hide-bot-find".to_owned())
+            .spawn(move || {
+                let walked = search();
+                apply_in(&context, move |runtime| {
+                    runtime.ingest_bot_find(&walked_by, walked)
+                });
+            });
+        if spawned.is_err() {
+            crate::diagnostic!(
+                serde_json::json!({"kind": "session_thread.bot_find_worker_failed"})
+            );
+            return self.ingest_bot_find(
+                &cancel,
+                Walked {
+                    unavailable: Some(FindUnavailable::Unavailable),
+                    ..Walked::default()
+                },
+            ) || changed;
+        }
+        changed
+    }
+
+    /// A bot conversation's search answered, taken only by the find that
+    /// started it.
+    fn ingest_bot_find(&mut self, walked_by: &Arc<AtomicBool>, walked: Walked<u64>) -> bool {
+        let Some(bot) = self
+            .session_thread
+            .bot_find
+            .as_mut()
+            .filter(|bot| bot.find.searching && Arc::ptr_eq(&bot.find.cancel, walked_by))
+        else {
+            return false;
+        };
+        if let Some(reason) = walked.unavailable {
+            crate::diagnostic!(serde_json::json!({
+                "kind": "session_thread.bot_find_stopped", "reason": reason,
+            }));
+        }
+        bot.find.take(walked);
+        self.publish_thread_find()
+    }
+
+    /// The find section: a bot conversation's find, else the open
+    /// thread's; no find is an empty term.
     pub(super) fn publish_thread_find(&mut self) -> bool {
         let generation = self.session_thread.generation;
         let find = self
@@ -409,26 +754,27 @@ impl Runtime {
             .open
             .as_ref()
             .and_then(|open| open.find.as_ref());
-        let next = find.map_or_else(
-            || SessionThreadFindSnapshot {
-                generation,
-                ..SessionThreadFindSnapshot::default()
-            },
-            |find| SessionThreadFindSnapshot {
-                generation,
-                term: find.term.clone(),
-                index: find.at.map_or(0, |at| at + 1),
-                total: find.hits.len(),
-                truncated: find.truncated,
-                searching: find.searching,
-                unavailable_reason: find.unavailable,
+        let next = if let Some(bot) = self.session_thread.bot_find.as_ref() {
+            SessionThreadFindSnapshot {
+                bot: Some(bot.place.clone()),
+                item: bot.find.current().copied(),
+                ..bot.find.section(generation)
+            }
+        } else if let Some(find) = find {
+            SessionThreadFindSnapshot {
                 current: find.current().map(|hit| ThreadFindHit {
                     record: hit.start.incarnation().to_owned(),
                     start: hit.start.position(),
                     update: hit.update,
                 }),
-            },
-        );
+                ..find.section(generation)
+            }
+        } else {
+            SessionThreadFindSnapshot {
+                generation,
+                ..SessionThreadFindSnapshot::default()
+            }
+        };
         if self.snapshot.session_thread_find.as_deref() == Some(&next) {
             return false;
         }
@@ -443,8 +789,7 @@ impl Runtime {
 /// it found; a record replaced under its cursors ends it with nothing, since
 /// its hits name the old record; a cancelled walk answers nothing.
 fn walk(
-    link: &dyn NodeLink,
-    reference: &ThreadReference,
+    mut page_of: impl FnMut(ThreadRead) -> Result<ThreadPage, ReadFailure>,
     needle: &str,
     cancel: &AtomicBool,
     scope: Scope,
@@ -477,7 +822,7 @@ fn walk(
             return None;
         }
         pages += 1;
-        match ask(link, reference.request(request)) {
+        match page_of(request) {
             Ok(page) => {
                 // Indexed as the screen's copy of the page indexes them (`ReadPage::of`).
                 let values = page
@@ -489,13 +834,13 @@ fn walk(
             }
             Err(ReadFailure::Stale) => {
                 *walked = Walked {
-                    unavailable: Some("record_changed"),
+                    unavailable: Some(FindUnavailable::RecordChanged),
                     ..Walked::default()
                 };
                 None
             }
             Err(_) => {
-                walked.unavailable = Some("unavailable");
+                walked.unavailable = Some(FindUnavailable::Unavailable);
                 None
             }
         }

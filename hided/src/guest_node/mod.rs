@@ -371,7 +371,7 @@ pub fn run(dir: &str) -> ! {
             format!("another node still owns this folder's panes: {error:?}"),
         )
     });
-    let life = Arc::new(Life::default());
+    let life = Arc::clone(&hub.life);
     {
         let owned = Arc::clone(&owned);
         let life = Arc::clone(&life);
@@ -678,7 +678,7 @@ fn end_now(owned: &Arc<dyn PaneHolders>, tap: &tap::TapHub) -> ! {
                     json!({"pane": pane, "error": format!("{error:?}")}),
                 );
             }
-            Ok((pane, Ok(()))) => {
+            Ok((pane, Ok(_))) => {
                 left -= 1;
                 running.retain(|live| *live != pane);
             }
@@ -713,6 +713,8 @@ fn watch_life(life: &Life, terminals: &NodeTerminals, tap: &tap::TapHub) {
         tap.live(&live);
         if live.is_empty() && after_last_pane {
             record("guest_node.last_pane_ended", json!({}));
+            // The host that closed it answers its window by hearing it gone.
+            tap.flushed(TAP_FLUSH_WITHIN);
             std::process::exit(launch::EXIT_ENDED);
         }
         let idle = live.is_empty() && !linked;

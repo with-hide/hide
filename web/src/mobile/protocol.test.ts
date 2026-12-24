@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import table from "../../../contracts/notice-surfaces.json";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, OWN_LINE_OF, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
@@ -91,6 +92,17 @@ describe("staleTags", () => {
     const tags = ["hide:bot|desk:12:40", "hide:bot|desk:12:38", "hide:mission|m1", "hide:automation|nightly"];
     expect(staleTags(tags, [], { bot: ["desk:12:40"], mission: [], automation: null })).toEqual(["hide:bot|desk:12:38", "hide:mission|m1"]);
     expect(staleTags(tags, [])).toEqual([]);
+  });
+
+  // mission-126: several lines rung as one stand while anything of that computer's 내 차례 stands, and before every frame came.
+  it("closes a batch of 내 차례 only once nothing of its computer waits", () => {
+    const batch = ["hide:list|1700000000000-3"];
+    const none = { bot: [], mission: [], automation: [] };
+    expect(staleTags(batch, [], none)).toEqual(batch);
+    expect(staleTags(batch, [], { ...none, automation: null }), "before the automations frame came").toEqual([]);
+    expect(staleTags(batch, [], { ...none, mission: ["m1"] })).toEqual([]);
+    expect(staleTags(batch, [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent("needs_you", "root") }] }], none)).toEqual([]);
+    expect(staleTags(batch, [{ group: "needs_you", count: 2, rows: [] }], none), "a folded line still waits").toEqual([]);
   });
 
   it("retains a read root question even though its group is Seen", () => {
@@ -201,7 +213,7 @@ describe("mergeConversation", () => {
       const ids = Array.from({ length: to - from + 1 }, (_, index) => from + index);
       return {
         updates: ids.map(call),
-        parts: Object.fromEntries(ids.map((id) => [`c${id}`, { kind: "letter" as const, to: `agent-${id}`, body: null }])),
+        parts: Object.fromEntries(ids.map((id) => [`c${id}`, { kind: "letter" as const, to: `agent-${id}`, body: null, letter_kind: null, reply_to: null }])),
         sessions: Object.fromEntries(ids.map((id) => [`agent-${id}`, place])),
       };
     };
@@ -212,7 +224,7 @@ describe("mergeConversation", () => {
     expect(held.before).toBe(501);
     expect(Object.keys(held.parts)).toHaveLength(MAX_UPDATES);
     expect(held.parts.c500).toBeUndefined();
-    expect(held.parts.c501).toEqual({ kind: "letter", to: "agent-501", body: null });
+    expect(held.parts.c501).toEqual({ kind: "letter", to: "agent-501", body: null, letter_kind: null, reply_to: null });
     expect(Object.keys(held.sessions)).toHaveLength(MAX_UPDATES);
     expect(held.sessions["agent-500"]).toBeUndefined();
     expect(held.sessions["agent-501"]).toEqual(place);
@@ -240,10 +252,11 @@ describe("messageUpdates", () => {
       { id: 30, who: "stopped", text: "", truncated: false, at_ms: 7 },
     ]);
     expect(updates.map(({ update }) => [update.sessionUpdate, update.sessionUpdate === "user_message_chunk" || update.sessionUpdate === "agent_message_chunk" ? update.content.type : null])).toEqual([
-      ["user_message_chunk", "text"], ["user_message_chunk", "image"], ["user_message_chunk", "resource_link"], ["agent_message_chunk", "text"], ["user_message_chunk", "text"],
+      ["user_message_chunk", "text"], ["user_message_chunk", "image"], ["user_message_chunk", "resource_link"], ["agent_message_chunk", "text"], ["tool_call_update", null],
     ]);
     expect(updates[3]!.update).toMatchObject({ content: { text: "네…" }, _meta: { hide: { at_ms: 6 } } });
-    expect(updates[4]!.update).toMatchObject({ _meta: { hide: { origin: "interrupted" } } });
+    // The stop is the turn's end, as the thread's reader marks it.
+    expect(updates[4]!.update).toMatchObject({ _meta: { hide: { at_ms: 7, turn_end: { reason: "interrupted" } } } });
     expect(new Set(updates.map(({ id }) => id)).size).toBe(updates.length);
   });
 });
@@ -291,10 +304,32 @@ describe("agentSince", () => {
   // the agent; never from the last state change, which reads `쉬는 중 0초` right after the turn rests.
   it("counts a resting row from its last turn's start, for every agent alike", () => {
     for (const agent_kind of ["claude", "codex"]) {
-      const resting = { agent_kind, changed_at_unix_ms: 9_000, turn: { phase: "resting" as const, rested_start_unix_ms: 2_000, left } };
+      const resting = { agent_kind, group: "seen" as const, changed_at_unix_ms: 9_000, turn: { phase: "resting" as const, rested_start_unix_ms: 2_000, left } };
       expect(agentSince(resting)).toBe(2_000);
     }
-    expect(agentSince({ changed_at_unix_ms: 9_000, turn: { phase: "working", started_at_unix_ms: 5_000, left } })).toBe(5_000);
-    expect(agentSince({ changed_at_unix_ms: 9_000, turn: { phase: "resting", left } })).toBe(9_000);
+    expect(agentSince({ group: "working", changed_at_unix_ms: 9_000, turn: { phase: "working", started_at_unix_ms: 5_000, left } })).toBe(5_000);
+    expect(agentSince({ group: "seen", changed_at_unix_ms: 9_000, turn: { phase: "resting", left } })).toBe(9_000);
   });
+
+  // mission-131 (operator 2026-12-05 "맞춰줘"): a row's time is the desktop 태스크 row's. An approval waiting since 100 reads from
+  // then, not from its old turn's start; a read ask from when it was asked; a Mac that sends neither time counts from the turn.
+  it("counts a row from the moment the desktop's task row counts it from", () => {
+    const turn = { phase: "asking" as const, started_at_unix_ms: 5_000, left };
+    expect(agentSince({ group: "needs_you", changed_at_unix_ms: 9_000, turn, request_since_unix_ms: 8_000 })).toBe(8_000);
+    expect(agentSince({ group: "seen", read: true, changed_at_unix_ms: 9_000, turn, request_since_unix_ms: 8_000, revisit_since_unix_ms: 7_000 })).toBe(7_000);
+    expect(agentSince({ group: "working", changed_at_unix_ms: 9_000, turn, request_since_unix_ms: 8_000 })).toBe(5_000);
+    expect(agentSince({ group: "needs_you", changed_at_unix_ms: 9_000, turn })).toBe(5_000);
+  });
+});
+
+// mission-135: every kind the notice table shows a phone is drawn, by an agent's row or by one of its own lines.
+it("draws every kind the notice table shows a phone, as an agent's row or one of its own lines", () => {
+  const rows = new Set(["agent_turn", "device_agent_turn", "agent_done", "agent_working", "agent_resting"]);
+  const kinds = (table as unknown as { kinds: { kind: string; shows: Record<string, string | null> }[] }).kinds;
+  const shown = kinds.filter(({ shows }) => shows.phone !== null).map(({ kind }) => kind);
+  expect(shown.filter((kind) => !rows.has(kind) && !(kind in OWN_LINE_OF))).toEqual([]);
+  // A kind shown in the 미션 tab alone (a thread's mission, with-hide/hide issue 3802) is drawn there by `missionEntries`, which reads any
+  // item at a mission's place; it is no line of the agent list.
+  const tabOnly = kinds.filter(({ shows }) => shows.phone === null && shows.phone_missions !== null).map(({ kind }) => kind);
+  expect(tabOnly.filter((kind) => kind in OWN_LINE_OF)).toEqual([]);
 });

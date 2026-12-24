@@ -9,7 +9,7 @@
 import { expect, type ElectronApplication } from "@playwright/test";
 import { WebSocket } from "ws";
 import { startLoopbackRelay, type LoopbackRelay } from "../../web/e2e/loopback-relay";
-import { onLoopback, pairCandidates } from "./device-lan-fixture";
+import { onLoopback, openComputer, pairCandidates } from "./device-lan-fixture";
 import { connectHome, isolate, launch, screenshot, test } from "./fixture";
 import { finishNative } from "./native-teardown";
 
@@ -29,7 +29,8 @@ async function hostMobile(host: { origin: string; token: string }): Promise<{ qr
   return { qr: () => last?.qr, close: () => ws.terminate() };
 }
 
-test("another computer's screen shows its QR, and the code ends when it leaves the page", async () => {
+// @platform: another computer's screen is a sandboxed view the app draws in its own window, from a page and a socket that come over the peer link.
+test("another computer's screen shows its QR, and the code ends when it leaves the page", { tag: "@platform" }, async () => {
   const relay: LoopbackRelay = await startLoopbackRelay();
   const host = onLoopback(isolate({}, "phones-host"), "phones-host");
   host.env.HIDE_RELAY_URL = relay.url;
@@ -43,13 +44,8 @@ test("another computer's screen shows its QR, and the code ends when it leaves t
     await connectHome(guest);
     await pairCandidates(hostDaemon, guest);
     mobile = await hostMobile(hostDaemon);
-    const launched = await launch(guest.env);
-    app = launched.app;
-    const tile = launched.page.locator('[data-rail-tile="phones-host"]');
-    await expect(tile).toHaveAttribute("data-rail-connected", "true");
-    await tile.click();
-    await expect.poll(() => app!.context().pages().some((page) => page.url() === "hide-remote://phones-host/")).toBe(true);
-    const screen = app.context().pages().find((page) => page.url() === "hide-remote://phones-host/")!;
+    ({ app } = await launch(guest.env));
+    const screen = await openComputer(app, "phones-host");
     await screen.locator("[data-open-settings]").click();
     await screen.locator('[data-settings-tab="devices"]').click();
     const group = screen.locator('[data-mobile-tab="true"]');

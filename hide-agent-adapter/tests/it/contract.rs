@@ -379,7 +379,7 @@ fn generated_web_contract_and_logo_document_sources_are_current() {
                 row.id
             );
         }
-        let found = ["logos", "existing", "monogram"].into_iter().any(|group| {
+        let found = ["logos", "existing"].into_iter().any(|group| {
             logos[group]
                 .as_array()
                 .unwrap()
@@ -388,7 +388,7 @@ fn generated_web_contract_and_logo_document_sources_are_current() {
         });
         assert!(
             found,
-            "{}: missing logo/monogram manifest entry {}",
+            "{}: missing logo manifest entry {}",
             row.id, row.logo_id
         );
     }

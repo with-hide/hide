@@ -34,12 +34,12 @@ const rest = {
 } as unknown as SnapshotRest;
 const row = (number: number, overrides: Partial<MemoryRow> = {}): MemoryRow => ({
   number, title: `card ${number}`, kind: "rule", human_source_count: 1, provided_session_count: 2,
-  pull_count: 3, updated_at_unix_ms: Date.now(), verifying: false, promotion: null, ...overrides,
+  pull_count: 3, updated_at_unix_ms: Date.now(), verifying: false, promotion: null, stale: false, ...overrides,
 });
 const memory = (overrides: Partial<ProjectMemory> = {}): ProjectMemory => ({
   workspace_id: "p", unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
   rows: [row(3), row(7)], questions: [], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null,
-  expanded: null, search: null, ...overrides,
+  expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [], ...overrides,
 });
 
 describe("the Memory tab", () => {
@@ -75,7 +75,7 @@ describe("the Memory tab", () => {
   });
 
   /** The rail, which opens the front checkout's Project and wears Memory's dot, and the Memory tool, or the rail alone. */
-  async function render(project: ProjectMemory | null, tool: "memory" | "explorer" = "memory") {
+  async function render(project: ProjectMemory | null, tool: "memory" | "changes" = "memory") {
     const actions = createActions((event) => { events.push(event); return accepted; });
     await act(async () => {
       useShellStore.setState({ connection: "live", rest, memory: { project } });
@@ -109,17 +109,17 @@ describe("the Memory tab", () => {
   });
 
   it("opens the front Project's Memory from the rail whichever tool shows", async () => {
-    await render(memory({ questions: [{ kind: "failed", number: 7, title: "card 7", start_failure: null }] }), "explorer");
+    await render(memory({ questions: [{ kind: "failed", number: 7, title: "card 7", start_failure: null }] }), "changes");
     expect(sent("memory_open")).toEqual([{ workspace_id: "p" }]);
   });
 
   it("counts the front tab's desk on the rail while it shows as well as while it is folded (PRD lane-two-columns B2; lane-desk-pair-view D-29)", async () => {
-    const withViews = { ...rest, workspace_view: { ...(rest.workspace_view ?? {}), device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 2 }, tool: "explorer", document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", layout: { root: { area: { id: "a1", active: null, displays: [] } }, active_area: "a1", display_count: 2, limits: { max_view_areas: 6, max_split_depth: 3, max_displays: 32 } } } } as unknown as SnapshotRest;
+    const withViews = { ...rest, workspace_view: { ...(rest.workspace_view ?? {}), device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 2 }, tool: "changes", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", layout: { root: { area: { id: "a1", active: null, displays: [] } }, active_area: "a1", display_count: 2, limits: { max_view_areas: 6, max_split_depth: 3, max_displays: 32 } } } } as unknown as SnapshotRest;
     const actions = createActions((event) => { events.push(event); return accepted; });
     for (const view of ["documents", "none"] as const) {
       await act(async () => {
         useShellStore.setState({ connection: "live", rest: withViews, memory: { project: null } });
-        useUiStore.setState({ drawnLane: { mode: "overlay", view, tool: "explorer", stacked: false } });
+        useUiStore.setState({ drawnLane: { mode: "overlay", view, tool: "changes", explorer: false, stacked: false } });
         root.render(<TooltipProvider><ToolRail actions={actions} /></TooltipProvider>);
       });
       expect(container.querySelector('[data-lane-tool="documents"]')?.getAttribute("aria-pressed")).toBe(view === "documents" ? "true" : "false");
@@ -149,7 +149,7 @@ describe("the Memory tab", () => {
   });
 
   it("asks only whether a memory or its document is right, and leaves promotions to the 제안 tab (PRD hide-ai-suggestions D-02, B2)", async () => {
-    const document = { authority: "card_newer" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1 };
+    const document = { authority: "card_newer" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1, operator_line: null, document_sentence: null, replacement: null };
     await render(memory({
       rows: [row(3), row(7), row(9)],
       questions: [
@@ -176,7 +176,7 @@ describe("the Memory tab", () => {
   });
 
   it("keeps a memory on its way into the documents in the list with its line until merged", async () => {
-    const promotion = { state: "pr_open" as const, agent: null, pr_number: 1050, pr_url: "https://github.com/acme/one/pull/1050", target_path: "AGENTS.md", github_failure: null };
+    const promotion = { state: "pr_open" as const, agent: null, pr_number: 1050, pr_url: "https://github.com/acme/one/pull/1050", target_path: "AGENTS.md", github_failure: null, started_at_unix_ms: 1, pr_reference: null };
     await render(memory({ rows: [row(3, { promotion: { ...promotion, state: "running", pr_number: null } }), row(7, { promotion })] }));
     expect(container.querySelector("[data-memory-cards] [data-memory-running='3']")).not.toBeNull();
     // PR numbers stay plain digits.
@@ -187,7 +187,7 @@ describe("the Memory tab", () => {
   });
 
   it("checks every confirmed correction up to five, leaves an unanswered comparison unchecked, and applies the checked ones", async () => {
-    const document = (authority: "card_newer" | "ask", at: number) => ({ authority, document: "docs/TESTING.md", document_at_unix_ms: null, operator_at_unix_ms: at });
+    const document = (authority: "card_newer" | "ask", at: number) => ({ authority, document: "docs/TESTING.md", document_at_unix_ms: null, operator_at_unix_ms: at, operator_line: null, document_sentence: null, replacement: null });
     const confirmed = [1, 2, 3, 4, 5, 6].map((number) => ({ kind: "docs_disagree" as const, number, title: `card ${number}`, document: document("card_newer", number) }));
     await render(memory({ rows: [], questions: [...confirmed, { kind: "docs_disagree", number: 9, title: "card 9", document: document("ask", 99) }] }));
     const box = (number: number) => container.querySelector<HTMLButtonElement>(`[data-memory-select='${number}']`)!;
@@ -220,7 +220,7 @@ describe("the Memory tab", () => {
   });
 
   it("shows an unanswered comparison as the document's and the memory's sentence, and answers it", async () => {
-    const document = { authority: "ask" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1, document_sentence: "Keep the hook slow.", replacement: "Keep the hook under 100 ms." };
+    const document = { authority: "ask" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1, document_sentence: "Keep the hook slow.", replacement: "Keep the hook under 100 ms.", operator_line: null };
     await render(memory({ questions: [{ kind: "docs_disagree", number: 3, title: "card 3", document }] }));
     expect(container.querySelector("[data-memory-sides]")?.textContent).toBe("Doc:Keep the hook slow.Memory:Keep the hook under 100 ms.");
     expect(container.querySelector("[data-memory-open-batch]")).toBeNull();
@@ -229,7 +229,7 @@ describe("the Memory tab", () => {
   });
 
   it("discloses a whole question row while its checkbox and buttons act on their own", async () => {
-    const document = { authority: "card_newer" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1 };
+    const document = { authority: "card_newer" as const, document: "AGENTS.md", document_at_unix_ms: null, operator_at_unix_ms: 1, operator_line: null, document_sentence: null, replacement: null };
     await render(memory({ questions: [{ kind: "docs_disagree", number: 3, title: "card 3", document }] }));
     await click("[data-memory-select='3']");
     expect(sent("memory_expand")).toEqual([]);
@@ -241,9 +241,9 @@ describe("the Memory tab", () => {
   });
 
   it("names the program of a gitlab.com project's host when it could not say whether the promotion's pull request came", async () => {
-    await render(memory({ rows: [row(5, { promotion: { state: "unconfirmed", agent: null, pr_number: null, target_path: null, github_failure: "not_logged_in" } })] }));
+    await render(memory({ rows: [row(5, { promotion: { state: "unconfirmed", agent: null, pr_number: null, target_path: null, github_failure: "not_logged_in", started_at_unix_ms: 0, pr_url: null, pr_reference: null } })] }));
     const onGitlab = structuredClone(rest);
-    onGitlab.navigator!.workspaces![0]!.checkouts[0]!.github = { failure_category: "not_logged_in", available: false, loading: false, stale: false, last_success_at_unix_ms: null, host: GITLAB };
+    onGitlab.navigator!.workspaces![0]!.checkouts[0]!.github = { failure_category: "not_logged_in", available: false, loading: false, stale: false, last_success_at_unix_ms: null, host: GITLAB, unread_queries: [] };
     await act(async () => useShellStore.setState({ rest: onGitlab }));
     expect(container.querySelector("[data-memory-card='5'] [data-memory-unconfirmed]")?.textContent).toBe("Couldn't check for a PR·glab not logged in");
   });
@@ -251,10 +251,10 @@ describe("the Memory tab", () => {
   it("shows a promotion's agent and a merged card dimmed with its file", async () => {
     await render(memory({
       rows: [
-        row(7, { promotion: { state: "running", agent: { name: "memory-promote-m7", pane_id: "w1:p2" }, pr_number: null, target_path: null, github_failure: null } }),
-        row(8, { promotion: { state: "merged", agent: null, pr_number: 924, pr_url: "https://github.com/acme/one/pull/924", target_path: "AGENTS.md", github_failure: null } }),
-        row(4, { promotion: { state: "merged", agent: null, pr_number: 931, pr_url: "https://github.com/acme/one/pull/931", target_path: null, github_failure: null } }),
-        row(5, { promotion: { state: "unconfirmed", agent: null, pr_number: null, target_path: null, github_failure: "not_logged_in" } }),
+        row(7, { promotion: { state: "running", agent: { name: "memory-promote-m7", pane_id: "w1:p2" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null } }),
+        row(8, { promotion: { state: "merged", agent: null, pr_number: 924, pr_url: "https://github.com/acme/one/pull/924", target_path: "AGENTS.md", github_failure: null, started_at_unix_ms: 0, pr_reference: null } }),
+        row(4, { promotion: { state: "merged", agent: null, pr_number: 931, pr_url: "https://github.com/acme/one/pull/931", target_path: null, github_failure: null, started_at_unix_ms: 0, pr_reference: null } }),
+        row(5, { promotion: { state: "unconfirmed", agent: null, pr_number: null, target_path: null, github_failure: "not_logged_in", started_at_unix_ms: 0, pr_url: null, pr_reference: null } }),
       ],
     }));
     // GitHub could not say whether the gone agent's pull request came: a quiet
@@ -275,7 +275,7 @@ describe("the Memory tab", () => {
       rows: [
         row(3, { verifying: true }),
         row(7),
-        row(9, { verifying: true, promotion: { state: "running", agent: null, pr_number: null, target_path: null, github_failure: null } }),
+        row(9, { verifying: true, promotion: { state: "running", agent: null, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null } }),
       ],
     }));
     const mark = container.querySelector("[data-memory-card='3'] [data-memory-verifying]");
@@ -290,7 +290,7 @@ describe("the Memory tab", () => {
   });
 
   it("does not call cards already in repository documents a pending check", async () => {
-    await render(memory({ usable_cards: 0, rows: [row(3, { promotion: { state: "merged", agent: null, pr_number: 44, pr_url: "https://github.com/acme/one/pull/44", target_path: "AGENTS.md", github_failure: null } })] }));
+    await render(memory({ usable_cards: 0, rows: [row(3, { promotion: { state: "merged", agent: null, pr_number: 44, pr_url: "https://github.com/acme/one/pull/44", target_path: "AGENTS.md", github_failure: null, started_at_unix_ms: 0, pr_reference: null } })] }));
     expect(container.querySelector("[data-memory-empty]")).toBeNull();
     expect(container.textContent).toContain("In the file · not given to agents");
   });
@@ -319,15 +319,18 @@ describe("the Memory tab", () => {
 
   it("draws the budget reset in the viewer's timezone, including a different calendar day", async () => {
     const budget = memory({ usable_cards: 0, analysis: "check_budget_exhausted", check_resume_at_unix_ms: Date.UTC(2026, 9, 14), rows: [row(3, { verifying: true })] });
+    // The system's timezone is the process's, which a test file's thread cannot change: a format made with none named takes the viewer's.
+    const Format = Intl.DateTimeFormat;
+    const viewerIn = (timeZone: string) => vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (language, options) { return new Format(language, { timeZone, ...options }); } as typeof Format);
     try {
-      vi.stubEnv("TZ", "Asia/Seoul");
+      viewerIn("Asia/Seoul");
       await render(budget);
       expect(container.querySelector("[data-memory-checks]")?.textContent).toContain("October 14 at 9:00 AM");
-      vi.stubEnv("TZ", "America/Los_Angeles");
+      viewerIn("America/Los_Angeles");
       await render(budget);
       expect(container.querySelector("[data-memory-checks]")?.textContent).toContain("October 13 at 5:00 PM");
     } finally {
-      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
     }
   });
 
@@ -397,7 +400,7 @@ describe("the Memory tab", () => {
   it("offers a forgotten card back and a replaced text's undo by card number", async () => {
     await render(memory({
       forgotten: 9,
-      expanded: { number: 3, body: "new text", cited_paths: ["docs/TESTING.md"], sources: [{ provider_label: "Codex", at_unix_ms: 1, human: true }], previous: { body: "old text", changed_at_unix_ms: Date.now() } },
+      expanded: { number: 3, body: "new text", cited_paths: ["docs/TESTING.md"], sources: [{ provider_label: "Codex", at_unix_ms: 1, human: true }], previous: { body: "old text", changed_at_unix_ms: Date.now() }, changes: [] },
     }));
     expect(container.querySelector("[data-memory-forgotten]")?.textContent).toContain("m9 forgotten");
     await click("[data-memory-forgotten] button");

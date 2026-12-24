@@ -1,0 +1,361 @@
+# The repeat `repeat-count.yml` chose, run: the web specs through
+# `web-e2e.yml`, the unit test files under Vitest and the Rust modules under
+# nextest, each with no retry, and one verdict over what they completed.
+# `pr.yml` calls it once the web e2e lane's builds are made (`built-by`), so a
+# changed spec repeats on those and builds nothing; a hand run (`repeat.yml`)
+# is one shard that builds in place. docs/TESTING.md, "The repeat lane", owns
+# the rules.
+name: run the repeat
+
+on:
+  workflow_call:
+    inputs:
+      choice:
+        description: The outputs of `repeat-count.yml`, as JSON.
+        type: string
+        required: true
+      grep:
+        description: Playwright --grep filter, to repeat some tests of the named specs.
+        type: string
+        default: ''
+      built-by:
+        description: The `web-e2e.yml` lane of this run whose builds the web specs run on; empty builds in place.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: repeat web specs
+    if: fromJSON(inputs.choice).run-web == 'true'
+    uses: ./.github/workflows/web-e2e.yml
+    permissions:
+      contents: read
+    with:
+      lane: repeat-${{ fromJSON(inputs.choice).os }}
+      runner: ${{ fromJSON(inputs.choice).runner }}
+      # The count job's plan: as many shards as keep each at 300 s of
+      # recorded test time, the repeat cut into `repeat-parts` of them; a
+      # hand run is one shard.
+      shards: ${{ fromJSON(fromJSON(inputs.choice).web-shards) }}
+      repeat-expected: ${{ fromJSON(inputs.choice).web-expected }}
+      repeat-parts: ${{ fromJSON(fromJSON(inputs.choice).web-parts) }}
+      grep: ${{ inputs.grep }}
+      built-by: ${{ inputs.built-by }}
+      specs: ${{ fromJSON(inputs.choice).web }}
+      # The known flaky tests the count left out, which every shard leaves
+      # out of its listing and its run.
+      leave-out: ${{ fromJSON(inputs.choice).web-leave-out }}
+      repeat: ${{ fromJSON(inputs.choice).web-repeat }}
+
+  # One leg per system the unit files run on (`choose` in ci-repeat.py): a
+  # pull request's are Linux, and Windows for a file whose tests all declare
+  # it; a hand run's are the system it asked for. Each leg names its outputs
+  # by its system, so the legs do not overwrite each other's.
+  units:
+    name: repeat unit tests (${{ matrix.os }})
+    if: fromJSON(inputs.choice).run-units == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(fromJSON(inputs.choice).units-legs) }}
+    # The unit and Rust budget's 200 runs of a unit test file, after the install and the build.
+    timeout-minutes: 40
+    outputs:
+      completed-linux: ${{ steps.report.outputs.completed-linux }}
+      completed-macos: ${{ steps.report.outputs.completed-macos }}
+      completed-windows: ${{ steps.report.outputs.completed-windows }}
+      repeat-linux: ${{ steps.list.outputs.repeat-linux }}
+      repeat-macos: ${{ steps.list.outputs.repeat-macos }}
+      repeat-windows: ${{ steps.list.outputs.repeat-windows }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line endings as committed
+        # Windows checks out with CRLF by default, which would make the unit
+        # tests report line endings instead of code.
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+      - uses: pnpm/action-setup@v6
+        timeout-minutes: 5
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        timeout-minutes: 5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      # The relay WebAssembly's binding tool, which the web scripts build with.
+      - uses: ./.github/actions/relay-tools
+        with:
+          save: false
+      - name: Install dependencies
+        timeout-minutes: 10
+        run: bash scripts/verify-web.sh install
+      - name: Build the relay WebAssembly the unit tests import
+        # `web`'s `test` script builds this too, through `prepare:relay`, but
+        # every iteration would then pay for it again. Built once here, the
+        # per-iteration runs find it up to date.
+        timeout-minutes: 10
+        run: bash scripts/build-relay-wasm.sh
+      - name: List the unit tests on this system
+        # This system's own Vitest lists the leg's files, so a test declared
+        # for another system is not counted, and a file that lists none fails
+        # the leg here. The repeat is the count's, or, for a leg the count
+        # could not list (`repeat` 0), the one this listing's tests get.
+        id: list
+        timeout-minutes: 10
+        env:
+          FILES: ${{ toJSON(matrix.files) }}
+          OS: ${{ matrix.os }}
+          REPEAT: ${{ matrix.repeat }}
+        run: python3 scripts/ci-repeat.py units-plan --units "$FILES" --system "$OS" --repeat "$REPEAT"
+      - name: Repeat the unit tests
+        # `--retry=0` over the suites' one retry, so one failed run fails the
+        # job. A package's files run together, as its suite runs them, `REPEAT`
+        # times, and the report below proves the completed runs.
+        timeout-minutes: 30
+        env:
+          PLAN: ${{ steps.list.outputs.units-plan }}
+          REPEAT: ${{ steps.list.outputs.repeat }}
+        run: |
+          set -euo pipefail
+          case "$REPEAT" in ''|*[!0-9]*|0) echo "repeat must be a positive number, not '$REPEAT'" >&2; exit 1 ;; esac
+          python3 scripts/ci-repeat.py units-lines --plan "$PLAN" > "$RUNNER_TEMP/units.txt"
+          rm -f "$RUNNER_TEMP"/junit-*.xml "$RUNNER_TEMP/units-failed.txt"
+          # Vitest has no `--repeat-each`: repetition is a `test()` option, not
+          # a flag, so each iteration is one run and writes its own report. One
+          # run holds all of a package's files: a run of each file apart spent
+          # seven seconds on starting, so 54 files took 19 minutes. `--retry=0`
+          # over any configured retry, so one failed run fails.
+          #
+          # A failed run does not end the loop: every iteration still runs, so
+          # the report below sees the whole repeat and names each failure.
+          # This step's own exit status is not the verdict; the next one is,
+          # and it reads the iterations that exited non-zero from a file, so
+          # one that wrote no failing report (killed, or failing before any
+          # test) still fails the job.
+          while IFS=$'\t' read -r -a line; do
+            package="${line[0]}"
+            files=("${line[@]:1}")
+            for iteration in $(seq 1 "$REPEAT"); do
+              echo "::group::$package, ${#files[@]} files, iteration $iteration of $REPEAT"
+              # The package's own `test` script, which builds what the tests
+              # import (the relay WebAssembly) before the files run.
+              bash scripts/verify-web.sh "$package" test --retry=0 "${files[@]}" \
+                --reporter=junit "--outputFile=$RUNNER_TEMP/junit-$package.$iteration.xml" \
+                || { echo "::error title=Failed run::the $package files failed on iteration $iteration of $REPEAT"
+                     echo "$package iteration $iteration" >> "$RUNNER_TEMP/units-failed.txt"; }
+              echo "::endgroup::"
+            done
+          done < "$RUNNER_TEMP/units.txt"
+      - name: Report completed unit runs
+        id: report
+        timeout-minutes: 2
+        # A run that failed fails here even when the loop above went on: the
+        # reports name it, and a package that failed every iteration reports no
+        # completed run at all.
+        env:
+          OS: ${{ matrix.os }}
+          REPEAT: ${{ steps.list.outputs.repeat }}
+        run: |
+          python3 scripts/ci-repeat.py report --junit "$RUNNER_TEMP"/junit-*.*.xml --leg "$OS"
+          python3 scripts/check-stress-report.py --junit "$RUNNER_TEMP"/junit-*.*.xml --repeat "$REPEAT"
+          if [ -s "$RUNNER_TEMP/units-failed.txt" ]; then
+            echo "these iterations exited non-zero:" >&2
+            cat "$RUNNER_TEMP/units-failed.txt" >&2
+            exit 1
+          fi
+
+  rust:
+    name: repeat Rust tests (${{ fromJSON(inputs.choice).os }})
+    if: fromJSON(inputs.choice).run-rust == 'true'
+    runs-on: ${{ fromJSON(inputs.choice).runner }}
+    # The budget's 200 runs, after a hand run's build of the changed crates' tests.
+    timeout-minutes: 90
+    outputs:
+      completed: ${{ steps.report.outputs.completed }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+      # hide-agent-hooks runs Pi's and omp's extension under Node in its
+      # tests, and the pane holder's screen tests draw on a headless xterm
+      # under Node.
+      - uses: pnpm/action-setup@v6
+        timeout-minutes: 5
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        timeout-minutes: 5
+        with:
+          node-version: 22
+      - name: Install the real shells
+        # The same shells as the `rust` lane, from the cached packages
+        # (.github/actions/apt-install); macOS has its own.
+        if: runner.os == 'Linux'
+        timeout-minutes: 7
+        uses: ./.github/actions/apt-install
+        with:
+          packages: zsh fish tcsh csh
+          minutes: 4
+      - name: Install the holder tests' xterm
+        timeout-minutes: 3
+        run: bash scripts/verify-web.sh install holder
+      - name: Fetch the pinned ConPTY runtime
+        # A Windows holder runs on it, and the holder tests start one: without
+        # it every `hide-holder::it` test stops in its fixture naming the
+        # variable, before it reaches the test it was repeated for (run
+        # 43658081062 failed all 15 of the `records` module this way). The
+        # preparation step below does this for a plan that names an ignored
+        # test; a hand run of an ordinary module never reaches it, so the
+        # runtime is fetched here too, for every repeated module on Windows
+        # and not for one crate's name. The package is 1.7 MB (a cache keyed
+        # by its digest, `scripts/fetch-conpty.py`) and `wsl-device.yml` reads
+        # it the same way.
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        env:
+          HIDE_HOLDER_CONPTY: ${{ runner.temp }}\holder-conpty
+        run: python scripts/fetch-conpty.py --out "$HIDE_HOLDER_CONPTY"
+      # A hand run builds here, on the workspace set another lane saves
+      # (docs/BUILD.md, "CI's Rust caches"); a pull request's tests come built.
+      - uses: ./.github/actions/rust-cache
+        if: fromJSON(inputs.choice).rust-archived != 'true'
+        timeout-minutes: 5
+        with:
+          set: workspace
+          save: false
+      - uses: ./.github/actions/vt-cache
+        if: fromJSON(inputs.choice).rust-archived != 'true'
+        timeout-minutes: 5
+        with:
+          save: false
+      - name: Install cargo-nextest
+        timeout-minutes: 3
+        run: bash scripts/install-nextest.sh
+      - name: Fetch the tests the count job built
+        if: fromJSON(inputs.choice).rust-archived == 'true'
+        uses: actions/download-artifact@v8
+        timeout-minutes: 5
+        with:
+          name: rust-repeat-tests
+          path: ${{ runner.temp }}/rust-repeat
+      - name: Install the pinned toolchain once
+        # An archived plan builds nothing, so no `rust-cache` step runs the
+        # first `rustc` call that makes rustup install the version
+        # `rust-toolchain.toml` pins. A test whose fixture compiles a program
+        # (`hide-host`'s stand-in Git) then makes that first call itself, several
+        # at once, and they race rustup's download ("could not rename
+        # 'downloaded' file", runs 46546728024 and 46555508902). One call here
+        # installs it before any test starts.
+        if: fromJSON(inputs.choice).rust-archived == 'true'
+        timeout-minutes: 5
+        run: rustc --version
+      - name: Repeat the Rust tests
+        # `--retries 0` over the `ci` profile's one retry, so one failed run
+        # fails the job. The count job expands a file under `src` that lists no
+        # test of its own to its whole target, and a PR helper or all-ignored
+        # module to its crate's whole `it` binary. Once chosen, a plan that
+        # runs no test fails on a PR as on a hand run.
+        #
+        # A hand run of a module nobody changes - a test marked `#[ignore]`
+        # that needs the built pane holder - is proved here too: the plan
+        # names the flag that runs it and the holder it starts, and only that
+        # selection pays for building the holder.
+        timeout-minutes: 75
+        env:
+          PLAN: ${{ fromJSON(inputs.choice).rust-plan }}
+          REPEAT: ${{ fromJSON(inputs.choice).repeat }}
+          ARCHIVED: ${{ fromJSON(inputs.choice).rust-archived }}
+          # The runtime the step above fetched, for the holder tests that
+          # start a pane on it (`hide-holder/tests/it/support.rs`). An empty
+          # value on another system is what those tests read there anyway.
+          HIDE_HOLDER_CONPTY: ${{ runner.temp }}\holder-conpty
+        run: |
+          set -euo pipefail
+          case "$REPEAT" in ''|*[!0-9]*|0) echo "repeat must be a positive number, not '$REPEAT'" >&2; exit 1 ;; esac
+          # Only reports from this execution can prove completed work.
+          rm -f target/nextest/ci/junit*.xml
+          python3 scripts/ci-repeat.py plan-lines --plan "$PLAN" > "$RUNNER_TEMP/filters.txt"
+          # `ci-repeat.py`'s UNIT_SEPARATOR, which `read` never folds as it
+          # folds tabs, so an empty filterset keeps its field.
+          while IFS=$'\x1f' read -r package test expression run_ignored archive; do
+            echo "::group::$package $test ${expression:-whole target} x $REPEAT ${run_ignored:+($run_ignored)}"
+            filter=()
+            if [ -n "$expression" ]; then filter=(-E "$expression"); fi
+            if [ "$ARCHIVED" = true ]; then
+              # The archive holds this target's tests and nothing else
+              # (`rust_archive`), and an archive run builds nothing and takes
+              # no package or target flag; the filterset picks the modules.
+              target=(--archive-file "$RUNNER_TEMP/rust-repeat/$archive")
+            else
+              case "$test" in
+                it) target=(-p "$package" --test it) ;;
+                lib) target=(-p "$package" --lib) ;;
+                bin) target=(-p "$package" --bins) ;;
+                *) echo "unknown Rust target '$test'" >&2; exit 1 ;;
+              esac
+            fi
+            # Only the plan's own decision adds the flag: an ignored test runs
+            # only when it is asked for, and the plan asked only where every
+            # test it counted is ignored (docs/TESTING.md, "The repeat lane").
+            ignored=()
+            if [ -n "$run_ignored" ]; then
+              ignored=(--run-ignored "$run_ignored")
+              # An ignored test is one that needs something prepared: the same
+              # preparation `pr.yml`'s own ignored step makes, in one script so
+              # the two cannot drift (the built pane holder and the shells
+              # those tests start). It runs twice at most in a leg, and only
+              # where the plan asked for an ignored test.
+              . scripts/prepare-ignored-tests.sh
+            fi
+            # `--stress-count` exits 0 when the last iteration passed, so this
+            # run's summary is kept and read below: an earlier iteration that
+            # failed is a failed repeat the exit status does not show.
+            #
+            # nextest writes that summary to standard error, so both streams
+            # are kept: teeing only standard output left the log without a
+            # summary on a run where all 20 iterations passed, and the report
+            # step below failed it as unproven (run 43658075817, "the log holds
+            # no stress summary"). `remote-mailbox.yml` and `wsl-device.yml`
+            # already read their repeated runs this way.
+            bash scripts/verify-cargo.sh nextest --profile ci --retries 0 --stress-count "$REPEAT" --no-tests=fail "${target[@]}" ${filter[@]+"${filter[@]}"} ${ignored[@]+"${ignored[@]}"} \
+              2>&1 | tee -a "$RUNNER_TEMP/nextest.log"
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/filters.txt"
+      - name: Report completed Rust runs
+        id: report
+        timeout-minutes: 2
+        # A failed iteration fails the lane here even when nextest's exit
+        # status did not (`scripts/check-stress-report.py`).
+        run: |
+          python3 scripts/ci-repeat.py report --junit target/nextest/ci/junit*.xml
+          python3 scripts/check-stress-report.py --junit target/nextest/ci/junit*.xml \
+            --summary "$RUNNER_TEMP/nextest.log" --repeat "${{ fromJSON(inputs.choice).repeat }}"
+
+  verdict:
+    name: every chosen test ran
+    needs: [web, units, rust]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 2
+      - name: Require completed runs from every chosen leg
+        timeout-minutes: 2
+        env:
+          CHOICE: ${{ inputs.choice }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci-repeat.py verdict

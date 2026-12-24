@@ -1,14 +1,12 @@
+import type { AgentLayoutSnapshot } from "./generated/snapshot";
 import { translate } from "./i18n/client";
 import { adjacentInOrder, areaSentence, locateDisplay, moveLabel, neighbourArea, resizeTarget, splitEligibility, splitLabel, type AreaLayout, type AreaWords, type Edge, type Geometry, type LayoutSizes } from "./areaLayout";
 import type { MenuEntry } from "./components/entry-menu";
 
 export type AgentItem = { id: string };
-/** A tab group; `role` marks a group Hide keeps for one of its surfaces (`desk`), found by it and never by its name. */
-export type AgentGroup = { id: string | null; name: string | null; tabs: string[]; role?: "desk" | null };
-export type AgentStartReceipt = { request_id: string; group_id: string | null; area_id: string; draft_tab_id: string | null; live_tab_id: string | null; pane_id: string | null; add_pane: boolean; state: "pending" | "failed" | "ready"; agent_kind: string | null; agent_phase: string | null };
-export type CheckoutAgentGroups = { selected: string | null; groups: AgentGroup[]; drafts: string[]; start_receipts?: AgentStartReceipt[] };
 export type AgentStartTarget = { group_id: string | null; area_id: string; tab_id: string | null; add_pane: boolean };
-export type AgentLayout = AreaLayout<AgentItem> & { waiting?: number; canvases: Record<string, string>; group_id?: string | null; groups?: AgentGroup[]; drafts?: string[]; can_undo_group?: boolean; start_receipts?: AgentStartReceipt[] };
+/** What the Agent areas' rules read of the core's layout: its tree by the tabs' ids, and the groups' state where they draw it. */
+export type AgentLayout = AreaLayout<AgentItem> & Pick<AgentLayoutSnapshot, "canvases"> & Partial<Pick<AgentLayoutSnapshot, "waiting" | "group_id" | "groups" | "drafts" | "can_undo_group" | "start_receipts">>;
 export const AGENT_WORDS: AreaWords = { kind: "agent" };
 export const remoteGroupReason = () => translate("panes.agent.remoteGroupReason");
 const EDGES: Edge[] = ["right", "left", "up", "down"];

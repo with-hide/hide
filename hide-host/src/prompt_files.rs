@@ -150,7 +150,7 @@ mod tests {
     fn a_prompt_file_is_private_and_replaced_by_its_start() {
         let root = tempfile::tempdir().unwrap();
         let state = Some(root.path());
-        let text = "한글 첫 지시\u{2028}둘째 줄";
+        let text = "한글 첫 지시\n둘째 줄";
         let path = write_file(state, "start-1", text).unwrap();
         let path = hide_platform::path::from_wire(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);

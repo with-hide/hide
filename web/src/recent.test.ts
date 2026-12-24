@@ -63,7 +63,7 @@ function session(checkoutId: string, tabId: string, displays: ViewDisplaySnapsho
       path: front.path,
       open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: null,
       document_width: null,
-      explorer_width: null,
+      explorer: false,
       panel_width: null,
       lane_called: 0,
       lane_calls: 0, lane_called_side: "view",

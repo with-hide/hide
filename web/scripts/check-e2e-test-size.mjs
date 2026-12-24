@@ -6,7 +6,9 @@
 //   node check-e2e-test-size.mjs <e2e dir> --report         print every test's size, largest first
 //
 // Run from the package that owns the directory (web or desktop); TypeScript is resolved from there.
-// A test is `test("title", ...)` at any depth in a `*.spec.ts` of the directory.
+// Which calls declare a test, and the lines each spans, is `testCalls` in e2e-test-lines.mjs, the
+// one reader the repeat lane reads too. The budget holds each bare `test("title", ...)` of them, at
+// any depth in a `*.spec.ts` of the directory, keyed by its literal title as the baseline is.
 // Size is the line span of that call and the number of `expect`, `expect.soft` and `expect.poll` calls inside it.
 // Assertions made in a helper the test calls are not counted, which is why the line limit sits beside the expect limit.
 //
@@ -17,6 +19,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { testCalls } from "./e2e-test-lines.mjs";
 
 const ts = createRequire(path.resolve("package.json"))("typescript");
 const LIMIT = { lines: 120, expect: 40 };
@@ -38,29 +41,20 @@ function isExpect(node) {
 
 function measure(file) {
   const source = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
-  const found = [];
   const seen = new Map();
-  const visit = (node) => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "test") {
-      const [title] = node.arguments;
-      if (title && (ts.isStringLiteral(title) || ts.isNoSubstitutionTemplateLiteral(title))) {
-        const start = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        const end = source.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
-        let expects = 0;
-        const count = (inner) => {
-          if (isExpect(inner)) expects += 1;
-          ts.forEachChild(inner, count);
-        };
-        ts.forEachChild(node, count);
-        const n = (seen.get(title.text) ?? 0) + 1;
-        seen.set(title.text, n);
-        found.push({ key: `${path.basename(file)}::${title.text}${n > 1 ? ` #${n}` : ""}`, line: start, lines: end - start + 1, expect: expects });
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
+  return testCalls(ts, source).flatMap(({ call, modifier, start, end }) => {
+    const [title] = call.arguments;
+    if (modifier !== null || !(ts.isStringLiteral(title) || ts.isNoSubstitutionTemplateLiteral(title))) return [];
+    let expects = 0;
+    const count = (inner) => {
+      if (isExpect(inner)) expects += 1;
+      ts.forEachChild(inner, count);
+    };
+    ts.forEachChild(call, count);
+    const n = (seen.get(title.text) ?? 0) + 1;
+    seen.set(title.text, n);
+    return [{ key: `${path.basename(file)}::${title.text}${n > 1 ? ` #${n}` : ""}`, line: start, lines: end - start + 1, expect: expects }];
+  });
 }
 
 const tests = fs.readdirSync(directory).filter((name) => name.endsWith(".spec.ts")).sort().flatMap((name) => measure(path.join(directory, name)));

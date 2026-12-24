@@ -88,12 +88,15 @@ pub fn place(source: &Path, at: &Path, environment: &Environment) -> Result<()> 
 }
 
 /// Writes at `making` a stripped copy of `source`, ad-hoc signed on macOS.
+/// `strip` writes the copy itself: stripping a copy made first wrote the
+/// whole debug program to the disk for nothing, and on a runner whose disk
+/// was busy `strip` then waited past `successful`'s bound for those bytes
+/// (with-hide/hide#3936).
 fn make(source: &Path, making: &Path, environment: &Environment) -> Result<()> {
-    byte_copy(source, making)?;
-    fs::set_permissions(making, fs::Permissions::from_mode(0o755))?;
     let mut strip = environment.command("/usr/bin/strip");
-    strip.arg(making);
+    strip.arg("-o").arg(making).arg(source);
     successful(strip)?;
+    fs::set_permissions(making, fs::Permissions::from_mode(0o755))?;
     #[cfg(target_os = "macos")]
     {
         let mut sign = environment.command("/usr/bin/codesign");
@@ -141,6 +144,20 @@ fn byte_copy(from: &Path, to: &Path) -> Result<()> {
         &mut File::open(from).with_context(|| format!("{}", from.display()))?,
         &mut File::create_new(to).with_context(|| format!("{}", to.display()))?,
     )?;
+    Ok(())
+}
+
+/// Puts the shipped build in `programs` in its version folder under `root`, a
+/// device's install root, with the product's own writer, so the device holds
+/// every file of it before its core first connects. Its helper is started
+/// once there (docs/TESTING.md, Writing a Rust test, rule 8), so the link's
+/// own start of it pays no first check of the file.
+pub fn hold(programs: &Path, root: &Path) -> Result<()> {
+    use hide_node::ssh::host::HelperPackages;
+    let helper = HelperPackages::new(Some(programs.to_path_buf()), hided::cli::RELEASE)
+        .install_here(root)
+        .map_err(anyhow::Error::msg)?;
+    crate::stand_ins::ready_with_args(&helper, &["node", "--version"]);
     Ok(())
 }
 

@@ -27,8 +27,8 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
     await expect(sheet.locator('[data-settings-nav-group="app"]')).toHaveText(/^App/);
     await expect(sheet.locator('[data-settings-nav-group="app"] [data-settings-tab]')).toHaveText(["General", "Notifications", "Usage", "Devices", "Shortcuts"]);
     await expect(sheet.locator('[data-settings-nav-group="machine"]')).toHaveText(/^This (Mac|PC|computer)/);
-    await expect(sheet.locator('[data-settings-nav-group="machine"] [data-settings-tab]')).toHaveText(["Agents", "Models by purpose", "Skills & MCP", "Hide AI", "Mission", "Bots", "Remote repositories", "Labs"]);
-    await expect(sheet.locator("[data-settings-tab]")).toHaveText(["General", "Notifications", "Usage", "Devices", "Shortcuts", "Agents", "Models by purpose", "Skills & MCP", "Hide AI", "Mission", "Bots", "Remote repositories", "Labs", "About", "Privacy"]);
+    await expect(sheet.locator('[data-settings-nav-group="machine"] [data-settings-tab]')).toHaveText(["Agents", "Models by purpose", "Skills & MCP", "Hide AI", "Mission", "Bots", "Remote repositories"]);
+    await expect(sheet.locator("[data-settings-tab]")).toHaveText(["General", "Notifications", "Usage", "Devices", "Shortcuts", "Agents", "Models by purpose", "Skills & MCP", "Hide AI", "Mission", "Bots", "Remote repositories", "About", "Privacy"]);
     const tabs = sheet.locator("[data-settings-tab]");
     const githubBox = (await sheet.locator('[data-settings-tab="github"]').boundingBox())!;
     const aboutBox = (await sheet.locator('[data-settings-tab="about"]').boundingBox())!;
@@ -58,9 +58,9 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
     await expect(sheet.locator("[data-kind-help]")).toHaveCount(0);
     await sheet.locator('[data-settings-tab="general"]').click();
 
-    // General keeps Appearance, then Opening; the usage switch has its own Privacy page.
+    // General keeps Appearance, Sidebar, then Opening; the usage switch has its own Privacy page.
     const appearance = sheet.locator('[data-settings-group="appearance"]');
-    expect(await sheet.locator("[data-settings-page] [data-settings-group]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-settings-group")))).toEqual(["appearance", "opening"]);
+    expect(await sheet.locator("[data-settings-page] [data-settings-group]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-settings-group")))).toEqual(["appearance", "sidebar", "opening"]);
     // A store that never chose opens a clicked link in Hide.
     const opening = sheet.locator('[data-settings-group="opening"] [data-link-open-choice]');
     await expect(opening).toHaveAttribute("data-link-open-choice", "hide");
@@ -238,7 +238,7 @@ test("General and About read without sideways scrolling in Korean and English, l
       const pages = sheet.locator("[data-settings-page-list]");
       expect(await pages.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
       await sheet.locator('[data-settings-tab="general"]').focus();
-      for (const name of ["general", "notifications", "usage", "devices", "shortcuts", "agents", "delegation", "skills", "hideAi", "conductor", "externalTools", "github", "labs", "about", "privacy"]) {
+      for (const name of ["general", "notifications", "usage", "devices", "shortcuts", "agents", "delegation", "skills", "hideAi", "conductor", "bots", "github", "about", "privacy"]) {
         const tab = sheet.locator(`[data-settings-tab="${name}"]`);
         await expect(tab).toBeFocused();
         await expect(tab).toBeInViewport({ ratio: 1 });

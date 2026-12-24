@@ -16,7 +16,6 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -24,7 +23,8 @@ use serde_json::json;
 use super::jobs::DeskHandle;
 use crate::desk::bots::{BotMemory, DEFAULT_BOT, FolderRefused};
 use crate::latest_file::{DISK_WAIT, Written};
-use crate::model::MemoryAction;
+use crate::model::{DeskBotMemoryProblem, MemoryAction};
+use crate::recover::Resident;
 
 /// Pictures waiting to be removed, at most; past it the oldest is left
 /// and said in the log, since a picture left among Desk's sent files is
@@ -88,7 +88,7 @@ pub(super) struct BotFiles {
 struct FileWorker {
     places: Option<Arc<Places>>,
     shared: Arc<Shared>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    worker: Mutex<Option<Resident>>,
 }
 
 impl BotFiles {
@@ -178,10 +178,7 @@ impl FileWorker {
             let _ = finished.join();
         }
         let shared = Arc::clone(&self.shared);
-        match std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || work(&shared, &places, turn))
-        {
+        match Resident::spawn(name, move || work(&shared, &places, turn)) {
             Ok(handle) => {
                 queue.active = true;
                 *worker = Some(handle);
@@ -205,7 +202,7 @@ impl Drop for FileWorker {
         // let go last may be dropped on the worker itself, which then ends
         // on its own.
         if let Some(worker) = worker
-            && worker.thread().id() != std::thread::current().id()
+            && !worker.is_current()
         {
             let _ = worker.join();
         }
@@ -300,7 +297,7 @@ fn copy_turn(places: &Places, bot: &str) {
 pub(super) enum Switched {
     On(BotMemory),
     Off,
-    Refused(&'static str),
+    Refused(DeskBotMemoryProblem),
     Failed(String),
     Moved,
 }
@@ -328,7 +325,7 @@ fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
     let real = match crate::desk::bots::memory_folder(&places.desk, bot) {
         Ok(Some(real)) => real,
         Ok(None) | Err(FolderRefused::NotOwn(_)) => {
-            return Err(Switched::Refused("desk_bot_memory_not_own"));
+            return Err(Switched::Refused(DeskBotMemoryProblem::NotOwn));
         }
         Err(FolderRefused::Failed(error)) => return Err(Switched::Failed(error)),
     };
@@ -340,7 +337,7 @@ fn identify(places: &Places, bot: &str) -> Result<BotMemory, Switched> {
     )
     .map_err(Switched::Failed)?;
     if identity.kind != hide_project::ProjectKind::Folder || identity.root != real {
-        return Err(Switched::Refused("desk_bot_memory_not_own"));
+        return Err(Switched::Refused(DeskBotMemoryProblem::NotOwn));
     }
     let memory = BotMemory {
         id: identity.id,

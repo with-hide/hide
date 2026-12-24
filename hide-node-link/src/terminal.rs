@@ -6,8 +6,9 @@
 //! without passing the core. The core decides which panes attach and keeps
 //! the facts it projects; it says so with [`TerminalControl`] and hears what
 //! happened as [`TerminalReport`]. Neither carries a key or a frame's bytes,
-//! except the few writes the core itself makes (a click's mouse report, a
-//! pasted attachment's paths).
+//! except the few writes the core itself makes (a pasted attachment's
+//! paths). A screen's wheel and pointer events are controls too, but reach
+//! the node from the screen, beside the core, as its keys do.
 //!
 //! Pane ids here are the node's own: a device's node knows its panes by its
 //! the engine's ids, and the screen side scopes them to the device.
@@ -95,7 +96,10 @@ pub enum TerminalControl {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
-    /// A wheel for a controlled pane.
+    /// A wheel of signed lines, up positive, from a screen or from the core's
+    /// find moving to a match. One for a pane whose session is not open yet
+    /// is held by its node, joined with those before it, and written when the
+    /// session opens, in order with the keys held there.
     Scroll {
         pane: String,
         lines: i32,
@@ -106,9 +110,10 @@ pub enum TerminalControl {
         #[serde(default)]
         modifiers: u8,
     },
-    /// A pointer event for a controlled pane over its zero-based cell, which
-    /// the pane's holder reports in the program's mouse mode or drops when
-    /// the program tracks none.
+    /// A pointer event over a pane's zero-based cell, which the pane's holder
+    /// reports in the program's mouse mode or drops when the program tracks
+    /// none. A pane with no open session, or one closing, drops it: a pointer
+    /// event is a gesture of the moment, never kept for later.
     Mouse {
         pane: String,
         action: MouseAction,
@@ -199,8 +204,6 @@ pub enum TerminalReport {
         #[serde(flatten)]
         state: PaneTerminalState,
     },
-    /// The first frame of a session reached the screen.
-    FirstFrame { pane: String, generation: u64 },
     /// The frame a [`TerminalControl::WatchFrame`] waited for.
     FrameShown { pane: String, at_unix_ms: u64 },
     /// The operator typed into the pane. `at_unix_ms` is when the last key
@@ -437,6 +440,17 @@ pub trait TerminalNode: Send + Sync {
     /// reported, never written elsewhere.
     fn type_into(&self, target: KeyTarget, input: ScreenInput, typed_at_unix_ms: u64);
 
+    /// Hands `text` to the node of a guest's `pane` on this machine to type
+    /// as a prompt for its `agent` (the agent's kind, empty when none is
+    /// known), then Enter once the prompt's gap has passed, as one
+    /// submission ([`crate::prompt`]): a `hide pane send` with text and
+    /// Enter into a pane no engine of this machine's core holds. False when
+    /// nothing here took it: only a guest's tap does, since a pane of an
+    /// engine is typed into through it.
+    fn type_prompt(&self, _pane: &str, _agent: &str, _text: Vec<u8>) -> bool {
+        false
+    }
+
     /// The grid the screen draws the pane at; `new_view` is a view that has
     /// nothing drawn yet and needs a full frame.
     fn view(&self, pane: &str, size: GridSize, new_view: bool);
@@ -487,6 +501,16 @@ pub trait TerminalRoutes: TerminalNode {
     /// node speaks an older protocol, or its terminal service did not
     /// start): its panes say so until a link with terminals is installed.
     fn terminals_unstarted(&self, device: &str, reason: &str);
+    /// The core moved the keyboard, or the operator chose where it is: no key
+    /// typed before now says where it is any more. Called under the core's
+    /// lock, and a screen sends its next key only once its move was taken, so
+    /// a key [`TerminalRoutes::typed_since_move`] answers for is a later one.
+    fn keyboard_moved(&self);
+    /// Whether the last key a screen typed since the keyboard last moved
+    /// went to `pane`. A node's word that a key moved the keyboard
+    /// ([`TerminalReport::Input`]) can reach the core after a later move, so
+    /// this, not when the word arrives, says which of the two came last.
+    fn typed_since_move(&self, pane: &str) -> bool;
 }
 
 impl TerminalReport {
@@ -494,7 +518,6 @@ impl TerminalReport {
     pub fn pane_mut(&mut self) -> Option<&mut String> {
         match self {
             Self::State { pane, .. }
-            | Self::FirstFrame { pane, .. }
             | Self::FrameShown { pane, .. }
             | Self::Input { pane, .. }
             | Self::Error { pane, .. }
@@ -507,7 +530,7 @@ impl TerminalReport {
     }
 
     /// Whether the two reports are about the same subject: a pane's state,
-    /// first frame, shown frame or keys, one kind of a pane's error or note,
+    /// shown frame or keys, one kind of a pane's error or note,
     /// a creation's discard, or a paste's refused input or result. Of two
     /// waiting about one subject, the later says what its reader still
     /// needs ([`TerminalReport::superseded_by`]); a queue past its cap keeps
@@ -516,7 +539,6 @@ impl TerminalReport {
         match (self, other) {
             (Self::InputPermit { ticket: a, .. }, Self::InputPermit { ticket: b, .. }) => a == b,
             (Self::State { pane: a, .. }, Self::State { pane: b, .. })
-            | (Self::FirstFrame { pane: a, .. }, Self::FirstFrame { pane: b, .. })
             | (Self::FrameShown { pane: a, .. }, Self::FrameShown { pane: b, .. })
             | (Self::Input { pane: a, .. }, Self::Input { pane: b, .. })
             | (

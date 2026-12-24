@@ -2,17 +2,16 @@
 // The waiting line on the phone (PRD desk-queue D-11, B32, B33): a computer whose hello says `queue` sends the open detail's
 // waiting words, takes ✕, 보내기, 이어 보내기, 모두 지우기 and 되돌리기 on them, and ■ while the agent works; one before it shows neither.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
+importPhoneApp();
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -42,14 +41,13 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const container = document.createElement("div");
   // In the document, so a click on send submits its form as a finger's does.
   document.body.append(container);
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -59,6 +57,8 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...hello });
   await serve({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed }] }], devices: [], interface_language: "en", color_theme: null });
   await act(async () => root.render(<App />));
+  // Its row stands in 쉬는 중, on the 에이전트 tab (mission-131).
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="agents"]')!.click());
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   const field = () => container.querySelector<HTMLInputElement | HTMLTextAreaElement>("[data-phone-reply]")!;
   const type = (text: string) =>
@@ -83,7 +83,15 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   return { container, socket, serve, field, type, submit, inputs, send, unmount };
 }
 
+// The conversation is the desktop's (`ThreadView`), which draws the rows its viewport reaches: a test window lays out none, so
+// it is given one, as the desktop's conversation tests give it.
+beforeEach(() => {
+  watchResizes();
+  layOutConversation();
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -111,9 +119,14 @@ it("waits a reply sent while the agent works over the bar, takes ✕ on a line, 
   await act(async () => container.querySelector<HTMLElement>("[data-phone-stop]")!.click());
   const stop = inputs().at(-1)!;
   expect(stop).toMatchObject({ device_id: "local", pane_id: "w1:p1", interrupt: true });
+  // Until it is answered ■ is drawn taken, and another press is the same stop.
+  expect(container.querySelector("[data-phone-stop]")!.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-stop]")!.click());
+  expect(inputs().filter((one) => one.interrupt)).toHaveLength(1);
   // Between the press and the keys the agent asked something: nothing was typed, and the bar says why.
   await serve({ type: "input_result", request_id: stop.request_id as string, ok: false, reason: "agent_asking" });
   expect(container.querySelector("[data-phone-input-error]")?.textContent).toBe("The agent is asking something: answer it first");
+  expect(container.querySelector("[data-phone-stop]")!.getAttribute("aria-pressed")).toBeNull();
   await unmount();
 });
 

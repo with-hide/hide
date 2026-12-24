@@ -12,12 +12,13 @@ The headings after the table keep every section name and anchor this file had, s
 | [Build output, debug size and toolchain](build/build-output.md) | `scripts/toolchain-env.sh`, `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/install-hakari.sh`, `.config/hakari.toml`, `workspace-hack/` |
 | [CI Rust caches and the Mac mini runner](build/ci-caches.md) | `.github/actions/rust-cache/`, `.github/workflows/package-cache.yml`, `.github/workflows/cache-generations.yml`, `scripts/cache-generations.py`, `scripts/candidate-runner/` |
 | [The terminal parser and the vendored PTY crate](build/terminal-parser.md) | `hide-vt/`, `vendor/portable-pty/`, `scripts/prepare-vt-inputs.py`, `.github/workflows/vt.yml` |
-| [Verify entrypoints and build inputs](build/entrypoints.md) | `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs` |
-| [The desktop app and device helper bundles](build/desktop-app.md) | `desktop/scripts/package.mjs`, `desktop/scripts/device-helpers.mjs`, `desktop/src/main/`, `contracts/device-kits.json`, `hide-node/src/ssh/kit/` |
-| [Signing, release candidates and the asset gate](build/signing-and-candidates.md) | `desktop/scripts/macos-signing.mjs`, `desktop/resources/entitlements/`, `.github/workflows/release-candidate.yml`, `scripts/release-candidate.mjs`, `scripts/check-release-assets.mjs` |
+| [Verify entrypoints and build inputs](build/entrypoints.md) | `scripts/verify-remote.py`, `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs` |
+| [The desktop app and device helper bundles](build/desktop-app.md) | `desktop/scripts/package.mjs`, `contracts/agent-desktop.json`, `desktop/scripts/agent-desktop.mjs`, `desktop/scripts/device-helpers.mjs`, `desktop/src/main/`, `contracts/device-kits.json`, `hide-node/src/ssh/kit/` |
+| [Signing, release candidates and the asset gate](build/signing-and-candidates.md) | `desktop/scripts/macos-signing.mjs`, `desktop/resources/entitlements/`, `.github/workflows/release-candidate.yml`, `scripts/release-candidate.mjs`, `scripts/check-release-assets.mjs`, `scripts/update-signature.mjs` |
 | [Phone WebAssembly, hosted phone release and relay servers](build/phone-and-relays.md) | `hide-relay-protocol/`, `scripts/build-relay-wasm.sh`, `scripts/phone-release.mjs`, `scripts/relay-deploy.py`, `scripts/build-iroh-relay.sh`, `deploy/relay/`, `.github/workflows/relay-artifact.yml`, `.github/workflows/relay-deploy-check.yml` |
 | [iOS app build, store page and release](build/ios-app.md) | `mobile/scripts/build-ios.sh`, `mobile/scripts/mini-release.sh`, `mobile/scripts/check-release-app.sh`, `mobile/scripts/bundle-manifest.mjs`, `mobile/scripts/release-version.mjs`, `mobile/store/` |
 | [Android app build, store page and release](build/android-app.md) | `mobile/android/`, `mobile/scripts/build-android.sh`, `mobile/scripts/mini-android.sh`, `mobile/scripts/check-versions.mjs`, `mobile/store/android/` |
+| [The speech engine's native build](build/voice.md) | `hide-voice/Cargo.toml`, `hide-voice/build.rs`, `vendor/whisper-rs-sys/`, `.github/workflows/voice-engine.yml` |
 
 ## One rule: build output lives in the worktree
 
@@ -230,3 +231,11 @@ Moved to [Phone WebAssembly, hosted phone release and relay servers](build/phone
 ## Device relay server
 
 Moved to [Phone WebAssembly, hosted phone release and relay servers](build/phone-and-relays.md#device-relay-server).
+
+## What a build machine needs for dictation
+
+Moved to [The speech engine's native build](build/voice.md#what-a-build-machine-needs-for-dictation).
+
+## A build any processor of its kind runs
+
+Moved to [The speech engine's native build](build/voice.md#a-build-any-processor-of-its-kind-runs).

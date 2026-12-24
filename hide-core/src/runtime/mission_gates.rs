@@ -14,6 +14,8 @@
 //! presence. No process, file or network is touched; the save and the
 //! letters go through the book's save thread and the mission wakes.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -58,7 +60,9 @@ impl GateAnswer {
 /// Where a node's gate stands, derived from its line and the open decision
 /// (D-09), never stored apart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionGateState"))]
 pub enum GateState {
     /// Its node's own lines are not all met yet and nothing was shown.
     Ahead,
@@ -70,6 +74,7 @@ pub enum GateState {
 
 /// A node's gate as the map, the phone and `hide mission show` read it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionGate"))]
 pub struct GateView {
     pub state: GateState,
     /// What the operator looks at, as the plan names it.
@@ -219,6 +224,59 @@ impl Runtime {
             && (asks(mission.question.as_ref(), node) || self.gate_reached(mission, node))
     }
 
+    /// Refuses a plan that would take from the operator a gate that is
+    /// theirs now (PRD bot-thread-conductor D-19, B21), whoever conducts:
+    /// a gate that waits on their answer (`gate_open`) keeps its node, the
+    /// node's kind and preset (the work the gate looks at), and asks where it
+    /// did, before the node starts or at its end after the same step, so no
+    /// work goes past it unanswered; a gate they passed keeps all that and
+    /// its words, so their pass is never carried to other work or replaced
+    /// by another gate. Rewording a waiting gate of the same work is no
+    /// removal: it stays the node's gate and asks again in its new words. A
+    /// gate still ahead, and every other change to the same node, are the
+    /// plan's as before.
+    pub(super) fn keep_operator_gates(
+        &self,
+        current: &Mission,
+        next: &Mission,
+    ) -> Result<(), String> {
+        for node in current.nodes() {
+            let Some(line) = crate::mission_criteria::gate(&node.criteria) else {
+                continue;
+            };
+            let passed = line.state == CriterionState::Pass;
+            if !self.gate_held(current, node) {
+                continue;
+            }
+            let kept = next
+                .node(&node.key)
+                .filter(|after| {
+                    after.plan.kind == node.plan.kind && after.plan.preset == node.plan.preset
+                })
+                .and_then(|after| crate::mission_criteria::gate(&after.state.criteria))
+                .is_some_and(|after| {
+                    after.when == line.when
+                        && after.after == line.after
+                        && (!passed || after.text == line.text)
+                });
+            if !kept {
+                return Err(crate::coordination::refusal(
+                    "mission_gate_operator_only",
+                    &node.key,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `node`'s gate is the operator's now: it waits on their
+    /// answer, or they passed it (PRD bot-thread-conductor D-19).
+    pub(super) fn gate_held(&self, mission: &Mission, node: Node<'_>) -> bool {
+        crate::mission_criteria::gate(&node.criteria)
+            .is_some_and(|line| line.state == CriterionState::Pass)
+            || self.gate_open(mission, node)
+    }
+
     /// Whether each of `mission`'s nodes, in the record's order, waits on
     /// the operator's answer to its gate and owes nothing else: a start gate
     /// open, or an end gate open with every other line met. An end gate
@@ -319,7 +377,7 @@ impl Runtime {
         id: &str,
         key: &str,
         answer: GateAnswer,
-        via: GateVia,
+        (via, option): (GateVia, Option<u8>),
         words: &str,
         now: u64,
     ) -> Result<bool, String> {
@@ -452,8 +510,32 @@ impl Runtime {
         }
         let cause = crate::missions::cause_key(AttentionReason::HumanGate, None, None);
         next.handled.retain(|handled| *handled != cause);
+        // A gate is already settled. Its card and status cell always go
+        // through, even when every slot holds an unacknowledged answer.
+        let notice = self
+            .conductor_thread(&mission.conductor.actor)
+            .filter(|_| answer != GateAnswer::Past)
+            .and_then(|thread| Some((thread, asked?, mission.decision.clone()?)));
+        let keep = notice
+            .as_ref()
+            .is_some_and(|(thread, _, _)| self.reserve_thread_answer(*thread));
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         if let Some(asked) = asked {
+            if keep && let Some(question) = target.decision.take() {
+                target.turn_answers.push(crate::missions::TurnAnswer {
+                    question,
+                    node: Some(key.to_owned()),
+                    gate: true,
+                    answer: crate::missions::Answer {
+                        key: asked,
+                        text: words.clone(),
+                        option,
+                        at_unix_ms: now,
+                        delivered: false,
+                        unconfirmed: false,
+                    },
+                });
+            }
             super::mission_criteria::note_decided(target, asked, Some(key));
             target.decision = None;
             target.question = None;
@@ -468,6 +550,7 @@ impl Runtime {
             seq: 0,
             node: key.to_owned(),
             pr: None,
+            repo: None,
             event: match answer {
                 GateAnswer::Pass | GateAnswer::Past => WakeEvent::GatePassed,
                 GateAnswer::Fix => WakeEvent::GateFix,
@@ -490,6 +573,7 @@ impl Runtime {
             opened_seq: None,
             round: None,
             owed: Vec::new(),
+            handed_back: None,
         };
         let mut wakes = vec![gate_wake(None)];
         // The words reach the node's worker themselves, so a gate answered
@@ -510,6 +594,17 @@ impl Runtime {
             "answer": answer.as_str(),
         }));
         self.record_mission_events(id, events);
+        if let Some((_, asked, question)) = notice {
+            self.desk_note_mission_answer(super::mission_events::answer_to_draw(
+                id,
+                &question,
+                words,
+                option,
+                asked,
+                Some(key.to_owned()),
+                now,
+            ));
+        }
         Ok(true)
     }
 
@@ -526,12 +621,22 @@ impl Runtime {
         now: u64,
     ) -> Result<(Value, bool), String> {
         let id = self.gate_mission(actor, named)?;
+        // A Hide Bot thread relays no one's words: its box takes the
+        // operator's and an outside connection's alike, so only the
+        // operator's own answer on a screen passes or reopens its gate (PRD
+        // bot-thread-conductor D-09, B19).
+        if self.conductor_thread(actor).is_some() {
+            return Err(crate::coordination::refusal(
+                "mission_gate_operator_only",
+                node,
+            ));
+        }
         let answer = if pass {
             GateAnswer::Pass
         } else {
             GateAnswer::Fix
         };
-        let changed = self.settle_gate(&id, node, answer, GateVia::Pane, &said, now)?;
+        let changed = self.settle_gate(&id, node, answer, (GateVia::Pane, None), &said, now)?;
         Ok((self.gate_answer(actor, &id), changed))
     }
 
@@ -885,7 +990,7 @@ impl Runtime {
             _ => return Err("mission_answer_invalid".into()),
         };
         let words = words.ok_or("mission_answer_invalid")?;
-        self.settle_gate(id, node, answer, via, &words, now)
+        self.settle_gate(id, node, answer, (via, option), &words, now)
     }
 }
 

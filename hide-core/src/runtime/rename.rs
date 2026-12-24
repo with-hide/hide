@@ -1,6 +1,6 @@
 //! A rename keeps the requested text separate from the committed tab name.
 use super::*;
-use crate::model::TabRenameSnapshot;
+use crate::model::{RenamePhase, TabRenameSnapshot};
 
 pub(super) struct PendingRename {
     receipt: TabRenameSnapshot,
@@ -15,7 +15,7 @@ impl PendingRename {
         if tab.id.as_deref() != Some(&self.receipt.tab_id) || self.confirmed {
             return;
         }
-        let raw = if self.receipt.phase == "succeeded" {
+        let raw = if self.receipt.phase == RenamePhase::Succeeded {
             &self.receipt.label
         } else {
             &self.previous
@@ -47,7 +47,7 @@ impl Runtime {
     pub(super) fn apply_tab_rename(&mut self, tab: &mut TabSnapshot) {
         if let Some(pending) = &mut self.pending_tab_rename {
             if tab.id.as_deref() == Some(&pending.receipt.tab_id)
-                && pending.receipt.phase == "succeeded"
+                && pending.receipt.phase == RenamePhase::Succeeded
                 && tab.naming.raw == pending.receipt.label
             {
                 pending.confirmed = true;
@@ -106,13 +106,13 @@ impl Runtime {
         if self
             .pending_tab_rename
             .as_ref()
-            .is_some_and(|pending| pending.receipt.phase == "pending")
+            .is_some_and(|pending| pending.receipt.phase == RenamePhase::Pending)
         {
             self.snapshot.status.tab_rename = Some(TabRenameSnapshot {
                 request_id: payload.request_id,
                 tab_id: payload.tab_id,
                 label: payload.label,
-                phase: "failed".into(),
+                phase: RenamePhase::Failed,
             });
             self.push_diagnostic("tab.rename.busy", "A tab rename is already pending");
             return true;
@@ -162,11 +162,10 @@ impl Runtime {
                     tab_id: payload.tab_id,
                     label: payload.label.trim().to_owned(),
                     phase: if renamed.is_ok() {
-                        "succeeded"
+                        RenamePhase::Succeeded
                     } else {
-                        "failed"
-                    }
-                    .into(),
+                        RenamePhase::Failed
+                    },
                 });
                 return true;
             }
@@ -185,7 +184,7 @@ impl Runtime {
             request_id: payload.request_id.clone(),
             tab_id: payload.tab_id.clone(),
             label: payload.label.trim().to_owned(),
-            phase: "pending".into(),
+            phase: RenamePhase::Pending,
         };
         self.snapshot.status.tab_rename = Some(receipt.clone());
         self.pending_tab_rename = Some(PendingRename {
@@ -279,11 +278,10 @@ impl Runtime {
             Err("The host connection changed before rename completed".into())
         };
         pending.receipt.phase = if result.is_ok() {
-            "succeeded"
+            RenamePhase::Succeeded
         } else {
-            "failed"
-        }
-        .into();
+            RenamePhase::Failed
+        };
         match result {
             Err(message) => self.push_diagnostic(
                 "tab.rename.failed",

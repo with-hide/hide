@@ -15,6 +15,22 @@ use crate::{programs, stand_ins};
 
 const PANE: &str = "w1:p1";
 
+/// Who runs the helper: the agent of a pane Hide manages, a Hide Bot seat's
+/// agent, which names no pane but carries the seat's reference (ADR 0068),
+/// or an agent outside both.
+#[derive(Clone, Copy)]
+pub(super) enum Who {
+    Pane,
+    Seat,
+    Outside,
+}
+
+impl From<bool> for Who {
+    fn from(in_pane: bool) -> Self {
+        if in_pane { Self::Pane } else { Self::Outside }
+    }
+}
+
 /// The `hide` the helper runs (a letter's confirmation) and the stand-in
 /// daemon's answers to the helper's own requests: records each call beside
 /// the test's HOME and answers as Hide does for this pane.
@@ -82,10 +98,10 @@ impl Machine {
 
     /// Runs omp's script's `operation`, which names this build's version as
     /// the extension does.
-    fn run(&self, operation: &str, input: &Value, in_pane: bool) -> Value {
+    fn run(&self, operation: &str, input: &Value, who: impl Into<Who>) -> Value {
         let mut input = input.clone();
         input["version"] = json!(hide_agent_hooks::pi_extension::VERSION);
-        self.run_as("omp", operation, &input, in_pane)
+        self.run_as("omp", operation, &input, who)
     }
 
     pub(super) fn run_as(
@@ -93,25 +109,31 @@ impl Machine {
         agent: &str,
         operation: &str,
         input: &Value,
-        in_pane: bool,
+        who: impl Into<Who>,
     ) -> Value {
-        self.run_bytes_as(agent, operation, input.to_string().as_bytes(), in_pane)
+        self.run_bytes_as(agent, operation, input.to_string().as_bytes(), who)
     }
 
-    fn run_bytes(&self, operation: &str, input: &[u8], in_pane: bool) -> Value {
-        self.run_bytes_as("omp", operation, input, in_pane)
+    fn run_bytes(&self, operation: &str, input: &[u8], who: impl Into<Who>) -> Value {
+        self.run_bytes_as("omp", operation, input, who)
     }
 
-    fn run_bytes_as(&self, agent: &str, operation: &str, input: &[u8], in_pane: bool) -> Value {
+    fn run_bytes_as(
+        &self,
+        agent: &str,
+        operation: &str,
+        input: &[u8],
+        who: impl Into<Who>,
+    ) -> Value {
         let output = self.run_command(
             Command::new(&self.helper).args([agent, operation]),
             input,
-            in_pane,
+            who,
         );
         serde_json::from_slice(&output).unwrap()
     }
 
-    fn run_command(&self, command: &mut Command, input: &[u8], in_pane: bool) -> Vec<u8> {
+    fn run_command(&self, command: &mut Command, input: &[u8], who: impl Into<Who>) -> Vec<u8> {
         command
             .env(hide_platform::host::HOME_VARIABLE, &self.home)
             .env("PATH", "/usr/bin:/bin")
@@ -128,8 +150,16 @@ impl Machine {
             }
         }
         self.daemon.route(command);
-        if in_pane {
-            command.env("HIDE_PANE_ID", PANE);
+        match who.into() {
+            Who::Pane => {
+                command.env("HIDE_PANE_ID", PANE);
+            }
+            // The reference itself is the daemon's to read: a missing one
+            // sends the request to the daemon of the route, as a pane's does.
+            Who::Seat => {
+                command.env("HIDE_CAP_REF", "/state/pane-capabilities/seat.json");
+            }
+            Who::Outside => {}
         }
         // Every operation ends within its own deadline, which is what bounds this wait.
         let mut child = hide_platform::process::OwnedChild::spawn(command).unwrap();
@@ -221,6 +251,79 @@ fn the_first_prompt_carries_the_global_instruction_once_with_memory_on_or_off() 
     std::fs::write(shared.join("memory-off"), "").unwrap();
     assert_eq!(prompt(true), json!("GLOBAL\nLETTER-FOR-THIS-PANE"));
     assert_eq!(prompt(false), json!("LETTER-FOR-THIS-PANE"));
+}
+
+/// ADR 0068: a Hide Bot seat's Pi or omp gets what a pane's gets at its
+/// first prompt, the global instruction and Memory, a start text without the
+/// pane's own lines, and is held by the opener
+/// guard, but asks for no letter at a prompt or a tool: its thread's next
+/// turn carries them, so none reaches it twice.
+#[test]
+fn a_hide_bot_seat_gets_a_panes_answers_but_takes_no_letter_for_pi_and_omp() {
+    let version = hide_agent_hooks::pi_extension::VERSION;
+    for agent in ["pi", "omp"] {
+        let machine = Machine::new();
+        std::fs::write(machine.home.parent().unwrap().join("global"), "").unwrap();
+        let answer = machine.run_as(
+            agent,
+            "prompt",
+            &json!({"session_id": "ses_root", "native_session": "ses_root", "prompt": "Fix it",
+                "cwd": machine.home, "first": true, "version": version}),
+            Who::Seat,
+        );
+        assert_eq!(
+            answer["context"],
+            json!("GLOBAL\nMEMORY-SessionStart\nMEMORY-UserPromptSubmit\n"),
+            "{agent}"
+        );
+        assert_eq!(answer["letters"], json!([]), "{agent}");
+        // Its start text is a pane's less the pane's own lines.
+        let start = machine.run_as(
+            agent,
+            "start",
+            &json!({"cwd": machine.home, "version": version}),
+            Who::Seat,
+        );
+        assert_eq!(
+            start["context"],
+            json!(hide_agent_hooks::runtime::SEAT_START_CONTEXT),
+            "{agent}"
+        );
+        let answer = machine.run_as(
+            agent,
+            "letters",
+            &json!({"session_id": "ses_root", "version": version}),
+            Who::Seat,
+        );
+        assert_eq!(answer, json!({"context": "", "letters": []}), "{agent}");
+        let answer = machine.run_as(
+            agent,
+            "tool",
+            &json!({"session_id": "ses_root", "tool": "bash", "command": "xdg-open out/shot.png",
+                "cwd": machine.home, "version": version}),
+            Who::Seat,
+        );
+        let reason = answer["deny"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{agent}: {answer}"));
+        assert!(
+            reason.contains("file open out/shot.png"),
+            "{agent}: {reason}"
+        );
+        let mut calls = machine.calls();
+        calls.sort();
+        assert_eq!(
+            calls,
+            [
+                format!("hook memory --event SessionStart --runtime {agent} --session ses_root"),
+                format!(
+                    "hook memory --event UserPromptSubmit --runtime {agent} --session ses_root"
+                ),
+                "workspace bootstrap".to_owned(),
+            ],
+            "{agent}"
+        );
+    }
 }
 
 #[test]

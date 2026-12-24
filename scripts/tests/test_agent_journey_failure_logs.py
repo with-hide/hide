@@ -23,6 +23,7 @@ from agent_journey import cells
 from agent_journey.failure import FailureLogs, drop_on_pass
 from agent_journey.journey import Journey
 from agent_journey.report import markdown
+from agent_live_check.processes import GUARDIAN_ENDED
 from agent_live_check.runtime import ResidentOutput
 
 # The running account's home, built from its parts so this file names no
@@ -80,7 +81,10 @@ class FailedCell(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.run_dir)
         self.hided = Hided(self, self.run_dir)
         self.screen = MACOS + "/project $ claude\n"
-        runtime = SimpleNamespace(run=self.run_dir, home=self.run_dir, state=self.run_dir / "state", owner=SimpleNamespace(cancelled=threading.Event()))
+        # What the memory cap ended, read from hided's output as the runtime reads it on Unix.
+        runtime = SimpleNamespace(run=self.run_dir, home=self.run_dir, state=self.run_dir / "state",
+                                  owner=SimpleNamespace(cancelled=threading.Event()),
+                                  ended=lambda label: self.hided.output.guardian_lines(GUARDIAN_ENDED))
         controller = SimpleNamespace(read_pane=lambda pane, lines=200: self.screen)
         self.table = {"claude": {name: cells.cell(cells.PENDING, "") for name in cells.CELLS}}
         self.record = {"id": "claude"}
@@ -105,6 +109,26 @@ class FailedCell(unittest.TestCase):
         [step] = self.record["steps"]
         self.assertEqual(step["step"], "resume")
         self.assertLessEqual(step["started_ms"], step["ended_ms"])
+
+    def test_a_cell_failed_after_the_memory_cap_ended_its_agent_names_the_cap_first(self):
+        # with-hide/hide#3514: the run's guardian ended the agent past the
+        # cap, not the daemon; the cell names the cap before the failure the
+        # ending caused, the record keeps it, and the next step runs.
+        journey = self.journey()
+        line = ('guardian_ended:owned_processes_over_budget:{"descendants":10,"rss_bytes":4400000000,'
+                '"largest":[{"executable":"codex","rss_bytes":2400000000}],'
+                '"ended":{"executable":"codex","rss_bytes":2400000000}}')
+        journey.step("resume", (line + "\n").encode(), (cells.FAIL, "the woken agent never answered"))
+        cell = self.table["claude"]["resume"]
+        self.assertEqual((cell["status"], cell["reason"]),
+                         (cells.FAIL, line.removeprefix(GUARDIAN_ENDED) + "; then: the woken agent never answered"))
+        self.assertIn("claude-resume-hided.log", cell["evidence"])
+        self.assertEqual(self.record["memory_cap"], [line])
+        text = markdown({"mode": "local", "holders": {}, "table": {}, "systems": {}, "agents": [self.record]})
+        self.assertIn("- the run's memory cap ended `codex` (2400000000 bytes) of 4400000000 bytes", text)
+        journey.step("letter", b'{"kind":"x"}\n', (cells.FAIL, "the letter never arrived"))
+        self.assertEqual(self.table["claude"]["letter"]["reason"], "the letter never arrived")
+        self.assertEqual(self.record["memory_cap"], [line])
 
     def hook_record(self, pane="w1:p1"):
         """The pane's record as the candidate's hooks keep it."""

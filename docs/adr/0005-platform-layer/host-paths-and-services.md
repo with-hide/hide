@@ -45,7 +45,9 @@ Cleanup reads a fresh sample on its existing worker before removal; discovery st
 What has not moved yet: the `O_NONBLOCK` open that keeps a FIFO from stalling a reader (`hide-host` document, bytes, index and save, `hide-session`), the `readlinkat` in `hide-host/src/list.rs`, hided's root opens in `boundary.rs` (`openat` beneath the pinned root on Unix, a final-path check on Windows) and its Windows `ShellExecuteW` opener, and the stop signals in `hided/src/lib.rs` (tokio's per-system handlers).
 What stays Unix by design until a later slice: the one-time move of a Mac's old state folder (`hided/src/state_move.rs`; no Windows build ever wrote that folder, so `Env` names none there).
 hided starts on Windows, and `hided/tests/it/handshake.rs` runs there except the tests that reach a checkout through a folder link, which on Windows is a junction judged by the boundary's final-path check, and the FIFO test.
-On Windows a pane bootstrap caller is bound to its pane when it descends from the pane's shell; the checkout binding needs the caller's working directory, which `cwd_of` cannot read there, so a caller outside a pane is refused `caller_unavailable`.
+On Windows the pane bootstrap binds a descendant of the pane's shell to that pane.
+When it falls back to a checkout, `cwd_of` cannot read the other process's folder there and the bootstrap refuses `caller_unavailable`.
+For a direct command the CLI supplies its folder and the daemon resolves it against registered checkouts.
 
 ## Paths between machines (path)
 
@@ -89,7 +91,7 @@ The last exit is read from launchd and systemd; any other system without a servi
 ## Firewall rules (firewall)
 
 `firewall` keeps the Windows Defender Firewall rules that let machines on the same network reach this account's peer endpoint directly: one inbound UDP rule for the state folder's port (`Hide <port>`, every profile; the port is chosen once and kept in `peers/udp-port`, `hide_peer::port`, and the product endpoint binds it on every interface, and when another process holds it a new free port is chosen and saved as the folder's (`hide_peer::port::replace`, `peer_host.port_replaced` in the log), so the rule reads as missing, Settings > Devices offers to allow it again, and that allow takes out the replaced port's rule, which `peers/udp-port-replaced` names until then) and one for mDNS (`Hide mDNS`, UDP 5353, private and domain networks), both in the rule group `Hide` so the uninstaller removes them together.
-Reading them needs no rights; adding or removing them needs an administrator, which `run_elevated` asks Windows for through its permission prompt (`Start-Process -Verb RunAs`, exit 1223 when the operator declines); every other system answers `Unsupported`, since macOS asks its own Local Network permission and Linux's firewalls stay the operator's.
+Reading them needs no rights; adding or removing them needs an administrator, which `run_elevated` asks Windows for through its permission prompt (.NET's `Process.Start` with the `runas` verb, in a PowerShell that imports no module; exit 1223 when the operator declines, which `Start-Process` would hide inside an exception of its own, with-hide/hide#4162); every other system answers `Unsupported`, since macOS asks its own Local Network permission and Linux's firewalls stay the operator's.
 
 ## Quiet exit on a closed output (stdio)
 

@@ -89,6 +89,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -455,6 +456,13 @@
                             "type": "string"
                         },
                         {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
+                            ],
+                            "type": "string"
+                        },
+                        {
                             "description": "Left open: the registration is from before Hide recorded its pane's terminal, and no agent shows in the pane, so nothing proves the pane is still the registration's.",
                             "enum": [
                                 "left"
@@ -468,6 +476,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -661,14 +670,13 @@
                 }
             },
             "required": [
-                "pane",
-                "conversation",
                 "id",
                 "name",
                 "device_id",
                 "hostScope",
                 "session",
                 "instance",
+                "pane",
                 "parent",
                 "origin",
                 "origin_tool",
@@ -677,7 +685,8 @@
                 "runtime",
                 "connection",
                 "registered",
-                "watch"
+                "watch",
+                "conversation"
             ],
             "title": "AgentEnd",
             "type": "object"
@@ -861,6 +870,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -1307,6 +1317,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -1593,7 +1604,6 @@
                 }
             },
             "required": [
-                "state",
                 "id",
                 "name",
                 "device_id",
@@ -1609,7 +1619,8 @@
                 "runtime",
                 "connection",
                 "registered",
-                "watch"
+                "watch",
+                "state"
             ],
             "title": "AgentShow",
             "type": "object"
@@ -1761,6 +1772,17 @@
             ],
             "type": "object"
         },
+        "automation_draft": {
+            "properties": {
+                "draft": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "draft"
+            ],
+            "type": "object"
+        },
         "automation_list": {
             "properties": {
                 "items": {
@@ -1870,6 +1892,70 @@
             ],
             "type": "object"
         },
+        "desk_bots": {
+            "properties": {
+                "bots": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "bots"
+            ],
+            "type": "object"
+        },
+        "desk_sent": {
+            "properties": {
+                "thread": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "thread"
+            ],
+            "type": "object"
+        },
+        "desk_thread_list": {
+            "properties": {
+                "more": {
+                    "type": "object"
+                },
+                "threads": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "threads",
+                "more"
+            ],
+            "type": "object"
+        },
+        "desk_thread_search": {
+            "properties": {
+                "bot": {
+                    "type": "object"
+                },
+                "device_id": {
+                    "type": "object"
+                },
+                "hits": {
+                    "type": "object"
+                },
+                "next": {
+                    "type": "object"
+                },
+                "unreadable": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "bot",
+                "device_id",
+                "hits",
+                "unreadable",
+                "next"
+            ],
+            "type": "object"
+        },
         "device_accepted": {
             "properties": {
                 "accepted": {
@@ -1934,6 +2020,52 @@
                 "host",
                 "name",
                 "phase"
+            ],
+            "type": "object"
+        },
+        "device_leftover": {
+            "properties": {
+                "app_present": {
+                    "type": "object"
+                },
+                "device_id": {
+                    "type": "object"
+                },
+                "pieces": {
+                    "type": "object"
+                },
+                "running": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "device_id",
+                "running",
+                "app_present",
+                "pieces"
+            ],
+            "type": "object"
+        },
+        "device_leftover_removed": {
+            "properties": {
+                "device_id": {
+                    "type": "object"
+                },
+                "failed": {
+                    "type": "object"
+                },
+                "kept": {
+                    "type": "object"
+                },
+                "removed": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "device_id",
+                "removed",
+                "kept",
+                "failed"
             ],
             "type": "object"
         },
@@ -2202,6 +2334,13 @@
                             "default": null,
                             "description": "Set when the wait for an answer ended without one; null otherwise."
                         },
+                        "answers": {
+                            "description": "The `request` or `block` letter whose answer this one is: its recipient waited on its sender's answer to that letter when it was sent, or began to while this one still waited for its intake, and that wait ended with it (`mailbox::link_answers`); for a reply, its original when the original still waited. Absent on every other letter; an older build drops the field at its next save.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
                         "bell_attempts": {
                             "default": null,
                             "format": "uint8",
@@ -2316,12 +2455,12 @@
                         },
                         "handed": {
                             "default": false,
-                            "description": "A prompt hook of the recipient's own session asked with the bell line's digest and was handed the letter's body to print. No bell is typed for it again, whether or not the hook's confirmation arrived (`delivery::doorbell`): the next bell's batch for the same recipient, a tool or turn-end hook or `hide inbox` brings it instead, and when its recipient ends with no successor it ends delivered without a receipt (`Ledger::end_letters_to`).",
+                            "description": "Legacy field kept for compatibility with ledgers written by earlier builds, which set it at prompt pull before confirmation arrived. Current builds never set it; `intake_confirmed` still reads it on legacy `delivered` records whose `hook_confirmed` is null, and `Doorbell::settle_owed` still checks it beside `handed_at_unix_ms` after an upgrade.",
                             "type": "boolean"
                         },
                         "handed_at_unix_ms": {
                             "default": null,
-                            "description": "When a hook last handed the letter over, at a prompt (`handed`) or at a tool (`tool_handovers`), on the core's clock: a rest whose state moved after it is a rest that hook had ended before, when the core asks the pane's machine for a confirmation it could not send (`Doorbell::settle_owed`). Null until handed, and for a letter an older build handed.",
+                            "description": "When a hook last pulled the letter, at a prompt, tool, or turn end, on the core's clock: used by `Doorbell` to check `Call::OwedConfirmations` once the pane rests after that pull or before ringing again (`Doorbell::settle_owed`). Recording a pull never marks the letter delivered. Null until pulled, and for a letter an older build handed.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -2377,8 +2516,24 @@
                                 "null"
                             ]
                         },
+                        "return_acknowledged_at_unix_ms": {
+                            "description": "When the sender acknowledged a letter that came back undelivered (`no_recipient` or `expired`), taking it off `returned` in `hide inbox` while keeping its returned state (`docs/delivery/letters-while-working.md`). Absent until acknowledged; an older build drops the field at its next save.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
+                        },
                         "sender": {
                             "$ref": "#/definitions/Actor"
+                        },
+                        "sent_to": {
+                            "description": "The registration named by a reply's send receipt before its first handoff. An unhanded reply still has that registration in `to`.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
                         },
                         "state": {
                             "$ref": "#/definitions/State"
@@ -2437,6 +2592,7 @@
                         "hook_confirmed",
                         "waiting_answer",
                         "reply_to",
+                        "answers",
                         "created_at_unix_ms",
                         "finished_at_unix_ms",
                         "bell_errors",
@@ -2583,7 +2739,7 @@
                     "type": "array"
                 },
                 "returned": {
-                    "description": "The caller's own letters that went undelivered, returned to it: each names the recipient that did not get it, and `bell_failure` why its last bell failed when one did.",
+                    "description": "The caller's own letters that went undelivered, returned to it until acknowledged with `hide letter ack <id>`: each names the recipient that did not get it, and `bell_failure` why its last bell failed when one did.",
                     "items": {
                         "$ref": "#/definitions/Letter"
                     },
@@ -2799,6 +2955,13 @@
                     "default": null,
                     "description": "Set when the wait for an answer ended without one; null otherwise."
                 },
+                "answers": {
+                    "description": "The `request` or `block` letter whose answer this one is: its recipient waited on its sender's answer to that letter when it was sent, or began to while this one still waited for its intake, and that wait ended with it (`mailbox::link_answers`); for a reply, its original when the original still waited. Absent on every other letter; an older build drops the field at its next save.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "bell_attempts": {
                     "default": null,
                     "format": "uint8",
@@ -2913,12 +3076,12 @@
                 },
                 "handed": {
                     "default": false,
-                    "description": "A prompt hook of the recipient's own session asked with the bell line's digest and was handed the letter's body to print. No bell is typed for it again, whether or not the hook's confirmation arrived (`delivery::doorbell`): the next bell's batch for the same recipient, a tool or turn-end hook or `hide inbox` brings it instead, and when its recipient ends with no successor it ends delivered without a receipt (`Ledger::end_letters_to`).",
+                    "description": "Legacy field kept for compatibility with ledgers written by earlier builds, which set it at prompt pull before confirmation arrived. Current builds never set it; `intake_confirmed` still reads it on legacy `delivered` records whose `hook_confirmed` is null, and `Doorbell::settle_owed` still checks it beside `handed_at_unix_ms` after an upgrade.",
                     "type": "boolean"
                 },
                 "handed_at_unix_ms": {
                     "default": null,
-                    "description": "When a hook last handed the letter over, at a prompt (`handed`) or at a tool (`tool_handovers`), on the core's clock: a rest whose state moved after it is a rest that hook had ended before, when the core asks the pane's machine for a confirmation it could not send (`Doorbell::settle_owed`). Null until handed, and for a letter an older build handed.",
+                    "description": "When a hook last pulled the letter, at a prompt, tool, or turn end, on the core's clock: used by `Doorbell` to check `Call::OwedConfirmations` once the pane rests after that pull or before ringing again (`Doorbell::settle_owed`). Recording a pull never marks the letter delivered. Null until pulled, and for a letter an older build handed.",
                     "format": "uint64",
                     "minimum": 0.0,
                     "type": [
@@ -2974,8 +3137,24 @@
                         "null"
                     ]
                 },
+                "return_acknowledged_at_unix_ms": {
+                    "description": "When the sender acknowledged a letter that came back undelivered (`no_recipient` or `expired`), taking it off `returned` in `hide inbox` while keeping its returned state (`docs/delivery/letters-while-working.md`). Absent until acknowledged; an older build drops the field at its next save.",
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
                 "sender": {
                     "$ref": "#/definitions/Actor"
+                },
+                "sent_to": {
+                    "description": "The registration named by a reply's send receipt before its first handoff. An unhanded reply still has that registration in `to`.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "state": {
                     "$ref": "#/definitions/State"
@@ -3034,6 +3213,7 @@
                 "hook_confirmed",
                 "waiting_answer",
                 "reply_to",
+                "answers",
                 "created_at_unix_ms",
                 "finished_at_unix_ms",
                 "bell_errors",
@@ -3164,8 +3344,73 @@
         },
         "pane_read": {
             "$schema": "http://json-schema.org/draft-07/schema#",
+            "definitions": {
+                "InputAuthor": {
+                    "description": "Who put the input box's text there.",
+                    "oneOf": [
+                        {
+                            "description": "Nothing, or only a hint the agent always draws there.",
+                            "enum": [
+                                "empty"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "The agent's own guess at the next prompt, drawn in the pen its definition names for one: nobody typed it, and it is no one's words.",
+                            "enum": [
+                                "suggestion"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Typed or pasted into the box and not sent, by whoever typed into the pane: the operator, Hide or another agent.",
+                            "enum": [
+                                "typed"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Hide cannot tell who put it there: the agent draws its guesses in a pen typed text can take, or the box was not found or read.",
+                            "enum": [
+                                "unknown"
+                            ],
+                            "type": "string"
+                        }
+                    ]
+                },
+                "PaneInput": {
+                    "description": "What an agent's input box shows and who put it there. `text` keeps the same words wherever the box shows them; only this says whose they are.",
+                    "properties": {
+                        "author": {
+                            "$ref": "#/definitions/InputAuthor"
+                        },
+                        "text": {
+                            "description": "What the box shows, its lines joined by newlines; null for an empty box and for one Hide did not find.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "author"
+                    ],
+                    "type": "object"
+                }
+            },
             "description": "`hide pane read` and `hide agent read`: text in the requested form.",
             "properties": {
+                "input": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/definitions/PaneInput"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Who put what the agent's input box shows there, read from the pane's visible screen by the agent's composer declaration; absent for a pane that runs no agent Hide observes (`docs/delivery/pane-commands.md`)."
+                },
                 "pane": {
                     "description": "The pane read, as the caller uses it: a pane of the caller's own machine bare, as `hide ps` lists it there (`w1:p2`), one this core runs on another machine as `remote:<device>:pane:<id>`, and one another machine's own core keeps as `core:<device>:pane:<id>`.",
                     "type": "string"
@@ -3531,7 +3776,7 @@
                     "type": "object"
                 },
                 "PsState": {
-                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, and `ended` for an ended registration.",
+                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed or waits for Retry with its shell gone, `background` for a registration whose agent moved its conversation to its own background session outside its pane, and `ended` for an ended registration.",
                     "enum": [
                         "turn",
                         "look",
@@ -3543,6 +3788,7 @@
                         "unknown",
                         "asleep",
                         "closed",
+                        "background",
                         "disconnected",
                         "ended"
                     ],
@@ -3644,6 +3890,13 @@
                             "description": "Another conversation runs in the pane now, so it was left open.",
                             "enum": [
                                 "other_agent"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
                             ],
                             "type": "string"
                         },
@@ -3920,6 +4173,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -4127,7 +4381,7 @@
                             "refused": {
                                 "properties": {
                                     "cause": {
-                                        "description": "one of store_refusal_cause in contracts/snapshot-wire-enums.json",
+                                        "description": "one of StoreRefusalCause in contracts/snapshot-types.schema.json",
                                         "type": "string"
                                     },
                                     "reason": {
@@ -4179,7 +4433,7 @@
                                         "type": "string"
                                     },
                                     "state": {
-                                        "description": "one of store_cell_state in contracts/snapshot-wire-enums.json",
+                                        "description": "one of StoreCellState in contracts/snapshot-types.schema.json",
                                         "type": "string"
                                     }
                                 },
@@ -4207,7 +4461,7 @@
                             "type": "string"
                         },
                         "kind": {
-                            "description": "one of store_item_kind in contracts/snapshot-wire-enums.json",
+                            "description": "one of StoreItemKind in contracts/snapshot-types.schema.json",
                             "type": "string"
                         },
                         "name": {
@@ -4355,7 +4609,7 @@
                             "type": "string"
                         },
                         "state": {
-                            "description": "one of store_cell_state in contracts/snapshot-wire-enums.json",
+                            "description": "one of StoreCellState in contracts/snapshot-types.schema.json",
                             "type": "string"
                         }
                     },
@@ -4406,7 +4660,7 @@
                     "type": "array"
                 },
                 "kind": {
-                    "description": "one of store_item_kind in contracts/snapshot-wire-enums.json",
+                    "description": "one of StoreItemKind in contracts/snapshot-types.schema.json",
                     "type": "string"
                 }
             },
@@ -4770,32 +5024,48 @@
     },
     "bot": {
         "choose": "HIDE_BOT",
+        "current_modes": [
+            "bot"
+        ],
         "modes": [
-            "own",
-            "all"
+            "bot",
+            "full"
         ],
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
-            "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code in Settings > Bots and run hide bot join with it",
+            "bot_approval_operator_only": "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered",
+            "bot_code_invalid": "The code is incomplete, unknown, expired or used. On this computer run hide directly. For a bot connection copy the whole code again, or get a new one, from the bot overview and run hide bot join <code>.",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
-            "bot_from_pane": "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes",
-            "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
+            "bot_deleted": "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview.",
+            "bot_files_unsupported": "Sending files over the relay is not supported yet; omit --file and send text only.",
+            "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
+            "bot_in_flight": "The post or wait limit has been reached. Try again after a turn or wait ends.",
+            "bot_invite_stale": "That computer's Hide no longer holds this connection's relay key; get a new code from the bot overview and run hide bot join <code>",
+            "bot_join_pending": "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
-            "bot_key_unreadable": "This tool's key file cannot be read; run hide bot request --name <name>, which replaces it and asks the operator again",
-            "bot_limit": "16 tools are connected; ask the operator to disconnect one in Settings > Bots, then run hide bot request again",
-            "bot_name_taken": "A connected bot, or one the operator made, has this name; ask the operator to disconnect it in Settings > Bots, or choose another --name, then run hide bot request again",
+            "bot_key_unreadable": "This key file cannot be read. Restore the account's private key file or disconnect in the bot overview and join from a clean home.",
+            "bot_limit": "All 16 places are taken. Disconnect a connection in its bot overview or run hide bot leave from its home.",
+            "bot_mode_required": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_name_taken": "Choose a different name in the bot overview or disconnect the existing connection there.",
             "bot_needs_agent": "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide letter send",
-            "bot_not_connected": "Run hide bot request --name <name> first",
-            "bot_not_own_work": "This bot acts on its own work only: the agents it started, the agents under them and the missions they conduct; start an agent with hide agent spawn and ask it, or ask the operator to give the bot the whole Hide in Settings",
+            "bot_not_connected": "Check HIDE_BOT or unset it to run hide directly. To connect to a bot, run hide bot join <code> with a code from the bot overview.",
+            "bot_off": "Hide Bot is off on this machine; ask the operator to turn it on in Settings > Bots, then run the same command again",
             "bot_operator_only": "Only the operator adds or removes a device, in Settings > Devices; ask the operator",
-            "bot_pending": "Wait until the operator approves the request in Settings > Bots; the next hide command then runs as the tool",
-            "bot_reapprove": "External tools became bots with two modes, and a tool that was View only is approved again before it runs anything; run hide bot request --name <name> to ask the operator",
-            "bot_refused": "The operator refused this tool; run hide bot request --name <name> to ask again",
-            "bot_request_expired": "The request was dropped; run hide bot request --name <name> to ask again",
-            "bot_revoked": "The operator disconnected this tool; run hide bot request --name <name> to ask again",
+            "bot_pending": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_reapprove": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_refused": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_request_expired": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_revoked": "This bot connection has ended. Run hide bot leave to clear its key. To reconnect, get a new code from the bot overview and run hide bot join <code>.",
             "bot_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
+            "bot_talk_only": "The conversation is read-only. Start a new thread with hide bot send <bot>. List bots with hide bot list, list threads with hide bot list <bot> and read with hide bot read <n>. A connection can use hide bot reply <n> only in threads it started with its own bot. Omit --from when connected. Check the connection with hide bot status or end it with hide bot leave. For anything else run hide directly on this computer",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
-            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
+            "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
+            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes",
+            "hide_offline": "Hide is off on that computer; send again once it is on.",
+            "relay_answer_lost": "The command was sent but its answer did not arrive. Run the same command again: a post with the same --intent is not sent twice",
+            "relay_busy": "That computer's relay seats are taken, or this connection already runs a command there; run the same command again in a few seconds",
+            "relay_unreachable": "Hide's relay could not be reached from this computer; check its network, then run the same command again",
+            "relay_version_mismatch": "This hide and that computer's Hide do not read each other; update both to the same version, then run the same command again"
         }
     },
     "commands": [
@@ -6519,6 +6789,42 @@
         },
         {
             "answers": [
+                "agent"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "agent adopt",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "agent_pane_required",
+                "agent_unavailable",
+                "agent_ended",
+                "adopt_self_or_ancestor",
+                "adopt_no_parent",
+                "adopt_parent_alive",
+                "adopt_mission_role",
+                "adopt_other_project",
+                "adopt_intent_taken",
+                "mission_unavailable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
                 "agent_end",
                 "spawn_end"
             ],
@@ -6559,6 +6865,7 @@
                 "actor_identity_conflict",
                 "device_unavailable",
                 "pane_close_failed",
+                "desk_open_thread",
                 "spawn_busy"
             ],
             "repeats_at_most": null,
@@ -6802,9 +7109,7 @@
                 {
                     "name": "--branch",
                     "required": false,
-                    "requires": [
-                        "--repo"
-                    ],
+                    "requires": [],
                     "value": {
                         "type": "text"
                     }
@@ -6897,6 +7202,13 @@
                 "spawn_repo_required",
                 "spawn_project_loading",
                 "spawn_folder_unreadable",
+                "spawn_folder_missing",
+                "spawn_outside_home",
+                "spawn_home_confirmation",
+                "spawn_desk_folder",
+                "project_open_busy",
+                "project_open_rate_limited",
+                "update_needed",
                 "agent_not_installed",
                 "agent_hook_off",
                 "agent_not_set_up",
@@ -6994,6 +7306,536 @@
         },
         {
             "answers": [
+                "desk_bots",
+                "desk_thread_list"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "bot list",
+            "options": [
+                {
+                    "name": "--limit",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_unknown",
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "desk_bots",
+                "desk_thread_list"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "access list",
+            "options": [
+                {
+                    "name": "--limit",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_unknown",
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot list"
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "bot send",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_talk_only",
+                "bot_in_flight",
+                "bot_unknown",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "access send",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_talk_only",
+                "bot_in_flight",
+                "bot_unknown",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot send"
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "bot reply",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_approval_operator_only",
+                "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
+                "thread_not_found",
+                "desk_queued_full",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "access reply",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_approval_operator_only",
+                "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
+                "thread_not_found",
+                "desk_queued_full",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot reply"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "bot read",
+            "options": [
+                {
+                    "conflicts": [
+                        "--before"
+                    ],
+                    "name": "--after",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--after"
+                    ],
+                    "name": "--before",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--wait",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "access read",
+            "options": [
+                {
+                    "conflicts": [
+                        "--before"
+                    ],
+                    "name": "--after",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--after"
+                    ],
+                    "name": "--before",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--wait",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot read"
+        },
+        {
+            "answers": [
                 "bot_standing"
             ],
             "arguments": [
@@ -7018,7 +7860,13 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7049,7 +7897,13 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7061,14 +7915,38 @@
             ],
             "arguments": [],
             "command": "bot request",
+            "needs_one_of": [
+                "--bot",
+                "--full"
+            ],
             "options": [
                 {
                     "name": "--name",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "key"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--full"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
+                    "name": "--full",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--no-wait",
@@ -7090,7 +7968,10 @@
                 "bot_revoked",
                 "bot_limit",
                 "bot_name_taken",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_mode_required",
+                "bot_unknown",
+                "bot_off"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7101,14 +7982,38 @@
             ],
             "arguments": [],
             "command": "access request",
+            "needs_one_of": [
+                "--bot",
+                "--full"
+            ],
             "options": [
                 {
                     "name": "--name",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "key"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--full"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
+                    "name": "--full",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--no-wait",
@@ -7130,7 +8035,10 @@
                 "bot_revoked",
                 "bot_limit",
                 "bot_name_taken",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_mode_required",
+                "bot_unknown",
+                "bot_off"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7138,11 +8046,18 @@
         },
         {
             "answers": [
-                "bot_standing"
+                "bot_standing",
+                "bot_list"
             ],
             "arguments": [],
             "command": "bot status",
             "options": [
+                {
+                    "name": "--all",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
                 {
                     "name": "--json",
                     "required": false,
@@ -7156,18 +8071,33 @@
                 "bot_refused",
                 "bot_request_expired",
                 "bot_revoked",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_not_connected",
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
         },
         {
             "answers": [
-                "bot_standing"
+                "bot_standing",
+                "bot_list"
             ],
             "arguments": [],
             "command": "access status",
             "options": [
+                {
+                    "name": "--all",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
                 {
                     "name": "--json",
                     "required": false,
@@ -7181,7 +8111,15 @@
                 "bot_refused",
                 "bot_request_expired",
                 "bot_revoked",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_not_connected",
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7205,7 +8143,13 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7228,58 +8172,17 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
             "retired_for": "bot leave"
-        },
-        {
-            "answers": [
-                "bot_list"
-            ],
-            "arguments": [],
-            "command": "bot list",
-            "options": [
-                {
-                    "name": "--json",
-                    "required": false,
-                    "requires": [],
-                    "value": null
-                }
-            ],
-            "refusals": [
-                "bot_not_connected",
-                "bot_ambiguous",
-                "bot_revoked",
-                "bot_key_unreadable"
-            ],
-            "repeats_at_most": null,
-            "rest": null
-        },
-        {
-            "answers": [
-                "bot_list"
-            ],
-            "arguments": [],
-            "command": "access list",
-            "options": [
-                {
-                    "name": "--json",
-                    "required": false,
-                    "requires": [],
-                    "value": null
-                }
-            ],
-            "refusals": [
-                "bot_not_connected",
-                "bot_ambiguous",
-                "bot_revoked",
-                "bot_key_unreadable"
-            ],
-            "repeats_at_most": null,
-            "rest": null,
-            "retired_for": "bot list"
         },
         {
             "answers": [
@@ -7600,6 +8503,71 @@
                 "device_direction_needed",
                 "device_local_remove_denied",
                 "device_files_open"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "device_leftover"
+            ],
+            "arguments": [
+                {
+                    "name": "device",
+                    "required": false,
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "device leftover show",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "device_not_permitted",
+                "device_unknown",
+                "device_unavailable",
+                "device_keeps_its_own",
+                "device_app_own"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "device_leftover_removed"
+            ],
+            "arguments": [
+                {
+                    "name": "device",
+                    "required": false,
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "device leftover remove",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "device_not_permitted",
+                "device_unknown",
+                "device_unavailable",
+                "device_keeps_its_own",
+                "device_app_running",
+                "device_app_own"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -8518,6 +9486,9 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_bot_other_device",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -8525,7 +9496,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -8597,6 +9569,9 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_bot_other_device",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -8604,7 +9579,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -9025,6 +10001,9 @@
                 "mission_full",
                 "mission_projects_loading",
                 "mission_project_unknown",
+                "desk_open_thread",
+                "mission_thread_project_unknown",
+                "mission_thread_session",
                 "mission_cap_out_of_range"
             ],
             "repeats_at_most": null,
@@ -9107,10 +10086,16 @@
                 "mission_wait_invalid",
                 "mission_destination_invalid",
                 "mission_needs_git",
+                "mission_repo_unknown",
+                "mission_repo_key_invalid",
+                "mission_repo_twice",
+                "mission_repo_in_use",
+                "mission_repos_too_many",
                 "mission_operator_merge_invalid",
                 "mission_preset_invalid",
                 "mission_gate_node_started",
                 "mission_gate_after_invalid",
+                "mission_gate_operator_only",
                 "mission_device_node_refused",
                 "mission_profile_unknown"
             ],
@@ -9435,6 +10420,7 @@
                 "mission_device_unavailable",
                 "mission_projects_loading",
                 "mission_device_no_repository",
+                "mission_commit_invalid",
                 "change_request_other_host",
                 "change_request_other_repository",
                 "change_request_project_unknown"
@@ -9529,6 +10515,7 @@
                 "ledger_unavailable",
                 "mission_ambiguous",
                 "mission_commit_required",
+                "mission_commit_invalid",
                 "mission_rerun_spent",
                 "mission_relook_spent",
                 "mission_evidence_missing",
@@ -9738,6 +10725,7 @@
                 "mission_gate_not_open",
                 "mission_gate_passed",
                 "mission_gate_words_missing",
+                "mission_gate_operator_only",
                 "mission_closed"
             ],
             "repeats_at_most": null,
@@ -9978,6 +10966,63 @@
             ],
             "arguments": [
                 {
+                    "name": "title",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "mission rename",
+            "needs_one_of": [
+                "title",
+                "--clear"
+            ],
+            "options": [
+                {
+                    "name": "--mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--node",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "title"
+                    ],
+                    "name": "--clear",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "mission_title_invalid",
+                "mission_node_unknown",
+                "mission_none",
+                "mission_not_conductor",
+                "mission_unknown",
+                "mission_closed",
+                "mission_cancelled"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "mission"
+            ],
+            "arguments": [
+                {
                     "name": "id",
                     "value": {
                         "type": "key"
@@ -9998,7 +11043,8 @@
             "refusals": [
                 "mission_conducted",
                 "mission_cancelled",
-                "mission_other_project"
+                "mission_other_project",
+                "mission_thread_session"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -10067,6 +11113,10 @@
             ],
             "arguments": [],
             "command": "automation add",
+            "needs_one_of": [
+                "--kind",
+                "--bot"
+            ],
             "options": [
                 {
                     "name": "--name",
@@ -10085,16 +11135,162 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
                     "name": "--schedule",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
                     }
                 },
                 {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-pr",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-branch",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--wait-run",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--ci",
+                    "required": false,
+                    "requires": [
+                        "--wait-pr"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-run"
+                    ],
+                    "name": "--node",
+                    "required": false,
+                    "requires": [
+                        "--wait-mission"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--every",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--repeat",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--kind",
-                    "required": true,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--worktree"
+                    ],
+                    "name": "--bot",
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
@@ -10139,6 +11335,9 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--bot"
+                    ],
                     "name": "--worktree",
                     "required": false,
                     "requires": [
@@ -10151,6 +11350,94 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "conflicts": [
+                        "--worktree"
+                    ],
+                    "name": "--notify",
+                    "required": false,
+                    "requires": [
+                        "--bot"
+                    ],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "collect",
+                            "call"
+                        ]
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until-done",
+                        "--worktree"
+                    ],
+                    "name": "--until",
+                    "required": false,
+                    "requires": [
+                        "--bot"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until",
+                        "--worktree"
+                    ],
+                    "name": "--until-done",
+                    "required": false,
+                    "requires": [
+                        "--bot"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--worktree"
+                    ],
+                    "name": "--method",
+                    "required": false,
+                    "requires": [
+                        "--bot"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--worktree"
+                    ],
+                    "name": "--method-step",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [
+                        "--method",
+                        "--bot"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--worktree"
+                    ],
+                    "name": "--method-miss",
+                    "required": false,
+                    "requires": [
+                        "--method",
+                        "--bot"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
                 },
                 {
                     "name": "--task",
@@ -10196,7 +11483,364 @@
                 "automation_home_unknown",
                 "automation_cap",
                 "automation_running",
-                "automation_changed_unread"
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot",
+                "automation_runs_agent",
+                "automation_until_past",
+                "automation_until_invalid",
+                "automation_method_invalid",
+                "automation_schedule_missing",
+                "automation_draft_no_turn",
+                "automation_draft_no_bot",
+                "automation_drafts_full",
+                "automation_wait_bot_only",
+                "automation_wait_once",
+                "wait_target_invalid",
+                "wait_run_invalid",
+                "wait_project_unknown",
+                "wait_run_folder_unknown",
+                "wait_mission_unknown",
+                "wait_unsupported",
+                "wait_full"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "automation_draft"
+            ],
+            "arguments": [],
+            "command": "automation draft",
+            "options": [
+                {
+                    "name": "--name",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--brief",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--bot",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--schedule",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-pr",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-branch",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--wait-run",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--ci",
+                    "required": false,
+                    "requires": [
+                        "--wait-pr"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-run"
+                    ],
+                    "name": "--node",
+                    "required": false,
+                    "requires": [
+                        "--wait-mission"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--every",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--repeat",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--kind",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--profile",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--model",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--effort",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--notify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "collect",
+                            "call"
+                        ]
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until-done"
+                    ],
+                    "name": "--until",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until"
+                    ],
+                    "name": "--until-done",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method-step",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [
+                        "--method"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method-miss",
+                    "required": false,
+                    "requires": [
+                        "--method"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "refusals": [
+                "schedule_unreadable",
+                "schedule_too_often",
+                "schedule_minutes_out_of_range",
+                "schedule_cron_invalid",
+                "schedule_never",
+                "schedule_time_invalid",
+                "schedule_days_missing",
+                "schedule_hours_out_of_range",
+                "schedule_date_invalid",
+                "schedule_once_past",
+                "schedule_once_too_far",
+                "automation_unknown",
+                "automation_name_missing",
+                "automation_name_invalid",
+                "automation_name_taken",
+                "automation_task_missing",
+                "automation_task_too_long",
+                "automation_agent_unknown",
+                "automation_folder_unknown",
+                "automation_folder_on_device",
+                "automation_worktree_needs_git",
+                "automation_home_unknown",
+                "automation_cap",
+                "automation_running",
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot",
+                "automation_runs_agent",
+                "automation_until_past",
+                "automation_until_invalid",
+                "automation_method_invalid",
+                "automation_schedule_missing",
+                "automation_draft_no_turn",
+                "automation_draft_no_bot",
+                "automation_drafts_full",
+                "automation_wait_bot_only",
+                "automation_wait_once",
+                "wait_target_invalid",
+                "wait_run_invalid",
+                "wait_project_unknown",
+                "wait_run_folder_unknown",
+                "wait_mission_unknown",
+                "wait_unsupported",
+                "wait_full"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -10320,7 +11964,19 @@
                 "--own-folder",
                 "--no-repo",
                 "--worktree",
-                "--no-worktree"
+                "--no-worktree",
+                "--bot",
+                "--no-bot",
+                "--notify",
+                "--until",
+                "--until-done",
+                "--no-until",
+                "--method",
+                "--no-method",
+                "--wait-pr",
+                "--wait-branch",
+                "--wait-mission",
+                "--wait-run"
             ],
             "options": [
                 {
@@ -10340,6 +11996,12 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
                     "name": "--schedule",
                     "required": false,
                     "requires": [],
@@ -10348,12 +12010,167 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-pr",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-branch",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-run"
+                    ],
+                    "name": "--wait-mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--wait-run",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission",
+                        "--wait-run"
+                    ],
+                    "name": "--ci",
+                    "required": false,
+                    "requires": [
+                        "--wait-pr"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-run"
+                    ],
+                    "name": "--node",
+                    "required": false,
+                    "requires": [
+                        "--wait-mission"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--every",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-pr",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [
+                        "--wait-run"
+                    ],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--schedule",
+                        "--wait-branch",
+                        "--wait-mission"
+                    ],
+                    "name": "--repeat",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--kind",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--no-bot",
+                        "--own-folder",
+                        "--no-repo",
+                        "--worktree",
+                        "--no-worktree"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
+                    "name": "--no-bot",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": null
                 },
                 {
                     "name": "--profile",
@@ -10400,7 +12217,8 @@
                 {
                     "conflicts": [
                         "--folder",
-                        "--repo"
+                        "--repo",
+                        "--bot"
                     ],
                     "name": "--no-repo",
                     "required": false,
@@ -10409,7 +12227,8 @@
                 },
                 {
                     "conflicts": [
-                        "--no-worktree"
+                        "--no-worktree",
+                        "--bot"
                     ],
                     "name": "--worktree",
                     "required": false,
@@ -10418,9 +12237,100 @@
                 },
                 {
                     "conflicts": [
-                        "--worktree"
+                        "--worktree",
+                        "--bot"
                     ],
                     "name": "--no-worktree",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--notify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "collect",
+                            "call"
+                        ]
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until-done",
+                        "--no-until"
+                    ],
+                    "name": "--until",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until",
+                        "--no-until"
+                    ],
+                    "name": "--until-done",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--until",
+                        "--until-done"
+                    ],
+                    "name": "--no-until",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--no-method"
+                    ],
+                    "name": "--method",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method-step",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [
+                        "--method"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--method-miss",
+                    "required": false,
+                    "requires": [
+                        "--method"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--method",
+                        "--method-step",
+                        "--method-miss"
+                    ],
+                    "name": "--no-method",
                     "required": false,
                     "requires": [],
                     "value": null
@@ -10450,7 +12360,8 @@
                 {
                     "conflicts": [
                         "--folder",
-                        "--repo"
+                        "--repo",
+                        "--bot"
                     ],
                     "name": "--own-folder",
                     "required": false,
@@ -10484,7 +12395,28 @@
                 "automation_home_unknown",
                 "automation_cap",
                 "automation_running",
-                "automation_changed_unread"
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot",
+                "automation_runs_agent",
+                "automation_until_past",
+                "automation_until_invalid",
+                "automation_method_invalid",
+                "automation_schedule_missing",
+                "automation_draft_no_turn",
+                "automation_draft_no_bot",
+                "automation_drafts_full",
+                "automation_wait_bot_only",
+                "automation_wait_once",
+                "wait_target_invalid",
+                "wait_run_invalid",
+                "wait_project_unknown",
+                "wait_run_folder_unknown",
+                "wait_mission_unknown",
+                "wait_unsupported",
+                "wait_full"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -10505,6 +12437,43 @@
             "options": [],
             "refusals": [
                 "automation_unknown"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "automation"
+            ],
+            "arguments": [
+                {
+                    "name": "outcome",
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "found",
+                            "nothing",
+                            "unchecked",
+                            "done"
+                        ]
+                    }
+                }
+            ],
+            "command": "automation report",
+            "options": [
+                {
+                    "name": "--note",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "refusals": [
+                "automation_report_no_run",
+                "automation_report_not_until_done",
+                "automation_note_invalid"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -10579,6 +12548,10 @@
                 "wait_self",
                 "wait_mission_unknown",
                 "wait_project_unknown",
+                "wait_memory_unread",
+                "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -10616,6 +12589,10 @@
                 "wait_self",
                 "wait_mission_unknown",
                 "wait_project_unknown",
+                "wait_memory_unread",
+                "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -10661,6 +12638,109 @@
                 "wait_self",
                 "wait_mission_unknown",
                 "wait_project_unknown",
+                "wait_memory_unread",
+                "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
+                "wait_agent_unregistered"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "wait"
+            ],
+            "arguments": [
+                {
+                    "name": "size",
+                    "required": false,
+                    "value": {
+                        "type": "size"
+                    }
+                }
+            ],
+            "command": "wait memory",
+            "options": [
+                {
+                    "name": "--for",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "deadline"
+                    }
+                }
+            ],
+            "refusals": [
+                "wait_target_invalid",
+                "wait_deadline_invalid",
+                "wait_agent_full",
+                "wait_full",
+                "wait_unsupported",
+                "wait_self",
+                "wait_mission_unknown",
+                "wait_project_unknown",
+                "wait_memory_unread",
+                "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
+                "wait_agent_unregistered"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "wait"
+            ],
+            "arguments": [
+                {
+                    "name": "command",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "wait run",
+            "options": [
+                {
+                    "name": "--every",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--for",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "deadline"
+                    }
+                }
+            ],
+            "refusals": [
+                "wait_target_invalid",
+                "wait_deadline_invalid",
+                "wait_agent_full",
+                "wait_full",
+                "wait_unsupported",
+                "wait_self",
+                "wait_mission_unknown",
+                "wait_project_unknown",
+                "wait_memory_unread",
+                "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -12394,7 +14474,9 @@
             "rest": null
         },
         {
-            "answers": [],
+            "answers": [
+                "desk_thread_list"
+            ],
             "arguments": [],
             "command": "thread list",
             "options": [
@@ -12404,6 +14486,54 @@
                     "requires": [],
                     "value": {
                         "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "desk_thread_search"
+            ],
+            "arguments": [
+                {
+                    "name": "words",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "thread search",
+            "options": [
+                {
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--cursor",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 },
                 {
@@ -12429,6 +14559,20 @@
             "command": "thread read",
             "options": [
                 {
+                    "conflicts": [
+                        "--before"
+                    ],
+                    "name": "--after",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--after"
+                    ],
                     "name": "--before",
                     "required": false,
                     "requires": [],
@@ -12437,11 +14581,94 @@
                     }
                 },
                 {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
                     "name": "--json",
                     "required": false,
                     "requires": [],
                     "value": null
                 }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "thread open",
+            "options": [
+                {
+                    "name": "--brief",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "no_agent",
+                "agent_not_ready",
+                "desk_threads_unreadable",
+                "desk_conversation_unreadable",
+                "item_not_found",
+                "intent_conflict",
+                "desk_bot_posts_full",
+                "desk_command_left_out",
+                "message_size",
+                "desk_posts_full",
+                "desk_thread_unsaved"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "thread stop",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_thread_unsaved",
+                "thread_not_found",
+                "desk_thread_taken"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -12476,6 +14703,20 @@
                     }
                 },
                 {
+                    "name": "--thread",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "thread"
+                    }
+                },
+                {
+                    "name": "--no-result",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--json",
                     "required": false,
                     "requires": [],
@@ -12485,7 +14726,136 @@
             "refusals": [
                 "desk_ask_not_bot",
                 "desk_pane_not_own",
-                "desk_ask_unsaved"
+                "desk_ask_unsaved",
+                "desk_ask_full",
+                "desk_ask_stands",
+                "desk_ask_put_away",
+                "desk_ask_not_waiting",
+                "desk_ask_other_device",
+                "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "question",
+                    "value": {
+                        "type": "question"
+                    }
+                }
+            ],
+            "command": "thread answer",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_answer_not_bot",
+                "desk_answer_no_words",
+                "desk_answer_on_card",
+                "desk_ask_not_waiting",
+                "desk_queued_full",
+                "desk_thread_unsaved",
+                "message_size",
+                "thread_not_found",
+                "no_agent",
+                "agent_not_ready",
+                "attachments",
+                "mentions"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "thread call",
+            "options": [
+                {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--thread",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "thread"
+                    }
+                },
+                {
+                    "name": "--expect",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_bot_unknown",
+                "desk_call_self",
+                "desk_thread_two_bots",
+                "desk_talk_off",
+                "desk_talk_used_up",
+                "desk_talk_none",
+                "thread_not_found",
+                "intent_conflict",
+                "desk_bot_posts_full",
+                "desk_posts_full",
+                "desk_threads_unreadable",
+                "desk_conversation_unreadable",
+                "message_size",
+                "desk_thread_unsaved",
+                "device_unavailable",
+                "device_not_permitted",
+                "update_needed",
+                "desk_call_third_device",
+                "desk_queued_full"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -12775,9 +15145,418 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "app read",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "ref",
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "any"
+                    }
+                }
+            ],
+            "command": "app fill",
+            "options": [
+                {
+                    "conflicts": [
+                        "--append"
+                    ],
+                    "name": "--replace",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--replace"
+                    ],
+                    "name": "--append",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "ref",
+                    "required": false,
+                    "value": {
+                        "type": "ref"
+                    }
+                }
+            ],
+            "command": "app click",
+            "needs_one_of": [
+                "ref",
+                "--xy"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--xy",
+                    "required": false,
+                    "requires": [
+                        "--screenshot"
+                    ],
+                    "value": {
+                        "type": "number"
+                    },
+                    "values": 2
+                },
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--screenshot",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--why",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "app screenshot",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "target",
+                    "value": {
+                        "of": [
+                            {
+                                "type": "one_of",
+                                "values": [
+                                    "up",
+                                    "down",
+                                    "left",
+                                    "right"
+                                ]
+                            },
+                            {
+                                "type": "ref"
+                            }
+                        ],
+                        "type": "either"
+                    }
+                }
+            ],
+            "command": "app scroll",
+            "options": [
+                {
+                    "name": "--amount",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app type",
+            "options": [
+                {
+                    "name": "--ref",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "key",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app press",
+            "options": [
+                {
+                    "name": "--ref",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "line",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app note",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
         }
     ],
-    "digest": "sha256:ba6b6b5d9b55c1f0fb202c9b8565053ba9aab83940bf2955fe98aefa64ded4a1",
+    "digest": "sha256:e1ce1c89367c8c14eb006ab21f3c04687cec147a1d5d9beb62b38e2c4210223c",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -12785,6 +15564,11 @@
             "ok": "ok"
         },
         "agent": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "app": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"
@@ -12919,17 +15703,23 @@
         },
         "codes": {
             "access_ambiguous": "bot_ambiguous",
+            "access_approval_operator_only": "bot_approval_operator_only",
+            "access_bot_deleted": "bot_deleted",
+            "access_bot_off": "bot_off",
+            "access_bot_talk_only": "bot_talk_only",
+            "access_bot_unknown": "bot_unknown",
             "access_code_invalid": "bot_code_invalid",
             "access_core_only": "bot_core_only",
             "access_from_pane": "bot_from_pane",
+            "access_in_flight": "bot_in_flight",
             "access_join_pending": "bot_join_pending",
             "access_key_exists": "bot_key_exists",
             "access_key_unreadable": "bot_key_unreadable",
             "access_limit": "bot_limit",
+            "access_mode_required": "bot_mode_required",
             "access_name_taken": "bot_name_taken",
             "access_needs_agent": "bot_needs_agent",
             "access_not_connected": "bot_not_connected",
-            "access_not_own_work": "bot_not_own_work",
             "access_operator_only": "bot_operator_only",
             "access_pending": "bot_pending",
             "access_reapprove": "bot_reapprove",
@@ -13061,7 +15851,7 @@
         "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
         "approval": "not blank, at most 256 bytes, no control characters",
         "body": "not blank, at most 16384 bytes",
-        "card": "a Project Memory card: its number above 0, bare or as m12",
+        "card": "a Memory card: its number above 0, bare or as m12; show also takes a Hide Bot bot's own card as <bot>:m12, in that bot's threads",
         "change_request": "a change request's number above 0, bare, with its host's label (# or !) or as its address",
         "commit": "7 to 64 hexadecimal digits",
         "deadline": "whole minutes, hours or days from 1h to 30d, such as 2h or 3d",
@@ -13075,9 +15865,11 @@
         "paste_text": "non-empty, at most 16384 bytes, no control characters but line breaks (LF, CR) and tabs",
         "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
         "point": "a point of a browser page as <x>,<y>, two decimal numbers",
+        "question": "a question that waits on the operator, as Hide names it: its thread and its item there, such as #12:4, and the operator's message that brought the name, such as #12:4:57",
         "ratio": "two decimal integers as <passed>/<total>, such as 6/6",
         "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
+        "size": "a size in GB of 2^30 bytes, above 0 with at most two decimals, then GB, such as 4GB or 1.5GB",
         "span": "whole minutes or hours, such as 30m or 2h",
         "text": "non-empty, no control characters, does not start with --",
         "thread": "a Hide Bot thread: its number above 0, bare or as #12",

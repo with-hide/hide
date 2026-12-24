@@ -11,12 +11,15 @@
 //                minimum version above this app in its body
 //                (`<!-- hide-min-version: X.Y.Z -->`): the card then cannot be
 //                closed, and says the work keeps running across the restart
-//   chooses      the highest release of with-hide/hide whose update file and
-//                file for this system are both up, stable only unless preview
+//   chooses      the highest release of with-hide/hide whose update file, its
+//                signature and the file for this system are all up, stable only unless preview
 //                releases are on, never lower than this app (D-22, D-23)
+//   trusts       that release's update file only when it is signed with one
+//                of the two keys this app was built with, on every system
+//                (`signedFeed.ts`), and names the chosen version
 //   downloads    in the background from that release, checked against the
-//                sha512 its update file names; macOS also requires the same
-//                Developer ID signature (D-24)
+//                sha512 the signed update file names; macOS also requires the
+//                same Developer ID signature (D-24)
 //   installs     on quit (macOS, Windows; on macOS closing the last window
 //                quits to install a ready update), or on Restart, which closes and
 //                reopens only this window: the core and its agents keep
@@ -30,15 +33,18 @@
 //
 // The feed is pinned to with-hide/hide here, not read from the package
 // (electron-builder does not write one for a prepackaged app); the CI update
-// test points it at a local folder with HIDE_UPDATE_FEED_URL (D-29).
+// test points it at a local folder with HIDE_UPDATE_FEED_URL (D-29), whose
+// update is checked the same way, against the key the test names beside it.
 
 import fs from "node:fs";
 import path from "node:path";
 import type { AppUpdater } from "electron-updater";
+import { signatureName, UPDATE_PUBLIC_KEYS } from "../../../scripts/update-signature.mjs";
 import type { UpdatePhase, UpdateStatus } from "../../../web/src/host";
 import { compareVersions, parseVersion, type Version } from "../../../web/src/releases";
 import { readJsonFile, writeJsonFile } from "./jsonFile";
 import type { HostLog } from "./log";
+import { signedFeed } from "./signedFeed";
 
 export const RELEASES_REPOSITORY = "with-hide/hide";
 /** GitHub's most a page holds; evidence and preview tags share the list with releases. */
@@ -94,10 +100,16 @@ function* channelReleases(releases: unknown, prerelease: boolean): Generator<Cha
   }
 }
 
+/** The most an update file and its signature may hold; both are read whole, and a real one is under 2 KB. */
+const UPDATE_INFO_CAP = 64 * 1024;
+const SIGNATURE_CAP = 512;
+
 /**
  * The release to update to: one of the channel's releases with this system's
- * update file and update both uploaded, newer than `current`. A release still
- * uploading is skipped. Null when none is.
+ * update file, its signature and the update all uploaded, newer than
+ * `current`. A release still uploading, one with no signature and one whose
+ * update file or signature is over its cap by GitHub's own count are skipped,
+ * so none of them hides a release this app can take. Null when none is.
  */
 export function chooseRelease(releases: unknown, input: { current: string; prerelease: boolean; system: UpdateSystem }): ChosenRelease | null {
   const current = parseVersion(input.current);
@@ -106,8 +118,13 @@ export function chooseRelease(releases: unknown, input: { current: string; prere
   for (const { tag, version, parsed, assets } of channelReleases(releases, input.prerelease)) {
     if (compareVersions(parsed, current) <= 0 || (best && compareVersions(parsed, best.parsed) <= 0)) continue;
     const { info, file } = updateFiles(version, input.system);
-    const uploaded = (name: string) => assets.some((asset) => asset && typeof asset === "object" && (asset as Record<string, unknown>).name === name && (asset as Record<string, unknown>).state === "uploaded");
-    if (!uploaded(info) || !uploaded(file)) continue;
+    const uploaded = (name: string, cap = Infinity) =>
+      assets.some((asset) => {
+        if (!asset || typeof asset !== "object") return false;
+        const { name: named, state, size } = asset as Record<string, unknown>;
+        return named === name && state === "uploaded" && typeof size === "number" && size <= cap;
+      });
+    if (!uploaded(info, UPDATE_INFO_CAP) || !uploaded(signatureName(info), SIGNATURE_CAP) || !uploaded(file)) continue;
     best = { tag, version, parsed };
   }
   return best ? { tag: best.tag, version: best.version } : null;
@@ -183,6 +200,9 @@ export function readUpdateChoices(file: string): UpdateChoices {
   return { prerelease: record.prerelease === true, dismissed };
 }
 
+/** Another feed than with-hide/hide's releases, and the one key its update must be signed with. */
+export type FeedOverride = { url: string; publicKey: string };
+
 /** The slice of electron-updater this module drives, so tests can stand in for it. */
 export type UpdaterLike = Pick<AppUpdater, "setFeedURL" | "checkForUpdates" | "downloadUpdate" | "quitAndInstall" | "on"> & {
   autoDownload: boolean;
@@ -217,8 +237,10 @@ export class AppUpdates {
   private lookedAt: number | null = null;
   private cancelTimer: (() => void) | null = null;
   private installing = false;
+  /** The ready version whose install failed after a restart began, until another attempt begins or another version is ready. */
+  private installFailed: string | null = null;
   private stopped = false;
-  private readonly feedOverride: string | null;
+  private readonly feedOverride: FeedOverride | null;
   private readonly listeners = new Set<(status: UpdateStatus) => void>();
 
   constructor(
@@ -227,7 +249,7 @@ export class AppUpdates {
     private readonly updater: UpdaterLike | null,
     private readonly io: UpdatesIo,
     private readonly log: HostLog,
-    options: UpdateChoices & { feedOverride: string | null },
+    options: UpdateChoices & { feedOverride: FeedOverride | null },
   ) {
     this.prerelease = options.prerelease;
     this.dismissed = options.dismissed;
@@ -241,17 +263,21 @@ export class AppUpdates {
         if (this.phase.kind === "downloading") this.set({ ...this.phase, percent: Math.max(0, Math.min(100, Math.round(progress.percent))) });
       });
       // An install that failed after Restart (a cancelled password prompt on
-      // Linux) keeps the update ready; electron-updater reports it here.
+      // Linux, a Windows installer error) keeps the update ready;
+      // electron-updater reports it here. The status says it, so a computer
+      // that asked for the update hears that it did not go in (issue 3786).
       updater.on("error", (error: Error) => {
         if (!this.installing) return;
         this.installing = false;
         this.log.event("update.install_failed", { detail: errorDetail(error) });
+        this.installFailed = this.phase.kind === "ready" ? this.phase.version : null;
+        this.emit();
       });
     }
   }
 
   status(): UpdateStatus {
-    return { phase: this.phase, prerelease: this.prerelease, installOnQuit: this.system !== "deb" && this.system !== "rpm", dismissed: this.dismissed, required: this.required };
+    return { phase: this.phase, prerelease: this.prerelease, installOnQuit: this.system !== "deb" && this.system !== "rpm", dismissed: this.dismissed, required: this.required, installFailed: this.installFailed };
   }
 
   onChange(listener: (status: UpdateStatus) => void): () => void {
@@ -262,7 +288,7 @@ export class AppUpdates {
   /** Looks soon after launch and then every two hours, until `stop`. */
   start(): void {
     // The override decides what the app installs, so a stray one is visible in the log.
-    if (this.feedOverride) this.log.event("update.feed_override", { url: this.feedOverride });
+    if (this.feedOverride) this.log.event("update.feed_override", { url: this.feedOverride.url });
     if (typeof this.system !== "string") {
       this.log.event("update.off", { reason: this.system.off, version: this.current });
       return;
@@ -299,13 +325,15 @@ export class AppUpdates {
   }
 
   /**
-   * The last window closed on macOS, where the app would otherwise keep
-   * running with a ready update nobody installs. True when the caller should
+   * The last window closed on macOS or Windows, where the app keeps running
+   * without a window (Ask with a hotkey's resident app) and a ready update
+   * would otherwise wait for an explicit quit. True when the caller should
    * quit, which installs it (`autoInstallOnAppQuit`); the next launch is the
-   * new version. Any other system already quits with its last window.
+   * new version. A Linux package's install asks for a password, so it waits
+   * for the operator's own quit there.
    */
   installOnWindowClose(): boolean {
-    if (this.system !== "macos" || this.phase.kind !== "ready" || this.installing || this.stopped) return false;
+    if ((this.system !== "macos" && this.system !== "windows") || this.phase.kind !== "ready" || this.installing || this.stopped) return false;
     this.log.event("update.install", { version: this.phase.version, trigger: "window_closed" });
     return true;
   }
@@ -315,6 +343,11 @@ export class AppUpdates {
     if (!this.updater || this.phase.kind !== "ready" || this.installing || this.stopped) return;
     this.installing = true;
     this.log.event("update.install", { version: this.phase.version, trigger: "restart" });
+    // A new attempt: the last one's failure is not this one's.
+    if (this.installFailed !== null) {
+      this.installFailed = null;
+      this.emit();
+    }
     // Silent, and opening the new version once installed.
     this.updater.quitAndInstall(true, true);
   }
@@ -375,16 +408,22 @@ export class AppUpdates {
       }
       // Restart or quit may have begun while the list was read; a download now would empty the installer in use.
       if (this.installing || this.stopped) return;
-      updater.setFeedURL({ provider: "generic", url: this.feedOverride ?? `${RELEASE_DOWNLOADS}/${chosen!.tag}` });
+      // Only a feed on this machine may name its own key; a release is always checked against this app's.
+      updater.setFeedURL(
+        this.feedOverride
+          ? signedFeed(this.feedOverride.url, [this.feedOverride.publicKey])
+          : signedFeed(`${RELEASE_DOWNLOADS}/${chosen!.tag}`, UPDATE_PUBLIC_KEYS),
+      );
       const result = await updater.checkForUpdates();
+      // The update file must describe the release chosen from GitHub's list: a signed one of another
+      // version, put under this tag, is refused before it can read as "nothing newer".
+      if (chosen && result && result.updateInfo.version !== chosen.version) throw new Error(`the update file of ${chosen.tag} names version ${result.updateInfo.version}`);
       if (!result?.isUpdateAvailable || result.updateInfo.version === ready?.version) {
         this.log.event("update.none", { latest: result?.updateInfo.version ?? null });
         if (!ready) this.set({ kind: "idle", checkedAt: this.io.now() });
         return;
       }
       version = result.updateInfo.version;
-      // The update file must describe the release chosen from GitHub's list, not another one.
-      if (chosen && version !== chosen.version) throw new Error(`the update file of ${chosen.tag} names version ${version}`);
     } catch (error) {
       this.log.event("update.check_failed", { detail: errorDetail(error) });
       if (!ready) this.set({ kind: "failed", stage: "check" });
@@ -426,6 +465,7 @@ export class AppUpdates {
 
   private set(phase: UpdatePhase): void {
     this.phase = phase;
+    if (phase.kind !== "ready" || phase.version !== this.installFailed) this.installFailed = null;
     this.emit();
   }
 

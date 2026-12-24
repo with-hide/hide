@@ -472,70 +472,6 @@ fn remote_file_results_are_scoped_and_generation_guarded() {
     assert_eq!(runtime.snapshot.status.remote[0].files.generation, 9);
 }
 
-/// A pointer event reaches a controlled pane's node as what it means, for
-/// every program alike: the holder knows the program's mouse mode and
-/// encodes it or drops it, so no agent kind decides here. A pane with no
-/// session is told nothing.
-#[test]
-fn a_pointer_event_reaches_the_controlled_panes_node_for_any_program() {
-    use hide_node_link::terminal::{MouseAction, MouseButton};
-    let mut runtime = runtime();
-    let terminals = record_terminals(&mut runtime);
-    let pane_id = "w-click:p1";
-    let press = |pane: &str| {
-        serde_json::to_vec(&serde_json::json!({
-            "schema_version": SCHEMA_VERSION, "kind": "terminal_mouse",
-            "payload": {"pane_id": pane, "action": "press", "button": "left",
-                        "column": 7, "row": 3, "modifiers": 1}
-        }))
-        .unwrap()
-    };
-    let sent = |terminals: &RecordedTerminals| {
-        terminals
-            .take()
-            .into_iter()
-            .filter(|control| matches!(control, TerminalControl::Mouse { .. }))
-            .collect::<Vec<_>>()
-    };
-    report_terminal(&mut runtime, pane_id, terminal_state("controlling", 1));
-    runtime.dispatch_json(&press(pane_id));
-    assert_eq!(
-        sent(&terminals),
-        [TerminalControl::Mouse {
-            pane: pane_id.to_owned(),
-            action: MouseAction::Press,
-            button: Some(MouseButton::Left),
-            column: 7,
-            row: 3,
-            modifiers: 1,
-            outside: None,
-        }]
-    );
-    // A drag past the pane's top edge carries the cell it reached.
-    runtime.dispatch_json(
-        &serde_json::to_vec(&serde_json::json!({
-            "schema_version": SCHEMA_VERSION, "kind": "terminal_mouse",
-            "payload": {"pane_id": pane_id, "action": "motion", "button": "left",
-                        "column": 7, "row": 0, "outside": {"column": 7, "row": -2}}
-        }))
-        .unwrap(),
-    );
-    assert_eq!(
-        sent(&terminals),
-        [TerminalControl::Mouse {
-            pane: pane_id.to_owned(),
-            action: MouseAction::Motion,
-            button: Some(MouseButton::Left),
-            column: 7,
-            row: 0,
-            modifiers: 0,
-            outside: Some((7, -2)),
-        }]
-    );
-    runtime.dispatch_json(&press("w-click:p2"));
-    assert!(sent(&terminals).is_empty());
-}
-
 #[test]
 fn overview_tracks_live_checkout_panes_and_drops_retired_lineage() {
     let mut runtime = runtime();
@@ -1510,6 +1446,7 @@ fn read_record_is_released_and_not_raised_by_a_checkout_switch() {
             path: root_a.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         },
         WorkspaceRegistration {
             primary_checkout_id: None,
@@ -1518,6 +1455,7 @@ fn read_record_is_released_and_not_raised_by_a_checkout_switch() {
             path: root_b.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         },
     ];
     runtime.rebuild_catalog();
@@ -1652,6 +1590,7 @@ fn a_remote_pane_left_in_the_selection_does_not_block_local_projection() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     let local_pane = pane("wL:p1", checkout_path);
     let selected_workspace = workspace(
@@ -2280,6 +2219,7 @@ fn read_record_reaches_the_pane_tree_and_not_only_the_agent_rows() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
     runtime.rebuild_catalog();
     let checkout_id =

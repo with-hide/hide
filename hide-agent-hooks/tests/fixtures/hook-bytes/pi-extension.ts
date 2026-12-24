@@ -1,4 +1,4 @@
-// hide-extension@16 sha256=fb535454b1824776a283c420643a8fcd2d6525ef3d79e0671317c24bfcf1749f
+// hide-extension@17 sha256=948d01d507e2298369a9caea5a88a7cb2634f6276a6fe47efb253ea91dc57312
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,9 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "pi";
-const VERSION = 16;
+const VERSION = 17;
+// A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
+const SEAT = seat(process.env);
 
 // The prompt budget is Claude Code's prompt hook's; the tool budget is the opener guard's. Both hosts wait for
 // a handler far longer (omp gives up at 30 s and then blocks the tool), so these are the limits.
@@ -139,9 +141,18 @@ function helperPresent() {
   }
 }
 
+/**
+ * Whether this process is a Hide Bot seat's agent (ADR 0068): it names no pane and carries the reference the core
+ * handed the seat's process, by the rule the helper shares (`hide_agent_hooks::pane::in_seat`).
+ */
+function seat(env) {
+  return !env.HIDE_PANE_ID && !env.CLAUDE_JOB_DIR && Boolean(env.HIDE_CAP_REF);
+}
+
 function managed(env) {
-  // A pane Hide manages names itself HIDE_PANE_ID (`hide_agent_hooks::pane`, the rule the helper and the CLI share).
-  if (!env.HIDE_PANE_ID) return false;
+  // A pane Hide manages names itself HIDE_PANE_ID (`hide_agent_hooks::pane`, the rule the helper and the CLI share);
+  // a Hide Bot seat's agent is answered as a pane's is.
+  if (!env.HIDE_PANE_ID && !seat(env)) return false;
   // omp marks every shell it starts with OMPCODE=1 and Pi with PI_SESSION_ID: an agent started there is not
   // the pane's agent, and its prompts must not take the pane's letters.
   if (env.OMPCODE === "1" || env.PI_SESSION_ID) return false;
@@ -262,7 +273,8 @@ function subagent(ctx) {
  * report a UI too but draw nothing there, and another program in the pane may start one.
  */
 function root(ctx) {
-  return !subagent(ctx) && ctx?.mode === "tui";
+  // A seat's agent runs in its host's RPC or ACP mode, with no other program beside it to start one.
+  return !subagent(ctx) && (ctx?.mode === "tui" || SEAT);
 }
 
 /**

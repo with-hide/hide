@@ -559,6 +559,10 @@ fn views_of(runtime: &Runtime, key: (&str, &str)) -> bool {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+)]
 fn file_open_reads_outside_the_runtime_then_places_once_in_the_callers_workspace() {
     let (mut runtime, dir) = caller_fixture();
     let root = dir.path().to_string_lossy().into_owned();
@@ -1586,6 +1590,10 @@ fn an_open_of_another_checkouts_file_reads_there_and_lands_with_the_caller() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+)]
 fn diff_open_requires_a_real_working_tree_change() {
     let (mut runtime, dir) = caller_fixture();
     let root = dir.path().to_string_lossy().into_owned();
@@ -1923,7 +1931,10 @@ fn hide_memory_refuses_a_disconnected_or_unknown_caller_and_a_changed_checkout()
             },
             host_consent: None,
         });
-    let command = || crate::memory_command::MemoryCommand::Show { number: 1 };
+    let command = || crate::memory_command::MemoryCommand::Show {
+        number: 1,
+        bot: None,
+    };
     let expected = runtime
         .workspace_control_query(crate::node::TEST_NODE, "pane-b", Query::Info)
         .unwrap()
@@ -1932,7 +1943,13 @@ fn hide_memory_refuses_a_disconnected_or_unknown_caller_and_a_changed_checkout()
     let prepared = runtime
         .prepare_memory(crate::node::TEST_NODE, "pane-b", &expected, command())
         .unwrap();
-    assert_eq!(prepared.checkout_path, "/checkouts/b");
+    assert!(
+        matches!(&prepared.project, Some(place) if matches!(
+            &place.memory,
+            crate::memory_command::PlaceMemory::Checkout(checkout) if checkout == "/checkouts/b"
+        )),
+        "the caller's checkout"
+    );
 
     let refused = |device: &str, pane: &str| {
         runtime
@@ -2004,6 +2021,7 @@ fn hide_memory_reads_a_person_only_in_a_pane_no_agent_runs_in() {
             session: None,
         },
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -2050,6 +2068,10 @@ fn hide_memory_reads_a_person_only_in_a_pane_no_agent_runs_in() {
 /// source with unsaved work in Hide refuses the page and nothing moves
 /// (operator decision 2026-12-04, `html_views.rs`).
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+)]
 fn an_agents_open_of_an_html_file_turns_its_one_view_between_page_and_source() {
     let (mut runtime, dir) = caller_fixture();
     let root = dir.path().to_string_lossy().into_owned();

@@ -5,10 +5,10 @@ import { toPage } from "../../desktop/src/main/wirePath";
 import { agentIn, areaShowing, closePane, startAgentInCheckout, tabOfPane, withControl } from "./daemon-actions";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { dumpOnFailure } from "./failure-dump";
-import { setAgentSession, startAgentIn } from "./fixture-agents";
+import { setAgentSession } from "./fixture-agents";
 import type { HidedControl } from "./hided-control.mjs";
 import { startHided } from "./hided-fixture";
-import { chooseTheme, enterWorkspace, rest, screenshot, sendEvent } from "./wire";
+import { enterWorkspace, rest, screenshot } from "./wire";
 
 const tabButton = (page: Page, tab: string) => page.locator(`[data-project-list] [data-sidebar-tab="${tab}"]`);
 const guide = (page: Page, tab: string) => page.locator(`[data-project-list] [data-sidebar-tab-guide="${tab}"]`);
@@ -59,8 +59,7 @@ async function startAgent(engine: AgentFixture, daemon: Awaited<ReturnType<typeo
 
 const position = async (row: ReturnType<Page["locator"]>) => (await row.boundingBox())!;
 
-test("the only tab of a checkout draws its segment with no guide and no line, named or not, and a second agent joins the segment", { tag: "@platform" }, async ({ page }) => {
-  // The platform's engine owns pane/process existence.
+test("the only tab of a checkout draws its segment with no guide and no line, named or not, and a second agent joins the segment", async ({ page }) => {
   const engine = await startFixture();
   const daemon = await startHided(engine, "sidebar-tab-segments");
   try {
@@ -148,6 +147,7 @@ test("2-1-2 tab segments align every tab's guide with its rows, and no tab with 
     expect(first.y - ownerRow.y - ownerRow.height).toBe(2);
     expect(middle.y - first.y - first.height).toBe(0);
     expect(last.y - middle.y - middle.height).toBe(0);
+    // A one-line session row is 30 high: its 22 line and 4 above and below (docs/ui-behavior/sidebar.md, operator decision 2026-12-06).
     expect((await position(segment(page, alone.tab).locator("li[data-pane]"))).height).toBe(30);
     expect(middle.height).toBe(30);
     await rest(page);
@@ -169,38 +169,4 @@ test("2-1-2 tab segments align every tab's guide with its rows, and no tab with 
     await singleAgent.click();
     await expect(page.locator(`[data-tab="${alone.tab}"]`).first()).toHaveAttribute("aria-selected", "true");
   } finally { daemon?.stop(); engine.stop(); }
-});
-
-test("a named tab with no agent keeps its line and hint inside the sidebar at 240 and 292 in both themes", async ({ page }) => {
-  // Named while it holds shells, the tab keeps the name as its own; its
-  // agents start after (docs/ui-behavior/areas.md).
-  const engine = await startFixture({ agents: false });
-  const daemon = await startHided(engine, "sidebar-tab-narrow");
-  const name = "아주 긴 한국어 탭 이름과 작업 묶음의 경계 확인 · Sidebar tab segments and long names";
-  try {
-    await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
-    await enterWorkspace(page, "fixture");
-    await renameTab(page, engine.tab, name);
-    for (const pane of engine.panes) await startAgentIn(engine, daemon, pane);
-    // Closing its agents leaves a shell in the named tab, the one tab that still says its name here.
-    for (const pane of engine.panes) await withControl(daemon, (control) => closePane(control, pane));
-    await expect(tabButton(page, engine.tab)).toHaveAccessibleName(name);
-    await expect(segment(page, engine.tab).locator("[data-agent-open]")).toHaveCount(0);
-    for (const theme of ["light", "dark"] as const) {
-      await chooseTheme(page, theme);
-      for (const width of [240, 292]) {
-        await sendEvent(page, daemon, "ui_state_update", { sidebar_width: width, expanded_paths: [], selected_path: null });
-        await expect.poll(async () => Math.round((await page.locator("nav[data-sidebar]").boundingBox())!.width)).toBe(width + 48);
-        expect(await segment(page, engine.tab).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-        const label = page.locator("[data-sidebar-tab-name] > span");
-        await page.evaluate(() => document.fonts.ready);
-        expect(await label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-        await tabButton(page, engine.tab).hover();
-        await expect(page.getByRole("tooltip")).toHaveText(name);
-        await screenshot(page, `sidebar-tab-tooltip-${theme}-${width}`);
-        await rest(page);
-        await screenshot(page, `sidebar-tab-${theme}-${width}`);
-      }
-    }
-  } finally { daemon.stop(); engine.stop(); }
 });

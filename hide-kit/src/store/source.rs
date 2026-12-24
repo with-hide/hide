@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::skill::{self, Discovered};
@@ -26,8 +27,9 @@ use super::{
 use crate::KitTarget;
 
 /// What the operator gave as a source (B3, B5).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "StoreSourceSpec")]
 pub enum SourceSpec {
     /// A GitHub address (`https://github.com/owner/repo`, with
     /// `/tree/<branch>/<folder>` or not, `owner/repo`, `git@github.com:...`)

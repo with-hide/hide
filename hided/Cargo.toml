@@ -36,10 +36,13 @@ hide-session = { path = "../hide-session" }
 # The retired-words table every reader of a `hide` command shares
 # (`hide_shell::retired`).
 hide-shell = { path = "../hide-shell" }
+# Dictation: a window's microphone stream turned into text on this machine
+# (`voice`).
+hide-voice = { path = "../hide-voice" }
 axum = { version = "=0.8.9", features = ["ws"] }
 tokio = { version = "=1.53.2", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated", "tzdb-bundle-platform"] }
 hex = "=0.4.3"
 getrandom = "=0.2.16"
@@ -55,6 +58,9 @@ futures-util = "=0.3.34"
 # hide-memory and hide-core.
 ring = "=0.17.14"
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+# Reads a page's address as the phone will, to judge whether it opens there
+# (`mobile/public_page.rs`); already in the build through iroh.
+url = "=2.5.9"
 # A device pane's command stream arrives as bytes over its node link and is
 # served as HTTP in process (`server::serve_link_connection`); axum already
 # builds both. A guest reads a host's page and assets over a screen stream
@@ -75,10 +81,15 @@ anyhow = "=1.0.104"
 # The core's Memory store a journey seeds, keyed by the Project it reads.
 hide-memory = { path = "../hide-memory" }
 hide-project = { path = "../hide-project" }
+# The production relay, so a test of the relay road meets its real routing,
+# caps and close order instead of a copy of them.
+hide-relay = { path = "../hide-relay" }
 http-body-util = "=0.1.5"
 hyper = { version = "=1.12.0", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "service", "tokio"] }
 tower = "=0.5.3"
+# The dictation frames checked against their contract (`voice::tests`).
+jsonschema = { version = "=0.58.6", default-features = false }
 
 # The caller-origin walk's Windows tests set a test child's access list.
 [target.'cfg(windows)'.dev-dependencies]

@@ -7,10 +7,10 @@ fn event(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bool 
     runtime.dispatch_json(&explorer_event(kind, payload))
 }
 
-/// A 현황 tile narrows both lists and turns the sidebar to one in one event;
+/// A 현황 tile narrows the 태스크 list and turns the sidebar to it in one event;
 /// the chip's ✕ lifts the narrowing and leaves the lens where it is.
 #[test]
-fn the_sidebar_project_narrows_both_lists_until_lifted() {
+fn the_sidebar_project_narrows_the_tasks_list_until_lifted() {
     let mut runtime = runtime();
     assert_eq!(runtime.snapshot.ui_state.sidebar_project, None);
     runtime.snapshot.ui_state.left_sidebar_visible = false;
@@ -18,7 +18,7 @@ fn the_sidebar_project_narrows_both_lists_until_lifted() {
     assert!(event(
         &mut runtime,
         "sidebar_project_set",
-        serde_json::json!({"project": project, "lens": "prs", "show": true})
+        serde_json::json!({"project": project, "lens": "tasks", "show": true})
     ));
     let state = &runtime.snapshot.ui_state;
     assert_eq!(
@@ -28,7 +28,7 @@ fn the_sidebar_project_narrows_both_lists_until_lifted() {
             .map(|p| p.workspace_id.as_str()),
         Some("remote:mini:project:p")
     );
-    assert_eq!(state.sidebar_lens, SidebarLens::Prs);
+    assert_eq!(state.sidebar_lens, SidebarLens::Tasks);
     assert!(state.left_sidebar_visible);
     assert!(!event(
         &mut runtime,
@@ -41,7 +41,7 @@ fn the_sidebar_project_narrows_both_lists_until_lifted() {
         serde_json::json!({"project": null})
     ));
     assert_eq!(runtime.snapshot.ui_state.sidebar_project, None);
-    assert_eq!(runtime.snapshot.ui_state.sidebar_lens, SidebarLens::Prs);
+    assert_eq!(runtime.snapshot.ui_state.sidebar_lens, SidebarLens::Tasks);
 }
 
 fn practice_event(runtime: &mut Runtime, chapter: &str, step: u32, finished: bool) -> bool {
@@ -222,6 +222,7 @@ fn removing_the_chosen_project_shows_every_project() {
             path: "/srv/api".to_owned(),
             device_id: "mini".to_owned(),
             pinned: false,
+            temporary: None,
         });
     assert!(event(
         &mut runtime,
@@ -262,23 +263,226 @@ fn the_lens_and_view_option_are_kept_and_a_hidden_sidebar_opens_on_the_other_len
         serde_json::json!({"view": "project"})
     ));
     assert_eq!(runtime.snapshot.ui_state.task_view, TaskView::Project);
-    // The PR list is the third lens (PRD lane-two-columns B41).
-    assert!(event(
-        &mut runtime,
-        "sidebar_lens_set",
-        serde_json::json!({"lens": "prs"})
-    ));
-    assert_eq!(runtime.snapshot.ui_state.sidebar_lens, SidebarLens::Prs);
+    // The retired PR tab is no longer offered as a live sidebar lens.
     event(
         &mut runtime,
         "sidebar_lens_set",
-        serde_json::json!({"lens": "sessions"}),
+        serde_json::json!({"lens": "prs"}),
     );
     assert!(runtime.snapshot.status.last_error.is_some());
     assert_eq!(
         runtime.snapshot.ui_state.sidebar_lens,
-        SidebarLens::Prs,
-        "a lens this build does not know changes nothing"
+        SidebarLens::Tasks,
+        "a lens this build does not offer changes nothing"
+    );
+    // The 태스크 PR-only chip is kept in UI state and survives a whole-state update.
+    assert!(!runtime.snapshot.ui_state.task_pr_only);
+    assert!(event(
+        &mut runtime,
+        "task_pr_only_set",
+        serde_json::json!({"only_prs": true})
+    ));
+    assert!(runtime.snapshot.ui_state.task_pr_only);
+    assert!(!event(
+        &mut runtime,
+        "task_pr_only_set",
+        serde_json::json!({"only_prs": true})
+    ));
+    let stale = super::appearance::ui_state_update(&runtime, serde_json::json!({}));
+    runtime.dispatch_json(&stale);
+    assert!(runtime.snapshot.ui_state.task_pr_only);
+    assert!(event(
+        &mut runtime,
+        "task_pr_only_set",
+        serde_json::json!({"only_prs": false})
+    ));
+    assert!(!runtime.snapshot.ui_state.task_pr_only);
+}
+
+#[test]
+fn sidebar_sections_reorder_fold_hide_validate_and_survive_ui_state_update() {
+    use crate::model::{SidebarSection, SidebarSections};
+    let mut runtime = runtime();
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections,
+        SidebarSections::default()
+    );
+
+    // Reorder all three sections.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "order", "order": ["bots", "list", "shortcuts"]})
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.order,
+        vec![
+            SidebarSection::Bots,
+            SidebarSection::List,
+            SidebarSection::Shortcuts
+        ]
+    );
+    // Repeated order is a no-op.
+    assert!(!event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "order", "order": ["bots", "list", "shortcuts"]})
+    ));
+
+    // Fold and unfold one section without touching others.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "fold", "section": "shortcuts", "folded": true})
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.folded,
+        vec![SidebarSection::Shortcuts]
+    );
+    assert!(!event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "fold", "section": "shortcuts", "folded": true})
+    ));
+
+    // Hide a hideable section and verify a generic ui_state_update preserves it.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "hide", "section": "bots", "hidden": true})
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.hidden,
+        vec![SidebarSection::Bots]
+    );
+    let stale = super::appearance::ui_state_update(&runtime, serde_json::json!({}));
+    runtime.dispatch_json(&stale);
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections,
+        SidebarSections {
+            order: vec![
+                SidebarSection::Bots,
+                SidebarSection::List,
+                SidebarSection::Shortcuts
+            ],
+            folded: vec![SidebarSection::Shortcuts],
+            hidden: vec![SidebarSection::Bots],
+        }
+    );
+
+    // Hiding the list block is refused and leaves state unchanged.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "hide", "section": "list", "hidden": true})
+    ));
+    assert_eq!(
+        runtime
+            .snapshot
+            .status
+            .last_error
+            .as_ref()
+            .map(|error| error.kind.as_str()),
+        Some("sidebar_sections.cannot_hide_list")
+    );
+    assert!(
+        !runtime
+            .snapshot
+            .ui_state
+            .sidebar_sections
+            .hidden
+            .contains(&SidebarSection::List)
+    );
+
+    // Invalid order (duplicate or missing) and unknown section names are refused.
+    for (payload, expected_kind) in [
+        (
+            serde_json::json!({"change": "order", "order": ["shortcuts", "bots"]}),
+            "sidebar_sections.invalid_order",
+        ),
+        (
+            serde_json::json!({"change": "order", "order": ["shortcuts", "shortcuts", "list"]}),
+            "sidebar_sections.invalid_order",
+        ),
+        (
+            serde_json::json!({"change": "fold", "section": "unknown", "folded": true}),
+            "sidebar_sections.unknown",
+        ),
+    ] {
+        runtime.snapshot.status.last_error = None;
+        assert!(event(&mut runtime, "sidebar_sections_set", payload));
+        assert_eq!(
+            runtime
+                .snapshot
+                .status
+                .last_error
+                .as_ref()
+                .map(|error| error.kind.as_str()),
+            Some(expected_kind)
+        );
+    }
+
+    // Restoring from Settings removes the section from hidden.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "hide", "section": "bots", "hidden": false})
+    ));
+    assert!(runtime.snapshot.ui_state.sidebar_sections.hidden.is_empty());
+}
+
+#[test]
+fn a_stored_bots_folded_migrates_once_into_sidebar_sections_and_is_dropped_from_desk() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_path = dir.path().join("state.json");
+    let desk_path = hide_kit::layout::desk_store(dir.path());
+    std::fs::create_dir_all(desk_path.parent().unwrap()).unwrap();
+    let mut legacy_desk: serde_json::Value = serde_json::from_slice(&crate::desk::encode_for_test(
+        &crate::desk::Stored::default(),
+    ))
+    .unwrap();
+    legacy_desk["panel_widths"] = serde_json::json!({ "bots_folded": true });
+    std::fs::write(&desk_path, serde_json::to_vec(&legacy_desk).unwrap()).unwrap();
+    let mut runtime = super::appearance::runtime_at(&state_path);
+    let restored = crate::desk::restore(dir.path());
+    assert!(restored.stored.lane.bots_folded);
+    runtime.install_desk_store(restored);
+
+    assert_eq!(
+        runtime.snapshot.ui_state.sidebar_sections.folded,
+        vec![crate::model::SidebarSection::Bots]
+    );
+    runtime
+        .save_desk_written()
+        .unwrap()
+        .wait(std::time::Duration::from_secs(5))
+        .unwrap();
+    let saved = std::fs::read(&desk_path).unwrap();
+    let saved_json: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert!(
+        saved_json["panel_widths"].get("bots_folded").is_none(),
+        "bots_folded is never written back to desk.json after migration"
+    );
+
+    // Unfolding bots after migration persists and stays unfolded on reload
+    // even when the migrated desk store is installed again.
+    assert!(event(
+        &mut runtime,
+        "sidebar_sections_set",
+        serde_json::json!({"change": "fold", "section": "bots", "folded": false})
+    ));
+    assert!(runtime.snapshot.ui_state.sidebar_sections.folded.is_empty());
+    let mut reopened = super::appearance::runtime_at(&state_path);
+    let reopened_desk = crate::desk::restore(dir.path());
+    assert!(!reopened_desk.stored.lane.bots_folded);
+    reopened.install_desk_store(reopened_desk);
+    assert!(
+        reopened
+            .snapshot
+            .ui_state
+            .sidebar_sections
+            .folded
+            .is_empty()
     );
 }
 
@@ -466,6 +670,148 @@ fn a_card_stays_on_the_desk_of_the_tab_it_opened_on() {
         desk(&runtime, checkout_path, "w-order:t1"),
         [cost, worktrees],
         "what the operator opened there goes to the desk in front"
+    );
+}
+
+/// Tabs `tabs`, each a pane in the terminal `terminals` gives it running
+/// agent `n`, as the engine lists them now.
+fn with_terminals(
+    checkout_path: &str,
+    tabs: &[&str],
+    terminals: &[(&str, u32)],
+) -> SessionSnapshotPayload {
+    let mut payload = tab_order_payload(checkout_path, tabs, tabs, tabs[0]);
+    for (pane, (terminal, _)) in payload.panes.iter_mut().zip(terminals) {
+        pane.terminal_id = Some((*terminal).to_owned());
+    }
+    let panes: Vec<String> = tabs.iter().map(|tab| format!("{tab}:p")).collect();
+    let agents: Vec<(&str, u32)> = panes
+        .iter()
+        .zip(terminals)
+        .map(|(pane, (_, agent))| (pane.as_str(), *agent))
+        .collect();
+    with_agents(payload, checkout_path, &agents)
+}
+
+/// The main session in `w-order:t1` and the worker it started in
+/// `w-order:t2`, the main one's tab in front with the worker open beside it.
+fn worker_open_beside(checkout_path: &str, name: &str) -> (Runtime, DetailItem) {
+    let tabs = ["w-order:t1", "w-order:t2"];
+    let (runtime, _checkout_id) = live_tab_order_runtime(checkout_path);
+    let mut runtime = super::workspace_view::with_new_views(runtime, name);
+    runtime.ingest_session(Ok(with_terminals(
+        checkout_path,
+        &tabs,
+        &[("term-main", 1), ("term-worker", 2)],
+    )));
+    assert!(runtime.dispatch_json(&operator_focus_event("w-order:t1:p")));
+    let worker = session_card(&runtime, "term-worker", Some(2));
+    open_at(
+        &mut runtime,
+        &worker,
+        serde_json::json!({"pane": "w-order:t1:p"}),
+    );
+    (runtime, worker)
+}
+
+fn session_card(runtime: &Runtime, terminal: &str, agent: Option<u32>) -> DetailItem {
+    DetailItem::Session {
+        device_id: runtime.node.as_str().to_owned(),
+        terminal_id: terminal.to_owned(),
+        session: agent.map(|agent| session(runtime, agent)),
+    }
+}
+
+/// The drawn desk's tabs: each card with the pane it belongs to, and the
+/// tabs focus mode folds.
+fn drawn_cards(runtime: &mut Runtime) -> Vec<(DetailItem, Option<String>, bool)> {
+    runtime.sync_workspace_view();
+    let view = serde_json::to_value(runtime.snapshot.workspace_view.as_ref().unwrap()).unwrap();
+    let folded = view["tray"]["pair"]["folded"].clone();
+    view["layout"]["root"]["area"]["displays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|display| {
+            (
+                serde_json::from_value(display["card"].clone()).unwrap(),
+                display["owner_pane"].as_str().map(str::to_owned),
+                folded
+                    .as_array()
+                    .is_some_and(|folded| folded.contains(&display["id"])),
+            )
+        })
+        .collect()
+}
+
+/// Operator decision 2026-12-15: a session pressed in another opens as a tab
+/// of that one's desk, that one staying in front with the keyboard pane, and
+/// belongs to it, so focus mode keeps it at the left with the tab on its
+/// strip. Pressing it again, whatever conversation it was last told of,
+/// brings the one tab back.
+#[test]
+fn a_session_opens_beside_the_one_it_was_pressed_in_which_stays_at_the_left() {
+    let checkout_path = "/private/tmp/hide-session-beside";
+    let (mut runtime, worker) = worker_open_beside(checkout_path, "session-beside");
+    let main = Some("w-order:t1:p".to_owned());
+    assert_eq!(runtime.snapshot.focused.pane_id, main);
+    assert_eq!(drawn_desk(&mut runtime), ("w-order:t1".into(), true, 1));
+    assert_eq!(
+        drawn_cards(&mut runtime),
+        [(worker.clone(), main.clone(), false)]
+    );
+
+    let again = session_card(&runtime, "term-worker", None);
+    open_at(&mut runtime, &again, serde_json::json!("here"));
+    assert_eq!(
+        drawn_cards(&mut runtime),
+        [(worker.clone(), main.clone(), false)],
+        "one tab, still the main session's"
+    );
+
+    assert!(event(
+        &mut runtime,
+        "pair_view",
+        serde_json::json!({"pane_id": "w-order:t1:p"})
+    ));
+    assert_eq!(drawn_cards(&mut runtime), [(worker, main.clone(), false)]);
+    let view = runtime.snapshot.workspace_view.as_ref().unwrap();
+    assert_eq!(
+        view.tray.pair.as_ref().map(|pair| pair.pane_id.clone()),
+        main
+    );
+}
+
+/// A session's tab follows its session: found again in another terminal it
+/// stays its tab, in a new conversation it keeps that one's record to leave,
+/// and once its pane is gone it leaves that record in its place.
+#[test]
+fn a_session_tab_follows_its_session_and_leaves_its_record_when_it_goes() {
+    let checkout_path = "/private/tmp/hide-session-follows";
+    let (mut runtime, _) = worker_open_beside(checkout_path, "session-follows");
+    let tabs = ["w-order:t1", "w-order:t2"];
+    let now = |runtime: &mut Runtime, tabs: &[&str], terminals: &[(&str, u32)]| {
+        runtime.ingest_session(Ok(with_terminals(checkout_path, tabs, terminals)));
+        let cards = drawn_cards(runtime);
+        assert_eq!(cards.len(), 1);
+        cards.into_iter().next().unwrap().0
+    };
+
+    let moved = [("term-main", 1), ("term-woken", 2)];
+    assert_eq!(
+        now(&mut runtime, &tabs, &moved),
+        session_card(&runtime, "term-woken", Some(2))
+    );
+    let cleared = [("term-main", 1), ("term-woken", 3)];
+    assert_eq!(
+        now(&mut runtime, &tabs, &cleared),
+        session_card(&runtime, "term-woken", Some(3))
+    );
+    assert_eq!(
+        now(&mut runtime, &tabs[..1], &cleared[..1]),
+        DetailItem::Record {
+            session: session(&runtime, 3)
+        }
     );
 }
 
@@ -736,13 +1082,14 @@ fn with_pull_requests(runtime: &mut Runtime, makers: &[(u32, &str)]) {
     };
     let row = |number: u32, pane: &str| crate::agent_state::work::board::Row {
         number,
-        group: "open",
+        group: crate::agent_state::work::board::PrGroupId::Working,
         fold: None,
         reason: Default::default(),
         agents: vec![crate::agent_state::tally::scope::RowRef {
             pane_id: pane.into(),
             occurrence: 0,
         }],
+        by_agent: true,
         agent_pane: None,
         checkout_id: None,
         checkout_ids: Vec::new(),

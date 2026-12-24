@@ -142,14 +142,107 @@
       "code": [
         "web/src/deskThreads.ts",
         "web/src/deskThreadCall.ts",
-        "web/src/components/desk/desk-thread-list.tsx",
+        "web/src/components/desk/thread-lines.tsx",
         "web/src/components/desk/desk-thread-panel.tsx",
         "web/src/components/sidebar-desk-ask-row.tsx",
         "web/src/ownAsks.ts",
         "web/src/agentNotices.ts",
-        "web/src/settings/ExternalToolsTab.tsx",
         "hide-core/src/runtime/desk/threads.rs",
         "hide-core/src/runtime/desk/thread_call.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "hide-bot-missions",
+      "title": "A Hide Bot thread's missions",
+      "code": [
+        "web/src/threadMission.ts",
+        "web/src/components/desk/thread-mission.tsx",
+        "web/src/MissionTurn.tsx",
+        "web/src/DeskScreen.tsx",
+        "web/src/ownAsks.ts",
+        "web/src/mobile/OwnRows.tsx",
+        "hide-core/src/runtime/desk/threads.rs",
+        "hide-core/src/runtime/desk/made.rs",
+        "hide-core/src/desk/thread_store.rs",
+        "hide-core/src/runtime/missions.rs",
+        "hide-core/src/agent_state/notices.rs",
+        "hide-core/src/agent_state/notice_table.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "hide-bot-thread-list",
+      "title": "A Hide Bot thread's list",
+      "code": [
+        "web/src/threadList.ts",
+        "web/src/components/desk/thread-list.tsx",
+        "web/src/components/desk/thread-views.tsx",
+        "web/src/components/desk/desk-thread-panel.tsx",
+        "web/src/deskRoom.ts",
+        "web/src/DeskScreen.tsx",
+        "web/src/components/desk/desk-room.tsx"
+      ],
+      "sections": []
+    },
+    {
+      "name": "external-connections",
+      "title": "Bot connections in the overview and post authors on desktop and phone",
+      "code": [
+        "web/src/settings/ConnectDialog.tsx",
+        "web/src/settings/BotsTab.tsx",
+        "web/src/externalTools.ts",
+        "web/src/components/desk/glance-connections.tsx",
+        "web/src/components/desk/post-author.tsx",
+        "web/src/mobile/BotThread.tsx",
+        "web/src/mobile/botDesk.ts",
+        "hide-core/src/runtime/access.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "ask-confirm",
+      "title": "Ask with a hotkey: a step that is hard to undo",
+      "code": [
+        "desktop/src/main/ask/act/final.ts",
+        "desktop/src/main/ask/act/finalWords.ts",
+        "desktop/src/main/ask/physical/journal.ts",
+        "web/src/ask/MiniApp.tsx",
+        "web/src/components/desk/bot-ask-card.tsx",
+        "hide-core/src/runtime/desk/ask.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "ask-point",
+      "title": "Ask with a hotkey: a picture of the window and a click at a place in it",
+      "code": [
+        "desktop/src/main/ask/act/shots.ts",
+        "desktop/src/main/ask/act/hit.ts",
+        "desktop/src/main/ask/physical/takeover.ts",
+        "hided/src/app_cli.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "ask-window",
+      "title": "Ask with a hotkey: the small window's page and the hotkey conversation",
+      "code": [
+        "web/src/ask/",
+        "web/src/components/desk/glance-connections.tsx",
+        "web/src/mobile/BotsScreen.tsx",
+        "hide-core/src/runtime/desk/thread_call.rs",
+        "hided/src/desk_thread_call.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "voice-input",
+      "title": "Dictation in a message box",
+      "code": [
+        "web/src/voice/",
+        "web/src/components/desk/voice-parts.tsx",
+        "desktop/src/main/pagePermissions.ts"
       ],
       "sections": []
     },
@@ -169,6 +262,31 @@
       ]
     },
     {
+      "name": "turn-end",
+      "title": "A turn's end in a conversation",
+      "code": [
+        "web/src/components/conversation/turn-end-line.tsx",
+        "web/src/components/conversation/rows.ts",
+        "web/src/components/desk/desk-turns.ts",
+        "web/src/components/conversation/session-end-line.tsx",
+        "hide-session/src/thread/build.rs",
+        "hided/src/mobile/conversation.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "hide-notices",
+      "title": "Hide's notices in a conversation",
+      "code": [
+        "web/src/components/conversation/hide-notice.tsx",
+        "web/src/components/conversation/rows.ts",
+        "web/src/components/conversation/writers.tsx",
+        "web/src/components/desk/thread-view.tsx",
+        "web/src/mobile/messages.tsx"
+      ],
+      "sections": []
+    },
+    {
       "name": "missions",
       "title": "Mission screen and card tab",
       "code": [
@@ -182,6 +300,16 @@
       "sections": [
         "The mission screen"
       ]
+    },
+    {
+      "name": "mission-node-panel",
+      "title": "A mission node's panel",
+      "code": [
+        "web/src/MissionNodePanel.tsx",
+        "web/src/components/mission-session-line.tsx",
+        "web/src/MissionMap.tsx"
+      ],
+      "sections": []
     },
     {
       "name": "automations",
@@ -281,6 +409,8 @@
       "code": [
         "web/src/FirstRunWizard.tsx",
         "web/src/firstRun.ts",
+        "web/src/firstRunWays.ts",
+        "web/src/components/first-run-ways.tsx",
         "hide-core/src/runtime/first_run.rs",
         "web/src/components/help-menu.tsx",
         "web/src/components/whats-new.tsx",
@@ -309,6 +439,21 @@
       "sections": [
         "Practice window"
       ]
+    },
+    {
+      "name": "ask-hotkey",
+      "title": "Ask with a hotkey: the press, the pick and the small window",
+      "code": [
+        "desktop/src/main/ask/",
+        "desktop/src/main/tray.ts",
+        "desktop/src/preload/ask.ts",
+        "desktop/src/preload/pick.ts",
+        "desktop/static/pick.html",
+        "desktop/static/pick.js",
+        "desktop/static/pick.css",
+        "web/src/hostAsk.ts"
+      ],
+      "sections": []
     },
     {
       "name": "navigation",
@@ -344,8 +489,9 @@
         "web/src/guestWork.ts",
         "web/src/GuestWorkRows.tsx",
         "web/src/settings/PhoneRows.tsx",
-        "web/src/settings/ExternalToolsTab.tsx",
         "web/src/mobile/HostList.tsx",
+        "web/src/mobile/link.ts",
+        "web/src/mobile/keptList.ts",
         "web/src/mobile/demoSocket.ts"
       ],
       "sections": [
@@ -377,6 +523,7 @@
         "web/src/agentPicker.ts",
         "web/src/components/agent-picker.tsx",
         "web/src/components/usage.tsx",
+        "web/src/components/usage-windows.tsx",
         "web/src/UsageOverview.tsx",
         "web/src/usageHistory.ts"
       ],

@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import type { TreeRow } from "./agentRow";
 import { numberedTarget } from "./keyboard";
 import { computerTiles, numberedComputers } from "./computers";
-import { agentListOrder, numberedAgents, numberedTabs, numberOf, sidebarAgentNumbers, sidebarNumbers, taskListOrder } from "./numbering";
+import { agentListOrder, numberedList, numberedPanes, numberedTabs, numberOf, sidebarAgentNumbers, sidebarNumbers, taskListOrder } from "./numbering";
 import type { AgentLayout } from "./agentLayout";
-import type { TaskCardScope } from "./agentScope";
+import type { TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 
 import type { AgentRow, Checkout, SnapshotRest, Workspace } from "./snapshot";
 
@@ -33,7 +33,7 @@ it("numbers grouped roots in physical tab order, skipping children and duplicate
   const checkout = checkoutWith(["t1", "t2", "t3"]);
   for (const [index, panes] of [[0, ["a", "b", "child"]], [1, ["c"]], [2, ["single"]]] as const) {
     checkout.tabs[index]!.panes = panes.map((id) => ({ id })) as Checkout["tabs"][number]["panes"];
-    checkout.tabs[index]!.sidebar = { manual_name: null, number: index + 1, named_by_operator: false };
+    checkout.tabs[index]!.sidebar = { manual_name: null, number: index + 1, named_by_operator: false, focused_pane_id: "", program: null };
   }
   const rest = legacyRest({ navigator: { focused_device_id: "local", devices: [{ id: "local", kind: "local" }], workspaces: [{ id: "w1", device_id: "local", expanded: true, checkouts: [checkout] }] }, status: { remote: [] } } as unknown as SnapshotRest, agents);
   const placed = rest.navigator!.workspaces![0]!.checkouts[0]!;
@@ -42,8 +42,8 @@ it("numbers grouped roots in physical tab order, skipping children and duplicate
   placed.agent_scope.sidebar_tree.rows = refs;
   placed.agent_scope.sidebar_tree.visible_rows = refs;
   const state = { rest, agents };
-  expect([...numberedAgents(agentListOrder(state)).values()]).toEqual(["a", "b", "c", "single"]);
-  const keycaps = sidebarAgentNumbers(state, []);
+  expect([...numberedPanes(agentListOrder(state)).values()]).toEqual(["a", "b", "c", "single"]);
+  const keycaps = sidebarAgentNumbers(state, { raisedOpen: [] });
   expect(keycaps("a", null)).toBe(1);
   expect(keycaps("a", "c1")).toBeNull();
   expect(keycaps("b", "c1")).toBe(2);
@@ -62,7 +62,7 @@ it("numbers the roots of a tree that opens a child working on another device", (
   const placed = rest.navigator!.workspaces![0]!.checkouts[0]!;
   placed.agent_scope.sidebar_tree.rows = refs.filter((row) => row.depth === 0);
   placed.agent_scope.sidebar_tree.visible_rows = refs;
-  expect([...numberedAgents(agentListOrder({ rest, agents })).values()]).toEqual(["a", "b"]);
+  expect([...numberedPanes(agentListOrder({ rest, agents })).values()]).toEqual(["a", "b"]);
 });
 
 describe("numbering (electron-digit-shortcuts-hints D-02)", () => {
@@ -86,12 +86,12 @@ describe("numbering (electron-digit-shortcuts-hints D-02)", () => {
       { agent: agent("p2", { delegated: true }), device: null, depth: 1, descendants: 0 },
       { agent: agent("p3"), device: "mini", depth: 0, descendants: 0 },
     ];
-    expect([...numberedAgents(rows)]).toEqual([
+    expect([...numberedPanes(rows.map((row) => row.agent.pane_id))]).toEqual([
       [1, "p1"],
       [2, "p2"],
       [3, "p3"],
     ]);
-    expect(numberedAgents([]).size).toBe(0);
+    expect(numberedPanes([]).size).toBe(0);
   });
 
   it("numbers only the device in front's Agents list, so another device's agents hold no number (quick device-rail-badges B3)", () => {
@@ -102,7 +102,7 @@ describe("numbering (electron-digit-shortcuts-hints D-02)", () => {
     const project = (id: string, device_id: string, pane: string) => ({ id, device_id, expanded: true, checkouts: [{ id: `${id}-checkout`, tabs: [{ id: `${id}-tab`, panes: [{ id: pane }] }] }] });
     const status = { remote: [{ target_id: "mini", state: "connected", session: { agents: [agent("r1", { group: "needs_you" })], workspaces: [project("remote", "mini", "r1")] } }] };
     const local = [agent("l1")];
-    const at = (front: string) => [...numberedAgents(agentListOrder({ rest: legacyRest({ navigator: { focused_device_id: front, devices, workspaces: [project("local-project", "local", "l1")] }, status } as unknown as SnapshotRest, local), agents: local })).values()];
+    const at = (front: string) => [...numberedPanes(agentListOrder({ rest: legacyRest({ navigator: { focused_device_id: front, devices, workspaces: [project("local-project", "local", "l1")] }, status } as unknown as SnapshotRest, local), agents: local })).values()];
     expect(at("local")).toEqual(["l1"]);
     expect(at("mini")).toEqual(["r1"]);
   });
@@ -123,6 +123,41 @@ describe("numbering (electron-digit-shortcuts-hints D-02)", () => {
     expect(numberedTarget("agents", 2, state)).toBe("p1");
     expect(numberedTarget("agents", 3, state)).toBeNull();
     expect(numberedTarget("agents", 1, { rest: null, agents: [] })).toBeNull();
+  });
+
+  // Mission-132: ⌥n numbers every line the list draws, a Hide Bot thread's own 내 차례 line among the sessions too, and a
+  // folded section numbers nothing; ⌥n on that line does what pressing it does (`pressOwnAsk`).
+  it("numbers a Hide Bot thread's 내 차례 line where it stands among the raised sessions, and nothing in a folded section", () => {
+    const parent = agent("p1");
+    const other = agent("p3", { group: "needs_you" });
+    const checkout = checkoutWith(["t1"]);
+    checkout.tabs[0]!.panes = ["p1", "p3"].map((id) => ({ id })) as Checkout["tabs"][number]["panes"];
+    const rest = legacyRest({
+      navigator: { focused_checkout_id: "c1", focused_workspace_id: "w1", focused_device_id: "local", devices: [{ id: "local", kind: "local", label: "This Mac" }], workspaces: [{ id: "w1", label: "w", device_id: "local", expanded: true, checkouts: [checkout] }] },
+      status: { remote: [] },
+    } as unknown as SnapshotRest, [parent, other]);
+    rest.navigator!.devices![0]!.agent_scope = { ...rest.navigator!.devices![0]!.agent_scope!, desk_asks: [9] };
+    const deskThreads = { asks: [{ thread: 9, title: "먼저 볼 이슈", since_unix_ms: 2_000, ask: { kind: "bot", text: "옮길까요?" } }], rows: [], live_rows: [], resting: [] } as never;
+    const state = { rest, agents: [parent, other], deskThreads };
+    // The raised session is drawn again in its checkout; its number stays on its first line.
+    expect(agentListOrder(state)).toEqual(["ask:desk:9", "p3", "p1", "p3"]);
+    expect(numberedTarget("agents", 1, state)).toBe("ask:desk:9");
+    expect(numberedTarget("agents", 2, state)).toBe("p3");
+    const keycaps = sidebarAgentNumbers(state, { raisedOpen: [] });
+    expect(keycaps("ask:desk:9", null)).toBe(1);
+    expect(agentListOrder(state, { raisedOpen: [], raisedFolded: ["needs_you"] }), "a folded 내 차례 numbers none of its lines").toEqual(["p1", "p3"]);
+  });
+
+  // Mission-132: ⌥⇧n opens the nth bot of the sidebar's bot section, in tile order, folded or not; none where the tiles are off.
+  it("numbers the bots in tile order, and none while Hide Bot is off or the device in front is reached over SSH alone", () => {
+    const devices = [{ id: "local", kind: "local", label: "This Mac" }, { id: "box", kind: "remote", label: "box", ssh_alias: "box" }];
+    const rest = (front: string) => ({ navigator: { focused_device_id: front, devices, workspaces: [] }, status: { remote: [{ target_id: "box", state: "connected", message: null }] } } as unknown as SnapshotRest);
+    const desk = (enabled: boolean) => ({ settings: { enabled }, bots: [{ id: "hide" }, { id: "release" }] } as never);
+    expect(numberedTarget("bots", 1, { rest: rest("local"), agents: [], desk: desk(true) })).toBe("hide");
+    expect(numberedTarget("bots", 2, { rest: rest("local"), agents: [], desk: desk(true) })).toBe("release");
+    expect(numberedTarget("bots", 3, { rest: rest("local"), agents: [], desk: desk(true) })).toBeNull();
+    expect(numberedTarget("bots", 1, { rest: rest("local"), agents: [], desk: desk(false) })).toBeNull();
+    expect(numberedTarget("bots", 1, { rest: rest("box"), agents: [], desk: desk(true) })).toBeNull();
   });
 
   it("shows each agent's Agents-list number once in Projects: its raised row, else its own checkout's row", () => {
@@ -167,7 +202,7 @@ it("numbers a plain-folder row even when its project expansion is false", () => 
   const folder = { ...checkoutWith(["folder-tab"]), id: "folder-checkout", agent_scope: scope };
   const project = { id: "folder", device_id: "local", is_git: false, expanded: false, pinned: false, checkouts: [folder], agent_scope: scope, inactive_checkouts: {expanded: false, checkout_ids: []} } as unknown as Workspace;
   const rest = { navigator: {focused_device_id: "local", workspaces: [project], devices: [{id: "local", kind: "local", agent_scope: scope}]}, status: {remote: []} } as unknown as SnapshotRest;
-  expect([...numberedAgents(agentListOrder({rest, agents: [parent]}))]).toEqual([[1, "folder-pane"]]);
+  expect([...numberedPanes(agentListOrder({rest, agents: [parent]}))]).toEqual([[1, "folder-pane"]]);
   expect(numberedTarget("agents", 1, {rest, agents: [parent]})).toBe("folder-pane");
 });
 
@@ -181,15 +216,16 @@ it("numbers a project's checkouts in the order the sidebar draws them, with no g
   const checkouts = ["main", "hide", "feature"].map((id, index) => checkout(id, rows[index]!));
   const project = { id: "p", device_id: "local", is_git: true, expanded: true, pinned: false, checkouts, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] } } as unknown as Workspace;
   const rest = { navigator: { focused_device_id: "local", workspaces: [project], devices: [{ id: "local", kind: "local", agent_scope: emptyScope() }], hide_ai_checkouts: [{ device_id: "local", path: "/repo/hide", task: null }] }, status: { remote: [] } } as unknown as SnapshotRest;
-  expect([...numberedAgents(agentListOrder({ rest, agents: rows }))]).toEqual([[1, "main-pane"], [2, "hide-pane"], [3, "feature-pane"]]);
+  expect([...numberedPanes(agentListOrder({ rest, agents: rows }))]).toEqual([[1, "main-pane"], [2, "hide-pane"], [3, "feature-pane"]]);
 });
 
 describe("⌥n over the 태스크 list (sidebar-task-lens)", () => {
   // The core's cards in its order; the list regroups them by state, puts a waiting task after the working ones and folds the resting one.
   const panes = ["works", "ask", "waits", "rest", "parent", "child"];
   const rows = [agent("works"), agent("ask", { group: "needs_you" }), agent("waits"), agent("rest"), agent("parent", { lineage_child_pane_ids: ["child"] }), agent("child", { delegated: true, lineage_parent_pane_id: "parent" })];
-  const card = (root: string, state: TaskCardScope["state"], members = [root]): TaskCardScope => ({ root, state, members, checkouts: ["c1"], recency: "" });
-  const cards = [card("works", "working"), card("ask", "needs_you"), card("waits", "waiting"), card("rest", "resting"), card("parent", "working", ["parent", "child"])];
+  const card = (root: string, group: TaskGroup, members = [root], state: TaskState = group): TaskCardScope => ({ root, state, group, members, checkouts: ["c1"], recency: "" });
+  // In the core's order (`tasks::Standing`): by state, a wait after the work.
+  const cards = [card("ask", "needs_you"), card("works", "working"), card("parent", "working", ["parent", "child"]), card("waits", "working", ["waits"], "waiting"), card("rest", "resting")];
   const checkout = { ...checkoutWith(["t1"]), tabs: [{ id: "t1", label: "t1", panes: panes.map((id) => ({ id })) }] };
   // The legacy projector rebuilds every device scope, so the device's tasks go on after it, the way the core sends them.
   const rest = (lens: "projects" | "tasks") => {
@@ -214,8 +250,20 @@ describe("⌥n over the 태스크 list (sidebar-task-lens)", () => {
 
   it("follows the switch: on 프로젝트 the numbers are the projects tree's", () => {
     const state = { rest: rest("projects"), agents: rows };
-    expect([...sidebarNumbers(state, { raisedOpen: [], taskFoldsOpen: ["rest:"] }).values()]).toEqual([...numberedAgents(agentListOrder(state)).values()]);
+    expect([...sidebarNumbers(state, { raisedOpen: [], taskFoldsOpen: ["rest:"] }).values()]).toEqual([...numberedPanes(agentListOrder(state)).values()]);
     expect([...sidebarNumbers(state, { raisedOpen: [], taskFoldsOpen: [] }).values()]).not.toEqual(["ask", "works", "parent", "waits"]);
+  });
+
+  it("treats a retired prs lens as tasks and narrows ⌥n when task_pr_only is on", () => {
+    const retired = rest("tasks");
+    retired.ui_state = { ...retired.ui_state, sidebar_lens: "prs" as unknown as "tasks" };
+    expect(numberedList(retired)).toBe("tasks");
+    const withPr = rows.map((item) => item.pane_id === "works"
+      ? { ...item, pulls: { pulls: [{ number: 42, title: "Fix", url: "https://github.com/acme/repo/pull/42", state: "mergeable" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null }] } }
+      : item);
+    const filtered = rest("tasks");
+    filtered.ui_state = { ...filtered.ui_state, task_pr_only: true };
+    expect(taskListOrder({ rest: filtered, agents: withPr }, [])).toEqual(["works"]);
   });
 });
 

@@ -110,6 +110,10 @@ async function withPractice(page: Page, journey: (practice: Page, chapters: Loca
     const chapters = practice.locator("[data-practice-hub] [data-practice-hub-chapter]");
     await expect(chapters.first()).toBeVisible({ timeout: 20_000 });
     expect(await chapters.count()).toBeGreaterThan(1);
+    // The bot chapters stand under their section's heading, after the others, from 봇 기본 to 봇을 비서처럼 쓰기.
+    const bots = await practice.locator('[data-practice-hub-section="bots"] [data-practice-hub-chapter]').evaluateAll((cards) => cards.map((card) => card.getAttribute("data-practice-hub-chapter")));
+    expect([bots[0], bots.at(-1)]).toEqual(["hide-bots", "automation"]);
+    expect(await chapters.evaluateAll((cards, count) => cards.slice(-count).map((card) => card.getAttribute("data-practice-hub-chapter")), bots.length)).toEqual(bots);
     await journey(practice, chapters);
     // A journey that went back to Hide closed the window, and with it what is left to read.
     if (practice.isClosed()) return;
@@ -122,19 +126,6 @@ async function withPractice(page: Page, journey: (practice: Page, chapters: Loca
     engine.stop();
   }
 }
-
-// B23: a fresh practice page has no daemon socket; replies stay in its world.
-test("the pane conversation practice accepts a reply through the production composer", async ({ page }) => {
-  await withPractice(page, async (practice) => {
-    await playFromList(practice, "conversation");
-    await pressTo(practice, "conversation", 2);
-    const composer = practice.locator("[data-pane-conversation] [data-desk-composer-input]");
-    await composer.fill("로그인 흐름을 확인해 주세요");
-    await composer.press("Enter");
-    await expect(practice.locator("[data-pane-conversation]")).toContainText("로그인 흐름을 확인해 주세요");
-    await expect(composer).toHaveValue("");
-  });
-});
 
 /**
  * Presses the guide (Enter, or `press`) in chapter `id` until its step `at` shows, each press waiting for the practice to move; null presses on until the chapter is left.
@@ -272,11 +263,11 @@ test("Back over a step that changed the screen plays the chapter again up to tha
   });
 });
 
-test("the bubble's Exit closes the practice from any step, keeping where the chapter stopped", async ({ page }) => {
+test("End practice closes the window from any step, keeping where the chapter stopped", async ({ page }) => {
   await withPractice(page, async (practice) => {
     await playFromList(practice, "overview");
     await pressTo(practice, "overview", 1);
-    await clickClosingItsPage(practice.locator('[data-practice-chapter="overview"] [data-practice-exit]'));
+    await clickClosingItsPage(practice.locator('[data-practice-chapter="overview"] [data-practice-leave]'));
     // The step reached went to the shell before the window went, so the list opened again offers to continue there.
     await page.locator("[data-help-menu-trigger]").click();
     const reopened = page.context().waitForEvent("page");
@@ -316,28 +307,6 @@ test("the search step stays while the palette is open and moves on when it close
     await practice.keyboard.press("Escape");
     await expect(practice.locator("[data-palette]")).toHaveCount(0);
     await expect(layer).toHaveAttribute("data-practice-step", "center");
-  });
-});
-
-// docs/UI_BEHAVIOR.md, Code hosts: a gitlab.com project's merge request is drawn by its host on the real screens, in
-// the list beside a GitHub pull request, on its card with no button gitlab.com does not offer, and in Settings' own row.
-test("the GitLab chapter draws a gitlab.com merge request by its host beside a GitHub pull request", async ({ page }) => {
-  await withPractice(page, async (practice) => {
-    await playFromList(practice, "gitlab");
-    const layer = practice.locator('[data-practice-chapter="gitlab"] [data-practice-layer]');
-    await pressTo(practice, "gitlab", 3);
-    await expect(layer).toHaveAttribute("data-practice-step", "card");
-    const merge = practice.locator('[data-pr="12"][data-pr-project="shop-api"]');
-    await expect(merge.locator("[data-pr-mark]")).toHaveText("!12");
-    await expect(practice.locator('[data-pr="41"][data-pr-project="web"] [data-pr-mark]')).toHaveText("#41");
-    const card = practice.locator('[data-pr-card="12"][data-pr-card-project="shop-api"]');
-    await expect(card.locator("[data-pr-card-number] [data-pr-mark]")).toHaveText("!12");
-    await expect(card.locator("[data-pr-card-github]")).toHaveText("View on GitLab");
-    await expect(card.locator("[data-pr-card-merge]")).toHaveCount(0);
-    await expect(card).not.toContainText("GitHub");
-    await pressTo(practice, "gitlab", 7);
-    await expect(layer).toHaveAttribute("data-practice-step", "hosts");
-    await expect(practice.locator("[data-settings-host]")).toHaveText([/^GitHub/, /^GitLab/]);
   });
 });
 

@@ -1489,7 +1489,7 @@ fn a_restart_restores_the_view_tree_and_marks_a_missing_file_unavailable() {
     );
     layout(
         &mut runtime,
-        serde_json::json!({"tool": "changes", "explorer_width": 300}),
+        serde_json::json!({"tool": "changes", "explorer": true}),
     );
     let before = tree(&mut runtime);
     drop(runtime);
@@ -1541,8 +1541,8 @@ fn a_restart_restores_the_view_tree_and_marks_a_missing_file_unavailable() {
     );
     let view = restarted.snapshot.workspace_view.clone().unwrap();
     assert_eq!(
-        (view.tray.shown, view.tool, view.explorer_width),
-        (true, Some(crate::workspace_views::Tool::Changes), Some(300))
+        (view.tray.shown, view.tool, view.explorer),
+        (true, Some(crate::workspace_views::Tool::Changes), true)
     );
     assert_eq!(active_label(&restarted).as_deref(), Some("a.md"));
 
@@ -2187,9 +2187,10 @@ fn a_pull_request_card_opens_as_a_tab_of_the_desk_in_front() {
     assert_eq!(cards(&mut runtime).len(), 1);
 }
 
-/// PRD lane-two-columns B8, B19: a call records which column it brought
-/// forward, so a reveal into the Explorer the tool column already shows is
-/// read as the tool column's, not guessed from a tool that did not change.
+/// PRD lane-two-columns B8, B19; mission-152: a call records which column it
+/// brought forward, so a reveal into the tree the viewing column already
+/// shows is read as the viewing column's, and a tool as the tool column's,
+/// not guessed from a column that did not change.
 #[test]
 fn a_lane_call_records_the_column_it_brought_forward() {
     let (mut runtime, checkout_id, directory) = views_runtime("lane-call-side");
@@ -2199,7 +2200,7 @@ fn a_lane_call_records_the_column_it_brought_forward() {
         (view.lane_called, view.lane_called_side)
     };
     use crate::model::LaneCallSide;
-    layout(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    layout(&mut runtime, serde_json::json!({"tool": "changes"}));
     let (first, tool_side) = side(&runtime);
     assert_eq!(tool_side, LaneCallSide::Tool);
     open(
@@ -2221,15 +2222,12 @@ fn a_lane_call_records_the_column_it_brought_forward() {
         serde_json::json!({"reveal": directory.join("notes.md").to_string_lossy()}),
     );
     let (third, reveal_side) = side(&runtime);
-    assert!(
-        third > second,
-        "a reveal into the shown Explorer is still a call"
-    );
-    assert_eq!(reveal_side, LaneCallSide::Tool, "and the tool column's");
-    layout(&mut runtime, serde_json::json!({"documents": true}));
-    assert_eq!(side(&runtime).1, LaneCallSide::View);
-    // A folder a terminal link names shows in the Explorer the tool column
-    // already holds: the tool column's call again (B8).
+    assert!(third > second, "a reveal is a call");
+    assert_eq!(reveal_side, LaneCallSide::View, "and the viewing column's");
+    layout(&mut runtime, serde_json::json!({"tool": "changes"}));
+    assert_eq!(side(&runtime).1, LaneCallSide::Tool);
+    // A folder a terminal link names shows in the tree the viewing column
+    // already holds: the viewing column's call again (B8).
     std::fs::create_dir_all(directory.join("docs")).expect("fixture folder");
     runtime.dispatch_json(&reveal_event(
         "workspace:order",
@@ -2240,7 +2238,7 @@ fn a_lane_call_records_the_column_it_brought_forward() {
     assert_eq!(runtime.snapshot.status.last_error, None);
     let (fourth, folder_side) = side(&runtime);
     assert!(fourth > third, "a folder link is a call");
-    assert_eq!(folder_side, LaneCallSide::Tool, "and the tool column's");
+    assert_eq!(folder_side, LaneCallSide::View, "and the viewing column's");
     layout(&mut runtime, serde_json::json!({"open": false}));
     layout(&mut runtime, serde_json::json!({"open": true}));
     assert_eq!(
@@ -3258,4 +3256,37 @@ fn a_tab_whose_grant_the_host_lost_goes_when_the_host_says_so() {
         serde_json::json!({"live": []})
     )));
     assert!(external_displays(&mut runtime).is_empty());
+}
+
+/// The desktop host forgot a file past the ones it remembers: only that
+/// grant's tabs go, so a tab whose open reached the core after the host
+/// last listed what it holds stays (with-hide/hide#3835).
+#[test]
+fn only_the_forgotten_grants_tabs_go() {
+    let (mut runtime, _, directory) = views_runtime("external-forgotten");
+    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    for (grant, name) in [(GRANT_A, "a.png"), (GRANT_B, "b.png")] {
+        assert!(external_open(
+            &mut runtime,
+            serde_json::json!({"grant": grant, "name": name, "kind": "image", "workspace": workspace}),
+        ));
+    }
+    assert!(
+        !runtime.dispatch_json(&explorer_event(
+            "external_forgotten",
+            serde_json::json!({"grants": ["c".repeat(32)]}),
+        )),
+        "a grant no tab stands on: nothing changes"
+    );
+    assert!(runtime.dispatch_json(&explorer_event(
+        "external_forgotten",
+        serde_json::json!({"grants": [GRANT_A]}),
+    )));
+    assert_eq!(
+        external_displays(&mut runtime)
+            .iter()
+            .map(|display| display.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["b.png"]
+    );
 }

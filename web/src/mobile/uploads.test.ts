@@ -1,20 +1,23 @@
 // The files of a reply on the phone (Doop 08, 09): each uploaded one phone message at a time, at most four upload frames out that the
 // computer has not answered, across files and cancels; a cancel, a lost connection, a failed file and the relay's daily limit each
-// end as the operator can act on; a reply takes only the files it named, and its thumbnails stay for its own conversation.
+// end as the operator can act on; a reply takes only the files it named, and its photos are kept as the desktop keeps what it sent.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { attachPicked } from "./pickFiles";
-import { MAX_FRAME_BYTES, type AgentKey, type ConversationMessage, type PhoneMessage } from "./protocol";
-import { SENT_REPLIES, attachedOf, shownFiles } from "./sentReplies";
-import { applyFrame, patch, usePhone } from "./store";
+import { attachedOf } from "../deskComposer";
+import { lineFiles } from "../deskComposer";
+import { phoneLines } from "./messages";
+import { MAX_FRAME_BYTES, type ConversationMessage, type PhoneMessage } from "./protocol";
+import { patch, usePhone } from "./store";
 import {
   BATCH_BYTES,
+  REPLY_BAR,
   CHUNK,
   FILE_BYTES,
   addFile,
   bindUploads,
   fileName,
   onAttachAck,
-  filesSent,
+  filesTaken,
   removeFile,
   replyFiles,
   reserveFile,
@@ -30,7 +33,7 @@ let sent: PhoneMessage[] = [];
 beforeEach(() => {
   sent = [];
   resetUploads();
-  patch({ connected: true, files: [], fileNotice: null, detail: null });
+  patch({ connected: true, files: [], fileNotices: {}, detail: null });
   bindUploads((message) => {
     if (!usePhone.getState().connected) return false;
     sent.push(message);
@@ -41,7 +44,7 @@ beforeEach(() => {
 afterEach(() => resetUploads());
 
 function attach(name: string, size: number, kind: "photo" | "file" = "file"): string {
-  const id = reserveFile(name, kind)!;
+  const id = reserveFile(REPLY_BAR, name, kind)!;
   addFile(id, { name, bytes: new Uint8Array(size).fill(7), kind, thumb: kind === "photo" ? "data:image/jpeg;base64,AA==" : null });
   return id;
 }
@@ -58,7 +61,7 @@ it("uploads a file in chunks of one phone message, four out at most, and names i
   // Four upload frames (WINDOW) go before any is answered, the begin among them, each one phone message as JSON.
   expect(ofType("attach_chunk").map((chunk) => chunk.seq)).toEqual([0, 1, 2]);
   for (const chunk of ofType("attach_chunk")) expect(new TextEncoder().encode(JSON.stringify(chunk)).length).toBeLessThanOrEqual(MAX_FRAME_BYTES);
-  expect(replyFiles()).toBeNull();
+  expect(replyFiles(REPLY_BAR)).toBeNull();
 
   onAttachAck({ stage: begin.stage, begun: true });
   expect(ofType("attach_chunk").map((chunk) => chunk.seq)).toEqual([0, 1, 2, 3]);
@@ -74,7 +77,7 @@ it("uploads a file in chunks of one phone message, four out at most, and names i
 
   onAttachAck({ stage: begin.stage, done: true });
   expect(state(id)).toMatchObject({ state: "ready", sent: size });
-  expect(replyFiles()?.stages).toEqual([begin.stage]);
+  expect(replyFiles(REPLY_BAR)?.stages).toEqual([begin.stage]);
 });
 
 it("uploads the files one after another in the order picked, and a reply names them in that order", () => {
@@ -88,22 +91,22 @@ it("uploads the files one after another in the order picked, and a reply names t
   expect(second.name).toBe("b.log");
   onAttachAck({ stage: second.stage, seq: 0 });
   onAttachAck({ stage: second.stage, done: true });
-  expect(replyFiles()?.stages).toEqual([first!.stage, second.stage]);
+  expect(replyFiles(REPLY_BAR)?.stages).toEqual([first!.stage, second.stage]);
 });
 
 it("leaves out a file past 10 MB, or past the reply's 40 MB, with one line, and keeps the others", () => {
   const kept = attach("small.log", 10);
   attach("trace.json", FILE_BYTES + 1);
-  expect(usePhone.getState().fileNotice).toEqual({ kind: "too_large", name: "trace.json", size: FILE_BYTES + 1 });
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_large", name: "trace.json", size: FILE_BYTES + 1 });
   expect(usePhone.getState().files.map((file) => file.id)).toEqual([kept]);
   for (let index = 0; index < 3; index += 1) attach(`big-${index}.bin`, FILE_BYTES);
   attach("over.bin", BATCH_BYTES - 3 * FILE_BYTES);
-  expect(usePhone.getState().fileNotice).toEqual({ kind: "too_much" });
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_much" });
   expect(usePhone.getState().files).toHaveLength(4);
   // An eighth file is the last one a reply attaches.
   for (let index = 0; index < 4; index += 1) attach(`n-${index}.txt`, 1);
-  expect(reserveFile("ninth.txt", "file")).toBeNull();
-  expect(usePhone.getState().fileNotice).toEqual({ kind: "too_many" });
+  expect(reserveFile(REPLY_BAR, "ninth.txt", "file")).toBeNull();
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many" });
 });
 
 /** Answers the oldest upload frame not yet answered, as the computer does, in order; returns false when none is out. */
@@ -146,17 +149,17 @@ it("fails only the file the computer refused; pressing it uploads it again under
   const refused = ofType("attach_begin")[0]!.stage;
   onAttachAck({ stage: refused, failed: "staging_full" });
   expect(state(failing)).toMatchObject({ state: "failed", reason: "staging_full" });
-  expect(usePhone.getState().fileNotice).toEqual({ kind: "failed" });
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "failed" });
   const next = ofType("attach_begin")[1]!;
   onAttachAck({ stage: next.stage, done: true });
   expect(state(fine)!.state).toBe("ready");
-  expect(replyFiles()).toBeNull();
+  expect(replyFiles(REPLY_BAR)).toBeNull();
 
   retryFile(failing);
   const again = ofType("attach_begin")[2]!;
   expect(again.stage).not.toBe(refused);
   onAttachAck({ stage: again.stage, done: true });
-  expect(replyFiles()?.stages).toEqual([again.stage, next.stage]);
+  expect(replyFiles(REPLY_BAR)?.stages).toEqual([again.stage, next.stage]);
 });
 
 it("uploads every unsent file again under new stages once a lost connection is back, since the computer released them", () => {
@@ -182,7 +185,7 @@ it("ends the uploads with the daily limit's line when the relay's day is spent, 
   uploadsLost("daily_limit");
   uploadsLost(null);
   expect(usePhone.getState().files.map((file) => file.state)).toEqual(["failed"]);
-  expect(usePhone.getState().fileNotice).toEqual({ kind: "daily_limit" });
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "daily_limit" });
   sent = [];
   uploadsConnected();
   expect(sent).toEqual([]);
@@ -192,12 +195,12 @@ it("uploads every file again when the computer refused a reply because it no lon
   attach("a.log", 2);
   const first = ofType("attach_begin")[0]!.stage;
   onAttachAck({ stage: first, done: true });
-  reuploadFiles();
+  reuploadFiles(REPLY_BAR);
   // The stage the computer may still hold is dropped before the file goes up again.
   expect(ofType("attach_cancel")).toEqual([{ type: "attach_cancel", stage: first }]);
   const again = ofType("attach_begin")[1]!;
   expect(again.stage).not.toBe(first);
-  expect(replyFiles()).toBeNull();
+  expect(replyFiles(REPLY_BAR)).toBeNull();
 });
 
 it("keeps a name the computer takes as one file name, its extension kept", () => {
@@ -213,45 +216,39 @@ it("reads the quoted paths in front of an operator's message as its files and th
   const stage = "01234567-0123-4123-8123-0123456789ab";
   const text = `"/Users/me/.hide/state/attachments/${stage}-holder.log" "C:\\\\Users\\\\me\\\\shot \\"1\\".png" 차이 나는 부분 봐 줘.`;
   expect(attachedOf(text)).toEqual({
-    files: [
-      { name: "holder.log", stage },
-      { name: 'shot "1".png', stage: null },
-    ],
     paths: [`/Users/me/.hide/state/attachments/${stage}-holder.log`, 'C:\\Users\\me\\shot "1".png'],
     words: "차이 나는 부분 봐 줘.",
   });
-  expect(attachedOf('"not a path" 그대로')).toEqual({ files: [], paths: [], words: '"not a path" 그대로' });
+  // A record from before that holds a Windows path with each `\` doubled and `$` escaped, a device's path with only the latter.
+  expect(attachedOf(`"C:\\\\work\\\\\\$5 a.png" "C:/work/\\$5.png" 봐 줘`)).toEqual({ paths: ["C:\\work\\$5 a.png", "C:/work/$5.png"], words: "봐 줘" });
+  // A Windows path is typed as it is (with-hide/hide#4376), in single quotes when a shell would read something in its name.
+  expect(attachedOf(`"C:\\Users\\me\\화면 1.png" 'C:\\a\\it''s $5.png' "C:/a/b.png" 봐 줘`)).toEqual({
+    paths: ["C:\\Users\\me\\화면 1.png", "C:\\a\\it's $5.png", "C:/a/b.png"],
+    words: "봐 줘",
+  });
+  // A share's path in either separator, and one a record from before holds doubled.
+  expect(attachedOf(`"\\\\server\\share\\a b.png" '\\\\server\\c$\\a.png' '//wsl$/Ubuntu/a.png' "\\\\\\\\server\\\\share\\\\a.png" 봐 줘`)).toEqual({
+    paths: ["\\\\server\\share\\a b.png", "\\\\server\\c$\\a.png", "//wsl$/Ubuntu/a.png", "\\\\server\\share\\a.png"],
+    words: "봐 줘",
+  });
+  expect(attachedOf("'quoted' 그대로")).toEqual({ paths: [], words: "'quoted' 그대로" });
+  expect(attachedOf('"not a path" 그대로')).toEqual({ paths: [], words: '"not a path" 그대로' });
 });
-
-const KEY: AgentKey = { device_id: "local", pane_id: "w1:p1" };
-
-/** Opens `key`'s detail on a conversation of `messages`, as its first page reaches the phone. */
-function openConversation(messages: ConversationMessage[], key: AgentKey = KEY): void {
-  patch({ detail: { key, view: "conversation", tab: "conversation", rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null } });
-  applyFrame({ type: "conversation", ...key, state: "ok", mode: "reset", messages, before: null });
-}
-
-/** Messages the computer reads from the agent's session after the page the phone holds. */
-function arrive(...messages: ConversationMessage[]): void {
-  applyFrame({ type: "conversation", ...KEY, state: "ok", mode: "append", messages });
-}
 
 /** The operator's message as hided projects it: its words, the images the agent recorded it with, and the files it recorded beside it. */
 function you(id: number, text: string, images = 0, files: string[] = []): ConversationMessage {
   return { id, who: "you", text, truncated: false, at_ms: 1_000 + id, ...(images > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}) };
 }
 
-function agentSaid(id: number, text: string): ConversationMessage {
-  return { id, who: "agent", text, truncated: false, at_ms: 1_000 + id };
+/** What the conversation draws over `message`: its files and the words after them, as the phone reads the message (`phoneLines`). */
+function shown(message: ConversationMessage) {
+  const line = phoneLines({ messages: [message], updates: [], parts: {}, sessions: {}, before: null }, []).lines.find((one) => one.kind === "user");
+  if (line?.kind !== "user") throw new Error("the operator's message reads as their line");
+  return lineFiles(line, "사진");
 }
 
-/** What the open conversation draws over `message`: its files and the words after them. */
-function shown(message: ConversationMessage, key: AgentKey = KEY) {
-  return shownFiles(usePhone.getState().sent, key, message);
-}
-
-/** Uploads files to the end and sends them with a reply from the open conversation as it stands; their stages. */
-function sendFiles(names: readonly string[], kind: "photo" | "file" = "file", key: AgentKey = KEY): string[] {
+/** Uploads files to the end and the computer takes them with the words that named them; their stages. */
+function sendFiles(names: readonly string[], kind: "photo" | "file" = "file"): string[] {
   const ids: string[] = [];
   const stages: string[] = [];
   for (const name of names) {
@@ -262,106 +259,49 @@ function sendFiles(names: readonly string[], kind: "photo" | "file" = "file", ke
     onAttachAck({ stage, seq: 0 });
     onAttachAck({ stage, done: true });
   }
-  filesSent(key, ids);
+  filesTaken(ids);
   return stages;
 }
 
-const THUMB = "data:image/jpeg;base64,AA==";
-
-it("draws this phone's thumbnails only for the reply whose stage the message names, in its own conversation, and names any other file", () => {
-  openConversation([agentSaid(10, "화면을 봐야 해요")]);
+it("draws a photo this phone sent at once from the bytes that went up, and names any other file with the name Hide kept it under", () => {
   const [stage] = sendFiles(["screen.jpg"], "photo");
   expect(usePhone.getState().files).toEqual([]);
-
-  const recorded = you(20, `"/state/attachments/${stage}-screen.jpg" 확인해 줘.`);
-  arrive(recorded);
-  const mine = shown(recorded);
+  const mine = shown(you(20, `"/state/attachments/${stage}-screen.jpg" 확인해 줘.`));
   expect(mine.words).toBe("확인해 줘.");
-  expect(mine.files).toEqual([expect.objectContaining({ name: "screen.jpg", kind: "photo", thumb: THUMB })]);
-  // The same words sent again with no file are another message, which attached nothing.
-  const again = you(30, "확인해 줘.");
-  arrive(again);
-  expect(shown(again)).toEqual({ files: [], words: "확인해 줘." });
-  // A second photo under the same words is its own reply, found by its own stage.
-  const [later] = sendFiles(["other.jpg"], "photo");
-  const other = you(40, `"/state/attachments/${later}-other.jpg" 확인해 줘.`);
-  arrive(other);
-  expect(shown(other).files).toEqual([expect.objectContaining({ name: "other.jpg", stage: later })]);
-  // Another agent's conversation shows the file by its name alone.
-  expect(shown(recorded, { device_id: "local", pane_id: "w1:p2" }).files).toEqual([{ name: "screen.jpg", stage }]);
+  expect(mine.files).toEqual([{ name: "screen.jpg", size: null, preview: expect.stringMatching(/^blob:/), stored: `${stage}-screen.jpg` }]);
+  // The same words sent again with no file attached nothing.
+  expect(shown(you(30, "확인해 줘."))).toEqual({ files: [], words: "확인해 줘." });
+  // A log is kept by its name alone; a file another screen sent is its name, read back by the name Hide kept it under.
+  const [log] = sendFiles(["holder.log"]);
+  const other = "01234567-0123-4123-8123-0123456789ab-shot.jpg";
+  expect(shown(you(40, "", 1, [`${log}-holder.log`, other])).files).toEqual([
+    { name: "holder.log", size: null, preview: null, stored: `${log}-holder.log` },
+    { name: "shot.jpg", size: null, preview: null, stored: other },
+  ]);
 });
 
-it("finds a reply by the upload id of a file the agent recorded beside the words, and draws images with no path as photos with no name", () => {
-  openConversation([agentSaid(100, "버퍼를 줄였어요")]);
-  const [photo] = sendFiles(["IMG_0001.jpg"], "photo");
-  // Codex took the photo in as an image and kept its path beside the words.
-  const recorded = you(200, "확인해줘", 1, [`${photo}-IMG_0001.jpg`]);
-  arrive(recorded);
-  expect(shown(recorded)).toEqual({ files: [expect.objectContaining({ name: "IMG_0001.jpg", thumb: THUMB })], words: "확인해줘" });
-  // A photo sent alone right after, one photo like the first, is a message of the image alone, found by its own id only.
-  const [alone] = sendFiles(["IMG_0002.jpg"], "photo");
-  const onlyPhoto = you(300, "", 1, [`${alone}-IMG_0002.jpg`]);
-  arrive(onlyPhoto);
-  expect(shown(onlyPhoto).files).toEqual([expect.objectContaining({ name: "IMG_0002.jpg", thumb: THUMB })]);
-  expect(shown(recorded).files).toEqual([expect.objectContaining({ name: "IMG_0001.jpg" })]);
-
-  // A photo pasted on the computer lands first with as many images as this phone's next reply: it names no upload, so it is a photo
-  // with no name, and the phone's reply still finds its own. The same words later with an image whose path the agent dropped take none
-  // of this phone's files either.
-  const [third] = sendFiles(["IMG_0003.jpg"], "photo");
-  const pasted = you(400, "", 1);
-  const mine = you(450, "이것도", 1, [`${third}-IMG_0003.jpg`]);
-  const pathless = you(500, "확인해줘", 2);
-  arrive(pasted, mine, pathless);
-  expect(shown(pasted)).toEqual({ files: [{ name: null, stage: null }], words: "" });
-  expect(shown(mine).files).toEqual([expect.objectContaining({ name: "IMG_0003.jpg", thumb: THUMB })]);
-  expect(shown(pathless)).toEqual({
-    files: [
-      { name: null, stage: null },
-      { name: null, stage: null },
-    ],
-    words: "확인해줘",
-  });
-  // A log sent alone, which the agent recorded beside no words and no image, is found by its own id too.
-  const [log] = sendFiles(["holder.log"]);
-  const onlyLog = you(550, "", 0, [`${log}-holder.log`]);
-  arrive(onlyLog);
-  expect(shown(onlyLog)).toEqual({ files: [expect.objectContaining({ name: "holder.log", kind: "file" })], words: "" });
-  // Another phone's file the agent recorded is named, with no thumbnail.
-  const elsewhere = you(600, "", 1, ["01234567-0123-4123-8123-0123456789ab-shot.jpg"]);
-  arrive(elsewhere);
-  expect(shown(elsewhere).files).toEqual([{ name: "shot.jpg", stage: "01234567-0123-4123-8123-0123456789ab" }]);
+it("names images the agent kept with no path as photos, never tied to an upload by their count", () => {
+  sendFiles(["IMG_0001.jpg"], "photo");
+  const photo = { name: "사진", size: null, preview: null, stored: null };
+  expect(shown(you(400, "", 1))).toEqual({ files: [photo], words: "" });
+  expect(shown(you(500, "확인해줘", 2))).toEqual({ files: [photo, photo], words: "확인해줘" });
 });
 
 it("takes off the bar only the files the landed reply named, and keeps a file picked while it was on its way", () => {
-  openConversation([]);
   attach("sent.log", 2);
   const stage = ofType("attach_begin")[0]!.stage;
   onAttachAck({ stage, done: true });
-  const reply = replyFiles()!;
+  const reply = replyFiles(REPLY_BAR)!;
   const picked = attach("later.log", CHUNK * 2);
-  filesSent(KEY, reply.ids);
+  filesTaken(reply.ids);
   expect(usePhone.getState().files.map((file) => [file.id, file.state])).toEqual([[picked, "uploading"]]);
-  const recorded = you(10, `"/state/attachments/${stage}-sent.log" 봐 줘.`);
-  arrive(recorded);
-  expect(shown(recorded).files.map((file) => file.name)).toEqual(["sent.log"]);
-});
-
-it("keeps the files of the last 32 replies, and names an older reply's files from its paths alone", () => {
-  openConversation([]);
-  const stages = Array.from({ length: SENT_REPLIES + 1 }, (_, index) => sendFiles([`shot-${index}.jpg`], "photo")[0]!);
-  const messages = stages.map((stage, index) => you(index + 1, `"/state/attachments/${stage}-shot-${index}.jpg" 봐 줘.`));
-  arrive(...messages);
-  expect(shown(messages[0]!).files).toEqual([{ name: "shot-0.jpg", stage: stages[0] }]);
-  expect(shown(messages[1]!).files).toEqual([expect.objectContaining({ name: "shot-1.jpg", thumb: THUMB })]);
-  expect(shown(messages[SENT_REPLIES]!).files).toEqual([expect.objectContaining({ name: `shot-${SENT_REPLIES}.jpg`, thumb: THUMB })]);
 });
 
 it("leaves out a photo the phone cannot make smaller with its line, and never sends the original", async () => {
   // Node has no image decoder, as a phone that cannot draw a photo's format has none for it.
-  await attachPicked([new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe1])], "IMG_0042.HEIC", { type: "image/heic" })]);
+  await attachPicked(REPLY_BAR, [new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe1])], "IMG_0042.HEIC", { type: "image/heic" })]);
   expect(usePhone.getState().files).toEqual([]);
-  expect(usePhone.getState().fileNotice).toEqual({ kind: "photo_failed", name: "IMG_0042.HEIC" });
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "photo_failed", name: "IMG_0042.HEIC" });
   expect(ofType("attach_begin")).toEqual([]);
 });
 

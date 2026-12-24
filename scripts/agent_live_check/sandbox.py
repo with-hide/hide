@@ -170,7 +170,6 @@ class WriteSandbox:
         rules = list(self.rules)
         for path in sorted(self.references):
             rules.append(f"(allow file-read* (literal {json.dumps(str(path))}))")
-            rules.append(f"(allow file-read* file-write* (literal {json.dumps(str(path.with_suffix('.claimed')))}))")
         replacement = self.profile.with_suffix(".next")
         write_private(replacement, ("\n".join(rules) + "\n").encode())
         replacement.replace(self.profile)

@@ -7,7 +7,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { GITLAB } from "./gallery/PrCardScene";
 import { HideAiTool } from "./HideAiTool";
 import { clientI18n } from "./i18n/translator";
-import type { ProjectSuggestions, SnapshotRest } from "./snapshot";
+import type { DeskSection, ProjectSuggestions, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { ToolRail } from "./Tools";
 import { useUiStore } from "./ui";
@@ -200,9 +200,9 @@ describe("the Hide AI tool", () => {
   it("opens a row in place to its evidence, dimming evidence that is gone, with 고칠 것 once above the buttons (B10)", async () => {
     const at = Date.now();
     await render(suggestionsProject({ rows: [suggestionRow("s1", { evidence: [
-      { kind: "session", signal: "correction", improvement: null, agent: "claude", session_id: "abc", pr_number: null, url: null, at_unix_ms: at, gone: false },
-      { kind: "pr", signal: "check_failed", improvement: null, agent: null, session_id: null, pr_number: 924, url: "https://github.com/acme/one/pull/924", at_unix_ms: at, gone: false },
-      { kind: "session", signal: "failed_tool", improvement: null, agent: "codex", session_id: "old", pr_number: null, url: null, at_unix_ms: at, gone: true },
+      { kind: "session", signal: "correction", improvement: null, agent: "claude", session_id: "abc", pr_number: null, url: null, at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "pr", signal: "check_failed", improvement: null, agent: null, session_id: null, pr_number: 924, url: "https://github.com/acme/one/pull/924", at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "session", signal: "failed_tool", improvement: null, agent: "codex", session_id: "old", pr_number: null, url: null, at_unix_ms: at, gone: true, reference: null, given: null, excerpt: null, unreadable: false },
     ] })] }));
     expect(q("[data-suggestion-detail]")).toBeNull();
     await click('[data-suggestion-toggle="s1"]');
@@ -221,12 +221,36 @@ describe("the Hide AI tool", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  // PRD bot-thread-analysis D-10, B15, B17: a Hide Bot thread's evidence names its thread by the chip, the bot's face and
+  // `<bot name> #n`, which opens the thread at the item of its words; a thread deleted since dims it and opens nothing.
+  it("names a bot thread's evidence by its thread chip, which opens the thread at its item", async () => {
+    const at = Date.now();
+    useShellStore.setState({ desk: { settings: { enabled: true }, bots: [{ id: "jekyll", default: false, name: "지킬", look: { animal: "fox", color: "teal" }, photo: null }] } as unknown as DeskSection });
+    await render(suggestionsProject({ rows: [suggestionRow("s1", { evidence: [
+      { kind: "session", signal: "correction", improvement: null, agent: "hide-bot", session_id: "81", pr_number: null, url: null, at_unix_ms: at, gone: false, thread: { bot: "jekyll", bot_name: "지킬", number: 81, item: 12 }, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "session", signal: "correction", improvement: null, agent: "hide-bot", session_id: "75", pr_number: null, url: null, at_unix_ms: at, gone: false, thread: { bot: "jekyll", bot_name: "지킬", number: 75, item: 3, gone: true }, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "session", signal: "failed_tool", improvement: null, agent: "codex", session_id: "c", pr_number: null, url: null, at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+    ] })] }));
+    await click('[data-suggestion-toggle="s1"]');
+    const rows = [...document.body.querySelectorAll<HTMLElement>("[data-suggestion-evidence]")];
+    expect(rows.map((row) => row.getAttribute("data-suggestion-evidence"))).toEqual(["thread", "thread", "session"]);
+    const chips = rows.slice(0, 2).map((row) => row.querySelector<HTMLButtonElement>("[data-pane-thread]")!);
+    expect(chips.map((chip) => chip.textContent)).toEqual(["지킬#81", "지킬#75"]);
+    expect(rows[0]?.textContent).toContain("My corrections");
+    expect(rows[1]?.getAttribute("data-suggestion-evidence-gone")).toBe("true");
+    expect(chips[1]!.className).toContain("opacity-(--opacity-dimmed)");
+    await act(async () => chips[1]!.click());
+    expect(useUiStore.getState().deskRoom.thread).not.toBe(75);
+    await act(async () => chips[0]!.click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "jekyll", thread: 81, seek: { thread: 81, item: 12 } });
+  });
+
   it("names each improvement's kind on its evidence row in place of the signal (B25)", async () => {
     const at = Date.now();
     await render(suggestionsProject({ rows: [suggestionRow("s1", { basis: { signal: "improvement", tag: "the port rule is written nowhere" }, discomfort: null, evidence: [
-      { kind: "session", signal: "improvement", improvement: "no_doc", agent: "claude", session_id: "a", pr_number: null, url: null, at_unix_ms: at, gone: false },
-      { kind: "session", signal: "improvement", improvement: "searched_again", agent: "codex", session_id: "b", pr_number: null, url: null, at_unix_ms: at, gone: false },
-      { kind: "session", signal: "failed_tool", improvement: null, agent: "codex", session_id: "c", pr_number: null, url: null, at_unix_ms: at, gone: false },
+      { kind: "session", signal: "improvement", improvement: "no_doc", agent: "claude", session_id: "a", pr_number: null, url: null, at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "session", signal: "improvement", improvement: "searched_again", agent: "codex", session_id: "b", pr_number: null, url: null, at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
+      { kind: "session", signal: "failed_tool", improvement: null, agent: "codex", session_id: "c", pr_number: null, url: null, at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false },
     ] })] }));
     expect(q('[data-suggestion="s1"]')?.textContent).toContain("Agents keep losing time the same way: the port rule is written nowhere");
     await click('[data-suggestion-toggle="s1"]');
@@ -239,10 +263,10 @@ describe("the Hide AI tool", () => {
   it("marks a row being applied by whose turn it is, and offers 다시 시도 and 넘어가기 when it failed (B11, B12, B13)", async () => {
     const started = Date.now() - 120_000;
     await render(suggestionsProject({ rows: [
-      suggestionRow("s1", { group: "applying", state: "hide_ai_working", auto: true, attempt: { phase: "working", started_at_unix_ms: started, pr_number: null, url: null, agent_pane: null, failure: null } }),
-      suggestionRow("s2", { group: "applying", state: "my_turn", attempt: { phase: "pr_open", started_at_unix_ms: started, pr_number: 1711, url: "https://github.com/acme/one/pull/1711", agent_pane: null, failure: null } }),
-      suggestionRow("s3", { group: "applying", state: "my_turn", attempt: { phase: "ci_failed", started_at_unix_ms: started, pr_number: 1712, url: "https://github.com/acme/one/pull/1712", agent_pane: null, failure: null } }),
-      suggestionRow("s4", { group: "applying", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: started, pr_number: null, url: null, agent_pane: null, failure: "agent_not_started" } }),
+      suggestionRow("s1", { group: "applying", state: "hide_ai_working", auto: true, attempt: { phase: "working", started_at_unix_ms: started, pr_number: null, url: null, agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" } }),
+      suggestionRow("s2", { group: "applying", state: "my_turn", attempt: { phase: "pr_open", started_at_unix_ms: started, pr_number: 1711, url: "https://github.com/acme/one/pull/1711", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" } }),
+      suggestionRow("s3", { group: "applying", state: "my_turn", attempt: { phase: "ci_failed", started_at_unix_ms: started, pr_number: 1712, url: "https://github.com/acme/one/pull/1712", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" } }),
+      suggestionRow("s4", { group: "applying", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: started, pr_number: null, url: null, agent_pane: null, failure: "agent_not_started", reference: null, branch: null, purpose: "pr" } }),
     ] }));
     const working = q('[data-suggestion="s1"]');
     expect(working?.querySelector("[data-suggestion-mark]")?.getAttribute("data-suggestion-mark")).toBe("working");
@@ -264,7 +288,7 @@ describe("the Hide AI tool", () => {
 
   it("words a start Memory refused by its code, and shows the core's sentence only under a code it has no words for", async () => {
     const refused = (failure: string) => ({ source: "memory" as const, group: "choose" as const, state: "my_turn" as const, cause: "Wait for the pending Memory change to finish",
-      attempt: { phase: "failed" as const, started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure, purpose: "branch" as const } });
+      attempt: { phase: "failed" as const, started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure, purpose: "branch" as const, reference: null, branch: null } });
     await render(suggestionsProject({ rows: [suggestionRow("m1", refused("action_busy")), suggestionRow("m2", refused("not_started"))] }));
     expect(q('[data-suggestion="m1"] [data-suggestion-attempt]')?.textContent).toContain("Didn't start · press again when the other Memory change ends");
     expect(q('[data-suggestion="m1"] [data-suggestion-failure-detail]')).toBeNull();
@@ -278,7 +302,7 @@ describe("the Hide AI tool", () => {
     group: "choose" as const,
     state: "my_turn" as const,
     attempt: {
-      phase: "ready" as const, started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: base.agent_pane ?? null, failure, purpose: "branch" as const,
+      phase: "ready" as const, started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: base.agent_pane ?? null, failure, purpose: "branch" as const, reference: null,
       branch: { name: "hide-suggestion-s1-x", base: "main", checkout: "/wt", files: [{ path: "AGENTS.md", added: 4, removed: 1, binary: false }, { path: "docs/a.md", added: 2, removed: 0, binary: false }].slice(0, files), files_total: files, added: 6, removed: 1, push, base_unpushed: base.base_unpushed ?? null, moved_to: base.moved_to ?? null, base_unsaved: base.base_unsaved ?? [] },
     },
   });
@@ -289,8 +313,8 @@ describe("the Hide AI tool", () => {
       suggestionRow("s2", ready(null, 1)),
       suggestionRow("s3", ready("merge_dirty")),
       suggestionRow("s4", ready("merge_conflict")),
-      suggestionRow("s5", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch" } }),
-      suggestionRow("s6", { group: "choose", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure: "no_change", purpose: "branch" } }),
+      suggestionRow("s5", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null } }),
+      suggestionRow("s6", { group: "choose", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure: "no_change", purpose: "branch", reference: null, branch: null } }),
       suggestionRow("m7", { source: "memory", memory_cards: [7, 9, 12], ...ready(null) }),
       suggestionRow("s7", ready(null, 2, "pr_only")),
       suggestionRow("s8", ready(null, 2, "unknown")),
@@ -365,7 +389,7 @@ describe("the Hide AI tool", () => {
   });
 
   it("words a Memory card's failed way into the documents, with its card id and the core's detail (D-02, B12)", async () => {
-    const failed = (failure: string, cause: string | null) => ({ group: "choose" as const, state: "my_turn" as const, source: "memory" as const, cause, attempt: { phase: "failed" as const, started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure } });
+    const failed = (failure: string, cause: string | null) => ({ group: "choose" as const, state: "my_turn" as const, source: "memory" as const, cause, attempt: { phase: "failed" as const, started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure, purpose: "pr" as const, reference: null, branch: null } });
     await render(suggestionsProject({ rows: [
       suggestionRow("m8", failed("shell_starting", "[oh-my-zsh] Would you like to update? [Y/n]")),
       suggestionRow("m14", failed("unbuilt", "The backlog screen is not built yet")),
@@ -414,7 +438,7 @@ describe("the Hide AI tool", () => {
     const openPath = vi.fn();
     window.hideHost = { kind: "electron", platform: "darwin", openPath } as never;
     const local = { line: "Answer in Korean when asked in Korean.", preview: "before", present: false, applied_at_unix_ms: null, recurred: false, failure: null };
-    const said = { kind: "session" as const, signal: "repeated_request" as const, improvement: null, agent: "claude", session_id: "r1", pr_number: null, url: null, at_unix_ms: 1, gone: false };
+    const said = { kind: "session" as const, signal: "repeated_request" as const, improvement: null, agent: "claude", session_id: "r1", pr_number: null, url: null, at_unix_ms: 1, gone: false, reference: null, given: null, excerpt: null, unreadable: false };
     await render(suggestionsProject({ global: { path: "/state/global-instruction.md", unusable: null }, rows: [
       suggestionRow("s1", { outcome: "local", basis: { signal: "repeated_request", tag: "korean" }, local, evidence: [said] }),
       suggestionRow("s2", { outcome: "local", local: { ...local, line: "No em dash.", recurred: true } }),
@@ -447,7 +471,7 @@ describe("the Hide AI tool", () => {
 
   it("holds a line whose evidence cannot be read again, and says once when the file cannot be given to sessions (memory-self-improve B5, B7)", async () => {
     const local = { line: "Answer in Korean.", preview: "before", present: false, applied_at_unix_ms: null, recurred: false, failure: null };
-    const said = (session_id: string, excerpt: string | null) => ({ kind: "session" as const, signal: "repeated_request" as const, improvement: null, agent: "claude", session_id, pr_number: null, url: null, at_unix_ms: 1, gone: false, excerpt, unreadable: excerpt === null });
+    const said = (session_id: string, excerpt: string | null) => ({ kind: "session" as const, signal: "repeated_request" as const, improvement: null, agent: "claude", session_id, pr_number: null, url: null, at_unix_ms: 1, gone: false, reference: null, given: null, excerpt, unreadable: excerpt === null });
     await act(async () => useUiStore.getState().showHideAiTab("suggestions", "s1"));
     await render(suggestionsProject({ global: { path: "/state/global-instruction.md", unusable: null }, rows: [
       suggestionRow("s1", { outcome: "local", local, evidence: [said("a", "answer in korean please"), said("b", null)] }),
@@ -468,7 +492,7 @@ describe("the Hide AI tool", () => {
     project.settings.signals = project.settings.signals.map((row) => (row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false, unavailable: "no_github" as const } : row));
     await render(project);
     const onGitlab = structuredClone(rest);
-    onGitlab.navigator!.workspaces![0]!.checkouts[0]!.github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, host: GITLAB };
+    onGitlab.navigator!.workspaces![0]!.checkouts[0]!.github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, host: GITLAB, unread_queries: [] };
     await act(async () => useShellStore.setState({ rest: onGitlab }));
     expect(q('[data-suggestion="s3"] [data-suggestion-github-needed]')).toBeNull();
     expect(q('[data-suggestion="s3"] [data-suggestion-dismiss]')?.textContent).toBe("Skip");
@@ -480,7 +504,7 @@ describe("the Hide AI tool", () => {
   it("opens on the row a Needs You row named, in 제안 (B11)", async () => {
     await act(async () => useUiStore.getState().showHideAiTab("memory"));
     await act(async () => useUiStore.getState().showHideAiTab("suggestions", "m72"));
-    await render(suggestionsProject({ rows: [suggestionRow("s1"), suggestionRow("m72", { source: "memory", group: "applying", state: "my_turn", attempt: { phase: "pr_open", started_at_unix_ms: 1, pr_number: 924, url: "https://github.com/acme/one/pull/924", agent_pane: null, failure: null } })] }));
+    await render(suggestionsProject({ rows: [suggestionRow("s1"), suggestionRow("m72", { source: "memory", group: "applying", state: "my_turn", attempt: { phase: "pr_open", started_at_unix_ms: 1, pr_number: 924, url: "https://github.com/acme/one/pull/924", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" } })] }));
     expect(q('[data-hide-ai-tool-tab="suggestions"]')?.getAttribute("aria-selected")).toBe("true");
     expect(q('[data-suggestion="m72"]')?.getAttribute("data-suggestion-open")).toBe("true");
     expect(q('[data-suggestion="s1"]')?.getAttribute("data-suggestion-open")).toBeNull();
@@ -530,7 +554,7 @@ describe("the Hide AI tool", () => {
   });
 
   it("names the agent standing in under ⚙ while Runs on is past the limit, and nothing in the head", async () => {
-    await render(suggestionsProject(), { ...rest.status!.background_ai!, refusal: { provider: "claude", reason: "past_limit", retry_at_ms: null, using: "codex", used_percent: 93, limit: 90 } });
+    await render(suggestionsProject(), { ...rest.status!.background_ai!, refusal: { provider: "claude", reason: "past_limit", retry_at_ms: null, using: "codex", used_percent: 93, limit: 90, profile: null, using_profile: null } });
     expect(q("[data-lane-header]")?.textContent).not.toContain("Codex");
     await press("[data-hide-ai-settings-open]");
     expect(q("[data-hide-ai-provider-chip]")?.textContent).toBe("Codex");
@@ -567,7 +591,7 @@ describe("the Hide AI tool", () => {
   it("shows the applying agent's question with the way to its session, and links the agent by its pane", async () => {
     const asking = { id: "herdr-7", pane_id: "w1:p2", agent_kind: "claude", identity_label: "fix s1", mark: "turn", status_code: "question", group: "", state: { asking: true, working: false, line: { text: "Make the commit title English?", mode: "request" } } };
     await render(suggestionsProject({ rows: [
-      suggestionRow("s1", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: "w1:p2", failure: null, purpose: "branch" } }),
+      suggestionRow("s1", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: "w1:p2", failure: null, purpose: "branch", reference: null, branch: null } }),
     ] }));
     await act(async () => useShellStore.setState({ agents: [asking] as never }));
     expect(q("[data-suggestion-asking]")?.textContent).toContain("The agent is asking");
@@ -579,7 +603,7 @@ describe("the Hide AI tool", () => {
 
   it("unfolds a ready branch's files and the chosen file's diff inside its open row, with the evidence folded", async () => {
     await render(suggestionsProject({ rows: [
-      suggestionRow("s1", { ...ready(null), evidence: [{ kind: "pr", signal: "check_failed", improvement: null, agent: null, session_id: null, pr_number: 12, url: "https://github.com/acme/one/pull/12", at_unix_ms: 1, gone: false }] }),
+      suggestionRow("s1", { ...ready(null), evidence: [{ kind: "pr", signal: "check_failed", improvement: null, agent: null, session_id: null, pr_number: 12, url: "https://github.com/acme/one/pull/12", at_unix_ms: 1, gone: false, reference: null, given: null, excerpt: null, unreadable: false }] }),
     ] }));
     expect(q("[data-suggestion-branch-files]")).toBeNull();
     await click('[data-suggestion-toggle="s1"]');
@@ -649,9 +673,9 @@ describe("the Hide AI tool", () => {
   it("draws a ready branch and a failed attempt under 고를 것 where the core puts them, ahead of new suggestions", async () => {
     await render(suggestionsProject({ rows: [
       suggestionRow("s1", ready("merge_sign_failed")),
-      suggestionRow("s2", { group: "choose", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure: "no_change", purpose: "branch" } }),
+      suggestionRow("s2", { group: "choose", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure: "no_change", purpose: "branch", reference: null, branch: null } }),
       suggestionRow("s3"),
-      suggestionRow("s4", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch" } }),
+      suggestionRow("s4", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null } }),
     ] }));
     const ids = (group: string) => [...document.querySelectorAll(`[data-suggestions-group="${group}"] [data-suggestion]`)].map((row) => row.getAttribute("data-suggestion"));
     expect(ids("choose")).toEqual(["s1", "s2", "s3"]);

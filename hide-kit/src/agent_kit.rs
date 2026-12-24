@@ -25,8 +25,8 @@ use hide_agent_hooks::{HookStatus, InstallFailure};
 
 use crate::agents::{
     ADAPTERS, AgentAdapter, AgentReport, Detection, HookSupport, PieceReport, SkillDir,
-    SkillObserved, adapter_of_part, availability, install_skill, observe_skill, remove_skill,
-    skill_location, too_old,
+    SkillObserved, adapter, adapter_of_part, availability, install_skill, observe_skill,
+    remove_skill, skill_location, too_old,
 };
 use crate::record::Record;
 use crate::{
@@ -103,7 +103,46 @@ pub(crate) fn hold_for_onboarding(record: &mut Record) -> bool {
 /// answers the first-run question (the choices themselves are recorded by
 /// [`apply`]).
 fn answers_choice(scope: &Scope) -> bool {
-    !scope.agent_on.is_empty() || !scope.agent_off.is_empty()
+    scope
+        .agent_on
+        .iter()
+        .chain(&scope.agent_off)
+        .any(|id| adapter(id).is_some())
+}
+
+/// The most agents a definition file adds that the record keeps switched
+/// off: as many as the operator's folder reads files
+/// (`hide_agent_adapter::definition::MAX_USER_FILES`). Past it a switch off
+/// is not kept, and is logged.
+const MAX_ADDED_OFF: usize = hide_agent_adapter::definition::MAX_USER_FILES;
+
+/// The operator's switch of an agent a definition file adds, by an id no
+/// adapter has (mission-164): the kit installs nothing for one, so only its
+/// choice is recorded, off as an entry under its own key and on as none, which is what the
+/// core's Hide Bot reads (`KitReport::added_off`). True when the record
+/// changed.
+fn record_added_choices(scope: &Scope, record: &mut Record) -> bool {
+    let mut changed = false;
+    for id in scope.agent_on.iter().filter(|id| adapter(id).is_none()) {
+        changed |= record.set_added_off(id, false);
+    }
+    for id in scope.agent_off.iter().filter(|id| adapter(id).is_none()) {
+        let off = record.added_off();
+        if off.contains(id) {
+            continue;
+        }
+        if off.len() >= MAX_ADDED_OFF {
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "kit",
+                "kind": "kit.added_off_full",
+                "agent": id,
+                "limit": MAX_ADDED_OFF,
+            }));
+            continue;
+        }
+        changed |= record.set_added_off(id, true);
+    }
+    changed
 }
 
 /// What the agent switch says about the kit part that is its hook.
@@ -179,6 +218,9 @@ pub(crate) fn observe_guidance(
             ));
         }
         // Reading a file never says Off: the kit's record does (`HookStatus::Off`).
+        HookStatus::NotInstalled | HookStatus::Off if guidance::others_hold(agent, at, install) => {
+            Observed::Taken
+        }
         HookStatus::NotInstalled | HookStatus::Off => Observed::Missing,
         HookStatus::Outdated { version } => Observed::Stale(Reason::new(
             PartCause::OlderVersion,
@@ -299,12 +341,13 @@ fn remove_guidance(
     agent: GuidanceAgent,
     before_write: impl FnMut(&hide_agent_hooks::Taken) -> Result<(), String>,
 ) -> RemoveOutcome {
-    match hide_agent_hooks::guidance::remove_with(
-        agent,
-        &target.home,
-        Some(&target.install),
-        before_write,
-    ) {
+    let (home, install) = (&target.home, Some(target.install.as_str()));
+    let removed = if target.hooks_only() {
+        hide_agent_hooks::guidance::remove_entries(agent, home, install, before_write)
+    } else {
+        hide_agent_hooks::guidance::remove_with(agent, home, install, before_write)
+    };
+    match removed {
         Ok(outcome) if outcome.removed_entries > 0 => RemoveOutcome::Removed,
         Ok(_) => RemoveOutcome::Absent,
         Err(failure) => RemoveOutcome::Failed {
@@ -784,8 +827,12 @@ fn guidance_piece(
             Observed::Stale(reason) | Observed::Edited(reason) => {
                 (ComponentState::Outdated, Some(reason))
             }
-            Observed::Missing if recorded => (ComponentState::Removed, Some(Reason::taken_out())),
-            Observed::Missing => (ComponentState::NotInstalled, None),
+            observed @ (Observed::Missing | Observed::Taken)
+                if crate::kept(recorded, &observed, record.takeovers_told()) =>
+            {
+                (ComponentState::Removed, Some(Reason::taken_out()))
+            }
+            Observed::Missing | Observed::Taken => (ComponentState::NotInstalled, None),
             Observed::Blocked(reason) => (ComponentState::Failed, Some(reason)),
             Observed::Absent(reason) | Observed::Unsupported(reason) => {
                 (ComponentState::Absent, Some(reason))
@@ -846,6 +893,7 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
             changed |= record.set_agent_choice(adapter.id, false);
         }
     }
+    changed |= record_added_choices(scope, record);
 
     // Guidance hooks.
     for adapter in ADAPTERS {
@@ -878,13 +926,17 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
             continue;
         }
         let observed = observe_guidance(target, adapter, agent, &detection, (&target.home).into());
-        let recorded = record.contains_piece(&code);
+        let recorded = crate::kept(
+            record.contains_piece(&code),
+            &observed,
+            record.takeovers_told(),
+        );
         let restore = scope.agent_on.contains(adapter.id);
         let install_now = match &observed {
             Observed::Stale(_) => true,
             // The operator's edit is theirs until Reinstall.
             Observed::Edited(_) => restore,
-            Observed::Missing => restore || !recorded,
+            Observed::Missing | Observed::Taken => restore || !recorded,
             _ => false,
         };
         if install_now

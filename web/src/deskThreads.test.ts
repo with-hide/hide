@@ -1,43 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { DeskJob, DeskOutput } from "./desk";
-import { freshRows, leftLive, listRows, nextThread, threadRow, threadShelf, threadStateWord } from "./deskThreads";
-import type { AgentRow, DeskMission, DeskThreadRow, SessionPull } from "./snapshot";
+import type { DeskOutput } from "./desk";
+import { threadRow, threadStateWord, threadToLook } from "./deskThreads";
+import type { DeskThreadRow } from "./snapshot";
 
 function row(number: number, title = `post ${number}`): DeskThreadRow {
-  return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1 };
+  return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, bot: "hide", projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: number };
 }
 
-describe("nextThread (B9)", () => {
-  it("walks the asking threads oldest first and starts again past the newest", () => {
-    const asking = [3, 7, 12];
-    expect(nextThread(asking, null)).toBe(3);
-    expect(nextThread(asking, 3)).toBe(7);
-    expect(nextThread(asking, 7)).toBe(12);
-    expect(nextThread(asking, 12)).toBe(3);
-    // A thread open that is not in the list: the next older-to-newer one after it.
-    expect(nextThread(asking, 5)).toBe(7);
-  });
-
-  it("opens nothing when no thread counts", () => {
-    expect(nextThread([], 4)).toBeNull();
-  });
-});
-
-describe("listRows (B46)", () => {
-  it("draws the loaded older pages before the newest, with a live row as the section has it now", () => {
-    const section = { rows: [row(51), row(52)], live_rows: [{ ...row(2), state: "asking" as const, rev: 9 }] };
-    const drawn = listRows([row(1), row(2), row(50)], section);
-    expect(drawn.map((one) => one.number)).toEqual([1, 2, 50, 51, 52]);
-    expect(drawn[1]!.state).toBe("asking");
-  });
-
-  it("never draws a loaded row twice once the newest list reached it", () => {
-    const drawn = listRows([row(49), row(50)], { rows: [row(50), row(51)], live_rows: [] });
-    expect(drawn.map((one) => one.number)).toEqual([49, 50, 51]);
-  });
-
+describe("threadRow", () => {
   it("finds an older thread the window holds through the live rows or its loaded pages", () => {
-    const section = { rows: [row(60)], live_rows: [row(8)] };
+    const section = { rows: [row(60)], live_rows: [row(8)], sources: [], bots: [] };
     expect(threadRow(8, section)?.number).toBe(8);
     expect(threadRow(3, section, [row(3)])?.number).toBe(3);
     expect(threadRow(4, section, [row(3)])).toBeNull();
@@ -52,53 +24,17 @@ describe("threadStateWord (D-11, design 10)", () => {
   });
 });
 
-describe("leftLive and freshRows (structure 4.2, review round 1 O2)", () => {
-  it("reads once more only the loaded rows that left the live rows, and puts the fresh copy in their place", () => {
-    const older = [row(3), row(4), row(5)];
-    // 4 and 9 were live; 4 left and is loaded, 9 left but was never loaded, 5 is still live.
-    expect(leftLive([4, 5, 9], [row(5)], older)).toEqual([4]);
-    const ended = { ...row(4), state: "done" as const, rev: 2 };
-    expect(freshRows(older, [ended, row(2)]).map((one) => [one.number, one.rev])).toEqual([[3, 1], [4, 2], [5, 1]]);
-  });
-});
-
-describe("threadShelf (PRD Hide Bot 2 D-43, B47)", () => {
+describe("threadToLook (mission-132 bot-reads, from the core's made, mission-135)", () => {
   const view = (id: string, extra: Partial<DeskOutput> = {}): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen: true, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null, ...extra });
-  const pull = (number: number): SessionPull => ({ url: `https://example.test/pr/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
-  const mission: DeskMission = { id: "mission-126", title: "1.3.1 릴리스", status: "running", done: 1, total: 3, turn: null, delay: null };
-  const card = (pane: string, extra: Partial<DeskJob>) => ({ id: `pane:${pane}`, pane_id: pane, project: { workspace_id: `w-${pane}`, label: pane }, outputs: [], mission: null, ...extra }) as DeskJob;
-  // A row's pull requests are its family's, a Conductor's workers' among them.
-  const rows = new Map([["c1", { pulls: { pulls: [pull(3420), pull(3421)] } }], ["p2", { pulls: { pulls: [pull(3421)] } }]] as [string, AgentRow][]);
 
-  it("gathers each mission, View and pull request of the thread's sessions once, and the Views the bot opened in this thread", () => {
-    const shared = view("shared");
-    const cards = [
-      card("c1", { mission, outputs: [view("plan"), shared] }),
-      card("p2", { mission, outputs: [shared] }),
-    ];
-    const files = [{ ...view("bot-own"), pane_id: null, thread: 9 }, { ...view("other-thread"), pane_id: null, thread: 4 }];
-    const shelf = threadShelf(9, cards, rows, files);
-    expect(shelf.missions.map((one) => one.id)).toEqual(["mission-126"]);
-    expect(shelf.outputs.map((one) => one.id)).toEqual(["plan", "shared", "bot-own"]);
-    expect(shelf.pulls.map((one) => one.number)).toEqual([3420, 3421]);
-    // Each opens as from the tab of the session that holds it; the bot's own View belongs to no project.
-    expect(shelf.pullPane.get(pull(3421).url)).toBe("c1");
-    expect(shelf.outputProject.get("mac:/repo:plan")).toBe("w-c1");
-    expect(shelf.outputProject.has("mac:/repo:bot-own")).toBe(false);
+  // The core's made holds Views alone (`made.rs`), so every one not looked at counts.
+  it("names the first View not looked at, its project and how many wait", () => {
+    const made = { outputs: [{ ...view("seen"), project: "w1" }, { ...view("plan", { seen: false }), project: "w2" }, { ...view("bot", { seen: false }), project: null }] };
+    expect(threadToLook(made)).toEqual({ output: view("plan", { seen: false }), project: "w2", count: 2 });
   });
 
-  // Operator 2026-12-03: report.md stood twice, once as the session's View in its checkout and once as the bot's on
-  // Desk's desk.
-  it("lists a file two openers each opened in a View of their own once, not looked at while either View is not", () => {
-    const sessions = view("report");
-    const bots = { ...view("report", { id: "desk-report", checkout: "desk", seen: false }), pane_id: null, thread: 9 };
-    const shelf = threadShelf(9, [card("c1", { outputs: [sessions] })], new Map(), [bots]);
-    expect(shelf.outputs.map((one) => [one.id, one.seen])).toEqual([["report", false]]);
-  });
-
-  it("gathers nothing for a thread whose sessions made nothing", () => {
-    const shelf = threadShelf(9, [card("p3", {})], new Map(), []);
-    expect([shelf.missions, shelf.outputs, shelf.pulls]).toEqual([[], [], []]);
+  it("names nothing while every View was looked at, or from a core that sends no made", () => {
+    expect(threadToLook({ outputs: [{ ...view("seen"), project: null }] })).toBeNull();
+    expect(threadToLook(undefined)).toBeNull();
   });
 });
-

@@ -357,10 +357,43 @@ fn change_request_name(number: u64, reference: &Value) -> String {
     }
 }
 
-fn pr_words(node: &Value) -> Option<String> {
+/// Whether a mission's repositories (`MissionView::repos`) are named
+/// beside its pull requests and branches: once it works in more than one,
+/// where a number alone no longer says which (PRD mission-multi-repo D-18).
+/// The map's `namesRepositories` reads the same rule.
+fn names_repos(repos: &Value) -> bool {
+    repos.as_array().map_or(0, |repos| {
+        repos.iter().filter(|repo| repo["worked"] == true).count()
+    }) >= 2
+}
+
+/// The destination of the one repository a mission's nodes work in, when
+/// that is not its home (a plain-folder home, or a home whose nodes all
+/// work in another repository): `Some(None)` while it has none read. None
+/// when the home is the one worked or none is, whose destination the
+/// mission's own `destination` names.
+fn worked_destination(repos: &Value) -> Option<Option<&str>> {
+    let repos = repos.as_array()?;
+    let worked: Vec<&Value> = repos.iter().filter(|repo| repo["worked"] == true).collect();
+    match worked.as_slice() {
+        [one] if !std::ptr::eq(*one, repos.first()?) => Some(one["destination"].as_str()),
+        _ => None,
+    }
+}
+
+/// The key of the repository `node` works in, its first.
+fn node_repo(node: &Value) -> Option<&str> {
+    node["repos"][0]["key"].as_str()
+}
+
+fn pr_words(node: &Value, named: bool) -> Option<String> {
     let number = node["pr"].as_u64()?;
+    let repo = node_repo(node)
+        .filter(|_| named)
+        .map(|repo| format!("{repo} "))
+        .unwrap_or_default();
     let mut words = format!(
-        "{} {}",
+        "{repo}{} {}",
         number_label(number, &node["pr_reference"]),
         pr_word(&node["pr_state"])
     );
@@ -403,7 +436,7 @@ fn merge_words(node: &Value) -> Option<&'static str> {
 
 /// What the node waits on, as the core decided it (`waiting_on`); a
 /// value this build cannot read is refused rather than drawn as nothing.
-fn waits_on(node: &Value) -> Result<Option<String>, String> {
+fn waits_on(node: &Value, now: u64, whole: bool) -> Result<Option<String>, String> {
     let waiting: Option<WaitingOn> = serde_json::from_value(node["waiting_on"].clone())
         .map_err(|error| format!("node {} waiting_on: {error}", text(node, "key")))?;
     let Some(waiting) = waiting else {
@@ -441,6 +474,46 @@ fn waits_on(node: &Value) -> Result<Option<String>, String> {
         WaitingOn::Verify => "waits on verify".to_owned(),
         WaitingOn::Ci => "waits on CI".to_owned(),
         WaitingOn::Merge => "waits on the merge".to_owned(),
+        WaitingOn::Target { target } if node["unread"] == true => {
+            let what = serde_json::from_value::<hide_core::waits::MemoryValue>(
+                node["wait_unread"].clone(),
+            )
+            .map_or("its target", |value| value.words());
+            format!("waits on {} · cannot read {what}", target.words())
+        }
+        // A command whole, how often it runs and how its last run ended
+        // (mission-151).
+        WaitingOn::Target {
+            target: hide_core::waits::WaitTarget::Run(ask),
+        } => {
+            let last = serde_json::from_value::<Option<hide_core::waits::RunSeen>>(
+                node["wait_last_run"].clone(),
+            )
+            .ok()
+            .flatten()
+            .map_or_else(
+                || "not run yet".to_owned(),
+                |seen| {
+                    format!(
+                        "last run {} · {}",
+                        minutes_ago(now, seen.at_unix_ms),
+                        seen.result.words(&ask)
+                    )
+                },
+            );
+            // The node's line names the command on one short line, its
+            // detail whole (operator decision d1).
+            format!(
+                "waits on {} · every {}, timeout {} · {last}",
+                if whole {
+                    ask.whole_words()
+                } else {
+                    ask.words()
+                },
+                ask.every(),
+                ask.timeout()
+            )
+        }
         WaitingOn::Target { target } => format!("waits on {}", target.words()),
         WaitingOn::Conductor => "waits on the Conductor".to_owned(),
     };
@@ -473,9 +546,36 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         nodes.iter().map(warning_count).sum::<usize>(),
     );
     let mut out = format!("{head}\n");
+    // A title a person gave stands for the plan's, which the Conductor
+    // wrote and reads beside it (with-hide/hide#3465).
+    if let Some(planned) = mission["planned_title"].as_str() {
+        let _ = writeln!(out, "named by a person · the plan's title {planned}");
+    }
     // Where the results go; a mission from before destinations names none
-    // and reads as it did.
-    if let Some(destination) = mission["destination"].as_str() {
+    // and reads as it did. One that works in more than one repository names
+    // each one's (PRD mission-multi-repo D-6, D-18).
+    let named = names_repos(&mission["repos"]);
+    if named {
+        let each: Vec<String> = mission["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|repo| repo["worked"] == true)
+            .map(|repo| {
+                format!(
+                    "{} → {}",
+                    text(repo, "key"),
+                    repo["destination"].as_str().unwrap_or("its default branch")
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "repos · {}", each.join(" · "));
+    } else if let Some(destination) = match worked_destination(&mission["repos"]) {
+        // One repository besides the home is worked: its destination, the
+        // default branch while none is read, never the home's (S15).
+        Some(worked) => Some(worked.unwrap_or("its default branch")),
+        None => mission["destination"].as_str(),
+    } {
         let _ = writeln!(out, "destination · {destination}");
     }
     // The scope's line, said only when the plan gave the operator a merge
@@ -494,6 +594,11 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
     }
     if let Some(decision) = mission["decision"].as_str() {
         let _ = writeln!(out, "decision · {decision}");
+    }
+    // A Hide Bot thread conducts as itself, not from a pane (PRD
+    // bot-thread-conductor D-02).
+    if let Some(thread) = mission["conductor"]["thread"]["thread"].as_u64() {
+        let _ = writeln!(out, "Conductor · Hide Bot thread #{thread}");
     }
     if mission["conductor"]["present"] == false && mission["status"] != "done" {
         let _ = writeln!(out, "no Conductor · take it over with hide mission take");
@@ -522,14 +627,20 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
     }
     for node in &nodes {
         let mut fields = vec![text(node, "key").to_owned(), node_status(node)];
+        if let Some(planned) = node["planned_title"].as_str() {
+            fields.push(format!(
+                "named {} by a person, the plan's {planned}",
+                text(node, "title")
+            ));
+        }
         fields.extend(time_words(node, now));
         fields.extend(review_words(node));
         fields.extend(push_words(node, now));
         fields.extend(wait_words(node, now));
         fields.extend(stop_words(node, now));
-        fields.extend(pr_words(node));
+        fields.extend(pr_words(node, named));
         fields.extend(merge_words(node).map(str::to_owned));
-        fields.extend(waits_on(node)?);
+        fields.extend(waits_on(node, now, false)?);
         let mark = if warning_count(node) > 0 { WARN } else { " " };
         let _ = writeln!(out, "{mark} {}", fields.join(" · "));
     }
@@ -677,6 +788,26 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
         text(node, "key"),
         text(node, "title")
     );
+    if let Some(planned) = node["planned_title"].as_str() {
+        let _ = writeln!(out, "named by a person · the plan's title {planned}");
+    }
+    // The issues as their hosts label them, another repository's after its
+    // path (with-hide/hide#3466).
+    let issues: Vec<String> = node["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|issue| {
+            format!(
+                "{}{}",
+                issue["repository"].as_str().unwrap_or(""),
+                text(issue, "label")
+            )
+        })
+        .collect();
+    if !issues.is_empty() {
+        let _ = writeln!(out, "issues {}", issues.join(" · "));
+    }
     let mut state = vec![node_status(node), kind_words(node)];
     if let Some(delivery) = node["delivery"].as_str() {
         state.push(match delivery {
@@ -690,7 +821,7 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
     }
     // Its attention has a line of its own.
     if node["waiting_on"]["kind"] != "attention" {
-        state.extend(waits_on(node)?);
+        state.extend(waits_on(node, now, true)?);
     }
     let _ = writeln!(out, "state {}", state.join(" · "));
     // A change's pull request takes this branch as its base, unless it is
@@ -734,11 +865,35 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
     if let Some(worker) = worker_words(node) {
         let _ = writeln!(out, "worker {worker}");
     }
+    // A node of a mission in more than one repository reads one line per
+    // repository it works in: its branch there, where it goes and its pull
+    // request (PRD mission-multi-repo D-18).
+    if names_repos(&result["repos"]) {
+        for repo in node["repos"].as_array().into_iter().flatten() {
+            let mut words = text(repo, "key").to_owned();
+            if let Some(branch) = node["branch"].as_str() {
+                let _ = write!(
+                    words,
+                    " · branch {branch} → {}",
+                    repo["destination"].as_str().unwrap_or("its default branch")
+                );
+            }
+            if let Some(pr) = pr_words(node, false) {
+                let _ = write!(words, " · PR {pr}");
+            }
+            let _ = writeln!(out, "{words}");
+        }
+    }
+    let named = names_repos(&result["repos"]);
     for pr in node["prs"].as_array().into_iter().flatten() {
         let name = pr["number"].as_u64().map_or_else(
             || format!("PR #{}", pr["number"]),
             |number| change_request_name(number, &pr["reference"]),
         );
+        let name = match pr["repo"].as_str().filter(|_| named) {
+            Some(repo) => format!("{repo} {name}"),
+            None => name,
+        };
         let mut words = format!("{name} {}", pr_word(&pr["state"]));
         if let Some(url) = pr["url"].as_str() {
             let _ = write!(words, " · {url}");
@@ -944,6 +1099,21 @@ mod tests {
         );
     }
 
+    /// PRD bot-thread-conductor D-02: a mission a Hide Bot thread conducts
+    /// names the thread, never a pane.
+    #[test]
+    fn a_thread_conductor_is_named_by_its_thread() {
+        let mut shown = mission();
+        shown["mission"]["conductor"] =
+            json!({"present": true, "thread": {"bot": "b3", "thread": 109}});
+        let drawn = draw(&shown, NOW).unwrap();
+        assert!(
+            drawn.contains("\nConductor · Hide Bot thread #109\n"),
+            "{drawn}"
+        );
+        assert!(!draw(&mission(), NOW).unwrap().contains("Hide Bot thread"));
+    }
+
     /// mission-82 c2: a node's time splits at its start and where its
     /// worker's lines first all stood met, each part counting to `now`
     /// while it runs: work alone before the stamp, the wait of a planned
@@ -1072,6 +1242,10 @@ mod tests {
                 json!({"kind": "target", "target": {"pr": 12}}),
                 "waits on #12",
             ),
+            (
+                json!({"kind": "target", "target": {"run": {"command": "test -f a && make check", "every_secs": 30, "timeout_secs": 300}}}),
+                "waits on command `test -f a && make check` · every 30s, timeout 5m · not run yet",
+            ),
             (json!({"kind": "conductor"}), "waits on the Conductor"),
         ] {
             let mut value = mission();
@@ -1079,6 +1253,16 @@ mod tests {
             let text = draw(&value, NOW).unwrap();
             assert!(text.contains(&format!(" · CI pass · {words}\n")), "{text}");
         }
+        // A run wait says how its last run ended, a timeout with its span.
+        let mut value = mission();
+        value["mission"]["nodes"][1]["waiting_on"] = json!({"kind": "target", "target": {"run": {"command": "pnpm test", "every_secs": 60, "timeout_secs": 300}}});
+        value["mission"]["nodes"][1]["wait_last_run"] =
+            json!({"at_unix_ms": NOW - 2 * MINUTE, "ended": "timed_out"});
+        let text = draw(&value, NOW).unwrap();
+        assert!(
+            text.contains("waits on command `pnpm test` · every 1m, timeout 5m · last run 2m ago · timed out (5m)\n"),
+            "{text}"
+        );
         // A node that could start on a line of another says where it stacks.
         let mut value = mission();
         value["mission"]["nodes"][1]["waiting_on"] = json!({"kind": "start"});
@@ -1197,6 +1381,46 @@ mod tests {
         value["mission"]["title"] = json!("Show\n⚠ forged · done");
         let text = draw(&value, NOW).unwrap();
         assert_eq!(text.lines().count(), 7, "{text}");
+    }
+
+    /// with-hide/hide#3465, #3466: a title a person gave reads with the
+    /// plan's beside it, for the Conductor that planned the other, and a
+    /// node's issues by their hosts' labels, another repository's after its
+    /// path.
+    #[test]
+    fn a_persons_title_reads_beside_the_plans_and_a_nodes_issues_by_their_labels() {
+        let mut value = mission();
+        value["mission"]["title"] = json!("Payments");
+        value["mission"]["planned_title"] = json!("Billing");
+        value["mission"]["nodes"][0]["title"] = json!("Retry");
+        value["mission"]["nodes"][0]["planned_title"] = json!("Fix it");
+        let text = draw(&value, NOW).unwrap();
+        assert!(
+            text.lines().next().unwrap().contains(" · Payments · "),
+            "{text}"
+        );
+        assert!(
+            text.contains("\nnamed by a person · the plan's title Billing\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(" · named Retry by a person, the plan's Fix it"),
+            "{text}"
+        );
+
+        let mut node = mission()["mission"]["nodes"][0].clone();
+        node["title"] = json!("Retry");
+        node["planned_title"] = json!("Fix it");
+        node["issues"] = json!([
+            {"label": "#12", "url": "https://github.com/acme/app/issues/12"},
+            {"label": "#4", "repository": "with-hide/ui"}]);
+        let answer = json!({"mission_id": "mission-33", "node": node, "letters": []});
+        let text = draw(&answer, NOW).unwrap();
+        assert!(
+            text.contains("\nnamed by a person · the plan's title Fix it\n"),
+            "{text}"
+        );
+        assert!(text.contains("\nissues #12 · with-hide/ui#4\n"), "{text}");
     }
 
     /// A node's change request reads by the unit of the host its carried
@@ -1454,6 +1678,39 @@ mod tests {
         let placed = gate_line(json!({"key": "gate", "kind": "human", "state": "open",
             "text": "배포된 화면", "after": 3}));
         assert!(placed.contains("after step 3 · 배포된 화면"), "{placed}");
+    }
+
+    /// PRD mission-multi-repo D-18, review S15: a mission whose nodes all
+    /// work in one repository besides its home names no repository, and its
+    /// head says where that repository's results go, not the home's.
+    #[test]
+    fn one_worked_repository_besides_the_home_names_its_own_destination() {
+        let mut value = mission();
+        value["mission"]["destination"] = json!("main");
+        value["mission"]["repos"] = json!([
+            {"key": "shop", "label": "shop", "root": "/shop", "git": true, "destination": "main", "worked": false},
+            {"key": "fe-a", "label": "fe-a", "root": "/shop/fe-a", "git": true, "destination": "develop", "worked": true},
+        ]);
+        let text = draw(&value, NOW).unwrap();
+        assert!(text.contains("\ndestination · develop\n"), "{text}");
+        assert!(!text.contains("repos · "), "{text}");
+        // Its destination not read yet: its default branch, never the home's.
+        value["mission"]["repos"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("destination");
+        let unread = draw(&value, NOW).unwrap();
+        assert!(
+            unread.contains("\ndestination · its default branch\n"),
+            "{unread}"
+        );
+        value["mission"]["repos"][0]["worked"] = json!(true);
+        value["mission"]["repos"][1]["worked"] = json!(false);
+        assert!(
+            draw(&value, NOW)
+                .unwrap()
+                .contains("\ndestination · main\n")
+        );
     }
 
     /// PRD mission-destination B1, B15: a mission that records where its

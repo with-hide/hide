@@ -134,6 +134,7 @@ pub(super) fn report(states: &[(ComponentId, ComponentState)]) -> KitReport {
             .collect(),
         agents: Vec::new(),
         held_for_onboarding: false,
+        added_off: Vec::new(),
         legacy_retirement: Default::default(),
         codex_daemon: None,
         codex_daemon_on: None,
@@ -984,7 +985,7 @@ fn a_contract_2_consent_is_carried_to_the_kit_on_its_next_connection() {
     let shared = device_runtime(Some(consent.clone()), None);
     assert_eq!(
         shared.lock().unwrap().host_snapshot(DEVICE).consent,
-        "granted"
+        crate::model::HostConsentState::Granted
     );
     shared
         .lock()
@@ -1011,7 +1012,10 @@ fn a_contract_2_consent_is_carried_to_the_kit_on_its_next_connection() {
         .unwrap()
         .start_device_host(DEVICE, hosts::HostAttempt::Background);
     let runtime = shared.lock().unwrap();
-    assert_eq!(runtime.host_snapshot(DEVICE).consent, "outdated");
+    assert_eq!(
+        runtime.host_snapshot(DEVICE).consent,
+        crate::model::HostConsentState::Outdated
+    );
     assert_eq!(
         runtime
             .snapshot
@@ -1044,7 +1048,10 @@ fn a_contract_3_consent_is_carried_and_bound_to_the_machine_that_answers() {
     consent.identity = Some(legacy.clone());
     let shared = device_runtime(Some(consent), None);
     let mut runtime = shared.lock().unwrap();
-    assert_eq!(runtime.host_snapshot(DEVICE).consent, "granted");
+    assert_eq!(
+        runtime.host_snapshot(DEVICE).consent,
+        crate::model::HostConsentState::Granted
+    );
     runtime.start_device_host(DEVICE, hosts::HostAttempt::Background);
     let generation = runtime.device_host_generation(DEVICE);
     let mut connected = established_with_terminals();
@@ -1095,7 +1102,7 @@ fn a_consent_for_the_old_default_root_moves_to_the_new_one_without_asking() {
     {
         let runtime = shared.lock().unwrap();
         let snapshot = runtime.host_snapshot(DEVICE);
-        assert_eq!(snapshot.consent, "granted");
+        assert_eq!(snapshot.consent, crate::model::HostConsentState::Granted);
         assert_eq!(snapshot.helper_root.as_deref(), Some(HELPER_ROOT));
     }
     let connecting = shared
@@ -1126,7 +1133,7 @@ fn a_consent_for_the_old_default_root_moves_to_the_new_one_without_asking() {
     assert_eq!(kept.helper_root, "~/elsewhere");
     assert_eq!(
         shared.lock().unwrap().host_snapshot(DEVICE).consent,
-        "outdated"
+        crate::model::HostConsentState::Outdated
     );
 
     // An isolated daemon told its own root asks again for the old default.
@@ -1134,7 +1141,7 @@ fn a_consent_for_the_old_default_root_moves_to_the_new_one_without_asking() {
     shared.lock().unwrap().host_helper_root = "~/.cache/hide-test/helper".to_owned();
     assert_eq!(
         shared.lock().unwrap().host_snapshot(DEVICE).consent,
-        "outdated"
+        crate::model::HostConsentState::Outdated
     );
     let kept = shared.lock().unwrap().carried_consent(DEVICE, consent);
     assert_eq!(kept.helper_root, LEGACY_HELPER_ROOT);
@@ -1451,7 +1458,7 @@ fn a_device_added_again_during_its_removal_waits_to_connect() {
     runtime.device_kit_removing.insert(DEVICE.to_owned());
     runtime.start_device_host(DEVICE, hosts::HostAttempt::Background);
     let host = runtime.host_snapshot(DEVICE);
-    assert_eq!(host.state, "unavailable");
+    assert_eq!(host.state, crate::model::DeviceHostState::Unavailable);
     assert!(
         host.message
             .as_deref()
@@ -3003,9 +3010,14 @@ fn a_paired_machine_ready_over_ssh_sends_path_ssh_once() {
         connected: true,
         settings_copy: false,
         usage_days: false,
+        agent_catalog: false,
+        project_kind: false,
+        bot_talk: false,
+        bot_asks: false,
         path: Some(path),
         reason: None,
         update: None,
+        hide: None,
         wsl: None,
         helper_device: None,
         ssh: None,
@@ -3104,6 +3116,108 @@ fn device_connect_statistics_send_only_a_changed_outcome() {
             },
             failed,
         ]
+    );
+}
+
+/// A paired machine that sleeps and wakes for a moment every quarter hour,
+/// or whose Hide stops and starts, on any system, is away between its
+/// wakes, which is no outcome: it sends one ready however often it comes
+/// and goes, and no failure, neither for the retry after its link ended nor
+/// for the operator's retry while it is away.
+#[test]
+fn a_paired_machine_that_comes_and_goes_sends_one_ready_and_no_failure() {
+    use crate::peer_machines::{PeerMachine, PeerOpens, PeerPath};
+    use crate::product_analytics::{DeviceOutcome, DevicePath, DevicePlatform, Event};
+    use hide_node_link::device::{EstablishError, PEER_NOT_CONNECTED, RemoteError, RemoteStage};
+    let shared = with_consent(None);
+    let statistics = Arc::new(DeviceStatistics::default());
+    let key = "ab".repeat(32);
+    let machine = |connected: bool| PeerMachine {
+        key: key.clone(),
+        device_id: DEVICE.to_owned(),
+        name: "Studio".to_owned(),
+        named: false,
+        system: None,
+        opens: Some(PeerOpens::Active),
+        opened_by: None,
+        connected,
+        settings_copy: false,
+        usage_days: false,
+        agent_catalog: false,
+        project_kind: false,
+        bot_talk: false,
+        bot_asks: false,
+        path: connected.then_some(PeerPath::Relay),
+        reason: None,
+        update: None,
+        hide: None,
+        wsl: None,
+        helper_device: None,
+        ssh: None,
+    };
+    {
+        let mut runtime = shared.lock().unwrap();
+        runtime.product_analytics = Some(statistics.clone());
+        for registration in &mut runtime.snapshot.ui_state.device_registrations {
+            if registration.id == DEVICE {
+                registration.origin = crate::model::LinkOrigin::Peer {
+                    key: key.clone(),
+                    switched: false,
+                };
+            }
+        }
+    }
+    for _ in 0..3 {
+        let helper = KitDevice::answering(Ok(installed()));
+        // Awake: its connection is up and the dial reaches its node.
+        {
+            let mut runtime = shared.lock().unwrap();
+            runtime.snapshot.navigator.peers = vec![machine(true)];
+            runtime.close_device_host(DEVICE, "fixture reconnect");
+            runtime.start_device_host(DEVICE, hosts::HostAttempt::Background);
+            runtime.begin_device_connect(DEVICE);
+            let generation = runtime.device_host_generation(DEVICE);
+            let mut connected = established(helper.clone(), None);
+            connected.kit = Some(Ok(Box::new(installed())));
+            runtime.ingest_host_established(
+                DEVICE,
+                generation,
+                Ok(hosts::HostReady::Dialed(Box::new(connected))),
+            );
+        }
+        settle(&shared);
+        // Asleep: its connection and then its link end, the retry the
+        // link's end scheduled finds it away, and so does the operator's.
+        let mut runtime = shared.lock().unwrap();
+        runtime.snapshot.navigator.peers = vec![machine(false)];
+        let generation = runtime.device_host_generation(DEVICE);
+        runtime.ingest_host_closed(DEVICE, generation, "fixture sleep".to_owned());
+        runtime.tick_device_hosts(u64::MAX);
+        assert!(runtime.device_host_away(DEVICE));
+        runtime.start_device_host(DEVICE, hosts::HostAttempt::Operator);
+        runtime.begin_device_connect(DEVICE);
+        let generation = runtime.device_host_generation(DEVICE);
+        runtime.ingest_host_established(
+            DEVICE,
+            generation,
+            Err(EstablishError::Connect(RemoteError::new(
+                "peer-connection",
+                DEVICE,
+                RemoteStage::Reconnect,
+                PEER_NOT_CONNECTED,
+                true,
+                false,
+            ))),
+        );
+        assert!(runtime.device_host_away(DEVICE));
+    }
+    assert_eq!(
+        *statistics.0.lock().unwrap(),
+        [Event::DeviceConnected {
+            outcome: DeviceOutcome::Ready,
+            platform: DevicePlatform::MacosAarch64,
+            path: Some(DevicePath::Relay),
+        }]
     );
 }
 

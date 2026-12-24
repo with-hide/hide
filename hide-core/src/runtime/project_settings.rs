@@ -65,7 +65,7 @@ impl Runtime {
             .iter()
             .find(|remote| remote.target_id == device)
             .ok_or("project_settings_device_unavailable")?;
-        if remote.catalog.state != "ready" {
+        if remote.catalog.state != crate::model::DeviceCatalogState::Ready {
             return Err("project_settings_project_unavailable");
         }
         remote
@@ -476,7 +476,7 @@ impl Runtime {
                 .as_mut()
                 .filter(|slot| slot.device_id == after.device_id && slot.root == after.root)
             {
-                slot.phase = "failed".into();
+                slot.phase = crate::model::ReadPhase::Failed;
                 slot.body = None;
                 slot.failed_checks.clear();
                 slot.change_requests.clear();
@@ -497,14 +497,7 @@ impl Runtime {
             }
         } else {
             if repository_changed {
-                if let Some(github) = self.device_github.get_mut(&after.device_id) {
-                    github
-                        .projects
-                        .retain(|project| project.root_path != after.root);
-                }
-                self.device_github_read_generation
-                    .remove(&(after.device_id.clone(), after.root.clone()));
-                self.refresh_device_pull_requests(&after.device_id, &after.root);
+                self.reset_device_repository(&after.device_id, &after.root);
             }
             if base_changed {
                 if let Some(entry) = self.device_worktrees.get_mut(&after.device_id) {

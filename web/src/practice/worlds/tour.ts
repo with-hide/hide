@@ -3,7 +3,7 @@
 // parts of the screen with work in them. Its snapshot is `../data/tour.json`,
 // kept as the core would send it with each time written as how long before
 // now it was. It answers the sidebar's list, so the learner can turn it
-// through its three lenses, and notes that ⌘K was opened.
+// through its two lenses, and notes that ⌘K was opened.
 
 import { nextSidebarLens, type SidebarLens } from "../../snapshot";
 import tour from "../data/tour.json";

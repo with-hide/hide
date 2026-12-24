@@ -21,8 +21,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::delivery::composer;
 use crate::engine::keys::PaneKey;
-use crate::engine::{EngineError, SharedEngine, Wait};
+use crate::engine::{Engine, EngineError, PaneText, SharedEngine, Wait};
+use crate::schema::answer_schema;
 
 /// How many of a pane's last lines a read prints when it names none.
 pub const DEFAULT_LINES: u32 = 120;
@@ -42,6 +44,9 @@ pub const COMMAND_LIMIT: usize = 1_000;
 
 /// How long one engine call of these commands waits.
 const CALL_WAIT: Duration = Duration::from_secs(5);
+/// How long the combined plain and styled read may wait. On expiry the
+/// command asks for plain text alone, with the rest of its normal exchange.
+const READ_WITH_SCREEN_WAIT: Duration = Duration::from_secs(1);
 /// How long another machine's core has to answer a read asked of it.
 const CORE_WAIT: Duration = Duration::from_secs(15);
 /// How long a pane `hide pane open` made gets for its shell to take the
@@ -286,6 +291,51 @@ pub struct PaneRead {
     pub text: String,
     /// Whether the engine cut the answer short.
     pub truncated: bool,
+    /// Who put what the agent's input box shows there, read from the pane's
+    /// visible screen by the agent's composer declaration; absent for a pane
+    /// that runs no agent Hide observes (`docs/delivery/pane-commands.md`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<PaneInput>,
+}
+
+/// What an agent's input box shows and who put it there. `text` keeps the
+/// same words wherever the box shows them; only this says whose they are.
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PaneInput {
+    pub author: InputAuthor,
+    /// What the box shows, its lines joined by newlines; null for an empty
+    /// box and for one Hide did not find.
+    pub text: Option<String>,
+}
+
+/// Who put the input box's text there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputAuthor {
+    /// Nothing, or only a hint the agent always draws there.
+    Empty,
+    /// The agent's own guess at the next prompt, drawn in the pen its
+    /// definition names for one: nobody typed it, and it is no one's words.
+    Suggestion,
+    /// Typed or pasted into the box and not sent, by whoever typed into the
+    /// pane: the operator, Hide or another agent.
+    Typed,
+    /// Hide cannot tell who put it there: the agent draws its guesses in a
+    /// pen typed text can take, or the box was not found or read.
+    Unknown,
+}
+
+impl From<hide_agent_adapter::composer::Input> for PaneInput {
+    fn from(input: hide_agent_adapter::composer::Input) -> Self {
+        use hide_agent_adapter::composer::Input;
+        let (author, text) = match input {
+            Input::Empty => (InputAuthor::Empty, None),
+            Input::Suggestion(text) => (InputAuthor::Suggestion, Some(text)),
+            Input::Typed(text) => (InputAuthor::Typed, Some(text)),
+            Input::Unknown(text) => (InputAuthor::Unknown, text),
+        };
+        Self { author, text }
+    }
 }
 
 /// `hide pane send`: the pane typed into and what reached it. Each field
@@ -320,14 +370,11 @@ pub struct PurposeSet {
 /// The answer schemas of these commands, by the name the CLI contract gives
 /// each.
 pub fn answer_schemas() -> Vec<(&'static str, Value)> {
-    let schema = |root: schemars::schema::RootSchema| {
-        serde_json::to_value(root).expect("a schema serializes")
-    };
     vec![
-        ("pane_read", schema(schemars::schema_for!(PaneRead))),
-        ("pane_sent", schema(schemars::schema_for!(PaneSent))),
-        ("pane_opened", schema(schemars::schema_for!(PaneOpened))),
-        ("purpose_set", schema(schemars::schema_for!(PurposeSet))),
+        ("pane_read", answer_schema::<PaneRead>()),
+        ("pane_sent", answer_schema::<PaneSent>()),
+        ("pane_opened", answer_schema::<PaneOpened>()),
+        ("purpose_set", answer_schema::<PurposeSet>()),
     ]
 }
 
@@ -358,6 +405,9 @@ pub(crate) enum Step {
         terminals: std::sync::Arc<dyn hide_node_link::terminal::TerminalRoutes>,
         text: Option<String>,
         enter: bool,
+        /// The kind of the agent the guest's core told runs in the pane,
+        /// whose prompt the text and Enter are typed as.
+        agent: Option<String>,
     },
     /// A read or a send another machine's core answers
     /// (`Runtime::core_pane_forward`).
@@ -397,8 +447,9 @@ pub struct Prepared {
     pub(crate) caller: String,
     /// Admits a send's write to its pane (`input_gate`).
     pub(crate) gate: Option<std::sync::Arc<crate::input_gate::PaneInputGate>>,
-    /// The kind of agent a send types into, whose composer is read for a
-    /// person's draft right before the write; none for a pane with no agent.
+    /// The kind of agent in the pane, whose composer a send reads for a
+    /// person's draft right before the write and a read judges for who put
+    /// its text there; none for a pane with no agent.
     pub(crate) agent_kind: Option<String>,
     pub(crate) runtime: std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
     /// The prompt a Hide Bot thread's agent answers with this send: the
@@ -508,15 +559,26 @@ impl Prepared {
                 terminals,
                 text,
                 enter,
+                agent,
             } => {
                 let still = || match &thread_answer {
                     Some(answer) => answer.still(&runtime),
                     None => Ok(()),
                 };
-                return send_to_guest(terminals.as_ref(), &caller, pane, text, enter, still);
+                return send_to_guest(
+                    terminals.as_ref(),
+                    &caller,
+                    pane,
+                    text,
+                    enter,
+                    agent.as_deref(),
+                    still,
+                );
             }
-            // A Hide Bot thread never reaches another core's pane: that
-            // core's boundary passes on no code-owned identity.
+            // A Hide Bot thread may read another core's pane, never type into
+            // one: `prepare_pane_command` already refuses non-owned sends with
+            // `desk_thread_send_target` and sets `thread_answer` to `None` on
+            // `Step::Core`.
             Step::Core(_) if thread_answer.is_some() => {
                 return Err(crate::access::DESK_NOT_OWN_PANE.into());
             }
@@ -532,20 +594,30 @@ impl Prepared {
                 let read = engine
                     .read_screen(wait, &raw)
                     .map_err(|error| failed("read_screen", &raw, &error, "pane_unavailable"))?;
+                let input = agent_kind.as_deref().map(|kind| {
+                    let input = match composer::declaration(kind) {
+                        None => composer::unread(&raw, kind, "kind_undeclared"),
+                        Some(_) if read.truncated => composer::unread(&raw, kind, "read_truncated"),
+                        Some(declaration) => {
+                            composer::input_on(&declaration, &read.text, &raw, kind)
+                        }
+                    };
+                    input.into()
+                });
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
+                    input,
                 })
             }
             Step::Read { pane, raw, lines } => {
-                let read = engine
-                    .read_pane(wait, &raw, "recent_unwrapped", lines)
-                    .map_err(|error| failed("read", &raw, &error, "pane_unavailable"))?;
+                let (read, input) = read_recent(engine, wait, &raw, lines, agent_kind.as_deref())?;
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
+                    input,
                 })
             }
             Step::Send {
@@ -724,6 +796,39 @@ struct Send<'a> {
     answer: Option<&'a ThreadAnswer>,
 }
 
+/// One write of a send's in flight on its pane's observation
+/// (`Runtime::begin_pane_send_write`). It ends only after the write's input
+/// is noted: by [`Writing::wrote`] with the engine's answer, or, on a path
+/// that leaves without one (an unwind out of the engine call), as a write
+/// that may have landed, so the composer is never read as untouched while
+/// that write's text may stand in it.
+struct Writing<'s, 'a> {
+    send: &'s Send<'a>,
+    fence: Fence,
+    noted: bool,
+}
+
+impl Writing<'_, '_> {
+    /// Notes the write by the engine's answer ([`Send::wrote`]) and ends it.
+    fn wrote(mut self, written: &Result<(), EngineError>) -> Fence {
+        let next = self.send.wrote(self.fence, written);
+        self.noted = true;
+        next
+    }
+}
+
+impl Drop for Writing<'_, '_> {
+    fn drop(&mut self) {
+        let (fence, noted) = (self.fence, self.noted);
+        self.send.with_runtime(|runtime, pane| {
+            if !noted && let Fence::At(at) = fence {
+                runtime.note_pane_send_write(pane, at);
+            }
+            runtime.end_pane_send_write(pane);
+        });
+    }
+}
+
 /// One lock per stripe of panes, so two senders never interleave their
 /// writes to one pane; a fixed number, so the set never grows with panes.
 static SEND_STRIPES: [std::sync::Mutex<()>; 16] = [const { std::sync::Mutex::new(()) }; 16];
@@ -738,7 +843,8 @@ enum Fence {
     Moved,
 }
 
-/// What of one send landed: its text, then its keys and Enter (one write).
+/// What of one send landed: its text, then its keys and Enter, one write,
+/// or with the text one submission.
 #[derive(Clone, Copy, Default)]
 struct Landed {
     text: bool,
@@ -746,41 +852,59 @@ struct Landed {
 }
 
 /// Types `text` and then Enter into the guest's pane `pane`, once the
-/// guest's node is there to take them. The bytes go as keys typed on this
-/// machine's screen go; nothing here reads the pane, so a send's checks of
-/// what is in it (a person's draft, someone typing) are not made, and the
-/// answer says what was handed to the node. `still` is asked once the
-/// permit came, right before the bytes go: a refusal sends none.
+/// guest's node is there to take them. Text with its Enter goes as one
+/// submission the node types as a prompt for the pane's `agent`, with the
+/// prompt's gap between them (`TerminalNode::type_prompt`), since an agent
+/// that reads fast keys as a paste takes an Enter in the text's burst as a
+/// line break, as Codex does (with-hide/hide issue 3903); text or Enter
+/// alone goes as the keys a screen types. Nothing here reads the pane, so a
+/// send's checks of what is in it (a person's draft, someone typing) are
+/// not made, and the answer says what was handed to the node. `still` is
+/// asked once the permit came, right before anything goes: a refusal sends
+/// nothing.
 fn send_to_guest(
     terminals: &dyn hide_node_link::terminal::TerminalRoutes,
     caller: &str,
     pane: String,
     text: Option<String>,
     enter: bool,
+    agent: Option<&str>,
     still: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<Value, String> {
-    let mut bytes = text.clone().map(String::into_bytes).unwrap_or_default();
-    if enter {
-        bytes.push(b'\r');
-    }
-    let permitted = hide_node_link::terminal::wait_for_input_permit(terminals, &pane, bytes.len());
+    let bytes = text.as_ref().map_or(0, String::len) + usize::from(enter);
+    let permitted = hide_node_link::terminal::wait_for_input_permit(terminals, &pane, bytes);
     if permitted.is_ok() {
         still().map_err(str::to_owned)?;
     }
+    let handed = permitted.is_ok()
+        && match text.as_deref() {
+            Some(line) if enter && !line.is_empty() => {
+                terminals.type_prompt(&pane, agent.unwrap_or_default(), line.as_bytes().to_vec())
+            }
+            _ => {
+                let mut keys = text.clone().map(String::into_bytes).unwrap_or_default();
+                if enter {
+                    keys.push(b'\r');
+                }
+                terminals.type_into(
+                    hide_node_link::terminal::KeyTarget::Pane(pane.clone()),
+                    hide_node_link::terminal::ScreenInput::Keys(keys),
+                    crate::observed::now_unix_ms(),
+                );
+                true
+            }
+        };
     crate::diagnostic!(
         json!({"component":"pane_command","kind":"pane_command.sent",
         "caller":caller,"pane_id":pane,
         "text_bytes":text.as_ref().map_or(0, String::len),"keys":0,
         "enter":enter,"paste":false,
-        "outcome":if permitted.is_ok() { "sent" } else { "pane_unavailable" },
-        "text_landed":permitted.is_ok() && text.is_some(),"keys_landed":permitted.is_ok() && enter})
+        "outcome":if handed { "sent" } else { "pane_unavailable" },
+        "text_landed":handed && text.is_some(),"keys_landed":handed && enter})
     );
-    permitted.map_err(|_| "pane_unavailable".to_owned())?;
-    terminals.type_into(
-        hide_node_link::terminal::KeyTarget::Pane(pane.clone()),
-        hide_node_link::terminal::ScreenInput::Keys(bytes),
-        crate::observed::now_unix_ms(),
-    );
+    if !handed {
+        return Err("pane_unavailable".to_owned());
+    }
     serde_json::to_value(PaneSent {
         pane,
         text_sent: text.is_some(),
@@ -791,7 +915,9 @@ fn send_to_guest(
 }
 
 /// The refusals of a send that may have landed part of itself; each carries
-/// what did land (`sent`) as its detail.
+/// what did land (`sent`) as its detail. `keys_not_sent` comes only from an
+/// older Hide's core a send is forwarded to: keys after text now go with it
+/// as one submission.
 pub const PARTIAL: [&str; 4] = [
     "keys_not_sent",
     "send_unconfirmed",
@@ -799,7 +925,7 @@ pub const PARTIAL: [&str; 4] = [
     crate::access::DESK_NO_PROMPT,
 ];
 
-impl Send<'_> {
+impl<'a> Send<'a> {
     /// What landed, or the refusal's code with what landed before it.
     fn run(
         &self,
@@ -852,41 +978,47 @@ impl Send<'_> {
         {
             return Err(refused(crate::delivery::composer::NOT_EMPTY, landed));
         }
-        if let Some(text) = text {
-            self.unmoved(fence).map_err(|code| refused(code, landed))?;
-            self.prompt_still().map_err(|code| refused(code, landed))?;
-            let written = if paste {
-                // As a terminal pastes: each line break a CR, so no program
-                // reads one as the LF some take for Enter.
-                let text = text.replace("\r\n", "\r").replace('\n', "\r");
-                self.engine.paste_text(self.wait, self.raw, &text)
-            } else {
-                self.engine.send_text(self.wait, self.raw, text)
-            };
-            fence = self.wrote(fence, &written);
-            written.map_err(|error| {
-                refused(&self.failed("text", &error, "pane_unavailable"), landed)
-            })?;
-            landed.text = true;
-            if fence == Fence::Moved {
-                return Err(refused("operator_typing", landed));
-            }
-        }
         let mut pressed: Vec<PaneKey> = keys.to_vec();
         if enter {
             pressed.push(PaneKey::Enter);
         }
-        if !pressed.is_empty() {
+        if let Some(text) = text {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
             self.prompt_still().map_err(|code| refused(code, landed))?;
-            let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
-            self.wrote(fence, &written);
-            let later = if landed.text {
-                "keys_not_sent"
+            // As a terminal pastes: each line break a CR, so no program
+            // reads one as the LF some take for Enter.
+            let text = if paste {
+                text.replace("\r\n", "\r").replace('\n', "\r")
             } else {
-                "pane_unavailable"
+                text.to_owned()
             };
-            written.map_err(|error| refused(&self.failed("keys", &error, later), landed))?;
+            // Keys after the text go with it, after the prompt's gap: an
+            // agent that reads fast keys as a paste, as Codex does, would
+            // take an Enter right behind the text as a line break.
+            let writing = self.writing(fence);
+            let written = if !pressed.is_empty() {
+                self.engine
+                    .send_text_then_keys(self.wait, self.raw, &text, paste, &pressed)
+            } else if paste {
+                self.engine.paste_text(self.wait, self.raw, &text)
+            } else {
+                self.engine.send_text(self.wait, self.raw, &text)
+            };
+            fence = writing.wrote(&written);
+            written.map_err(|error| refused(&self.failed("text", &error), landed))?;
+            landed.text = true;
+            landed.keys = !pressed.is_empty();
+            if !landed.keys && fence == Fence::Moved {
+                return Err(refused("operator_typing", landed));
+            }
+        }
+        if text.is_none() && !pressed.is_empty() {
+            self.unmoved(fence).map_err(|code| refused(code, landed))?;
+            self.prompt_still().map_err(|code| refused(code, landed))?;
+            let writing = self.writing(fence);
+            let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
+            writing.wrote(&written);
+            written.map_err(|error| refused(&self.failed("keys", &error), landed))?;
             landed.keys = true;
         }
         // Only a send that landed whole answered the agent's screen.
@@ -931,6 +1063,19 @@ impl Send<'_> {
         }
     }
 
+    /// A write about to be asked of the engine, in flight on the pane's
+    /// observation until its input is noted ([`Writing::wrote`]), so a
+    /// letter is never typed over text it may have left that no input
+    /// record shows yet.
+    fn writing(&self, fence: Fence) -> Writing<'_, 'a> {
+        self.with_runtime(|runtime, pane| runtime.begin_pane_send_write(pane));
+        Writing {
+            send: self,
+            fence,
+            noted: false,
+        }
+    }
+
     /// Notes a write that engine took, or whose reply was lost and so may
     /// have landed, as input the sender wrote after `fence`; a refused one
     /// is none. The answer is the next write's fence, `Moved` once someone
@@ -949,17 +1094,51 @@ impl Send<'_> {
         }
     }
 
-    /// A write that failed: refused before anything landed is
-    /// `pane_unavailable`, after the text landed `later`, and with its answer
-    /// lost `send_unconfirmed`.
-    fn failed(&self, step: &str, error: &EngineError, later: &str) -> String {
+    /// A write that failed: refused, nothing landed, is
+    /// `pane_unavailable`, and with its answer lost `send_unconfirmed`.
+    fn failed(&self, step: &str, error: &EngineError) -> String {
         let code = if error.reply_unknown() {
             "send_unconfirmed"
         } else {
-            later
+            "pane_unavailable"
         };
         failed(step, self.raw, error, code)
     }
+}
+
+/// Prefer a single terminal capture. If it fails, discard the attempt
+/// altogether; the fallback's text supplies no evidence about styling.
+fn read_recent(
+    engine: &dyn Engine,
+    wait: Wait,
+    pane: &str,
+    lines: u32,
+    kind: Option<&str>,
+) -> Result<(PaneText, Option<PaneInput>), String> {
+    let input = if let Some(kind) = kind {
+        let reason = if let Some(declaration) = composer::declaration(kind) {
+            match engine.read_pane_with_screen(Instant::now() + READ_WITH_SCREEN_WAIT, pane, lines)
+            {
+                Ok((body, screen)) => {
+                    let input = match screen {
+                        Some(screen) => composer::input_on(&declaration, &screen, pane, kind),
+                        None => composer::unread(pane, kind, "screen_unavailable"),
+                    };
+                    return Ok((body, Some(input.into())));
+                }
+                Err(_) => "read_failed",
+            }
+        } else {
+            "kind_undeclared"
+        };
+        Some(composer::unread(pane, kind, reason).into())
+    } else {
+        None
+    };
+    engine
+        .read_pane(wait, pane, "recent_unwrapped", lines)
+        .map(|body| (body, input))
+        .map_err(|error| failed("read", pane, &error, "pane_unavailable"))
 }
 
 /// A failed engine call, logged with the pane or workspace it was about and

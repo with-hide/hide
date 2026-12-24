@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { DependencyGraphView, type EdgeLook, type OverlayEdge } from "./DependencyGraph";
 import type { GraphEdge } from "./dependencyLayout";
-import { dependencyNodes, missionDependency, missionOpen, neighbours, nodePace } from "./missions";
+import { dependencyNodes, missionDependency, missionOpen, neighbours, nodePace, nodeRepo } from "./missions";
 import { layerDependencies } from "./projectBoard";
 import type { Mission, MissionMapFlow, MissionNode, MissionNodeBrief } from "./snapshot";
 
@@ -11,7 +11,7 @@ const NO_DEFECTS: GraphEdge[] = [];
 // The desktop and phone share the nodes, dependency layout, report sink and edge styling.
 type GraphCard<N> = { key: string; node: N | null };
 
-type GraphNode = Pick<MissionNodeBrief, "key" | "depends_on" | "status" | "kind" | "blocked" | "agent_runtime" | "work"> & Pick<MissionNode, "base_pr"> & { prs: { number: number }[] };
+type GraphNode = Pick<MissionNodeBrief, "key" | "title" | "depends_on" | "status" | "kind" | "blocked" | "agent_runtime" | "work" | "repos"> & Pick<MissionNode, "base_pr"> & { prs: { number: number; repo?: string }[] };
 
 export function MissionGraph<N extends GraphNode>({ mission, flow, selected, onSelect, defects = NO_DEFECTS, drawNode, report }: {
   mission: Pick<Mission, "status"> & { nodes: N[] };
@@ -48,8 +48,9 @@ export function MissionGraph<N extends GraphNode>({ mission, flow, selected, onS
     // An edge on a finish line of the node it leaves names that line (`c1`), the waiting node starting on it rather than on its merge.
     const lines = to ? to.depends_on.map(missionDependency).flatMap((dependency) => (dependency.node === edge.from && dependency.line ? [dependency.line] : [])) : [];
     const label = lines.length > 0 ? lines.join(" ") : undefined;
-    // A stack is the one purple dashed edge: the pull request below is the one above's base (B27).
-    if (from && to && to.base_pr != null && from.prs.some((pr) => pr.number === to.base_pr)) return { tone: "text-mission-review", dashed: true, dimmed, label };
+    // A stack is the one purple dashed edge: the pull request below is the one above's base (B27), in the upper node's own
+    // repository, since another repository's `#12` is not it (PRD mission-multi-repo B-27).
+    if (from && to && to.base_pr != null && from.prs.some((pr) => pr.number === to.base_pr && (pr.repo ?? nodeRepo(from)) === nodeRepo(to))) return { tone: "text-mission-review", dashed: true, dimmed, label };
     // A line from a node at work is lit only while the mission is open and someone moves the node; a cancelled mission's work, and a stopped node's, stopped.
     if (from && from.status === "working" && missionOpen(mission) && nodePace(mission, from) !== "stopped") return { tone: "text-mission-working", dimmed, label };
     return { tone: "text-border", dimmed, label };

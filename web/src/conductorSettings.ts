@@ -3,7 +3,7 @@
 // core checks the value before it keeps it (`ConductorSettings::validate`);
 // these mirror its bounds so the page never offers what it would refuse.
 
-import { agentAdapter } from "./agentAdapters";
+import { agentAdapter, builtinAgentAdapter } from "./agentAdapters";
 import { PROVIDER_KINDS, type ProfileItem, type ProviderKind } from "./agentPicker";
 import { agentItems, BUILT_IN_PROFILE, listedProfiles, type AgentItem } from "./agentProfiles";
 import type { ConductorCandidate, ConductorSettings, Device, MissionStrength } from "./snapshot";
@@ -13,15 +13,15 @@ export const CAP_LIMIT = 16;
 export const CANDIDATE_LIMIT = 16;
 export const CAP_CHOICES: readonly number[] = Array.from({ length: CAP_LIMIT }, (_, index) => index + 1);
 
-/** The verification strengths, lightest first (`mission_strength`). */
+/** The verification strengths, lightest first. */
 export const STRENGTHS: readonly MissionStrength[] = ["fast", "normal", "thorough"];
 
 /** What the core keeps before the operator changed anything. */
 export const DEFAULT_CONDUCTOR: ConductorSettings = { concurrency: 4, default_scope: "pr", candidates: [], default_strength: "normal", clean_merged: true };
 
-/** The start kind a candidate names, as the start panel lists it; null for an agent Hide cannot start. */
+/** The start kind a candidate names, as the start panel lists it; null for an agent Hide cannot start, a copy among them. */
 export function candidateAgent(agent: string): ProviderKind | null {
-  const row = agentAdapter(agent);
+  const row = builtinAgentAdapter(agent);
   return row?.can_start ? (row.agent_cli as ProviderKind) : null;
 }
 
@@ -36,7 +36,7 @@ export function addCandidate(settings: ConductorSettings): ConductorSettings {
   const used = new Set(settings.candidates.map((candidate) => candidateAgent(candidate.agent)));
   const agent = PROVIDER_KINDS.find((kind) => !used.has(kind)) ?? PROVIDER_KINDS[0];
   if (!agent) throw new Error("No agent kind Hide can start");
-  return { ...settings, candidates: [...settings.candidates, { agent, purpose: "" }] };
+  return { ...settings, candidates: [...settings.candidates, { agent, model: null, effort: null, purpose: "" }] };
 }
 
 /** The value with candidate `index` replaced, or taken out for null. */
@@ -52,7 +52,7 @@ export function candidateProfile(candidate: ConductorCandidate): string {
 
 /** The row an item picked in its agent cell makes: that agent and profile, with the model and effort cleared since they were the other item's, and no profile sent for the built-in one, so it is kept as a row was before profiles. */
 export function pickItem(candidate: ConductorCandidate, item: Pick<AgentItem, "kind" | "profile">): ConductorCandidate {
-  return { agent: item.kind, ...(item.profile === BUILT_IN_PROFILE ? {} : { profile: item.profile }), purpose: candidate.purpose };
+  return { agent: item.kind, ...(item.profile === BUILT_IN_PROFILE ? {} : { profile: item.profile }), model: null, effort: null, purpose: candidate.purpose };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addCall, datePlus, draftOf, editCall, refusalField, refusalKey, shownOwnFolder } from "./automationDraft";
+import { addCall, datePlus, draftAddCall, draftFormOf, draftOf, draftRegistration, editCall, refusalField, refusalKey, shownOwnFolder } from "./automationDraft";
 import type { Automation } from "./snapshot";
 
 // PRD automations B4, B5, B7, B26: what the form opens on and what a press
@@ -50,6 +50,19 @@ describe("the automation form's values", () => {
     expect(editCall(inProject, { ...draftOf(inProject, undefined), folder: null }, false)).toEqual({ call: "edit", id: "a1", folder: null });
   });
 
+  // Round-3 decision 26: the how lives in a bot automation's check method, which its edit window changes beside 할 일.
+  it("opens a bot automation on its check method and sends the method only when it moved, none to clear it", () => {
+    const bot = automation({ bot: { id: "b1" }, method: { line: "게시판을 봐요", steps: ["미답변 탭을 열어요", "제목을 모아요"], miss: "로그인 화면이면 못 봄" } });
+    const opened = draftOf(bot, undefined);
+    expect(opened.method).toEqual({ line: "게시판을 봐요", steps: "미답변 탭을 열어요\n제목을 모아요", miss: "로그인 화면이면 못 봄" });
+    expect(editCall(bot, opened, false)).toBeNull();
+    expect(editCall(bot, { ...opened, method: { ...opened.method, steps: "미답변 탭을 열어요\n\n 새 글도 봐요 " } }, false)).toEqual({ call: "edit", id: "a1", method: { line: "게시판을 봐요", steps: ["미답변 탭을 열어요", "새 글도 봐요"], miss: "로그인 화면이면 못 봄" } });
+    expect(editCall(bot, { ...opened, method: { line: " ", steps: "", miss: "" } }, false)).toEqual({ call: "edit", id: "a1", method: null });
+    expect(refusalField("automation_method_invalid")).toBe("method");
+    // Steps or a 못 봄 rule with no line go to the core, which refuses them under the field, rather than being dropped.
+    expect(editCall(bot, { ...opened, method: { line: "", steps: "미답변 탭을 열어요", miss: "" } }, false)).toEqual({ call: "edit", id: "a1", method: { line: "", steps: ["미답변 탭을 열어요"] } });
+  });
+
   it("renames an automation whose worktree folder the form no longer lists without touching its worktree", () => {
     const unlisted = automation({ folder: { path: "/gone", default: false, worktree: true } });
     expect(editCall(unlisted, { ...draftOf(unlisted, undefined), name: "주간 점검" }, false)).toEqual({ call: "edit", id: "a1", name: "주간 점검" });
@@ -75,6 +88,20 @@ describe("the automation form's values", () => {
 // mission-104 S-2, S-3: the form sends a once time as its date and time only,
 // the quick picks count calendar days, and an edit with a new date is the
 // one change a done once automation needs to run again.
+// Round-3 decision 26 (review round 1, 4b): a draft's window registers it with what the window says, its check method
+// cleared there meaning none, not the card's own.
+describe("a draft registered from its window", () => {
+  const card = { name: "새 글 정리", task: "새 글을 찾아 알려 줘요", bot: { id: "b1" }, method: { line: "게시판을 봐요", miss: "로그인 화면이면 못 봄" } };
+  const values = { card, schedule: { kind: "daily" as const, time: "09:00" }, notify: "found" as const, until: null };
+  const origin = { thread: 5, item: 41, draft: 0 };
+  it("keeps the card's method as the window shows it, and sends none once it is cleared", () => {
+    const opened = draftFormOf(values, undefined);
+    expect(draftAddCall(draftRegistration(values, opened, false), origin).method).toEqual({ line: "게시판을 봐요", miss: "로그인 화면이면 못 봄" });
+    const cleared = { ...opened, method: { line: "", steps: "", miss: "" } };
+    expect(draftAddCall(draftRegistration(values, cleared, false), origin).method).toBeNull();
+  });
+});
+
 describe("a once automation in the form", () => {
   it("sends its date and time, and opens a done one on them with an edit only when the date moved", () => {
     const draft = { ...draftOf(null, undefined), name: "n", task: "t" };

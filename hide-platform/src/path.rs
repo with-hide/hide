@@ -308,6 +308,43 @@ pub fn is_wire_absolute(path: &str) -> bool {
     path.starts_with('/') || windows::drive_rest(path).is_some()
 }
 
+/// A drive path copied on another machine, as its node spells it. Leave
+/// Unix paths alone: a backslash can be part of a file name there.
+pub fn device_folder(path: String) -> String {
+    if !path.starts_with('/')
+        && let Ok(wire) = windows::to_wire(&path)
+        && windows::drive_rest(&wire).is_some()
+    {
+        return wire;
+    }
+    path
+}
+
+/// Compares canonical folder names from the same node, accepting the
+/// native spelling of a drive. The node resolves links and short names
+/// before sending them. Never fold component case on a case-sensitive disk.
+pub fn same_device_folder(left: &str, right: &str) -> bool {
+    left == right
+        || (!left.starts_with('/')
+            && !right.starts_with('/')
+            && device_folder(left.to_owned()) == device_folder(right.to_owned()))
+}
+
+#[test]
+fn device_folders_use_drive_spelling_without_changing_unix_names() {
+    assert!(same_device_folder(
+        r"\\?\c:\Users\me\notes",
+        "C:/Users/me/notes"
+    ));
+    assert!(!same_device_folder("C:/Notes", "C:/notes"));
+    assert!(!same_device_folder("/work/A", "/work/a"));
+    assert_eq!(
+        device_folder(r"c:\Users\me\notes".into()),
+        "C:/Users/me/notes"
+    );
+    assert_eq!(device_folder(r"/home/me/a\b".into()), r"/home/me/a\b");
+}
+
 /// The Windows path a POSIX shell word names on Windows, where Git Bash
 /// (MSYS2) and Cygwin mount each drive at `/c` and `/cygdrive/c`:
 /// `/c/work/x` is `C:\work\x`. `None` for a word that names no drive mount.
@@ -340,6 +377,39 @@ pub fn wire_name(path: &str) -> &str {
         .next()
         .filter(|name| !name.is_empty())
         .unwrap_or(path)
+}
+
+/// The longest name [`portable_name`] takes.
+pub const PORTABLE_NAME_LIMIT: usize = 64;
+
+/// Whether `name` is one folder name every supported system keeps as it is
+/// written: lower-case ASCII letters, digits and `.`, `_`, `-`, starting
+/// with a letter or digit, at most [`PORTABLE_NAME_LIMIT`] bytes, ending in
+/// neither `.` nor `-` (Windows drops a trailing dot), and none of the
+/// names Windows reserves for a device (`con`, `prn`, `aux`, `nul`,
+/// `com1`-`com9`, `lpt1`-`lpt9`), with or without an extension after them.
+/// Lower case alone keeps two names apart on a volume that ignores case. It
+/// reads the spelling only, so every system judges a name the same.
+pub fn portable_name(name: &str) -> bool {
+    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let Some(first) = name.bytes().next() else {
+        return false;
+    };
+    if name.len() > PORTABLE_NAME_LIMIT
+        || !(first.is_ascii_lowercase() || first.is_ascii_digit())
+        || name.ends_with(['.', '-'])
+        || !name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name);
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|digit| digit.len() == 1 && matches!(digit.as_bytes()[0], b'1'..=b'9'))
+    };
+    !(RESERVED.contains(&stem) || numbered("com") || numbered("lpt"))
 }
 
 /// The folder above a wire spelling, by names alone, so any machine may ask
@@ -484,6 +554,10 @@ mod sys {
     pub(super) fn check_native_name(_: &str) -> Result<(), PathError> {
         Ok(())
     }
+
+    pub(super) fn storable_name(name: &str) -> String {
+        name.to_owned()
+    }
 }
 
 #[cfg(windows)]
@@ -522,6 +596,20 @@ mod sys {
     pub(super) fn check_native_name(name: &str) -> Result<(), PathError> {
         super::windows::check_name(name)
     }
+
+    pub(super) fn storable_name(name: &str) -> String {
+        super::windows::storable_name(name)
+    }
+}
+
+/// The name this system's disk holds a file under whose name another system
+/// may have given: `name` itself where the system holds it. Windows gets the
+/// full-width form of each character it refuses, which reads the same to a
+/// person (`a:b?.png` is `a：b？.png`), so the name still says which file it
+/// is. Two names can meet in one, so a caller keeps its files apart by more
+/// than this. `name` holds no control character.
+pub fn storable_name(name: &str) -> String {
+    sys::storable_name(name)
 }
 
 /// Whether Win32 would read a name as something other than itself outside a
@@ -605,8 +693,30 @@ mod windows {
         Some(names.next().unwrap_or_default())
     }
 
+    const RESERVED: [char; 9] = ['<', '>', ':', '"', '\\', '|', '?', '*', '/'];
+
+    pub(super) fn storable_name(name: &str) -> String {
+        let last = name.chars().count().saturating_sub(1);
+        let device = super::reserved_device(name);
+        name.chars()
+            .enumerate()
+            .map(|(at, letter)| match letter {
+                ' ' if at == last => '\u{3000}',
+                letter
+                    if RESERVED.contains(&letter)
+                        || (at == last && letter == '.')
+                        || (at == 0 && device) =>
+                {
+                    // ASCII's printable characters stand in this order in
+                    // Unicode's full-width forms.
+                    char::from_u32(u32::from(letter) + 0xFEE0).unwrap_or(letter)
+                }
+                letter => letter,
+            })
+            .collect()
+    }
+
     pub(super) fn check_name(name: &str) -> Result<(), PathError> {
-        const RESERVED: [char; 9] = ['<', '>', ':', '"', '\\', '|', '?', '*', '/'];
         if name
             .chars()
             .any(|letter| letter < ' ' || RESERVED.contains(&letter))
@@ -682,6 +792,27 @@ mod windows {
             assert!(check_name("main.rs").is_ok());
             assert!(check_name("한글 이름.md").is_ok());
         }
+
+        /// with-hide/hide#4377: a sender's name Windows refuses is stored
+        /// under one it takes, which reads the same, and any other stays.
+        #[test]
+        fn a_name_windows_cannot_hold_is_stored_under_one_that_reads_the_same() {
+            for (name, stored) in [
+                ("main.rs", "main.rs"),
+                ("한글 이름.md", "한글 이름.md"),
+                ("log\"1.txt", "log＂1.txt"),
+                ("a:b?.png", "a：b？.png"),
+                (r"<a>|*\/", "＜a＞｜＊＼／"),
+                ("name.", "name．"),
+                ("name ", "name\u{3000}"),
+                ("..", ".．"),
+                ("NUL", "ＮUL"),
+                ("com1.txt", "ｃom1.txt"),
+            ] {
+                assert_eq!(storable_name(name), stored);
+                assert!(check_name(stored).is_ok(), "{stored}");
+            }
+        }
     }
 }
 
@@ -721,6 +852,53 @@ mod tests {
         assert_eq!(path.strip_prefix(&src).unwrap().as_str(), "lib/a.rs");
         assert!(src.strip_prefix(&src).unwrap().is_root());
         assert_eq!(path.strip_prefix(&RelPath::parse("sr").unwrap()), None);
+    }
+
+    #[test]
+    fn a_portable_name_is_one_folder_name_every_system_keeps_as_written() {
+        for name in [
+            "be-a",
+            "fe_b",
+            "web.app",
+            "a",
+            "0x",
+            &"a".repeat(64),
+            "con-a",
+            "com0",
+            "lpt10",
+        ] {
+            assert!(portable_name(name), "{name}");
+        }
+        for name in [
+            "",
+            "-a",
+            ".a",
+            "_a",
+            "a.",
+            "a-",
+            "A",
+            "Web",
+            "web app",
+            "a/b",
+            "a\\b",
+            "서비스",
+            "a#1",
+            "a@b",
+            &"a".repeat(65),
+            "con",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "com9",
+            "lpt1",
+            "lpt9",
+            "con.txt",
+            "nul.tar.gz",
+            "com1.x",
+        ] {
+            assert!(!portable_name(name), "{name}");
+        }
     }
 
     #[test]

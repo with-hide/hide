@@ -17,32 +17,40 @@
 // store, so an unrevealed hold renders nothing. Losing the window, a page
 // going hidden, a layer opening or any key pressed during the hold ends it.
 
-import { agentOrigin, areaCycle, focusedCycleScope, focusedSurface, placeCycle, placeOrigin, scopedSurfaces } from "./areaCycle";
+import { agentOrigin, areaCycle, focusedCycleScope, focusedSurface, observeThreadVisit, placeCycle, placeOrigin, scopedSurfaces, threadCycle, threadMembers, threadPage, threadScope, type ThreadScope } from "./areaCycle";
 import type { Actions } from "./actions";
 import { focusBrowserDisplay } from "./browserViews";
 import { advanceHint, clearHint, holdModifiers, idleHint, modifiersOf, NO_MODIFIERS, revealedFamily, type HintState } from "./hints";
-import { browserBridge, CHECK_UPDATES_COMMAND, hostBridge, keySystem, SETUP_COMMAND } from "./host";
+import { browserBridge, CHECK_UPDATES_COMMAND, COPY_DIAGNOSTICS_COMMAND, hostBridge, keySystem, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND } from "./host";
 import { readViewer, remoteCommands, subscribeViewer } from "./remoteView";
 import { useSetupWalk } from "./FirstRunWizard";
-import { numberedTabs, sidebarNumbers } from "./numbering";
+import { DEFAULT_BOT } from "./deskRoom";
+import { numberedTabs, sidebarNumbers, type NumberedState } from "./numbering";
+import { numberedBots } from "./deskBots";
+import { frontDeviceId } from "./devices";
+import { ownAskRowId, pressOwnAsk } from "./ownAsks";
+import { frontOwnAsks } from "./useSidebarAsks";
 import { computerTiles, numberedComputers } from "./computers";
 import { areaFrame } from "./areaFrames";
 import { adjacentDisplay } from "./areaLayout";
 import { drawnPair, stripDisplays } from "./pairView";
 import { workspaceViewOf } from "./workspace";
 import { adjacentPane } from "./paneNavigation";
-import { availableEntries, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
+import { availableEntries, botItem, botKey, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, observeThreadItem, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
 import { remoteContext } from "./remote";
 import { hostChord, isNumberedCommand, isPaneFocusCommand, pageKeepsKeyboard, releaseModifier, matchHost, numberedCommand, REGISTRY, storedBindings, type CommandId, type Digit, type NumberedFamily } from "./shortcuts";
-import { editorFor, listedWorkspaces, type AgentRow, type SnapshotRest, type Workspace } from "./snapshot";
+import { editorFor, listedWorkspaces, type DeskBot, type DeskSection, type SnapshotRest, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { screenShortcuts } from "./shortcutLabels";
 import { coveringLayer, useUiStore, type Cycle } from "./ui";
 import { guestPaneRefuses } from "./guestWork";
-import { installDeskFront, installWindowFocus } from "./windowFocus";
-import { drawnViews, installKeyboardOwner, keyboardCommandOwner, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
+import { installWindowFocus } from "./windowFocus";
+import { installDeskRoom } from "./deskSides";
+import { installShownTalk } from "./windowThread";
+import { drawnViews, installKeyboardOwner, keyboardCommandOwner, moveKeyboardToDeskLeft, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
 import { composingKey } from "./keys";
 import { deskOn } from "./desk";
+import { escapeStopFor } from "./escapeStops";
 
 /**
  * Recent Panels: every surface the shell holds on every connected device and
@@ -66,14 +74,20 @@ function allProjects(rest: SnapshotRest | null): Workspace[] {
   ];
 }
 
-/** Recent Projects across every connected device, each row naming the surface it restores. */
+/** The bots whose rooms Recent Projects lists beside the projects; none while Hide Bot is off. */
+function roomBots(): readonly DeskBot[] {
+  const { desk } = useShellStore.getState();
+  return deskOn(desk) ? desk?.bots ?? [] : [];
+}
+
+/**
+ * Recent Projects across every connected device, each row naming the surface it restores, and every bot's room among
+ * them in the one order they were used in (operator 2026-12-22).
+ */
 export function projectCycle(rest: SnapshotRest | null): Cycle | null {
-  const workspaces = allProjects(rest);
-  const order = recentProjectOrder(workspaces.map((workspace) => workspace.id));
-  const items = order
-    .map((id) => workspaces.find((workspace) => workspace.id === id))
-    .map((workspace) => (workspace ? projectItem(workspace, rest) : null))
-    .filter((item): item is CycleItem => item !== null);
+  const rows = new Map<string, CycleItem>();
+  for (const item of [...allProjects(rest).map((workspace) => projectItem(workspace, rest)), ...roomBots().map(botItem)]) if (item) rows.set(item.key, item);
+  const items = recentProjectOrder([...rows.keys()]).map((key) => rows.get(key)!);
   return items.length > 1 ? { kind: "projects", items, index: 0 } : null;
 }
 
@@ -88,34 +102,51 @@ export function observeRecent(rest: SnapshotRest | null, moved: boolean) {
   const surface = focusedSurface(rest, focusedCycleScope(rest, owner));
   observeEntries(rest, moved ? surface ?? currentEntry(useUiStore.getState().screen, rest, owner.kind === "view") : null);
   observePlace(rest, moved ? placeOrigin(rest, owner) : null);
-  if (moved) observeProject(remoteContext(rest)?.session?.focused_workspace_id ?? rest?.navigator?.focused_workspace_id);
+  if (!moved) return;
+  const { screen, deskRoom } = useUiStore.getState();
+  observeProject(screen?.kind === "desk" ? botKey(deskRoom.bot) : remoteContext(rest)?.session?.focused_workspace_id ?? rest?.navigator?.focused_workspace_id);
 }
 
 /** The held cycle once the session changed under it: see `reconcileCycle`. */
 export function reconcileHeldCycle(cycle: Cycle, rest: SnapshotRest | null): Cycle | null {
   const membership = cycle.scope ? scopedSurfaces(rest, cycle.scope) : null;
   if (cycle.kind === "area" && !membership) return null;
+  // A thread cycle ends with its thread: another thread at the right, or the room left, is no thread it walked.
+  const members = cycle.kind === "thread" && cycle.thread ? threadMembers(rest, cycle.thread) : null;
+  if (cycle.kind === "thread" && !members) return null;
   const alive = cycle.kind === "area" ? new Set(membership!.surfaces.map((surface) => surface.key)) :
+    cycle.kind === "thread" ? members! :
     cycle.kind === "places"
       ? new Set(cycle.items.filter((item) => { const place = placeOfItem(item); return place !== null && placeItem(rest, place) !== null; }).map((item) => item.key))
       : cycle.kind === "projects"
-        ? new Set(allProjects(rest).map((workspace) => workspace.id))
+        ? new Set([...allProjects(rest).map((workspace) => workspace.id), ...roomBots().map((bot) => botKey(bot.id))])
         : new Set(availableEntries(rest, recentEntries()).map((entry) => entry.key));
   const kept = reconcileCycle(cycle.items, cycle.index, (item) => alive.has(item.key));
   if (!kept) return null;
   // A place cycle whose origin is not, or is no longer, a row may hold one: that row is still somewhere to go.
-  const fewest = cycle.kind === "places" && !kept.items.some((item) => item.key === cycle.originKey) ? 1 : 2;
+  const fewest = (cycle.kind === "places" || cycle.kind === "thread") && !kept.items.some((item) => item.key === cycle.originKey) ? 1 : 2;
   return kept.items.length >= fewest ? { ...cycle, ...kept } : null;
 }
 
-/** What ⌘n, ⌥n or ⌥⌘n selects now, or null when nothing holds that number. */
-export function numberedTarget(family: NumberedFamily, number: Digit, state: { rest: SnapshotRest | null; agents: AgentRow[] }): string | null {
+/** What ⌘n, ⌥n, ⌥⌘n or ⌥⇧n selects now, or null when nothing holds that number. */
+export function numberedTarget(family: NumberedFamily, number: Digit, state: NumberedState & { desk?: DeskSection | null }): string | null {
   if (family === "tabs") {
     const frame = areaFrame("agent");
     return frame ? numberedTabs(frame.layout).get(number) ?? null : null;
   }
   if (family === "devices") return numberedComputers(computerTiles(state.rest)).get(number) ?? null;
+  if (family === "bots") return numberedBots({ rest: state.rest, desk: state.desk ?? null }).get(number) ?? null;
   return sidebarNumbers(state, useUiStore.getState()).get(number) ?? null;
+}
+
+/**
+ * ⌥n on a numbered line does what pressing it does: a session row opens its pane, and a mission's, an automation's or
+ * a Hide Bot thread's own line in 내 차례 or 읽을 것 goes where its row goes (`pressOwnAsk`).
+ */
+function openNumberedLine(actions: Actions, target: string, state: NumberedState): void {
+  const own = frontOwnAsks({ rest: state.rest, automations: state.automations ?? null, deskThreads: state.deskThreads ?? null }, frontDeviceId(state.rest)).find((item) => ownAskRowId(item) === target);
+  if (own) pressOwnAsk(actions, own);
+  else actions.openListedAgent(target);
 }
 
 /**
@@ -132,6 +163,7 @@ export function commitCycle(cycle: Cycle, actions: Actions): boolean {
   const chosen = cycle.items[cycle.index];
   const atOrigin = cycle.kind === "panels" || cycle.kind === "projects" ? cycle.index === 0 : chosen?.key === cycle.originKey;
   if (!chosen || atOrigin) return false;
+  if (cycle.kind === "thread") return cycle.thread ? commitThreadItem(chosen, cycle.thread, cycle.originKey ?? null, actions) : false;
   if (cycle.scope) {
     const membership = scopedSurfaces(useShellStore.getState().rest, cycle.scope);
     if (chosen.target.kind !== "surface" || !membership?.surfaces.some((surface) => surface.key === chosen.key)) return false;
@@ -139,6 +171,33 @@ export function commitCycle(cycle: Cycle, actions: Actions): boolean {
     return true;
   }
   return goToItem(chosen, actions);
+}
+
+/**
+ * A thread cycle's commit (operator, thread #94, 2026-12-11): the thread's own move to the chosen item of its left, the
+ * keyboard going with it. A session opens at the left as its row in the thread's list opens it, on its terminal, or
+ * takes the keyboard where it already stands; a tab comes to the front of the thread's desk as its browser line brings
+ * it. The item left and the item chosen are the two newest of the thread's order. False when the thread or the item is
+ * no longer there.
+ */
+function commitThreadItem(chosen: CycleItem, scope: ThreadScope, originKey: string | null, actions: Actions): boolean {
+  const rest = useShellStore.getState().rest;
+  const target = chosen.target;
+  if (target.kind !== "thread" || !threadMembers(rest, scope)?.has(chosen.key)) return false;
+  if (originKey) observeThreadItem(scope.thread, originKey);
+  observeThreadItem(scope.thread, chosen.key);
+  switch (target.item.kind) {
+    case "session": {
+      // The session takes the keyboard where it is answered, its terminal or its box (`DeskRoomWindow.answer`).
+      moveKeyboardToDeskLeft();
+      actions.openDeskSession(target.item.pane, { answer: true });
+      return true;
+    }
+    case "view":
+      moveKeyboardToDeskLeft();
+      actions.deskFocusTab(target.item.displayId);
+      return true;
+  }
 }
 
 /**
@@ -195,7 +254,7 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "mission":
       expectPlace(chosen.key);
-      // As a row of the mission screen: its detail beside the list, on the mission's device or its tool's cell.
+      // As a row of the mission screen: its detail beside the list, on the mission's device.
       actions.showMissionOnScreen(target.missionId);
       return true;
     case "automation":
@@ -204,7 +263,12 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "desk":
       expectPlace(chosen.key);
-      actions.openDesk();
+      // A thread comes to its room's right with its reply box taking the keyboard; the room, with nothing at its right.
+      if (target.thread === null) actions.openDeskConversation(target.bot);
+      else actions.openDeskThread(target.thread, target.bot);
+      return true;
+    case "bot":
+      actions.openDeskBot(target.bot);
       return true;
     case "screen":
       // Expected like any commit, so an earlier commit still on its way cannot keep this from being the visit.
@@ -216,6 +280,9 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
     case "checkout":
       actions.openWorkspace(target.deviceId, target.workspaceId, target.checkoutId);
       return true;
+    case "thread":
+      // A thread's item is committed in its thread's cycle alone (`commitThreadItem`); outside it there is no thread to go into.
+      return false;
   }
 }
 
@@ -262,11 +329,14 @@ export function installKeyboard(actions: Actions): () => void {
   const system = keySystem();
   const removeKeyboardOwner = installKeyboardOwner();
   const removeWindowFocus = installWindowFocus((screen) => actions.noteWindowFocus(screen));
-  const removeDeskFront = installDeskFront((thread) => actions.noteDeskFront(thread));
+  const removeDeskRoom = installDeskRoom((room) => actions.noteDeskFront(room));
+  const removeShownTalk = installShownTalk((shown) => actions.noteShownTalk(shown));
   const unsubscribeOwner = subscribeKeyboardOwner(() => {
     const rest = useShellStore.getState().rest;
     const owner = keyboardCommandOwner();
     if (focusedCycleScope(rest, owner) || agentOrigin(rest, owner)) observeRecent(rest, true);
+    // A page of a thread's desk taking the keyboard is a visit of that tab in the thread's order.
+    observeThreadVisit(rest, owner);
   });
   // The modifier whose release commits the running cycle: ⌥ for the ⌥ family,
   // ⌃ for the desktop app's ⌃Tab.
@@ -294,7 +364,8 @@ export function installKeyboard(actions: Actions): () => void {
       if (!target) return;
       if (numbered.family === "tabs") actions.selectAgentTab(target);
       else if (numbered.family === "devices") actions.selectComputer(target);
-      else actions.openListedAgent(target);
+      else if (numbered.family === "bots") actions.openDeskBot(target);
+      else openNumberedLine(actions, target, useShellStore.getState());
       return;
     }
     // Over another machine's pane a window reads, types, sizes and closes
@@ -327,11 +398,13 @@ export function installKeyboard(actions: Actions): () => void {
         const rest = useShellStore.getState().rest;
         const family = id.endsWith("area_tab") ? "area" : id.endsWith("panel") ? "panels" : "projects";
         const current = ui().cycle;
-        const held = current && (current.kind === "places" ? "area" : current.kind) === family;
+        const held = current && (current.kind === "places" || current.kind === "thread" ? "area" : current.kind) === family;
         if (event && current && !held) return;
         const owner = keyboardCommandOwner();
-        // A View area holding the keyboard is the one place the place cycle steps aside, so at most one of these is a cycle.
-        const fresh = () => family === "area" ? (placeCycle(rest, owner) ?? areaCycle(rest, owner)) : family === "panels" ? panelCycle(rest) : projectCycle(rest);
+        // A View area holding the keyboard is the one place the place cycle steps aside, so at most one of these is a
+        // cycle; in a Hide Bot thread's left that left's own items take its place, never widened to the places.
+        const thread = family === "area" ? threadScope(rest) : null;
+        const fresh = () => thread ? threadCycle(rest, thread, owner) : family === "area" ? (placeCycle(rest, owner) ?? areaCycle(rest, owner)) : family === "panels" ? panelCycle(rest) : projectCycle(rest);
         const cycle = event && held ? reconcileHeldCycle(current, rest) : fresh();
         if (!cycle) return;
         const next = advance(cycle, backward);
@@ -390,13 +463,13 @@ export function installKeyboard(actions: Actions): () => void {
       case "toggle_lane_explorer":
         // In Desk's room ⇧⌘E is the session panel's `파일`: the Explorer column of Desk's desk (PRD desk-2-ui B35).
         if (useUiStore.getState().screen?.kind === "desk") return actions.deskToggleExplorer();
-        return actions.toggleTool("explorer");
+        return actions.toggleExplorer();
       case "toggle_lane_changes":
         return actions.toggleTool("changes");
       case "open_project_memory":
         return actions.openFrontProjectMemory();
       case "open_sidebar_prs":
-        return actions.openSidebarPrs();
+        return actions.openOverviewPrs();
       case "desk_terminal":
         return actions.deskTerminal();
       case "toggle_lane_documents":
@@ -484,6 +557,9 @@ export function installKeyboard(actions: Actions): () => void {
       case "explorer_copy":
       case "explorer_paste":
         // The Explorer's own chords: the tree answers them while it holds the keyboard.
+        return;
+      case "voice_input":
+        // The message box that holds the keyboard answers it (`useVoiceBox`).
         return;
       default: {
         const never: never = id;
@@ -628,16 +704,17 @@ export function installKeyboard(actions: Actions): () => void {
         actions.closeOverview();
         consume();
       }
-      // The session or thread beside Hide Bot covers nothing, so it is no layer: with none open, Escape steps back once
-      // (PRD desk-2-ui B6, hide-bot-threads B11, Hide Bot 2 B24, `stepBack`): a quick view goes to the thread whose chip
-      // opened it, a thread's session tab to its replies, the replies or a plain session to 개요. A terminal shown in
-      // place of the conversation keeps the press: Escape is the agent's there (Claude's stop), and `‹` closes the
-      // panel (operator decision 2026-12-01).
-      const inTerminal = field?.closest(".xterm") != null;
-      const room = ui().deskRoom;
-      if (ui().screen?.kind === "desk" && (room.session !== null || room.thread !== null) && !field?.value && !inTerminal) {
-        actions.deskStepBack();
-        consume();
+      // On Hide Bot's screen Escape never closes or steps back (operator decision 2026-12-04): with no layer open it is
+      // the press of the ■ standing where the keyboard is, or of the one ■ running when the keyboard is in no place
+      // (`escapeStopFor`), and nothing at rest. A terminal keeps its Escape, as does a field other than a composer box,
+      // which answers its own.
+      if (!field || field.closest("[data-desk-composer]")) {
+        const at = event.target instanceof Element && event.target !== document.body ? event.target : null;
+        const stop = escapeStopFor(ui().escapeStops, at);
+        if (stop) {
+          stop();
+          consume();
+        }
       }
       return;
     }
@@ -691,7 +768,9 @@ export function installKeyboard(actions: Actions): () => void {
     const cycle = ui().cycle;
     const scope = focusedCycleScope(useShellStore.getState().rest);
     const frame = drawnViews();
-    if (!cycle && (!scope || scope.kind !== "view" || !frame || `${frame.workspace.device_id}\u0000${frame.workspace.path}` !== input.workspace || focusedSurface(useShellStore.getState().rest, scope)?.id !== input.id)) {
+    const viewPage = scope?.kind === "view" && frame !== null && `${frame.workspace.device_id}\u0000${frame.workspace.path}` === input.workspace && focusedSurface(useShellStore.getState().rest, scope)?.id === input.id;
+    // A page of the desk of the thread the keyboard is in walks that thread (`threadPage`).
+    if (!cycle && !viewPage && !threadPage(useShellStore.getState().rest, input.workspace, input.id)) {
       if (firstStart) focusBrowserDisplay(input.workspace, input.id);
       endNativeCycle();
       return;
@@ -714,6 +793,17 @@ export function installKeyboard(actions: Actions): () => void {
     // Check for Updates…: the host has started the check; its outcome shows in About (PRD auto-update D-20).
     if (id === CHECK_UPDATES_COMMAND) {
       ui().openSettings("about");
+      return;
+    }
+    // Ask with a hotkey's small window asked for Hide: its conversation is kept in Hide Bot's room, on the side
+    // the core moved to it, whatever the room showed before.
+    if (id === OPEN_HIDE_BOT_COMMAND) {
+      actions.openDeskBot(DEFAULT_BOT);
+      return;
+    }
+    // The `?` of the window that shows this page as another machine's screen asks for this machine's diagnostics (issue 3786).
+    if (id === COPY_DIAGNOSTICS_COMMAND) {
+      void actions.copyDiagnostics();
       return;
     }
     const command = REGISTRY.find((row) => row.id === id);
@@ -782,7 +872,8 @@ export function installKeyboard(actions: Actions): () => void {
     endNativeCycle();
     removeKeyboardOwner();
     removeWindowFocus();
-    removeDeskFront();
+    removeDeskRoom();
+    removeShownTalk();
     unsubscribeBrowser?.();
     unsubscribeOwner();
     unsubscribeMenu?.();

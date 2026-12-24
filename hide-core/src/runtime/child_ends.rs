@@ -79,9 +79,11 @@ pub(in crate::runtime) struct ChildEnds {
     /// [`SEEN_LIMIT`]: past it the oldest goes, logged.
     seen: BTreeMap<(String, u64), TurnEnd>,
     checkpoints: BTreeMap<String, TurnCheckpoint>,
-    /// A registration that this core saw in this pane before its observation
-    /// changed or disappeared. Pruned with the ledger and bound by its cap.
-    observed: HashMap<String, SeenAgent>,
+    /// A registration whose agent left its pane mid-turn, with that exit as
+    /// the rows stood before it left: the end its parent hears once the
+    /// engine finds the pane its shell alone, by when the row is long gone.
+    /// Replaced by its agent's next departure, pruned with the ledger.
+    departed: HashMap<String, TurnEnd>,
     /// The cells about an end posted to pane parents, by subject, so one no
     /// longer owed is taken back.
     posted: BTreeSet<String>,
@@ -89,80 +91,6 @@ pub(in crate::runtime) struct ChildEnds {
     /// `POSTED_LIMIT`): posted again, alone, once a cell is taken back, so a
     /// full set that does not move reads nothing again.
     refused: Vec<(Actor, ChildEnd)>,
-}
-
-struct SeenAgent {
-    actor: Actor,
-    raw_pane: String,
-    left: bool,
-}
-
-impl ChildEnds {
-    pub(super) fn remember_agent(
-        &mut self,
-        ledger: Option<&Ledger>,
-        observation: &super::delivery::Observation,
-    ) {
-        let actor = &observation.actor;
-        if observation.observed_at_unix_ms != 0
-            && actor.session.is_some()
-            && let Some(id) =
-                ledger.and_then(|ledger| crate::coordination::registered_id(ledger, actor))
-        {
-            self.observed.insert(
-                id,
-                SeenAgent {
-                    actor: actor.clone(),
-                    raw_pane: observation.raw_pane_id.clone(),
-                    left: false,
-                },
-            );
-        }
-    }
-
-    pub(super) fn read_departures(
-        &mut self,
-        device: &str,
-        payload: &crate::sidebar::SessionSnapshotPayload,
-    ) {
-        let mut seen = self
-            .observed
-            .values_mut()
-            .filter(|seen| seen.actor.device_id == device)
-            .peekable();
-        if seen.peek().is_none() {
-            return;
-        }
-        // Inspect the raw agents, including agents without a delivery
-        // observation. An unnamed or stale agent could still be the one seen.
-        let agents: HashMap<_, _> = payload
-            .agents
-            .iter()
-            .filter_map(|agent| Some((agent.pane_id.as_deref().or(agent.id.as_deref())?, agent)))
-            .collect();
-        let shells: BTreeSet<_> = payload
-            .panes
-            .iter()
-            .filter(|pane| pane.shell_foreground)
-            .map(|pane| pane.pane_id.as_str())
-            .collect();
-        for seen in seen {
-            let left = match agents.get(seen.raw_pane.as_str()) {
-                Some(agent) => {
-                    !agent.telemetry_stale
-                        && agent
-                            .lineage_session
-                            .as_ref()
-                            .is_some_and(|session| Some(session) != seen.actor.session.as_ref())
-                }
-                None => shells.contains(seen.raw_pane.as_str()),
-            };
-            if seen.left != left {
-                seen.left = left;
-                self.panes_read += 1;
-            }
-        }
-    }
 }
 
 /// The ends the core keeps for the store to record ([`ChildEnds::seen`]):
@@ -199,10 +127,13 @@ pub(in crate::runtime) fn end_note(end: &ChildEnd) -> String {
         SessionEnd::Interrupted => "stopped: its turn was interrupted",
         SessionEnd::Error => "stopped on an error from its provider",
         SessionEnd::Limit => "stopped at its account's usage limit",
-        SessionEnd::Exited => "exited: its program ended and its pane went",
+        SessionEnd::Exited => "exited: its program ended",
     };
     let next = if *how == SessionEnd::Exited {
-        String::new()
+        format!(
+            " Its pane went, or stays as a shell, where `hide pane read {pane_id}` shows what \
+             it left."
+        )
     } else {
         format!(
             " Read its screen with `hide pane read {pane_id}`, then send it the next step with \
@@ -244,18 +175,22 @@ impl Runtime {
             .iter()
             .map(|record| (record.id.as_str(), record))
             .collect();
-        self.child_ends.observed.retain(|id, seen| {
-            live.get(id.as_str())
-                .is_some_and(|record| record.actor.same_identity(&seen.actor))
+        self.seen_agents.retain_live(|id, actor| {
+            live.get(id)
+                .is_some_and(|record| record.actor.same_identity(actor))
         });
+        self.child_ends
+            .departed
+            .retain(|id, _| live.contains_key(id.as_str()));
         let rows: HashMap<&str, &SidebarAgentSnapshot> = self
             .reachable_agent_rows()
             .map(|row| (row.pane_id.as_str(), row))
             .collect();
         let row_of = |record: &crate::coordination::AgentRecord| {
-            rows.get(record.pane_on(node).as_str())
+            let pane = record.pane_on(node);
+            rows.get(pane.as_str())
                 .copied()
-                .filter(|row| !record.ended && row.lineage_session == record.actor.session)
+                .filter(|row| runs_in(record, &pane, row))
         };
         let mut busy: BTreeSet<&str> = BTreeSet::new();
         // A tool's or a thread's registration has no row and runs nothing.
@@ -322,43 +257,27 @@ impl Runtime {
                         .contains(record.id.as_str())
                 {
                     let rested_at = checkpoint.and_then(|turn| turn.rested_at);
-                    // Keep the report from the first rest pass while a
-                    // read is owed. A later report can belong to new work.
-                    let said_at = record
-                        .child_turn
-                        .filter(|turn| turn.number == row.turn.number)
-                        .and_then(|turn| turn.report_at_rest)
-                        .or(record.said_at);
-                    let unresolved_report = checkpoint
-                        .filter(|turn| turn.request.is_none())
-                        .zip(said_at)
-                        .filter(|(turn, said)| {
-                            *said < began_at
-                                && turn
-                                    .previous_rest
-                                    .max(record.end.map(|end| end.at))
-                                    .is_none_or(|previous| previous < *said)
-                        })
-                        .map(|(_, said)| said);
-                    let deadline = unresolved_report
+                    let report =
+                        turn_report(record, row.turn.number, checkpoint.as_ref(), began_at);
+                    let deadline = report
+                        .unresolved
                         .and(rested_at)
                         .map(|at| at.saturating_add(REPORT_READ_WAIT_MS))
                         .filter(|deadline| now < *deadline);
                     if let Some(deadline) = deadline {
                         recheck_at = Some(recheck_at.map_or(deadline, |at: u64| at.min(deadline)));
                         if let Some(turn) = checkpoint.as_mut() {
-                            turn.report_at_rest = said_at;
+                            turn.report_at_rest = report.said_at;
                         }
                     } else {
-                        let report_cutoff = unresolved_report.unwrap_or(began_at);
                         seen.push((
                             record.id.clone(),
                             TurnEnd {
                                 turn: row.turn.number,
-                                began_at: Some(report_cutoff),
+                                began_at: Some(report.cutoff(began_at)),
                                 end: how,
                                 at: rested_at.unwrap_or(now),
-                                spoke: said_at.is_some_and(|said| said >= report_cutoff),
+                                spoke: report.spoke_at(began_at).is_some(),
                             },
                         ));
                     }
@@ -412,6 +331,55 @@ impl Runtime {
         out
     }
 
+    /// Whether the delegated session in `row` rests on a turn that already
+    /// reached its parent, so a question Hide reads from that turn's words
+    /// (Hide AI's end question, the session's record asks) wakes the parent
+    /// no more: the core judged the turn's end, which the parent hears by the
+    /// turn's own ringing letter or else by Hide's end line
+    /// ([`Runtime::child_ends`]), or the turn's letter reached the parent
+    /// while a question standing on the row keeps the end from being judged
+    /// (`agent_state::turn::turn_end`), counted as that judging counts it
+    /// ([`turn_report`]). Thread 13 of 2026-12-04 was woken a second time by
+    /// such a question after its session's report. A turn still going on
+    /// reached no parent: a prompt the agent shows makes its turn
+    /// `TurnPhase::Asking` (`agent_state::agent_turn::own_phase`), so a
+    /// blocked child is always news, whenever the block came.
+    pub(in crate::runtime) fn child_told_with_turn(&self, row: &SidebarAgentSnapshot) -> bool {
+        if row.turn.phase != crate::model::TurnPhase::Resting || row.turn.number == 0 {
+            return false;
+        }
+        let Ok(ledger) = self.delivery_ledger.as_ref() else {
+            return false;
+        };
+        let node = self.node.as_str();
+        let Some(record) = ledger
+            .agents
+            .iter()
+            .find(|record| record.parent.is_some() && runs_in(record, &record.pane_on(node), row))
+        else {
+            return false;
+        };
+        let turn = row.turn.number;
+        if record.end.is_some_and(|end| end.turn == turn)
+            || self
+                .child_ends
+                .seen
+                .contains_key(&(record.id.clone(), turn))
+        {
+            return true;
+        }
+        let checkpoint = self.turns.checkpoint(row);
+        let Some(began_at) = checkpoint
+            .and_then(|turn| turn.started_at)
+            .or(row.turn.rested_start_unix_ms)
+        else {
+            return false;
+        };
+        turn_report(record, turn, checkpoint.as_ref(), began_at)
+            .spoke_at(began_at)
+            .is_some()
+    }
+
     /// The store is to record `end` on registration `id`.
     fn child_saw(&mut self, id: String, end: TurnEnd) {
         let seen = &mut self.child_ends.seen;
@@ -433,40 +401,62 @@ impl Runtime {
         }
     }
 
-    /// Registration `id`'s pane went: when its row, as the rows stand, still
-    /// worked on nothing it asks (`turn::exited_mid_turn`), its program ended
-    /// mid-turn, which the store records as its end.
+    /// Registration `id`'s pane went, or its agent's program ended in it:
+    /// when its row worked on nothing it asks (`turn::exited_mid_turn`), as
+    /// the rows stood when its agent left the pane or stand now, its program
+    /// ended mid-turn, which the store records as its end.
     pub(in crate::runtime) fn child_exited(&mut self, ledger: &Ledger, id: &str) {
-        let Some(record) = ledger
+        let end = self
+            .child_ends
+            .departed
+            .remove(id)
+            .or_else(|| self.exit_end(ledger, id));
+        if let Some(end) = end
+            && turn_end::unrecorded(ledger, id, &end)
+        {
+            self.child_saw(id.to_owned(), end);
+        }
+    }
+
+    /// Registration `id`'s agent left its pane, which stays: its exit, if
+    /// its row worked as the rows stand, is kept until the engine says
+    /// whether it ended or was stopped there (`Runtime::child_exited`, on
+    /// `coordination::PaneGone::AgentExited`).
+    pub(in crate::runtime) fn child_departed(&mut self, ledger: &Ledger, id: &str) {
+        match self.exit_end(ledger, id) {
+            Some(end) => {
+                self.child_ends.departed.insert(id.to_owned(), end);
+            }
+            None => {
+                self.child_ends.departed.remove(id);
+            }
+        }
+    }
+
+    /// The exit of delegated registration `id`, as its row stands: an end
+    /// mid-turn when the row still works and asks nothing.
+    fn exit_end(&self, ledger: &Ledger, id: &str) -> Option<TurnEnd> {
+        let record = ledger
             .agents
             .iter()
-            .find(|record| record.id == id && record.parent.is_some())
-        else {
-            return;
-        };
-        let Some(row) = self
+            .find(|record| record.id == id && record.parent.is_some())?;
+        let row = self
             .agent_row(&record.pane_on(self.node.as_str()))
             .filter(|row| row.lineage_session == record.actor.session)
-            .filter(|row| row.turn.number != 0 && crate::agent_state::turn::exited_mid_turn(row))
-        else {
-            return;
-        };
+            .filter(|row| row.turn.number != 0 && crate::agent_state::turn::exited_mid_turn(row))?;
         let began_at = self
             .turns
             .checkpoint(row)
             .and_then(|turn| turn.started_at)
             .or(row.turn.started_at_unix_ms)
             .or(row.turn.rested_start_unix_ms);
-        let end = TurnEnd {
+        Some(TurnEnd {
             turn: row.turn.number,
             began_at,
             end: SessionEnd::Exited,
             at: crate::observed::now_unix_ms(),
             spoke: turn_end::spoke(record, began_at),
-        };
-        if turn_end::unrecorded(ledger, id, &end) {
-            self.child_saw(id.to_owned(), end);
-        }
+        })
     }
 
     /// A missing row proves nothing until a valid pane read shows the
@@ -495,11 +485,15 @@ impl Runtime {
         let Some(panes) = &read.panes else {
             return true;
         };
-        let seen = self.child_ends.observed.get(&record.id);
-        if !panes.contains(&record.pane) {
-            return seen.is_none() && !self.registrations_gone.contains_key(&record.id);
+        // Its pane holds it with no shell running, so nothing of it works.
+        if read.keeps(record) {
+            return false;
         }
-        !seen.is_some_and(|seen| seen.left)
+        let left = self.seen_agents.left(&record.id);
+        if !panes.contains(&record.pane) {
+            return left.is_none() && !self.registrations_gone.contains_key(&record.id);
+        }
+        left != Some(true)
     }
 
     pub(crate) fn delivery_turn_checkpoints(&self) -> BTreeMap<String, TurnCheckpoint> {
@@ -620,6 +614,71 @@ impl Runtime {
             Ok(()) => {}
             Err(_) => self.child_ends.refused.push((actor.clone(), end.clone())),
         }
+    }
+}
+
+/// Whether `row`, the row of pane `pane`, is live registration `record`'s:
+/// the pane it runs in on this machine, in the session it registered.
+fn runs_in(
+    record: &crate::coordination::AgentRecord,
+    pane: &str,
+    row: &SidebarAgentSnapshot,
+) -> bool {
+    !record.ended && row.pane_id == pane && row.lineage_session == record.actor.session
+}
+
+/// A child's last ringing letter to its parent as the turn it rests on
+/// counts it: the one rule the end's judging ([`Runtime::child_ends`]) and
+/// [`Runtime::child_told_with_turn`] both read.
+struct TurnReport {
+    /// The letter's moment: the report seen when the end began waiting for
+    /// its native request, kept while that read is owed since a later report
+    /// can belong to new work, else the registration's last one.
+    said_at: Option<u64>,
+    /// A report sent after the previous rest but before the core saw this
+    /// turn begin, while the turn's request is unread: it may be this turn's.
+    unresolved: Option<u64>,
+}
+
+impl TurnReport {
+    /// From when a letter is this turn's.
+    fn cutoff(&self, began_at: u64) -> u64 {
+        self.unresolved.unwrap_or(began_at)
+    }
+
+    /// When the turn's letter reached the parent, if one did.
+    fn spoke_at(&self, began_at: u64) -> Option<u64> {
+        self.said_at.filter(|said| *said >= self.cutoff(began_at))
+    }
+}
+
+/// Registration `record`'s report in its turn `turn`, which the core saw
+/// begin at `began_at`.
+fn turn_report(
+    record: &crate::coordination::AgentRecord,
+    turn: u64,
+    checkpoint: Option<&TurnCheckpoint>,
+    began_at: u64,
+) -> TurnReport {
+    let said_at = record
+        .child_turn
+        .filter(|child| child.number == turn)
+        .and_then(|child| child.report_at_rest)
+        .or(record.said_at);
+    let unresolved = checkpoint
+        .filter(|turn| turn.request.is_none())
+        .zip(said_at)
+        .filter(|(turn, said)| {
+            *said < began_at
+                && turn
+                    .previous_rest
+                    .max(record.end.map(|end| end.at))
+                    .is_none_or(|previous| previous < *said)
+        })
+        .map(|(_, said)| said);
+    TurnReport {
+        said_at,
+        unresolved,
     }
 }
 

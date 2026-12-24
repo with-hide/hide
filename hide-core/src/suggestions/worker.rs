@@ -27,6 +27,7 @@ use crate::global_instruction;
 use crate::model::ProjectSuggestionsSnapshot;
 use crate::node::NodeId;
 use crate::node_access::NodeLink;
+use crate::recover::Resident;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -233,6 +234,16 @@ pub(crate) trait Sink: Send + 'static {
         node: &str,
         sessions: &BTreeSet<SessionRef>,
     ) -> Option<BTreeSet<SessionRef>>;
+    /// The Hide Bot thread each thread conversation of `sessions` on `node`
+    /// is, as the link record names it (PRD bot-thread-analysis D-10, B15);
+    /// none it cannot read.
+    fn thread_sources(
+        &self,
+        _node: &str,
+        _sessions: &BTreeSet<SessionRef>,
+    ) -> BTreeMap<SessionRef, crate::links::ledger::ThreadSource> {
+        BTreeMap::new()
+    }
 }
 
 pub(crate) struct Options {
@@ -260,7 +271,7 @@ impl Options {
 pub(crate) struct SuggestionWorker {
     client: SuggestionClient,
     stop: StopFlag,
-    join: Option<thread::JoinHandle<()>>,
+    join: Option<Resident>,
 }
 
 #[derive(Clone)]
@@ -328,10 +339,19 @@ impl SuggestionWorker {
         let stop = StopFlag::default();
         let worker_stop = stop.clone();
         let own = SuggestionClient(sender.clone());
-        let join = thread::Builder::new()
-            .name("hide-suggestions".into())
-            .spawn(move || Worker::new(options, own, worker_stop).run(&receiver, &sink))
-            .map_err(|error| error.to_string())?;
+        // Made on its thread, since it opens the store, and kept over a panic:
+        // a run in flight answers to it.
+        let mut parts = Some((options, own, worker_stop));
+        let mut worker = None;
+        let join = Resident::spawn("hide-suggestions", move || {
+            if let Some((options, own, stop)) = parts.take() {
+                worker = Some(Worker::new(options, own, stop));
+            }
+            if let Some(worker) = &mut worker {
+                worker.run(&receiver, &sink);
+            }
+        })
+        .map_err(|error| error.to_string())?;
         Ok(Self {
             client: SuggestionClient(sender),
             stop,
@@ -419,7 +439,7 @@ impl Worker {
         local_day(self.now(), &self.options.zone)
     }
 
-    fn run(mut self, receiver: &Receiver<Command>, sink: &impl Sink) {
+    fn run(&mut self, receiver: &Receiver<Command>, sink: &impl Sink) {
         self.publish_followed(sink);
         loop {
             if self.stop.is_set() {
@@ -1875,7 +1895,15 @@ fn evidence_sources(
         Some(location) if !sessions.is_empty() => sink.kept_sessions(&location.node, &sessions),
         _ => None,
     };
-    Ok(read::EvidenceSources { kept, pr_urls })
+    let threads = match &state.location {
+        Some(location) => sink.thread_sources(&location.node, &sessions),
+        None => BTreeMap::new(),
+    };
+    Ok(read::EvidenceSources {
+        kept,
+        pr_urls,
+        threads,
+    })
 }
 
 /// The pen a run on its own thread writes with: each edit goes to the
@@ -2252,6 +2280,7 @@ mod tests {
                         head: None,
                         improvement: None,
                         said: None,
+                        item: None,
                     })
                     .collect(),
             });
@@ -2279,6 +2308,7 @@ mod tests {
                         head: None,
                         improvement: Some(*kind),
                         said: None,
+                        item: None,
                     })
                     .collect(),
             });
@@ -2344,6 +2374,7 @@ mod tests {
                 session_started_at_unix_ms: Some(started),
                 given: None,
             }),
+            item: None,
         }
     }
 
@@ -2541,6 +2572,7 @@ mod tests {
                     head: None,
                     improvement: None,
                     said: None,
+                    item: None,
                 })
                 .collect(),
         });
@@ -3237,6 +3269,7 @@ mod tests {
                     head: None,
                     improvement: None,
                     said: None,
+                    item: None,
                 })
                 .collect(),
         };
@@ -3352,6 +3385,7 @@ mod tests {
                 head: None,
                 improvement: None,
                 said: None,
+                item: None,
             }],
         });
         client.send(Command::Wake);

@@ -174,7 +174,7 @@ fn engine(runtime: &mut Runtime, status: &str, seq: u64) {
 /// notices that snapshot sends.
 fn announced(
     runtime: &mut Runtime,
-    transitions: &mut crate::agent_state::push::Transitions,
+    transitions: &mut crate::agent_state::push::Rings,
 ) -> (
     crate::model::SidebarAgentSnapshot,
     Vec<crate::agent_state::push::Notice>,
@@ -198,7 +198,7 @@ fn a_read_plan_review_counts_behind_a_native_approval_and_stays_read_once_it_is_
     let root = tempfile::tempdir().unwrap();
     let (runtime, sender, _worker) = start(root.path());
     let mut runtime = runtime.lock().unwrap();
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     engine(&mut runtime, "idle", 1);
     announced(&mut runtime, &mut transitions);
     command(&mut runtime, &sender, plan(true)).unwrap();
@@ -299,8 +299,12 @@ fn a_plan_put_up_for_review_waits_on_the_operator_until_the_agent_approves_it() 
             .band
             .unwrap();
     assert_eq!(
-        (band.kind.as_str(), band.reason, band.subject),
-        ("answer", None, Some(AskSubject::PlanReview { steps: 3 }))
+        (band.kind, band.reason, band.subject),
+        (
+            crate::agent_state::header::BandKind::Answer,
+            None,
+            Some(AskSubject::PlanReview { steps: 3 })
+        )
     );
     // A working agent asks nothing yet.
     let mut working = vec![resting_row()];
@@ -538,6 +542,7 @@ fn another_agents_plan_is_read_but_never_changed_and_an_unknown_agent_is_named()
         project: None,
         actor: runtime.delivery_observations["recipient"].actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -601,6 +606,7 @@ fn registered(runtime: &mut Runtime) -> (Actor, Actor) {
             project: None,
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

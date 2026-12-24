@@ -193,6 +193,7 @@ fn removing_devices_retires_only_their_pane_reads_and_rejects_late_publications(
             project: None,
             actor: child.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -244,7 +245,10 @@ fn unreadable_ssh_configuration_is_reported_on_the_device_row() {
     let runtime = shared.lock().unwrap();
     let row = device(&runtime, "hide-test-alias-that-does-not-exist");
     assert_eq!(row.state, "unavailable");
-    assert_eq!(row.problem.as_deref(), Some("cannot_connect"));
+    assert_eq!(
+        row.problem,
+        Some(crate::model::DeviceProblem::CannotConnect)
+    );
     let message = row.message.clone().expect("failure reason");
     assert!(
         message.contains("bad configuration option"),
@@ -644,6 +648,7 @@ fn a_device_project_at_this_machines_path_does_not_hold_up_its_add_or_removal() 
         path: "/work/same".to_owned(),
         device_id: device.to_owned(),
         pinned: false,
+        temporary: None,
     };
     runtime.snapshot.ui_state.workspace_registrations =
         vec![registration("remote:mac:workspace:1", "mac")];
@@ -694,8 +699,11 @@ fn a_consent_from_before_the_hide_command_asks_again() {
     runtime.refresh_device_snapshots();
     let host = &device(&runtime, "studio").host;
     assert_eq!(
-        (host.consent.as_str(), host.state.as_str()),
-        ("outdated", "not_allowed")
+        (host.consent, host.state),
+        (
+            crate::model::HostConsentState::Outdated,
+            crate::model::DeviceHostState::NotAllowed
+        )
     );
 
     let event = serde_json::to_vec(&serde_json::json!({
@@ -706,7 +714,7 @@ fn a_consent_from_before_the_hide_command_asks_again() {
     .expect("consent event");
     runtime.dispatch_json(&event);
     let host = &device(&runtime, "studio").host;
-    assert_eq!(host.consent, "granted");
+    assert_eq!(host.consent, crate::model::HostConsentState::Granted);
     assert_eq!(
         host.cli_dir.as_deref(),
         Some(crate::remote::DEFAULT_CLI_DIR)
@@ -996,6 +1004,42 @@ fn a_device_is_renamed_by_the_operator_and_a_paired_one_by_its_pairing() {
     assert_eq!(device(&runtime, "mini").label.as_deref(), Some("거실 Mac"));
 }
 
+/// `hide device leftover` asks the machine it names, by the kit its own
+/// node runs there (with-hide/hide#3848). Only the core's machine may ask,
+/// and a device that cannot be asked is refused before anything is: one that
+/// is not connected, and a paired machine, whose own Hide keeps its account.
+#[test]
+fn a_devices_app_is_asked_only_of_a_connected_device_this_core_runs() {
+    let mut runtime = runtime();
+    let core = crate::node::TEST_NODE;
+    let refused = |runtime: &Runtime, caller: &str, named: Option<&str>| {
+        runtime.device_leftover_ask(caller, named, true).err()
+    };
+    assert_eq!(
+        refused(&runtime, "studio", None).as_deref(),
+        Some("machine_not_permitted")
+    );
+    assert_eq!(
+        refused(&runtime, core, Some("studio")).as_deref(),
+        Some("device_unknown")
+    );
+    assert!(register_allowed_device(&mut runtime, "studio"));
+    assert_eq!(
+        refused(&runtime, core, Some("studio")).as_deref(),
+        Some("machine_unavailable")
+    );
+    runtime.snapshot.ui_state.device_registrations[0].origin = crate::model::LinkOrigin::Peer {
+        key: "ab".repeat(32),
+        switched: false,
+    };
+    assert_eq!(
+        refused(&runtime, core, Some("studio")).as_deref(),
+        Some("device_keeps_its_own")
+    );
+    let here = runtime.device_leftover_ask(core, None, false).unwrap();
+    assert_eq!(here.device, core);
+}
+
 /// Only the core's machine adds, retries or removes a device, an unknown
 /// one is not retried, an alias `ssh` would
 /// read as an option is refused, and a device with a file tab open is not
@@ -1113,7 +1157,7 @@ fn the_paired_machines_hided_tells_of_are_listed_with_both_directions() {
         serde_json::json!([{
             "id": "windows-pc", "name": "Windows PC", "connection_id": "ab".repeat(32),
             "opens": "active", "opened_by": "paused", "connected": true, "path": "relay",
-            "reason": null, "update": null, "helper_device": null, "ssh": null,
+            "reason": null, "update": null, "hide": null, "helper_device": null, "ssh": null,
         }])
     );
     // The machine this one opens is a device too, under the same id: one
@@ -1405,6 +1449,106 @@ fn a_paired_machine_whose_link_failed_while_away_is_dialed_when_its_connection_i
     told(&mut runtime, false);
     told(&mut runtime, true);
     assert_eq!(runtime.device_host_generation("windows-pc"), generation);
+}
+
+/// A paired machine is away while the connection the pairing keeps to it is
+/// down, on whatever system and for whatever reason (asleep with a short
+/// wake every quarter hour, off, its Hide stopped). Nothing of Hide's own
+/// dials it meanwhile, neither a retry, a tick nor a read, so its row reads
+/// not connected and never connecting, and its panes read that the link
+/// comes back by itself. Each return of the connection dials it at once.
+#[test]
+fn a_paired_machine_that_is_away_is_dialed_only_each_time_its_connection_is_back() {
+    use super::hosts::{HostAttempt, HostPhase};
+    use crate::agent_state::header::LinkWait;
+    use hide_node_link::device::{EstablishError, PEER_NOT_CONNECTED, RemoteError, RemoteStage};
+    const MACHINE: &str = "windows-pc";
+    let mut runtime = runtime();
+    let told = |runtime: &mut Runtime, connected: bool| {
+        let event = serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "peer_machines",
+            "payload": { "machines": [{
+                "key": "ab".repeat(32), "device_id": MACHINE, "name": "Windows PC",
+                "opens": "active", "opened_by": null, "connected": connected,
+                "path": connected.then_some("relay"), "reason": null, "update": null,
+            }] }
+        }))
+        .expect("peer machines event");
+        runtime.dispatch_json(&event)
+    };
+    // The answer of a dial that waited for the machine's connection in vain.
+    let found_away = |runtime: &mut Runtime| {
+        let generation = runtime.device_host_generation(MACHINE);
+        runtime.ingest_host_established(
+            MACHINE,
+            generation,
+            Err(EstablishError::Connect(RemoteError::new(
+                "peer-connection",
+                MACHINE,
+                RemoteStage::Reconnect,
+                PEER_NOT_CONNECTED,
+                true,
+                false,
+            ))),
+        );
+    };
+    // Registered while connected; this test's connector reaches no paired
+    // machine, so its link's attempt is started here.
+    told(&mut runtime, true);
+    runtime.start_device_host(MACHINE, HostAttempt::Background);
+    told(&mut runtime, false);
+    found_away(&mut runtime);
+    let away = runtime.device_host_generation(MACHINE);
+    assert!(runtime.device_host_away(MACHINE));
+
+    // Away: a due retry, a read that needs the link and a tick start nothing.
+    runtime.tick_device_hosts(u64::MAX);
+    runtime.start_device_host(MACHINE, HostAttempt::Background);
+    assert!(runtime.node_link(MACHINE).is_err());
+    assert_eq!(runtime.device_host_generation(MACHINE), away);
+    let host = runtime.host_snapshot(MACHINE);
+    assert_eq!(host.state, crate::model::DeviceHostState::Unavailable);
+    assert_eq!(host.message.as_deref(), Some(PEER_NOT_CONNECTED));
+    assert_eq!(runtime.helper_link_wait(MACHINE), Some(LinkWait::Returns));
+    assert_eq!(
+        device(&runtime, MACHINE).message.as_deref(),
+        Some(PEER_NOT_CONNECTED)
+    );
+
+    // Each return of its connection dials it, however often it leaves.
+    for _ in 0..3 {
+        let before = runtime.device_host_generation(MACHINE);
+        assert!(told(&mut runtime, true));
+        assert!(
+            runtime.device_host_generation(MACHINE) > before,
+            "dialed as its connection is back"
+        );
+        told(&mut runtime, false);
+        found_away(&mut runtime);
+        assert!(matches!(
+            runtime.device_hosts[MACHINE].phase,
+            HostPhase::Away
+        ));
+    }
+
+    // A link that was up and ended is tried again on the schedule, which
+    // finds the machine away and waits for its connection instead.
+    told(&mut runtime, true);
+    let generation = runtime.device_host_generation(MACHINE);
+    runtime.ingest_host_established(
+        MACHINE,
+        generation,
+        Err(EstablishError::Helper(
+            "the node link did not open".to_owned(),
+        )),
+    );
+    assert!(runtime.device_host_retries[MACHINE].at_unix_ms.is_some());
+    told(&mut runtime, false);
+    runtime.tick_device_hosts(u64::MAX);
+    assert_eq!(runtime.device_host_generation(MACHINE), generation);
+    assert!(runtime.device_host_away(MACHINE));
+    assert!(!runtime.device_host_retries.contains_key(MACHINE));
 }
 
 /// A paired machine whose attempt ended, here on a build with no programs
@@ -1807,7 +1951,11 @@ fn a_paired_machines_device_names_the_system_its_hello_told() {
 
     assert!(told(&mut runtime, Some("windows x86_64")));
     let row = device(&runtime, "windows-pc");
-    assert_ne!(row.host.state, "ready", "its node has not answered");
+    assert_ne!(
+        row.host.state,
+        crate::model::DeviceHostState::Ready,
+        "its node has not answered"
+    );
     assert_eq!(row.host.platform.as_deref(), Some("windows x86_64"));
 
     assert!(told(&mut runtime, Some("linux x86_64")));
@@ -2194,6 +2342,7 @@ fn a_released_builds_wsl_device_is_switched_and_keeps_its_id_and_name() {
                 path: "/home/me/app".to_owned(),
                 device_id: helper.id.clone(),
                 pinned: false,
+                temporary: None,
             },
         );
         let devices = runtime.snapshot.ui_state.device_registrations.len();
@@ -2344,6 +2493,7 @@ fn a_helper_device_is_switched_in_place_once_its_machine_is_paired() {
                 path: path.to_owned(),
                 device_id: device.to_owned(),
                 pinned: false,
+                temporary: None,
             },
         );
     }
@@ -2534,6 +2684,7 @@ fn a_switched_device_owes_its_first_open_and_keeps_what_that_open_closed() {
             path: "/home/me/app".to_owned(),
             device_id: "build-box-id".to_owned(),
             pinned: false,
+            temporary: None,
         });
     runtime.rebuild_device_rows();
     assert!(!runtime.switch_open_pending("build-box-id"));
@@ -2640,6 +2791,7 @@ fn a_switch_names_no_more_projects_than_its_machine_takes() {
                 path: format!("/home/me/p{index}"),
                 device_id: "build-box-id".to_owned(),
                 pinned: false,
+                temporary: None,
             },
         );
     }

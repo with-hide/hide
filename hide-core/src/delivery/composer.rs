@@ -27,10 +27,11 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use hide_agent_adapter::composer::{Composer, Miss, Verdict};
+use hide_agent_adapter::composer::{Composer, Input, Miss, Verdict};
 use serde_json::json;
 
 use crate::engine::{Engine, EngineError, Wait};
+use crate::recover::lock;
 use crate::runtime::{Runtime, delivery::Observation};
 
 use super::Actor;
@@ -121,11 +122,7 @@ impl Reader {
         recipient: &Actor,
         now: u64,
     ) -> Release {
-        let Some((episode, read)) = owner
-            .lock()
-            .ok()
-            .and_then(|guard| guard.composer_release_due(recipient, now))
-        else {
+        let Some((episode, read)) = lock(owner).composer_release_due(recipient, now) else {
             return Release::default();
         };
         let pane = &recipient.pane_id;
@@ -181,9 +178,8 @@ impl Reader {
             "pane_id":pane,"agent":read.agent,"version":read.version,
             "verdict":verdict_code(reading),"reason":miss_code(reading),
             "size":read.size.map(|(rows, cols)| json!({"rows":rows,"cols":cols}))}));
-        if reading == Ok(Ok(()))
-            && let Ok(mut guard) = owner.lock()
-        {
+        if reading == Ok(Ok(())) {
+            let mut guard = lock(owner);
             guard.release_empty_composer(&read.observed, now);
         }
         Release {
@@ -202,7 +198,8 @@ impl Reader {
             return false;
         }
         self.next_check_at = now.saturating_add(CHECK_EVERY_MS);
-        let Some(read) = owner.lock().ok().and_then(|guard| {
+        let Some(read) = ({
+            let guard = lock(owner);
             guard.retain_composer_attempts(&mut self.attempted);
             guard.composer_check_due(&self.attempted, now)
         }) else {
@@ -213,10 +210,9 @@ impl Reader {
         let reading = screen(owner, &read);
         // A failed read says nothing about the screen, so it is no miss and
         // the version waits for its next known-empty moment.
-        let check = reading.ok().and_then(|judged| {
+        let check = reading.ok().map(|judged| {
             let miss = judged.err().map(Miss::code);
-            let mut guard = owner.lock().ok()?;
-            Some(guard.record_composer_check(read.agent, &read.version, miss, now))
+            lock(owner).record_composer_check(read.agent, &read.version, miss, now)
         });
         crate::diagnostic!(
             json!({"component":"delivery","kind":"composer.version_checked",
@@ -250,10 +246,8 @@ fn miss_code(reading: Reading) -> Option<&'static str> {
 /// Reads the pane's visible screen with styling and judges it. The engine
 /// is looked up under the lock; the read itself runs off it.
 fn screen(owner: &Mutex<Runtime>, read: &Read) -> Reading {
-    let engine = owner
-        .lock()
-        .ok()
-        .and_then(|guard| guard.delivery_engine(&read.observed.actor.device_id))
+    let engine = lock(owner)
+        .delivery_engine(&read.observed.actor.device_id)
         .ok_or("pane_unavailable")?;
     judge(engine.as_ref(), read)
 }
@@ -302,6 +296,36 @@ pub(crate) fn clear(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(), &
     }
 }
 
+/// A composer read before typing ([`forced_clear`] or [`clear`]) of
+/// `recipient`'s pane, with text in the composer taken as the agent's own
+/// while `untouched` says nothing reached the pane since its last
+/// submission (`Observation::untouched_since_submission`): no key, no `hide
+/// pane send`, no phone reply and no typing of Hide's own, so nobody can
+/// have typed it there, as `hide pane send` takes text no person can have
+/// typed (`pane_command.rs`). A declaration names what its agent draws in an
+/// empty composer, but a screen can still miss it: omp 19's prediction has
+/// no pen of its own (`Composer::unmarked_suggestion`), and a suggestion can
+/// reach a screen in a pen the declaration does not name
+/// (with-hide/hide#4054). What an agent draws there itself goes once text
+/// is typed or pasted over it, as each agent's captures show, so the letter
+/// is never joined to it. `untouched` is asked only for text there; any
+/// other read stands, and each text taken is logged as
+/// `composer.agents_own`, without the text.
+pub(crate) fn unless_agents_own(
+    read: Result<(), &'static str>,
+    recipient: &Actor,
+    untouched: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    match read {
+        Err(NOT_EMPTY) if untouched() => {
+            crate::diagnostic!(json!({"component":"delivery","kind":"composer.agents_own",
+                "pane_id":recipient.pane_id,"agent":recipient.kind}));
+            Ok(())
+        }
+        read => read,
+    }
+}
+
 /// What an agent's composer shows against text Hide typed into it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shows {
@@ -322,11 +346,9 @@ pub(crate) fn shows(
     text: &str,
 ) -> Result<Shows, &'static str> {
     let (composer, screen) = read(engine, pane, kind)?;
-    if composer.holds(&screen, text) {
-        return Ok(Shows::Typed);
-    }
-    match composer.explain(&screen) {
-        Ok(()) => Ok(Shows::Empty),
+    match composer.draft_or_empty(&screen, text) {
+        Ok(true) => Ok(Shows::Typed),
+        Ok(false) => Ok(Shows::Empty),
         Err(miss) if miss.verdict() == Verdict::Holds => Ok(Shows::Other),
         Err(_) => Err(UNCONFIRMED),
     }
@@ -347,13 +369,34 @@ pub(crate) fn left(
     composer.shown(&screen).map_err(|_| UNREADABLE)
 }
 
+/// Judge the input box on the same styled screen as its read. Missing
+/// evidence should give a useful body with unknown authorship. A missing
+/// declaration is checked before asking for the extra styling.
+pub(crate) fn input_on(composer: &Composer, screen: &str, pane: &str, kind: &str) -> Input {
+    match composer.input(screen) {
+        Input::Unknown(None) => unread(pane, kind, "not_found"),
+        input => input,
+    }
+}
+
+pub(crate) fn unread(pane: &str, kind: &str, reason: &str) -> Input {
+    crate::diagnostic!(
+        json!({"component":"pane_command","kind":"pane_command.input_unread",
+        "pane_id":pane,"agent":kind,"reason":reason})
+    );
+    Input::Unknown(None)
+}
+
+/// The declaration of `kind`'s composer, if it has one.
+pub(crate) fn declaration(kind: &str) -> Option<Composer> {
+    hide_agent_adapter::adapter(kind).and_then(|row| row.composer.supported())
+}
+
 /// The declaration of `kind`'s composer and `pane`'s visible screen read
 /// with styling, whole: a kind with no declaration, a failed read and a cut
 /// screen are [`UNCONFIRMED`].
 fn read(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(Composer, String), &'static str> {
-    let composer = hide_agent_adapter::adapter(kind)
-        .and_then(|row| row.composer.supported())
-        .ok_or(UNCONFIRMED)?;
+    let composer = declaration(kind).ok_or(UNCONFIRMED)?;
     let screen = engine
         .read_screen(Wait::Small(READ_TIMEOUT), pane)
         .map_err(|_| UNCONFIRMED)?;

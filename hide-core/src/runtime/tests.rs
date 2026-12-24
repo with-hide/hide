@@ -13,9 +13,12 @@ mod access_letters;
 mod account_reports;
 #[path = "tests/add_project.rs"]
 mod add_project;
+#[path = "tests/agent_adopt.rs"]
+mod agent_adopt;
 mod agent_areas;
 #[path = "tests/agent_asks.rs"]
 mod agent_asks;
+pub(super) mod agent_background;
 #[path = "tests/agent_connection.rs"]
 mod agent_connection;
 #[path = "tests/agent_definitions.rs"]
@@ -38,6 +41,8 @@ mod agents_settings_remote;
 mod appearance;
 #[path = "tests/automations.rs"]
 mod automations;
+#[path = "tests/awaited_letters.rs"]
+mod awaited_letters;
 #[path = "tests/backlog.rs"]
 mod backlog;
 #[path = "tests/beside_spawn.rs"]
@@ -46,6 +51,7 @@ mod beside_spawn;
 mod birth_cwd;
 #[path = "tests/blocked_children.rs"]
 mod blocked_children;
+mod bot_week;
 mod checkout_git;
 #[path = "tests/child_ends.rs"]
 mod child_ends;
@@ -56,6 +62,8 @@ mod core_letters;
 mod desk_glance;
 mod desk_group;
 mod desk_own_desk;
+mod desk_thread_missions;
+mod desk_thread_projects;
 mod desk_views;
 #[path = "tests/detail.rs"]
 mod detail;
@@ -117,6 +125,8 @@ mod key_routing;
 mod kit_store;
 #[path = "tests/labels.rs"]
 mod labels;
+#[path = "tests/late_key.rs"]
+mod late_key;
 #[path = "tests/launch_choice.rs"]
 mod launch_choice;
 #[path = "tests/launched_brief.rs"]
@@ -131,6 +141,10 @@ mod look_table;
 mod memory;
 #[path = "tests/mission_letters.rs"]
 mod mission_letters;
+#[path = "tests/mission_names.rs"]
+mod mission_names;
+#[path = "tests/mission_repos.rs"]
+mod mission_repos;
 #[path = "tests/mission_worker_item.rs"]
 mod mission_worker_item;
 #[path = "tests/mission_worker_sleep.rs"]
@@ -143,6 +157,10 @@ mod named_tab;
 mod node_agent_areas;
 #[path = "tests/node_issues.rs"]
 mod node_issues;
+#[path = "tests/notice_table.rs"]
+mod notice_table;
+#[path = "tests/observed_registration.rs"]
+mod observed_registration;
 #[path = "tests/open_asks.rs"]
 mod open_asks;
 #[path = "tests/operator_focus.rs"]
@@ -155,6 +173,9 @@ mod own_screen;
 mod pane_geometry;
 pub(super) mod pane_move;
 mod pane_viewing;
+mod peer_catalog;
+#[path = "tests/phone_task_list.rs"]
+mod phone_task_list;
 #[path = "tests/phone_viewing.rs"]
 mod phone_viewing;
 mod plans;
@@ -168,7 +189,7 @@ mod project_open;
 mod project_settings;
 #[path = "tests/projects.rs"]
 mod projects;
-mod ps;
+pub(crate) mod ps;
 #[path = "tests/pull_requests.rs"]
 mod pull_requests;
 #[path = "tests/read_on_look.rs"]
@@ -206,6 +227,7 @@ mod strays;
 mod suggestions;
 #[path = "tests/terminal.rs"]
 mod terminal;
+mod thread_look;
 #[path = "tests/tool_work.rs"]
 mod tool_work;
 #[path = "tests/tree_close.rs"]
@@ -220,6 +242,7 @@ mod unseen_views;
 mod usage_limit;
 #[path = "tests/view_areas.rs"]
 mod view_areas;
+mod wait_runs;
 mod waits;
 #[path = "tests/workspace_control.rs"]
 mod workspace_control;
@@ -317,7 +340,7 @@ use crate::model::{
 use crate::model::{MAX_PANE_TEXT_SCALE, MIN_PANE_TEXT_SCALE};
 use crate::sidebar::SessionSnapshotPayload;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static NEXT_RUNTIME_STATE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -437,6 +460,14 @@ impl hide_node_link::terminal::TerminalRoutes for RecordedTerminals {
             .lock()
             .unwrap()
             .push(format!("unstarted:{device}"));
+    }
+
+    fn keyboard_moved(&self) {}
+
+    /// A test reports a key as it is typed; one that reports a key late
+    /// takes the router's own answer (`tests/late_key.rs`).
+    fn typed_since_move(&self, _: &str) -> bool {
+        true
     }
 }
 
@@ -598,20 +629,28 @@ impl Drop for SharedRuntime {
     }
 }
 
-/// The usage statistics a test's runtime captured, in order.
+/// The usage statistics a test's runtime captured, in order; while they are
+/// off an event is dropped, as the daemon's client drops it.
 #[derive(Debug, Default)]
-pub(super) struct RecordedStatistics(Mutex<Vec<crate::product_analytics::Event>>);
+pub(super) struct RecordedStatistics {
+    enabled: AtomicBool,
+    events: Mutex<Vec<crate::product_analytics::Event>>,
+}
 
 impl crate::product_analytics::Sink for RecordedStatistics {
-    fn set_enabled(&self, _enabled: bool) {}
+    fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+    }
     fn capture(&self, event: crate::product_analytics::Event) {
-        self.0.lock().unwrap().push(event);
+        if self.enabled.load(Ordering::SeqCst) {
+            self.events.lock().unwrap().push(event);
+        }
     }
 }
 
 impl RecordedStatistics {
     pub(super) fn take(&self) -> Vec<crate::product_analytics::Event> {
-        std::mem::take(&mut self.0.lock().unwrap())
+        std::mem::take(&mut self.events.lock().unwrap())
     }
 }
 
@@ -785,6 +824,7 @@ pub(crate) fn pane(id: &str, cwd: &str) -> PaneSnapshot {
         start_claim: None,
         terminal_id: None,
         failed_terminal_id: None,
+        conversation_kept: false,
         id: id.to_owned(),
         engine_label: None,
         terminal_title: None,
@@ -1053,6 +1093,7 @@ fn tab_order_runtime(checkout_path: &str) -> (Runtime, String) {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
     runtime.rebuild_catalog();
     let checkout_id = workspace::checkout_id_for_path("workspace:order", Path::new(checkout_path));
@@ -1554,6 +1595,7 @@ fn reveal_runtime() -> (Runtime, PathBuf, String, PathBuf, String) {
             path: path.to_string_lossy().into_owned(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         })
         .collect();
     runtime.rebuild_catalog();
@@ -1609,6 +1651,7 @@ fn focus_local_checkout(runtime: &mut Runtime, root: &Path) {
         path: root.to_string_lossy().into_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
     runtime.rebuild_catalog();
     let checkout_id = workspace::checkout_id_for_path("workspace:0", root);

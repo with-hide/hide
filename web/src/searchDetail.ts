@@ -9,7 +9,7 @@ import type { InterfaceLanguage } from "./i18n/locale";
 import { relationRows, relationsOf, type RelationTarget, type Relations } from "./relations";
 import type { EntryStatus, SearchEntry } from "./search";
 import { lastReadWords } from "./searchGithub";
-import { searchDevices } from "./search";
+import { NEEDS_YOU_GROUP, searchDevices } from "./search";
 import { reviewWord } from "./prMark";
 import type { LinkSummaries, SnapshotRest } from "./snapshot";
 import { sameIssue } from "./linkPanel";
@@ -88,13 +88,36 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
         action: t("search.goToAgent"),
       };
     }
-    case "thread":
-      // A bot's ask (letter 55650): what it asks, and ↵ answers it in the thread's reply box.
-      return { ...base, kind: t("desk.panel.title"), title: entry.title, facts: present([[t("work.group.needs_you"), entry.subtitle]]), action: t("desk.job.answer") };
+    case "bot":
+      return { ...base, title: entry.title, kind: t("search.group.bots"), facts: [], action: t("common.open") };
+    case "automation":
+      // A 내 차례 line says what it asks; a found automation, its schedule and why it is paused.
+      if (entry.group.id === NEEDS_YOU_GROUP.id) return { ...base, title: entry.title, kind: t("automationScreen.title"), facts: present([[t("work.group.needs_you"), entry.subtitle]]), action: t("common.open") };
+      return { ...base, title: entry.title, kind: t("automationScreen.title"), tags: [entry.subtitle], pills: entry.status ? [entry.status] : [], facts: [], action: t("common.open") };
+    case "thread": {
+      const row = entry.thread?.row;
+      const preview = row?.preview;
+      const last = preview?.kind === "text" ? preview.text : preview?.kind === "handed" ? preview.line : row?.summary;
+      return {
+        ...base,
+        kind: t("search.group.threads"),
+        title: entry.title,
+        tags: row ? [
+          entry.subtitle,
+          t("desk.list.replies", { count: row.replies }),
+          t("desk.list.sessions", { count: row.sessions }),
+        ] : [],
+        facts: row ? present([
+          [t("search.fact.firstPost"), row.text_cut ? `${row.text}…` : row.text],
+          [t("search.fact.lastWords"), last],
+        ]) : present([[t("work.group.needs_you"), entry.subtitle]]),
+        action: entry.thread?.reply ? t("desk.job.answer") : t("common.open"),
+      };
+    }
     case "mission": {
       const mission = rest?.missions?.items.find((one) => one.id === entry.missionId);
       const counts = mission ? missionCounts(mission) : null;
-      return { ...base, kind: t("kind.mission"), title: entry.title, tags: counts ? [`${counts.done}/${counts.total}`] : [], facts: present([[t("common.project"), mission?.project]]), action: t("common.open") };
+      return { ...base, kind: t("kind.mission"), title: entry.title, tags: counts ? [`${counts.done}/${counts.total}`] : [], facts: present([mission?.bot_folder_name ? [t("automationScreen.detail.bot"), mission.bot_folder_name] : [t("common.project"), mission?.project]]), action: t("common.open") };
     }
     case "checkout": {
       // A Recent row of a device that is not connected: the names the record kept and nothing else, and ↵ does nothing, so no action is offered.
@@ -164,7 +187,9 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
       return { ...base, kind: t("common.project"), title: entry.title, tags: device ? [device] : [], facts: present([[t("search.fact.path"), entry.workspace?.path]]), action: t("search.openProject") };
     case "device":
       return { ...base, kind: t("search.kind.device"), title: entry.title, facts: present([[t("search.fact.type"), entry.subtitle]]), action: t("search.goToDevice") };
-    case "command":
-      return { ...base, kind: t("search.kind.command"), title: entry.title, facts: [], action: entry.dimmed ? "" : entry.command === "open_url" ? t("search.openUrl") : t("search.openStartPanel") };
+    case "command": {
+      const action = { open_url: t("search.openUrl"), start_agent: t("search.openStartPanel"), more: entry.title };
+      return { ...base, kind: t("search.kind.command"), title: entry.title, facts: [], action: entry.dimmed || !entry.command ? "" : action[entry.command] };
+    }
   }
 }

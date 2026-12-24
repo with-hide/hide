@@ -11,9 +11,10 @@ use serde_json::Value;
 
 use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
-    Origin, Outcome, Part, Thread,
+    Origin, Outcome, Part, Thread, TurnCut,
 };
 use super::{Lines, Session};
+use crate::turns::wake::{agy_message, agy_task_start};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -44,13 +45,25 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
             user(id, origin, content, thread);
         }
         Some("SYSTEM_MESSAGE") => {
-            thread.end_turn();
-            if !background_ends(content, thread) {
-                thread.user(id, Origin::Injected, [Part::Text(content)]);
+            // The message agy hands the agent, read as the wait reads it.
+            if let Some(text) = agy_message(record)
+                .map(|(_, text)| text)
+                .filter(|text| text.starts_with(TASK_OPEN))
+            {
+                thread.end_turn();
+                background_end(text, thread);
+            } else {
+                thread.skip("program_notice");
             }
         }
         Some("PLANNER_RESPONSE") => {
             thread.end_turn();
+            // Each response names the model that wrote it (agy 1.5.19 and
+            // later, `gemini-4-neon-medium`), the effort in its name.
+            match record["model"].as_str() {
+                Some(model) => thread.named_model(model),
+                None => thread.model_unnamed(),
+            }
             thread.thought(id, record["thinking"].as_str().unwrap_or_default());
             thread.agent(id, Part::Text(content));
             for (index, call) in record["tool_calls"]
@@ -62,15 +75,16 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
                 let call_id = format!("{}-{index}", id.unwrap_or("step"));
                 thread.call_awaiting_result(tool_call(call_id, call));
             }
+            response_end(record, id, thread);
         }
         Some("GENERIC") => {
             // The step is the result of the call agy moved there, which names
             // the call and its kind once its turn pairs them: `run_command`,
             // `invoke_subagent` and `schedule` all go there.
             let mut outcome = outcome(record, content);
-            if let Some((task, description)) = background_start(content) {
-                let mut start = BackgroundStart::new(task);
-                start.description = Some(description.to_owned());
+            if let Some(task) = agy_task_start(record) {
+                let mut start = BackgroundStart::new(task.id);
+                start.description = Some(task.description.to_owned());
                 start.at_ms = thread.at_ms();
                 outcome.background = Some(start);
             }
@@ -80,71 +94,72 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
     }
 }
 
-/// A call agy moved to the background: its result step names the task and
-/// what it runs (`Tool is running as a background task with task id: <id>`,
-/// `Task Description: <what>`).
-fn background_start(content: &str) -> Option<(&str, &str)> {
-    let field = |name: &str| {
-        content
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .map(str::trim)
+/// Where agy says a turn ended short (agy 1.5.25): the response the operator
+/// stopped mid-text is written with `status` `CANCELED`, and a response the
+/// provider failed with `ERROR` and its `error`. The two `ERROR` responses in
+/// this Mac's history were each followed by an `ERROR_MESSAGE` retry notice
+/// and a response that went on, which a screen reads as a turn that went on;
+/// a failure agy gave up on was not seen, and may end on an `ERROR_MESSAGE`
+/// this reader does not read (docs/install/systems.md names the gap). Its
+/// `created_at` is when the step began, and nothing says when it was cut, so
+/// the cut carries no time. agy records no usage limit as its own kind: a
+/// limit reads as the error it is written as.
+fn response_end(record: &Value, id: Option<&str>, thread: &mut Thread) {
+    let cut = match record["status"].as_str() {
+        Some("CANCELED") => TurnCut::Interrupted,
+        Some("ERROR") => TurnCut::Error,
+        _ => return,
     };
-    Some((
-        field("Tool is running as a background task with task id: ")?,
-        field("Task Description: ")?,
-    ))
+    thread.at(None);
+    thread.turn_cut(cut, id.unwrap_or("step"));
 }
 
-const TASK_OPEN: &str = "content=Task id \"";
+const TASK_OPEN: &str = "Task id \"";
 const LOG: &str = "\nLog: ";
 
-/// The message agy hands the agent when a background task ends,
-/// `content=Task id "<id>" finished with result:` or `… was canceled with
-/// result:`, then the task's text and its log's path: one end line each.
-/// Whether the message held any.
-fn background_ends(content: &str, thread: &mut Thread) -> bool {
-    let mut any = false;
-    for rest in content.split(TASK_OPEN).skip(1) {
-        any = true;
-        let Some((task, rest)) = rest.split_once('"') else {
-            thread.skip("agy_background_end_unknown");
-            continue;
-        };
-        let (stopped, text) = if let Some(text) = rest.strip_prefix(" finished with result:\n") {
-            (false, text)
-        } else if let Some(text) = rest.strip_prefix(" was canceled with result:\n") {
-            (true, text)
-        } else {
-            thread.skip("agy_background_end_unknown");
-            continue;
-        };
-        let text = text
-            .split_once(LOG)
-            .map_or(text, |(text, _)| text)
-            .split("</SYSTEM_MESSAGE>")
-            .next()
-            .unwrap_or_default();
-        // The text opens with how the command exited, before its output.
-        let exit_code = text
-            .lines()
-            .next()
-            .and_then(|line| line.strip_prefix("Command exited with code "))
-            .and_then(|code| code.trim_end_matches('.').parse::<i64>().ok());
-        let result = if stopped {
-            BackgroundResult::Stopped
-        } else if exit_code.is_some_and(|code| code != 0) {
-            BackgroundResult::Failed
-        } else {
-            BackgroundResult::Ended
-        };
-        // Only a command says how it exited; a canceled task does not say
-        // what it was, so the screen takes its kind from its start.
-        let mut end = BackgroundEnd::new(task, exit_code.map(|_| BackgroundKind::Command), result);
-        end.exit_code = exit_code;
-        thread.background_end(end);
-    }
-    any
+/// The text of the message agy hands the agent when a background task
+/// ends, `Task id "<id>" finished with result:` or `… was canceled with
+/// result:`, then the task's text and its log's path: one end line.
+fn background_end(text: &str, thread: &mut Thread) {
+    let Some((task, rest)) = text
+        .strip_prefix(TASK_OPEN)
+        .and_then(|rest| rest.split_once('"'))
+    else {
+        thread.skip("agy_background_end_unknown");
+        return;
+    };
+    let (stopped, text) = if let Some(text) = rest.strip_prefix(" finished with result:\n") {
+        (false, text)
+    } else if let Some(text) = rest.strip_prefix(" was canceled with result:\n") {
+        (true, text)
+    } else {
+        thread.skip("agy_background_end_unknown");
+        return;
+    };
+    let text = text
+        .split_once(LOG)
+        .map_or(text, |(text, _)| text)
+        .split("</SYSTEM_MESSAGE>")
+        .next()
+        .unwrap_or_default();
+    // The text opens with how the command exited, before its output.
+    let exit_code = text
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("Command exited with code "))
+        .and_then(|code| code.trim_end_matches('.').parse::<i64>().ok());
+    let result = if stopped {
+        BackgroundResult::Stopped
+    } else if exit_code.is_some_and(|code| code != 0) {
+        BackgroundResult::Failed
+    } else {
+        BackgroundResult::Ended
+    };
+    // Only a command says how it exited; a canceled task does not say
+    // what it was, so the screen takes its kind from its start.
+    let mut end = BackgroundEnd::new(task, exit_code.map(|_| BackgroundKind::Command), result);
+    end.exit_code = exit_code;
+    thread.background_end(end);
 }
 
 /// agy wraps the operator's words in `<USER_REQUEST>` and appends its own
@@ -159,7 +174,7 @@ fn user(id: Option<&str>, origin: Origin, content: &str, thread: &mut Thread) {
     };
     thread.user(id, origin, [Part::Text(request.trim())]);
     if !rest.trim().is_empty() {
-        thread.user(id, Origin::Injected, [Part::Text(rest.trim())]);
+        thread.skip("program_notice");
     }
 }
 
@@ -171,7 +186,8 @@ fn tool_call(id: String, call: &Value) -> Call {
     let drawn = match name {
         "run_command" => Call::new(id, name, ToolKind::Execute)
             .title(text("CommandLine"))
-            .shell(HookDialect::Antigravity),
+            .shell(HookDialect::Antigravity)
+            .cwd(text("Cwd")),
         "read_file" | "view_file" => {
             Call::new(id, name, ToolKind::Read).title(format!("Read {}", path.unwrap_or_default()))
         }

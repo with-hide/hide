@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::agent_state::tally::project_status::{MAX_STRAY_DISMISSALS, Stray, StrayDismissal};
-use crate::model::{InterfaceLanguage, StrayHandOffSnapshot};
+use crate::model::{HandOffState, InterfaceLanguage, StrayHandOffSnapshot};
 use serde::Deserialize;
 
 /// The 마무리 맡기기 receipts the status keeps, oldest dropped first.
@@ -175,7 +175,11 @@ impl Runtime {
             return true;
         };
         let words = hand_off_words(&stray, self.interface_language());
-        self.note_stray_hand_off(&payload.request_id, &payload.checkout_id, "sending");
+        self.note_stray_hand_off(
+            &payload.request_id,
+            &payload.checkout_id,
+            HandOffState::Sending,
+        );
         let live = stray
             .pane_id
             .as_deref()
@@ -263,8 +267,8 @@ impl Runtime {
         result: Result<(), String>,
     ) {
         let state = match &result {
-            Ok(()) => "sent",
-            Err(_) => "failed",
+            Ok(()) => HandOffState::Sent,
+            Err(_) => HandOffState::Failed,
         };
         crate::diagnostic!(serde_json::json!({
             "component": "project_status", "kind": "stray.hand_off",
@@ -274,7 +278,7 @@ impl Runtime {
         self.note_stray_hand_off(request_id, checkout_id, state);
     }
 
-    fn note_stray_hand_off(&mut self, request_id: &str, checkout_id: &str, state: &'static str) {
+    fn note_stray_hand_off(&mut self, request_id: &str, checkout_id: &str, state: HandOffState) {
         let receipts = &mut self.snapshot.status.stray_hand_offs;
         match receipts
             .iter_mut()

@@ -54,6 +54,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::ledger::{CoreStart, Ledger, Letter, SaveError, State, StoreFailure};
+use super::owed_notices::OwedNotices;
 use super::watch::Watch;
 use super::{FILE_LIMIT, LETTER_LIMIT};
 use crate::coordination::human_turn::HumanTurn;
@@ -79,6 +80,12 @@ pub const STORE_PAGE_LIMIT: u32 =
 /// a large ledger writes one long transaction, and its log would otherwise
 /// stay that long.
 const LOG_KEPT_BYTES: usize = 4 * 1_024 * 1_024;
+
+/// Every commit is on the disk before the core answers for it: a letter
+/// answered as sent was kept (B29). This crate's own tests stop no machine,
+/// so theirs is not waited for: on a loaded runner that wait alone outlived
+/// the time a caller gives the store (#3611, #3612, #3613).
+const SYNCHRONOUS: &str = if cfg!(test) { "OFF" } else { "FULL" };
 
 const SCHEMA: &str = "\
     CREATE TABLE ledger (only INTEGER PRIMARY KEY CHECK (only = 1), body TEXT NOT NULL);\
@@ -119,15 +126,42 @@ impl LedgerStore {
     /// it holds, which is read and never written; one an earlier build wrote
     /// has its letters addressed (`upgrade`).
     pub fn open(path: &Path) -> Result<(Self, Ledger, Opened), String> {
-        let (mut store, mut opened) = Self::open_file(path)?;
+        Self::read_open(path, true).map_err(|why| refused(path, &why))
+    }
+
+    /// Opens the file this core already kept its ledger in, or says why it
+    /// cannot now, for the caller to try again. One that is gone, or holds
+    /// no tables, is refused: an empty ledger made in its place would lose
+    /// every letter.
+    pub(super) fn reopen(path: &Path) -> Result<(Self, Ledger), String> {
+        Self::read_open(path, false).map(|(store, ledger, _)| (store, ledger))
+    }
+
+    fn read_open(path: &Path, make: bool) -> Result<(Self, Ledger, Opened), String> {
+        let (mut store, mut opened) = Self::open_file(path, make)?;
         if opened == Opened::Existing {
-            opened = upgrade(&mut store.connection, path)?;
+            opened = upgrade(&mut store.connection)?;
         }
-        let read = read_from(&store.connection).map_err(|code| refused(path, &code))?;
+        let read = read_from(&store.connection)?;
         let ledger = store
             .fill_said(read)
-            .map_err(|error| refused(path, error.code()))?;
+            .and_then(|read| store.fill_answers(read))
+            .map_err(|error| error.code().to_owned())?;
         Ok((store, ledger, opened))
+    }
+
+    /// A ledger an earlier build wrote links no letter to the request it
+    /// answers (`Letter::answers`): an open request whose asked agent's
+    /// letter still waits for the asker is linked to it as a send of this
+    /// build would have linked them (`mailbox::link_answers`), and written
+    /// at once, so the letter rings and wakes as the answer from the first
+    /// pass on. The ledger cannot open until the fill is durable.
+    fn fill_answers(&mut self, read: Ledger) -> Result<Ledger, SaveError> {
+        let mut filled = read.clone();
+        if super::mailbox::link_answers(&mut filled, super::worker::now()) {
+            self.write(&read, &filled)?;
+        }
+        Ok(filled)
     }
 
     /// A ledger an earlier build wrote has no record of a child's word to
@@ -151,44 +185,44 @@ impl LedgerStore {
     }
 
     /// The file at `path` with this build's tables, as [`Self::open`] makes
-    /// it, without reading the ledger.
-    fn open_file(path: &Path) -> Result<(Self, Opened), String> {
+    /// it when `make`, without reading the ledger.
+    fn open_file(path: &Path, make: bool) -> Result<(Self, Opened), String> {
         let existed = path.exists();
+        if !existed && !make {
+            return Err("missing".to_owned());
+        }
         if existed && !hide_platform::fs::private::is_private(path).unwrap_or(false) {
-            return Err(refused(path, "not_private"));
+            return Err("not_private".to_owned());
         }
         hide_platform::fs::private::open_or_create_file(path)
-            .map_err(|_| refused(path, "create_failed"))?;
-        let mut connection = Connection::open(path).map_err(|error| failed(path, &error))?;
+            .map_err(|_| "create_failed".to_owned())?;
+        let mut connection = Connection::open(path).map_err(failed)?;
         connection
             .busy_timeout(Duration::from_secs(2))
-            .map_err(|error| failed(path, &error))?;
-        // Every commit is on the disk before the core answers for it: a
-        // letter answered as sent was kept (B29).
+            .map_err(failed)?;
         connection
             .execute_batch(&format!(
-                "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; \
+                "PRAGMA journal_mode=WAL; PRAGMA synchronous={SYNCHRONOUS}; PRAGMA secure_delete=ON; \
                  PRAGMA max_page_count={STORE_PAGE_LIMIT}; \
                  PRAGMA journal_size_limit={LOG_KEPT_BYTES};"
             ))
-            .map_err(|error| failed(path, &error))?;
+            .map_err(failed)?;
         let check: String = connection
             .query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .map_err(|error| failed(path, &error))?;
+            .map_err(failed)?;
         if check != "ok" {
-            return Err(refused(path, "corrupt"));
+            return Err("corrupt".to_owned());
         }
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|error| failed(path, &error))?;
+            .map_err(failed)?;
         let opened = match version {
             SCHEMA_VERSION => Opened::Existing,
-            0 => import(&mut connection, path)?,
-            _ => return Err(refused(path, "newer")),
+            0 if make => import(&mut connection, path)?,
+            0 => return Err("empty".to_owned()),
+            _ => return Err("newer".to_owned()),
         };
-        connection
-            .execute_batch(ADDITIVE)
-            .map_err(|error| failed(path, &error))?;
+        connection.execute_batch(ADDITIVE).map_err(failed)?;
         Ok((Self { connection }, opened))
     }
 
@@ -244,20 +278,20 @@ fn import(connection: &mut Connection, path: &Path) -> Result<Opened, String> {
     };
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
     transaction
         .execute_batch(SCHEMA)
         .and_then(|()| transaction.execute_batch(ADDITIVE))
-        .map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
     let mut ledger = imported.clone().unwrap_or_default();
     upgraded(&mut ledger, true);
     Changes::all(&ledger)
         .write(&transaction)
-        .map_err(|error| refused(path, error.code()))?;
+        .map_err(|error| error.code().to_owned())?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
-        .map_err(|error| failed(path, &error))?;
-    transaction.commit().map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
+    transaction.commit().map_err(failed)?;
     crate::diagnostic!(json!({"component":"delivery","kind":"ledger.imported",
         "from_file":imported.is_some(),"letters":ledger.letters.len(),
         "agents":ledger.agents.len(),"spawns":ledger.spawns.len(),
@@ -274,28 +308,28 @@ fn import(connection: &mut Connection, path: &Path) -> Result<Opened, String> {
 /// letters that changed and the rest row with the mark, in one transaction;
 /// a file with the mark is left as it is. A start cut short before it
 /// commits finds the file without the mark again.
-fn upgrade(connection: &mut Connection, path: &Path) -> Result<Opened, String> {
+fn upgrade(connection: &mut Connection) -> Result<Opened, String> {
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| failed(path, &error))?;
+        .map_err(failed)?;
     let rest: String = transaction
         .query_row("SELECT body FROM ledger WHERE only = 1", [], |row| {
             row.get(0)
         })
-        .map_err(|error| failed(path, &error))?;
-    let rest: Value = serde_json::from_str(&rest).map_err(|_| refused(path, "unreadable"))?;
+        .map_err(failed)?;
+    let rest: Value = serde_json::from_str(&rest).map_err(|_| "unreadable".to_owned())?;
     if rest["addressed"] == true {
         return Ok(Opened::Existing);
     }
-    let before = read_records(&transaction).map_err(|code| refused(path, &code))?;
+    let before = read_records(&transaction)?;
     let mut ledger = before.clone();
     upgraded(&mut ledger, false);
     let mut changes = Changes::between(&before, &ledger);
     changes.rest = Some(split(&ledger).0);
     changes
         .write(&transaction)
-        .map_err(|error| refused(path, error.code()))?;
-    transaction.commit().map_err(|error| failed(path, &error))?;
+        .map_err(|error| error.code().to_owned())?;
+    transaction.commit().map_err(failed)?;
     Ok(Opened::Upgraded)
 }
 
@@ -310,11 +344,14 @@ fn upgraded(ledger: &mut Ledger, imported: bool) {
 }
 
 /// `ledger`, an earlier build's, as an import or an upgrade keeps it: its
-/// letters addressed (`Ledger::address_letters`), each it ended finished at
-/// the time `kept`, the store's, gives it, which the start's clock set.
+/// letters addressed (`Ledger::address_letters`) and its waiting requests
+/// linked to their answers (`LedgerStore::fill_answers`), each it ended
+/// finished at the time `kept`, the store's, gives it, which the start's
+/// clock set.
 #[cfg(test)]
 pub(crate) fn as_upgraded(mut ledger: Ledger, kept: &Ledger) -> Ledger {
     ledger.address_letters(crate::runtime::hide_notice, 0);
+    super::mailbox::link_answers(&mut ledger, 0);
     for (letter, kept) in ledger.letters.iter_mut().zip(&kept.letters) {
         if letter.finished_at_unix_ms == Some(0) {
             letter.finished_at_unix_ms = kept.finished_at_unix_ms;
@@ -443,7 +480,7 @@ pub fn read_value(path: &Path) -> Result<Option<Value>, String> {
     if !path.exists() && !legacy_path(path).exists() {
         return Ok(None);
     }
-    let (store, _) = LedgerStore::open_file(path)?;
+    let (store, _) = LedgerStore::open_file(path, true)?;
     let unreadable = |_| "ledger_unavailable".to_owned();
     let rest: String = store
         .connection
@@ -486,7 +523,7 @@ pub fn write_value(path: &Path, value: &Value) -> Result<(), String> {
         }
         tables.push((table, keyed));
     }
-    let (mut store, _) = LedgerStore::open_file(path)?;
+    let (mut store, _) = LedgerStore::open_file(path, true)?;
     let transaction = store
         .connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -528,7 +565,7 @@ pub fn write_value(path: &Path, value: &Value) -> Result<(), String> {
 /// with every committed row, whatever its records hold: a migration keeps
 /// the original so before it rewrites it.
 pub fn copy(path: &Path, destination: &Path) -> Result<(), String> {
-    LedgerStore::open_file(path)?.0.copy_to(destination)
+    LedgerStore::open_file(path, true)?.0.copy_to(destination)
 }
 
 /// The tables of records, by the name of the ledger's list each holds.
@@ -652,6 +689,8 @@ struct Rest {
     human_turns: BTreeMap<String, HumanTurn>,
     #[serde(default)]
     core_starts: Vec<CoreStart>,
+    #[serde(default)]
+    owed_notices: OwedNotices,
 }
 
 impl Rest {
@@ -671,6 +710,7 @@ impl Rest {
             spawn_placement_revision,
             human_turns,
             core_starts,
+            owed_notices,
         } = self;
         Ledger {
             version,
@@ -685,6 +725,7 @@ impl Rest {
             core_starts,
             // The `seen` table's, read beside the row (`seen_rows`).
             status_seen: BTreeMap::new(),
+            owed_notices,
         }
     }
 }
@@ -702,6 +743,9 @@ struct RestRef<'a> {
     /// cores reads the row as it always did.
     #[serde(skip_serializing_if = "<[CoreStart]>::is_empty")]
     core_starts: &'a [CoreStart],
+    /// Left out while there is none, as `core_starts` is.
+    #[serde(skip_serializing_if = "OwedNotices::is_empty")]
+    owed_notices: &'a OwedNotices,
     /// Always true: the ledger's letters name the registrations they are
     /// between. A build before this one drops the mark when it writes the
     /// row again, and `upgrade` addresses its letters at the next open.
@@ -732,6 +776,7 @@ fn split(
         human_turns,
         core_starts,
         status_seen,
+        owed_notices,
     } = ledger;
     (
         RestRef {
@@ -742,6 +787,7 @@ fn split(
             spawn_placement_revision: *spawn_placement_revision,
             human_turns,
             core_starts,
+            owed_notices,
             addressed: true,
         },
         letters,
@@ -963,8 +1009,8 @@ fn refused(path: &Path, why: &str) -> String {
     "ledger_unavailable".into()
 }
 
-fn failed(path: &Path, error: &rusqlite::Error) -> String {
-    refused(path, code(error))
+fn failed(error: rusqlite::Error) -> String {
+    code(&error).to_owned()
 }
 
 #[cfg(test)]
@@ -1207,6 +1253,11 @@ mod tests {
             if *end == State::Pending {
                 letter.body = "body and the core's list".into();
                 letter.written = Some("body".len());
+            }
+            // A returned letter acknowledged by its sender keeps its returned
+            // state and its optional acknowledgement timestamp.
+            if matches!(end, State::NoRecipient | State::Expired) {
+                letter.return_acknowledged_at_unix_ms = Some(3);
             }
         }
         ledger.validate().unwrap();
@@ -1454,6 +1505,58 @@ mod tests {
         drop(store);
         let (_, reopened, _) = LedgerStore::open(&path).unwrap();
         assert_eq!(record(&reopened).said_at, Some(7), "kept on the disk");
+    }
+
+    /// A ledger an earlier build wrote, holding a request that waits on its
+    /// answer and a letter of the asked agent's to its asker still waiting
+    /// for the asker, opens with the letter linked as that request's answer
+    /// and the request's wait ended, still pending for the asked agent, and
+    /// keeps the link on the disk (docs/delivery/letters-while-working.md, A
+    /// letter from the agent it waits on).
+    #[test]
+    fn a_ledger_an_earlier_build_wrote_opens_with_its_waiting_requests_answered() {
+        let (_root, state) = state();
+        let path = hide_kit::layout::delivery_store(&state);
+        let (a, b) = (actor("w1:p1"), actor("w1:p2"));
+        let mut ledger = Ledger::default();
+        let asked = mailbox::send(&mut ledger, &a, &b, "ask", "which?", "request", None, 1)
+            .unwrap()
+            .id;
+        // As an earlier build wrote them: the request still waits and the
+        // progress letter names nothing.
+        let news = mailbox::send(&mut ledger, &b, &a, "news", "a.txt", "progress", None, 2)
+            .unwrap()
+            .id;
+        for letter in &mut ledger.letters {
+            letter.answers = None;
+            if letter.id == asked {
+                letter.waiting_answer = true;
+            }
+        }
+        ledger.validate().unwrap();
+        let (mut store, empty, _) = LedgerStore::open(&path).unwrap();
+        store.write(&empty, &ledger).unwrap();
+        drop(store);
+        let find = |ledger: &Ledger, id: &str| {
+            ledger
+                .letters
+                .iter()
+                .find(|letter| letter.id == id)
+                .cloned()
+                .unwrap()
+        };
+        let (_, opened, _) = LedgerStore::open(&path).unwrap();
+        assert_eq!(
+            find(&opened, &news).answers.as_deref(),
+            Some(asked.as_str())
+        );
+        let request = find(&opened, &asked);
+        assert!(!request.waiting_answer);
+        assert_eq!(request.state, ledger::State::Pending, "b still receives it");
+        assert!(opened.rings(&find(&opened, &news), |_| false));
+        assert!(opened.wakes(&find(&opened, &news), |_| false));
+        let (_, reopened, _) = LedgerStore::open(&path).unwrap();
+        assert_eq!(reopened, opened, "kept on the disk");
     }
 
     /// D-31: a write is the rows that changed. A ledger kept as it is writes

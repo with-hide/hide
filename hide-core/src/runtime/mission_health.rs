@@ -33,9 +33,6 @@ pub(super) const ATTENTION_LIMIT: usize = 16;
 /// How old a project's pull request read must be before a mission's ask
 /// reads it again (D-09).
 const MISSION_READ_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
-/// Mission notices one delivery pass claims (B5); the human notices of the
-/// ledger keep their own cap.
-const MISSION_NOTICE_LIMIT: usize = 8;
 /// What the last evaluation read, so a tick with nothing moved does
 /// nothing.
 #[derive(Default)]
@@ -55,14 +52,19 @@ pub(crate) struct HealthMadeFrom {
     made: bool,
 }
 
-impl PartialEq for HealthMadeFrom {
-    fn eq(&self, other: &Self) -> bool {
-        let ledger = match (&self.ledger, &other.ledger) {
+impl HealthMadeFrom {
+    fn same_ledger(&self, other: &Self) -> bool {
+        match (&self.ledger, &other.ledger) {
             (Some(left), Some(right)) => Arc::ptr_eq(left, right),
             (None, None) => true,
             _ => false,
-        };
-        ledger
+        }
+    }
+}
+
+impl PartialEq for HealthMadeFrom {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_ledger(other)
             && self.book_edit == other.book_edit
             && self.github_edit == other.github_edit
             && self.sleeping == other.sleeping
@@ -73,15 +75,21 @@ impl PartialEq for HealthMadeFrom {
     }
 }
 
-/// What the operator chose for a raised node (`mission_attention`).
+/// What the operator chose for a raised node, or on the safety net's card
+/// (`mission_attention`, mission-144 D4).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionAttentionPayload {
     pub(super) mission: String,
+    /// The node the choice is about; none for `hand_back`, which is about
+    /// the safety net's card as a whole.
+    #[serde(default)]
     pub(super) node: String,
     pub(super) action: OperatorAction,
-    /// The raise the choice was made on (its `since`); every choice but
-    /// `resume` names one.
+    /// What the choice was made on: a raise's `since`, a held row's
+    /// (`HeldNodeView::since_unix_ms`), or for `hand_back` the card's
+    /// (`SafetyNetView::since_unix_ms`). Every choice but `resume` from a
+    /// node's own panel names one.
     #[serde(default)]
     pub(super) since_unix_ms: Option<u64>,
 }
@@ -160,6 +168,7 @@ pub(super) fn raise_for(
     let attention = Attention {
         reason,
         pr,
+        repo: None,
         agent,
         key: mission.attention_seq,
         since_unix_ms: now,
@@ -180,6 +189,7 @@ pub(super) fn raise_for(
                 seq: mission.wake_seq,
                 node: key.to_owned(),
                 pr,
+                repo: None,
                 event: WakeEvent::Attention,
                 head: None,
                 to: None,
@@ -197,6 +207,7 @@ pub(super) fn raise_for(
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         );
     }
@@ -283,6 +294,7 @@ pub(super) fn ensure_raise_cells(mission: &mut Mission) -> bool {
                 seq: mission.wake_seq,
                 node,
                 pr,
+                repo: None,
                 event: WakeEvent::Attention,
                 head: None,
                 to: None,
@@ -298,6 +310,7 @@ pub(super) fn ensure_raise_cells(mission: &mut Mission) -> bool {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         );
     }
@@ -413,6 +426,7 @@ fn tell_warnings(mission: &mut Mission, now: u64) -> bool {
                 seq: mission.wake_seq + 1,
                 node: target.key.clone(),
                 pr: target.current_pr(),
+                repo: None,
                 event: WakeEvent::Warning,
                 head: None,
                 to: None,
@@ -428,6 +442,7 @@ fn tell_warnings(mission: &mut Mission, now: u64) -> bool {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             };
             // A full queue refuses the rest too; it is logged once a pass.
             if super::missions::push_wake(mission, wake).is_none() {
@@ -497,32 +512,49 @@ pub(super) fn closing_report(mission: &Mission) -> String {
 /// A node's change requests as the report names them: the first by its
 /// name (`PR #12`, `MR !12`), the rest by their labels after it.
 fn named_pulls(
-    unit: &dyn crate::code_host::CodeHost,
+    (unit, repo): (&dyn crate::code_host::CodeHost, Option<String>),
     numbers: impl IntoIterator<Item = u32>,
 ) -> String {
     let mut numbers = numbers.into_iter();
     let Some(first) = numbers.next() else {
         return String::new();
     };
-    std::iter::once(unit.change_request_name(first))
+    let first = match repo {
+        Some(repo) => format!("{repo} {}", unit.change_request_name(first)),
+        None => unit.change_request_name(first),
+    };
+    std::iter::once(first)
         .chain(numbers.map(|number| unit.number_label(number)))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
+/// The host and, where the mission works in more than one repository, the
+/// key of the repository a node's change requests are named by.
+pub(super) type UnitOf<'a> =
+    dyn Fn(Node<'_>) -> (&'static dyn crate::code_host::CodeHost, Option<String>) + 'a;
+
 /// The report Hide gives a mission it closed (B18): each node's result,
 /// its pull requests and its lines met, named as `unit`, the host of the
 /// mission's project, names them.
+#[cfg(test)]
 pub(super) fn closing_report_in(
     mission: &Mission,
-    unit: &dyn crate::code_host::CodeHost,
+    unit: &'static dyn crate::code_host::CodeHost,
 ) -> String {
+    closing_report_by(mission, &|_| (unit, None))
+}
+
+/// `closing_report_in` naming each node's change requests as `unit_of` says:
+/// its repository's host, and its repository's key where the mission works
+/// in more than one (PRD mission-multi-repo D-18, D-20).
+pub(super) fn closing_report_by(mission: &Mission, unit_of: &UnitOf<'_>) -> String {
     let mut lines = vec![format!(
         "Hide closed the mission: every node is done or dropped ({} nodes).",
         mission.nodes.len()
     )];
     for node in mission.nodes() {
-        let prs = named_pulls(unit, node.prs.iter().copied());
+        let prs = named_pulls(unit_of(node), node.prs.iter().copied());
         let met = node
             .criteria
             .iter()
@@ -536,7 +568,7 @@ pub(super) fn closing_report_in(
             .count();
         lines.push(format!(
             "- {} ({}): {}{}{}",
-            node.plan.title,
+            node.title(),
             node.key,
             node.status.as_str(),
             if prs.is_empty() {
@@ -564,7 +596,10 @@ pub(super) fn closing_report_in(
             )
         })
         .map(|node| {
-            let named = named_pulls(unit, super::mission_landing::open_pulls(node.state));
+            let named = named_pulls(
+                unit_of(node),
+                super::mission_landing::open_pulls(node.state),
+            );
             let pr = if named.is_empty() {
                 " · PR ".to_owned()
             } else {
@@ -575,7 +610,7 @@ pub(super) fn closing_report_in(
                 .operator_merge
                 .as_deref()
                 .map_or_else(String::new, |why| format!(" · {why}"));
-            format!("- {} ({}){pr}{why}", node.plan.title, node.key)
+            format!("- {} ({}){pr}{why}", node.title(), node.key)
         })
         .collect();
     if !left.is_empty() {
@@ -756,7 +791,15 @@ impl Runtime {
             self.drive_mission_cleanup(false);
             return rest_moved;
         }
+        if !self.missions.health_made.same_ledger(&made) {
+            self.worker_repository_inputs_changed();
+        }
         self.missions.health_made = made;
+        // A worker's repository a plain folder's node waits for is bound
+        // once the ledger reads again, whether or not a pull request read
+        // came with it (D-19, review S8).
+        let node = self.node.as_str().to_owned();
+        self.bind_worker_repositories(&node, now);
         let ids: Vec<String> = self
             .missions
             .book
@@ -778,6 +821,9 @@ impl Runtime {
         // A review's failure or a push moves a node's warnings now; the
         // quiet that only time makes is the minute decision's.
         changed |= self.warn_missions(now);
+        // A net that stands now tells its Conductor's parent, and one whose
+        // nodes are settled ends its episode.
+        changed |= self.drive_safety_net_parents(now);
         // A node this evaluation finished is looked at in the same pass.
         self.drive_mission_cleanup(true);
         changed | rest_moved
@@ -805,13 +851,13 @@ impl Runtime {
             let sleeping = self.mission_sleeping(mission, ledger.as_deref());
             let mut facts = self.health_facts(mission, ledger.as_deref(), &sleeping);
             let operator_waits = self.operator_waits(mission);
-            let seen =
-                self.stops_seen(mission, &mut facts.nodes, facts.pulls, &operator_waits, now);
-            let acts = warn_acts(mission, facts.pulls, &facts.nodes, &operator_waits, now);
+            let pulls = facts.pulls.clone();
+            let seen = self.stops_seen(mission, &mut facts.nodes, &pulls, &operator_waits, now);
+            let acts = warn_acts(mission, &facts.pulls, &facts.nodes, &operator_waits, now);
             error_stops.extend(
                 crate::mission_health::error_stops(
                     mission,
-                    facts.pulls,
+                    &facts.pulls,
                     &facts.nodes,
                     &operator_waits,
                 )
@@ -1028,7 +1074,7 @@ impl Runtime {
             let operator_waits = self.operator_waits(mission);
             let standing = crate::mission_health::stalls(
                 mission,
-                self.mission_pulls(mission),
+                &self.mission_pulls(mission),
                 cap_full,
                 &operator_waits,
                 &self.lines_now(mission),
@@ -1118,7 +1164,7 @@ impl Runtime {
                             .iter()
                             .filter(|pull| pull.own)
                             .filter(|pull| {
-                                pulls.is_some_and(|project| {
+                                pulls.of(node).is_some_and(|project| {
                                     project.pull_requests.iter().any(|listed| {
                                         listed.number == pull.number && listed.url == pull.url
                                     })
@@ -1167,7 +1213,7 @@ impl Runtime {
         &self,
         mission: &Mission,
         nodes: &mut [NodeFacts],
-        pulls: Option<&crate::model::GithubProjectSnapshot>,
+        pulls: &crate::mission_repos::RepoPulls<'_>,
         operator_waits: &[bool],
         now: u64,
     ) -> Vec<((String, String, String), u64)> {
@@ -1183,8 +1229,14 @@ impl Runtime {
                 fact.worker,
             );
             if !gone
-                && crate::mission_health::stopped_worker(mission, node, fact, pulls, operator_waits)
-                    .is_none()
+                && crate::mission_health::stopped_worker(
+                    mission,
+                    node,
+                    fact,
+                    pulls.of(node),
+                    operator_waits,
+                )
+                .is_none()
             {
                 continue;
             }
@@ -1429,7 +1481,7 @@ impl Runtime {
         let Some(mission) = self.missions.book.get(id) else {
             return false;
         };
-        let seen = self.pull_seen(mission, pr);
+        let seen = self.pull_seen(mission, mission.node_at(at), pr);
         let Some(mission) = self.missions.book.get_mut(id) else {
             return false;
         };
@@ -1583,6 +1635,7 @@ impl Runtime {
                 seq: mission.wake_seq,
                 node: key.clone(),
                 pr: Some(pr),
+                repo: None,
                 event: WakeEvent::Fix,
                 head: head.clone(),
                 to: Some(agent),
@@ -1598,6 +1651,7 @@ impl Runtime {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         );
         if pushed.is_none() {
@@ -1611,7 +1665,12 @@ impl Runtime {
         let node = &mut mission.nodes[at];
         node.woken
             .retain(|woken| !(woken.pr == pr && woken.why == why));
-        node.woken.push(Woken { pr, why, head });
+        node.woken.push(Woken {
+            pr,
+            repo: None,
+            why,
+            head,
+        });
         if !asleep {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.worker_told_conflict",
@@ -1660,8 +1719,11 @@ impl Runtime {
         let owing: Vec<&str> = owed.iter().map(|owe| owe.as_str()).collect();
         let act = act_key(
             &node,
+            // The node's own repository's pull request: its first, which
+            // names none in the key (`pr_key`, PRD mission-multi-repo D-7).
             &format!(
-                "ready:{pr}:{}:{}",
+                "ready:{}:{}:{}",
+                crate::missions::pr_key(None, pr),
                 short(Some(head.as_str())),
                 owing.join("+")
             ),
@@ -1728,7 +1790,7 @@ impl Runtime {
     /// the Conductor's close meets: waiting for the operator's merges while
     /// a pull request or branch is not in main, done otherwise. A refusal
     /// is raised on the node it names (B19).
-    fn hide_close(&mut self, id: &str, now: u64) -> bool {
+    pub(super) fn hide_close(&mut self, id: &str, now: u64) -> bool {
         let Some(mission) = self.missions.book.get(id) else {
             return false;
         };
@@ -1738,11 +1800,20 @@ impl Runtime {
         if self.missions.outside.destination_lost(id) {
             return false;
         }
-        let unit = self.mission_unit(mission);
+        // Each node's change requests in its repository's host's words, and
+        // named by its repository where the mission works in more than one
+        // (PRD mission-multi-repo D-18, D-20).
+        let named = mission.names_repositories();
+        let unit_of = |node: Node<'_>| {
+            (
+                self.node_unit(mission, &node.key),
+                named.then(|| super::mission_landing::node_repo_key(mission, node)),
+            )
+        };
         let report = mission
             .report
             .is_none()
-            .then(|| closing_report_in(mission, unit));
+            .then(|| closing_report_by(mission, &unit_of));
         let key = close_key(mission);
         let wake_key = key.clone();
         // The close, the refused close it settles, its letter and its
@@ -1767,6 +1838,7 @@ impl Runtime {
                         seq: mission.wake_seq,
                         node,
                         pr: None,
+                        repo: None,
                         event: WakeEvent::Closed,
                         head: None,
                         to: None,
@@ -1782,6 +1854,7 @@ impl Runtime {
                         opened_seq: None,
                         round: None,
                         owed: Vec::new(),
+                        handed_back: None,
                     },
                 );
                 vec![MissionEvent::new(now, EventKind::HideClosed)]
@@ -1883,9 +1956,10 @@ impl Runtime {
         if !mission.status.open() || !self.conductor_present(&mission.conductor.actor) {
             return refused("mission_not_conducted");
         }
+        let ledger = self.delivery_state().ok();
         if self
-            .mission_safety_net(mission, now)
-            .is_none_or(|net| !net.conductor_present)
+            .operator_safety_net(mission, ledger.as_deref(), now)
+            .is_none_or(|(net, _)| !net.conductor_present)
         {
             return refused("mission_handover_not_due");
         }
@@ -1932,6 +2006,9 @@ impl Runtime {
             return refused("mission_asks_nothing");
         }
         mission.put_away_unix_ms = Some(now);
+        // Put away, the net's episode ends: one that stands again tells the
+        // Conductor's parent again before the operator.
+        mission.net_parent = None;
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.put_away", "mission": id,
         }));
@@ -1962,6 +2039,9 @@ impl Runtime {
         payload: &MissionAttentionPayload,
         now: u64,
     ) -> Result<bool, String> {
+        if payload.action == OperatorAction::HandBack {
+            return self.mission_hand_back(payload, now);
+        }
         let decision = operator_decision(self.interface_language());
         let mission = self
             .missions
@@ -1979,15 +2059,43 @@ impl Runtime {
         let attention = node.attention.clone();
         // A choice made on a raise that has since gone, or been replaced,
         // is refused rather than applied to a node that no longer waits.
-        // The screen names a raise by when it reached whom it waits on.
+        // The screen names a raise by when it reached whom it waits on, and
+        // a row of the safety net's card by when that row's cell began,
+        // while the card stands for the operator with the node on it.
         let names_it = |attention: &crate::missions::Attention| {
             payload.since_unix_ms == Some(attention.since_unix_ms)
         };
-        if payload.action != OperatorAction::Resume && !attention.as_ref().is_some_and(names_it) {
+        let ledger = self.delivery_state().ok();
+        let held = crate::mission_health::held_of(mission, node)
+            .filter(|(_, since, _)| payload.since_unix_ms == Some(*since))
+            .filter(|_| {
+                self.operator_safety_net(mission, ledger.as_deref(), now)
+                    .is_some_and(|(net, _)| net.nodes.contains(&at))
+            });
+        let conductor = self.conductor_present(&mission.conductor.actor);
+        if let Some((reason, ..)) = held
+            && !attention.as_ref().is_some_and(names_it)
+        {
+            // Only what the card's row offers.
+            if !super::mission_net::held_choices(reason, conductor).contains(&payload.action) {
+                return Err("mission_attention_choice_refused".into());
+            }
+        } else if (payload.action != OperatorAction::Resume || payload.since_unix_ms.is_some())
+            // A raise row on the net's card names its raise as the node's
+            // panel does, so it shares the panel's rule: it stands while the
+            // raise does, whether or not the card still stands.
+            && !attention.as_ref().is_some_and(names_it)
+        {
             return Err("mission_attention_moved".into());
         }
+        // The cell the card's row lifts, on a node no raise holds.
+        let cell = match held {
+            Some((crate::mission_health::HeldReason::Cell(cell), ..)) if attention.is_none() => {
+                Some(cell)
+            }
+            _ => None,
+        };
         // Only a choice the raise offers now: the screen draws the same list.
-        let conductor = self.conductor_present(&mission.conductor.actor);
         if payload.action != OperatorAction::Resume
             && attention.as_ref().is_some_and(|attention| {
                 !attention
@@ -2000,6 +2108,8 @@ impl Runtime {
         }
         let mut events = Vec::new();
         let mut next = node.state.clone();
+        // The warning a lifted cell stood on, whose cell goes with it.
+        let mut lifted = None;
         // The nodes whose gate the choice goes past, passed through the
         // gate's own entry once the nodes are in the book.
         let mut gated = Vec::new();
@@ -2048,6 +2158,27 @@ impl Runtime {
                     next.finished_at_unix_ms = Some(now);
                 }
             }
+            OperatorAction::Resume if cell.is_some() => {
+                // 다시 진행 on a held cell lifts it, the node going on as it
+                // is (mission-144 D4): a stopped worker's warning goes, so
+                // its stop is timed again from the next judgment; a review
+                // round limit's warning goes with a fresh round budget, so
+                // the next check opens a round.
+                let limit = crate::mission_health::review_limit(mission);
+                let kind = match cell {
+                    Some(crate::mission_health::CellReason::WarningReviewFails) => {
+                        for line in &mut next.criteria {
+                            if line.budget_spent(limit) {
+                                line.fresh_budget();
+                            }
+                        }
+                        crate::missions::WarningKind::ReviewFails
+                    }
+                    _ => crate::missions::WarningKind::Stopped,
+                };
+                next.warnings.retain(|warning| warning.kind != kind);
+                lifted = Some(kind);
+            }
             OperatorAction::Resume => {
                 // The operator setting to work a node not at work goes past
                 // its start gate as their own word, as done goes past an end
@@ -2071,11 +2202,12 @@ impl Runtime {
                 if !mission.exempt {
                     next.ensure_ci_line(node.plan.kind);
                 }
-                if let Some(seen) = self.pull_seen(mission, pr) {
+                if let Some(seen) = self.pull_seen(mission, node, pr) {
                     super::missions::note_seen(&mut next, seen, now);
                 }
             }
             OperatorAction::Leave => {}
+            OperatorAction::HandBack => return Err("mission_attention_choice_refused".into()),
         }
         if payload.action != OperatorAction::Done {
             let mut event = MissionEvent::new(now, EventKind::Resolved).node(&next.key);
@@ -2115,8 +2247,15 @@ impl Runtime {
         }
         mission.updated_at_unix_ms = now;
         prune_attention_wakes(mission);
+        if let Some(kind) = lifted {
+            mission.wakes.retain(|wake| {
+                wake.node != payload.node
+                    || wake.event != WakeEvent::Warning
+                    || wake.warning != Some(kind)
+            });
+        }
         // The Conductor is told what the operator settled (B17).
-        if attention.is_some() || reopen {
+        if attention.is_some() || reopen || cell.is_some() {
             mission.wake_seq += 1;
             super::missions::push_wake(
                 mission,
@@ -2124,6 +2263,7 @@ impl Runtime {
                     seq: mission.wake_seq,
                     node: payload.node.clone(),
                     pr: attention.as_ref().and_then(|attention| attention.pr),
+                    repo: None,
                     event: WakeEvent::Resolved,
                     head: None,
                     to: None,
@@ -2139,10 +2279,17 @@ impl Runtime {
                     opened_seq: None,
                     round: None,
                     owed: Vec::new(),
+                    handed_back: None,
                 },
             );
         }
         self.record_mission_events(&payload.mission, events);
+        if lifted == Some(crate::missions::WarningKind::Stopped) {
+            // The worker's stop is timed again from the next judgment.
+            self.missions
+                .stop_clock
+                .retain(|(id, at, _), _| *id != payload.mission || *at != payload.node);
+        }
         // A gate gone past is the operator's answer from the card, passed
         // through the one entry every gate answer takes (PRD
         // mission-human-gate D-21), which records it and tells the Conductor.
@@ -2151,7 +2298,7 @@ impl Runtime {
                 &payload.mission,
                 &key,
                 super::mission_gates::GateAnswer::Past,
-                crate::mission_criteria::GateVia::Card,
+                (crate::mission_criteria::GateVia::Card, None),
                 decision,
                 now,
             ) {
@@ -2181,8 +2328,15 @@ impl Runtime {
         if !mission.status.open() {
             return;
         }
-        let due = (mission.device_id.clone(), mission.project.clone());
-        self.missions.reads_due.insert(due);
+        // Each repository the mission works in is read again (PRD
+        // mission-multi-repo D-9).
+        let due: Vec<(String, String)> = mission
+            .repositories()
+            .into_iter()
+            .filter(|repository| repository.git)
+            .map(|repository| (mission.device_id.clone(), repository.root))
+            .collect();
+        self.missions.reads_due.extend(due);
         self.drain_mission_reads(std::time::Instant::now());
     }
 
@@ -2239,91 +2393,6 @@ impl Runtime {
         for id in ids {
             self.ask_mission_pulls(&id);
         }
-    }
-
-    /// Claims the notices for what waits on the operator on a mission's own
-    /// 내 차례 row (B5): a raise only the operator settles, and a mission's
-    /// safety net as it comes up, once for the raises it holds (no held raise
-    /// told before). Each is told once, marked in the book before any channel
-    /// runs, so a restart never tells it again; the rest wait for the next
-    /// pass past the cap.
-    pub(crate) fn claim_mission_notices(&mut self) -> Vec<crate::delivery::worker::HumanNotice> {
-        use crate::delivery::worker::{HumanNotice, HumanNoticeKind};
-        let now = super::memory::now_ms();
-        // Per claim, the mission and the nodes it tells of, the first named.
-        let mut claims: Vec<(usize, Vec<usize>, &'static str)> = Vec::new();
-        // A standing net owns one notice. A new raise inherits that notice
-        // before an earlier raise can leave it, even if this pass is capped.
-        let mut inherited = Vec::new();
-        for (at, mission) in self.missions.book.missions.iter().enumerate() {
-            // A mission an external tool keeps tells the operator nothing;
-            // what it holds unannounced is told once the tool lets go of it
-            // (PRD hide-external-control B30, D-14).
-            if !mission.status.asks()
-                || self.mission_stale(mission)
-                || self.mission_tool(mission).is_some_and(|tool| tool.owns)
-            {
-                continue;
-            }
-            for (index, node) in mission.nodes().enumerate() {
-                if claims.len() == MISSION_NOTICE_LIMIT {
-                    break;
-                }
-                let waits = node.attention.as_ref().is_some_and(|attention| {
-                    attention.reason.operator_first() && !attention.notified
-                });
-                if waits {
-                    claims.push((at, vec![index], "mission.attention_noticed"));
-                }
-            }
-            let Some(net) = self.mission_safety_net(mission, now) else {
-                continue;
-            };
-            let told = net
-                .nodes
-                .iter()
-                .any(|&index| crate::mission_health::held_notified(mission, index));
-            if told {
-                for index in net.nodes {
-                    if !crate::mission_health::held_notified(mission, index) {
-                        inherited.push((at, index));
-                    }
-                }
-            } else if claims.len() < MISSION_NOTICE_LIMIT {
-                claims.push((at, net.nodes, "mission.safety_net_noticed"));
-            }
-        }
-        if claims.is_empty() && inherited.is_empty() {
-            return Vec::new();
-        }
-        for (at, index) in inherited {
-            crate::mission_health::mark_held_notified(&mut self.missions.book.missions[at], index);
-        }
-        let mut notices = Vec::new();
-        for (at, nodes, kind) in claims {
-            let mission = &mut self.missions.book.missions[at];
-            let Some(&first) = nodes.first() else {
-                continue;
-            };
-            for &index in &nodes {
-                crate::mission_health::mark_held_notified(mission, index);
-            }
-            let node = mission.node_at(first);
-            crate::diagnostic!(json!({
-                "component": "missions", "kind": kind,
-                "mission": mission.id, "node": node.key, "nodes": nodes.len(),
-                "reason": node.attention.as_ref().map(|attention| attention.reason.as_str()),
-            }));
-            notices.push(HumanNotice {
-                id: mission.id.clone(),
-                actor: mission.conductor.actor.clone(),
-                kind: HumanNoticeKind::MissionAttention,
-                recipient: mission.blueprint.title.clone(),
-                about: node.plan.title.clone(),
-            });
-        }
-        self.save_missions();
-        notices
     }
 
     /// The mission's safety net now (`mission_health::safety_net`), as every
@@ -2392,13 +2461,18 @@ impl Runtime {
     /// carry the mission's nodes, not what the Conductor owes on a raise. A
     /// sleeping Conductor rests. False while its device does not answer; the
     /// row read is its pane's, which `conductor_present` holds to its
-    /// session.
+    /// session. A Hide Bot thread Conductor rests while no turn of its runs
+    /// (PRD bot-thread-conductor D-13): it has no row, and waiting for a
+    /// seat, a sign-in or the operator's stop is no turn.
     pub(super) fn conductor_rests(&self, mission: &Mission) -> bool {
         let actor = &mission.conductor.actor;
-        if !mission.status.open()
-            || !self.conductor_present(actor)
-            || !self.device_answers(&actor.device_id)
-        {
+        if !mission.status.open() || !self.conductor_present(actor) {
+            return false;
+        }
+        if let Some(thread) = self.conductor_thread(actor) {
+            return self.desk_conductor_rests(thread);
+        }
+        if !self.device_answers(&actor.device_id) {
             return false;
         }
         self.agent_row(&actor.pane_id).is_some_and(|row| {
@@ -2507,7 +2581,7 @@ impl Runtime {
                         && (crate::mission_health::quiet_waits(
                             mission,
                             node,
-                            self.mission_pulls(mission),
+                            self.mission_pulls(mission).of(node),
                             &self.operator_waits(mission),
                         ) == Some(true)
                             || node.warnings.iter().any(|warning| {

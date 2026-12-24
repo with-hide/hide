@@ -7,18 +7,25 @@ import type { AgentScope } from "./agentScope";
 
 import { addressUrl } from "./browserViews";
 import { checkoutPlaces } from "./navigation";
-import { deviceConnected, frontDeviceId, localDeviceId } from "./devices";
+import { frontDeviceId, localDeviceId } from "./devices";
 import type { TFunction } from "i18next";
 import { statusText } from "./agentStatus";
 import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import { PR_LOOK } from "./prMark";
 import { machineName, ownMachineName, windowDeviceId, windowFirst, wslPlace } from "./screenMachine";
-import { listedWorkspaces, type AgentRow, type Checkout, type DeskThreadAsk, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
+import { pauseReasonText, scheduleText } from "./automationWords";
+import type { InterfaceLanguage } from "./i18n/locale";
+import { listedWorkspaces, type AgentRow, type AutomationsSection, type Checkout, type DeskBot, type DeskThreadAsk, type DeskThreadRow, type DeskThreadsSection, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
+import { deskAskLine } from "./ownAsks";
 import { workKey } from "./sessionWork";
 import { missionCounts } from "./missions";
 import { askSubjectText } from "./askSubject";
 import { pullLabel } from "./codeHost";
+import { botTileDot, botTiles, botsOf, HIDE_FACE, rowBot } from "./deskBots";
+import { threadStateWord } from "./deskThreads";
+import type { DeskSection } from "./snapshot";
+import type { Notices } from "./notices";
 import { peerReasonKey, type PeerRow } from "./guestWork";
 
 /** The header an entry is drawn under: one per kind of thing; `label` is the catalog key the palette translates where it draws the header. */
@@ -31,20 +38,18 @@ const PROJECTS_GROUP: SearchGroup = { id: "projects", label: "overview.projects"
 const CHECKOUTS_GROUP: SearchGroup = { id: "checkouts", label: "search.group.checkouts" };
 const DEVICES_GROUP: SearchGroup = { id: "devices", label: "search.group.devices" };
 /** The one command ⌘K keeps. */
-const COMMANDS_GROUP: SearchGroup = { id: "commands", label: "search.group.commands" };
+export const COMMANDS_GROUP: SearchGroup = { id: "commands", label: "search.group.commands" };
 export const GITHUB_GROUP: SearchGroup = { id: "github", label: "search.group.github" };
 export const SESSIONS_GROUP: SearchGroup = { id: "sessions", label: "sessionWork.sessions" };
-/** Desk's ⌘K lists the missions beside sessions and pull requests (PRD desk-2-ui B39); no other screen's does. */
-const MISSIONS_GROUP: SearchGroup = { id: "missions", label: "kind.mission" };
-const NEEDS_YOU_GROUP: SearchGroup = { id: "needs-you", label: "work.group.needs_you" };
-/** The Related list's own header; an entry in it keeps its kind's group for search. */
-export const RELATED_GROUP: SearchGroup = { id: "related", label: "search.group.related" };
-/** The empty query's second header: the checkouts last brought to the front (PRD cmdk-recent). */
+const MISSIONS_GROUP: SearchGroup = { id: "missions", label: "search.group.missions" };
+const AUTOMATIONS_GROUP: SearchGroup = { id: "automations", label: "search.group.automations" };
+export const NEEDS_YOU_GROUP: SearchGroup = { id: "needs-you", label: "work.group.needs_you" };
 export const RECENT_GROUP: SearchGroup = { id: "recent", label: "search.group.recent" };
-/** How many Recent rows ⌘K shows; the core keeps ten so the exclusions still leave five. */
-export const RECENT_SHOWN = 5;
+export const BOTS_GROUP: SearchGroup = { id: "bots", label: "search.group.bots" };
+export const FRONT_PROJECT_GROUP: SearchGroup = { id: "front-project", label: "search.group.frontProject" };
+const THREADS_GROUP: SearchGroup = { id: "threads", label: "search.group.threads" };
 
-type EntryKind = "agent" | "session" | "project" | "checkout" | "device" | "issue" | "pr" | "command" | "mission" | "thread";
+type EntryKind = "agent" | "session" | "project" | "checkout" | "device" | "issue" | "pr" | "command" | "mission" | "thread" | "bot" | "automation";
 
 /** A colour family for a state; the palette maps each to a token class. */
 export type Tone = "working" | "attention" | "done" | "open" | "pending" | "failed" | "muted";
@@ -77,8 +82,20 @@ export type SearchEntry = {
   taskKey?: string;
   /** A mission row's mission. */
   missionId?: string;
-  /** A bot thread that asks the operator, and its bot: activating it opens the thread with the keyboard in its reply box. */
-  thread?: { number: number; bot: string | null };
+  automationId?: string;
+  bot?: Pick<DeskBot, "id" | "default" | "name" | "look" | "photo">;
+  botDot?: ReturnType<typeof botTileDot>;
+  /** A bot's lasting conversation, which 이어서 lists as the bot's own row. */
+  conversation?: DeskThreadRow;
+  thread?: { number: number; bot: string; reply?: boolean; row?: DeskThreadRow };
+  /** The first-post excerpt participates in search but is shown only in the preview. */
+  searchText?: string;
+  /** When the operator last asked something of it themselves (a session's or a bot thread's), which 이어서 lists by. */
+  askedAt?: number;
+  /** The time drawn at the row's end. */
+  at?: number;
+  /** The delegated sessions the operator asked something of, folded into this row. */
+  foldedChildren?: number;
   /** Where a pull request or issue lives on GitHub; a result the core searched is opened there. */
   url?: string | null;
   /** `owner/repo` of a GitHub search result. */
@@ -97,12 +114,12 @@ export type SearchEntry = {
   prState?: PrState;
   /** The row of a relation list: how deep it nests and what it is to the thing in front. */
   depth?: number;
-  tag?: "here" | "parent";
-  /** The commands ⌘K keeps. */
-  command?: "start_agent" | "open_url";
+  tag?: "parent";
+  /** The commands ⌘K keeps; `more` folds and unfolds the rest of its group. */
+  command?: "start_agent" | "open_url" | "more";
   /** A GitHub search result: its row is opened on GitHub, never in Hide. */
   external?: boolean;
-  /** A Recent row of a device that is not connected: drawn dimmed, found by arrows, and ↵ does nothing (PRD cmdk-recent D-11). */
+  /** A row that cannot be opened here: drawn dimmed, found by arrows, and ↵ does nothing. */
   dimmed?: boolean;
 };
 
@@ -135,11 +152,11 @@ export function fuzzyScore(candidate: string, query: string): number | null {
 }
 
 /** `Start an agent…` opens the start panel on every screen, and is how a browser tab reaches it, where ⌘N is the browser's (PRD home-device-rail D-21). */
-function startAgentEntry(t: TFunction<"translation">): SearchEntry {
+export function startAgentEntry(t: TFunction<"translation">, compact = false): SearchEntry {
   return {
     id: "command:start-agent",
-    title: t("search.startAgent"),
-    subtitle: t("search.startAgentSubtitle"),
+    title: t(compact ? "search.newSession" : "search.startAgent"),
+    subtitle: compact ? "" : t("search.startAgentSubtitle"),
     kind: "command",
     group: COMMANDS_GROUP,
     command: "start_agent",
@@ -226,6 +243,7 @@ export function agentEntry(scope: SearchDevice, agent: AgentRow, place: string |
     deviceId: scope.device.id,
     chip: deviceChip(scope, front),
     agent,
+    askedAt: agent.request?.request?.sender.kind === "operator" ? agent.request.request.at_unix_ms : undefined,
     status: agentStatus(agent, t),
   };
 }
@@ -286,51 +304,6 @@ export function checkoutEntry(scope: SearchDevice, workspace: Workspace, checkou
     workspace,
     checkout,
   };
-}
-
-/**
- * ⌘K's Recent rows (PRD cmdk-recent B1-B5, B9, B10): the core's recent
- * checkouts, newest first, without the ones in `shown` (the checkout in front
- * and every checkout Related lists), at most `RECENT_SHOWN`. A checkout of a
- * connected device is its live row, so a rename or a new branch reads as it is
- * now; one a connected catalog no longer lists is gone and is not drawn; one
- * of a device that is not connected is a dimmed row drawn from the names the
- * record kept, because that device has no catalog to read.
- */
-export function recentEntries(rest: SnapshotRest | null, shown: ReadonlySet<string>): SearchEntry[] {
-  const records = rest?.ui_state?.recent_checkouts;
-  if (!rest || !records?.length) return [];
-  const front = frontDeviceId(rest);
-  const scopes = searchDevices(rest);
-  const entries: SearchEntry[] = [];
-  for (const record of records) {
-    if (entries.length === RECENT_SHOWN) break;
-    if (shown.has(record.checkout_id)) continue;
-    const scope = scopes.find((candidate) => candidate.device.id === record.device_id);
-    if (!scope) continue;
-    if (!deviceConnected(rest, scope.device.id)) {
-      entries.push({
-        id: `checkout:${record.checkout_id}`,
-        title: record.branch,
-        subtitle: record.project_name,
-        kind: "checkout",
-        group: RECENT_GROUP,
-        deviceId: record.device_id,
-        checkoutId: record.checkout_id,
-        chip: deviceChip(scope, front),
-        dimmed: true,
-      });
-      continue;
-    }
-    for (const workspace of scope.workspaces) {
-      const checkout = workspace.checkouts.find((candidate) => candidate.id === record.checkout_id);
-      if (checkout) {
-        entries.push({ ...checkoutEntry(scope, workspace, checkout, front, true), group: RECENT_GROUP });
-        break;
-      }
-    }
-  }
-  return entries;
 }
 
 export function pullRequestEntry(scope: SearchDevice, workspace: Workspace, pr: PullRequest, front: string, t: TFunction<"translation">): SearchEntry {
@@ -457,35 +430,101 @@ export function searchEntries(rest: SnapshotRest | null, t: TFunction<"translati
   return entries;
 }
 
-/** The missions the core keeps, as Desk's ⌘K rows (B39): the title, its progress and project. */
+/** The missions the core keeps, as ⌘K rows on every screen: the title, its progress and project, and the device's chip when it is not in front. */
 export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
+  const front = frontDeviceId(rest);
+  const devices = rest ? searchDevices(rest) : [];
   return (rest?.missions?.items ?? []).map((mission) => {
     const { done, total } = missionCounts(mission);
+    const scope = devices.find((device) => device.device.id === mission.device_id);
     return {
       id: `mission:${mission.id}`,
       title: mission.title,
-      subtitle: `${done}/${total} · ${mission.project}`,
+      subtitle: `${done}/${total} · ${mission.bot_folder_name ?? mission.project}`,
       kind: "mission",
       group: MISSIONS_GROUP,
       missionId: mission.id,
       deviceId: mission.device_id,
+      chip: scope ? deviceChip(scope, front) : undefined,
     };
   });
 }
 
-/**
- * The bot threads that ask the operator, as ⌘K's 내 차례 rows (letter 55650, review round 1 C6): the thread's title,
- * then its bot and what it asks as the sidebar's line says it (`line`), each leading the list as the sidebar's do.
- */
-export function threadAskEntries(asks: readonly DeskThreadAsk[], line: (ask: DeskThreadAsk) => string): SearchEntry[] {
-  return asks.map((ask) => ({
-    id: `thread:${ask.thread}`,
-    title: ask.title,
-    subtitle: line(ask),
-    kind: "thread",
-    group: NEEDS_YOU_GROUP,
-    thread: { number: ask.thread, bot: ask.bot ?? null },
+/** The automations of this window's core, found by name: its schedule under it, and why it is paused at its end. */
+export function automationEntries(section: AutomationsSection | null, language: InterfaceLanguage, t: TFunction<"translation">): SearchEntry[] {
+  return (section?.items ?? []).map((automation) => ({
+    id: `automation:${automation.id}`,
+    title: automation.name,
+    subtitle: scheduleText(automation.reads_as, language, t),
+    kind: "automation",
+    group: AUTOMATIONS_GROUP,
+    automationId: automation.id,
+    status: automation.paused ? { tone: "muted", label: pauseReasonText(automation.paused.reason, t) } : undefined,
   }));
+}
+
+/** A bot thread's state at its row's end, in the words its other lists use; a reply not read yet says so. */
+function threadStatus(row: DeskThreadRow, t: TFunction<"translation">): EntryStatus {
+  if (row.state === "done" && row.unread) return { tone: "done", label: t("desk.list.unread") };
+  return { tone: THREAD_TONE[row.state], label: threadStateWord(row.state, row.wait, t) };
+}
+
+const THREAD_TONE: Record<DeskThreadRow["state"], Tone> = { asking: "attention", thinking: "working", working: "working", waiting: "muted", stopped: "failed", done: "muted" };
+
+/** A bot's lasting conversation as a row that opens it: the bot's name and face, and that it is its conversation rather than one of its threads. */
+export function conversationEntry(room: SearchEntry, row: DeskThreadRow, t: TFunction<"translation">): SearchEntry {
+  return {
+    id: `thread:${row.number}`,
+    kind: "thread",
+    group: THREADS_GROUP,
+    title: room.title,
+    subtitle: t("search.botConversation"),
+    bot: room.bot,
+    thread: { number: row.number, bot: rowBot(row), row },
+    askedAt: row.operator_at_unix_ms,
+    status: threadStatus(row, t),
+  };
+}
+
+export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection | null, notices: Notices, t: TFunction<"translation">): SearchEntry[] {
+  const bots: readonly NonNullable<SearchEntry["bot"]>[] = desk.bots === undefined ? [HIDE_FACE] : botsOf(desk);
+  const tiles = new Map(botTiles(bots, threads, notices).map((tile) => [tile.bot.id, { bot: tile.bot, dot: botTileDot(tile) }]));
+  const rooms: SearchEntry[] = [...tiles].map(([id, { bot, dot }]) => ({
+    id: `bot:${id}`,
+    kind: "bot",
+    group: BOTS_GROUP,
+    title: bot.name,
+    subtitle: "",
+    bot,
+    botDot: dot,
+    conversation: threads?.bots?.find((one) => one.bot === id)?.conversation ?? undefined,
+  }));
+  if (!threads) return rooms;
+  const asks = new Map(threads.asks.map((ask) => [ask.thread, ask]));
+  const rows = new Map<number, DeskThreadAsk | DeskThreadRow>(asks);
+  for (const row of [...threads.rows, ...threads.live_rows, ...(threads.sources ?? [])]) rows.set(row.number, row);
+  const posts: SearchEntry[] = [...rows].map(([number, source]) => {
+    const row = "number" in source ? source : undefined;
+    const ask = asks.get(number);
+    const botId = rowBot(source);
+    const tile = tiles.get(botId);
+    const bot = tile?.bot ?? HIDE_FACE;
+    return {
+      id: `thread:${number}`,
+      kind: "thread",
+      group: THREADS_GROUP,
+      title: `#${number} ${source.title}`,
+      subtitle: bot.name,
+      number,
+      bot,
+      botDot: tile?.dot,
+      thread: { number, bot: botId, reply: ask !== undefined, row },
+      askedAt: row?.operator_at_unix_ms,
+      status: row ? threadStatus(row, t) : undefined,
+      searchText: [row?.text, ask ? deskAskLine(ask, t) : undefined].filter(Boolean).join("\n"),
+    };
+  });
+  return [...rooms, ...posts];
 }
 
 /** The digits of `273` or a hash-prefixed `273`, which name an issue or a pull request, else null. */
@@ -519,29 +558,75 @@ function paneIdMatches(entries: SearchEntry[], query: string): SearchEntry[] {
  * match, each as its own row (PRD B12), then the agents the core links to a
  * pull request of that number; the other rows must hold the digits.
  */
-export function filterEntries(entries: SearchEntry[], query: string, limit = 80): SearchEntry[] {
+export function filterEntries(entries: SearchEntry[], query: string): SearchEntry[] {
   const trimmed = query.trim();
   const needle = trimmed.toLowerCase();
-  if (!needle) return entries.slice(0, limit);
+  if (!needle) return entries;
   const number = numberQuery(needle);
-  const exact = [
-    ...(trimmed.includes(":") ? paneIdMatches(entries, trimmed) : []),
-    ...(number === null ? [] : [...entries.filter((entry) => entry.kind === "issue" && entry.number === number), ...entries.filter((entry) => entry.kind === "pr" && entry.number === number), ...entries.filter((entry) => agentHasPr(entry, number))]),
-  ];
+  const exact = exactMatches(entries, trimmed);
   const taken = new Set(exact);
   const digits = number === null ? null : String(number);
   const scored = entries
     .filter((entry) => !taken.has(entry))
     .map((entry) => {
-      const text = `${entry.title} ${entry.subtitle}`.toLowerCase();
-      return { entry, score: digits !== null && !text.includes(digits) ? null : fuzzyScore(text, needle) };
+      const text = (entry.kind === "thread" ? entry.title : `${entry.title} ${entry.subtitle}`).toLowerCase();
+      const firstPost = entry.searchText?.toLowerCase();
+      const score = (value: string) => digits !== null && !value.includes(digits) ? null : fuzzyScore(value, needle);
+      return { entry, score: score(text) ?? (firstPost === undefined ? null : score(firstPost)) };
     })
     .filter((row): row is { entry: SearchEntry; score: number } => row.score !== null);
   scored.sort((left, right) => right.score - left.score || left.entry.title.localeCompare(right.entry.title));
-  return [...exact, ...scored.map((row) => row.entry)].slice(0, limit);
+  return [...exact, ...scored.map((row) => row.entry)];
 }
 
-export type SearchSection = { group: SearchGroup; entries: SearchEntry[] };
+/** The rows a pane id or a number names exactly, in the order they lead the results; folding never hides one. */
+export function exactMatches(entries: SearchEntry[], query: string): SearchEntry[] {
+  const trimmed = query.trim();
+  const number = numberQuery(trimmed.toLowerCase());
+  return [
+    ...(trimmed.includes(":") ? paneIdMatches(entries, trimmed) : []),
+    ...(number === null ? [] : [...entries.filter((entry) => entry.kind === "issue" && entry.number === number), ...entries.filter((entry) => entry.kind === "pr" && entry.number === number), ...entries.filter((entry) => agentHasPr(entry, number)), ...entries.filter((entry) => entry.kind === "thread" && entry.number === number)]),
+  ];
+}
+
+export type SearchSection = { group: SearchGroup; entries: SearchEntry[]; heading?: string; caption?: string };
+
+/** How many results of one kind a typed query shows before the rest folds under `N개 더 보기`. */
+export const TYPED_ROWS = 4;
+
+/**
+ * A group's first `shown` rows, then one `N개 더 보기` row that unfolds the
+ * rest below it in place; the same row then reads `접기`. A group that fits
+ * draws no such row.
+ */
+export function foldSection(section: SearchSection, shown: number, expanded: boolean, t: TFunction<"translation">): SearchSection {
+  const more = section.entries.length - shown;
+  if (more <= 0) return section;
+  const row: SearchEntry = {
+    id: `more:${section.group.id}`,
+    kind: "command",
+    group: section.group,
+    command: "more",
+    title: expanded ? t("search.less") : t("search.more", { count: more }),
+    subtitle: "",
+  };
+  return { ...section, entries: [...section.entries.slice(0, shown), row, ...(expanded ? section.entries.slice(shown) : [])] };
+}
+
+/**
+ * A typed query's groups, each cut to its first `TYPED_ROWS` results so every
+ * kind that matched shows on one screen. A row the query names exactly
+ * (`exact`) leads its group, a GitHub result among them, and stays shown
+ * however many there are. The commands group is never folded.
+ */
+export function foldTypedSections(sections: SearchSection[], exact: ReadonlySet<string>, expanded: ReadonlySet<string>, t: TFunction<"translation">): SearchSection[] {
+  return sections.map((section) => {
+    if (section.group.id === COMMANDS_GROUP.id) return section;
+    const named = section.entries.filter((entry) => exact.has(entry.id));
+    const entries = [...named, ...section.entries.filter((entry) => !exact.has(entry.id))];
+    return foldSection({ ...section, entries }, Math.max(TYPED_ROWS, named.length), expanded.has(section.group.id), t);
+  });
+}
 
 /**
  * The ranked entries under their headers. A group stands where its best entry

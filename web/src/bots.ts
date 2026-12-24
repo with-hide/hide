@@ -1,8 +1,7 @@
 // How a bot looks (PRD Hide Bot 2 D-19): one of seven animals on one of
-// seven tile colours. An outside tool's bot (`hide bot request`) and a Hide
-// Bot whose look was never picked both read theirs from the name, so the
-// same bot looks the same on the rail, in Settings, on a pane head, in the
-// sidebar and on the phone; the core reads a Hide Bot's the same way
+// seven tile colours. A bot whose look was never picked reads it
+// from the name, so the same bot looks the same on the rail, in Settings,
+// on a pane head, in the sidebar and on the phone. The core reads the same look
 // (`DeskBotLook::of_name`). Every desktop surface draws it through `BotFace`
 // (`components/bot-mark.tsx`); the phone reads the same data from here.
 
@@ -13,11 +12,11 @@ import koala from "./assets/bots/koala.png";
 import otter from "./assets/bots/otter.png";
 import penguin from "./assets/bots/penguin.png";
 import rabbit from "./assets/bots/rabbit.png";
-import type { AccessMode, DeskAttachment, DeskBotLook, ToolWork } from "./snapshot";
+import type { DeskAttachment, DeskBotAnimal, DeskBotColor, DeskBotLook, ToolWork } from "./snapshot";
 
-/** In the core's order (`desk_bot_animal`, `desk_bot_color`), which the name's hash indexes. */
-export const BOT_ANIMALS = ["fox", "cat", "otter", "penguin", "rabbit", "frog", "koala"] as const;
-export const BOT_COLORS = ["slate", "coral", "teal", "lavender", "mustard", "sage", "charcoal"] as const;
+/** In the core's order (`DeskBotLook::ANIMALS`, `COLORS`), which the name's hash indexes. */
+export const BOT_ANIMALS = ["fox", "cat", "otter", "penguin", "rabbit", "frog", "koala"] as const satisfies readonly DeskBotAnimal[];
+export const BOT_COLORS = ["slate", "coral", "teal", "lavender", "mustard", "sage", "charcoal"] as const satisfies readonly DeskBotColor[];
 export type BotAnimal = (typeof BOT_ANIMALS)[number];
 export type BotColor = (typeof BOT_COLORS)[number];
 export type BotLook = DeskBotLook;
@@ -72,19 +71,9 @@ export function deskBotFace(bot: { default: boolean; name: string; look: BotLook
 }
 
 /**
- * A bot's mode as the screen names it: `own`, its own space, where it reaches
- * only the agents and missions it started, or `all`, where it also reaches the
- * workspaces the operator works in.
- */
-export type BotModeKind = AccessMode["kind"];
-export const BOT_MODES: readonly BotModeKind[] = ["own", "all"];
-
-/**
- * The 전체-mode bot that started an agent the operator now keeps, by its
- * name, or null: such a row carries `tool` only to name its starter
- * (`owns` false), while a bot in its own space keeps its work (`owns`).
+ * The connection that started an agent, by its name, or null: the row's
+ * `tool` only names its starter, since every connection's work is the operator's.
  */
 export function botStarter(row: { tool?: ToolWork | null } | null | undefined): string | null {
-  const tool = row?.tool;
-  return tool && !tool.owns ? tool.name : null;
+  return row?.tool?.name ?? null;
 }

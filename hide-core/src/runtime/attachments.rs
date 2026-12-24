@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::AsyncOperationSnapshot;
+use crate::recover::lock;
 use crate::terminal_attachments::{self as ingress, AttachmentFile};
 use hide_node_link::terminal::{AttachmentInputOutcome, TerminalControl};
 use std::sync::{
@@ -611,14 +612,16 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                if let Ok(mut runtime) = runtime.lock()
-                    && runtime
+                {
+                    let mut runtime = lock(&runtime);
+                    if runtime
                         .attachment
                         .as_ref()
                         .is_some_and(|pending| pending.operation.id == request_id)
-                {
-                    runtime.clear_attachment();
-                    runtime.sync_async_operations();
+                    {
+                        runtime.clear_attachment();
+                        runtime.sync_async_operations();
+                    }
                 }
                 context.notifier.notify();
             }) {
@@ -715,11 +718,9 @@ impl Runtime {
                     }
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut runtime) => {
-                        runtime.finish_attachment(&request_id, prepared.ok(), result)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut runtime = lock(&runtime);
+                    runtime.finish_attachment(&request_id, prepared.ok(), result)
                 };
                 let cleaned_cancellation = cancelled.load(Ordering::Acquire);
                 if clipboard && (cleaned_cancellation || remote_uploaded) {
@@ -730,9 +731,9 @@ impl Runtime {
                 }
                 // All I/O is finished before releasing worker ownership. An immediate
                 // retry is either admitted now or handed off here, even without a live tick.
-                let draining_cleanup = match runtime.lock() {
-                    Ok(mut runtime) => runtime.complete_attachment_worker(cleaned_cancellation),
-                    Err(_) => false,
+                let draining_cleanup = {
+                    let mut runtime = lock(&runtime);
+                    runtime.complete_attachment_worker(cleaned_cancellation)
                 };
                 // Drop already owns this worker's JoinHandle. Complete any cancellation
                 // that arrived after the first check here, never in an unjoined child.
@@ -919,6 +920,12 @@ mod tests {
     use hide_node_link::terminal::TerminalReport;
     const ID: &str = "01234567-0123-0123-0123-0123456789ab";
     const OTHER_ID: &str = "01234567-0123-0123-0123-0123456789ac";
+    /// A staged file of this machine, absolute as this system judges it.
+    const STAGED: &str = if cfg!(windows) {
+        "C:/state/attachments/image.png"
+    } else {
+        "/state/attachments/image.png"
+    };
 
     fn runtime() -> Runtime {
         let folder = tempfile::tempdir().unwrap();
@@ -1045,11 +1052,8 @@ mod tests {
                 .unwrap()
                 .contains("20 MiB")
         );
-        runtime.finish_attachment(ID, None, Ok(vec!["/remote/private/image.png".to_owned()]));
-        assert_eq!(
-            delivered(&terminals),
-            [["\"/remote/private/image.png\"".to_owned()]]
-        );
+        runtime.finish_attachment(ID, None, Ok(vec![STAGED.to_owned()]));
+        assert_eq!(delivered(&terminals), [[format!("\"{STAGED}\"")]]);
         assert!(written(&mut runtime, ID));
         assert!(runtime.attachment.is_none());
         // A written paste is released too, so the router forgets which node
@@ -1082,7 +1086,7 @@ mod tests {
                 .unwrap()
                 .contains("64 KiB")
         );
-        runtime.finish_attachment(ID, None, Ok(vec!["/remote/file.png".to_owned()]));
+        runtime.finish_attachment(ID, None, Ok(vec![STAGED.to_owned()]));
         assert!(delivered(&terminals).is_empty());
         assert!(!runtime.attachment.as_ref().unwrap().operation.retryable);
     }
@@ -1159,7 +1163,7 @@ mod tests {
         };
         clocks(&mut runtime);
         begin(&mut runtime, ID, "pane-one");
-        runtime.finish_attachment(ID, None, Ok(vec!["/remote/file.png".to_owned()]));
+        runtime.finish_attachment(ID, None, Ok(vec![STAGED.to_owned()]));
         assert!(written(&mut runtime, ID));
         let (input, submit) = clocks(&mut runtime);
         assert!(input > 0 && submit == 0, "pasted text is an unsent draft");
@@ -1248,8 +1252,6 @@ mod tests {
         (runtime, terminals)
     }
 
-    const STAGED: &str = "/state/attachments/image.png";
-
     /// Issue 735: a drop reached the core 3 ms before the pane's first
     /// session was requested, failed as unavailable, and nothing was pasted.
     /// The paste now waits for that session and is written to it, whichever
@@ -1287,7 +1289,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(
                 deliveries,
-                [(3, vec!["\"/state/attachments/image.png\"".to_owned()])],
+                [(3, vec![format!("\"{STAGED}\"")])],
                 "files_first={files_first}"
             );
             assert!(written(&mut runtime, ID));

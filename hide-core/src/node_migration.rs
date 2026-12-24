@@ -1048,7 +1048,7 @@ pub const KEYS: &[(&str, &str, Mechanism, Moves)] = &[
     ),
     (
         LINKS,
-        "meta listed_at and listed_at:<device>, pr_issues.issue `local:<root>#n`, paths and cwds",
+        "meta listed_at, refused_since and each :<device>, pr_issues.issue `local:<root>#n`, paths and cwds",
         Mechanism::Owned,
         Moves::Whole,
     ),
@@ -1121,6 +1121,14 @@ pub const KEYS: &[(&str, &str, Mechanism, Moves)] = &[
         Mechanism::Rewritten,
         Moves::Device,
     ),
+    // A node's check folder on another machine in a repository after its
+    // first (PRD mission-multi-repo D-14).
+    (
+        MISSIONS,
+        "/missions/*/nodes/*/more/*/remote_folder/0",
+        Mechanism::Rewritten,
+        Moves::Device,
+    ),
     (
         MISSIONS,
         "/missions/*/handover/from/device_id",
@@ -1167,6 +1175,7 @@ pub const UNBOUND: &[&str] = &[
     "host-id",
     "mobile.json",
     "phones.json",
+    "mobile-views.json",
     hide_kit::layout::ACCESS_STORE,
     hide_kit::layout::AUTOMATIONS_STORE,
     "pane-capabilities",
@@ -2403,7 +2412,8 @@ mod tests {
                     "actor": {"pane_id": "w1:p1", "name": "conductor", "kind": "claude", "device_id": NODE},
                     "session": {"device_id": NODE, "agent": "claude", "session_id": "s"},
                 },
-                "nodes": [{"key": "a", "remote_folder": ["mini", "/srv/p"]}],
+                "nodes": [{"key": "a", "remote_folder": ["mini", "/srv/p"],
+                           "more": [{"repo": "lib", "remote_folder": ["mini", "/srv/lib"]}]}],
                 "handover": {"token": "0123456789abcdef", "at_unix_ms": 1, "from": {
                     "pane_id": "w1:p1", "name": "conductor", "kind": "claude", "device_id": NODE,
                 }},
@@ -2685,6 +2695,8 @@ mod tests {
         "right_panel_section",
         "sidebar_lens",
         "task_view",
+        "task_pr_only",
+        "sidebar_sections",
         "practice",
         "practice_invite_closed",
         "focus_from_engine",
@@ -2708,7 +2720,6 @@ mod tests {
         "first_run",
         "first_run_choices",
         "desktop_notifications",
-        "desktop_notifications_done",
         "screen_intros_seen",
         "sidebar_width",
         "font_size",

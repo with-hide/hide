@@ -23,7 +23,7 @@ import { useShellStore } from "./store";
 export function PairLayer({ checkout, paneId, alone, paneWidth, covered, actions }: { checkout: Checkout; paneId: string; alone: boolean; paneWidth: number; covered: boolean; actions: Actions }) {
   const width = alone ? "100%" : paneWidth > 0 ? paneWidth : "50%";
   return (
-    <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-background" inert={covered} data-pair-layer={paneId} data-pair-alone={alone ? "true" : undefined}>
+    <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-pane-canvas" inert={covered} data-pair-layer={paneId} data-pair-alone={alone ? "true" : undefined}>
       <PairBand checkout={checkout} paneId={paneId} actions={actions} />
       <div className="min-h-0 flex-1" style={{ width }}>
         <PairPaneCanvas paneId={paneId} actions={actions} />

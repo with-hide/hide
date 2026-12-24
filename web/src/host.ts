@@ -9,9 +9,13 @@
 
 import type { RecordUpdate, ReleaseFeed, WhatsNewRecord } from "./releases";
 import { revealLabel, type RevealHost } from "./revealExternal";
-import { holdsFieldModifier, keySystemOf, type KeySystem } from "./shortcuts";
+import { holdsFieldModifier, keySystemOf, type Chord, type KeySystem } from "./shortcuts";
 import type { DisplayPreferences } from "./displayPreferences";
 import { remoteBridge, type RemoteWork, type RemoteWorkResult, type ShownGuestPane } from "./remoteView";
+import type { HideAskBridge } from "./hostAsk";
+import type { ExternalKind } from "./generated/snapshot";
+
+export type { ExternalKind } from "./generated/snapshot";
 
 export type HostKind = "browser" | "electron";
 
@@ -84,10 +88,18 @@ export type BrowserSync = {
    * has the core's tabs, so a reload lets go of nothing (PRD outside-path-in-hide B15).
    */
   external_grants?: string[];
+  /**
+   * The grants of the outside files this window draws now, which the host
+   * counts as seen and never puts to sleep; absent from an older shell.
+   */
+  external_shown?: string[];
 };
 
-/** `zoom_in`, `zoom_out` and `zoom_reset` step the page's zoom the way Chrome's ⌘= / ⌘- / ⌘0 do, without moving the keyboard. */
-export type BrowserCommand = "back" | "forward" | "reload" | "stop" | "focus" | "zoom_in" | "zoom_out" | "zoom_reset";
+/**
+ * `zoom_in`, `zoom_out` and `zoom_reset` step the page's zoom the way Chrome's ⌘= / ⌘- / ⌘0 do, without moving the keyboard.
+ * `address` moves the keyboard from the page, while it still holds it, to this shell, whose address field took the page's ⌘L.
+ */
+export type BrowserCommand = "back" | "forward" | "reload" | "stop" | "focus" | "address" | "zoom_in" | "zoom_out" | "zoom_reset";
 
 /** What the page itself says, which only the host can read. */
 export type BrowserPageState = {
@@ -109,7 +121,7 @@ export type BrowserPageState = {
 export type BrowserHostEvent =
   | { kind: "window-focus"; focused: boolean }
   /** `external` marks an outside file's page, whose address is a path the core never holds (PRD outside-path-in-hide). */
-  | { kind: "state"; workspace: string; id: string; load: number; state: BrowserPageState; external?: true }
+  | { kind: "state"; workspace: string; id: string; load: number; state: BrowserPageState; external?: true; /** A slot on screen shows the page now, so it has drawn; absent from an older host. */ shown?: boolean; /** How many loads its contents started, so a load faster than a report is still told; absent from an older host. */ loads?: number }
   /** Actual debugger ownership, scoped to `device_id + NUL + checkout_path`. */
   | { kind: "attached"; workspace: string; id: string; attached: boolean }
   /** The host unloaded the page (hidden and idle, or past its live-page cap); the core reports that load `unloaded` until it loads again. */
@@ -120,6 +132,8 @@ export type BrowserHostEvent =
   | { kind: "open-file"; workspace: string; id: string; root: string; path: string }
   /** The operator clicked or tabbed into the page. */
   | { kind: "focus"; workspace: string; id: string }
+  /** The operator pressed the page's address key (⌘L) in it: the page's address field takes it and asks for the keyboard with `address`; a shell with no such field leaves the page the keyboard. */
+  | { kind: "address"; workspace: string; id: string }
   | { kind: "cycle-input"; cycleId: number; workspace: string; id: string; type: "keyDown" | "keyUp"; key: string; code: string; control: boolean; alt: boolean; meta: boolean; shift: boolean }
   | { kind: "cycle-cancel"; cycleId: number; workspace: string; id: string };
 
@@ -136,8 +150,6 @@ export type BrowserBridge = {
 /** A path on this computer as the host found it: its physical path in the wire spelling (`/` between names, `C:/...` on Windows) and whether it is a folder; null when it does not exist. */
 export type ProbedPath = { real: string; kind: "file" | "directory" } | null;
 
-/** Which viewer an outside file opens in (PRD outside-path-in-hide D-02). */
-export type ExternalKind = "text" | "image" | "pdf" | "video" | "html";
 /** An outside file this window's host granted: never its path, which only `describe` gives this window. */
 export type ExternalGrant = { id: string; name: string; kind: ExternalKind };
 /** A granted file's read: its bytes, a text past the tab's size, or why it could not be read. */
@@ -154,10 +166,89 @@ export type ExternalBridge = {
   open(path: string, mode: "auto" | "source"): Promise<ExternalGrant | null>;
   /** The granted file's bytes, read from the disk now. */
   read(grant: string): Promise<ExternalRead>;
-  /** The granted file's path and kind for this window's badge; null when this window's host does not hold it. */
+  /** The granted file's path and kind for this window's badge, awake or asleep; null when this window's host does not hold it. */
   describe(grant: string): Promise<{ path: string; name: string; kind: ExternalKind } | null>;
-  /** Every grant the host holds now. */
+  /**
+   * The operator shows the file's tab: the host counts it seen and wakes an
+   * asleep file, judging it again as at its first open, or says why it cannot
+   * show it. Absent from an older host, whose files never sleep.
+   */
+  wake?(grant: string): Promise<ExternalWake>;
+  /** Every file the host remembers now, awake or asleep. */
   live(): Promise<string[]>;
+  /** Called with the grants of the files the host forgot, so the core closes their tabs; returns the unsubscribe. Absent from an older host. */
+  onForgot?(listener: (grants: string[]) => void): () => void;
+  /** Called with a file's name when an agent's open of it was refused because no more outside files can be open; returns the unsubscribe. Absent from an older host. */
+  onRefused?(listener: (name: string) => void): () => void;
+};
+
+/**
+ * Why a shown outside file cannot be shown (`ExternalFiles.wake` in
+ * `desktop/src/main/externalFiles.ts`): gone from its place, no longer a file
+ * its viewer shows, unreadable, no room to wake it, or not this host's.
+ */
+export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" | "gone";
+export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
+
+/**
+ * Ask with a hotkey's one switch and its chord, which the desktop app keeps (`ask-hotkey.json` in its profile,
+ * `desktop/src/main/ask/hotkey.ts`): whether the chord is this app's now, the chord as this system writes it and its
+ * keys, whether it is the operator's own rather than the default, and the chord another app holds when the last turn
+ * on or change of chord could not take it (null otherwise).
+ */
+export type AskHotkeyStatus = { on: boolean; chord: string; keys: Chord; custom: boolean; taken: string | null };
+
+export type AskHotkeyBridge = {
+  /** Delivers the status at once and on every change; never, where this app has no Ask with a hotkey (Linux). Returns the unsubscribe. */
+  onStatus(listener: (status: AskHotkeyStatus) => void): () => void;
+  set(on: boolean): void;
+  /** The operator's chord, or null for the default; the app checks it again and answers with a status. */
+  choose(chord: Chord | null): void;
+  /** While the page records a chord (true) the app lets its chord go, so the key pressed reaches the page; false when the recording ends. */
+  pause(paused: boolean): void;
+  /** `작은 창에서 이어가기`: the small window shows Hide & Peek conversation `thread` and unfolds with the keyboard; absent from an older host. */
+  continueIn?(thread: number): void;
+};
+
+/** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */
+export type AppNotesRow = { key: string; name: string; tries: number; lines: string[] };
+
+export type AppNotesBridge = {
+  /** Delivers every app with notes, the one learned about last first, at once and on every change; none while Ask with a hotkey is off. Returns the unsubscribe. */
+  onList(listener: (apps: AppNotesRow[]) => void): () => void;
+  /** Forgets one app by its key, or all of them with none; false when it could not be deleted. */
+  forget(key?: string): Promise<boolean>;
+};
+
+/** Why live on-device words are unavailable for this session; dictation continues with Whisper alone. */
+export type LiveSpeechUnavailableReason = "permission_denied" | "permission_not_determined" | "no_on_device_model" | "busy" | "unsupported" | "failed";
+
+/** An event from the host's on-device live-speech helper (macOS; docs/ui-behavior/voice-input.md). */
+export type LiveSpeechEvent =
+  | { kind: "ready"; session: string; locale: string }
+  | { kind: "partial"; session: string; text: string; epoch?: number }
+  | { kind: "unavailable"; session: string; reason: LiveSpeechUnavailableReason };
+
+/**
+ * Feeds the page's 16 kHz PCM16 dictation frames to the desktop host's on-device live-speech helper and receives live
+ * partial words while Whisper confirms each phrase. Absent in a plain browser tab and on systems without a local live
+ * recognizer.
+ */
+export type LiveSpeechBridge = {
+  /** Starts the helper and warms the authorized on-device recognizer for `language` when a voice box takes focus; never prompts for permission. */
+  prewarm?(language: string): void;
+  /** Begins a live-speech session for `session` in BCP 47 `language` (e.g. `ko-KR`). */
+  start(session: string, language: string): void;
+  /** Sends one 16 kHz mono signed 16-bit little-endian PCM frame for `session`. */
+  audio(session: string, pcm16: Uint8Array): void;
+  /** Whisper confirmed a phrase ending at `endMs` ms from session start (at sequence `epoch`): rotate and replay any audio after `endMs`. */
+  confirm(session: string, endMs?: number, epoch?: number): void;
+  /** Clears live words and rotates cleanly from now (at sequence `epoch`, e.g. after talk mode finishes reading aloud). */
+  reset(session: string, epoch?: number): void;
+  /** Stops `session` and releases its recognition task. */
+  stop(session: string): void;
+  /** Receives `ready`, `partial`, and `unavailable` events for sessions started from this page; returns unsubscribe. */
+  onEvent(listener: (event: LiveSpeechEvent) => void): () => void;
 };
 
 export type HostBridge = {
@@ -172,7 +263,7 @@ export type HostBridge = {
   reportBindings(bindings: Record<string, string>): void;
   /** Hands the host the core's explicit interface language (`ui_state.interface_language`, null for the system's) once a snapshot confirms it; the app menu and status page are drawn in it. */
   reportLanguage(language: string | null): void;
-  /** Hands the host whether Settings › Labs › Desk has Desk on (D-76): the app menu carries Desk's command only then. An app built before the switch has none, and keeps its menu as it was. */
+  /** Hands the host whether Settings › 봇 has Desk on (D-76): the app menu carries Desk's command only then. An app built before the switch has none, and keeps its menu as it was. */
   reportDesk?(on: boolean): void;
   /** Shows a file or folder of this computer, named in the wire spelling, in the OS file manager, selected in its parent folder; nothing is opened. */
   revealPath(path: string): void;
@@ -197,6 +288,7 @@ export type HostBridge = {
   onNotificationOpen(listener: (id: string) => void): () => void;
   /** Closes the shown notifications with these ids (an agent the operator has seen); at most 64. */
   withdrawNotifications(ids: string[]): void;
+  reconcilePeerNotices?(peer: string, kept: string[]): void;
   /** Whether the system lets Hide show notifications; read on each call, at most one read at a time. */
   notificationPermission(): Promise<NotificationPermission>;
   /** Opens Hide's page of the system's notification settings (macOS). */
@@ -245,6 +337,12 @@ export type HostBridge = {
   updates: UpdatesBridge;
   /** What each released version brought, from the file built into the app (`desktop/src/main/whatsNew.ts`). */
   whatsNew: WhatsNewBridge;
+  /** Settings › Labs' switch for Ask with a hotkey; absent from an older host. */
+  askHotkey?: AskHotkeyBridge;
+  /** What Ask with a hotkey learned about each app, for Settings › Labs; absent from an older host. */
+  appNotes?: AppNotesBridge;
+  /** On-device live speech words while dictating or talking (macOS); absent on other hosts and older apps. */
+  liveSpeech?: LiveSpeechBridge;
 };
 
 /**
@@ -256,8 +354,8 @@ export type HostBridge = {
  * - `idle`: nothing newer; `checkedAt` is the last check that finished, in ms;
  * - `checking`, `downloading` (with its version and 0-100 percent);
  * - `ready`: downloaded and verified, waiting for a restart or the next quit;
- * - `failed`: the last `check` or `download` (which includes its sha512 and,
- *   on macOS, signature check) failed; the reason is in the host's log.
+ * - `failed`: the last `check` (which includes the update's signature) or
+ *   `download` (which includes its sha512 and, on macOS, Developer ID check) failed; the reason is in the host's log.
  */
 export type UpdatePhase =
   | { kind: "off"; reason: "development" | "location" }
@@ -277,6 +375,8 @@ export type UpdateStatus = {
   dismissed: string | null;
   /** Whether a release names a minimum version above this app (`<!-- hide-min-version: X.Y.Z -->`): the card stays open with no close until the restart. */
   required: boolean;
+  /** The ready version whose install failed after a restart began, until another attempt begins or another version is ready; absent from an app before issue 3786. */
+  installFailed?: string | null;
 };
 
 export type UpdatesBridge = {
@@ -338,6 +438,20 @@ export const SETUP_COMMAND = "setup_hide";
 export const CHECK_UPDATES_COMMAND = "check_updates";
 
 /**
+ * Ask with a hotkey's small window asked for Hide itself (`hideAsk.openHide`,
+ * `web/src/hostAsk.ts`): the host brings the window forward and the shell
+ * opens Hide Bot's room.
+ */
+export const OPEN_HIDE_BOT_COMMAND = "open_hide_bot";
+
+/**
+ * Copy diagnostics, handed to another machine's screen by the window that
+ * shows it, from its `?` Help (issue 3786): that screen's page puts
+ * its own machine's diagnostics on the clipboard and says so.
+ */
+export const COPY_DIAGNOSTICS_COMMAND = "copy_diagnostics";
+
+/**
  * The system's notification permission for Hide (`desktop/src/main/notificationPermission.ts`):
  * `unsupported` where the system has none to read (Windows, Linux), `no_service`
  * where it cannot show a notification at all (a Linux desktop with no
@@ -394,6 +508,13 @@ export type RemoteScreensBridge = {
    * on an older desktop app.
    */
   settings?(): void;
+  /**
+   * Copy diagnostics of `device`'s screen, from this window's `?` Help while
+   * it shows that screen (issue 3786): its page copies its own
+   * machine's (`COPY_DIAGNOSTICS_COMMAND`) once the screen shows again,
+   * since the menu stood over it. Absent on an older desktop app.
+   */
+  copyDiagnostics?(device: string): void;
   /** How the shown screen's page loaded; returns the unsubscribe. */
   onState(listener: (state: RemoteScreenState) => void): () => void;
   /** How each start handed by `go` ended, by its request id; returns the unsubscribe. Absent with `go`. */
@@ -413,6 +534,15 @@ export type RemoteScreenState = { device: string; state: "opening" | "shown" | "
 
 export function hostBridge(): HostBridge | null {
   return typeof window !== "undefined" && window.hideHost?.kind === "electron" ? window.hideHost : null;
+}
+
+/**
+ * What finds and opens this computer's paths: the main window's host, or the small ask window's (`window.hideAsk`), whose
+ * probe and open are the same checks on the same machine; none in a browser tab.
+ */
+export function pathHost(): Pick<HostBridge, "probePaths" | "openPath"> | null {
+  const ask: HideAskBridge | null = typeof window !== "undefined" ? (window.hideAsk ?? null) : null;
+  return hostBridge() ?? ask;
 }
 
 /**
@@ -490,4 +620,13 @@ export function hostKind(): HostKind {
  */
 export function browserBridge(): BrowserBridge | null {
   return hostBridge()?.browser ?? remoteBridge()?.browser ?? null;
+}
+
+/**
+ * The host's on-device live-speech bridge (macOS desktop main window, Hide & Peek small window, and remote screens in
+ * the desktop window), or null in a plain browser tab or on a system without a live recognizer.
+ */
+export function liveSpeechBridge(): LiveSpeechBridge | null {
+  const ask: HideAskBridge | null = typeof window !== "undefined" ? (window.hideAsk ?? null) : null;
+  return hostBridge()?.liveSpeech ?? ask?.liveSpeech ?? remoteBridge()?.liveSpeech ?? null;
 }

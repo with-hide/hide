@@ -5,6 +5,7 @@
 //! Updating an agent that is too old). A copy no route recognises carries no
 //! command, and the screen offers the agent's install page instead.
 
+use schemars::JsonSchema;
 use std::path::{Component, Path, PathBuf};
 
 use hide_agent_adapter::{InstallMethod, UpdateRoute};
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::agents::AgentAdapter;
 
 /// The update an agent's found copy needs before Hide puts its pieces in.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentUpdate {
     /// The version the program answered.
     pub installed: String,

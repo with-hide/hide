@@ -478,9 +478,9 @@ impl PaneHolders for LocalPanes {
             .filter(|launch| launch.readiness == ShellReadiness::Integrated)
     }
 
-    fn terminate(&self, pane: &str) -> Result<(), HolderError> {
+    fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError> {
         match self.holders.terminate(self.owner()?, &self.service, pane) {
-            Ok(_) => Ok(()),
+            Ok(record) => Ok(Some(record.incarnation)),
             Err(CloseError::NoRecord) => Err(HolderError::NoPane {
                 message: format!("pane {pane} has no holder on this machine"),
             }),
@@ -495,6 +495,27 @@ impl PaneHolders for LocalPanes {
         match self.holders.read(pane, lines).map_err(ask_error)? {
             Answer::Text { text, truncated } => Ok((text, truncated)),
             other => Err(misanswered(pane, "a read", &other)),
+        }
+    }
+
+    fn read_with_screen(
+        &self,
+        pane: &str,
+        lines: u16,
+        within: std::time::Duration,
+    ) -> Result<hide_node_link::holders::PaneRead, HolderError> {
+        use hide_node_link::holders::{PaneRead, PaneText};
+        match self.holders.read_with_screen(pane, lines, within) {
+            Ok(Answer::ReadWithScreen {
+                text,
+                truncated,
+                screen,
+            }) => Ok(PaneRead {
+                body: PaneText { text, truncated },
+                screen,
+            }),
+            Ok(other) => Err(misanswered(pane, "a read with its screen", &other)),
+            Err(error) => Err(newer_ask_error(pane, "reads with a styled screen", error)),
         }
     }
 
@@ -686,7 +707,8 @@ impl PaneHolders for LocalPanes {
                 message: "the node could not complete its pane record scan".to_owned(),
             });
         }
-        self.holders
+        let mut recovery = self
+            .holders
             .recovered(timeout)
             .ok_or_else(|| HolderError::Refused {
                 code: "recovery_unfinished".to_owned(),
@@ -694,7 +716,12 @@ impl PaneHolders for LocalPanes {
                     "the node had not looked at every pane's record within {} s",
                     timeout.as_secs()
                 ),
-            })
+            })?;
+        // An owner numbers on after its scan; an unowned answer took none.
+        if let Some(owner) = &self.owner {
+            recovery.last_request = owner.last_request();
+        }
+        Ok(recovery)
     }
 }
 
@@ -764,6 +791,8 @@ fn start_refusal(refusal: StartRefusal) -> HolderError {
             };
         }
         StartRefusal::EarlierRuns(_) => "earlier_start_runs",
+        StartRefusal::Cancelled => "pane_request_cancelled",
+        StartRefusal::HolderUnconfirmed(_) => "holder_unconfirmed",
     };
     HolderError::Refused {
         code: code.to_owned(),
@@ -775,6 +804,7 @@ fn start_refusal(refusal: StartRefusal) -> HolderError {
 fn misanswered(pane: &str, ask: &str, answer: &Answer) -> HolderError {
     let what = match answer {
         Answer::Text { .. } => "text",
+        Answer::ReadWithScreen { .. } => "text and its screen",
         Answer::Processes { .. } => "its processes",
         Answer::Scroll { .. } => "its scroll position",
     };

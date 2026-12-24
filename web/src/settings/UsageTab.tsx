@@ -7,7 +7,7 @@ import { Button } from "../components/ui/button";
 import { Switch } from "../components/ui/switch";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
-import { absenceReason, accountWindows, hasLimits, limitValue, windowLabel } from "../usage";
+import { absenceReason, accountWindows, hasLimits, limitValue, limitWindow, windowLabel } from "../usage";
 
 /** The declaration supplies all seven rows; the core owns every saved edit. */
 export function UsageTab({ actions }: { actions: Actions }) {
@@ -27,11 +27,13 @@ export function UsageTab({ actions }: { actions: Actions }) {
         </Row>
         {!hidden ? accountWindows(adapter, cell).map((kind) => {
           const checked = preferences?.pinned.some((pin) => pin.agent === id && pin.window === kind) ?? false;
-          const full = !checked && (preferences?.pinned.length ?? 0) >= 3;
+          // The core takes no new pin on a window it could not read; one already set can only be switched off.
+          const unreadable = !checked && limitWindow(cell, kind)?.outcome.state === "unreadable";
+          const full = !checked && !unreadable && (preferences?.pinned.length ?? 0) >= 3;
           const label = windowLabel(kind, t);
           const noteId = `usage-pin-limit-${id}-${kind}`;
           return <Row key={kind} data-usage-pin-row={kind} label={<span data-usage-pin-label="true">{label}</span>} value={<span className="font-mono text-body text-muted-foreground">{limitValue(cell, kind, now, t)}</span>} detail={full ? <Note data-usage-pin-limit="true"><span id={noteId}>{t("usage.pinLimit")}</span></Note> : undefined}>
-            <Switch checked={checked} disabled={!preferences || full} aria-describedby={full ? noteId : undefined} aria-label={`${adapter.label} ${label}`} onCheckedChange={(enabled) => actions.setUsagePin({ agent: id, window: kind, enabled })} />
+            <Switch checked={checked} disabled={!preferences || full || unreadable} aria-describedby={full ? noteId : undefined} aria-label={`${adapter.label} ${label}`} onCheckedChange={(enabled) => actions.setUsagePin({ agent: id, window: kind, enabled })} />
           </Row>;
         }) : null}
       </Group>;

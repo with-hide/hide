@@ -6,7 +6,7 @@
 // its `mobile` frame reported, so each rule is tested without a browser.
 
 import type { TFunction } from "i18next";
-import { formatRelativeTime } from "./i18n/format";
+import { formatAgo } from "./components/elapsed";
 import type { MessageKey } from "./i18n/catalogs";
 import type { InterfaceLanguage } from "./i18n/locale";
 
@@ -63,14 +63,9 @@ export function codeCountdown(expiresAtMs: number | null, daemonNowMs: number, e
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** "Just now" under a minute, then minutes, hours and days ago in the interface language. */
+/** "Just now" while connected, else how long ago it was last seen (`formatAgo`). */
 export function lastSeen(lastSeenMs: number, nowMs: number, connected: boolean, t: TFunction<"translation">, language: InterfaceLanguage): string {
-  if (connected) return t("mobileSetup.justNow");
-  const ago = Math.max(0, nowMs - lastSeenMs);
-  if (ago < 60_000) return t("mobileSetup.justNow");
-  if (ago < 3_600_000) return formatRelativeTime(language, -Math.floor(ago / 60_000), "minute");
-  if (ago < DAY_MS) return formatRelativeTime(language, -Math.floor(ago / 3_600_000), "hour");
-  return formatRelativeTime(language, -Math.floor(ago / DAY_MS), "day");
+  return connected ? t("mobileSetup.justNow") : formatAgo(language, t, lastSeenMs, nowMs);
 }
 
 /**

@@ -51,6 +51,9 @@ struct State {
     refuse_unzoom: bool,
     /// The engine names no pane's shell.
     no_identity: bool,
+    /// The create's terminal never started: the engine took its tab out
+    /// again, and its answer was lost.
+    create_nothing: bool,
     /// The call whose answer is lost after its effect, and the flag that
     /// stops the controller once it is.
     lost: Option<&'static str>,
@@ -76,6 +79,7 @@ impl State {
             respawn_at_inspection: None,
             refuse_unzoom: false,
             no_identity: false,
+            create_nothing: false,
             lost: None,
             stopped: Arc::new(AtomicBool::new(false)),
         }
@@ -93,6 +97,10 @@ impl State {
     /// The engine's answer to `method`; a lost answer is the effect done
     /// and no answer read.
     fn answer(&mut self, method: &'static str, params: &Value) -> Reply {
+        if method == "launch_checkout_tab" && self.create_nothing {
+            self.calls.push(method.into());
+            return unanswered("the terminal's holder did not answer");
+        }
         if method == "set_zoom" && self.refuse_unzoom {
             self.calls.push(method.into());
             return refused("invalid_operation", "unzoom refused");
@@ -257,6 +265,7 @@ impl Fixture {
                 agent_already_attempted: false,
                 agent_phase: None,
                 confirm_only: false,
+                launched_earlier: false,
                 effect: None,
             }),
             id: 1,
@@ -394,6 +403,62 @@ fn a_start_no_node_can_confirm_fails_and_closes_the_tab_it_made() {
         "the tab it made stays"
     );
     assert!(state.layouts.contains_key("w1:t1"));
+}
+
+/// A claim no terminal carries stays unknown, in the run that launched it
+/// and in every later one: a crash can restore a live terminal without its
+/// claim (the engine's save is coalesced), so its absence never proves that
+/// nothing was made, and a confirmation never launches again
+/// (with-hide/hide#3729, review round 1).
+#[test]
+fn a_claim_no_terminal_carries_stays_unknown_even_in_a_later_run() {
+    let fixture = Fixture::new();
+    fixture.state.lock().unwrap().create_nothing = true;
+    let request = fixture.request(false);
+    let error = fixture.run(&request, Some(&launch()), None).unwrap_err();
+    assert!(error.is_ambiguous(), "{error:?}");
+    let same_run = fixture.recover(&request);
+    let error = fixture.run(&same_run, None, None).unwrap_err();
+    assert!(error.is_ambiguous(), "{error:?}");
+    let mut later_run = same_run;
+    later_run.start.as_mut().unwrap().launched_earlier = true;
+    let error = fixture.run(&later_run, None, None).unwrap_err();
+    assert!(error.is_ambiguous(), "{error:?}");
+    assert_eq!(fixture.mutations(), ["launch_checkout_tab"]);
+}
+
+/// The terminal proof is saved before any launch, so a start an earlier
+/// run saved no proof for launched nothing.
+#[test]
+fn a_start_an_earlier_run_saved_no_proof_for_is_never_created() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(false);
+    let start = request.start.as_mut().unwrap();
+    start.recovery_only = true;
+    let error = fixture.run(&request, None, None).unwrap_err();
+    assert!(error.is_ambiguous(), "{error:?}");
+    request.start.as_mut().unwrap().launched_earlier = true;
+    let error = fixture.run(&request, None, None).unwrap_err();
+    assert!(error.never_created(), "{error:?}");
+    assert!(fixture.mutations().is_empty());
+}
+
+/// A later run still recovers a terminal the earlier launch did make.
+#[test]
+fn a_later_run_recovers_a_made_terminal_without_creating_again() {
+    let fixture = Fixture::new();
+    let request = fixture.request(false);
+    assert!(
+        fixture
+            .run(&request, Some(&launch()), Some("launch_checkout_tab"))
+            .unwrap_err()
+            .is_ambiguous()
+    );
+    let mut later_run = fixture.recover(&request);
+    later_run.start.as_mut().unwrap().launched_earlier = true;
+    let recovered = fixture.run(&later_run, None, None).unwrap();
+    assert_eq!(recovered.pane_id, "w1:p3");
+    assert_eq!(fixture.mutations(), ["launch_checkout_tab"]);
 }
 
 #[test]

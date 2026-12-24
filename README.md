@@ -133,16 +133,16 @@ hide file open src/export/csv.ts
 <tr>
 <td width="46%" valign="middle">
 
-### Pull requests, waiting on you first
+### Pull requests, in Overview and on every task
 
-The ones waiting on you come first, with their checks; the ones an agent is still working on sit below.
+Overview gathers every open pull request of your projects — waiting for review, opened by agents, and others' — with their checks and review state, while your sidebar's 태스크 list filters to tasks carrying a PR in one click.
 One click hands a pull request to an agent.
 
 </td>
 <td width="54%">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/public/assets/shots/prs-list-dark.webp">
-  <img src="site/public/assets/shots/prs-list-light.webp" width="100%" alt="The sidebar's PR list: #431 and #436 under Needs You, ready to merge with checks passed; #438 and #432 under Agent is working, one with failed checks.">
+  <img src="site/public/assets/shots/prs-list-light.webp" width="100%" alt="Open pull requests with checks and agent holders: ready to merge with checks passed alongside pull requests an agent is working on.">
 </picture>
 </td>
 </tr>

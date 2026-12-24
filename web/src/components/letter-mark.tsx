@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useInterfaceTranslation } from "../i18n/client";
 import { Hint } from "./ui/tooltip";
+import { letterThread } from "../desk";
 
 /**
  * Letters, and Hide's own notices, wait on a pane because a draft may stand
@@ -83,15 +84,35 @@ export function RowLetterMark() {
 }
 
 /**
+ * The arrow every letter line draws before the other session: `←` for a letter it got, `→` for one it sent (operator
+ * 2026-12-04). The one rule the session's rail, Desk, the phone's band and bot thread, the pane's turn card and the
+ * session record draw.
+ */
+export const LETTER_ARROW: Record<"sent" | "received", string> = { sent: "→", received: "←" };
+
+/**
+ * The name a letter line gives its other side when the screen has nothing better: the session's name, or none, which
+ * the line says as `누군가`, for a letter with no other side Hide can name and for unresolved registration or bot thread ids.
+ * The core can supply a bot thread's display name directly.
+ */
+export function letterPeerName(peer: { name: string } | null): string | null {
+  return peer?.name && letterThread(peer.name) === null && !/^agent-\d+$/u.test(peer.name) ? peer.name : null;
+}
+
+/**
  * A letter's envelope and who it is between, at the head of the letter's
  * line (PRD session-docs-and-assistant D-72): the session record's request
  * from a sender. `who` is the name, or a mention chip where the line names a
- * session; `label` is what assistive technology reads for the pair.
+ * session; `label` is what assistive technology reads for the pair. `direction`
+ * puts the arrow every letter line draws before the other session, `←` for one
+ * it got and `→` for one it sent (operator 2026-12-04); none for a line that
+ * names no single session (a run of letters).
  */
-export function LetterTag({ who, label, className }: { who: ReactNode; label: string; className?: string }) {
+export function LetterTag({ who, label, direction, className }: { who: ReactNode; label: string; direction?: "sent" | "received"; className?: string }) {
   return (
     <span className={cn("inline-flex shrink-0 items-center gap-xxs text-micro", className)} aria-label={label} data-letter-tag="true">
       <MailIcon aria-hidden="true" className="size-(--size-icon-sm) self-center" />
+      {direction ? <span aria-hidden="true" data-letter-arrow="true">{LETTER_ARROW[direction]}</span> : null}
       {who}
     </span>
   );

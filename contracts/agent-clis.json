@@ -18,12 +18,12 @@
       "installer": "grok"
     },
     "pi": {
-      "version": "1.0.4",
+      "version": "1.9.1",
       "installer": "npm",
       "package": "@earendil-works/pi-coding-agent"
     },
     "omp": {
-      "version": "18.7.0",
+      "version": "19.4.11",
       "installer": "omp"
     },
     "agy": {

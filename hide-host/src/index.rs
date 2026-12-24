@@ -192,7 +192,10 @@ mod tests {
     }
 
     fn open_test_dir(root: &Path) -> std::fs::File {
-        std::fs::File::open(root).unwrap()
+        // `File::open` opens no folder on Windows.
+        Dir::open_ambient_dir(root, cap_std::ambient_authority())
+            .unwrap()
+            .into_std_file()
     }
 
     #[test]

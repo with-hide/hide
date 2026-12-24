@@ -45,7 +45,7 @@ describe("new-tab choices", () => {
       { id: "d1", kind: "browser", url: null },
       { id: "d2", kind: "browser", url: "about:blank" },
     ] } } } as unknown as ViewLayoutSnapshot;
-    expect(displayIdentity({ kind: "browser", url: null } as ViewDisplaySnapshot, t)).toBe("New tab");
+    expect(displayIdentity({ kind: "browser", id: "", tab_id: null, path: "", label: "", committed: null, preview: false, state: "unavailable", reason: null } as ViewDisplaySnapshot, t)).toBe("New tab");
     expect(browserDisplays(layout)).toEqual([{ id: "d2", area_id: "a1", url: "about:blank", load: 0 }]);
   });
 });

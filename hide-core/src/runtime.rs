@@ -35,18 +35,26 @@ mod checks_wait;
 mod child_ends;
 mod clone;
 mod closed_registrations;
+pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
+pub use desk::AskedCall;
 pub(crate) use desk::DeskBodyRead;
+pub(crate) use desk::labels::ThreadRead;
+pub(crate) use desk::{MissionInput, PeerBots, SeatGone, bot_message_passes};
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
+pub use session_thread::{FoundWords, RecordHit, RecordUnread, find_in_record};
 pub(crate) use session_thread::{
-    ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, page_sessions,
+    ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, address_replies,
+    page_sessions,
 };
+mod bot_week;
 mod control_lane;
 mod core_calls;
 pub(crate) mod delivery;
 mod desk;
+pub(crate) use desk::thread_end::SessionsEnd;
 mod detail;
 mod device_analytics;
 mod device_catalog;
@@ -70,6 +78,7 @@ mod herdr_import;
 mod home_retire;
 mod hosts;
 mod human_turn;
+mod in_background;
 mod inbound;
 pub(crate) mod input_queue;
 mod issues;
@@ -94,9 +103,11 @@ pub(crate) mod mission_events;
 pub(crate) mod mission_gates;
 mod mission_health;
 pub(crate) mod mission_landing;
+pub(crate) mod mission_net;
 mod mission_outside;
 mod mission_pull;
 mod mission_report;
+pub(crate) mod mission_stills;
 pub(crate) mod mission_views;
 pub(crate) mod missions;
 mod op_timing;
@@ -119,6 +130,9 @@ mod project_open;
 mod project_settings;
 mod project_tasks;
 mod projects;
+mod seen_agents;
+pub(crate) mod spawn_folder;
+pub(crate) use projects::CheckoutKind;
 mod ps;
 mod pull_requests;
 mod read_ahead;
@@ -128,6 +142,7 @@ mod rename;
 mod request_view;
 mod session;
 pub(crate) mod session_archive;
+mod session_cards;
 mod session_command;
 mod session_names;
 mod session_state;
@@ -144,6 +159,7 @@ mod suggestion_evidence;
 mod suggestion_memory;
 pub(crate) mod suggestions;
 mod tab_focus;
+mod temporary_projects;
 mod terminal;
 mod terminal_input;
 mod tree_close;
@@ -156,8 +172,8 @@ pub(crate) use status_cells::{
     StatusRing, child_subject as status_subject_child, letter_subject as status_subject_letter,
     recipient_key as status_recipient, render as status_text, with_status,
 };
+mod held_letters;
 mod html_views;
-mod unreadable_letters;
 mod unseen_views;
 pub(crate) mod usage_ledger;
 mod usage_limit;
@@ -165,6 +181,7 @@ mod view_areas;
 mod view_callers;
 mod view_feedback;
 mod view_sessions;
+pub(crate) mod wait_runs;
 mod waits;
 mod worker_resume;
 mod workspace_control;
@@ -180,6 +197,8 @@ pub(crate) use kit::{DeviceKitAnswer, DeviceKitCall, DeviceKitWork, KitJob, Prof
 pub(crate) use kit_store::{StoreAnswered, StoreJob};
 pub use snapshot_delta::serialize_snapshot_delta;
 pub use store_cli::StoreAskSnapshot;
+#[cfg(test)]
+pub(crate) use store_cli::StoreAskWhat;
 
 use agent_areas::AgentLayoutPayload;
 use agent_groups::AgentGroupPayload;
@@ -192,8 +211,8 @@ pub(crate) use operations::{BesideRefusal, BesideTurn};
 #[cfg(test)]
 pub(crate) use terminal::NoTerminals;
 use view_areas::{
-    BrowserOpenPayload, BrowserStatePayload, ExternalGrantsPayload, ExternalOpenPayload,
-    ViewLayoutPayload,
+    BrowserOpenPayload, BrowserStatePayload, ExternalForgottenPayload, ExternalGrantsPayload,
+    ExternalOpenPayload, ViewLayoutPayload,
 };
 use workspace_view::{AreaIntent, WorkspaceViewPayload, WorkspaceViewStore};
 
@@ -713,6 +732,40 @@ pub(crate) const ATTACHED_TAB_LIMIT: usize = 5;
 /// shows the child in its own tab; its events arrive after the answer.
 const RELOCATION_RETRY_INTERVAL_MS: u64 = 5_000;
 
+/// A pane move Hide asked of the engine on its own: when it asked, which is
+/// the pane's own retry interval, and for a bot thread's session the two tabs
+/// its join holds.
+#[derive(Clone, Debug)]
+pub(crate) struct Relocation {
+    asked_at: u64,
+    join: Option<JoinHold>,
+}
+
+/// A join into a bot thread's tab holds the tab it leaves and the tab it
+/// enters as one geometry operation of each (`geometry_in_flight`), from the
+/// ask until a layout shows where the pane is: in `into` it is placed, and
+/// anywhere else, read after the answer, the tabs are let go and the session
+/// waits out its retry interval. A refusal lets them go at once.
+#[derive(Clone, Debug)]
+pub(crate) struct JoinHold {
+    into: String,
+    from: String,
+    wait: JoinWait,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum JoinWait {
+    /// Its worker runs.
+    Moving,
+    /// The engine answered that it moved the pane, or its answer was lost,
+    /// at this instant, and a topology read was asked for: a layout read
+    /// before it can show the pane where it was.
+    Answered(std::time::Instant),
+    /// A topology read begun after the answer: the layout that pass brings
+    /// says where the pane is.
+    Read,
+}
+
 /// What the engine says about its tabs, kept per engine workspace.
 ///
 /// A checkout is keyed by path, so several engine workspaces can share one
@@ -1224,7 +1277,7 @@ pub(crate) struct DeviceGithubRead {
 pub(crate) fn hide_notice(actor: &crate::delivery::Actor) -> bool {
     actor.hide_itself()
         && [
-            unreadable_letters::DELIVERY_ROLE,
+            held_letters::DELIVERY_ROLE,
             agent_sleep::letters::WAKE_ROLE,
             blocked_children::BLOCKED_ROLE,
             // The role an earlier build told agents of an engine switch
@@ -1236,6 +1289,10 @@ pub(crate) fn hide_notice(actor: &crate::delivery::Actor) -> bool {
         .into_iter()
         .any(|role| actor.pane_id.strip_prefix(crate::delivery::HIDE_PREFIX) == Some(role))
 }
+
+/// Work that waits for the state as it is now to be on disk, told whether it
+/// is (`Runtime::after_saved`).
+type AfterStateSave = Box<dyn FnOnce(&mut Runtime, bool) + Send>;
 
 pub struct Runtime {
     snapshot: Snapshot,
@@ -1293,6 +1350,10 @@ pub struct Runtime {
     /// store to end; an entry leaves once the published ledger shows it
     /// ended.
     registrations_gone: std::collections::BTreeMap<String, crate::coordination::PaneGone>,
+    /// The panes of the live registrations, as the ledger last read holds
+    /// them: what a pane read's shells alone are narrowed to, so a shell no
+    /// registration names moves nothing (`observe_registration_panes`).
+    registered_panes: delivery::RegisteredPanes,
     /// Registrations a sleeping session's wake continues, for the delivery
     /// store to point at the woken pane; an entry leaves once the published
     /// ledger shows the registration moved.
@@ -1301,6 +1362,15 @@ pub struct Runtime {
     /// with that agent's registration, which the delivery store hands them
     /// over to (`Runtime::observe_successions`, `coordination::succeed`).
     registration_successions: std::collections::BTreeMap<String, crate::coordination::Succession>,
+    /// Unregistered pane agents whose confirmed session Hide observed, for the
+    /// delivery store's upkeep to register once as unnamed operator roots
+    /// (`Runtime::observe_unregistered_agents`, `coordination::register_observed`).
+    observed_registrations: std::collections::BTreeMap<String, crate::coordination::AgentRecord>,
+    /// True when the last `observe_unregistered_agents` pass skipped an
+    /// observed session-bearing pane for a transient reason (in-flight hold,
+    /// fork, running spawn, wait, or missing machine id/scope), so the next
+    /// `observe_delivery` retries even if the payload identities did not move.
+    observed_registrations_deferred: bool,
     /// Archive deletes whose record lines the link worker is removing.
     archive_deletes_sent: HashSet<crate::session_archive::ArchiveId>,
     /// What the session archive last handed the link worker.
@@ -1359,7 +1429,9 @@ pub struct Runtime {
     pane_header_derivations: usize,
     state_save_pending: bool,
     state_save_active: bool,
-    state_save_worker: Option<thread::JoinHandle<()>>,
+    state_save_worker: Option<crate::recover::Resident>,
+    /// What runs once the next save of the state answers (`after_saved`).
+    after_state_save: Vec<AfterStateSave>,
     project_settings_pending: BTreeMap<String, project_settings::Pending>,
     guardrails: guardrails::GuardrailsWork,
     /// This machine's primary language as an interface language, read once
@@ -1462,6 +1534,9 @@ pub struct Runtime {
     /// How many of each device's projects the pull-request read left out at
     /// its cap, last logged.
     device_github_over_limit: HashMap<String, usize>,
+    /// Clone identities requested by spawns, oldest first, at most
+    /// `MISSION_FOLDER_READ_LIMIT`. Unlisted folders supply their own origin.
+    mission_folder_reads: Vec<missions::SpawnFolder>,
     /// This machine's file host: the helper's dispatch, run in place.
     own_node: Arc<dyn crate::node_access::NodeLink>,
     /// Opens the transport to each registered device; the node that holds
@@ -1518,14 +1593,17 @@ pub struct Runtime {
     attachment_rejection: Option<crate::model::AsyncOperationSnapshot>,
     attachment_worker: Option<thread::JoinHandle<()>>,
     terminal_sizes: HashMap<String, (u16, u16)>,
+    /// Each measured tab's columns and rows, by tab id, as the window that
+    /// last measured one of its panes drew it then (`measure_pane_tab`): a
+    /// split made while the tab is off screen changes a pane's share, never
+    /// the tab, and a pane that moves to another tab takes no measure there.
+    tab_cells: HashMap<String, (f64, f64)>,
+    /// Until when the operation tick last looked for pane moves whose retry
+    /// interval ended (`tick_relocation_retries`).
+    relocation_retries_looked_ms: u64,
     /// What the window drawing each pane measured with its grid, which the
     /// pane floor judges by (`pane_floor`).
     floor_reports: pane_floor::FloorReports,
-    /// Wheel lines that arrived before the pane had a session to take them
-    /// (no size reported yet, or its attach still starting after a tab
-    /// switch), summed per pane and sent at the pane's first frame through
-    /// whichever mode it attached in.
-    wheel_before_attach: HashMap<String, i32>,
     /// The tabs that have been on screen, most recent first. An attach lives
     /// for as long as its tab is in this window; every other pane's session is
     /// released. A pane's holder serves one attach at a time, so an attach
@@ -1536,7 +1614,7 @@ pub struct Runtime {
     /// on a later ingest; it never reaches the pane header, because the
     /// operator did not ask for the move and cannot act on its failure
     /// (PRD B2, D-45).
-    pane_relocations_in_flight: BTreeMap<String, u64>,
+    pane_relocations_in_flight: BTreeMap<String, Relocation>,
     /// What Hide's hook last reported for each pane, read out of the pane
     /// tokens the session snapshot already carries. Kept between ingests so
     /// the projection does not have to hold the whole payload alive.
@@ -1577,6 +1655,13 @@ pub struct Runtime {
     local_kit_next_status: Option<Instant>,
     /// A Settings tab asked for one read of this Mac's kit.
     local_kit_check_requested: bool,
+    /// Whether this Mac's `KitPump` worker thread is running and can answer
+    /// `ask_start_read`. False in bare runtime unit tests without a pump.
+    local_kit_running: bool,
+    /// When each machine's kit last confirmed a Codex daemon capability
+    /// (`codex_daemon.is_some()`), used to bound re-checks of `Unsupported`
+    /// (`codex_launch::UNSUPPORTED_RECHECK_INTERVAL`).
+    codex_capability_checked_at: BTreeMap<String, Instant>,
     /// The kit call each device's helper runs next, merged across requests,
     /// keyed by device id.
     device_kit_pending: BTreeMap<String, KitJob>,
@@ -1639,6 +1724,8 @@ pub struct Runtime {
     /// changed choice can restamp the rows without asking again.
     background_ai_providers: Vec<crate::model::BackgroundAiProviderSnapshot>,
     usage_window_visible: bool,
+    /// A connected phone shows the usage (`phone_viewing`).
+    usage_phone_shown: bool,
     usage_ledger_client: Option<crate::usage_ledger::worker::Client>,
     /// This machine's own usage days as the ledger last read them, which
     /// a machine that opens this one is handed when it asks.
@@ -1656,6 +1743,10 @@ pub struct Runtime {
     /// worker drains it (`runtime/usage_ledger.rs`).
     ai_usage: Arc<crate::usage_ledger::ai_usage::AiUsageQueue>,
     product_analytics: Option<Arc<dyn crate::product_analytics::Sink>>,
+    /// Where a settled screen question goes once its answer is on disk
+    /// (`Core::on_screen_answer`, mission-156 takeover): the desktop host
+    /// holding the request runs or drops it.
+    screen_answers: Option<Arc<dyn Fn(crate::model::ScreenAnswer) + Send + Sync>>,
     device_connect_analytics: device_analytics::Attempts,
     /// Whether the diagnostic log last said the order is paused by the limit.
     usage_pause_announced: bool,
@@ -1764,6 +1855,8 @@ pub struct Runtime {
     birth_clock: session::BirthClock,
     next_async_operation_id: u64,
     workspace_creations_in_flight: HashSet<String>,
+    /// The daemon has listed all guest panes saved before this start.
+    guests_resumed: bool,
     /// `hide <path>` requests by id, each waiting on or settled by the
     /// registration it started (`project_open`).
     project_opens: project_open::ProjectOpens,
@@ -1897,12 +1990,19 @@ pub struct Runtime {
     /// Whether a window draws the snapshot (`ui_attached`); a core no daemon
     /// told otherwise is drawn.
     ui_attached: bool,
+    /// The saved state this start could not read was set aside, and no window
+    /// was told yet.
+    state_set_aside: bool,
     /// The View store's generation the rows' unseen Views were last laid
     /// against (`settle_unseen_views`).
     unseen_laid_generation: u64,
     /// The last labels the local session-sync coordinator published, laid on
     /// every local projection this runtime ingests, whichever path brings it.
     label_overlay: crate::labels::overlay::LabelOverlay,
+    /// The agents that moved their conversation to their own background
+    /// session, outside their pane (`in_background.rs`), laid by each
+    /// machine's observation pass (`Runtime::observe_delivery`).
+    agents_in_background: in_background::AgentsInBackground,
     /// What each pane's agent hook last reported (`agent_hooks::facts`),
     /// shared with the device coordinators that lay it on their sessions.
     hook_facts: crate::agent_hooks::facts::SharedHookFacts,
@@ -2045,8 +2145,9 @@ pub struct Runtime {
     letter_wakes: agent_sleep::letters::LetterWakes,
     /// Letters to and from other machines' cores (`core_calls`).
     core_letters: core_calls::CoreLetters,
-    /// The letters held on a session Hide cannot read whose senders were told.
-    unreadable_letters: unreadable_letters::UnreadableLetters,
+    /// The letters held for what their senders cannot clear, and whom Hide
+    /// told of each (`held_letters.rs`).
+    held_letters: held_letters::HeldLetterNotes,
     /// The lines owed to agents a heal resumed after their work was cut
     /// (`heal_letters.rs`); session-only.
     heal_letters: heal_letters::HealLetters,
@@ -2056,6 +2157,10 @@ pub struct Runtime {
     /// What the last pass told parents of their children's ends
     /// (`child_ends.rs`); session-only, re-read from rows and the ledger.
     child_ends: child_ends::ChildEnds,
+    /// What this core saw of each registration's own agent in its pane
+    /// (`seen_agents.rs`): delivery records it, the end of a registration and
+    /// a parent's hearing of its child's end read it.
+    seen_agents: seen_agents::SeenAgents,
     /// Hide's own notices as one cell per subject, and what each agent saw
     /// of them (`status_cells.rs`).
     status_cells: status_cells::StatusCells,
@@ -2063,6 +2168,12 @@ pub struct Runtime {
     /// leaves, or stops showing a connection chip (B29). One entry per pane,
     /// so a second press while one runs starts nothing.
     pane_reopens: HashMap<String, crate::model::PaneReopenSnapshot>,
+    /// Failed panes whose operator-requested Retry is currently running on a
+    /// worker thread, so a duplicate click starts nothing twice.
+    failed_pane_retries: HashSet<String>,
+    /// Pane-local error from the last failed operator Retry, shown on the pane
+    /// body instead of a global banner.
+    failed_pane_retry_errors: HashMap<String, String>,
     /// Each machine's sessions that wear, or wore, the update badge, until
     /// they connect or end (`sidebar::update_badged_sessions`): one entry per
     /// open pane at most.
@@ -2091,14 +2202,23 @@ pub struct Runtime {
     /// project counter; equal generations reuse the cached answer indefinitely.
     github_generations: HashMap<String, u64>,
     worktree_project_generations: HashMap<String, u64>,
+    /// The last turn an agent ended in each checkout, by project path and
+    /// checkout path (`worktrees::WorktreeProjectRequest::turn_ends`).
+    worktree_turn_ends: HashMap<String, BTreeMap<String, u64>>,
     /// This machine's panes whose agent was working at the last scope
-    /// refresh: one that stops has its project's worktrees read again, since
+    /// refresh: one that stops has the checkout it is in read again, since
     /// Git's watch does not see an edit left unstaged (PRD
     /// project-panel-results D-21, B17).
     turn_working_panes: HashSet<String>,
     /// Each local project's seven days of spends as the ledger worker last
     /// built them; `publish_project_tasks` makes the frame's tasks from them.
     ledger_spends: Option<Arc<Vec<crate::usage_ledger::project_cost::ProjectCost>>>,
+    /// Every session's seven days as the ledger worker last built them;
+    /// `publish_bot_weeks` makes the bots' weeks from them.
+    ledger_sessions: Option<Arc<crate::usage_ledger::project_cost::SessionWeeks>>,
+    /// Desk's threads section the bots' weeks were last built with, so a new
+    /// thread or reply rebuilds them (`refresh_bot_weeks`).
+    bot_weeks_threads: Option<Arc<crate::model::DeskThreadsSection>>,
     /// The projects whose last task build crossed a cap, so the crossing is
     /// logged once (`project_tasks_capacity`).
     tasks_capped: HashSet<String>,
@@ -2207,11 +2327,11 @@ pub struct Runtime {
     next_ssh_hosts_id: u64,
     /// The listing `status.ssh_hosts` reports as loading, while its worker runs.
     ssh_hosts_job: Option<ssh_hosts::SshHostsJob>,
-    /// The operator's agent definition files as last read; `None` while the
-    /// development switch is off, which reads none (`agent_definitions`).
+    /// The operator's agent definition files as last read; `None` until the
+    /// daemon hands the first read in at its start (`agent_definitions`).
     agent_definitions: Option<agent_definitions::AgentDefinitions>,
-    /// Set when the devices this core dials run on its own engine, the
-    /// development switch on (`own_devices`).
+    /// Set when the devices this core dials run on its own engine, which
+    /// the daemon says at its start (`own_devices`).
     own_devices: Option<own_devices::OwnDevices>,
     machine_profiles_job: Option<machine_profiles::MachineProfilesJob>,
     /// Where each ssh config Host the first-run step listed leads, as
@@ -2349,7 +2469,7 @@ impl Runtime {
             &snapshot.ui_state.project_settings,
             &mut snapshot.navigator.workspaces,
         );
-        let diagnostics: Vec<(&str, &str)> = match disposition {
+        let diagnostics: Vec<(&str, &str)> = match &disposition {
             persistence::LoadDisposition::Loaded => Vec::new(),
             persistence::LoadDisposition::Unrecognized(fields) => fields
                 .iter()
@@ -2382,6 +2502,10 @@ impl Runtime {
                         "ui_state.sidebar_project_unknown",
                         "The stored sidebar project was not recognized; every project was used",
                     ),
+                    persistence::UnrecognizedField::SidebarSections => (
+                        "ui_state.sidebar_sections_unknown",
+                        "Some of the sidebar's section choices were not recognized; the rest loaded",
+                    ),
                     persistence::UnrecognizedField::Practice => (
                         "ui_state.practice_unknown",
                         "Some of the stored practice progress was not recognized; the rest loaded",
@@ -2393,6 +2517,10 @@ impl Runtime {
                     persistence::UnrecognizedField::OverviewGraph => (
                         "ui_state.overview_graph_unknown",
                         "Some of the Overview map's stored choices were not recognized; the rest loaded",
+                    ),
+                    persistence::UnrecognizedField::Waits => (
+                        "ui_state.waits_unknown",
+                        "Some of the agents' stored waits were not recognized; the rest loaded",
                     ),
                     persistence::UnrecognizedField::ConductorSettings => (
                         "ui_state.conductor_settings_unknown",
@@ -2408,11 +2536,17 @@ impl Runtime {
                 "ui_state.missing",
                 "UI state was not found; safe defaults were loaded",
             )],
-            persistence::LoadDisposition::Corrupt => vec![(
-                "ui_state.corrupt",
-                "UI state could not be decoded; safe defaults were loaded",
-            )],
+            persistence::LoadDisposition::Unread { message, .. } => {
+                vec![("ui_state.unread", message)]
+            }
         };
+        let state_set_aside = matches!(
+            disposition,
+            persistence::LoadDisposition::Unread {
+                set_aside: true,
+                ..
+            }
+        );
         for (kind, message) in diagnostics {
             crate::diagnostic!(serde_json::json!({
                 "component": "ui_state",
@@ -2563,8 +2697,11 @@ impl Runtime {
             delivery_connected: HashSet::new(),
             delivery_panes: HashMap::new(),
             registrations_gone: std::collections::BTreeMap::new(),
+            registered_panes: delivery::RegisteredPanes::default(),
             registration_rebinds: std::collections::BTreeMap::new(),
             registration_successions: std::collections::BTreeMap::new(),
+            observed_registrations: std::collections::BTreeMap::new(),
+            observed_registrations_deferred: false,
             archive_deletes_sent: HashSet::new(),
             archive_retention_sent: Arc::default(),
             recorded_pulls: Default::default(),
@@ -2614,6 +2751,7 @@ impl Runtime {
             device_github_reads: HashMap::new(),
             device_github_read_generation: HashMap::new(),
             device_github_over_limit: HashMap::new(),
+            mission_folder_reads: Vec::new(),
             own_node,
             devices,
             document_places: HashMap::new(),
@@ -2641,8 +2779,9 @@ impl Runtime {
             attachment_rejection: None,
             attachment_worker: None,
             terminal_sizes: pane_terminal_sizes.into_iter().collect(),
+            tab_cells: HashMap::new(),
+            relocation_retries_looked_ms: 0,
             floor_reports: pane_floor::FloorReports::default(),
-            wheel_before_attach: HashMap::new(),
             pane_relocations_in_flight: BTreeMap::new(),
             pane_hook_tokens: BTreeMap::new(),
             hook_diagnosis: None,
@@ -2659,6 +2798,8 @@ impl Runtime {
             automations: automations::AutomationsRuntime::default(),
             local_kit_next_status: None,
             local_kit_check_requested: false,
+            local_kit_running: false,
+            codex_capability_checked_at: BTreeMap::new(),
             device_kit_pending: BTreeMap::new(),
             stores: kit_store::Stores::default(),
             store_runs: store_cli::StoreRuns::default(),
@@ -2678,6 +2819,7 @@ impl Runtime {
             ai_catalog_read_asked: None,
             background_ai_providers: Vec::new(),
             usage_window_visible: false,
+            usage_phone_shown: false,
             usage_ledger_client: None,
             ledger_own: crate::usage_ledger::worker::Own::default(),
             usage_popover_open: false,
@@ -2686,6 +2828,7 @@ impl Runtime {
             ai_profiles: Arc::default(),
             ai_usage: crate::usage_ledger::ai_usage::AiUsageQueue::new(),
             product_analytics: None,
+            screen_answers: None,
             device_connect_analytics: device_analytics::Attempts::default(),
             usage_pause_announced: false,
             recent_visible_tabs: Vec::new(),
@@ -2727,6 +2870,7 @@ impl Runtime {
             birth_clock: Arc::new(Instant::now),
             next_async_operation_id: 0,
             workspace_creations_in_flight: HashSet::new(),
+            guests_resumed: false,
             project_opens: project_open::ProjectOpens::default(),
             row_registrations: HashMap::new(),
             row_registration_generation: 0,
@@ -2768,6 +2912,7 @@ impl Runtime {
             state_save_pending: false,
             state_save_active: false,
             state_save_worker: None,
+            after_state_save: Vec::new(),
             project_settings_pending: BTreeMap::new(),
             guardrails: guardrails::GuardrailsWork::default(),
             system_language: None,
@@ -2791,8 +2936,10 @@ impl Runtime {
             restore_hint_pending: true,
             last_session_spaces: Vec::new(),
             ui_attached: true,
+            state_set_aside,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
+            agents_in_background: Default::default(),
             hook_facts: Default::default(),
             turns: Default::default(),
             local_hook_tokens: BTreeMap::new(),
@@ -2847,12 +2994,15 @@ impl Runtime {
             agent_wake_started: HashMap::new(),
             letter_wakes: Default::default(),
             core_letters: Default::default(),
-            unreadable_letters: Default::default(),
+            held_letters: Default::default(),
             heal_letters: Default::default(),
             blocked_children: Default::default(),
             child_ends: Default::default(),
+            seen_agents: Default::default(),
             status_cells: Default::default(),
             pane_reopens: HashMap::new(),
+            failed_pane_retries: HashSet::new(),
+            failed_pane_retry_errors: HashMap::new(),
             update_badges: HashMap::new(),
             fork_sequence: 0,
             listening_ports: crate::model::ListeningPortsSnapshot::default(),
@@ -2862,8 +3012,11 @@ impl Runtime {
             disk_usage: Vec::new(),
             github_generations: HashMap::new(),
             worktree_project_generations: HashMap::new(),
+            worktree_turn_ends: HashMap::new(),
             turn_working_panes: HashSet::new(),
             ledger_spends: None,
+            ledger_sessions: None,
+            bot_weeks_threads: None,
             tasks_capped: HashSet::new(),
             tasks_built: HashMap::new(),
             tasks_scope_input: 0,
@@ -2919,10 +3072,14 @@ impl Runtime {
             test_dirs: Vec::new(),
         };
         runtime.refresh_start_profiles();
+        // A device that dials in and a paused paired machine are connected by
+        // nothing at the start, so the first frame's rows are read here.
+        runtime.refresh_device_snapshots();
         runtime.resync_navigator_focus();
         runtime.refresh_agent_scopes();
         // A sleep saved before this start is as closed as it was.
         runtime.sync_input_gate();
+        runtime.take_up_owed_notices();
         if shortcuts_imported {
             runtime.persist_ui_state();
         }
@@ -2977,7 +3134,7 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn take_state_save_worker(&mut self) -> Option<thread::JoinHandle<()>> {
+    pub(crate) fn take_state_save_worker(&mut self) -> Option<crate::recover::Resident> {
         self.state_save_worker.take()
     }
 
@@ -3003,6 +3160,11 @@ impl Runtime {
         self.live_generation = self.live_generation.saturating_add(1);
         for request in &mut self.tab_focus_requests {
             request.pane_focus_confirmed = false;
+        }
+        if self.kit_states.contains_key(self.node.as_str()) {
+            context
+                .engine
+                .set_codex_daemon(self.codex_daemon(self.node.as_str()));
         }
         self.live = Some(context);
         // A sleeping session can wake only over a connection.
@@ -3127,6 +3289,7 @@ impl Runtime {
             request_id: None,
             confirm: None,
             home: false,
+            pane_id: None,
         });
     }
 
@@ -3297,6 +3460,7 @@ fn project_layout_panes(
                 }),
                 terminal_id: source.and_then(|source| source.terminal_id.clone()),
                 failed_terminal_id: source.and_then(|source| source.failed_terminal_id.clone()),
+                conversation_kept: source.is_some_and(|source| source.conversation_kept),
                 id: pane.pane_id.clone(),
                 engine_label: source
                     .and_then(|source| crate::start_claim::public_label(source.label.as_deref())),

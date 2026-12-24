@@ -1,41 +1,53 @@
-//! One Desk process: the adapter, started tied to this process so it and
-//! everything it starts end with hided even when hided is killed, its
-//! standard streams the ACP connection (engineering practice: resident
-//! processes).
+//! One agent process and the room it runs in (docs/adr/0073): the holder
+//! program keeps the agent and what is said, so both go on while hided ends
+//! and starts again, and hided talks to the agent through the room
+//! ([`crate::rpc`]).
 //!
-//! Its environment is the one an agent the operator starts in a terminal
-//! has: what the process keeps from hided ([`KEPT_VARIABLES`] and the login
+//! The agent's environment is the one an agent the operator starts in a
+//! terminal has: what it keeps from hided ([`KEPT_VARIABLES`] and the login
 //! variables), then the account's environment as a new terminal gets it
 //! ([`crate::adapter::Paths::account`]), then what Desk sets. No pane's
 //! identity (`HERDR_*`) and nothing of Hide's own (`HIDE_*`) reaches it from
 //! either side, so no pane hook reads the Desk process as a pane session;
 //! Desk sets its capability (`HIDE_CAP_REF`) itself.
 //!
-//! Its owner (the core's Desk worker) holds the [`Host`]; dropping it ends
-//! the whole tree. The tree is measured after each turn against
-//! [`MAX_DESCENDANTS`] and [`MAX_RSS_BYTES`]; crossing either is the owner's
-//! failure to report, and the owner ends the host.
+//! Its owner (the core's Desk worker) holds the [`Host`]; ending or dropping
+//! it ends the whole tree and the room, and only [`Host::leave`] lets the
+//! agent go on for the hided that comes next. The tree is measured after each
+//! turn against [`MAX_DESCENDANTS`] and [`MAX_RSS_BYTES`]; crossing either is
+//! the owner's failure to report, and the owner ends the host.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::io::BufReader;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use hide_holder_protocol::record::{Identity, Liveness};
+use hide_holder_protocol::room::{FromRoom, RoomRecord, Side, Welcome, read_from_room};
+use hide_kit::holders::Source;
+use hide_kit::panes::rooms::{RoomRequest, Rooms};
+use hide_platform::ipc::{LocalStream, ShutdownHandle};
 /// What [`Host::measure`] reads of the process tree.
 pub use hide_platform::process::TreeMeasure;
-use hide_platform::process::{self, OwnedChild, is_foreign_pane_identity};
+use hide_platform::process::{self, is_foreign_pane_identity};
 
 use crate::adapter::Launch;
-use crate::rpc::{Connection, Sink};
+use crate::rpc::{Connection, Message, Sink};
 
 /// Processes one Desk process may run under it: the adapter's agent and
 /// the commands a turn runs. A turn that leaves more is a leak.
 pub const MAX_DESCENDANTS: usize = 48;
-/// Memory the whole tree may hold.
+/// Memory the whole tree may hold. The room is above the tree and does not
+/// count.
 pub const MAX_RSS_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-/// The adapter's error output kept for a failure's diagnostic.
-const STDERR_TAIL_BYTES: usize = 16 * 1024;
+
+/// Where agents run: a state folder's rooms, and the holder program a new
+/// room starts from.
+#[derive(Clone)]
+pub struct House {
+    pub rooms: Arc<Rooms>,
+    pub holder: Source,
+}
 
 /// Variables a Desk process keeps from hided besides the login ones: its
 /// shell, its language and the operator's network route, which a Dock's
@@ -98,85 +110,181 @@ pub fn from_account(name: &OsStr) -> bool {
     !never(name)
 }
 
-/// What [`Host::end`] and a failed start leave behind for the diagnostic.
-#[derive(Clone, Debug, Default)]
-pub struct Tail(Arc<Mutex<Vec<u8>>>);
+/// The agent's whole environment: what is kept of hided's, with `set` over
+/// it.
+fn environment(set: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
+    let mut whole: Vec<(OsString, OsString)> =
+        std::env::vars_os().filter(|(name, _)| kept(name)).collect();
+    for (name, value) in set {
+        whole.retain(|(held, _)| !same_name(held, name));
+        whole.push((name.clone(), value.clone()));
+    }
+    whole
+}
 
-impl Tail {
-    pub fn last_line(&self) -> String {
-        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(&bytes)
-            .lines()
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or_default()
-            .chars()
-            .take(400)
-            .collect()
+/// A line an earlier hided left in the room, as it is read again.
+#[derive(Debug)]
+pub struct Old {
+    pub number: u64,
+    /// Whose it is: the agent's, or an earlier hided's.
+    pub side: Side,
+    pub message: Message,
+}
+
+/// A room this hided holds and has read nothing of yet.
+pub struct Joined {
+    pub record: RoomRecord,
+    pub welcome: Welcome,
+    program: Identity,
+    stream: LocalStream,
+}
+
+impl Joined {
+    /// Takes over the room `record` names. A record is a file, and the agent
+    /// is given its identity again, so the process that answers must be the
+    /// one it names, with the program it names running under it.
+    pub fn join(rooms: &Rooms, record: RoomRecord) -> Result<Self, String> {
+        let (Some(holder), Some(program)) = (record.holder, record.program) else {
+            return Err("its record names no process".to_owned());
+        };
+        let joined = rooms.connect(&record.room, None);
+        let (stream, welcome) = joined.map_err(|error| error.to_string())?;
+        let answers = stream
+            .peer_pid()
+            .map_err(|error| format!("its process could not be read: {error}"))?;
+        if answers != holder.pid {
+            return Err(format!(
+                "process {answers} answers for it, and its record names {}",
+                holder.pid
+            ));
+        }
+        // A program that ended leaves its last words in its room, and no
+        // process an identity could be given to.
+        if program.judge() != Liveness::Gone && !process::descends_from(program.pid, holder.pid) {
+            return Err("its program does not run under it".to_owned());
+        }
+        Ok(Self {
+            record,
+            welcome,
+            program,
+            stream,
+        })
+    }
+}
+
+impl Joined {
+    /// The process an identity is bound to: it runs as long as the tree.
+    pub fn pid(&self) -> u32 {
+        self.program.pid
+    }
+
+    pub fn started(&self) -> u64 {
+        self.program.started
     }
 }
 
 pub struct Host {
-    child: OwnedChild,
+    rooms: Arc<Rooms>,
+    room: String,
+    program: Identity,
     connection: Arc<Connection>,
+    shutdown: ShutdownHandle,
+    /// The stream until [`Self::follow`] reads it, with the number of the
+    /// first line that is not old.
+    unread: Option<(BufReader<LocalStream>, u64)>,
     reader: Option<JoinHandle<()>>,
-    stderr: Option<JoinHandle<()>>,
-    tail: Tail,
-    pid: u32,
-    started: u64,
+    /// Its room was ended, or left for the next hided.
+    let_go: bool,
 }
 
 impl Host {
-    /// Starts the adapter `launch` names. `sink` receives everything the
-    /// agent sends that no call waits for.
-    pub fn start(launch: &Launch, sink: Sink) -> std::io::Result<Self> {
-        std::fs::create_dir_all(&launch.cwd)?;
-        let mut command = Command::new(&launch.program);
-        command
-            .args(&launch.args)
-            .current_dir(&launch.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // `env_clear` is not carried by the tied start, so each variable
-        // that may not reach the child is removed by name.
-        for (name, _) in std::env::vars_os() {
-            if !kept(&name) {
-                command.env_remove(name);
+    /// Starts the agent `launch` names in a room of its own. `note` is what
+    /// the next hided is told of it ([`RoomRecord::note`]); `sink` receives
+    /// everything the agent sends that no call waits for.
+    pub fn start(house: &House, launch: &Launch, note: String, sink: Sink) -> Result<Self, String> {
+        std::fs::create_dir_all(&launch.cwd)
+            .map_err(|error| format!("its folder could not be made: {error}"))?;
+        let mut program = vec![launch.program.clone().into_os_string()];
+        program.extend(launch.args.iter().cloned());
+        let started = house.rooms.start(
+            &RoomRequest {
+                program,
+                cwd: launch.cwd.clone(),
+                env: environment(&launch.env),
+                note,
+            },
+            &house.holder,
+        )?;
+        let room = started.room.clone();
+        let joined = Joined::join(&house.rooms, started).inspect_err(|_| {
+            let _ = house.rooms.end(&room);
+        })?;
+        let mut host = Self::take_over(Arc::clone(&house.rooms), joined);
+        host.follow(sink)
+            .map_err(|error| format!("its lines could not be read: {error}"))?;
+        Ok(host)
+    }
+
+    /// The agent of a room this hided just connected to. What an earlier
+    /// hided and the agent said comes from [`Self::old`]; the agent is heard
+    /// from [`Self::follow`] on.
+    pub fn take_over(rooms: Arc<Rooms>, joined: Joined) -> Self {
+        let Joined {
+            record,
+            welcome,
+            program,
+            stream,
+        } = joined;
+        Self {
+            rooms,
+            room: record.room,
+            program,
+            connection: Connection::new(stream.duplicate(), welcome.from, welcome.next),
+            shutdown: stream.shutdown_handle(),
+            unread: Some((BufReader::new(stream), welcome.next)),
+            reader: None,
+            let_go: false,
+        }
+    }
+
+    /// The next line that was in the room before this hided came, whichever
+    /// side wrote it; none once they are all read. A line that is no message
+    /// is passed over.
+    pub fn old(&mut self) -> Result<Option<Old>, String> {
+        loop {
+            let Some((stream, live)) = self.unread.as_mut() else {
+                return Ok(None);
+            };
+            if self.connection.heard_all_before(*live) {
+                return Ok(None);
+            }
+            let line = match read_from_room(stream) {
+                Ok(FromRoom::Line(line)) => line,
+                Ok(other) => return Err(format!("the room broke off its lines: {other:?}")),
+                Err(error) => return Err(format!("the room's lines could not be read: {error}")),
+            };
+            self.connection.heard(line.number);
+            if let Some(message) = Message::read(&line.bytes) {
+                return Ok(Some(Old {
+                    number: line.number,
+                    side: line.side,
+                    message,
+                }));
             }
         }
-        for (name, value) in &launch.env {
-            command.env(name, value);
+    }
+
+    /// Whether lines of before this hided are still to be read.
+    pub fn has_old(&self) -> bool {
+        self.unread.is_some()
+    }
+
+    /// Hears the agent from here on, on a thread of its own.
+    pub fn follow(&mut self, sink: Sink) -> std::io::Result<()> {
+        if let Some((stream, _)) = self.unread.take() {
+            self.reader = Some(self.connection.follow(stream, sink)?);
         }
-        let mut child = OwnedChild::spawn_tied(&mut command)?;
-        let pid = child.id();
-        let started = process::start_time(pid)?;
-        let stdin = child
-            .take_stdin()
-            .ok_or_else(|| std::io::Error::other("no stdin"))?;
-        let stdout = child
-            .take_stdout()
-            .ok_or_else(|| std::io::Error::other("no stdout"))?;
-        let stderr = child
-            .take_stderr()
-            .ok_or_else(|| std::io::Error::other("no stderr"))?;
-        let tail = Tail::default();
-        let stderr = {
-            let tail = tail.clone();
-            std::thread::Builder::new()
-                .name("hide-desk-stderr".into())
-                .spawn(move || drain(stderr, &tail))?
-        };
-        let (connection, reader) = Connection::start(stdout, stdin, sink)?;
-        Ok(Self {
-            child,
-            connection,
-            reader: Some(reader),
-            stderr: Some(stderr),
-            tail,
-            pid,
-            started,
-        })
+        Ok(())
     }
 
     pub fn connection(&self) -> &Arc<Connection> {
@@ -185,69 +293,60 @@ impl Host {
 
     /// The process the capability is bound to: it runs as long as the tree.
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.program.pid
     }
 
     pub fn started(&self) -> u64 {
-        self.started
+        self.program.started
     }
 
-    /// Whether the process has exited.
-    pub fn exited(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+    pub fn room(&self) -> &str {
+        &self.room
+    }
+
+    /// Replaces what the next hided is told of the room.
+    pub fn note(&self, note: &str) -> Result<(), String> {
+        self.rooms.note(&self.room, note)
     }
 
     pub fn measure(&self) -> std::io::Result<TreeMeasure> {
-        process::measure_tree(self.pid)
+        process::measure_tree(self.program.pid)
     }
 
-    /// The last line the adapter wrote to its error output.
-    pub fn stderr_tail(&self) -> String {
-        self.tail.last_line()
+    /// Ends the tree and its room, and answers the last line of the agent's
+    /// error output. An end the system could not confirm is the error; the
+    /// room's record then stays, and the next agent of the same session waits
+    /// for it.
+    pub fn end(mut self) -> Result<String, String> {
+        self.finish()
     }
 
-    /// Ends the tree and waits for the reader threads. An end the system
-    /// could not confirm is the error; the child's handle still ends what
-    /// it can when it drops.
-    pub fn end(mut self) -> std::io::Result<String> {
-        self.finish()?;
-        Ok(self.tail.last_line())
+    /// Lets the agent go on in its room, for the hided that comes next.
+    pub fn leave(mut self) {
+        self.let_go = true;
+        self.hear_no_more();
     }
 
-    fn finish(&mut self) -> std::io::Result<()> {
-        let ended = self.child.kill_tree().map(|_| ());
-        let _ = self.child.wait();
-        for thread in [self.reader.take(), self.stderr.take()]
-            .into_iter()
-            .flatten()
-        {
-            let _ = thread.join();
+    fn hear_no_more(&mut self) {
+        self.shutdown.shutdown();
+        self.unread = None;
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
         }
-        ended
+    }
+
+    fn finish(&mut self) -> Result<String, String> {
+        self.let_go = true;
+        self.hear_no_more();
+        self.rooms.end(&self.room)
     }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
-        if self.reader.is_some() {
-            // Nobody is left to tell; the child's own drop still ends what
-            // the kill could not.
+        if !self.let_go {
+            // Nobody is left to tell; the next start finds the room.
             let _ = self.finish();
-        }
-    }
-}
-
-fn drain(mut stderr: impl Read, tail: &Tail) {
-    let mut buffer = [0u8; 4096];
-    loop {
-        match stderr.read(&mut buffer) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => {
-                let mut kept = tail.0.lock().unwrap_or_else(PoisonError::into_inner);
-                kept.extend_from_slice(&buffer[..n]);
-                let excess = kept.len().saturating_sub(STDERR_TAIL_BYTES);
-                kept.drain(..excess);
-            }
         }
     }
 }
@@ -278,5 +377,24 @@ mod tests {
             }
             assert!(keeps(name), "{name}");
         }
+    }
+
+    /// What Desk sets replaces what is kept of hided's, under one name.
+    #[test]
+    fn what_desk_sets_goes_over_what_is_kept() {
+        let set = |name: &str, value: &str| (OsString::from(name), OsString::from(value));
+        let whole = environment(&[
+            set("PATH", "first"),
+            set("PATH", "desk"),
+            set("HIDE_CAP_REF", "r"),
+        ]);
+        let of = |name: &str| -> Vec<&OsString> {
+            let named = whole
+                .iter()
+                .filter(|(held, _)| same_name(held, OsStr::new(name)));
+            named.map(|(_, value)| value).collect()
+        };
+        assert_eq!(of("PATH"), ["desk"]);
+        assert_eq!(of("HIDE_CAP_REF"), ["r"]);
     }
 }

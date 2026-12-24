@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 import zipfile
 from urllib.parse import parse_qs, urlsplit
@@ -24,6 +25,8 @@ TODAY = date(2026, 10, 5)
 ENV = {
     "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "77",
     "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REF": "refs/pull/9/merge", "GITHUB_SHA": "abcdef0123456789",
+    # Main's push run runs this suite too, and a script started here must never file from it.
+    "GITHUB_EVENT_NAME": "pull_request",
 }
 
 
@@ -48,14 +51,97 @@ class Reading(unittest.TestCase):
         self.assertEqual(r.nextest_flaky(root), [{"file": None, "name": "p::t wobbles", "error": "panicked at x"}])
 
     def test_a_nextest_case_that_hung_once_is_listed_as_a_timeout(self):
-        # The shape cargo-nextest 0.9.143 writes for a test ended by slow-timeout that passed its retry.
+        # The shape cargo-nextest 0.9.143 writes for a test ended by slow-timeout that passed its retry:
+        # the hung attempt's output is inside it, and the case's own is the passing retry's.
         root = ET.fromstring(
             '<testsuites><testsuite name="p">'
             '<testcase name="hangs" classname="p"><flakyFailure time="120.003" type="test timeout">'
-            "\n<system-out>running 1 test\n</system-out><system-err></system-err></flakyFailure></testcase>"
+            "\n<system-out>running 1 test\n</system-out><system-err></system-err></flakyFailure>"
+            "<system-out>the retry passed</system-out></testcase>"
             "</testsuite></testsuites>"
         )
-        self.assertEqual(r.nextest_flaky(root), [{"file": None, "name": "p hangs", "error": "test timeout"}])
+        self.assertEqual(r.nextest_flaky(root), [{"file": None, "name": "p hangs", "error": "test timeout\n\nIts output:\nrunning 1 test"}])
+
+    def test_a_nextest_exit_with_no_message_carries_the_attempts_own_output(self):
+        root = ET.fromstring(
+            '<testsuites><testsuite name="p">'
+            '<testcase name="exits" classname="p"><failure type="test failure with exit code 101"/>'
+            "<system-out>step one\nstep two</system-out><system-err>left: 4</system-err></testcase>"
+            '<testcase name="says" classname="p"><failure type="test failure with exit code 101">panicked at x</failure>'
+            "<system-out>step one</system-out></testcase>"
+            "</testsuite></testsuites>"
+        )
+        self.assertEqual([test["error"] for test in r.junit_failed(root, "rust")], [
+            "test failure with exit code 101\n\nIts output:\nstep one\nstep two\n\nIts error output:\nleft: 4", "panicked at x"])
+
+    def test_a_vitest_failure_is_named_by_its_file_and_a_hang_carries_its_output(self):
+        # The shape Vitest 3.2's JUnit reporter writes; a file that never loaded is a case of its own name.
+        root = ET.fromstring(
+            '<testsuites name="vitest tests"><testsuite name="src/a.test.tsx">'
+            '<testcase classname="src/a.test.tsx" name="bots &gt; opens"><system-out>asked twice</system-out>'
+            '<failure message="Test timed out in 5000ms." type="Error">\nError: Test timed out in 5000ms.\n at src/a.test.tsx:3:2\n</failure></testcase>'
+            '<testcase classname="src/a.test.tsx" name="bots &gt; closes"><system-out>noise</system-out>'
+            '<failure message="no" type="AssertionError">AssertionError: no</failure></testcase>'
+            '<testcase classname="src/a.test.tsx" name="bots &gt; set up"><system-err>no answer</system-err>'
+            '<failure message="Hook timed out in 10000ms." type="Error">Error: Hook timed out in 10000ms.</failure></testcase>'
+            '<testcase classname="src/a.test.tsx" name="bots &gt; steady"/></testsuite></testsuites>'
+        )
+        self.assertEqual(r.junit_failed(root, "web"), [
+            {"file": "web/src/a.test.tsx", "line": None, "name": "bots > opens",
+             "error": "Error: Test timed out in 5000ms.\n at src/a.test.tsx:3:2\n\nIts output:\nasked twice"},
+            {"file": "web/src/a.test.tsx", "line": None, "name": "bots > closes", "error": "AssertionError: no"},
+            {"file": "web/src/a.test.tsx", "line": None, "name": "bots > set up",
+             "error": "Error: Hook timed out in 10000ms.\n\nIts error output:\nno answer"}])
+
+    # `test.trace` as Playwright 1.63 writes it, cut to what is read.
+    TRACE = [
+        {"type": "context-options", "monotonicTime": 1000},
+        {"type": "before", "callId": "fixture@0", "startTime": 1100, "title": 'Fixture "page"', "stack": []},
+        {"type": "after", "callId": "fixture@0", "endTime": 1200},
+        {"type": "before", "callId": "pw:api@1", "startTime": 1500, "title": "Click", "subtitle": "locator('button')",
+         "stack": [{"file": "D:\\a\\hide\\web\\e2e\\a.spec.ts", "line": 4}]},
+        {"type": "after", "callId": "pw:api@1", "endTime": 1600},
+        {"type": "before", "callId": "expect@2", "startTime": 3000, "title": 'Expect "toHaveText"', "stack": [{"file": "/w/web/e2e/wire.ts", "line": 9}]},
+        {"type": "error", "message": "Test timeout of 30000ms exceeded."},
+        {"type": "before", "callId": "hook@3", "startTime": 31000, "title": "After Hooks", "stack": []},
+        {"type": "after", "callId": "expect@2", "endTime": 31001},
+    ]
+
+    def timed_out(self, trace, errors=("Test timeout of 30000ms exceeded.",)):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "trace.zip"
+        if isinstance(trace, bytes):
+            path.write_bytes(trace)
+        elif trace:
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("test.trace", "\n".join(json.dumps(event) for event in trace))
+        return r.playwright_error({"status": "timedOut", "error": {"message": errors[0]}, "errors": [{"message": m} for m in errors],
+                                   "attachments": [{"name": "error-context"}, {"name": "trace", "path": str(path)}]})
+
+    def test_a_playwright_test_out_of_time_says_its_last_steps(self):
+        self.assertEqual(self.timed_out(self.TRACE), (
+            "Test timeout of 30000ms exceeded.\n\nLast steps:\n"
+            "0.5s Click locator('button') (a.spec.ts:4)\n"
+            '2.0s Expect "toHaveText" (wire.ts:9), unfinished'))
+
+    def test_a_playwright_test_out_of_time_says_the_action_it_waited_in(self):
+        # Playwright's `error` is the first of `errors`, which says only that time ran out.
+        text = self.timed_out(None, ("Test timeout of 30000ms exceeded.", "Error: locator.click: waiting for locator('#nope')"))
+        self.assertEqual(text, "Test timeout of 30000ms exceeded.\n\nError: locator.click: waiting for locator('#nope')")
+
+    def test_a_trace_that_cannot_be_read_says_so_and_keeps_the_error(self):
+        for trace, why in ((b"not a zip", "BadZipFile"), ([{"type": "error"}], "StopIteration"), (["a line of another shape"], "TypeError")):
+            with self.subTest(why=why):
+                text = self.timed_out(trace)
+                self.assertIn("Test timeout of 30000ms exceeded.", text)
+                self.assertIn(f"the trace could not be read: {why}", text)
+
+    def test_a_test_that_never_left_playwrights_setup_says_the_step_it_was_in(self):
+        self.assertIn('0.1s Fixture "page", unfinished', self.timed_out([self.TRACE[0], self.TRACE[1], {"type": "error"}]))
+
+    def test_an_assertion_that_failed_in_time_is_its_own_evidence(self):
+        self.assertEqual(r.playwright_error({"status": "failed", "error": {"message": "expected 1"}, "attachments": [{"name": "trace", "path": "/none"}]}), "expected 1")
 
 
 class Matching(unittest.TestCase):
@@ -159,6 +245,7 @@ class Filing(unittest.TestCase):
         self.assertEqual(body["labels"], ["quarantine", "bug"])
         for text in ("actions/runs/77", "pull request o/r#9", "abcdef012345", "Expires: 2026-10-12", "boom", "Linux"):
             self.assertIn(text, body["body"])
+        self.assertIn("docs/testing/strategy.md#choosing-what-to-keep", body["body"])
         self.assertNotIn("\x1b", body["body"])
 
     def test_a_tracked_test_gets_a_comment_and_no_second_issue(self):
@@ -227,12 +314,67 @@ class Filing(unittest.TestCase):
         test = {"file": "web/e2e/a.spec.ts", "name": "wobbles", "error": "boom"}
         issue = {"number": 5, "body": '`web/e2e/a.spec.ts` "wobbles"\n- Expires: 2026-10-01\n'}
         r.report([test], "Linux", ENV, self.call([issue]), TODAY, "o/i")
-        self.assertIn("past its expiry", [c for c in self.calls if c[1] is not None][0][1]["body"])
+        body = [c for c in self.calls if c[1] is not None][0][1]["body"]
+        self.assertIn("past its expiry", body)
+        self.assertIn("docs/testing/strategy.md#choosing-what-to-keep", body)
 
     def test_a_run_files_at_most_a_cap(self):
         tests = [{"file": None, "name": f"t{n}", "error": ""} for n in range(r.MAX_PER_RUN + 5)]
         r.report(tests, "Linux", ENV, self.call(), TODAY, "o/i")
         self.assertEqual(len([c for c in self.calls if c[0][0].endswith("/issues")]), r.MAX_PER_RUN)
+
+    def file_from(self, event, ref, report, suite="web"):
+        """What `main` hands `report` for a lane's report on this event and ref."""
+        filed = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "report"
+            path.write_text(report)
+            env = {**ENV, "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_OUTPUT": str(Path(folder) / "output")}
+            with mock.patch.dict(os.environ, env), mock.patch.object(r, "report", lambda tests, *args, **kwargs: filed.extend(tests)):
+                self.assertEqual(r.main(["--suite", suite, "--playwright" if report.startswith("{") else "--junit", str(path)]), 0)
+        return filed
+
+    MAIN = ("push", "refs/heads/main")
+
+    def test_only_mains_push_run_files_a_test_that_failed_its_retry_too(self):
+        # A pull request's failure may be its own change, and the nightly's report files the nightly's.
+        report = json.dumps({"suites": [{"title": "a.spec.ts", "specs": [spec("failed", "unexpected"), spec("wobbles", "flaky")]}]})
+        self.assertEqual([test["name"] for test in self.file_from(*self.MAIN, report)], ["wobbles", "failed"])
+        for event, ref in (("pull_request", "refs/pull/9/merge"), ("schedule", "refs/heads/main"),
+                           ("workflow_dispatch", "refs/heads/main"), ("merge_group", "refs/heads/gh-readonly-queue/main/pr-9")):
+            with self.subTest(event=event):
+                self.assertEqual([test["name"] for test in self.file_from(event, ref, report)], ["wobbles"])
+
+    def test_a_test_that_fails_on_main_is_one_issue_with_its_flaky_runs(self):
+        flaky = {"file": "web/e2e/a.spec.ts", "name": "failed", "error": "boom"}
+        report = json.dumps({"suites": [{"title": "a.spec.ts", "specs": [spec("failed", "unexpected")]}]})
+        failed = self.file_from(*self.MAIN, report)
+        tracked = {"number": 5, "body": r.new_issue(flaky, "Linux", r.run_facts(ENV), TODAY)["body"].replace("run:77", "run:1")}
+        r.report(failed, "Windows", ENV, self.call([tracked]), TODAY, "o/i")
+        (args, body), = [c for c in self.calls if c[1] is not None]
+        self.assertEqual(args[0], "repos/o/i/issues/5/comments")
+        self.assertIn("Failed on main, on Windows", body["body"])
+
+    def test_a_rust_test_that_fails_on_main_is_filed_under_the_name_a_flaky_one_has(self):
+        failed = self.file_from(*self.MAIN, '<testsuites><testsuite name="p::it"><testcase name="a::b" classname="p::it">'
+                                '<failure type="test timeout"/></testcase></testsuite></testsuites>', "rust")
+        r.report(failed, "Linux", ENV, self.call(), TODAY, "o/i")
+        (_, body), = [c for c in self.calls if c[1] is not None]
+        self.assertEqual((body["title"], body["labels"]), ("Fails on main: p::it a::b", ["quarantine", "bug"]))
+        self.assertIsNotNone(r.tracking([{"body": body["body"]}], {"file": None, "name": r.nextest_name("p::it", "a::b")}))
+
+    def test_a_lane_that_broke_as_a_whole_is_one_issue_the_next_run_comments_on(self):
+        def broken(count):
+            return self.file_from(*self.MAIN, json.dumps({"suites": [{"title": "a.spec.ts", "specs": [spec(f"t{n}", "unexpected") for n in range(count)]}]}))
+        self.assertEqual(len(broken(r.MAIN_FAILURES)), r.MAIN_FAILURES)
+        first = broken(r.MAIN_FAILURES + 1)
+        r.report(first, "Linux", ENV, self.call(), TODAY, "o/i")
+        (_, issue), = [c for c in self.calls if c[1] is not None]
+        for n in range(r.MAIN_FAILURES + 1):
+            self.assertIn(f'"t{n}"', issue["body"])
+        self.calls.clear()
+        r.report(broken(40), "Linux", {**ENV, "GITHUB_RUN_ID": "78"}, self.call([{"number": 5, "body": issue["body"]}]), TODAY, "o/i")
+        self.assertEqual([c[0][0] for c in self.calls if c[1] is not None], ["repos/o/i/issues/5/comments"])
 
     def test_a_failed_filing_leaves_the_tests_in_the_job_summary(self):
         import os, tempfile
@@ -313,8 +455,25 @@ class Workflows(unittest.TestCase):
                     steps += 1
                     self.assertEqual(step.count("ci-flaky-report.py"), 1, f"{workflow.name}: {step.splitlines()[0]}")
         # The Rust lane reports from its build job's ignored tests and from
-        # each shard, two steps where its one job had one.
-        self.assertEqual(steps, 16)
+        # each shard, and the Windows lane from its Rust tests, its prepared
+        # tests and each package's unit suite.
+        self.assertEqual(steps, 19)
+
+    def test_a_reported_rust_test_runs_with_its_output_captured(self):
+        # Under `--no-capture` nextest's report holds "(stderr not captured)":
+        # #3284 was filed as "exit code 101" while its panic was in the log.
+        for workflow in sorted((SCRIPT.parents[1] / ".github" / "workflows").glob("*.yml")):
+            text = workflow.read_text()
+            if "ci-flaky-report.py --suite rust" in text:
+                self.assertNotIn("--no-capture", text, workflow.name)
+
+    def test_the_windows_unit_suites_write_the_reports_their_steps_read(self):
+        text = (SCRIPT.parents[1] / ".github/workflows/windows-check.yml").read_text()
+        for package in ("web", "desktop"):
+            with self.subTest(package=package):
+                suite, = [step for step in re.split(r"\n      - ", text) if f"verify-web.sh {package} test" in step]
+                self.assertIn("--reporter=junit --outputFile.junit=unit-report.xml", suite)
+                self.assertIn(f"--suite {package} --junit {package}/unit-report.xml", text)
 
 
 class Annotating(unittest.TestCase):
@@ -339,7 +498,7 @@ class Annotating(unittest.TestCase):
             '<testcase name="wobbles" classname="hided::real_herdr"><flakyFailure message="m">x</flakyFailure></testcase>'
             "</testsuite></testsuites>"
         )
-        failed = r.nextest_failed(root)
+        failed = r.junit_failed(root, "rust")
         self.assertEqual([(t["file"], t["name"]) for t in failed], [("hided", "hided::real_herdr echoes")])
         self.assertIn("panicked at", failed[0]["error"])
 
@@ -375,9 +534,21 @@ class Annotating(unittest.TestCase):
         self.assertEqual(lines[-1], "::error title=Failed tests not annotated::3")
 
     def test_an_excerpt_names_no_home_folder_and_no_token(self):
-        text = r.clean("at /Users/alice/x, /home/alice/z and C:\\Users\\alice\\y with ghp_" + "a" * 30)
+        text = r.clean("at /Users/alice/x, /home/alice/z and C:\\Users\\alice\\y with ghp_" + "a" * 30
+                       + " on http://127.0.0.1:1/?probe=1#token=5ecre7 in a call")
+        self.assertIn("#token=*** in a call", text)
         self.assertNotIn("alice", text)
         self.assertNotIn("ghp_", text)
+
+    def test_a_long_excerpt_keeps_its_start_and_its_end_and_no_part_of_a_token(self):
+        # A test's output says what it was doing at its end; the token sits where the text is cut.
+        for before in range(r.HEAD - 45, r.HEAD + 5):
+            text = r.clean("test timeout\n" + "x" * before + " ghp_" + "a" * 36 + " " + "y" * 5000 + "```\nthe last line")
+            self.assertEqual(len(text), r.EXCERPT)
+            self.assertTrue(text.startswith("test timeout\n") and text.endswith("\nthe last line"))
+            self.assertNotIn("ghp_", text)
+            self.assertNotIn("```", text)
+            self.assertEqual(r.clean(text), text)
 
 
 RUN = 100
@@ -515,7 +686,8 @@ class NightlyFailures(unittest.TestCase):
     def test_the_split_rust_lane_keeps_its_issues_under_the_one_lanes_key(self):
         old = "verify / rust workspace"
         for current, step in (("verify / rust workspace / tests 2/3", "Test this shard's slice"),
-                              ("verify / rust workspace / build tests", "Shell integration and agent start in real shells"),
+                              ("verify / rust workspace / build tests", "Build and pack the planned crates' tests"),
+                              ("verify / rust workspace / prepared tests", "Shell integration and agent start in real shells"),
                               ("verify / rust workspace / lint", "Check formatting and lint the planned crates")):
             with self.subTest(current=current):
                 issue = {"number": 5, "body": f"<!-- nightly-failure:{old}:step {step} -->"}
@@ -523,10 +695,22 @@ class NightlyFailures(unittest.TestCase):
                                             issues=[issue], logs={1: "it failed"}))
                 self.assertEqual((github.opened(), github.commented()), ([], [5]))
 
+    def test_the_split_web_checks_and_builds_keep_the_keys_they_had(self):
+        import yaml
+        jobs = yaml.safe_load((SCRIPT.parents[1] / ".github/workflows/pr.yml").read_text())["jobs"]
+        parts = jobs["checks"]["strategy"]["matrix"]["part"]
+        names = [jobs["checks"]["name"].replace("${{ matrix.part }}", part) for part in parts]
+        self.assertEqual({r.canonical_key(f"verify / {name}:step x") for name in names}, {"verify / web and desktop checks:step x"})
+        for build in ("build hided linux", "build web shell linux"):
+            self.assertEqual(r.canonical_key(f"verify / {jobs['web-build']['name']} / {build}:step x"), f"verify / web e2e / {build}:step x")
+
     def test_the_split_windows_lane_keeps_its_issues_under_the_one_lanes_key(self):
         old = "verify / windows check"
-        for current, step in (("verify / windows check / compile", "Compile the workspace for Windows"),
-                              ("verify / windows check / rust tests", "Install kit, its Windows command shim and its pieces in profile accounts"),
+        for current, step in (("verify / windows check / build core tests", "Build and pack the tests"),
+                              ("verify / windows check / build other tests", "Build and pack the tests"),
+                              ("verify / windows check / core tests 2/2", "Test this shard's slice"),
+                              ("verify / windows check / other tests 3/3", "Test this shard's slice"),
+                              ("verify / windows check / prepared tests", "The core's own engine in Windows PowerShell"),
                               ("verify / windows check / web unit", "Web shell unit suite")):
             with self.subTest(current=current):
                 issue = {"number": 5, "body": f"<!-- nightly-failure:{old}:step {step} -->"}
@@ -534,10 +718,10 @@ class NightlyFailures(unittest.TestCase):
                                             issues=[issue], logs={1: "it failed"}))
                 self.assertEqual((github.opened(), github.commented()), ([], [5]))
 
-    def test_the_windows_lanes_old_issue_closes_only_when_its_three_jobs_pass(self):
+    def test_the_windows_lanes_old_issue_closes_only_when_every_job_of_it_passes(self):
         lane = "verify / windows check"
         issue = {"number": 5, "body": f"<!-- nightly-failure:{lane}:hide-core runtime::tests::x -->"}
-        names = [f"{lane} / compile", f"{lane} / rust tests", f"{lane} / web unit"]
+        names = [f"{lane} / {name}" for name in ("build core tests", "build other tests", "core tests 1/2", "other tests 1/3", "prepared tests", "web unit 1/2")]
         for index in range(len(names)):
             for conclusion in ("success", "failure", "cancelled", "skipped"):
                 with self.subTest(job=names[index], conclusion=conclusion):
@@ -548,7 +732,7 @@ class NightlyFailures(unittest.TestCase):
     def test_the_rust_lanes_old_issue_closes_only_when_build_lint_and_every_shard_pass(self):
         lane = "verify / rust workspace"
         issue = {"number": 5, "body": f"<!-- nightly-failure:{lane}:hide-core runtime::tests::x -->"}
-        names = [f"{lane} / build tests", f"{lane} / lint", *(f"{lane} / tests {n}/3" for n in (1, 2, 3))]
+        names = [f"{lane} / build tests", f"{lane} / prepared tests", f"{lane} / lint", *(f"{lane} / tests {n}/3" for n in (1, 2, 3))]
         for index in range(len(names)):
             for conclusion in ("success", "failure", "cancelled", "skipped"):
                 with self.subTest(job=names[index], conclusion=conclusion):

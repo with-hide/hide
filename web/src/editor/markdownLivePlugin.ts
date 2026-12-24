@@ -18,7 +18,7 @@ import { holdsCommandKey } from "../host";
 import { useShellStore } from "../store";
 import { hasVisibleHtml, imageTarget, liveLinkAddress, resolveInCheckout, sanitizeHtml, type ImageBase } from "./liveHtml";
 import { LiveImages, readImageFile } from "./liveImages";
-import { enclosingLink, linkHref, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
+import { enclosingLink, linkHref, LIST_BULLETS, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
 import { drawMermaid, showMermaidSvg, watchPalette } from "../markdownMermaid";
 import { renderMarkdown, type InlinePart } from "../mobile/markdown";
 import { CodeBlockHead, INLINE_CODE } from "../components/code-block";
@@ -63,14 +63,14 @@ class BulletWidget extends WidgetType {
   }
 }
 
-/** A list item's mark in a read-only text, one width for every item, so the line can hang its wrapped words under its first. */
+/** A list item's mark, one width for every item, so the line can hang its wrapped words under its first. */
 class ListMarkWidget extends WidgetType {
   constructor(readonly mark: string) {
     super();
   }
   toDOM(): HTMLElement {
     const span = document.createElement("span");
-    span.className = this.mark === "•" ? "cm-md-list-mark cm-md-bullet" : "cm-md-list-mark";
+    span.className = (LIST_BULLETS as readonly string[]).includes(this.mark) ? "cm-md-list-mark cm-md-bullet" : "cm-md-list-mark";
     span.textContent = this.mark;
     return span;
   }
@@ -113,8 +113,13 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
-/** One image: shown once its address is decided and its bytes are in, and as its alt text in the smallest muted form when it is refused or fails. */
-function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: EditorView): void {
+/**
+ * One image: shown once its address is decided and its bytes are in, and as its alt text in the smallest muted form when
+ * it is refused or fails. Drawn or as its alt text, a picture from the web or from a file of the checkout is a link to
+ * that address, as a pull request's body draws a picture, unless it stands in a link (`inLink`, an `<a>` around it), so
+ * a press opens it as a link's does (`followLinks`); one that names its own bytes (`data:`) is none.
+ */
+function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: EditorView, inLink = false): void {
   const base = drawing.files.base();
   const target = imageTarget(src, base);
   const alt = img.getAttribute("alt") ?? "";
@@ -127,7 +132,10 @@ function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: E
     fallback.dataset.state = "failed";
     view.requestMeasure();
   };
-  img.replaceWith(fallback);
+  const linked = !inLink && !img.closest("a") && (target.kind === "remote" || target.kind === "file");
+  const link = linked ? pictureLink(src.trim(), drawing) : null;
+  img.replaceWith(link ?? fallback);
+  link?.append(fallback);
   if (target.kind === "refused") {
     fail();
     return;
@@ -188,6 +196,37 @@ function openLink(href: string, files: LiveFiles, external: boolean): void {
   files.openPath(path);
 }
 
+/** The link a picture is to its own address; a read-only text gives it the hand a link that opens there has. */
+function pictureLink(href: string, drawing: Drawing): HTMLAnchorElement {
+  const link = document.createElement("a");
+  link.className = drawing.plainClick ? "cm-md-picture cm-md-link-opens" : "cm-md-picture";
+  link.setAttribute("href", href);
+  return link;
+}
+
+/**
+ * The links a drawn widget holds (an HTML block's, a picture's) open as a text's do: on a modifier-press before the editor
+ * sees it, so the caret stays and the source does not open, and in a read-only text on a plain click too; every other
+ * press is the editor's, which places the caret and shows the source. A link never navigates the page itself, whichever
+ * button pressed it.
+ */
+function followLinks(root: HTMLElement, drawing: Drawing, view: EditorView): void {
+  const anchorOf = (event: Event) => (event.target instanceof Element ? event.target.closest("a") : null);
+  root.addEventListener("mousedown", (event) => {
+    const anchor = anchorOf(event);
+    if (!anchor || !holdsCommandKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openLink(anchor.getAttribute("href") ?? "", drawing.files, true);
+  });
+  for (const type of ["click", "auxclick"]) {
+    root.addEventListener(type, (event) => {
+      const anchor = anchorOf(event);
+      if (anchor) anchorClick(event as MouseEvent, anchor, drawing, view);
+    });
+  }
+}
+
 /** Sanitized HTML, drawn as a block (a whole HTML block) or inline (one `<img>` tag). */
 class HtmlWidget extends WidgetType {
   constructor(
@@ -195,11 +234,13 @@ class HtmlWidget extends WidgetType {
     readonly block: boolean,
     readonly key: string,
     private readonly drawing: Drawing,
+    /** An `<img>` tag in a Markdown link's words, which opens that link. */
+    readonly inLink = false,
   ) {
     super();
   }
   eq(other: HtmlWidget): boolean {
-    return other.html === this.html && other.block === this.block && other.key === this.key;
+    return other.html === this.html && other.block === this.block && other.key === this.key && other.inLink === this.inLink;
   }
   toDOM(view: EditorView): HTMLElement {
     const root: HTMLElement = document.createElement(this.block ? "div" : "span");
@@ -208,26 +249,8 @@ class HtmlWidget extends WidgetType {
     // The plan only draws a block that has something to show.
     if (!clean) return root;
     root.append(clean.fragment);
-    for (const { element, src } of clean.images) drawImage(element, src, this.drawing, view);
-    const anchorOf = (event: Event) => (event.target instanceof Element ? event.target.closest("a") : null);
-    // The modifier-click opens the link before the editor sees the press, so
-    // the caret stays and the source does not open; every other press is the
-    // editor's, which places the caret and shows the source.
-    root.addEventListener("mousedown", (event) => {
-      const anchor = anchorOf(event);
-      if (!anchor || !holdsCommandKey(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openLink(anchor.getAttribute("href") ?? "", this.drawing.files, true);
-    });
-    // A link never navigates the page itself, whichever button pressed it; a
-    // read-only text opens it on a plain click.
-    for (const type of ["click", "auxclick"]) {
-      root.addEventListener(type, (event) => {
-        const anchor = anchorOf(event);
-        if (anchor) anchorClick(event as MouseEvent, anchor, this.drawing, view);
-      });
-    }
+    for (const { element, src } of clean.images) drawImage(element, src, this.drawing, view, this.inLink);
+    followLinks(root, this.drawing, view);
     return root;
   }
   ignoreEvent(): boolean {
@@ -243,11 +266,13 @@ class ImageWidget extends WidgetType {
     readonly title: string | undefined,
     readonly key: string,
     private readonly drawing: Drawing,
+    /** It stands in a Markdown link's words, which it then opens. */
+    readonly inLink = false,
   ) {
     super();
   }
   eq(other: ImageWidget): boolean {
-    return other.src === this.src && other.alt === this.alt && other.title === this.title && other.key === this.key;
+    return other.src === this.src && other.alt === this.alt && other.title === this.title && other.key === this.key && other.inLink === this.inLink;
   }
   toDOM(view: EditorView): HTMLElement {
     const root = document.createElement("span");
@@ -256,7 +281,8 @@ class ImageWidget extends WidgetType {
     img.alt = this.alt;
     if (this.title) img.title = this.title;
     root.append(img);
-    drawImage(img, this.src, this.drawing, view);
+    drawImage(img, this.src, this.drawing, view, this.inLink);
+    followLinks(root, this.drawing, view);
     return root;
   }
   ignoreEvent(): boolean {
@@ -490,12 +516,12 @@ const CLICK_SLOP_PX = 4;
  * view rather than by a drawing, so a widget an earlier configuration drew
  * reads the same press.
  */
-const presses = new WeakMap<EditorView, { x: number; y: number }>();
+const presses = new WeakMap<EditorView, { x: number; y: number; touch: boolean }>();
 
 /**
  * Whether a click opens the link under it in a read-only text: the primary
- * button's single click with no modifier (a modifier-press opened it already)
- * whose press stayed put, so a drag, wherever it began and whatever the
+ * button's single click (or a finger's tap, however its taps counted) with no
+ * modifier (a modifier-press opened it already) whose press stayed put, so a drag, wherever it began and whatever the
  * selection did on its release, the second click of a double-click and a
  * click that extends a selection open nothing. A press that stayed put is a
  * click even inside words still selected, which the browser lets go only
@@ -503,9 +529,12 @@ const presses = new WeakMap<EditorView, { x: number; y: number }>();
  * opens.
  */
 function clickOpens(event: MouseEvent, view: EditorView): boolean {
-  if (event.button !== 0 || event.detail > 1 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
   if (event.detail === 0) return true;
   const press = presses.get(view);
+  // A finger's taps count up as a mouse's clicks do, so a tap soon after another (opening the screen, scrolling to the
+  // link) reaches here as a second click; a tap selects no word, so only a mouse's second click is not a press to open.
+  if (event.detail > 1 && press?.touch !== true) return false;
   return press !== undefined && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= CLICK_SLOP_PX;
 }
 
@@ -545,13 +574,23 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         // A read-only text draws the bullet as its item's lead (`listItem`).
         if (reveal) ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(range.from, range.to));
         break;
-      case "listItem":
-        // A read-only text hangs the item's wrapped lines under its words: its lead becomes a mark of one width and the line
-        // indents by its depth and that width. The editor keeps the lead as text the caret goes into.
-        if (!reveal) {
-          ranges.push(Decoration.line({ class: "cm-md-list", attributes: { style: `--md-list-depth: ${range.depth ?? 0}` } }).range(range.from));
-          ranges.push(Decoration.replace({ widget: new ListMarkWidget(range.source ?? "•") }).range(range.from, range.to));
-        }
+      case "listItem": {
+        // The item's wrapped lines hang under its words: its lead takes one mark's width and the line indents by its depth
+        // and that width. A task's line says so, and a done one is drawn done. While the caret is on the line the editor
+        // keeps the lead as text the caret goes into, in the same box, so the words do not move.
+        const task = range.checked === undefined ? "" : range.checked ? " cm-md-task cm-md-task-done" : " cm-md-task";
+        ranges.push(Decoration.line({ class: `cm-md-list${task}`, attributes: { style: `--md-list-depth: ${range.depth ?? 0}` } }).range(range.from));
+        if (range.shown) ranges.push(Decoration.mark({ class: "cm-md-list-mark" }).range(range.from, range.to));
+        else ranges.push(Decoration.replace({ widget: new ListMarkWidget(range.source ?? LIST_BULLETS[0]) }).range(range.from, range.to));
+        break;
+      }
+      case "rule":
+        // The `---` gives way to the line it stands for.
+        ranges.push(Decoration.line({ class: "cm-md-rule" }).range(range.from));
+        ranges.push(Decoration.replace({}).range(range.from, range.to));
+        break;
+      case "gap":
+        ranges.push(Decoration.line({ class: `cm-md-gap cm-md-gap-${range.gap ?? "flow"}` }).range(range.from));
         break;
       case "checkbox":
         ranges.push(
@@ -593,7 +632,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
       case "html":
         if (!hasVisibleHtml(range.html ?? "")) break;
         ranges.push(
-          Decoration.replace({ widget: new HtmlWidget(range.html ?? "", range.block === true, key, drawing), block: range.block === true }).range(
+          Decoration.replace({ widget: new HtmlWidget(range.html ?? "", range.block === true, key, drawing, range.inLink === true), block: range.block === true }).range(
             range.from,
             range.to,
           ),
@@ -607,7 +646,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         break;
       case "image":
         ranges.push(
-          Decoration.replace({ widget: new ImageWidget(range.src ?? "", range.alt ?? "", range.title, key, drawing) }).range(range.from, range.to),
+          Decoration.replace({ widget: new ImageWidget(range.src ?? "", range.alt ?? "", range.title, key, drawing, range.inLink === true) }).range(range.from, range.to),
         );
         break;
     }
@@ -682,7 +721,7 @@ export function markdownLive({ reveal = true, files, parts = NO_PARTS, copy }: {
     // A conversation leaves a press on its words to the browser and stops its
     // mousedown (`useBrowserSelection`); its pointerdown still arrives here.
     pointerdown(event, view) {
-      presses.set(view, { x: event.clientX, y: event.clientY });
+      presses.set(view, { x: event.clientX, y: event.clientY, touch: event.pointerType === "touch" });
       return false;
     },
     // A link opens on a modifier-press, before the editor places a caret or a

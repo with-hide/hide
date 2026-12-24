@@ -14,10 +14,13 @@ import { readsHere } from "./devices";
 import { GH_REFUSAL_KEY, isGhRefusal } from "./githubFailure";
 import { registeredName } from "./screenMachine";
 import { redact } from "./redact";
+import type { IssueSourceChoice } from "./generated/snapshot";
+
+export type { IssueSourceChoice } from "./generated/snapshot";
 
 type Translate = TFunction<"translation">;
 
-export type SettingsTab = "general" | "notifications" | "usage" | "devices" | "shortcuts" | "agents" | "delegation" | "skills" | "hideAi" | "conductor" | "externalTools" | "github" | "labs" | "about" | "privacy";
+export type SettingsTab = "general" | "notifications" | "usage" | "devices" | "shortcuts" | "agents" | "delegation" | "skills" | "hideAi" | "conductor" | "bots" | "github" | "labs" | "about" | "privacy";
 
 /**
  * The Settings list, top to bottom (PRD settings-left-nav B2): the App group,
@@ -26,8 +29,13 @@ export type SettingsTab = "general" | "notifications" | "usage" | "devices" | "s
  */
 export const SETTINGS_GROUPS: readonly { id: "app" | "machine"; tabs: readonly SettingsTab[] }[] = [
   { id: "app", tabs: ["general", "notifications", "usage", "devices", "shortcuts"] },
-  { id: "machine", tabs: ["agents", "delegation", "skills", "hideAi", "conductor", "externalTools", "github", "labs"] },
+  { id: "machine", tabs: ["agents", "delegation", "skills", "hideAi", "conductor", "bots", "github"] },
 ];
+
+/** The list with Labs at the end of the App group where the page has something in it (`labsPage`), and without it anywhere else: an empty Labs is never shown. */
+export function settingsGroups(labs: boolean): typeof SETTINGS_GROUPS {
+  return labs ? SETTINGS_GROUPS.map((group) => (group.id === "app" ? { ...group, tabs: [...group.tabs, "labs"] } : group)) : SETTINGS_GROUPS;
+}
 
 /**
  * The Sleep idle agents choices, in the hours the core accepts; 12 hours is
@@ -125,8 +133,6 @@ export function githubAccessLine(access: GithubAccess, t: Translate, coreMachine
   const key = GH_FAILURE_KEY[access.category];
   return { text: key ? t(key, { program }) : access.category, tone: "warn" };
 }
-
-export type IssueSourceChoice = "auto" | "github" | "local";
 
 /** An issue source's name in the viewer's language: the core labels the local source in English. */
 export function issueSourceName(source: Pick<TaskSource, "kind" | "label">, t: Translate): string {

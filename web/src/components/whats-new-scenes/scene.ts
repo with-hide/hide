@@ -51,8 +51,8 @@ export type Scene = {
 /** How often a playing scene draws its next moment. */
 const FRAME_MS = 100;
 
-/** The moment of `scene`'s loop to draw now: its still moment unless it plays and motion is allowed. */
-export function useSceneTime(scene: Scene, playing: boolean): number {
+/** The moment of `scene`'s loop to draw now: its still moment unless it plays and motion is allowed. Any clock with a loop and a still moment plays the same way (the first run's two ways share one). */
+export function useSceneTime(scene: Pick<Scene, "loopMs" | "stillAt">, playing: boolean): number {
   const reduced = useReducedMotion();
   const moving = playing && !reduced;
   const [at, setAt] = useState(moving ? 0 : scene.stillAt);

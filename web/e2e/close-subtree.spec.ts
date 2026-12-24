@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { connectControl } from "./hided-control.mjs";
-import { closePane, focusTab, openProject, openWorktree, showTabOf, tabOfPane, viewPane, withControl } from "./daemon-actions";
+import { closePane, coreRecords, focusTab, openProject, openWorktree, showTabOf, tabOfPane, viewPane, withControl } from "./daemon-actions";
 import { agentReading, finishUnseenTurn, setAgentAsking, setAgentState, spawnChild, spawnRoot, startAgentInProject } from "./fixture-agents";
 import { claudeProjects, writeFixtureTranscript, type FixtureLabel } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
@@ -31,18 +31,6 @@ async function listed(daemon: Daemon, pane: string): Promise<boolean> {
   return withControl(daemon, async (control) => (await control.until((rest) => ({ live: tabOfPane(rest, pane) !== undefined }), `the layouts naming ${pane}`)).live);
 }
 
-/** Existing diagnostics in FIFO order, in the daemon's two bounded files. */
-function closeRecords(daemon: Daemon): CloseRecord[] {
-  return ["core.previous.jsonl", "core.jsonl"].flatMap((name) => {
-    const file = path.join(daemon.stateDir, "Logs", name);
-    if (!fs.existsSync(file)) return [];
-    // The writer may be appending the last record. Only complete lines count;
-    // malformed complete records fail instead of silently losing evidence.
-    return fs.readFileSync(file, "utf8").split("\n").slice(0, -1)
-      .map((line) => JSON.parse(line));
-  });
-}
-
 function closeTimings(records: CloseRecord[]): CloseTiming[] {
   return records.filter((record) => record.kind === "pane_op.timing" && record.op === "pane.close") as CloseTiming[];
 }
@@ -55,7 +43,7 @@ function closeTimings(records: CloseRecord[]): CloseTiming[] {
  * and operation IDs exclude old records; exact pane IDs exclude other closes.
  */
 async function watchCloseOrder(daemon: Daemon, watched: string[]): Promise<{ order: Promise<string[]>; close: () => void }> {
-  const before = new Set(closeTimings(closeRecords(daemon)).map((record) => record.op_id));
+  const before = new Set(closeTimings(coreRecords(daemon)).map((record) => record.op_id));
   const started = Date.now();
   const control = await connectControl(daemon);
   const current = (records: CloseRecord[]) => closeTimings(records).filter((record) => !before.has(record.op_id)
@@ -64,8 +52,8 @@ async function watchCloseOrder(daemon: Daemon, watched: string[]): Promise<{ ord
   const done = (async () => {
     await control.until((rest) => watched.every((pane) => tabOfPane(rest, pane) === undefined) ? true : undefined, "every watched pane closed", 60_000);
     // The diagnostic writer is independent of snapshot publication.
-    await expect.poll(() => current(closeRecords(daemon)).length, { timeout: 10_000, message: "every watched close has a timing record" }).toBe(watched.length);
-    const records = closeRecords(daemon);
+    await expect.poll(() => current(coreRecords(daemon)).length, { timeout: 10_000, message: "every watched close has a timing record" }).toBe(watched.length);
+    const records = coreRecords(daemon);
     return completedCloseOrder(records, current(records), watched);
   })();
   // A failure before the caller awaits `done` still reaches it; this only
@@ -200,9 +188,11 @@ test("the close sheet counts and brightens what needs the operator, stays live w
     // Enter closes exactly what the sheet shows at the press.
     await expect(sheet.locator("[data-subtree-close-all]")).toBeFocused();
     await page.keyboard.press("Enter");
-    expect(sent.get("close_tree")).toBe(1);
-    expect(new Set(last.get("close_tree")?.pane_ids as string[])).toEqual(new Set([working, asking, finished, late]));
     await gone(live, [target, working, asking, finished, late]);
+    // The keyboard action and the daemon can both finish before the browser
+    // reports the outgoing frame to countSent (with-hide/hide#3535).
+    await expect.poll(() => sent.get("close_tree")).toBe(1);
+    expect(new Set(last.get("close_tree")?.pane_ids as string[])).toEqual(new Set([working, asking, finished, late]));
   } finally {
     daemon?.stop();
     fixture.stop();
@@ -265,7 +255,7 @@ test("the close sheet closes the whole subtree deepest first, and Close only kee
     closeWatch = await watchCloseOrder(live, [target, child, grandchild]);
     await page.keyboard.press("Enter");
     expect(await closeWatch.order).toEqual([grandchild, child, target]);
-    expect(sent.get("close_tree")).toBe(1);
+    await expect.poll(() => sent.get("close_tree")).toBe(1);
     expect(last.get("close_tree")).toMatchObject({ target: { kind: "pane", pane_id: target }, pane_ids: [grandchild, child], confirmed: true });
     for (const pane of [target, child, grandchild]) await expect(page.locator(`[data-pane="${pane}"]`)).toHaveCount(0, { timeout: 20_000 });
     await screenshot(page, "close-subtree-all-closed");
@@ -353,9 +343,9 @@ test("an open close sheet follows the snapshot: Stop-work tracks its pane, and a
 
     // Stop work and close closes the target alone.
     await confirm.getByRole("button", { name: "Stop work and close" }).click();
-    expect(sent.get("close_pane")).toBe(1);
-    expect(last.get("close_pane")).toMatchObject({ pane_id: target, confirmed: true });
     await expect.poll(() => listed(live, target), { timeout: 20_000 }).toBe(false);
+    await expect.poll(() => sent.get("close_pane")).toBe(1);
+    expect(last.get("close_pane")).toMatchObject({ pane_id: target, confirmed: true });
     expect(await listed(live, keeper)).toBe(true);
     await expect(confirm).toHaveCount(0);
   } finally {

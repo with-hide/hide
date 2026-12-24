@@ -4,6 +4,8 @@ import type { AgentStatusCode, Checkout, TaskOperation, Workspace } from "./snap
 import * as manage from "./workspaceManage";
 import { branchProblem, checkoutRemoving, discardConfirmationKey, factsLine, normalizePurpose, purposeIsLong, removalFor, scalarCount, taskFor } from "./workspaceManage";
 import { initializeInterfaceI18n } from "./i18n/instance";
+import { pullRequest } from "../test/pullRequest";
+import { blankCheckout, blankPane, blankWorkspace } from "./blankRows";
 
 const { t } = initializeInterfaceI18n("en");
 const ko = initializeInterfaceI18n("ko").t;
@@ -16,7 +18,7 @@ const projectRemovalFacts = (workspace: Workspace) => manage.projectRemovalFacts
 const purposeCountLabel = (text: string) => manage.purposeCountLabel(text, t);
 const purposeScope = (device: string | null, branch: string | null) => manage.purposeScope(device, branch, t);
 
-const workspace = (patch: Partial<Workspace> = {}): Workspace => ({ agent_scope: emptyScope(),
+const workspace = (patch: Partial<Workspace> = {}): Workspace => ({ ...blankWorkspace(), agent_scope: emptyScope(),
   id: "w1",
   label: "hide",
   path: "/Users/example/hide",
@@ -31,7 +33,7 @@ const workspace = (patch: Partial<Workspace> = {}): Workspace => ({ agent_scope:
   ...patch,
 });
 
-const checkout = (patch: Partial<Checkout> = {}): Checkout => ({ agent_scope: emptyScope(),
+const checkout = (patch: Partial<Checkout> = {}): Checkout => ({ ...blankCheckout(), agent_scope: emptyScope(),
   id: "c1",
   workspace_id: "w1",
   label: "feature",
@@ -50,7 +52,7 @@ const checkout = (patch: Partial<Checkout> = {}): Checkout => ({ agent_scope: em
     dirty: false,
     changed_file_count: 0,
     pane_count: 0,
-    deletion_gate: { blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null, discard: null },
+    deletion_gate: { blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null, discard: null }, lock_reason: null, ignored_repositories: [], ignored_scan_unavailable: null, last_commit_subject: null, last_commit_unix_seconds: null, nested: false, merged: null, upstream_state: "", behind_upstream: null, created_at_unix_ms: null, unavailable_reason: null, last_fetch_at_unix_ms: null, measured_at_unix_ms: null, agent_line: { agents: [], uninstrumented_reason: null, uninstrumented_label: null, uninstrumented_code: null }, disk: { measured_at_unix_ms: null, path: null, total_bytes: null, largest_child_name: null, largest_child_bytes: null, unavailable_reason: null }, pull_request: null, github: { failure_category: null, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unread_queries: [], host: null }, open_error: null, base_branch: null, ahead: 0, behind: 0, added_lines: 0, removed_lines: 0, unpushed: null,
   },
   pull_request: null,
   tabs: [],
@@ -73,7 +75,7 @@ const task = (patch: Partial<TaskOperation>): TaskOperation => ({
   failure: null,
   agent_phase: null,
   agent_reason: null, agent_line: null,
-  ...patch,
+  device_id: null, ...patch,
 });
 
 describe("purpose field", () => {
@@ -165,7 +167,7 @@ describe("row menus", () => {
   });
 
   it("draws a checkout's menu in the board's order with the pull request after New tab (B4)", () => {
-    const pr = { number: 180, title: "Sidebar readability", url: "https://example.invalid/pull/180", badge: "open" as const, review: null, is_draft: false, state: "pending" as const };
+    const pr = pullRequest(180, { title: "Sidebar readability" });
     expect(drawn(checkoutMenu(workspace(), checkout({ pull_request: pr }), desktop))).toEqual([
       "Open",
       "New tab here ⌘T",
@@ -195,7 +197,7 @@ describe("row menus", () => {
     ]);
     expect(checkoutMenu(workspace(), checkout(), desktop).find((item) => item.id === "delete_worktree")?.destructive).toBe(true);
     // A pull request GitHub cannot vouch for now is not offered (checkout-pr-glyph-card B10).
-    const unavailable = { failure_category: "not_logged_in" as const, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unavailable_reason: "gh is not signed in" };
+    const unavailable = { failure_category: "not_logged_in" as const, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unavailable_reason: "gh is not signed in", unread_queries: [], host: null };
     expect(checkoutMenu(workspace(), checkout({ pull_request: pr, github: unavailable }), desktop).some((item) => item.id === "open_pull_request")).toBe(false);
   });
 
@@ -255,6 +257,7 @@ describe("row menus", () => {
 
   it("names the agents a deletion stops once, by name and state, beside the gate's warnings", () => {
     const pane = (id: string, identity: string | null, status: AgentStatusCode) => ({
+      ...blankPane(),
       id,
       device_id: "local",
       device_pane_id: id,
@@ -268,8 +271,8 @@ describe("row menus", () => {
     });
     const row = checkout({
       tabs: [
-        { id: "t1", workspace_id: "w1", checkout_id: "c1", label: "1", empty: false, delegated: false, panes: [pane("p1", "Fix the parser", "working"), pane("p2", null, "unknown")] },
-        { id: "t2", workspace_id: "w1", checkout_id: "c1", label: "2", empty: false, delegated: false, panes: [pane("p3", "Review tests", "idle")] },
+        { id: "t1", workspace_id: "w1", checkout_id: "c1", label: "1", empty: false, delegated: false, panes: [pane("p1", "Fix the parser", "working"), pane("p2", null, "unknown")], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null },
+        { id: "t2", workspace_id: "w1", checkout_id: "c1", label: "2", empty: false, delegated: false, panes: [pane("p3", "Review tests", "idle")], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null },
       ],
     });
     expect(factsLine(deletionFacts(row, 3))).toBe("Folder removed for good · 3 panes close · stops 2 agents: Fix the parser (Working), Review tests (Idle)");
@@ -279,7 +282,7 @@ describe("row menus", () => {
     const folder = primary({ is_primary: false, branch: null });
     const menu = folderMenu(workspace({ is_git: false, checkouts: [folder] }), folder, desktop);
     expect(drawn(menu)).toEqual(["Project settings", "Rename project…", "New worktree…", "New tab in main ⌘T", "─", "Reveal in Finder", "Copy path", "─", "Pin", "Remove project…", "─", "Open", "New group…", "Set purpose…"]);
-    const pr = { number: 7, title: "", url: "https://example.invalid/pull/7", badge: "open" as const, review: null, is_draft: false, state: "pending" as const };
+    const pr = pullRequest(7, { title: "" });
     expect(drawn(folderMenu(workspace({ checkouts: [folder] }), { ...folder, pull_request: pr }, browser)).slice(-5)).toEqual(["─", "Open", "New group…", "Open pull request #7", "Set purpose…"]);
   });
 
@@ -306,7 +309,7 @@ describe("receipts", () => {
   });
 
   it("reads only the removal of the checkout this page asked to delete", () => {
-    const removal = { id: 3, repository_root: "/r", checkout_path: "/r-feature", branch: "feature", delete_branch: false, phase: "removing", notice: null };
+    const removal = { device_id: null, expected_head_sha: null, expected_branch: null, protected_base_branch: null, force_delete_branch: false, discard_changes: false, expected_ignored_repositories: [], id: 3, repository_root: "/r", checkout_path: "/r-feature", branch: "feature", delete_branch: false, phase: "removing", notice: null };
     expect(removalFor(removal, "local", "/r-feature", 2, "local")?.id).toBe(3);
     expect(removalFor(removal, "local", "/r-other", 2, "local")).toBeNull();
     expect(removalFor(removal, "local", "/r-feature", 3, "local")).toBeNull();
@@ -316,7 +319,7 @@ describe("receipts", () => {
   });
 
   it("marks a checkout as being deleted while checking, closing panes or running Git", () => {
-    const removal = { id: 3, repository_root: "/r", checkout_path: "/r-feature", branch: "feature", delete_branch: false, phase: "closing", notice: null };
+    const removal = { device_id: null, expected_head_sha: null, expected_branch: null, protected_base_branch: null, force_delete_branch: false, discard_changes: false, expected_ignored_repositories: [], id: 3, repository_root: "/r", checkout_path: "/r-feature", branch: "feature", delete_branch: false, phase: "closing", notice: null };
     expect(checkoutRemoving(removal, "local", "/r-feature", "local")).toBe(true);
     expect(checkoutRemoving({ ...removal, phase: "checking" }, "local", "/r-feature", "local")).toBe(true);
     expect(checkoutRemoving({ ...removal, phase: "removing" }, "local", "/r-feature", "local")).toBe(true);

@@ -36,9 +36,9 @@ import { CheckoutCommit, CheckoutFileCount, CheckoutUpstream } from "./CheckoutG
 // PRD lane-two-columns D-01, D-02, D-09): one checkout's path in the
 // window's top row (PRD sidebar-titlebar-refresh D-15, `WorkspaceTitle`),
 // and in the body Agent Views (its engine tabs and their panes), the right
-// lane's two columns (the front Agent tab's desk at the agents' side, and a
-// tool, Memory, PRs, Explorer or Changes, beside the rail) and, at the right
-// edge, the tool rail. Which columns show, the tool, each tab's desk and the
+// lane's two columns (the front Agent tab's desk at the agents' side, the file
+// tree in its list column while it is on, and a tool, the Project, Memory or
+// Changes, beside the rail) and, at the right edge, the tool rail. Which columns show, the tool, each tab's desk and the
 // three widths are the core's, per Workspace; this draws them and
 // sends one event per operator choice.
 //
@@ -73,8 +73,6 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
       viewMin: tokenPx("--size-lane-min"),
       viewIdeal: tokenPx("--size-lane-ideal"),
       lanePage: tokenPx("--size-lane-page"),
-      explorerMin: tokenPx("--size-tree-min"),
-      explorerIdeal: tokenPx("--size-tree-ideal"),
       panelMin: tokenPx("--size-lane-panel-min"),
       panelIdeal: tokenPx("--size-lane-panel-ideal"),
       divider: tokenPx("--spacing-sm"),
@@ -107,7 +105,6 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
     view: laneView,
     tool: (pair === null || view?.open === true ? view?.tool : null) ?? null,
     documentWidth: widened ?? view?.document_width ?? null,
-    explorerWidth: view?.explorer_width ?? null,
     panelWidth: view?.panel_width ?? null,
     expanded,
     floats: view?.tray.floats === true,
@@ -127,6 +124,7 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
   // What the two columns draw now, each `none`/null while not drawn.
   const drawnView = frame.view === null ? "none" : laneView;
   const drawnTool = frame.tool === null ? null : (view?.tool ?? null);
+  const drawnExplorer = drawnView === "documents" && view?.explorer === true;
   // A lane call that put a page in front widens the documents once, so the
   // page lays out wide enough for a site's desktop layout (PRD
   // browser-width-zoom B1-B5; lane-two-columns B18); an expanded lane, or a
@@ -150,10 +148,10 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
   }, [pageWiden, front, width, expanded, drawnView, view?.document_width, beside, sizes, actions]);
   // The rail, the chords and the close shortcut read what is drawn.
   useLayoutEffect(() => {
-    useUiStore.getState().setDrawnLane({ mode: frame.mode, view: drawnView, tool: drawnTool, stacked: frame.stacked });
-  }, [frame.mode, drawnView, drawnTool, frame.stacked]);
+    useUiStore.getState().setDrawnLane({ mode: frame.mode, view: drawnView, tool: drawnTool, explorer: drawnExplorer, stacked: frame.stacked });
+  }, [frame.mode, drawnView, drawnTool, drawnExplorer, frame.stacked]);
   // Off the Workspace screen nothing is drawn, so a chord there opens the lane.
-  useLayoutEffect(() => () => useUiStore.getState().setDrawnLane({ mode: "closed", view: "none", tool: null, stacked: false }), []);
+  useLayoutEffect(() => () => useUiStore.getState().setDrawnLane({ mode: "closed", view: "none", tool: null, explorer: false, stacked: false }), []);
   // Focus mode draws its pane and desk unexpanded, and leaving it, even
   // from a desk expanded over the body, leaves the lane closed and
   // unexpanded (D-59; operator decision 2026-11-24, replacing D-51).
@@ -171,7 +169,7 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
   }, [closed]);
   // A lane opened or closed moves no element the page observes, so the
   // native pages in it are placed again in the same frame (PRD right-lane B21).
-  useLayoutEffect(() => noteShellLayer(), [frame.mode, drawnView, drawnTool]);
+  useLayoutEffect(() => noteShellLayer(), [frame.mode, drawnView, drawnTool, drawnExplorer]);
   // Agent Views under an expanded lane keeps its size and takes no keyboard,
   // so its keyboard target is retired before a chord can act on a pane out
   // of sight.
@@ -185,8 +183,8 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
   // keyboard to the pane the core has focused, as after a closing sheet, so
   // no focus is reported for it (PRD right-lane B4, B23; lane-two-columns
   // B11). Documents that closed with their last view are not a fold: the
-  // close's own follow-up hands the keyboard to the Explorer left in the
-  // tool column, or to the pane (B12, `followViewClose`).
+  // close's own follow-up hands the keyboard to the file tree left in the
+  // viewing column, or to the pane (B12, `followViewClose`).
   const documentsUp = up && drawnView === "documents";
   const displays = view?.layout?.display_count ?? 0;
   const shownBefore = useRef({ up, documentsUp });
@@ -212,6 +210,7 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
       data-lane-mode={frame.mode}
       data-lane-view={drawnView}
       data-lane-shows={drawnTool ?? "none"}
+      data-lane-tree={drawnExplorer ? "true" : undefined}
       data-lane-stacked={frame.stacked ? "true" : undefined}
     >
       <LaneRow view={view} frame={frame} documents={documents} body={body} width={width} setBody={setBody} sizes={sizes} actions={actions} checkout={checkout} pair={pair} />
@@ -237,6 +236,8 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
  */
 function laneEscape(event: React.KeyboardEvent<HTMLElement>, frame: LaneFrame, actions: Actions): void {
   if (event.key !== "Escape" || escapeConsumed(event)) return;
+  // A session's tab is the session's own pane: its terminal's and its conversation's Escape stay theirs.
+  if (event.target instanceof Element && event.target.closest("[data-session-card]")) return;
   if (frame.mode === "expanded") useUiStore.getState().setLaneExpanded(false);
   else if (frame.mode === "overlay" || frame.mode === "docked") {
     if (event.target instanceof Element && event.target.closest("[data-editor-body]")) return;
@@ -265,7 +266,7 @@ function useAgentViewsFloor(checkout: Checkout | null, view: WorkspaceView | nul
   const layout = view?.agent_layout;
   if (!layout) return tabWidth(checkout.active_tab_id);
   const shown = new Map(areasOf(layout.root).map((area) => [area.id, layout.canvases[area.id] ?? area.active]));
-  return areaTreeWidth(layout.root, (areaId) => tabWidth(shown.get(areaId) ?? null), tokenPx("--size-resize-handle"));
+  return areaTreeWidth(layout.root, (areaId) => tabWidth(shown.get(areaId) ?? null), tokenPx("--size-pane-gap") || tokenPx("--size-resize-handle"));
 }
 
 function tokenPx(name: string): number {
@@ -537,7 +538,7 @@ function RemoteAgentArea({ actions }: { actions: Actions }) {
           ) : null}
         </div>
       )}
-      <AgentAreas checkout={view.checkout} deviceId={device.id} actions={actions} remoteBody={(tabId) => <RemotePaneCanvas view={session ? remoteTabView(session, view, tabId) : view} connected={connected} actions={actions} />} />
+      <AgentAreas checkout={view.checkout} deviceId={device.id} actions={actions} remoteBody={(tabId, edges) => <RemotePaneCanvas view={session ? remoteTabView(session, view, tabId) : view} connected={connected} actions={actions} edges={edges} />} />
     </>
   );
 }

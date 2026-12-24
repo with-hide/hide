@@ -10,12 +10,12 @@ export type HidedControl = {
   /** Sends one client event, as `web/src/actions.ts` dispatches it. */
   send: (kind: string, payload: Record<string, unknown>) => void;
   /**
-   * Resolves with `read(rest)` once it answers anything but undefined, null
+   * Resolves with `read(rest, sections)` once it answers anything but undefined, null
    * or false for the snapshot as the frames have built it, checking each
    * frame as it lands; rejects with the error a `read` throws, or naming
    * `what` after `ms`.
    */
-  until: <T>(read: (rest: Rest) => T | undefined | null | false, what: string, ms?: number) => Promise<T>;
+  until: <T>(read: (rest: Rest, sections: Readonly<Partial<Record<"desk" | "desk_mentions" | "desk_threads", Rest>>>) => T | undefined | null | false, what: string, ms?: number) => Promise<T>;
   /**
    * Closes the connection and resolves once the daemon has closed it, which
    * it does only after applying every event sent on it; rejects naming the

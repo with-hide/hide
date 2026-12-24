@@ -10,6 +10,7 @@ import { Landing, DeviceIdentity } from "./Landing";
 import { scanInApp } from "./ScanQr";
 import { AddScreen, FirstScreen, StartSettings, type StartError } from "./StartScreens";
 import { ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, JOINED_PROTOCOL_KEY, knownProtocol, MAX_HOSTS, type PairedHost } from "./hosts";
+import { sweepKept } from "./keptStore";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { RELAY_URL, relayReady, takePairing } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
@@ -17,11 +18,15 @@ import { followNativeLinks } from "./nativeLink";
 import { followPushOpens, pushOpenAddress } from "./pushOpen";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import { PlayIcon } from "lucide-react";
+import { useAppNoticeSweep } from "./appNotices";
 
 markAppHost();
 followPhoneTheme();
 // Take and clear secrets synchronously before any React effects or resource loading.
 const pairing = takePairing();
+
+/** How long a saved computer may take to open before the wait is drawn. */
+const OPENS_MS = 1_000;
 
 /** Ask only the one plaintext fact; no code or credential leaves the loader. */
 function protocolOf(room: string, signal: AbortSignal): Promise<number> {
@@ -54,16 +59,28 @@ function Loader() {
   const [adding, setAdding] = useState(new URLSearchParams(location.search).has("add"));
   const [target, setTarget] = useState<PairedHost | PairingQr | null>(null);
   const [error, setError] = useState<StartError | null>(null);
+  // Whether opening the chosen computer takes long enough to see: the relay is asked for its protocol, or a step does not end soon.
+  // A saved computer opens its own app at once, on the list this phone kept of it, with nothing drawn on the way.
+  const [waits, setWaits] = useState(false);
   const [version, setVersion] = useState<{ device: number; supported: number[] } | null>(null);
-  // How many computers this phone knows: none shows the first screen, any shows the list (one opens at once, hostToOpen). Null while it is read.
+  // How many computers this phone knows: none shows the first screen; one opens at once and two or more open on 모든 기기 through
+  // the one reached last (hostToOpen), the list standing only when none takes this phone or the address asks for it. Null while read.
   const [known, setKnown] = useState<number | null>(null);
+  // The computers kept with a credential, whose notifications the app settles while this page is in front with none open.
+  const [saved, setSaved] = useState<(PairedHost & { credential: string })[] | null>(null);
+  useAppNoticeSweep(target ? null : saved, null);
   const [settings, setSettings] = useState(false);
   const [openingNotice, setOpeningNotice] = useState(appHost() && new URLSearchParams(location.search).has("open"));
   useEffect(() => {
     // A pairing link that arrives while the list is read wins over opening a computer by itself.
     let paired = false;
     const hosts = pairing.then((qr) => { if (qr) { paired = true; setPair(qr); } }, () => { paired = true; setError("qrError"); })
-      .then(() => hostStore().list());
+      .then(() => hostStore().list())
+      .then((saved) => {
+        // Here too: a phone left with no computer opens no bundle, which sweeps as it opens one.
+        void sweepKept(saved.filter((host) => host.credential).map((host) => host.room));
+        return saved;
+      });
     // Read the native launch intent alongside the saved computers. A notification chooses its computer in this
     // loader, rather than loading the start page a second time after it has already painted another destination.
     let ready!: () => void;
@@ -76,10 +93,11 @@ function Loader() {
       }, () => setError("storage"));
     }, ready);
     void Promise.all([hosts, initialOpen]).then(([hosts]) => {
-      // The computer the address names, or the only one kept, opens without the list; both land in one render.
+      // The computer the address names, or the one hostToOpen picks of those kept, opens without the list; both land in one render.
       const open = paired ? null : hostToOpen(new URLSearchParams(location.search), hosts);
       if (open) setTarget(open);
       setKnown(hosts.length);
+      setSaved(hosts.filter((host): host is PairedHost & { credential: string } => host.credential !== null));
     }, () => { setKnown(-1); if (new URLSearchParams(location.search).has("host")) setError("storage"); });
     const followQr = () => {
       void takePairing().then((qr) => {
@@ -98,6 +116,8 @@ function Loader() {
     if (!target) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
+    setWaits(false);
+    const slow = setTimeout(() => setWaits(true), OPENS_MS);
     const open = async () => {
       try {
         if ("code" in target) {
@@ -112,6 +132,7 @@ function Loader() {
         // bundle's join checks it and hands a changed one back (`knownProtocol`). A pairing, or a number an older bundle saved, asks the
         // relay first; an offline paired host then opens its cached bundle so its existing reconnect path owns recovery.
         const askRelay = async () => {
+          setWaits(true);
           // Only the relay's ask needs the crypto module; the bundle a known computer opens loads its own.
           await relayReady();
           try { return await protocolOf(target.room, controller.signal); }
@@ -137,6 +158,7 @@ function Loader() {
           const bytes = new TextEncoder().encode(JSON.stringify(target));
           hash = "#pair=" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
         }
+        clearTimeout(slow);
         window.location.replace(`${path}?${query}${hash}`);
       } catch {
         if (controller.signal.aborted) return;
@@ -145,7 +167,7 @@ function Loader() {
       }
     };
     void open();
-    return () => { controller.abort(); if (timer) clearTimeout(timer); };
+    return () => { controller.abort(); clearTimeout(slow); if (timer) clearTimeout(timer); };
   }, [target]);
   if (version && target) return <VersionScreen t={t} name={target.name} protocol={version.device} app={version.supported.join(", ")} appBehind={appHost() && version.device > Math.max(...version.supported)} />;
   if (pair) return <Landing note={<>{t("mobile.relay.encrypted")}<br />{t("mobile.pair.expiry")}</>}>
@@ -155,7 +177,7 @@ function Loader() {
     {target ? <Button variant="ghost" className="min-h-(--size-touch-target) text-body" onClick={() => { setTarget(null); setPair(null); setAdding(false); setError(null); }}>{t("mobile.relay.choose")}</Button> : null}
     {error ? <p role="alert" className="max-w-(--size-mobile-copy) text-body text-warning">{t(`mobile.relay.${error}`)}</p> : null}
   </Landing>;
-  if (target && openingNotice && !error) return <main className="min-h-full" />;
+  if (target && (openingNotice || !waits) && !error) return <main className="min-h-full" />;
   if (target) return <DeviceConnecting t={t} name={target.name} error={error}
     onChoose={() => { setTarget(null); setPair(null); setAdding(false); setError(null); }} />;
   const demo = () => window.location.assign(`/p/${PHONE_PROTOCOL}/?demo=1`);

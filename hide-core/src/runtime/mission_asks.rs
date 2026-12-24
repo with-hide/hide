@@ -9,6 +9,8 @@
 //! Needs You number, the sidebar's row, the Missions tool and the phone all
 //! read this list and work none of it out again.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::missions::{AnswerState, MissionView, NodeView};
@@ -20,6 +22,7 @@ use crate::model::SidebarAgentSnapshot;
 
 /// The kind of one ask, which says what the operator does about it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MissionAskKind {
     /// The open decision the Conductor asked, whether it works or rests.
@@ -43,6 +46,7 @@ pub enum MissionAskKind {
 
 /// A worker's person's turn as the row says it: what kind of step, where.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AskHuman {
     pub kind: HumanKind,
     pub place: String,
@@ -50,6 +54,7 @@ pub struct AskHuman {
 
 /// One thing a mission asks of the operator now.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionTurnAsk"))]
 pub struct MissionAskView {
     pub kind: MissionAskKind,
     /// The node it is about: a raise's, a worker's.
@@ -162,10 +167,9 @@ pub(super) fn asks_of(
     // Answered, the decision leaves the row at once while the answer is on
     // its way (`보냄 · 전달 대기` on the map); one that did not arrive asks
     // again.
-    let answered =
-        view.answer.as_ref().is_some_and(|answer| {
-            answer.key == question && answer.state != AnswerState::Unconfirmed
-        }) && view.answer_failed.is_none();
+    let answered = view.answer.as_ref().is_some_and(|answer| {
+        answer.key == question && answer.state != Some(AnswerState::Unconfirmed)
+    }) && view.answer_failed.is_none();
     let deciding = open && view.decision.is_some() && !answered;
     if deciding {
         // A decision from before questions carried their time is dated by
@@ -236,7 +240,7 @@ pub(super) fn asks_of(
     for node in view
         .nodes
         .iter()
-        .filter(|node| open && node.status == NodeStatus::Working)
+        .filter(|node| open && node.status.asks_for_its_worker())
     {
         let Some(raised) = worker(node) else {
             continue;

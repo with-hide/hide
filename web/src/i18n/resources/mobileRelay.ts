@@ -8,6 +8,7 @@ export const mobileRelayEnglish = {
   "mobile.add.step3": "Check the computer's name and press Connect.",
   "mobile.add.server": "Add an SSH server in Hide on your computer, and it shows under that computer by itself.",
   "mobile.relay.encrypted": "Only your phone and this device can read your content.",
+  "mobile.relay.reconnecting": "Reconnecting to {{name}}",
   "mobile.relay.offline": "{{name}} has Hide turned off or is asleep · Retrying",
   "mobile.relay.updateTitle": "Update Hide on this device",
   "mobile.relay.updateAppTitle": "Update the Hide app",
@@ -23,6 +24,10 @@ export const mobileRelayEnglish = {
   "mobile.relay.connect": "Connect",
   "mobile.relay.cameraBusy": "The camera is already open. Close it and try again.",
   "mobile.relay.cameraError": "Camera unavailable. Allow camera access or paste the QR link.",
+  "mobile.relay.scannerDownloading": "The scanner is getting ready. Tap again in a moment, or point your phone's camera at the QR.",
+  "mobile.relay.scannerNoPlayServices": "Google Play services is missing or out of date, so the scanner can't open. Point your phone's camera at the QR instead.",
+  "mobile.relay.scannerFailed": "The scanner didn't open. Tap again, or point your phone's camera at the QR.",
+  "mobile.relay.scannerPaste": "You can also paste the QR link below.",
   "mobile.relay.qrError": "This QR link is invalid. Open a new QR on your device.",
   "mobile.relay.scanAgain": "Scan again",
   "mobile.relay.notHideQr": "This isn't a Hide QR. In Hide on your computer, open Add device › Phone and scan the QR it shows.",
@@ -57,10 +62,10 @@ export const mobileRelayEnglish = {
   "mobile.scanner.browserDeniedBody": "Allow the camera for this page in your browser, or paste the QR link instead.",
   "mobile.scanner.openSettings": "Open Settings",
   "mobile.gather.computers": "Computers",
-  "mobile.gather.all": "All",
-  "mobile.gather.empty": "Nothing waits on you",
+  "mobile.gather.all": "All devices",
   "mobile.gather.update": "{{name}} needs an update",
-  "mobile.gather.omitted": "{{count}} more agents on {{name}} are not shown here · see them on that computer"
+  "mobile.gather.omitted": "{{count}} more agents on {{name}} are not shown here · see them on that computer",
+  "mobile.gather.turnBeyond": "{{count}} more on {{name}}"
 } as const;
 export const mobileRelayCatalogs = {
   en: mobileRelayEnglish,
@@ -73,6 +78,7 @@ export const mobileRelayCatalogs = {
     "mobile.add.step3": "컴퓨터 이름을 확인하고 ‘연결’을 누르세요.",
     "mobile.add.server": "SSH 서버는 컴퓨터의 Hide에서 추가하면 그 컴퓨터 밑에 저절로 보여요.",
     "mobile.relay.encrypted": "폰과 이 기기만 내용을 읽을 수 있어요",
+    "mobile.relay.reconnecting": "{{name}}에 다시 연결하는 중",
     "mobile.relay.offline": "{{name}}의 Hide가 꺼져 있거나 잠자고 있어요 · 다시 시도 중",
     "mobile.relay.updateTitle": "Hide를 업데이트해 주세요",
     "mobile.relay.updateAppTitle": "Hide 앱을 업데이트해 주세요",
@@ -88,6 +94,10 @@ export const mobileRelayCatalogs = {
     "mobile.relay.connect": "연결",
     "mobile.relay.cameraBusy": "카메라가 이미 열려 있어요. 닫고 다시 시도해 주세요.",
     "mobile.relay.cameraError": "카메라를 사용할 수 없어요. 권한을 켜거나 QR 링크를 붙여넣으세요.",
+    "mobile.relay.scannerDownloading": "스캐너를 준비하고 있어요. 잠시 뒤 다시 누르거나 폰 카메라로 QR을 찍어 주세요.",
+    "mobile.relay.scannerNoPlayServices": "Google Play 서비스가 없거나 오래돼서 스캐너를 열 수 없어요. 폰 카메라로 QR을 찍어 주세요.",
+    "mobile.relay.scannerFailed": "스캐너를 열지 못했어요. 다시 누르거나 폰 카메라로 QR을 찍어 주세요.",
+    "mobile.relay.scannerPaste": "아래에 QR 링크를 붙여넣어도 돼요.",
     "mobile.relay.qrError": "올바른 QR 링크가 아니에요. 기기에서 QR을 다시 여세요.",
     "mobile.relay.scanAgain": "다시 스캔",
     "mobile.relay.notHideQr": "Hide QR이 아니에요. 컴퓨터의 Hide에서 기기 추가 › 폰을 눌러 나온 QR을 찍어 주세요.",
@@ -122,10 +132,10 @@ export const mobileRelayCatalogs = {
     "mobile.scanner.browserDeniedBody": "브라우저에서 이 페이지의 카메라를 허용하거나, QR 링크를 붙여넣으세요.",
     "mobile.scanner.openSettings": "설정 열기",
     "mobile.gather.computers": "컴퓨터",
-    "mobile.gather.all": "모두",
-    "mobile.gather.empty": "지금 볼 것이 없어요",
+    "mobile.gather.all": "모든 기기",
     "mobile.gather.update": "{{name}} 업데이트 필요",
-    "mobile.gather.omitted": "{{name}}의 에이전트 {{count}}개는 여기 담지 못했어요 · 그 컴퓨터에서 보세요"
+    "mobile.gather.omitted": "{{name}}의 에이전트 {{count}}개는 여기 담지 못했어요 · 그 컴퓨터에서 보세요",
+    "mobile.gather.turnBeyond": "{{name}}에 {{count}}개 더"
   },
   "ja": {
     "mobile.relay.devices": "デバイス",
@@ -136,6 +146,7 @@ export const mobileRelayCatalogs = {
     "mobile.add.step3": "コンピュータの名前を確かめて「接続」を押します。",
     "mobile.add.server": "SSH サーバーはコンピュータの Hide で追加すると、そのコンピュータの下に自動で表示されます。",
     "mobile.relay.encrypted": "内容を読めるのは、この端末とスマートフォンだけです。",
+    "mobile.relay.reconnecting": "{{name}}に再接続中",
     "mobile.relay.offline": "{{name}}のHideが終了中かスリープ中です · 再接続中",
     "mobile.relay.updateTitle": "Hideを更新してください",
     "mobile.relay.updateAppTitle": "Hideアプリを更新してください",
@@ -151,6 +162,10 @@ export const mobileRelayCatalogs = {
     "mobile.relay.connect": "接続",
     "mobile.relay.cameraBusy": "カメラはすでに開いています。閉じてからもう一度お試しください。",
     "mobile.relay.cameraError": "カメラを許可するかQRリンクを貼り付けてください。",
+    "mobile.relay.scannerDownloading": "スキャナーを準備しています。少し待ってもう一度タップするか、スマートフォンのカメラでQRを読み取ってください。",
+    "mobile.relay.scannerNoPlayServices": "Google Play開発者サービスがないか古いため、スキャナーを開けません。スマートフォンのカメラでQRを読み取ってください。",
+    "mobile.relay.scannerFailed": "スキャナーを開けませんでした。もう一度タップするか、スマートフォンのカメラでQRを読み取ってください。",
+    "mobile.relay.scannerPaste": "下にQRリンクを貼り付けることもできます。",
     "mobile.relay.qrError": "無効なQRリンクです。デバイスでQRを開き直してください。",
     "mobile.relay.scanAgain": "もう一度スキャン",
     "mobile.relay.notHideQr": "Hide の QR ではありません。コンピュータの Hide で デバイスを追加 › スマートフォン を押して表示される QR を読み取ってください。",
@@ -185,10 +200,10 @@ export const mobileRelayCatalogs = {
     "mobile.scanner.browserDeniedBody": "ブラウザでこのページのカメラを許可するか、QRリンクを貼り付けてください。",
     "mobile.scanner.openSettings": "設定を開く",
     "mobile.gather.computers": "コンピューター",
-    "mobile.gather.all": "すべて",
-    "mobile.gather.empty": "いま見るものはありません",
+    "mobile.gather.all": "すべてのデバイス",
     "mobile.gather.update": "{{name}} の更新が必要",
-    "mobile.gather.omitted": "{{name}} のほかのエージェント{{count}}件はここに表示されません · そのコンピューターで確認してください"
+    "mobile.gather.omitted": "{{name}} のほかのエージェント{{count}}件はここに表示されません · そのコンピューターで確認してください",
+    "mobile.gather.turnBeyond": "{{name}} にあと {{count}} 件"
   },
   "zh-CN": {
     "mobile.relay.devices": "设备",
@@ -199,6 +214,7 @@ export const mobileRelayCatalogs = {
     "mobile.add.step3": "确认电脑名称后点按“连接”。",
     "mobile.add.server": "SSH 服务器在电脑的 Hide 中添加后，会自动显示在那台电脑下面。",
     "mobile.relay.encrypted": "只有此设备和手机能读取内容。",
+    "mobile.relay.reconnecting": "正在重新连接{{name}}",
     "mobile.relay.offline": "{{name}}的Hide已关闭或正在休眠 · 正在重试",
     "mobile.relay.updateTitle": "请更新Hide",
     "mobile.relay.updateAppTitle": "请更新Hide应用",
@@ -214,6 +230,10 @@ export const mobileRelayCatalogs = {
     "mobile.relay.connect": "连接",
     "mobile.relay.cameraBusy": "摄像头已经打开。请关闭后重试。",
     "mobile.relay.cameraError": "无法使用摄像头。请允许访问或粘贴二维码链接。",
+    "mobile.relay.scannerDownloading": "扫描器正在准备中。请稍后再点一次，或用手机相机扫描二维码。",
+    "mobile.relay.scannerNoPlayServices": "Google Play 服务缺失或版本过旧，无法打开扫描器。请用手机相机扫描二维码。",
+    "mobile.relay.scannerFailed": "无法打开扫描器。请再点一次，或用手机相机扫描二维码。",
+    "mobile.relay.scannerPaste": "也可以在下方粘贴二维码链接。",
     "mobile.relay.qrError": "二维码链接无效。请在设备上重新打开二维码。",
     "mobile.relay.scanAgain": "重新扫描",
     "mobile.relay.notHideQr": "这不是 Hide 的二维码。请在电脑的 Hide 中点按 添加设备 › 手机，扫描出现的二维码。",
@@ -248,9 +268,9 @@ export const mobileRelayCatalogs = {
     "mobile.scanner.browserDeniedBody": "请在浏览器中允许此页面使用相机，或粘贴二维码链接。",
     "mobile.scanner.openSettings": "打开设置",
     "mobile.gather.computers": "电脑",
-    "mobile.gather.all": "全部",
-    "mobile.gather.empty": "现在没有需要查看的内容",
+    "mobile.gather.all": "所有设备",
     "mobile.gather.update": "{{name}} 需要更新",
-    "mobile.gather.omitted": "{{name}} 另有 {{count}} 个智能体未在此显示 · 请在那台电脑上查看"
+    "mobile.gather.omitted": "{{name}} 另有 {{count}} 个智能体未在此显示 · 请在那台电脑上查看",
+    "mobile.gather.turnBeyond": "{{name}} 上还有 {{count}} 个"
   }
 } satisfies Catalogs<typeof mobileRelayEnglish>;

@@ -41,6 +41,7 @@ gate itself is shown on a runner by failing one iteration on purpose
 (`hided/tests/it/stress_gate_canary.rs`, docs/TESTING.md, The repeat lane).
 """
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
@@ -125,11 +126,37 @@ def checked(paths, text, repeat=0):
             "summaries": len(summary_matches(text or ""))}
 
 
+def write_manifest(destination, paths, repeat, found):
+    """Emit one identity per line only for a complete, stable partition."""
+    if (len(paths) != 1 or repeat < 1 or found["summaries"] != 1
+            or found["iterations"] != repeat):
+        raise ValueError("a partition needs one report and one complete stress run")
+    rounds = {}
+    for suite in ET.parse(paths[0]).iter("testsuite"):
+        binary, _, index = suite.get("name", "").rpartition("@stress-")
+        if not binary or not index.isdigit() or int(index) >= repeat:
+            raise ValueError("unexpected stress suite in the partition")
+        tests = rounds.setdefault(int(index), set())
+        for case in suite.iter("testcase"):
+            if case.find("skipped") is not None:
+                continue
+            name = case.get("name")
+            if not name or (binary, name) in tests:
+                raise ValueError("unnamed or duplicate test in the partition")
+            tests.add((binary, name))
+    if len(rounds) != repeat or not rounds[0] or any(tests != rounds[0] for tests in rounds.values()):
+        raise ValueError("the partition did not run the same nonempty set in every iteration")
+    # Sorting the JSON lines themselves gives the same order as LC_ALL=C sort.
+    lines = sorted(json.dumps(identity) for identity in rounds[0])
+    destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--junit", nargs="*", default=[], help="the nextest JUnit reports of the repeated run")
     parser.add_argument("--summary", help="a file holding the run's nextest output, for its stress summary line")
     parser.add_argument("--repeat", type=int, default=0, help="the iterations asked for, to check the report is whole")
+    parser.add_argument("--manifest", type=Path, help="write the repeated partition's test identities for comparison")
     args = parser.parse_args()
 
     try:
@@ -156,6 +183,8 @@ def main():
             raise ValueError(f"the log holds no stress summary, so nothing shows the {args.repeat} iterations ran")
         if args.repeat and found["iterations"] and found["iterations"] < args.repeat:
             raise ValueError(f"the summary counts {found['iterations']} iterations, fewer than the {args.repeat} asked for")
+        if args.manifest:
+            write_manifest(args.manifest, paths, args.repeat, found)
         print(f"No failed iteration in {found['iterations'] or 'the'} reported runs.")
     except (ValueError, OSError, ET.ParseError) as error:
         print(f"check-stress-report: {error}", file=sys.stderr)

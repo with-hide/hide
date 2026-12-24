@@ -34,7 +34,7 @@ If the computer and the phone are on the same Tailscale network, the iOS and And
 For that, Tailscale must be signed in on both, with HTTPS certificates turned on in the tailnet's admin console; Hide then adds its own `tailscale serve` entry on port 47443 while a phone is paired, and removes it when the last phone is gone.
 On Linux, run `sudo tailscale set --operator=$USER` once so Hide may add that entry.
 Nothing asks you to set this up: without it the relay carries the phone, and **연결 정보…** on a phone's ⋯ says which way it is connected now.
-With no phone paired and no QR open, the computer keeps no relay link and no Tailscale entry.
+With no phone paired and no QR open, the computer keeps no Tailscale entry, and no relay link unless a program on another computer is connected to a bot or a bot's connection code is waiting.
 
 ## Connect another computer that runs Hide
 
@@ -90,6 +90,7 @@ The command registers the machine without Hide's helper, and its answer tells th
 For your turn it names what the row waits on (Allow and install, a sign-in to type, a server key to trust, or a browser page with its link), and for a failure it names the row's one action for it (sign in, check the changed server key with `ssh <alias>` in a terminal, or retry once what ssh's last line names is fixed) with the finer cause beside it; it never carries what ssh asks in its own words or anything you type.
 `hide device retry <id or alias>` starts the attempt the row's Retry starts, which may ask you on the row, and with `--wait` answers once the machine is connected, it is your turn, the attempt failed, or five minutes passed; a machine already connected, connecting or waiting on you gets no new attempt.
 When it is your turn the agent asks you for what the row needs, such as "type the password or code ssh asks for on the row": no command answers what ssh asks, trusts a server key or allows the helper, so those stay yours, on the row.
+A machine that once ran the Hide app and no longer does keeps that app's `hide` command and agent hooks beside its own; `hide device leftover show <id or alias>` lists them, and `hide device leftover remove <id or alias>` takes them off, leaves the app's files and a Claude Code or Codex entry whose command someone changed, and is refused while that app's Hide still runs there ([agent-hooks/installing.md](../agent-hooks/installing.md#more-than-one-hide-on-an-account)).
 A remove is refused while a file tab of that machine is open, because Settings stores the tab's draft first and the command cannot; a command run on a connected machine is refused with `device_not_permitted`.
 
 The remote machine needs nothing of Hide's first.

@@ -1,8 +1,9 @@
+import { conductorLink } from "../missionParts";
 import { EllipsisIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useAgentLogosShown } from "../agentLogoMode";
 import type { Actions } from "../actions";
-import { deviceScope, type ToolCell } from "../agentScope";
+import { deviceScope } from "../agentScope";
 import { useShallow } from "zustand/react/shallow";
 import { frontDeviceId, tileDevices } from "../devices";
 import { machineName } from "../screenMachine";
@@ -10,30 +11,30 @@ import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "../i18n/client";
 import { MissionTakeOver } from "../MissionTakeOver";
 import { cn } from "../lib/utils";
-import { missionAsks, projectAsks, type MissionAsk } from "../missions";
+import { missionAsks, projectAsks, safetyNetKey, safetyNetWayOut, type MissionAsk, type MissionAskOf } from "../missions";
 import { missionAskMore, missionAskText } from "../missionList";
-import { catalogWorkspaces, type SnapshotRest } from "../snapshot";
+import { pressOwnAsk } from "../ownAsks";
+import type { Digit } from "../shortcuts";
+import { Keycap } from "./ui/keycap";
+import { catalogWorkspaces, type MissionBrief, type SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
-import { DeviceChip } from "./device-chip";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "./entry-menu";
 import { Elapsed } from "./elapsed";
 import { KindIcon } from "./kind-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { FoldLane } from "./sidebar-agent-row";
-import { SessionRowBody } from "./session-row";
+import { NetHandBack } from "./safety-net-choices";
+import { RowDevice, RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { ToolLabel } from "./tool-mark";
 
 /**
  * The missions `deviceId`'s scope names as its own Needs You items, the ones
- * its Needs You number counts, or with `tool` the ones that wait on that
- * external tool's answer, which its cell lists (PRD hide-external-control
- * B40); with `projectId`, only that project's.
+ * its Needs You number counts; with `projectId`, only that project's.
  */
-export function useMissionAsks(deviceId: string | null | undefined, projectId: string | null = null, tool: ToolCell | null = null): MissionAsk[] {
-  const deviceIds = useShellStore((s) => (deviceId ? deviceScope(s.rest, deviceId)?.mission_asks : undefined));
-  const ids = tool ? tool.mission_asks : deviceIds;
+export function useMissionAsks(deviceId: string | null | undefined, projectId: string | null = null): MissionAsk[] {
+  const ids = useShellStore((s) => (deviceId ? deviceScope(s.rest, deviceId)?.mission_asks : undefined));
   const missions = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items) ?? null);
   return useMemo(() => (missions && ids ? projectAsks(missionAsks(missions, ids), projectId) : []), [missions, ids, projectId]);
 }
@@ -73,7 +74,7 @@ export function useMissionPlace(ask: MissionAsk): string | null {
  * The row's one line (mission-126 A1): what the mission asks first, in the words the Missions list's row says it, then
  * `외 N건 (<the next ask>)` for the rest, so one row says everything the mission asks without a second row for it.
  */
-export function MissionAskLine({ ask, className }: { ask: MissionAsk; className?: string }) {
+export function MissionAskLine({ ask, className }: { ask: Pick<MissionAskOf<MissionBrief>, "mission" | "lead" | "more" | "next">; className?: string }) {
   const { t } = useInterfaceTranslation();
   const what = missionAskText(ask, t);
   const more = missionAskMore(ask, t);
@@ -89,25 +90,45 @@ export function MissionAskLine({ ask, className }: { ask: MissionAsk; className?
  * 확인하기, which opens the mission where its 내 차례 card says what waits
  * and offers its choices, wherever the mission is its own Needs You item;
  * led by 지휘 다시 열기 while no Conductor holds the mission, and for a safety
- * net by 터미널로 이동 to the Conductor that has not settled it. The choices
- * are not drawn here: read without the card's context they left the operator
- * guessing (operator report on M41).
+ * net by the card's own way out (`safetyNetWayOut`, mission-144 E3):
+ * `Conductor에게 다시 맡기기`, or 터미널로 이동 from an older core that lists
+ * no choice. A node's choices are not drawn here: read without the card's
+ * context they left the operator guessing (operator report on M41).
  */
 export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk; actions: Actions; className?: string }) {
   const { t } = useInterfaceTranslation();
   const present = ask.mission.conductor.present;
+  const link = conductorLink(ask.mission, actions, t);
   return (
     <span className={cn("flex min-w-0 flex-wrap items-center gap-xs", className)} data-mission-ask-choices={ask.mission.id}>
       {present ? null : <MissionTakeOver mission={ask.mission} actions={actions} />}
       {present && ask.lead.kind === "safety_net" ? (
-        <Button size="sm" variant="secondary" onClick={() => actions.openAgent(ask.mission.conductor.pane_id)} data-mission-ask-conductor={ask.mission.id}>
-          {t("mission.toTerminal")}
-        </Button>
+        safetyNetWayOut(ask.lead.net) === "hand_back" ? (
+          <RowHandBack key={safetyNetKey(ask.lead.net)} mission={ask.mission} since={ask.lead.net.since_unix_ms} actions={actions} />
+        ) : (
+          <Button size="sm" variant="secondary" onClick={link.open} data-mission-ask-conductor={ask.mission.id}>
+            {link.label}
+          </Button>
+        )
       ) : null}
       <Button size="sm" variant="secondary" onClick={() => actions.openMission(ask.mission.id)} data-mission-ask-look={ask.mission.id}>
         {t("missionScreen.pill.attention")}
       </Button>
     </span>
+  );
+}
+
+/** The safety net's `Conductor에게 다시 맡기기` on the row: one `mission_attention` event for the card the row stands for, then off until the core's next card. */
+function RowHandBack({ mission, since, actions }: { mission: MissionAsk["mission"]; since: number; actions: Actions }) {
+  const [sent, setSent] = useState(false);
+  return (
+    <NetHandBack
+      disabled={sent || mission.stale === true}
+      onPress={() => {
+        setSent(true);
+        actions.settleMissionNode(mission.id, "", "hand_back", since);
+      }}
+    />
   );
 }
 
@@ -118,12 +139,13 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
  * row, with the Needs You mark and the line of what it asked first, the rest
  * counted after it with the next one named (`MissionAskLine`). Under it
  * are 지휘 다시 열기 while no Conductor holds the mission, which starts one,
- * 터미널로 이동 for a safety net its Conductor holds, and 확인하기; opening
+ * `Conductor에게 다시 맡기기` for a safety net its Conductor holds, and 확인하기; opening
  * the row, or 확인하기, opens the mission's map.
- * It reads as the agent rows beside it do: the mission's mark in the logo's
- * place (shown as the logos are), how long the node has waited at the end of
- * the title line, the project as the place line, and the buttons on the
- * columns of the lines above.
+ * It reads as the agent rows beside it do, on a session row's three lines
+ * (mission-132 ②): the mission's mark in the logo's place (shown as the logos
+ * are), how long the node has waited at the end of the title line, what it
+ * asks, the project (or the connection that started the mission) and the device chip on
+ * line three, and the buttons on the columns of the lines above.
  * The 프로젝트 list's Needs You and the 태스크 list's 내 차례 both draw it;
  * A mission of another device than the one in front names it with the
  * device chip, as an agent row of that device does.
@@ -131,18 +153,19 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
  * lands on the row's open button, such as the 태스크 list's arrow-key mark.
  */
 /** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
-export function SidebarMissionRow({ ask, inset, actions, place: placed = true, motionKey, ...data }: { ask: MissionAsk; inset: string; actions: Actions; place?: boolean; motionKey?: string } & Record<`data-${string}`, string>) {
+export function SidebarMissionRow({ ask, inset, actions, place: placed = true, motionKey, number = null, ...data }: { ask: MissionAsk; inset: string; actions: Actions; place?: boolean; motionKey?: string; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const logos = useAgentLogosShown();
   const project = useMissionPlace(ask);
   const place = placed ? project : null;
   const device = useMissionDevice(ask);
+  const tool = ask.mission.tool;
   const name = [ask.mission.title, device, t("mission.attention"), missionAskText(ask, t), missionAskMore(ask, t), place].filter(Boolean).join(", ");
   const menu = missionRowMenu(ask, actions, t);
   const more = t("taskLens.more", { name: ask.mission.title });
   return (
     <EntryContextMenu asChild label={more} title={ask.mission.title} items={menu.items} onSelect={menu.select} data-mission-ask-context={ask.mission.id}>
-    <li data-motion-key={motionKey} data-mission-ask={ask.mission.id} data-mission-ask-node={"node" in ask.lead ? ask.lead.node.key : ask.lead.kind === "landing" ? ask.lead.nodes[0]?.key : undefined} data-mission-ask-net={ask.lead.kind === "safety_net" || undefined} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent")} style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-mission-ask={ask.mission.id} data-mission-ask-node={"node" in ask.lead ? ask.lead.node.key : ask.lead.kind === "landing" ? ask.lead.nodes[0]?.key : undefined} data-mission-ask-net={ask.lead.kind === "safety_net" || undefined} className="group/row relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
@@ -151,7 +174,7 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
           data-mission-ask-open={ask.mission.id}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openMission(ask.mission.id)}
+          onClick={() => pressOwnAsk(actions, { kind: "mission", ask })}
         />
       </Hint>
       <SessionRowBody
@@ -162,19 +185,18 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.mission.title}</span>
-          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
           <MissionRowTime ask={ask} label={more} menu={menu} />
           <FoldLane />
         </>}
+        detail={<span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>}
+        foot={tool || place || device ? <>
+          {tool ? <ToolLabel tool={tool} separated={false} className="pointer-events-none" /> : place ? <RowPlace data-mission-ask-place={place}>{place}</RowPlace> : null}
+          {device ? <RowDevice label={device} /> : null}
+        </> : null}
       >
-        <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline gap-xs text-caption leading-(--size-sidebar-line-detail)"><ToolLabel tool={ask.mission.tool} /><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>
-        {place ? (
-          <span aria-hidden="true" data-mission-ask-place={place} className="pointer-events-none truncate text-caption leading-(--size-sidebar-line-detail) text-muted-foreground">
-            {place}
-          </span>
-        ) : null}
         <MissionAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />
       </SessionRowBody>
+      {number !== null ? <Keycap number={number} /> : null}
     </li>
     </EntryContextMenu>
   );
@@ -191,14 +213,15 @@ type MissionRowMenu = { items: () => MenuEntry<MissionRowMenuId>[]; select: (id:
  */
 function missionRowMenu(ask: MissionAsk, actions: Actions, t: TFunction<"translation">): MissionRowMenu {
   const present = ask.mission.conductor.present;
+  const link = conductorLink(ask.mission, actions, t);
   const items = (): MenuEntry<MissionRowMenuId>[] => [
     { id: "look", icon: "overview", label: t("missionScreen.pill.attention"), unavailable: null },
-    ...(present ? [{ id: "terminal" as const, icon: "terminal" as const, label: t("mission.toTerminal"), unavailable: null }] : []),
+    ...(present ? [{ id: "terminal" as const, icon: link.icon, label: link.label, unavailable: null }] : []),
     { id: "put_away", icon: "put_away", label: t("taskLens.menu.putAway"), unavailable: null, separated: true },
   ];
   const select = (id: MissionRowMenuId) => {
     if (id === "look") return actions.openMission(ask.mission.id);
-    if (id === "terminal") return actions.openAgent(ask.mission.conductor.pane_id);
+    if (id === "terminal") return link.open();
     return actions.putAwayMission(ask.mission.id);
   };
   return { items, select };

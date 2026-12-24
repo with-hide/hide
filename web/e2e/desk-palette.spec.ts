@@ -17,10 +17,10 @@ import { openBesideHideBot } from "./hide-bot-room";
 
 test.describe.configure({ timeout: 120_000 }); // wait-ok: a daemon, a page and the engine finish their real startup before Desk shows the files
 
-/** Settings › Labs › Desk's switch turned on, as an operator does. */
+/** Settings › 봇's switch turned on, as an operator does. */
 async function switchDeskOn(page: Page) {
   await page.locator("[data-open-settings]").click();
-  await page.locator('[data-settings-tab="labs"]').click();
+  await page.locator('[data-settings-tab="bots"]').click();
   const use = page.locator("[data-desk-use]");
   if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
   await expect(use).toHaveAttribute("data-desk-use", "true");
@@ -111,7 +111,7 @@ test("⌘P with a session beside Desk searches its checkout and opens the file o
     await switchDeskOn(page);
     await page.locator('[data-sidebar-bot="hide"]').click();
     await openBesideHideBot(page, engine.panes[0]);
-    await expect(page.locator("[data-desk-room]")).toHaveAttribute("data-desk-room", "session");
+    await expect(page.locator("[data-desk-room]")).toHaveAttribute("data-desk-room", "side");
 
     await page.keyboard.press(chord("open_file"));
     const palette = page.locator('[data-palette="Open file"]');
@@ -129,9 +129,22 @@ test("⌘P with a session beside Desk searches its checkout and opens the file o
     await page.keyboard.press(chord("open_file"));
     await palette.locator("[data-palette-input]").fill("login-retry.test");
     await expect(palette.locator("[data-palette-row]")).toHaveCount(1);
-    await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+Enter`);
+    const beside = `${process.platform === "darwin" ? "Meta" : "Control"}+Enter`;
+    const bars = page.locator("[data-desk-tab-panel] [data-area-tab-bar]");
+    await page.keyboard.press(beside);
     await expect(palette).toHaveCount(0);
-    await expect(page.locator('[data-desk-tab-panel] [role="tab"]')).toHaveCount(2);
+    // At 1440 the 파일 tab's desk, beside its explorer, has no room for a second area: ⌘↵ opens in the one area, as a
+    // Workspace's too narrow area does, and nothing moves by itself.
+    await expect(bars).toHaveCount(1);
+    await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toContainText("login-retry.test.ts");
+    // ⤢ widens the panel over the conversation, which gives the room: ⌘↵ opens beside.
+    await page.locator("[data-room-panel-wide]").click();
+    await page.keyboard.press(chord("open_file"));
+    await palette.locator("[data-palette-input]").fill("login-retry.ts");
+    await expect(palette.locator("[data-palette-row]").first()).toContainText("login-retry.ts");
+    await page.keyboard.press(beside);
+    await expect(palette).toHaveCount(0);
+    await expect(bars).toHaveCount(2);
     await screenshot(page, "palette-p-session-beside");
     // Desk stays the screen.
     await expect(page.locator("[data-desk-screen]")).toBeVisible();

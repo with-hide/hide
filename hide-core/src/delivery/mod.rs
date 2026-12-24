@@ -8,6 +8,7 @@ mod human;
 pub(crate) mod ladder;
 pub mod ledger;
 pub mod mailbox;
+pub mod owed_notices;
 pub mod store;
 pub mod typed;
 pub mod watch;
@@ -158,6 +159,11 @@ impl Actor {
         let number = digits.parse::<u64>().ok()?;
         // One spelling per thread: no sign, no leading zero.
         (number.to_string() == digits).then_some(number)
+    }
+
+    /// A thread number is local to the device holding its seat.
+    pub(crate) fn desk_thread_on(&self, node: &str) -> Option<u64> {
+        self.desk_thread_number().filter(|_| self.device_id == node)
     }
 
     /// Whether this is Hide Bot's own: its one shared identity or a
@@ -345,6 +351,12 @@ impl Actor {
             && self.session == other.session
     }
 }
+
+/// Why no letter reaches an agent that moved its conversation to its own
+/// background session, outside its pane (Claude Code's `/bg` or `←`): a send
+/// to it is refused with it, and a letter that waited for it ends
+/// `no_recipient` keeping it as its `bell_failure` (with-hide/hide#4066).
+pub const IN_BACKGROUND: &str = "target_in_background";
 
 /// What a command refused `native_identity_required` tells its caller to
 /// do: the agent, its own or the one it names, has no session because that

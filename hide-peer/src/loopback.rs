@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use hide_peer_protocol::{Candidate, CloseCode, PathKind, PeerAddr, PeerKey};
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
@@ -58,7 +58,7 @@ impl Net {
         let (proved, proving) = mpsc::channel(BACKLOG);
         self.machines
             .lock()
-            .expect("the wire's lock")
+            .unwrap_or_else(PoisonError::into_inner)
             .insert(key.public(), dialed);
         Loopback {
             net: Arc::clone(self),
@@ -148,7 +148,7 @@ impl Loopback {
     /// transport does when a direct path opens beside the relay; both ends
     /// read it.
     pub fn move_path(&self, path: PathKind) {
-        let conns = self.conns.lock().expect("the connection list's lock");
+        let conns = self.conns.lock().unwrap_or_else(PoisonError::into_inner);
         for conn in conns.iter().filter_map(Weak::upgrade) {
             conn.path.send_replace(path);
         }
@@ -157,7 +157,10 @@ impl Loopback {
     /// The connections this machine dials from now start on `path`, as one
     /// a transport proves over the relay before a direct path opens.
     pub fn dial_on(&self, path: PathKind) {
-        *self.starts_on.lock().expect("the start path's lock") = path;
+        *self
+            .starts_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = path;
     }
 
     /// Whether this machine's dials reach nothing from now.
@@ -171,7 +174,7 @@ impl Loopback {
     }
 
     fn track(&self, conn: &LoopConn) {
-        let mut conns = self.conns.lock().expect("the connection list's lock");
+        let mut conns = self.conns.lock().unwrap_or_else(PoisonError::into_inner);
         conns.retain(|known| known.strong_count() > 0);
         conns.push(Arc::downgrade(&conn.shared));
     }
@@ -199,7 +202,7 @@ impl PeerTransport for Loopback {
             .net
             .machines
             .lock()
-            .expect("the wire's lock")
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&to.key)
             .cloned()
             .ok_or_else(|| unreachable("no machine with that key is on the wire"))?;
@@ -207,7 +210,13 @@ impl PeerTransport for Loopback {
             id: self.net.next_id.fetch_add(1, Ordering::AcqRel) + 1,
             open: Gate::new(OPEN),
             closed: watch::channel(None).0,
-            path: watch::channel(*self.starts_on.lock().expect("the start path's lock")).0,
+            path: watch::channel(
+                *self
+                    .starts_on
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            )
+            .0,
         });
         let (to_them, from_us) = mpsc::channel(BACKLOG);
         let (to_us, from_them) = mpsc::channel(BACKLOG);
@@ -290,10 +299,10 @@ impl PeerTransport for Loopback {
         self.net
             .machines
             .lock()
-            .expect("the wire's lock")
+            .unwrap_or_else(PoisonError::into_inner)
             .retain(|key, _| *key != self.key());
         self.incoming.lock().await.0.close();
-        let conns = std::mem::take(&mut *self.conns.lock().expect("the connection list's lock"));
+        let conns = std::mem::take(&mut *self.conns.lock().unwrap_or_else(PoisonError::into_inner));
         for conn in conns.iter().filter_map(Weak::upgrade) {
             conn.close(CloseCode::Shutdown);
         }

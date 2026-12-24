@@ -1,10 +1,13 @@
 //! Quiet pane identity, why a pane's terminal is not live, and what waits on
 //! the operator in it, from existing core facts.
 //! No clock, I/O, delivery authority or terminal geometry lives here.
-use crate::model::{PaneSnapshot, SidebarAgentSnapshot, TerminalPaneSnapshot};
+use crate::model::{PaneSnapshot, SidebarAgentSnapshot, SleepState, TerminalPaneSnapshot};
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneHeader"))]
 pub struct Header {
     /// Why the terminal is not live, drawn in the pane's body.
     pub notice: Option<Notice>,
@@ -43,6 +46,7 @@ pub struct Header {
 /// The shown request in one line, the label's summary or its own first line,
 /// and its images, which the shell counts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneTurnRequest"))]
 pub struct TurnRequest {
     pub text: Option<String>,
     pub images: u32,
@@ -59,24 +63,49 @@ fn turn_request(agent: &SidebarAgentSnapshot) -> Option<TurnRequest> {
     })
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "PaneNoticeTone"))]
+pub enum NoticeTone {
+    Error,
+    Warning,
+    Muted,
+}
+
 /// The terminal's own state while it is not live: the device is away, the
 /// terminal could not be restored, the agent sleeps, the stream ended or has
 /// not started.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneNotice"))]
 pub struct Notice {
     pub kind: String,
-    pub tone: &'static str,
+    pub tone: NoticeTone,
     pub reason: Option<String>,
     pub since_unix_ms: Option<u64>,
     pub exit_code: Option<i32>,
+}
+
+/// What the second row asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "PaneBandKind"))]
+pub enum BandKind {
+    Approval,
+    Answer,
+    Blocked,
+    Stopped,
+    Raised,
 }
 
 /// The operator's turn: the pane's own approval, answer, block or stop, or a
 /// raised descendant's ask. It stays until it is answered; reading the pane
 /// only marks it read.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneBand"))]
 pub struct Band {
-    pub kind: String,
+    pub kind: BandKind,
     pub reason: Option<String>,
     pub since_unix_ms: Option<u64>,
     /// The operator has had the pane focused since the ask arrived.
@@ -96,6 +125,7 @@ pub struct Band {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneBandAction"))]
 pub struct Action {
     pub pane_id: String,
     pub label: String,
@@ -124,11 +154,11 @@ pub(crate) fn waiting_on_link(mut header: Header, wait: LinkWait) -> Header {
         match wait {
             LinkWait::Returns => {
                 notice.kind = "reconnecting".to_owned();
-                notice.tone = "muted";
+                notice.tone = NoticeTone::Muted;
             }
             LinkWait::NeedsConsent => {
                 notice.kind = "helper_not_allowed".to_owned();
-                notice.tone = "warning";
+                notice.tone = NoticeTone::Warning;
             }
         }
     }
@@ -151,16 +181,22 @@ pub(crate) fn of(
         })
     };
     let notice = if let Some(name) = offline {
-        notice("device_offline", "muted", Some(name.to_owned()), None, None)
+        notice(
+            "device_offline",
+            NoticeTone::Muted,
+            Some(name.to_owned()),
+            None,
+            None,
+        )
     } else if pane.failed_terminal_id.is_some() {
-        notice("restore_failed", "error", None, None, None)
+        notice("restore_failed", NoticeTone::Error, None, None, None)
     } else if let Some(sleep) = &pane.sleep {
         notice(
-            &sleep.state,
-            if sleep.state == "failed" {
-                "error"
+            &crate::schema::word(sleep.state),
+            if sleep.state == SleepState::Failed {
+                NoticeTone::Error
             } else {
-                "muted"
+                NoticeTone::Muted
             },
             sleep.reason.clone(),
             Some(sleep.since_unix_ms),
@@ -171,18 +207,22 @@ pub(crate) fn of(
             let failed = transport.exit_code.is_some_and(|code| code != 0);
             notice(
                 if failed { "exit" } else { "terminated" },
-                if failed { "error" } else { "muted" },
+                if failed {
+                    NoticeTone::Error
+                } else {
+                    NoticeTone::Muted
+                },
                 None,
                 None,
                 transport.exit_code,
             )
         } else {
             match transport.transport_state.as_str() {
-                "released" => notice("disconnected", "muted", None, None, None),
-                "closing" => notice("closing", "muted", None, None, None),
-                "unavailable" => notice("unavailable", "error", None, None, None),
+                "released" => notice("disconnected", NoticeTone::Muted, None, None, None),
+                "closing" => notice("closing", NoticeTone::Muted, None, None, None),
+                "unavailable" => notice("unavailable", NoticeTone::Error, None, None, None),
                 "starting" | "connecting" | "reconnecting" => {
-                    notice("starting", "muted", None, None, None)
+                    notice("starting", NoticeTone::Muted, None, None, None)
                 }
                 _ => None,
             }
@@ -205,7 +245,7 @@ pub(crate) fn of(
     // D-07, D-21, B15).
     let human = agent.human_turn.as_ref();
     let own = if human.is_some_and(|lead| lead.own) {
-        Some("answer")
+        Some(BandKind::Answer)
     } else {
         own_ask(agent)
     };
@@ -218,7 +258,7 @@ pub(crate) fn of(
         Some(lead) => lead.own,
         None if !agent.human_below.is_empty() => false,
         None => {
-            matches!(own, Some("approval" | "answer"))
+            matches!(own, Some(BandKind::Approval | BandKind::Answer))
                 || agent.state.verb == super::RequestVerb::Blocked
         }
     };
@@ -233,7 +273,7 @@ pub(crate) fn of(
         return Header {
             request: turn_request(agent),
             band: Some(Band {
-                kind: "raised".to_owned(),
+                kind: BandKind::Raised,
                 reason: None,
                 since_unix_ms: lead.since_unix_ms,
                 read: false,
@@ -309,15 +349,15 @@ pub(crate) fn of(
     Header {
         request: turn_request(agent),
         band: Some(Band {
-            kind: kind.to_owned(),
+            kind,
             // An Answer says what the row's ask says (`detail`), so a native
             // question reads as itself here too, not as the label's line
             // about the work around it. An Approval has no command the core
             // read, and that line is not one, so it carries no reason.
             reason: match kind {
                 _ if human.is_some() => None,
-                "answer" => agent.detail.clone(),
-                "approval" => None,
+                BandKind::Answer => agent.detail.clone(),
+                BandKind::Approval => None,
                 _ => agent
                     .request
                     .as_ref()
@@ -326,7 +366,7 @@ pub(crate) fn of(
             since_unix_ms: human.map_or(agent.state.request_since, |lead| lead.since_unix_ms),
             read: !agent.unread,
             action: None,
-            more: if kind == "stopped" {
+            more: if kind == BandKind::Stopped {
                 0
             } else {
                 agent.raised.len()
@@ -337,7 +377,12 @@ pub(crate) fn of(
                     .declared_human_turn
                     .as_ref()
                     .map(crate::model::DeclaredHumanTurn::subject),
-                _ => agent.ask_subject.clone().filter(|_| kind == "answer"),
+                // What stopped it on a screen only a person ends says the
+                // band's reason, whatever it asks.
+                _ => agent.ask_subject.clone().filter(|subject| {
+                    kind == BandKind::Answer
+                        || matches!(subject, crate::model::AskSubject::Screen { .. })
+                }),
             },
         }),
         ..Header::default()
@@ -349,19 +394,19 @@ pub(crate) fn of(
 /// as its row's mark does, so reading the pane does not take the band away;
 /// a block the operator has read stays a block, read, as its row's `!` does,
 /// and only work left is a stop.
-fn own_ask(agent: &SidebarAgentSnapshot) -> Option<&'static str> {
+fn own_ask(agent: &SidebarAgentSnapshot) -> Option<BandKind> {
     use super::RequestVerb;
     use super::escalation::Verb;
     match agent.state.verb {
         RequestVerb::Answer => Some(match super::turn::demand_verb(agent) {
-            Some(Verb::Approval) => "approval",
-            _ => "answer",
+            Some(Verb::Approval) => BandKind::Approval,
+            _ => BandKind::Answer,
         }),
-        RequestVerb::Blocked => Some("blocked"),
-        RequestVerb::Stopped if agent.demand == "error" => Some("blocked"),
-        RequestVerb::Stopped => Some("stopped"),
+        RequestVerb::Blocked => Some(BandKind::Blocked),
+        RequestVerb::Stopped if agent.demand == "error" => Some(BandKind::Blocked),
+        RequestVerb::Stopped => Some(BandKind::Stopped),
         RequestVerb::Working => None,
-        _ if agent.demand == "question" => Some("answer"),
+        _ if agent.demand == "question" => Some(BandKind::Answer),
         _ => None,
     }
 }

@@ -36,12 +36,23 @@ pub(crate) fn made_id(number: u64) -> String {
 }
 
 /// The canonical decimal spelling a made bot receives, and one folder name.
-fn made_number(id: &str) -> Option<u64> {
+pub(crate) fn made_number(id: &str) -> Option<u64> {
     let decimal = id.strip_prefix(MADE_BOT_PREFIX)?;
     if !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9')) {
         return None;
     }
-    decimal.parse().ok()
+    decimal
+        .parse()
+        .ok()
+        .filter(|&id| id < hide_kit::layout::DESK_CONVERSATION_BASE)
+}
+
+pub(crate) fn checked_conversation_number(bot: Option<&str>) -> Option<u64> {
+    let id = match bot {
+        None | Some(DEFAULT_BOT) => 0,
+        Some(id) => made_number(id)?,
+    };
+    Some(hide_kit::layout::DESK_CONVERSATION_BASE + id)
 }
 
 const SCHEMA_VERSION: u32 = 1;
@@ -62,6 +73,24 @@ pub(crate) const RECORDS_MAX: usize = 2 * DESK_BOTS_MAX;
 pub(crate) struct BotMemory {
     pub id: String,
     pub root: String,
+}
+
+impl BotMemory {
+    /// The Memory project it is, on this machine's node `node`: the one it
+    /// was turned on as, never its folder's path read again.
+    pub(crate) fn identity(
+        &self,
+        node: &crate::node::NodeId,
+    ) -> Result<hide_project::ProjectIdentity, String> {
+        let root = hide_platform::path::from_wire(&self.root).map_err(|error| error.to_string())?;
+        Ok(hide_project::ProjectIdentity {
+            id: self.id.clone(),
+            checkout_root: root.clone(),
+            root,
+            device_id: node.as_str().to_owned(),
+            kind: hide_project::ProjectKind::Folder,
+        })
+    }
 }
 
 /// A bot's default project (D-15): the registered Project's id, with the
@@ -94,6 +123,9 @@ pub(crate) struct Bot {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The agent's profile by id; none for its built-in one (mission-132).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// What its room's box has picked for the next post; the default bot's
     /// is `desk.json`'s `selection`, and its own stays empty.
     #[serde(default)]
@@ -102,8 +134,21 @@ pub(crate) struct Bot {
     pub project: Option<BotProject>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
+    /// How it answers (`답변 스타일`, mission-181): the operator's own words,
+    /// added to the default its sessions are told and winning where they
+    /// differ; empty is the default alone, as a book an older Hide wrote
+    /// reads. Only this bot is told it, never another or the `@` menu.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answer_style: String,
     #[serde(default)]
     pub memory: bool,
+    /// How many times bots may call each other in a talk that starts in its
+    /// room (PRD bot-to-bot-talk 3, 봇 설정), 0 to
+    /// [`TALK_LIMIT_MAX`](crate::desk::thread_store::talk::TALK_LIMIT_MAX);
+    /// none is the default, so a book an older Hide wrote reads as it, and
+    /// an older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk_limit: Option<u8>,
     #[serde(default)]
     pub at_ms: u64,
     /// Its delete started and has not finished: its threads, Memory and
@@ -124,8 +169,30 @@ pub(crate) struct Bot {
 }
 
 impl Bot {
+    /// Its own Memory while that is on: what its new sessions are given and
+    /// its seat's `<bot>:m<n>` cards are read from.
+    pub(crate) fn own_memory(&self) -> Option<&BotMemory> {
+        self.memory_project.as_ref().filter(|_| self.memory)
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         self.id == DEFAULT_BOT
+    }
+
+    /// Its count of calls between bots in a talk of its room (PRD
+    /// bot-to-bot-talk 3): its own, else the default.
+    pub(crate) fn talk_limit(&self) -> u8 {
+        self.talk_limit
+            .unwrap_or(crate::desk::thread_store::talk::TALK_LIMIT_DEFAULT)
+    }
+
+    /// Its role as another bot and the `@` menu read it: its words' first
+    /// sentence (PRD bot-to-bot-talk 3).
+    pub(crate) fn role(&self) -> Option<String> {
+        crate::desk::thread_store::talk::role_line(
+            &self.words,
+            crate::desk::thread_store::talk::ROLE_CHARS,
+        )
     }
 
     /// Its face as every screen draws it: the one picked, else its name's.
@@ -140,10 +207,13 @@ impl Bot {
             Some(self.id.as_str()),
             Some(self.name.as_str()),
             Some(self.words.as_str()),
+            Some(self.answer_style.as_str()),
             self.model.as_deref(),
             self.effort.as_deref(),
+            self.profile.as_deref(),
             self.selection.model.as_deref(),
             self.selection.effort.as_deref(),
+            self.selection.profile.as_deref(),
             self.intent.as_deref(),
         ];
         let project = self.project.as_ref().map_or(0, |project| {
@@ -165,13 +235,14 @@ impl Bot {
             + NUMBER * self.threads.len()
     }
 
-    /// The selection a post leaves behind: the bot's own agent, model and
-    /// effort again (D-10, B8).
+    /// The selection a post leaves behind: the bot's own agent, its
+    /// profile, model and effort again (D-10, B8).
     pub(crate) fn own_selection(&self) -> DeskSelection {
         DeskSelection {
             agent: self.agent,
             model: self.model.clone(),
             effort: self.effort.clone(),
+            profile: self.profile.clone(),
         }
     }
 }
@@ -212,13 +283,55 @@ pub(crate) fn bot_folder(
     owned_folder(desk, &folder_names(bot)?, make)
 }
 
-/// The folder a bot's Memory uses. Hide uses the existing Desk work path.
-pub(crate) fn memory_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, FolderRefused> {
-    if bot == DEFAULT_BOT {
-        owned_folder(desk, &[hide_desk::adapter::WORK_FOLDER], true)
-    } else {
-        bot_folder(desk, bot, true)
+/// The seat's working folder, named under the runtime lock and checked
+/// on the spawn worker before a pane is opened there.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WorkFolder {
+    desk: PathBuf,
+    pub(crate) bot: String,
+}
+
+impl WorkFolder {
+    pub(crate) fn new(desk: PathBuf, bot: String) -> Self {
+        Self { desk, bot }
     }
+
+    pub(crate) fn path(&self) -> Option<PathBuf> {
+        let mut path = self.desk.clone();
+        path.extend(work_names(&self.bot).ok()?);
+        Some(path)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        match work_names(&self.bot).and_then(|names| owned_folder(&self.desk, &names, false)) {
+            Ok(Some(_)) => Ok(()),
+            failure => {
+                let reason = match failure {
+                    Err(FolderRefused::NotOwn(_)) => "not_owned",
+                    Err(FolderRefused::Failed(_)) => "unreadable",
+                    _ => "missing",
+                };
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk.work_folder_refused",
+                    "bot": self.bot, "reason": reason,
+                }));
+                Err(crate::coordination::FOLDER_GONE.into())
+            }
+        }
+    }
+}
+
+/// The seat, its Memory and its mission workers use the same folder.
+fn work_names(bot: &str) -> Result<Vec<&str>, FolderRefused> {
+    if bot == DEFAULT_BOT {
+        Ok(vec![hide_desk::adapter::WORK_FOLDER])
+    } else {
+        Ok(folder_names(bot)?.into())
+    }
+}
+
+pub(crate) fn memory_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, FolderRefused> {
+    owned_folder(desk, &work_names(bot)?, true)
 }
 
 /// Every name below Desk must belong to this account and be a folder with
@@ -373,10 +486,13 @@ impl BotList {
                 agent,
                 model,
                 effort,
+                profile: None,
                 selection: DeskSelection::default(),
                 project: None,
                 words: String::new(),
+                answer_style: String::new(),
                 memory: false,
+                talk_limit: None,
                 at_ms: 0,
                 deleting: false,
                 threads: Vec::new(),
@@ -411,7 +527,7 @@ impl BotList {
     /// a bot an older or newer build named or one a delete has not reached,
     /// is the default bot's, so a thread is never left without a room.
     pub(crate) fn owner<'a>(&'a self, bot: Option<&'a str>) -> &'a str {
-        bot.filter(|bot| self.get(bot).is_some())
+        bot.filter(|bot| self.get(bot).is_some() || crate::desk::thread_store::away::is_away(bot))
             .unwrap_or(DEFAULT_BOT)
     }
 
@@ -460,8 +576,10 @@ impl BotList {
                     bot.id.clone()
                 };
             }
-            if bot.words.len() > DESK_BOT_WORDS_BYTES {
-                bot.words = crate::desk::cut_text(&bot.words, DESK_BOT_WORDS_BYTES);
+            for words in [&mut bot.words, &mut bot.answer_style] {
+                if words.len() > DESK_BOT_WORDS_BYTES {
+                    *words = crate::desk::cut_text(words, DESK_BOT_WORDS_BYTES);
+                }
             }
         }
         let mut live = 0;
@@ -504,9 +622,11 @@ pub(crate) fn encode(list: &BotList) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Reads the list, each bot on its own: a bot whose agent this build does
-/// not speak with (one Hide stopped supporting, or a newer build's) keeps
-/// the rest of its settings with no agent; a bot that does not read at all
+/// Reads the list, each bot on its own: a bot keeps the agent it names
+/// whether or not this build speaks with it (one Hide stopped supporting, a
+/// newer build's, or one whose definition file is gone), since which kinds
+/// are agents is known only at use; one that names a text that is no kind
+/// at all keeps everything but that agent; a bot that does not read at all
 /// is dropped alone and said in the log, never the whole list.
 fn decode(bytes: &[u8]) -> Result<BotList, String> {
     let mut file: Value =
@@ -519,8 +639,8 @@ fn decode(bytes: &[u8]) -> Result<BotList, String> {
     }
     let next_id = file.get("next_id").and_then(Value::as_u64).unwrap_or(1);
     let first_thread = file.get("first_thread").and_then(Value::as_u64);
-    // A copy naming an agent this build does not speak with reads as none
-    // kept, so the start takes `desk.json` as written.
+    // A copy that does not read is none kept, so the start takes
+    // `desk.json` as written.
     let copy = file
         .get_mut("copy")
         .map(Value::take)
@@ -533,16 +653,16 @@ fn decode(bytes: &[u8]) -> Result<BotList, String> {
     let bots: Vec<Bot> = entries
         .into_iter()
         .map(|mut entry| {
-            let unknown = |value: Option<&Value>| {
+            let no_kind = |value: Option<&Value>| {
                 value
                     .and_then(Value::as_str)
-                    .is_some_and(|id| AdapterId::parse(id).is_none())
+                    .is_some_and(|id| AdapterId::named(id).is_none())
             };
-            if unknown(entry.get("agent")) {
+            if no_kind(entry.get("agent")) {
                 entry["agent"] = Value::Null;
             }
             if let Some(selection) = entry.get_mut("selection").and_then(Value::as_object_mut)
-                && unknown(selection.get("agent"))
+                && no_kind(selection.get("agent"))
             {
                 selection.insert("agent".to_owned(), Value::Null);
             }

@@ -4,21 +4,28 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 
-/** A question the agent put to the operator that still waits: the record's id, its words and when it was asked. */
-export type AskLine = { id: string; text: string; at_unix_ms: number; quote?: string };
+/**
+ * A question the agent put to the operator that still waits: the record's id, its words and when it was asked.
+ * `untilAnswered` marks one 무시하기 cannot put away, which only its answer ends (a Hide Bot thread's card that waits,
+ * a session's call or a mission's question): its row has no `×`.
+ * `answeredThere` marks one answered where it stands and never from the box under it (a card's choices, a session's
+ * question the thread lists, Hide's own question for using the screen): its row has no `답하기`.
+ */
+export type AskLine = { id: string; text: string; at_unix_ms: number; quote?: string; untilAnswered?: boolean; answeredThere?: boolean };
 
 /**
  * The open questions with the ones put away here (무시하기) kept in their
  * place, oldest first, while the list stays drawn: a line put away holds
  * 되돌리기 and leaves that state when the core lists it as open again after
  * it was gone. The session record, the turn card and Desk's question line
- * read this one hold.
+ * read this one hold. One press may put several away or bring them back, and
+ * is one call of `onSet`.
  */
-export function useAwayAsks(asks: readonly AskLine[], onSet: (id: string, status: "open" | "dismissed") => void): {
+export function useAwayAsks(asks: readonly AskLine[], onSet: (ids: readonly string[], status: "open" | "dismissed") => void): {
   lines: AskLine[];
   isAway: (id: string) => boolean;
-  putAway: (ask: AskLine) => void;
-  bringBack: (id: string) => void;
+  putAway: (...asks: AskLine[]) => void;
+  bringBack: (...ids: string[]) => void;
 } {
   // `gone` is set once the core no longer lists the line; listed again after that, it is open again.
   const [away, setAway] = useState<readonly { ask: AskLine; gone: boolean }[]>([]);
@@ -33,13 +40,13 @@ export function useAwayAsks(asks: readonly AskLine[], onSet: (id: string, status
   return {
     lines,
     isAway: (id) => away.some((one) => one.ask.id === id),
-    putAway: (ask) => {
-      onSet(ask.id, "dismissed");
-      setAway((held) => [...held, { ask, gone: false }]);
+    putAway: (...put) => {
+      onSet(put.map((ask) => ask.id), "dismissed");
+      setAway((held) => [...held, ...put.map((ask) => ({ ask, gone: false }))]);
     },
-    bringBack: (id) => {
-      onSet(id, "open");
-      setAway((held) => held.filter((one) => one.ask.id !== id));
+    bringBack: (...ids) => {
+      onSet(ids, "open");
+      setAway((held) => held.filter((one) => !ids.includes(one.ask.id)));
     },
   };
 }
@@ -65,7 +72,7 @@ export function OpenAskList({ asks, onSet, time, frame, mark = "text-warning" }:
   mark?: string;
 }) {
   const { t } = useInterfaceTranslation();
-  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
+  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, (ids, status) => ids.forEach((id) => onSet(id, status)));
   if (!lines.length) return null;
   const small = "h-auto shrink-0 px-xs py-0 text-micro";
   return frame(

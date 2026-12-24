@@ -27,6 +27,7 @@ use super::Runtime;
 use super::appearance::AppearanceSet;
 use super::look::LookScreen;
 use crate::agent_profiles::ProfileCommand;
+use crate::recover::lock;
 use crate::settings_copy::{
     AgentOn, AiItem, Appearance, Applying, CopyRow, CopyState, FollowUp, HideAi, IssueLink, Item,
     Labs, Mission, Model, NotCopied, Outcome, Profile, RowFailure, Settings, SettingsCopy,
@@ -298,10 +299,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = runtime
-                    .lock()
-                    .map(|mut runtime| runtime.settle_settings_offer(&asked, answer))
-                    .unwrap_or(false);
+                let changed = lock(&runtime).settle_settings_offer(&asked, answer);
                 if changed {
                     context.notifier.notify();
                 }
@@ -450,12 +448,7 @@ impl Runtime {
                     let Some(runtime) = context.runtime.upgrade() else {
                         return;
                     };
-                    let prepared = runtime
-                        .lock()
-                        .map_err(|_| "runtime_unavailable".to_owned())
-                        .and_then(|mut runtime| {
-                            runtime.prepare_agent_profile_command(&node, command)
-                        });
+                    let prepared = lock(&runtime).prepare_agent_profile_command(&node, command);
                     drop(runtime);
                     if let Err(code) = prepared.and_then(|prepared| prepared.run().map(drop)) {
                         refused.push(code);
@@ -475,12 +468,8 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = runtime
-                    .lock()
-                    .map(|mut runtime| {
-                        runtime.finish_settings_copy(&applying, &items, refused, store)
-                    })
-                    .unwrap_or(false);
+                let changed =
+                    lock(&runtime).finish_settings_copy(&applying, &items, refused, store);
                 if changed {
                     context.notifier.notify();
                 }

@@ -17,7 +17,11 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn connect(port: u16, token: &str) -> Result<Self> {
-        let mut renderer = Self::held(port, &json!({"token": token, "schema_version": 2}))?;
+        Self::of_kind(port, &json!({"token": token, "schema_version": 2}))
+    }
+
+    fn of_kind(port: u16, hello: &Value) -> Result<Self> {
+        let mut renderer = Self::held(port, hello)?;
         for _ in 0..8 {
             let frame = renderer
                 .read()

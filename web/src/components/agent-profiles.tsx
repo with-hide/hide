@@ -10,6 +10,7 @@ import { ChevronRightIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
+import type { AgentProfileLogin } from "../snapshot";
 import { AgentLogo } from "./agent-logo";
 import { Group, Note, Row, Status } from "./settings-rows";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogAction } from "./ui/alert-dialog";
@@ -24,7 +25,7 @@ import { Hint } from "./ui/tooltip";
 /** How an agent's definition keeps accounts apart: a folder, a name the agent owns (omp), or not at all (agy). */
 export type ProfileAccountWay = "folder" | "name" | "none";
 export type ProfileInstall = "installed" | "installing" | "failed" | "removing" | "remove_failed";
-export type ProfileLogin = "signed_in" | "signed_out" | "unknown";
+export type ProfileLogin = AgentProfileLogin;
 
 export type ProfileView = {
   id: string;
@@ -312,7 +313,7 @@ export function ProfileFormDialog({ open, onOpenChange, view, mode, profile, dra
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton initialFocus={mode === "edit" ? "container" : "first"} className="w-(--size-add-device-sheet-w)" data-profile-dialog={mode}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} label={view.label} />{title}</DialogTitle>
+          <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} />{title}</DialogTitle>
         </DialogHeader>
         <DialogBody>
           <ProfileForm view={view} mode={mode} draft={draft} refusals={refusals} builtIn={profile?.builtIn} idPrefix={`profile-${mode}`} onDraft={on.onDraft} onCommit={on.onCommit} onChooseFolder={on.onChooseFolder} canChoose={on.canChoose} envLoading={on.envLoading} />
@@ -443,7 +444,7 @@ export function ProjectAgentAccounts({ rows, disabled = false, onChange, status 
       {shown.map(({ view, chosen }) => {
         const agentDefault = view.profiles.find((profile) => profile.isDefault) ?? view.profiles[0]!;
         return (
-          <Row key={view.agent} label={<span className="flex min-w-0 items-center gap-sm"><AgentLogo agent={view.agent} label={view.label} /><span className="min-w-0 truncate">{view.label}</span></span>} detail={status?.(view.agent)} data-project-agent-account={view.agent}>
+          <Row key={view.agent} label={<span className="flex min-w-0 items-center gap-sm"><AgentLogo agent={view.agent} /><span className="min-w-0 truncate">{view.label}</span></span>} detail={status?.(view.agent)} data-project-agent-account={view.agent}>
             <Select value={chosen ?? FOLLOW} disabled={disabled} onValueChange={(next) => onChange?.(view.agent, next === FOLLOW ? null : next)}>
               <SelectTrigger aria-label={t("agentProfiles.project.title")} data-project-agent-account-value={chosen ?? "follow"}><SelectValue /></SelectTrigger>
               <SelectContent>

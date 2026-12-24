@@ -56,17 +56,22 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
                 .evaluate(Input::screen(&text))
                 .map_or(State::Idle, |detection| detection.state);
             assert_eq!(state, expected, "{id}/{name}");
-            // A capture of the agent's question whether to trust a folder, or
-            // of its sign-in screen, is read by the rule that says it is that
-            // screen, which is what Hide's folder trust contract and a start's
-            // answer read (docs/agent-hooks.md, docs/delivery/registration.md).
-            let says = if name.starts_with("blocked-trust-folder") {
-                Some(hide_screen_rules::Asks::FolderTrust)
-            } else if name.starts_with("blocked-sign-in") {
-                Some(hide_screen_rules::Asks::SignIn)
-            } else {
-                None
-            };
+            // A capture of a stop only a person ends is read by the rule that
+            // says which it is, which is what Hide's folder trust contract, a
+            // start's answer and a stopped row read (docs/agent-hooks.md,
+            // docs/delivery/registration.md, docs/status-model.md).
+            let says = [
+                ("blocked-trust-folder", hide_screen_rules::Asks::FolderTrust),
+                ("blocked-sign-in", hide_screen_rules::Asks::SignIn),
+                (
+                    "blocked-account-mismatch",
+                    hide_screen_rules::Asks::AnotherAccount,
+                ),
+                ("blocked-refused-send", hide_screen_rules::Asks::RefusedSend),
+                ("blocked-usage-limit", hide_screen_rules::Asks::UsageLimit),
+            ]
+            .into_iter()
+            .find_map(|(prefix, asks)| name.starts_with(prefix).then_some(asks));
             if let Some(says) = says {
                 let rule = rules
                     .evaluate(Input::screen(&text))
@@ -142,5 +147,38 @@ fn a_codex_draft_that_begins_with_a_number_reads_as_a_question_until_it_is_sent(
     assert_eq!(
         (detection.state, detection.rule),
         (State::Blocked, "numbered_choice")
+    );
+}
+
+/// with-hide/hide#3771: after a first turn Codex 0.163.0 turns a spinner in
+/// its terminal title while it asks its model for the thread's title, a few
+/// seconds with a real model, and its offer of a cheaper model, opened at
+/// the turn's end, sits under that spinner. The menu is what takes the keys,
+/// so it reads as the question it is; the same title over an empty composer
+/// still reads as work. The title is the one Codex 0.163.0 drew over the
+/// offer (`screens/codex/blocked-rate-limit-picker.txt`) in a terminal of 80
+/// columns while its title request was held.
+#[test]
+fn a_codex_menu_reads_as_a_question_while_its_title_spins() {
+    const TITLE_WHILE_NAMING_THE_THREAD: &str = "⠼ | work";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screens/codex");
+    let rules = &builtin("codex").unwrap().screen.as_ref().unwrap().rules;
+    let read = |capture: &str| {
+        let text = screen_text(&std::fs::read_to_string(root.join(capture)).unwrap());
+        rules
+            .evaluate(Input {
+                screen: &text,
+                osc_title: TITLE_WHILE_NAMING_THE_THREAD,
+                osc_progress: "",
+            })
+            .map(|detection| (detection.state, detection.rule.to_owned()))
+    };
+    assert_eq!(
+        read("blocked-rate-limit-picker.txt"),
+        Some((State::Blocked, "numbered_choice".to_owned()))
+    );
+    assert_eq!(
+        read("idle-empty-composer.ansi"),
+        Some((State::Working, "osc_title_working".to_owned()))
     );
 }

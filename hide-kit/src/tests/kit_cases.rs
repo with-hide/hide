@@ -438,6 +438,72 @@ fn entries_another_installation_took_over_are_put_back_and_the_operators_removal
     assert_eq!(entries_of(&device_helper), 0);
 }
 
+/// A takeover an earlier build made told the owner nothing, so the owner's
+/// record still holds its entries while the file holds only the other
+/// Hide's, as on the Mac mini on 2026-12-11 (with-hide/hide#2741): that
+/// reads as taken rather than as the operator's removal, the owner's next
+/// pass puts its entries back, and a removal by hand after that pass stays
+/// the operator's.
+#[test]
+fn entries_an_earlier_build_took_without_a_word_are_put_back() {
+    let fixture = Fixture::new();
+    let helper_root = fixture.root.join("helper-root");
+    let helper_kit = helper_root.join("current");
+    kit_program(&helper_kit, "hide");
+    kit_program(&helper_kit, "hide-agent-hooks");
+    let device = KitTarget {
+        install: hide_agent_hooks::route::install_of_root(&helper_root),
+        kit_dir: helper_kit.clone(),
+        ..fixture.target.clone()
+    };
+    let device_helper = helper_kit.join("hide-agent-hooks");
+    let own_helper = fixture.target.kit_dir.join("hide-agent-hooks");
+    let entries_of = |helper: &Path| fixture.settings().matches(helper.to_str().unwrap()).count();
+    let take_out = || {
+        hide_agent_hooks::remove(
+            hide_agent_hooks::AgentRuntime::ClaudeCode,
+            fixture.home(),
+            Some(&device.install),
+        )
+        .unwrap();
+    };
+    apply(&fixture.target, &Scope::automatic());
+    apply(&device, &Scope::automatic());
+    assert!(entries_of(&device_helper) > 0 && entries_of(&own_helper) > 0);
+
+    // An earlier build took the helper's entries and wrote the record as
+    // such a build writes it.
+    take_out();
+    let record_path = fixture.home().join(".hide/kit/installed.json");
+    let mut record: Value =
+        serde_json::from_str(&std::fs::read_to_string(&record_path).unwrap()).unwrap();
+    assert_eq!(record["takeovers_told"], true, "{record}");
+    record.as_object_mut().unwrap().remove("takeovers_told");
+    std::fs::write(&record_path, record.to_string()).unwrap();
+
+    assert_eq!(
+        state(&status(&device), ComponentId::ClaudeCodeHook),
+        ComponentState::NotInstalled
+    );
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Installed,
+        "{report:?}"
+    );
+    assert!(entries_of(&device_helper) > 0, "{}", fixture.settings());
+    assert!(entries_of(&own_helper) > 0, "{}", fixture.settings());
+
+    // The operator takes them out by hand now: that stays.
+    take_out();
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Removed
+    );
+    assert_eq!(entries_of(&device_helper), 0);
+}
+
 /// The record is written before the takeover's own write: when that write
 /// does not land, the owner's record already says the piece is not its to
 /// keep, so whatever happens to the file next is never read as the
@@ -639,6 +705,123 @@ fn entries_an_agent_switched_off_took_with_its_own_are_put_back_by_their_owner()
         "{report:?}"
     );
     assert!(entries_of(&device_helper) > 0);
+}
+
+/// The desktop app once ran on a computer that is a device now
+/// (with-hide/hide#3848): its hooks and its `hide` command stay beside the
+/// device's own as long as its files do, whatever pass runs. What it left is
+/// listed first; taking it off leaves an entry changed by hand and
+/// everything that is not the app's, gives the device's own `hide` the name,
+/// finds nothing the second time, and an app opened again is back.
+#[test]
+fn an_app_that_is_gone_is_taken_off_by_the_installation_beside_it() {
+    let fixture = Fixture::new();
+    let package = fixture.root.join("Hide.app/Contents/Resources");
+    kit_program(&package, "hide");
+    kit_program(&package, "hide-agent-hooks");
+    let app = KitTarget {
+        kit_dir: package.clone(),
+        ..fixture.target.clone()
+    };
+    let helper_root = fixture.root.join("helper-root");
+    let helper_kit = helper_root.join("current");
+    kit_program(&helper_kit, "hide-agent-hooks");
+    std::fs::write(
+        helper_kit.join(format!("hide{}", std::env::consts::EXE_SUFFIX)),
+        "the device's own",
+    )
+    .unwrap();
+    let device = KitTarget {
+        install: hide_agent_hooks::route::install_of_root(&helper_root),
+        kit_dir: helper_kit.clone(),
+        ..fixture.target.clone()
+    };
+    let entries_of = |kit: &Path| {
+        fixture
+            .settings()
+            .matches(kit.join("hide-agent-hooks").to_str().unwrap())
+            .count()
+    };
+    apply(&app, &Scope::automatic());
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(state(&report, ComponentId::Cli), ComponentState::Absent);
+    let (apps, own) = (entries_of(&package), entries_of(&helper_kit));
+    assert!(apps > 0 && own > 0, "{}", fixture.settings());
+    assert_eq!(
+        crate::app_folders(fixture.home()),
+        std::slice::from_ref(&package)
+    );
+
+    let outcome = |report: &crate::RemoveReport, wanted: ComponentId| {
+        report
+            .components
+            .iter()
+            .find(|(id, _)| *id == wanted)
+            .map(|(_, outcome)| outcome.clone())
+            .unwrap()
+    };
+    // Someone made one of the app's entries log what it does.
+    let settings = fixture.home().join(".claude/settings.json");
+    let mut document: Value = serde_json::from_str(&fixture.settings()).unwrap();
+    let mine = document["hooks"]["Stop"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .flat_map(|group| group["hooks"].as_array_mut().unwrap())
+        .find(|hook| hook.to_string().contains("Hide.app"))
+        .unwrap();
+    let slot = if cfg!(windows) {
+        &mut mine["args"][3]
+    } else {
+        &mut mine["command"]
+    };
+    *slot = Value::from(format!("echo stopping; {}", slot.as_str().unwrap()));
+    std::fs::write(&settings, document.to_string()).unwrap();
+
+    let before = fixture.settings();
+    let left: Vec<String> = crate::app_pieces(&device)
+        .into_iter()
+        .map(|piece| piece.piece)
+        .collect();
+    assert_eq!(left[..2], ["cli", "claude_code_hook"], "{left:?}");
+    assert_eq!(fixture.settings(), before, "a list changes nothing");
+    let retired = crate::remove_app(&device);
+    assert!(
+        matches!(
+            outcome(&retired, ComponentId::ClaudeCodeHook),
+            crate::RemoveOutcome::Kept { .. }
+        ),
+        "{retired:?}"
+    );
+    assert_eq!(
+        outcome(&retired, ComponentId::Cli),
+        crate::RemoveOutcome::Removed
+    );
+    // Its path stands twice in the one entry left, the changed one.
+    assert_eq!(entries_of(&package), 2, "{}", fixture.settings());
+    assert!(fixture.settings().contains("echo stopping"));
+    assert_eq!(entries_of(&helper_kit), own);
+    assert!(fixture.settings().contains("/opt/other/notify.sh"));
+    assert_eq!(
+        state(&status(&device), ComponentId::Cli),
+        ComponentState::Installed
+    );
+
+    // Asked again, there is nothing more to take.
+    let after = fixture.settings();
+    let again = crate::remove_app(&device);
+    assert_eq!(
+        outcome(&again, ComponentId::Cli),
+        crate::RemoveOutcome::Absent
+    );
+    assert_eq!(fixture.settings(), after);
+    assert_eq!(
+        state(&status(&device), ComponentId::Cli),
+        ComponentState::Installed
+    );
+
+    apply(&app, &Scope::automatic());
+    assert_eq!(entries_of(&package), apps, "an app opened again is back");
 }
 
 /// Another machine's work on this account keeps its hook entries and

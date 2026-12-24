@@ -192,7 +192,7 @@ mod tests {
     /// first ask, 100 ms in.
     #[test]
     fn a_program_the_console_has_not_been_asked_about_yet_edits_lines() {
-        let log = Log::open(None, "p").unwrap();
+        let log = Log::open(None, ("pane", "p")).unwrap();
         let mut lines = ConsoleLines::new(std::process::id(), log);
         assert_eq!(lines.read(Some(7), LineAsk::Facts), LineEditing::Edits);
         let program = lines.program.as_ref().unwrap();
@@ -207,7 +207,7 @@ mod tests {
     /// every letter until it ended.
     #[test]
     fn a_program_past_the_start_wait_is_not_known_and_keeps_no_helper() {
-        let log = Log::open(None, "p").unwrap();
+        let log = Log::open(None, ("pane", "p")).unwrap();
         let mut lines = ConsoleLines::new(std::process::id(), log);
         assert_eq!(lines.read(Some(7), LineAsk::Facts), LineEditing::Edits);
         let program = lines.program.as_mut().unwrap();

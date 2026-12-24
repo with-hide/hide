@@ -810,7 +810,7 @@ fn project_costs(
             preparation.add(agent, day, &event)
         })
         .unwrap();
-    preparation.finish(limited, None, now).unwrap()
+    preparation.finish(limited, None, now).unwrap().projects
 }
 
 /// PRD lane-two-columns B31: a project's cost read call by call from the

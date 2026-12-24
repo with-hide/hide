@@ -1,6 +1,7 @@
-//! The `hide` command in the account's command folder: a Unix link, or a
-//! Windows command shim (`cli_windows.rs`), with a directory junction beside
-//! the desktop app's (no symlink privilege).
+//! The `hide` command in the account's command folder: a Unix link, or on
+//! Windows a hard link to the installation's `hide.exe` that runs it by the
+//! shim file beside it (`cli_windows.rs`), since Windows gives a standard
+//! account no symlink.
 //!
 //! The name is Hide's to replace only when it is absent or is already a link
 //! into a place only Hide puts it: an app bundle's `Contents/Resources`, or
@@ -27,9 +28,25 @@ pub(crate) use windows::{install, observe, remove};
 const CLI_NAME: &str = if cfg!(windows) { "hide.exe" } else { "hide" };
 
 pub(crate) fn link_path(target: &KitTarget) -> PathBuf {
-    target
-        .cli_dir
-        .join(if cfg!(windows) { "hide.cmd" } else { "hide" })
+    target.cli_dir.join(CLI_NAME)
+}
+
+/// The `hide` program a `hide` command at `own` stands in for, when `own` is
+/// the command a Windows kit put in a command folder (`cli_windows.rs`):
+/// that command runs nothing of its own and hands every call, its arguments
+/// unchanged, to the program its shim file names. `None` for every other
+/// `hide`, and always on macOS and Linux, where the command is a link. An
+/// error when the shim file is there but cannot be read as Hide's.
+pub fn stands_in_for(own: &Path) -> Option<std::io::Result<PathBuf>> {
+    #[cfg(windows)]
+    {
+        windows::stands_in_for(own)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = own;
+        None
+    }
 }
 
 pub(crate) fn wanted(target: &KitTarget) -> PathBuf {
@@ -77,6 +94,23 @@ fn install_at(destination: &Path) -> Option<String> {
         return None;
     }
     Some(hide_agent_hooks::route::install_of_root(folder.parent()?))
+}
+
+/// Whether the command at `destination` is `target`'s installation's own, by
+/// where it sits or by what that installation's record last installed.
+fn installs_own(target: &KitTarget, destination: &Path) -> bool {
+    install_at(destination).as_deref() == Some(target.install.as_str())
+        || crate::record::load(&target.home, &target.install)
+            .is_ok_and(|record| record.owns_cli(destination))
+}
+
+/// Whether the account's `hide` command is `target`'s installation's own.
+pub(crate) fn held_by(target: &KitTarget) -> bool {
+    #[cfg(windows)]
+    let destination = windows::reached(target);
+    #[cfg(not(windows))]
+    let destination = std::fs::read_link(link_path(target)).ok();
+    destination.is_some_and(|destination| installs_own(target, &destination))
 }
 
 /// Whether `destination` is the command of another installation on this

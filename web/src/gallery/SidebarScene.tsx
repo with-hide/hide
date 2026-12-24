@@ -5,6 +5,7 @@
 // the way the core does. One scene fills one document, because the stores it
 // seeds are the app's singletons.
 
+import { blankPeer } from "../blankRows";
 import { useLayoutEffect, useMemo, useState } from "react";
 import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -15,11 +16,12 @@ import { SettingsGate } from "../SettingsSheet";
 import { NOTHING_UNDER_WAY } from "../pairing";
 import type { AgentScope } from "../agentScope";
 import type { DisplayPreferences } from "../displayPreferences";
-import type { AgentRow, SnapshotRest } from "../snapshot";
+import { sidebarSectionsOf, type AgentRow, type DeskSection, type SidebarSections, type SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { OVERVIEW_ENTRY, useUiStore } from "../ui";
+import { SCENE_TILES } from "./botFixtures";
 import { withMissionAsk } from "./MissionScene";
-import { applyEvent, OFFLINE_DEVICE, REFERENCE_FOLDS, sidebarScene, sidebarStatusAxisScene, type SceneContent, type SceneDevices, type SceneFolds, type SceneFront } from "./sceneData";
+import { applyEvent, applySidebarSectionsEvent, OFFLINE_DEVICE, REFERENCE_FOLDS, sidebarScene, sidebarStatusAxisScene, type SceneContent, type SceneDevices, type SceneFolds, type SceneFront } from "./sceneData";
 
 /** What one scene document shows; every value comes from its query string. */
 export type SceneParams = {
@@ -39,10 +41,14 @@ export type SceneParams = {
   rail: "shown" | "hidden";
   /** The list the sidebar shows, seeded as the core's `ui_state.sidebar_lens`; `tasks-project` is the 태스크 list in 프로젝트별. */
   lens?: "projects" | "tasks" | "tasks-project";
+  /** `on`: seeds `ui_state.task_pr_only = true` so the 태스크 list shows only rows carrying a pull request. */
+  prOnly?: boolean;
+  /** `on`: seeds Hide Bot tiles so the `봇` section shows in the sidebar gallery scene. */
+  bots?: "off" | "on";
   /** `shown` seeds the core's `ui_state.agent_logo_mode`, so the rows draw their logos. */
   logos?: "hidden" | "shown";
-  /** `on`: a paired Mac-mini and a Windows PC tell rows of their own, after this computer's, each ending in its machine's chip (operator review 2026-11-23). */
-  peers?: "off" | "on";
+  /** `on`: a paired Mac-mini and a Windows PC tell rows of their own, after this computer's, each ending in its machine's chip (operator review 2026-11-23); `long`: the Mac-mini alone counts more to read than it tells. */
+  peers?: "off" | "on" | "long";
   /** The interface language, seeded as the core's `ui_state.interface_language`. */
   lang?: "en" | "ko";
   /** `on`: a paired MacBook Pro and Windows PC run terminals on this computer, in this computer's projects' folders and outside them (B10). */
@@ -75,22 +81,39 @@ export function sceneParams(params: URLSearchParams): SceneParams {
   const logos = params.get("logos") ?? "hidden";
   if (logos !== "hidden" && logos !== "shown") throw new Error(`Unknown scene logos ${logos}`);
   const peers = params.get("peers") ?? "off";
-  if (peers !== "off" && peers !== "on") throw new Error(`Unknown scene peers ${peers}`);
+  if (peers !== "off" && peers !== "on" && peers !== "long") throw new Error(`Unknown scene peers ${peers}`);
   const lang = params.get("lang") ?? "en";
   if (lang !== "en" && lang !== "ko") throw new Error(`Unknown scene lang ${lang}`);
   const guests = params.get("guests") ?? "off";
   if (guests !== "off" && guests !== "on") throw new Error(`Unknown scene guests ${guests}`);
   const viewer = params.get("viewer") ?? "own";
   if (viewer !== "own" && viewer !== "unsaid" && viewer !== "shown") throw new Error(`Unknown scene viewer ${viewer}`);
-  return { lens, logos, peers, lang, guests, viewer, theme: params.get("theme") === "light" ? "light" : "dark", width: width === null ? null : Number(width), scale, content, devices, front, rail, state: params.get("state") ?? "rest" };
+  const bots = params.get("bots") ?? "off";
+  if (bots !== "off" && bots !== "on") throw new Error(`Unknown scene bots ${bots}`);
+  return { lens, prOnly: params.get("prOnly") === "1", bots, logos, peers, lang, guests, viewer, theme: params.get("theme") === "light" ? "light" : "dark", width: width === null ? null : Number(width), scale, content, devices, front, rail, state: params.get("state") ?? "rest" };
 }
 
-export function SidebarScene({ theme, width, scale, content, devices, front, rail, state, lens = "projects", logos = "hidden", peers = "off", lang = "en", guests = "off", viewer = "own", axis = false }: SceneParams) {
+export function SidebarScene({ theme, width, scale, content, devices, front, rail, state, lens = "projects", prOnly: initialPrOnly = false, bots = "off", logos = "hidden", peers = "off", lang = "en", guests = "off", viewer = "own", axis = false }: SceneParams) {
   if (viewer !== "own") standInViewer(lang, viewer === "shown" ? { agent_logo_mode: "shown", pane_turn_row_mode: "one_line" } : undefined);
   const [folds, setFolds] = useState<SceneFolds>({ ...REFERENCE_FOLDS, frontDevice: front === "mini" ? "mini" : front === "offline" ? OFFLINE_DEVICE : "local" });
+  const [activeLens, setActiveLens] = useState<"projects" | "tasks">(lens === "projects" ? "projects" : "tasks");
+  const [prOnly, setPrOnly] = useState(initialPrOnly);
+  const [sidebarSections, setSidebarSections] = useState<SidebarSections>(() => sidebarSectionsOf());
   const actions = useMemo(
     () =>
       createActions((event) => {
+        if (event.kind === "sidebar_lens_set" && (event.payload.lens === "projects" || event.payload.lens === "tasks")) {
+          setActiveLens(event.payload.lens);
+          return;
+        }
+        if (event.kind === "task_pr_only_set" && typeof event.payload.only_prs === "boolean") {
+          setPrOnly(event.payload.only_prs);
+          return;
+        }
+        if (event.kind === "sidebar_sections_set") {
+          setSidebarSections((current) => applySidebarSectionsEvent(current, event.payload as Record<string, unknown>));
+          return;
+        }
         setFolds((current) => {
           const next = applyEvent(current, event);
           if (!next) console.info(`gallery scene: ${event.kind} is not modelled here`);
@@ -104,15 +127,20 @@ export function SidebarScene({ theme, width, scale, content, devices, front, rai
   const scene = useMemo(() => axis ? withOwnTurn(sidebarStatusAxisScene(content, folds, Date.now()), peers === "on") : sidebarScene(content, folds, Date.now(), devices), [content, folds, devices, axis, peers]);
   useLayoutEffect(() => {
     const sized = width === null ? scene.rest : { ...scene.rest, ui_state: { ...scene.rest.ui_state, sidebar_width: width } };
-    const shown = { ...sized, ui_state: { ...sized.ui_state, device_rail_visible: rail === "shown", sidebar_lens: lens === "projects" ? "projects" as const : "tasks" as const, task_view: lens === "tasks-project" ? "project" as const : "status" as const, agent_logo_mode: logos, interface_language: lang } };
+    const shown = { ...sized, ui_state: { ...sized.ui_state, device_rail_visible: rail === "shown", sidebar_lens: activeLens, task_view: lens === "tasks-project" ? "project" as const : "status" as const, task_pr_only: prOnly, sidebar_sections: sidebarSections, agent_logo_mode: logos, interface_language: lang } };
     // `mission-ask`: a mission waits on the operator with no session row to carry it, so Needs You lists the mission itself.
     // `mission-close-refused`: the same, for a mission whose nodes are all done and whose close was refused.
     // `mission-gate`: the same, for a reached review gate (PRD mission-human-gate D-23).
-    const rest = state === "mission-ask" || state === "mission-close-refused" || state === "mission-gate" ? withMissionAsk(shown, "local", Date.now(), state === "mission-ask" ? "no-conductor" : state === "mission-gate" ? "gate-nocond" : "close-refused") : shown;
-    const told = withGuestWork(peers === "on" ? withPeerWork(rest, Date.now()) : rest, guests === "on");
+    // `mission-net`, `mission-net-parent`: a Conductor's safety net with the core's `Conductor에게 다시 맡기기`, before and after its parent got it first (mission-144 E3).
+    const asked = { "mission-ask": "no-conductor", "mission-gate": "gate-nocond", "mission-close-refused": "close-refused", "mission-net": "net-hand-back", "mission-net-parent": "net-parent" }[state ?? ""];
+    const rest = asked ? withMissionAsk(shown, "local", Date.now(), asked) : shown;
+    const told = withGuestWork(peers === "on" ? withPeerWork(rest, Date.now()) : peers === "long" ? withLongPeerWork(rest, Date.now()) : rest, guests === "on");
+    const desk: DeskSection | null = bots === "on"
+      ? ({ bots: SCENE_TILES.slice(0, 4).map((tile) => tile.bot), settings: { enabled: true }, lane: {} } as unknown as DeskSection)
+      : null;
     // This computer's own window, the only one that lists another computer's rows.
-    useShellStore.setState({ rest: told, agents: scene.agents, connection: "live", pairing: peers === "on" ? NOTHING_UNDER_WAY : null, ...(axis ? { focusedPaneId: "a1" } : {}) });
-  }, [scene, width, rail, axis, state, lens, logos, peers, lang, guests]);
+    useShellStore.setState({ rest: told, agents: scene.agents, desk, connection: "live", pairing: peers === "off" ? null : NOTHING_UNDER_WAY, ...(axis ? { focusedPaneId: "a1" } : {}) });
+  }, [scene, width, rail, axis, state, lens, activeLens, prOnly, sidebarSections, bots, logos, peers, lang, guests]);
 
   useLayoutEffect(() => {
     useUiStore.setState({ screen: axis ? { kind: "workspace" } : { kind: "main" }, overview: { ...OVERVIEW_ENTRY, projectId: "hide" }, overviewOpen: false });
@@ -191,6 +219,29 @@ function withPeerWork(rest: SnapshotRest, now: number): SnapshotRest {
 }
 
 /**
+ * With `peers=long`, a Mac-mini that counts 73 to read and tells 64 of its lines and two agent rows, the lines oldest first
+ * as a build before the told order sends them: once automations, whose runs say how they ended, and its bot's replies.
+ */
+function withLongPeerWork(rest: SnapshotRest, now: number): SnapshotRest {
+  const mini = "m".repeat(64);
+  const device = "mac-mini";
+  const at = (minutes: number) => now - minutes * 60_000;
+  const rows = [
+    { id: "w1:p1", group: "done", title: "로그인 오류 재현", agent_kind: "codex", place: "web-app · main", mark: "unread", status_code: "done", changed_at_unix_ms: at(4), request_since_unix_ms: at(4), standing: "02|a" },
+    { id: "w1:p2", group: "done", title: "배포 스크립트 정리", agent_kind: "claude", place: "infra · main", mark: "unread", status_code: "done", changed_at_unix_ms: at(11), request_since_unix_ms: at(11), standing: "02|b" },
+  ];
+  const run = (minutes: number, seconds: number) => ({ state: "succeeded" as const, attempt: 1, started_at_unix_ms: at(minutes) - seconds * 1000, ended_at_unix_ms: at(minutes) });
+  const lines = [
+    { kind: "automation", id: "photos:1", title: "사진 옮기기", detail: "사진 1,204장을 모두 옮겼어요.", run: run(7, 4), changed_at_unix_ms: at(7) },
+    ...Array.from({ length: 62 }, (_, index) => ({ kind: "bot", id: `desk:${20 + index}`, title: `#${20 + index} 댓글에 답할 말 고르기`, place: "Hide", mark: "done", reply: { summary: `${index + 1}번째 답을 골랐어요.`, preview: { kind: "text" as const, text: "" } }, changed_at_unix_ms: at(2 * (62 - index)) })),
+    { kind: "automation", id: "notes:1", title: "회의록 정리", detail: "회의록 세 개를 한 장으로 줄였어요.", run: run(1, 4), changed_at_unix_ms: at(1) },
+  ];
+  const peers = [{ ...blankPeer(), key: mini, device_id: device, name: "Mac-mini", opens: "active", opened_by: "active", connected: true, path: "direct" }];
+  const work = { device_id: device, key: mini, needs_you: 0, done: rows.length, rows, lines_done: 71, done_lines: lines };
+  return { ...rest, navigator: { ...rest.navigator!, peers, peer_work: [work] } } as SnapshotRest;
+}
+
+/**
  * With `guests=on`, two paired computers' terminals on this one (B10): the
  * MacBook Pro's in `hide`'s main checkout (an agent and a plain terminal),
  * in a worktree that waits in 다른 체크아웃, in the folded `sasu`, in the
@@ -236,7 +287,7 @@ function withGuestWork(rest: SnapshotRest, on: boolean): SnapshotRest {
 function withOwnTurn(scene: { rest: SnapshotRest; agents: AgentRow[] }, on: boolean): { rest: SnapshotRest; agents: AgentRow[] } {
   if (!on) return scene;
   const agents = scene.agents.map((row) => row.pane_id === "q1" ? { ...row, group: "needs_you" as const, mark: "turn" as const, status_code: "approval" as const, demand: "approval" as const, detail: null } : row);
-  const scope: AgentScope = { ...scene.rest.navigator!.agent_scope!, tasks: { cards: [{ root: "q1", state: "needs_you", members: ["q1"], checkouts: ["hide:main"], recency: "" }], needs_you: 1, recency: "" } };
+  const scope: AgentScope = { ...scene.rest.navigator!.agent_scope!, tasks: { cards: [{ root: "q1", state: "needs_you", group: "needs_you", members: ["q1"], checkouts: ["hide:main"], recency: "" }], needs_you: 1, recency: "" } };
   const navigator = scene.rest.navigator!;
   const rest = { ...scene.rest, navigator: { ...navigator, agents, agent_scope: scope, devices: navigator.devices!.map((device) => ({ ...device, agent_scope: scope })), workspaces: navigator.workspaces!.map((row) => ({ ...row, agent_scope: scope, checkouts: row.checkouts.map((c) => ({ ...c, agent_scope: scope })) })) } } as SnapshotRest;
   return { rest, agents };

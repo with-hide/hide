@@ -515,14 +515,21 @@ impl Runtime {
     /// idle engine session must still turn an expired acknowledgement into an
     /// explicit unknown result at its deadline.
     pub(crate) fn tick_async_operations(&mut self, now_unix_ms: u64) -> bool {
-        self.drive_unreadable_letters();
+        self.drive_held_letters(now_unix_ms);
         self.drive_blocked_notes();
         self.drive_child_ends(now_unix_ms);
         self.drive_heal_letters(now_unix_ms);
         self.drive_mission_reports(now_unix_ms);
+        // After every pass that posts news or owes a heal's line.
+        self.save_owed_notices();
         // A mission view coming due is announced, not rebuilt, here: the
         // snapshot read rebuilds it.
         let missions_due = self.tick_mission_views(now_unix_ms);
+        // A safety net comes up when its view comes due: the Conductor's
+        // parent is told then (`mission_net.rs`).
+        if missions_due {
+            self.drive_safety_net_parents(now_unix_ms);
+        }
         self.with_close_geometry(|runtime| runtime.tick_operations(now_unix_ms)) | missions_due
     }
 
@@ -1740,9 +1747,12 @@ impl Runtime {
     /// next one has to wait its turn. A result that became unknown does not
     /// hold the line (D-09, D-12), except a split beside whose worker still
     /// holds its turn: the worker may still split, so nothing goes before it
-    /// lets the turn go (`BesideTurn`).
+    /// lets the turn go (`BesideTurn`), and a bot thread session's join, held
+    /// until a layout read after its answer shows where the pane is
+    /// (`JoinHold`).
     fn geometry_in_flight(&self, scope_id: &str) -> bool {
         self.pane_move_holds_tab(scope_id)
+            || self.thread_join_holds_tab(scope_id)
             || self.pane_operations.values().any(|operation| {
                 operation.scope_id == scope_id
                     && (matches!(

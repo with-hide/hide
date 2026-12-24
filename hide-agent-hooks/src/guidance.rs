@@ -993,6 +993,29 @@ pub fn status<'h>(
     }
 }
 
+/// Whether `agent`'s file in the account `at` holds a Hide entry that the
+/// installation `install` does not own ([`entry_is_mine`]): another Hide
+/// installation on this account writes the file, as
+/// [`crate::install::others_hold`] says of a hook file.
+pub fn others_hold<'h>(
+    agent: GuidanceAgent,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+) -> bool {
+    let layout = agent.layout(at.into());
+    let Ok(Some(mut document)) = read_document(&layout.path) else {
+        return false;
+    };
+    agent.slots().iter().any(|slot| {
+        matches!(
+            entries(&mut document, &layout, slot.key, false),
+            Ok(Some(found)) if found.iter().any(|entry| {
+                entry_marker_version(entry).is_some() && !entry_is_mine(agent, entry, install)
+            })
+        )
+    })
+}
+
 /// The helper Hide's entry in `agent`'s file names, when there is one; the
 /// kit compares it with the helper it would install.
 pub fn installed_helper_path<'h>(
@@ -1243,31 +1266,7 @@ pub fn remove_with<'h>(
     mut before_write: impl FnMut(&crate::install::Taken) -> Result<(), String>,
 ) -> Result<RemoveOutcome, InstallFailure> {
     let at = at.into();
-    // Every file Hide could have written to, so an entry written beside a
-    // settings file is still found after a `hooks.json` appeared (Droid).
-    let mut layouts = vec![agent.layout(at)];
-    if agent == GuidanceAgent::Droid {
-        let folder = agent.home_directory(at);
-        for layout in [
-            Layout::event_map(folder.join("hooks.json"), false),
-            Layout::event_map(folder.join("settings.json"), true),
-        ] {
-            if !layouts.iter().any(|known| known.path == layout.path) {
-                layouts.push(layout);
-            }
-        }
-    }
-    let mut total = RemoveOutcome {
-        changed: false,
-        removed_entries: 0,
-        preserved_entries: 0,
-    };
-    for layout in &layouts {
-        let outcome = remove_in(agent, layout, install, &mut before_write)?;
-        total.changed |= outcome.changed;
-        total.removed_entries += outcome.removed_entries;
-        total.preserved_entries += outcome.preserved_entries;
-    }
+    let mut total = remove_entries(agent, at, install, &mut before_write)?;
     // Switching an agent off also takes out the folder trust Hide added for
     // it, when its definition declares a trust file (D-08), and agy's also
     // Hide AI's folder for agy (D-09). A profile's account has its trust
@@ -1293,6 +1292,46 @@ pub fn remove_with<'h>(
     Ok(total)
 }
 
+/// Takes out the installation `install`'s hook entries of `agent` alone: the
+/// folder trust Hide recorded is the account's, so an installation leaving
+/// an account another one keeps leaves it (docs/agent-hooks.md, More than
+/// one Hide on an account).
+pub fn remove_entries<'h>(
+    agent: GuidanceAgent,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+    mut before_write: impl FnMut(&crate::install::Taken) -> Result<(), String>,
+) -> Result<RemoveOutcome, InstallFailure> {
+    let at = at.into();
+    // Every file Hide could have written to, so an entry written beside a
+    // settings file is still found after a `hooks.json` appeared (Droid).
+    let mut layouts = vec![agent.layout(at)];
+    if agent == GuidanceAgent::Droid {
+        let folder = agent.home_directory(at);
+        for layout in [
+            Layout::event_map(folder.join("hooks.json"), false),
+            Layout::event_map(folder.join("settings.json"), true),
+        ] {
+            if !layouts.iter().any(|known| known.path == layout.path) {
+                layouts.push(layout);
+            }
+        }
+    }
+    let mut total = RemoveOutcome {
+        changed: false,
+        removed_entries: 0,
+        preserved_entries: 0,
+        edited_entries: 0,
+    };
+    for layout in &layouts {
+        let outcome = remove_in(agent, layout, install, &mut before_write)?;
+        total.changed |= outcome.changed;
+        total.removed_entries += outcome.removed_entries;
+        total.preserved_entries += outcome.preserved_entries;
+    }
+    Ok(total)
+}
+
 fn remove_in(
     agent: GuidanceAgent,
     layout: &Layout,
@@ -1304,6 +1343,7 @@ fn remove_in(
             changed: false,
             removed_entries: 0,
             preserved_entries: 0,
+            edited_entries: 0,
         });
     };
     let mut removed = 0;
@@ -1330,6 +1370,7 @@ fn remove_in(
             changed: false,
             removed_entries: 0,
             preserved_entries: preserved,
+            edited_entries: 0,
         });
     }
     if !others.is_empty() {
@@ -1350,6 +1391,7 @@ fn remove_in(
         changed: true,
         removed_entries: removed,
         preserved_entries: preserved,
+        edited_entries: 0,
     })
 }
 

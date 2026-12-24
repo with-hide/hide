@@ -17,8 +17,9 @@
 //! The receiver gets the cells that changed since it last looked, at its
 //! turn start (the prompt pull, beside the plan hint) and in `hide inbox`,
 //! and both mark what they gave as seen (`take_status`). What each
-//! registration saw is the one thing kept, in the delivery ledger
-//! (`Ledger::status_seen`), written behind the memory copy this module reads.
+//! registration saw is kept in the delivery ledger (`Ledger::status_seen`),
+//! written behind the memory copy this module reads, and so is the news
+//! posted for it and not given yet (`Ledger::owed_notices`).
 //! A resting receiver is rung once for a cell it has neither seen nor been
 //! rung for in its episode (`status_rings_due`, `delivery::doorbell`), never
 //! for an update of one.
@@ -41,6 +42,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
+use crate::delivery::owed_notices::{News, OwedNotices};
 use crate::missions::{MissionStatus, PendingWake};
 
 /// The most text one turn's changed cells take in the prompt's context,
@@ -103,7 +105,8 @@ fn ring_known(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Cell {
     /// What the cell is about: `node:<mission>:<node>`, `mission:<mission>`,
-    /// `child:<pane>`, `letter:<id>`, `heal:<line>` or `resume:<worker>`.
+    /// `repo:<mission>:<node>`, `child:<pane>`, `letter:<id>`, `heal:<line>`
+    /// or `resume:<worker>`.
     pub subject: String,
     /// What the receiver reads.
     pub line: String,
@@ -140,6 +143,9 @@ pub(crate) struct Addressed {
     pub(crate) cell: Cell,
 }
 
+/// Recipient key, originating mission if any, and the selected revision.
+type ThreadCells = BTreeMap<u64, Vec<(String, Option<String>, Cell)>>;
+
 /// A receiver the doorbell may ring once for the subjects it has never seen
 /// (`Runtime::status_rings_due`).
 #[derive(Clone, Debug)]
@@ -163,9 +169,21 @@ pub(in crate::runtime) struct StatusCells {
     /// What each recipient saw, by subject: read from the ledger once, then
     /// kept here and written behind (`Effect::StatusSeen`).
     seen: Option<BTreeMap<String, BTreeMap<String, u64>>>,
+    /// What each recipient was given while no ledger has read: only the
+    /// notices that failure itself leaves (`UNREAD_SUBJECT`), kept here and
+    /// never written, so the record on disk is not written over; joined to
+    /// `seen` when the ledger first reads (review S8).
+    unread_seen: BTreeMap<String, BTreeMap<String, u64>>,
     /// The episode of each subject each recipient was rung for since this
     /// core started.
     rung: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Whether the ledger's owed notices were taken up: once, from the first
+    /// ledger read. What it holds later is this memory's own copy.
+    owed_read: bool,
+    /// Whether what is owed may differ from what the ledger holds: a posted
+    /// cell moved, or a ledger was published since the two were compared
+    /// ([`Runtime::save_owed_notices`]).
+    owed_moved: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -182,6 +200,75 @@ pub(crate) fn node_subject(mission: &str, node: &str) -> String {
     } else {
         format!("node:{mission}:{node}")
     }
+}
+
+/// The subject of the cell telling a Conductor that mission `mission`'s
+/// node `node` has no repository recorded (`Mission::repo_undecided`).
+pub(crate) fn repo_subject(mission: &str, node: &str) -> String {
+    format!("{UNREAD_SUBJECT}{mission}:{node}")
+}
+
+/// What the subject of a notice the ledger's failure leaves begins with,
+/// the one kind given while no ledger has read (`StatusCells::unread_seen`).
+const UNREAD_SUBJECT: &str = "repo:";
+
+/// Keep the last reason in the low three bits of the existing read mark.
+/// Reuse the mark for the same reason. If the tag goes backwards (e.g.
+/// full -> unknown folder), advance to its next occurrence. Thus updates
+/// keep one subject and one bell, including after a restart: a repository's
+/// pending reason, and why a held letter waits (`held_letters.rs`).
+pub(in crate::runtime) fn reason_revision(previous: u64, reason: u64) -> u64 {
+    const CYCLE: u64 = 8;
+    let next = previous - previous % CYCLE + reason % CYCLE;
+    if next < previous {
+        next.saturating_add(CYCLE)
+    } else {
+        next
+    }
+}
+
+/// A pending repository has its own subject, independent of the node's
+/// other news. Put the reason before the list of pull requests, which
+/// can be cut to fit the cell.
+fn repo_cells<'a>(
+    runtime: &'a Runtime,
+    mission: &'a crate::missions::Mission,
+    ledger: Option<&'a Ledger>,
+) -> impl Iterator<Item = Cell> + 'a {
+    mission.nodes().filter_map(move |node| {
+        let (reason, notice) = runtime.worker_repository_notice(mission, node)?;
+        let subject = repo_subject(&mission.id, &node.key);
+        let recipient = conductor_recipient(mission, ledger);
+        let status = &runtime.status_cells;
+        let mut previous = status
+            .seen
+            .as_ref()
+            .or_else(|| ledger.map(|ledger| &ledger.status_seen))
+            .and_then(|seen| seen.get(&recipient)?.get(&subject))
+            .copied()
+            .unwrap_or_default();
+        // A thread can read before status_seen joins these two records.
+        if let Some(unread) = status
+            .unread_seen
+            .get(&recipient)
+            .and_then(|seen| seen.get(&subject))
+        {
+            previous = reason_revision(previous, *unread);
+        }
+        let revision = reason_revision(previous, reason);
+        let mut line = format!("Node {} of mission {}: {notice}", node.key, mission.id);
+        for pr in &node.state.prs {
+            line.push_str(&format!(" #{pr}"));
+        }
+        Some(Cell {
+            subject,
+            line: cut(&line),
+            news: false,
+            revision,
+            episode: 1,
+            mid_turn: false,
+        })
+    })
 }
 
 /// The subject of a cell about the child in pane `pane`.
@@ -261,6 +348,7 @@ impl Runtime {
             let ledger = self.delivery_ledger.clone().ok();
             let observations = &self.delivery_observations;
             let cells = &mut self.status_cells;
+            cells.owed_moved = true;
             cells
                 .posted
                 .retain(|(to, _), _| receiver_live(ledger.as_deref(), observations, to));
@@ -273,6 +361,7 @@ impl Runtime {
             }
         }
         let cells = &mut self.status_cells;
+        cells.owed_moved = true;
         cells.posted.insert(
             (key, subject.clone()),
             Posted {
@@ -287,14 +376,13 @@ impl Runtime {
                 },
             },
         );
+        self.desk_mission_inputs_changed();
         Ok(())
     }
 
     /// Takes back every posted cell about `subject`: its cause is gone.
     pub(crate) fn retract_status(&mut self, subject: &str) {
-        self.status_cells
-            .posted
-            .retain(|(_, about), _| about != subject);
+        self.retain_posted(|_, about, _| about != subject);
     }
 
     /// How many new cells have room (`POSTED_LIMIT`) without dropping one.
@@ -305,9 +393,42 @@ impl Runtime {
     /// Takes back the standing cell about `subject`, leaving news a later
     /// fact about it posted (a letter's undelivered end after its hold).
     pub(in crate::runtime) fn retract_standing_status(&mut self, subject: &str) {
-        self.status_cells
-            .posted
-            .retain(|(_, about), posted| about != subject || posted.cell.news);
+        self.retain_posted(|_, about, posted| about != subject || posted.cell.news);
+    }
+
+    /// Takes back the standing cell about `subject` of the receiver kept
+    /// under `recipient` (`recipient_key`) alone: it is no longer the party
+    /// responsible for the subject, while others may still be.
+    pub(in crate::runtime) fn retract_standing_status_of(
+        &mut self,
+        recipient: &str,
+        subject: &str,
+    ) {
+        self.retain_posted(|to, about, posted| {
+            to != recipient || about != subject || posted.cell.news
+        });
+    }
+
+    /// The revision of `subject` the receiver kept under `recipient` saw,
+    /// as the record keeps it once a ledger read; none while it saw none.
+    pub(in crate::runtime) fn status_seen_revision(
+        &mut self,
+        recipient: &str,
+        subject: &str,
+    ) -> Option<u64> {
+        self.status_seen()?.get(recipient)?.get(subject).copied()
+    }
+
+    /// Keeps the posted cells `keep` answers true for, by receiver key,
+    /// subject and cell.
+    fn retain_posted(&mut self, keep: impl Fn(&str, &str, &Posted) -> bool) {
+        let posted = &mut self.status_cells.posted;
+        let before = posted.len();
+        posted.retain(|(to, about), cell| keep(to, about, cell));
+        if posted.len() != before {
+            self.status_cells.owed_moved = true;
+            self.desk_mission_inputs_changed();
+        }
     }
 
     /// Every cell standing now, one per recipient and subject, the newest
@@ -366,22 +487,42 @@ impl Runtime {
                 out.push(Addressed {
                     recipient,
                     actor,
-                    cell: Cell {
-                        subject: node_subject(&mission.id, &wake.node),
-                        line: cut(&super::missions::wake_words(
-                            mission,
-                            wake,
-                            self.mission_unit(mission),
-                        )),
-                        news: !wake.standing(),
-                        revision: wake.seq,
-                        episode: wake.opened_seq.unwrap_or(wake.seq),
-                        mid_turn: wake.mid_turn(),
-                    },
+                    cell: self.wake_cell(mission, wake),
+                });
+            }
+            for cell in repo_cells(self, mission, ledger) {
+                out.push(Addressed {
+                    recipient: conductor_recipient(mission, ledger),
+                    actor: mission
+                        .conductor
+                        .agent_id
+                        .as_deref()
+                        .and_then(|agent| registered_actor(ledger, agent))
+                        .or_else(|| Some(mission.conductor.actor.clone())),
+                    cell,
                 });
             }
         }
         out
+    }
+
+    fn wake_cell(
+        &self,
+        mission: &crate::missions::Mission,
+        wake: &crate::missions::PendingWake,
+    ) -> Cell {
+        Cell {
+            subject: node_subject(&mission.id, &wake.node),
+            // Each change request in its own node's repository's host's
+            // words (PRD mission-multi-repo D-20).
+            line: cut(&super::missions::wake_words(mission, wake, &|key| {
+                self.node_unit(mission, key)
+            })),
+            news: !wake.standing(),
+            revision: wake.seq,
+            episode: wake.opened_seq.unwrap_or(wake.seq),
+            mid_turn: wake.mid_turn(),
+        }
     }
 
     /// What `recipient` saw, read from the ledger the first time.
@@ -391,7 +532,18 @@ impl Runtime {
         if self.status_cells.seen.is_none()
             && let Ok(ledger) = self.delivery_ledger.as_ref()
         {
-            self.status_cells.seen = Some(ledger.status_seen.clone());
+            let mut seen = ledger.status_seen.clone();
+            // What was given while no ledger read joins what it records.
+            for (recipient, subjects) in std::mem::take(&mut self.status_cells.unread_seen) {
+                let kept = seen.entry(recipient).or_default();
+                for (subject, revision) in subjects {
+                    let at = kept.entry(subject).or_default();
+                    // The notice given during the outage came after the
+                    // persisted reason, regardless of its numeric tag.
+                    *at = reason_revision(*at, revision);
+                }
+            }
+            self.status_cells.seen = Some(seen);
         }
         self.status_cells.seen.as_mut()
     }
@@ -440,7 +592,15 @@ impl Runtime {
             return None;
         }
         let ledger = self.delivery_ledger.clone().ok();
-        let recipient = recipient_key(ledger.as_deref(), &actor);
+        let recipient = match ledger.as_deref() {
+            Some(ledger) => recipient_key(Some(ledger), &actor),
+            // Before the first read, match the open mission's recorded
+            // Conductor, including its session. A pane can be reused.
+            None if self.status_cells.seen.is_none() => {
+                conductor_recipient(self.missions.book.conducted_open(&actor)?, None)
+            }
+            None => return None,
+        };
         // A tool event builds cells only for a caller a mission cell waits
         // for.
         if tool
@@ -473,52 +633,194 @@ impl Runtime {
         room: Option<usize>,
         mid_turn: bool,
     ) -> Vec<Cell> {
-        let mut mine: Vec<Cell> = self
+        // While no ledger reads, only the notices its failure leaves are
+        // given (`unseen_cells`), seen in memory (`cells_seen`).
+        self.status_seen();
+        let mine = self
             .status_cells(ledger)
             .into_iter()
             .filter(|addressed| addressed.recipient == recipient)
             .filter(|addressed| !mid_turn || addressed.cell.mid_turn)
-            .map(|addressed| addressed.cell)
-            .collect();
-        // Newest first: what moved last is read first.
-        mine.sort_by_key(|cell| std::cmp::Reverse(cell.revision));
-        // With no ledger read, nothing can be marked seen: nothing is given.
-        let Some(seen) = self.status_seen() else {
-            return Vec::new();
-        };
-        let seen = seen.entry(recipient.to_owned()).or_default();
-        let mut given = Vec::new();
-        // The text's own heading and each cell's marks count too.
-        let mut bytes = HEADING.len();
-        for cell in mine {
-            if seen
-                .get(&cell.subject)
-                .is_some_and(|at| *at >= cell.revision)
-            {
-                continue;
-            }
-            match room {
-                None if given.len() >= INBOX_CELLS => break,
-                None => {}
-                Some(room) => {
-                    bytes += cell.line.len() + 4 * cell.line.lines().count().max(1);
-                    if bytes > room.min(SHOWN_BYTES) {
-                        break;
-                    }
-                }
-            }
-            given.push(cell);
-        }
-        for cell in &given {
-            seen.insert(cell.subject.clone(), cell.revision);
-        }
+            .map(|addressed| addressed.cell);
+        let given = self.unseen_cells(recipient, ledger, mine, room);
         if !given.is_empty() {
             crate::diagnostic!(json!({
                 "component": "status", "kind": "status.taken", "recipient": recipient,
                 "cells": given.len(), "inbox": room.is_none(),
             }));
         }
-        self.drop_seen_news(recipient, &given);
+        self.cells_seen(recipient, ledger, &given);
+        given
+    }
+
+    /// The same newest-first selection and prompt budget for a pane and a
+    /// thread. Selection never consumes input. Only the caller knows when
+    /// the recipient actually took it.
+    fn unseen_cells(
+        &self,
+        recipient: &str,
+        ledger: Option<&Ledger>,
+        cells: impl Iterator<Item = Cell>,
+        room: Option<usize>,
+    ) -> Vec<Cell> {
+        let read = self
+            .status_cells
+            .seen
+            .as_ref()
+            .or(ledger.map(|ledger| &ledger.status_seen));
+        let seen = read
+            .unwrap_or(&self.status_cells.unread_seen)
+            .get(recipient);
+        let mut mine: Vec<_> = cells
+            .filter(|cell| read.is_some() || cell.subject.starts_with(UNREAD_SUBJECT))
+            .filter(|cell| {
+                seen.and_then(|seen| seen.get(&cell.subject))
+                    .is_none_or(|at| *at < cell.revision)
+            })
+            .collect();
+        mine.sort_by_key(|cell| std::cmp::Reverse(cell.revision));
+        if let Some(room) = room {
+            let mut bytes = HEADING.len();
+            let count = mine
+                .iter()
+                .take_while(|cell| {
+                    bytes += cell.line.len() + 4 * cell.line.lines().count().max(1);
+                    bytes <= room.min(SHOWN_BYTES)
+                })
+                .count();
+            mine.truncate(count);
+        } else {
+            mine.truncate(INBOX_CELLS);
+        }
+        mine
+    }
+
+    /// One pass over the book and the bounded posted notices. Do not build
+    /// other sessions' cells on every publish. A worker's own wake cannot
+    /// replace the Conductor's revision even if they name the same node.
+    pub(super) fn thread_cells(&self, ledger: Option<&Ledger>) -> ThreadCells {
+        let mut grouped = BTreeMap::new();
+        let mut put = |number: u64, recipient: &str, mission: Option<&str>, cell: Cell| {
+            let cells = grouped
+                .entry((number, recipient.to_owned()))
+                .or_insert_with(BTreeMap::<String, (Option<String>, Cell)>::new);
+            if cells
+                .get(&cell.subject)
+                .is_none_or(|(_, old)| old.revision < cell.revision)
+            {
+                cells.insert(cell.subject.clone(), (mission.map(str::to_owned), cell));
+            }
+        };
+        for mission in &self.missions.book.missions {
+            if mission.status != MissionStatus::Cancelled
+                && let Some(number) = self.conductor_thread(&mission.conductor.actor)
+                && self.desk_conducts(number)
+            {
+                let recipient = conductor_recipient(mission, ledger);
+                for wake in mission.wakes.iter().filter(|wake| wake.to.is_none()) {
+                    put(
+                        number,
+                        &recipient,
+                        Some(&mission.id),
+                        self.wake_cell(mission, wake),
+                    );
+                }
+                // A thread Conductor is told of an undecided repository as
+                // a pane's is (review S8).
+                for cell in repo_cells(self, mission, ledger) {
+                    put(number, &recipient, Some(&mission.id), cell);
+                }
+            }
+        }
+        // A letter's hold or refusal belongs to its sender, even when it
+        // has no mission. An origin report belongs to its current Conductor.
+        for ((recipient, subject), posted) in &self.status_cells.posted {
+            let Some(number) = self
+                .conductor_thread(&posted.actor)
+                .filter(|n| self.desk_conducts(*n))
+            else {
+                continue;
+            };
+            let mission = subject.strip_prefix("mission-report:");
+            if let Some(id) = mission
+                && self.missions.book.get(id).is_none_or(|m| {
+                    m.status == MissionStatus::Cancelled
+                        || self.conductor_thread(&m.conductor.actor) != Some(number)
+                })
+            {
+                continue;
+            }
+            put(number, recipient, mission, posted.cell.clone());
+        }
+        let mut out = ThreadCells::new();
+        for ((number, recipient), cells) in grouped {
+            let given = self.unseen_cells(
+                &recipient,
+                ledger,
+                cells.values().map(|(_, cell)| cell.clone()),
+                Some(SHOWN_BYTES),
+            );
+            for cell in given {
+                let mission = cells[&cell.subject].0.clone();
+                out.entry(number)
+                    .or_default()
+                    .push((recipient.clone(), mission, cell));
+            }
+        }
+        out
+    }
+
+    /// A Hide Bot thread's turn that was handed `given` of `recipient`'s
+    /// cells ended done: they are seen, as a pane's prompt pull marks what
+    /// it gave (PRD bot-thread-conductor D-03). A newer revision of a
+    /// subject that came meanwhile stays unseen.
+    pub(in crate::runtime) fn cells_taken(&mut self, recipient: &str, given: &[Cell]) {
+        if given.is_empty() {
+            return;
+        }
+        let ledger = self.delivery_ledger.clone().ok();
+        self.cells_seen(recipient, ledger.as_deref(), given);
+    }
+
+    /// Marks `given` seen by `recipient`, drops the news among them and
+    /// writes what it saw behind: the one end of every take.
+    fn cells_seen(&mut self, recipient: &str, ledger: Option<&Ledger>, given: &[Cell]) {
+        let Some(seen) = self.status_seen() else {
+            // No ledger has read: kept in memory only (`unread_seen`), and
+            // only while the cell stands, so it stays bounded by the cells.
+            let live: BTreeSet<String> = self
+                .status_cells(ledger)
+                .into_iter()
+                .filter(|addressed| addressed.recipient == recipient)
+                .map(|addressed| addressed.cell.subject)
+                .collect();
+            let seen = self
+                .status_cells
+                .unread_seen
+                .entry(recipient.to_owned())
+                .or_default();
+            for cell in given {
+                let at = seen.entry(cell.subject.clone()).or_default();
+                *at = (*at).max(cell.revision);
+            }
+            seen.retain(|subject, _| live.contains(subject));
+            return;
+        };
+        let seen = seen.entry(recipient.to_owned()).or_default();
+        for cell in given {
+            let at = seen.entry(cell.subject.clone()).or_default();
+            // A thread may finish after the first ledger read. Its outage
+            // notice had no saved mark to advance from at handover. Join
+            // it just as status_seen joins a turn finished before recovery.
+            *at = if cell.subject.starts_with(UNREAD_SUBJECT)
+                && cell.revision == super::missions::WorkerRepoIssue::Ledger as u64
+            {
+                reason_revision(*at, cell.revision)
+            } else {
+                (*at).max(cell.revision)
+            };
+        }
+        self.drop_seen_news(recipient, given);
         // A news cell seen is gone, so its subject's record goes with it,
         // unless a standing cell of the subject still stands: what is kept
         // is bounded by the standing cells, never pushed out by news (B12).
@@ -540,7 +842,7 @@ impl Runtime {
             bound(rung, &live);
         }
         let Some(all) = self.status_seen() else {
-            return given;
+            return;
         };
         let seen = all.entry(recipient.to_owned()).or_default();
         for subject in &gone {
@@ -556,9 +858,8 @@ impl Runtime {
         // What it took is no longer a held notice, at once: the mark, the
         // counts and the safety net read the same holds.
         if !given.is_empty() {
-            self.delivery_holds_taken(recipient, &given);
+            self.delivery_holds_taken(recipient, given);
         }
-        given
     }
 
     /// Lets the news cells `recipient` was just given go: a posted one from
@@ -568,6 +869,7 @@ impl Runtime {
         if news.is_empty() {
             return;
         }
+        self.status_cells.owed_moved = true;
         self.status_cells.posted.retain(|(to, subject), posted| {
             !(to == recipient
                 && news
@@ -640,6 +942,11 @@ impl Runtime {
             let Some(actor) = addressed.actor else {
                 continue;
             };
+            // A Hide Bot thread is never rung: its cells are its next turn's
+            // input (`desk/conducting.rs`, PRD bot-thread-conductor D-08).
+            if self.conductor_thread(&actor).is_some() {
+                continue;
+            }
             // Seen or rung for this episode: an update rings nothing, a
             // recurrence (a later episode) rings again (B10, B12).
             if ring_known(
@@ -781,7 +1088,7 @@ impl Runtime {
                 .book
                 .missions
                 .iter()
-                .all(|mission| mission.wakes.is_empty())
+                .all(|mission| mission.wakes.is_empty() && !Self::may_have_repo_notice(mission))
             && self
                 .snapshot
                 .ui_state
@@ -824,16 +1131,126 @@ impl Runtime {
         }
     }
 
+    /// What Hide owes registered agents now, for `ledger` to keep: the news
+    /// not given yet and what a heal owes.
+    pub(in crate::runtime) fn owed_notices(&self, ledger: &Ledger) -> OwedNotices {
+        let mut owed = OwedNotices::default();
+        self.heal_letters.keep(&mut owed);
+        let mut news = self
+            .status_cells
+            .posted
+            .iter()
+            .filter(|((to, _), posted)| posted.cell.news && !to.starts_with("pane:"))
+            .peekable();
+        if news.peek().is_none() {
+            return owed;
+        }
+        let live: BTreeSet<&str> = ledger
+            .agents
+            .iter()
+            .filter(|record| !record.ended)
+            .map(|record| record.id.as_str())
+            .collect();
+        for ((to, subject), posted) in news.filter(|((to, _), _)| live.contains(to.as_str())) {
+            owed.news.entry(to.clone()).or_default().insert(
+                subject.clone(),
+                News {
+                    line: posted.cell.line.clone(),
+                    revision: posted.cell.revision,
+                    episode: posted.cell.episode,
+                },
+            );
+        }
+        owed
+    }
+
+    /// Takes up what a core before this one still owed, once, from the first
+    /// ledger this core reads: the news of each registration that is live
+    /// still, and what its heal owed.
+    pub(in crate::runtime) fn take_up_owed_notices(&mut self) {
+        let Ok(ledger) = self.delivery_ledger.clone() else {
+            return;
+        };
+        if std::mem::replace(&mut self.status_cells.owed_read, true) {
+            return;
+        }
+        // What is not taken up, since its receiver ended, leaves the ledger.
+        self.status_cells.owed_moved = true;
+        self.heal_letters.take_up(&ledger.owed_notices);
+        for (to, cells) in &ledger.owed_notices.news {
+            let Some(actor) = registered_actor(Some(&ledger), to) else {
+                continue;
+            };
+            for (subject, news) in cells {
+                self.status_cells
+                    .posted
+                    .entry((to.clone(), subject.clone()))
+                    .or_insert_with(|| Posted {
+                        actor: actor.clone(),
+                        cell: Cell {
+                            subject: subject.clone(),
+                            line: news.line.clone(),
+                            news: true,
+                            revision: news.revision,
+                            episode: news.episode,
+                            mid_turn: false,
+                        },
+                    });
+            }
+        }
+    }
+
+    /// A ledger was published: what it keeps as owed, and the registrations
+    /// anything can be owed to, may differ from the last one's.
+    pub(in crate::runtime) fn owed_ledger_published(&mut self) {
+        self.status_cells.owed_moved = true;
+    }
+
+    /// Writes what Hide owes behind to the ledger when the ledger holds
+    /// something else: compared with the ledger itself, so one read again
+    /// from its file is written over by what is owed now. They are compared
+    /// only once either moved. A write the store could not make is asked for
+    /// again when it next publishes a ledger.
+    pub(in crate::runtime) fn save_owed_notices(&mut self) {
+        let (Ok(ledger), Some(client)) =
+            (self.delivery_ledger.clone(), self.delivery_client.clone())
+        else {
+            return;
+        };
+        let moved = self.heal_letters.take_moved();
+        if !std::mem::take(&mut self.status_cells.owed_moved) && !moved {
+            return;
+        }
+        self.drop_ended_counts();
+        let owed = self.owed_notices(&ledger);
+        if owed == ledger.owed_notices {
+            return;
+        }
+        if let Err(code) = client.post(crate::delivery::worker::Effect::NoticesOwed(owed)) {
+            self.status_cells.owed_moved = true;
+            crate::diagnostic!(json!({
+                "component": "status", "kind": "status.owed_unsaved", "code": code,
+            }));
+        }
+    }
+
     /// Writes what registration `recipient` saw behind to the ledger; a
-    /// pane's is memory only.
+    /// pane's is memory only. What is owed goes with it, so the news it was
+    /// given leaves the ledger in the write that says it was seen.
     fn save_seen(&self, recipient: &str, seen: BTreeMap<String, u64>) {
         if recipient.starts_with("pane:") {
             return;
         }
+        let owed = self
+            .delivery_ledger
+            .as_deref()
+            .ok()
+            .map(|ledger| self.owed_notices(ledger));
         if let Some(client) = self.delivery_client.clone()
             && let Err(code) = client.post(crate::delivery::worker::Effect::StatusSeen {
                 recipient: recipient.to_owned(),
                 seen,
+                owed,
             })
         {
             crate::diagnostic!(json!({
@@ -856,6 +1273,19 @@ impl Runtime {
             .clone()
             .unwrap_or_else(|| recipient_key(ledger.as_deref(), &conductor.actor));
         self.take_status_of(&recipient, ledger.as_deref(), Some(usize::MAX))
+    }
+
+    /// As a core started while the ledger does not read: nothing of what
+    /// the record says was seen is loaded yet.
+    pub(crate) fn forget_status_seen(&mut self) {
+        self.status_cells.seen = None;
+    }
+
+    /// What `recipient` saw, as the record keeps it once a ledger read.
+    pub(crate) fn status_seen_of(&mut self, recipient: &str) -> BTreeMap<String, u64> {
+        self.status_seen()
+            .and_then(|seen| seen.get(recipient).cloned())
+            .unwrap_or_default()
     }
 
     /// Every cell standing now for `recipient`, seen or not.

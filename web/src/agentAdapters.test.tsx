@@ -2,24 +2,27 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { AgentMark } from "./AgentMark";
-import { AGENT_ADAPTERS, agentAdapter, agentProductName } from "./agentAdapters";
-import { monogram } from "./agentLogos";
-import manifest from "./assets/agents/manifest.json";
+import { AGENT_ADAPTERS, agentAdapter, agentProductName, setAgentCopies } from "./agentAdapters";
+import { agentMarkOf } from "./agentLogos";
 import { PROVIDER_KINDS } from "./agentPicker";
+import { candidateAgent } from "./conductorSettings";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { LinkTimeline } from "./LinkSessions";
 import { disarmKeyTarget } from "./keyTarget";
 import { resumeProvider } from "./linkPanel";
 import { AgentLead, AgentStatusMark } from "./mobile/parts";
+import { applyFrame } from "./mobile/store";
 import type { PhoneAgent } from "./mobile/protocol";
 import { NO_CHOICE, START_KINDS, selectionOf } from "./mobile/start";
+import { agentSwitch } from "./sessionInput";
 import type { Checkout, LinkPanel, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import type { DispatchFn } from "./ws";
 import { emptyScope } from "../test/legacyAgentScope";
+import { blankDevice } from "./blankRows";
 
 // Match the browser's lack of a canvas capability in jsdom, without a probe log.
 const canvas = vi.hoisted(() => {
@@ -36,13 +39,11 @@ it.each([
   expect(resumeProvider(kind)).toBe(canonical);
 });
 
-// An agent whose mark is withdrawn moves to the manifest's `monogram` list and draws its initials there (docs/BRAND.md); today every adapter has a bundled mark.
-const MONOGRAMS: ReadonlySet<string> = new Set((manifest.monogram as { id: string }[]).map((row) => row.id));
-it.each(AGENT_ADAPTERS.map((row) => [row.id, row.agent_cli, row.label]))("draws the logo or monogram of %s, never the neutral mark", (id, engineKind, label) => {
+// Every built-in agent has a logo (scripts/check-agent-logos.mjs), so none of them wears the neutral mark.
+it.each(AGENT_ADAPTERS.map((row) => [row.id, row.agent_cli]))("draws the logo of %s, never the neutral mark", (id, engineKind) => {
   const markup = renderToStaticMarkup(<AgentMark kind={engineKind} />);
   expect(markup).toContain(`data-agent-mark="${engineKind}"`);
-  if (MONOGRAMS.has(id)) expect(markup).toContain(`>${monogram(label)}<`);
-  else expect(markup).toContain("<img");
+  expect(markup).toContain("<img");
   expect(renderToStaticMarkup(<AgentMark kind={` ${id.toUpperCase()} `} />)).toContain(`data-agent-mark="${engineKind}"`);
 });
 
@@ -59,6 +60,43 @@ it.each([["claude", "Claude Code"], [" CLAUDE-CODE ", "Claude Code"], ["codex", 
 });
 it.each([null, undefined])("has no product name for %s", (kind) => {
   expect(agentProductName(kind)).toBeNull();
+});
+
+// A copy (`based_on`) is its base's runtime under its own name, and is never started or resumed as its base (ADR 0018).
+describe("a copy of a built-in agent", () => {
+  const copy = { id: "gjc", name: "GJC", based_on: "codex" };
+  afterEach(() => setAgentCopies(undefined));
+
+  it("is named by its own definition while the core lists the copy", () => {
+    setAgentCopies([copy]);
+    expect(agentProductName("gjc")).toBe("GJC");
+    expect(agentProductName("codex")).not.toBe("GJC");
+    setAgentCopies([]);
+    expect(agentProductName("gjc")).toBe("gjc");
+  });
+
+  it("draws its base's mark and offers its base's model switch, under its own name", () => {
+    setAgentCopies([copy]);
+    expect(renderToStaticMarkup(<AgentMark kind=" GJC " />)).toContain('data-agent-mark="codex"');
+    expect(agentMarkOf("gjc")?.label).toBe("GJC");
+    expect(agentSwitch("gjc")).not.toBeNull();
+    expect(agentSwitch("gjc")).toEqual(agentSwitch("codex"));
+  });
+
+  it("is never resumed or picked as its base", () => {
+    setAgentCopies([copy]);
+    expect(resumeProvider("gjc")).toBeNull();
+    expect(candidateAgent("gjc")).toBeNull();
+  });
+
+  it("draws its base's mark on the phone from the computer's list", () => {
+    const agent = { mark: "going", tone: "working", agent_kind: "gjc", title: "작업", emphasized: false } as unknown as PhoneAgent;
+    applyFrame({ type: "agents", groups: [], devices: [], interface_language: null, color_theme: null, agent_copies: [copy] });
+    expect(renderToStaticMarkup(<AgentLead agent={agent} />)).toContain('data-agent-mark="codex"');
+    // A computer before the copies sends none, and its copies draw the neutral mark.
+    applyFrame({ type: "agents", groups: [], devices: [], interface_language: null, color_theme: null });
+    expect(renderToStaticMarkup(<AgentLead agent={agent} />)).toContain('data-agent-mark="neutral"');
+  });
 });
 
 // The phone's list row leads with the status mark alone; only the detail screen's head draws the logo (agent-mark-quiet B12).
@@ -108,7 +146,7 @@ it.each([[" CLAUDE_CODE ", "claude", "Claude Code"], [" CODEX ", "codex", "Codex
   const root = createRoot(container);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   try {
-    useShellStore.setState({ rest: { navigator: { workspaces: [project], devices: [{ agent_scope: emptyScope(), id: "local", kind: "local", label: "Local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null }] } } });
+    useShellStore.setState({ rest: { navigator: { workspaces: [project], devices: [{ ...blankDevice(), agent_scope: emptyScope(), id: "local", kind: "local", label: "Local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null }] } } });
     await act(async () => root.render(<TooltipProvider><LinkTimeline panel={panel} project={project} host={null} pr={null} milestones={[]} branchOf={() => "task"} onRetry={() => undefined} actions={actions} /></TooltipProvider>));
     // The row leads with its status mark and the agent's logo; the logo names the product, so the line carries only the state (PRD record-card-readability D-09, B17).
     expect(container.querySelector("[data-session-row] [data-agent-mark]")).not.toBeNull();

@@ -55,6 +55,10 @@ pub struct Scope {
     /// first prompt (`Runtime::briefs_in`): Hide's words, not the
     /// operator's, so a prompt that is one of them gets no card.
     pub(crate) briefs: Vec<String>,
+    /// The Hide Bot bot whose own Memory this is, read by its seat beside
+    /// its project's ([`joined`], ADR 0068), which names its cards
+    /// (`b3:m12`); none for a project's Memory.
+    pub(crate) owner: Option<String>,
 }
 
 /// What one hook asks, as the CLI sent it.
@@ -140,14 +144,9 @@ fn memory_runtimes() -> impl Iterator<Item = String> {
         })
 }
 
-/// The Memory context for `ask`, or none with why, before `deadline` and
-/// within the hook's own 100 ms.
-///
-/// A read that did not end in time, or whose store could not be read, gives
-/// the hook an empty context and its turn goes on, so the record written
-/// here is the only place that says it happened (engineering rule 10): which
-/// ask, how it ended and how long it took, never the prompt.
-pub fn answer(scope: &Scope, ask: &Ask, deadline: Instant) -> HookContext {
+/// The Memory context for `ask` from one Memory, or none with why, before
+/// `deadline` and within the hook's own 100 ms.
+fn answer(scope: &Scope, ask: &Ask, deadline: Instant) -> HookContext {
     let started = Instant::now();
     let answer = answer_until(
         scope,
@@ -158,7 +157,10 @@ pub fn answer(scope: &Scope, ask: &Ask, deadline: Instant) -> HookContext {
 }
 
 /// `answer`, the answer to `ask` begun at `started`, with its record when
-/// Memory was not read.
+/// Memory was not read. A read that did not end in time, or whose store
+/// could not be read, gives the hook an empty context and its turn goes on,
+/// so this record is the only place that says it happened (engineering rule
+/// 10): which ask, how it ended and how long it took, never the prompt.
 fn recorded(ask: &Ask, started: Instant, answer: HookContext) -> HookContext {
     let unread = match answer.outcome {
         HookOutcome::Unavailable => Some("unavailable"),
@@ -175,9 +177,17 @@ fn recorded(ask: &Ask, started: Instant, answer: HookContext) -> HookContext {
     answer
 }
 
-/// [`answer`] bounded by `expired` alone, which a test that is not about the
-/// budget holds still.
+/// [`answer_joined`]'s read of one Memory bounded by `expired` alone, which
+/// a test that is not about the budget holds still.
 fn answer_until<E>(scope: &Scope, ask: &Ask, expired: E) -> HookContext
+where
+    E: Fn() -> bool + Clone + Send + 'static,
+{
+    answer_within(scope, ask, expired, hide_memory::hook::RENDERED_TOKEN_LIMIT)
+}
+
+/// [`answer_until`] rendered within `limit` estimated tokens.
+fn answer_within<E>(scope: &Scope, ask: &Ask, expired: E, limit: usize) -> HookContext
 where
     E: Fn() -> bool + Clone + Send + 'static,
 {
@@ -211,7 +221,7 @@ where
         return without(HookOutcome::Deadline);
     }
     let prompt = hide_memory::hook::prompt_prefix(ask.prompt.as_deref().unwrap_or_default());
-    hide_memory::hook::context_until(
+    hide_memory::hook::context_within(
         &scope.store,
         &scope.project,
         HookRequest {
@@ -220,9 +230,125 @@ where
             session_id: &ask.session,
             prompt: Some(prompt),
             task_context: scope.task_context.as_deref(),
+            card_owner: scope.owner.as_deref(),
         },
         expired,
+        limit,
     )
+}
+
+/// The Memory context for `ask` from a pane's project's Memory, or from a
+/// Hide Bot seat's project's and its bot's own (`bot`, ADR 0068), before
+/// `deadline`, each read within the hook's own 100 ms; none when neither
+/// was asked. A seat's two share the one quota a pane's has
+/// ([`seat_within`]), so what the hook prints is no longer than a pane's.
+pub fn answer_joined(
+    project: Option<&Scope>,
+    bot: Option<&Scope>,
+    ask: &Ask,
+    deadline: Instant,
+) -> Option<HookContext> {
+    let Some(bot) = bot else {
+        return Some(answer(project?, ask, deadline));
+    };
+    let started = Instant::now();
+    let budget = || hide_memory::hook::within_hook_budget(move || Instant::now() >= deadline);
+    Some(recorded(
+        ask,
+        started,
+        seat_within(project, bot, ask, budget),
+    ))
+}
+
+/// A Hide Bot seat's one Memory answer from its project's Memory, when it
+/// has one, and its bot's own, the project's first, so every hook that gives
+/// the project's index or cards gives the bot's beside it, after a context
+/// compaction too (ADR 0068). Both share [`RENDERED_TOKEN_LIMIT`]: each read
+/// alone first, and when together they pass it, a side that needs at most
+/// half keeps what it has and the other is read again within what is left,
+/// else each is read again within half, its least salient cards giving way,
+/// and a side left empty by half gives the other its whole read. A read
+/// again that missed its deadline or failed keeps its outcome ([`joined`]).
+/// `budget` bounds each read.
+///
+/// [`RENDERED_TOKEN_LIMIT`]: hide_memory::hook::RENDERED_TOKEN_LIMIT
+pub(crate) fn seat_within<E>(
+    project: Option<&Scope>,
+    bot: &Scope,
+    ask: &Ask,
+    budget: impl Fn() -> E,
+) -> HookContext
+where
+    E: Fn() -> bool + Clone + Send + 'static,
+{
+    use hide_memory::hook::{RENDERED_TOKEN_LIMIT, estimated_tokens};
+    let tokens = |answer: &HookContext| answer.context.as_deref().map_or(0, estimated_tokens);
+    let read = |scope: &Scope, limit: usize| answer_within(scope, ask, budget(), limit);
+    let mut bot_answer = read(bot, RENDERED_TOKEN_LIMIT);
+    let Some(project) = project else {
+        return bot_answer;
+    };
+    let mut project_answer = read(project, RENDERED_TOKEN_LIMIT);
+    let (project_tokens, bot_tokens) = (tokens(&project_answer), tokens(&bot_answer));
+    if project_tokens + bot_tokens > RENDERED_TOKEN_LIMIT {
+        let half = RENDERED_TOKEN_LIMIT / 2;
+        if project_tokens <= half {
+            bot_answer = read(bot, RENDERED_TOKEN_LIMIT - project_tokens);
+        } else if bot_tokens <= half {
+            project_answer = read(project, RENDERED_TOKEN_LIMIT - bot_tokens);
+        } else {
+            // A card longer than half (a long Korean body) leaves its side
+            // empty within half: the other side's whole read goes instead,
+            // the project's when both are empty, so a card that fits the
+            // quota is never dropped for sharing it.
+            let (project_half, bot_half) =
+                (read(project, half), read(bot, RENDERED_TOKEN_LIMIT - half));
+            (project_answer, bot_answer) =
+                match (project_half.context.is_some(), bot_half.context.is_some()) {
+                    (true, true) => (project_half, bot_half),
+                    (false, true) => (project_half, bot_answer),
+                    (_, false) => (project_answer, bot_half),
+                };
+        }
+    }
+    joined(project_answer, bot_answer)
+}
+
+/// The project's answer and the bot's in one, the project's context first.
+/// A side that was not read (its deadline passed, or its store could not be
+/// read) names the outcome, `Deadline` before `Unavailable`, whatever the
+/// other gave, so a session start still owes the index it missed and asks
+/// for it again; else the answer is provided when either gave cards, and
+/// the project's outcome when neither did.
+fn joined(project: HookContext, bot: HookContext) -> HookContext {
+    let outcomes = [&project.outcome, &bot.outcome];
+    let given: usize = outcomes
+        .iter()
+        .map(|outcome| match outcome {
+            HookOutcome::Provided { count } => *count,
+            _ => 0,
+        })
+        .sum();
+    let outcome = if outcomes.contains(&&HookOutcome::Deadline) {
+        HookOutcome::Deadline
+    } else if outcomes.contains(&&HookOutcome::Unavailable) {
+        HookOutcome::Unavailable
+    } else if given > 0 {
+        HookOutcome::Provided { count: given }
+    } else {
+        project.outcome.clone()
+    };
+    let context = match (project.context, bot.context) {
+        (Some(project), Some(bot)) => Some(project + &bot),
+        (project, bot) => project.or(bot),
+    };
+    HookContext {
+        context,
+        outcome,
+        global: None,
+        asks: None,
+        sessions: None,
+    }
 }
 
 /// The Project that holds `checkout_path`, as the node that holds it reads
@@ -307,6 +433,7 @@ mod tests {
             project,
             task_context: None,
             briefs: Vec::new(),
+            owner: None,
         }
     }
 
@@ -499,6 +626,7 @@ mod tests {
             project: scope.project.clone(),
             task_context: None,
             briefs: Vec::new(),
+            owner: None,
         };
         let start = Ask::from_wire(&json!({
             "event": "SessionStart", "runtime": "claude", "session": "starting",
@@ -594,6 +722,175 @@ mod tests {
             json!({"event": "SessionStart", "runtime": "codex", "session": "s-1", "prompt": 7}),
         ] {
             assert!(Ask::from_wire(&refused).is_none(), "{refused}");
+        }
+    }
+
+    /// `count` cards whose titles are long Korean lines, so an index of all of
+    /// them alone passes the hook's quota; `owner` names a bot's own Memory.
+    fn long_titles(temp: &std::path::Path, count: usize, owner: Option<&str>) -> Scope {
+        let cards: Vec<(String, String, String)> = (0..count)
+            .map(|n| {
+                (
+                    format!("규칙 {n}: 배포 전에는 반드시 검토자 두 명의 승인을 받는다"),
+                    format!(
+                        "{n}번 규칙 {}",
+                        "배포 승인 절차를 지키는 방법의 자세한 설명 ".repeat(3)
+                    ),
+                    format!("별칭{n}"),
+                )
+            })
+            .collect();
+        let cards: Vec<(&str, &str, &str)> = cards
+            .iter()
+            .map(|(text, title, alias)| (text.as_str(), title.as_str(), alias.as_str()))
+            .collect();
+        Scope {
+            owner: owner.map(str::to_owned),
+            ..seeded(temp, &cards)
+        }
+    }
+
+    /// ADR 0068: a seat's project's and bot's Memory share the one quota a
+    /// pane's answer has, so the hook's quota (`bounded_capsule`) and the
+    /// session start's length hold as for a pane: two full indexes are each
+    /// cut to half and both stay; a small one stays whole and the other takes
+    /// what it leaves.
+    #[test]
+    fn a_seat_s_two_memories_share_one_quota_and_neither_is_starved() {
+        use hide_memory::hook::{RENDERED_TOKEN_LIMIT, estimated_tokens};
+        let start = Ask::from_wire(&json!({
+            "event": "SessionStart", "runtime": "claude", "session": "seat",
+        }))
+        .unwrap();
+        let (project_dir, bot_dir, small_dir) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let project = long_titles(project_dir.path(), 16, None);
+        let bot = long_titles(bot_dir.path(), 16, Some("b1"));
+        let alone = |scope: &Scope| answer_until(scope, &start, never).context.unwrap();
+        assert!(
+            estimated_tokens(&alone(&project)) + estimated_tokens(&alone(&bot))
+                > RENDERED_TOKEN_LIMIT,
+            "the two indexes together pass the quota"
+        );
+
+        let both = seat_within(Some(&project), &bot, &start, || never);
+        let text = both.context.clone().unwrap();
+        assert!(estimated_tokens(&text) <= RENDERED_TOKEN_LIMIT, "{text}");
+        // Card lines of each source: `m<n> …` the project's, `b1:m<n> …` the bot's.
+        let cards = |text: &str, prefix: &str| {
+            text.lines()
+                .filter(|line| {
+                    line.strip_prefix(prefix)
+                        .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
+                })
+                .count()
+        };
+        let (project_cards, bot_cards) = (cards(&text, "m"), cards(&text, "b1:m"));
+        assert!(project_cards > 0 && bot_cards > 0, "{text}");
+        assert!(
+            text.find("Project Memory index") < text.find("Bot Memory index"),
+            "{text}"
+        );
+        assert_eq!(
+            both.outcome,
+            HookOutcome::Provided {
+                count: project_cards + bot_cards
+            },
+            "{text}"
+        );
+
+        // A one-card project keeps its card; the bot takes the rest.
+        let small = seeded(small_dir.path(), &GRANITE);
+        let text = seat_within(Some(&small), &bot, &start, || never)
+            .context
+            .unwrap();
+        assert!(estimated_tokens(&text) <= RENDERED_TOKEN_LIMIT, "{text}");
+        assert!(text.contains("\nm1 Granite review runner\n"), "{text}");
+        assert!(
+            cards(&text, "b1:m") > cards(&alone(&bot), "b1:m") / 2,
+            "{text}"
+        );
+
+        // With no project, the bot's own index alone, whole.
+        assert_eq!(
+            seat_within(None, &bot, &start, || never).context,
+            Some(alone(&bot))
+        );
+    }
+
+    /// A card longer than half the quota (a long Korean rule) on both sides:
+    /// half fits neither, so the project's whole read goes rather than none.
+    #[test]
+    fn a_card_longer_than_half_the_quota_still_reaches_a_seat() {
+        use hide_memory::hook::{RENDERED_TOKEN_LIMIT, estimated_tokens};
+        let body =
+            "훅 응답은 백 밀리초 안에 끝나야 하고 느린 작업은 워커 스레드로 넘긴다. ".repeat(14);
+        let card = [(body.trim(), "훅 응답 시간 규칙", "훅 응답")];
+        let (project_dir, bot_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let project = seeded(project_dir.path(), &card);
+        let bot = Scope {
+            owner: Some("b1".to_owned()),
+            ..seeded(bot_dir.path(), &card)
+        };
+        let ask = prompt("claude", "seat", "훅 응답 시간을 줄여줘");
+        for alone in [&project, &bot] {
+            let text = answer_until(alone, &ask, never).context.unwrap();
+            assert!(estimated_tokens(&text) > RENDERED_TOKEN_LIMIT / 2, "{text}");
+        }
+
+        let answer = seat_within(Some(&project), &bot, &ask, || never);
+        let text = answer.context.unwrap();
+        assert!(estimated_tokens(&text) <= RENDERED_TOKEN_LIMIT, "{text}");
+        assert!(text.contains("\"id\":\"m1\""), "{text}");
+        assert_eq!(answer.outcome, HookOutcome::Provided { count: 1 });
+    }
+
+    /// A side that was not read keeps its start owed, whatever the other
+    /// side gave, and its context still goes; else either side's cards make
+    /// the answer provided.
+    #[test]
+    fn a_seat_s_answer_owes_what_one_side_did_not_read() {
+        let side = |outcome: HookOutcome, context: Option<&str>| HookContext {
+            context: context.map(str::to_owned),
+            outcome,
+            global: None,
+            asks: None,
+            sessions: None,
+        };
+        let given = |count| HookOutcome::Provided { count };
+        for (project, bot, outcome) in [
+            (given(2), HookOutcome::Deadline, HookOutcome::Deadline),
+            (HookOutcome::Deadline, given(1), HookOutcome::Deadline),
+            (
+                HookOutcome::Disabled,
+                HookOutcome::Unavailable,
+                HookOutcome::Unavailable,
+            ),
+            (
+                HookOutcome::Unavailable,
+                HookOutcome::Deadline,
+                HookOutcome::Deadline,
+            ),
+            (HookOutcome::Empty, given(1), given(1)),
+            (given(2), given(3), given(5)),
+            (
+                HookOutcome::Disabled,
+                HookOutcome::Empty,
+                HookOutcome::Disabled,
+            ),
+        ] {
+            let project_text = matches!(project, HookOutcome::Provided { .. }).then_some("P\n");
+            let bot_text = matches!(bot, HookOutcome::Provided { .. }).then_some("B\n");
+            let answer = joined(
+                side(project.clone(), project_text),
+                side(bot.clone(), bot_text),
+            );
+            assert_eq!(answer.outcome, outcome, "{project:?} + {bot:?}");
+            let text: String = [project_text, bot_text].into_iter().flatten().collect();
+            assert_eq!(answer.context, (!text.is_empty()).then_some(text));
         }
     }
 }

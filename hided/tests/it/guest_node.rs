@@ -532,6 +532,26 @@ fn a_windows_hosts_node_starts_a_guests_pane_that_outlives_the_node_and_ends_whe
     wait_for("the pane's answer to what was typed", || {
         screen(&panes)?.contains("typed_Windows_NT").then_some(())
     });
+    // with-hide/hide#3903: a host's `hide pane send` with text and Enter
+    // comes as one submission on the tap, which the node types with the
+    // prompt's gap and an Enter the holder encodes for the console.
+    let mut tap = first.tap();
+    tap.write_all(
+        &ToNode::Submit {
+            pane: PANE.to_owned(),
+            agent: String::new(),
+            text: b"echo submitted_%OS%".to_vec(),
+        }
+        .encode()
+        .unwrap(),
+    )
+    .unwrap();
+    wait_for("the pane's answer to what the host submitted", || {
+        screen(&panes)?
+            .contains("submitted_Windows_NT")
+            .then_some(())
+    });
+    drop(tap);
 
     // The node ends with its owner, as when the host ends or starts it
     // again; the pane's holder left the node's job and keeps its program.

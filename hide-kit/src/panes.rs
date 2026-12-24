@@ -36,12 +36,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use hide_holder_protocol::record::{self, End, EndReason, Identity, PaneRecord, Phase, Unreadable};
+use hide_holder_protocol::record::{
+    self, End, EndReason, Identity, Liveness, PaneRecord, Phase, Unreadable,
+};
 use hide_holder_protocol::{
     ClientMessage, CloseReason, FrameError, HolderMessage, OLDEST_HOLDER_VERSION, OpenError,
     PROTOCOL_VERSION, Size, Theme, read_holder, write_client,
 };
-use hide_platform::process::{ResidentCommand, start_resident};
+use hide_platform::process::{Resident, ResidentCommand, start_resident};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -51,6 +53,7 @@ mod ownership;
 pub use ownership::Owner;
 mod requests;
 mod reservation;
+pub mod rooms;
 #[cfg(test)]
 use hide_holder_protocol::record::RECORD_FORMAT;
 pub use requests::Request;
@@ -81,6 +84,11 @@ fn written_before(path: &Path, booted: std::time::SystemTime) -> bool {
         .and_then(|metadata| metadata.modified())
         .is_ok_and(|written| written < booted)
 }
+
+/// How many times `reserve` or `forget` re-checks outside `records/.lock` if
+/// the same pane's record keeps changing between the unlocked check and the
+/// locked compare before giving up with a diagnostic.
+pub(super) const RECHECK_ROUNDS: usize = 8;
 
 /// How many incarnations a process takes from the folder's file at once
 /// ([`Panes::next_incarnation`]).
@@ -127,8 +135,12 @@ pub fn live_holders(state_dir: &Path) -> Vec<u32> {
         .take(MAX_RECORD_FILES)
         .filter_map(|entry| record::read(&entry.path()).ok().flatten())
         .filter(|record| record.phase != Phase::Ended)
-        .filter_map(|record| record.holder)
-        .filter(Identity::runs)
+        .filter_map(|record| {
+            let socket = layout::holder_socket(state_dir, &record.pane);
+            record
+                .holder
+                .filter(|holder| holder.judge_holder(&socket) == Liveness::Runs)
+        })
         .map(|holder| holder.pid)
         .collect()
 }
@@ -200,6 +212,24 @@ pub enum StartRefusal {
     /// An earlier start of the pane is over but these processes of it still
     /// run, so the pane's id is not free yet.
     EarlierRuns(Vec<u32>),
+    /// The request was cancelled; nothing of it is written any more.
+    Cancelled,
+    /// The earlier start's holder can be told neither running nor gone
+    /// ([`Liveness::Unknown`]), so the pane is not started again; why.
+    HolderUnconfirmed(String),
+}
+
+impl StartRefusal {
+    /// A start's record write that failed ([`Panes::write_record`]): one
+    /// refused before it replaced anything left the record as it was, so the
+    /// start failed; any other may have landed, and its outcome is unknown.
+    fn unwritten(error: record::WriteError) -> Self {
+        let why = format!("its record could not be written: {error}");
+        match error {
+            record::WriteError::BeforeReplace { .. } => Self::Failed(why),
+            _ => Self::Uncertain(why),
+        }
+    }
 }
 
 impl std::fmt::Display for StartRefusal {
@@ -226,6 +256,11 @@ impl std::fmt::Display for StartRefusal {
             Self::EarlierRuns(left) => write!(
                 f,
                 "an earlier start of the pane is over and {left:?} of it still run"
+            ),
+            Self::Cancelled => write!(f, "the pane request was cancelled"),
+            Self::HolderUnconfirmed(why) => write!(
+                f,
+                "the pane's earlier holder may still run, so it is not started again: {why}"
             ),
         }
     }
@@ -262,6 +297,10 @@ pub enum Judgment {
     /// Not judged within the reconcile's budget; the next reconcile judges
     /// it.
     Pending(PaneRecord),
+    /// Its holder can be told neither running nor gone
+    /// ([`Liveness::Unknown`]): the record is kept as it is, and the pane is
+    /// neither adopted nor started again; why.
+    Unconfirmed(PaneRecord, String),
 }
 
 /// What a reconcile found and did.
@@ -346,6 +385,13 @@ pub struct Panes {
     /// Incarnations this process took from the folder's file and has not
     /// given yet ([`Panes::next_incarnation`]).
     incarnations: Mutex<std::ops::Range<u64>>,
+    /// Serializes best-effort ended-record pruning outside `records/.lock` so
+    /// concurrent starts do not repeat the same scan and unlink pass. Never
+    /// acquired while holding `records/.lock`.
+    pruning: Mutex<()>,
+    /// How long [`Self::lock`] waits for `records/.lock`. Always
+    /// [`record::LOCK_WAIT`] in production; tests inject a shorter bound.
+    lock_wait: Duration,
 }
 
 impl Panes {
@@ -356,11 +402,7 @@ impl Panes {
         hide_platform::fs::private::create_dir_all(&records)
             .map_err(|error| format!("{} could not be made: {error}", records.display()))?;
         let owner = owner_of(state_dir)?;
-        let boot = match hide_platform::process::boot_id() {
-            Ok(boot) => Some(boot),
-            Err(error) if error.kind() == std::io::ErrorKind::Unsupported => None,
-            Err(error) => return Err(format!("this boot could not be named: {error}")),
-        };
+        let boot = this_boot()?;
         let panes = Self {
             home: home.to_owned(),
             state_dir: state_dir.to_owned(),
@@ -369,6 +411,8 @@ impl Panes {
             sink,
             names: holders::VersionNames::default(),
             incarnations: Mutex::new(0..0),
+            pruning: Mutex::new(()),
+            lock_wait: record::LOCK_WAIT,
         };
         Ok(panes)
     }
@@ -406,11 +450,16 @@ impl Panes {
                 return Ok(());
             }
         };
-        let _lock = self.lock()?;
+        // Scan records outside `records/.lock` (this runs under the folder's
+        // `.owner-lock`, so no other node connection creates records or takes
+        // incarnations, and running holders replace their own records
+        // atomically without changing their incarnation). Take `records/.lock`
+        // only to unlink confirmed pre-boot corrupt files and mend `next`.
         let records = layout::pane_records(&self.state_dir);
         let entries = std::fs::read_dir(&records)
             .map_err(|error| format!("{} could not be listed: {error}", records.display()))?;
         let mut highest = 0_u64;
+        let mut corrupt_pre_boot = Vec::new();
         for entry in entries {
             let entry = entry
                 .map_err(|error| format!("{} could not be listed: {error}", records.display()))?;
@@ -422,46 +471,66 @@ impl Panes {
                 Ok(Some(found)) => highest = highest.max(found.incarnation),
                 Ok(None) => {}
                 Err(Unreadable::Corrupt(why)) if written_before(&path, booted) => {
-                    std::fs::remove_file(&path).map_err(|error| {
-                        format!("{} could not be removed: {error}", path.display())
-                    })?;
-                    self.emit(
-                        "pane_holder.record_removed",
-                        json!({
-                            "pane": path.file_stem().map(|stem| stem.to_string_lossy().into_owned()),
-                            "reason": "written before this boot and cannot be parsed",
-                            "detail": why,
-                        }),
-                    );
+                    corrupt_pre_boot.push((path, why));
                 }
                 Err(_) => {}
             }
         }
-        let counter = layout::pane_incarnations(&self.state_dir);
-        let next = match std::fs::read_to_string(&counter) {
-            Ok(text) => text.trim().parse::<u64>().ok(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(1),
-            Err(error) => {
-                return Err(format!("{} could not be read: {error}", counter.display()));
+        let mut removed = Vec::new();
+        let mut mended = None;
+        {
+            let _lock = self.lock()?;
+            for (path, why) in corrupt_pre_boot {
+                if matches!(record::read(&path), Err(Unreadable::Corrupt(_)))
+                    && written_before(&path, booted)
+                {
+                    std::fs::remove_file(&path).map_err(|error| {
+                        format!("{} could not be removed: {error}", path.display())
+                    })?;
+                    removed.push((
+                        path.file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned()),
+                        why,
+                    ));
+                }
             }
-        };
-        let floor = highest.saturating_add(1);
-        if next.is_none_or(|next| next < floor) {
-            if next.is_none() && !written_before(&counter, booted) {
-                // Damaged in this boot: not a crash's, so not ours to mend.
-                return Ok(());
+            let counter = layout::pane_incarnations(&self.state_dir);
+            let next = match std::fs::read_to_string(&counter) {
+                Ok(text) => text.trim().parse::<u64>().ok(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(1),
+                Err(error) => {
+                    return Err(format!("{} could not be read: {error}", counter.display()));
+                }
+            };
+            let floor = highest.saturating_add(1);
+            if next.is_none_or(|next| next < floor)
+                && (next.is_some() || written_before(&counter, booted))
+            {
+                hide_platform::fs::atomic::write_file(
+                    &counter,
+                    floor.to_string().as_bytes(),
+                    hide_platform::fs::atomic::WriteOptions::UntilReboot(
+                        hide_platform::fs::Access::Private,
+                    ),
+                )
+                .map_err(|error| format!("{} could not be written: {error}", counter.display()))?;
+                mended = Some((next, floor));
             }
-            hide_platform::fs::atomic::write_file(
-                &counter,
-                floor.to_string().as_bytes(),
-                hide_platform::fs::atomic::WriteOptions::UntilReboot(
-                    hide_platform::fs::Access::Private,
-                ),
-            )
-            .map_err(|error| format!("{} could not be written: {error}", counter.display()))?;
+        }
+        for (pane, detail) in removed {
+            self.emit(
+                "pane_holder.record_removed",
+                json!({
+                    "pane": pane,
+                    "reason": "written before this boot and cannot be parsed",
+                    "detail": detail,
+                }),
+            );
+        }
+        if let Some((found, next)) = mended {
             self.emit(
                 "pane_holder.incarnations_mended",
-                json!({ "found": next, "next": floor }),
+                json!({ "found": found, "next": next }),
             );
         }
         Ok(())
@@ -500,50 +569,59 @@ impl Panes {
     /// consent under: once for a folder, and nothing for a source that names
     /// no app.
     fn say_identity(&self, reservation: &holders::Reservation) {
-        let Some(given) = &reservation.made else {
-            return;
-        };
-        let folder = reservation
-            .dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        self.emit(
-            "pane_holder.identity",
-            json!({
-                "folder": folder,
-                "state": given.state(),
-                "reason": given.reason(),
-                "detail": given.detail(),
-            }),
-        );
+        if let Some(said) = identity_said(reservation) {
+            self.emit("pane_holder.identity", said);
+        }
     }
 
     fn emit(&self, event: &str, fields: serde_json::Value) {
-        let mut value = json!({ "event": event, "state_dir": self.state_dir });
-        if let (Some(target), Some(fields)) = (value.as_object_mut(), fields.as_object()) {
-            target.extend(fields.clone());
-        }
-        (self.sink)(value);
+        emit(self.sink, &self.state_dir, event, fields);
+    }
+
+    /// Writes `current` as its pane's record; the caller holds the records'
+    /// lock. A failure is logged here, where it happened, with the point it
+    /// failed at: before the replacement, the record is as it was.
+    fn write_record(&self, current: &PaneRecord) -> Result<(), record::WriteError> {
+        record::write(
+            &layout::pane_record(&self.state_dir, &current.pane),
+            current,
+        )
+        .inspect_err(|error| {
+            self.emit(
+                "pane_holder.record_unwritten",
+                json!({
+                    "pane": current.pane,
+                    "incarnation": current.incarnation,
+                    "file": "pane_record",
+                    "phase": error.phase(),
+                    "error": error.to_string(),
+                }),
+            );
+        })
     }
 
     fn lock(&self) -> Result<hide_platform::fs::lock::Lock, String> {
         let path = layout::pane_records_lock(&self.state_dir);
-        record::lock(&path, record::LOCK_WAIT)
-            .map_err(|error| format!("the records' lock could not be taken: {error}"))?
-            .ok_or_else(|| {
-                format!(
+        match record::lock(&path, self.lock_wait) {
+            Ok(Some(lock)) => Ok(lock),
+            Ok(None) => {
+                #[cfg(test)]
+                tests::on_lock_timeout();
+                Err(format!(
                     "the records' lock was held for {} s",
-                    record::LOCK_WAIT.as_secs()
-                )
-            })
+                    self.lock_wait.as_secs()
+                ))
+            }
+            Err(error) => Err(format!("the records' lock could not be taken: {error}")),
+        }
     }
 
     /// Starts `request`'s pane from `source`'s version folder, or answers
     /// the pane its id already started. The pane id is the start's key: a
     /// live legacy pane is adopted; a new pane follows reserve and exact
-    /// claim. An ended reservation needs an explicit replacement, so a late
-    /// original request cannot restart a cancelled pane.
+    /// claim, and an ended reservation needs an explicit replacement. A late
+    /// original request cannot restart a cancelled pane: the cancel fenced
+    /// its number, which [`Self::reserve`] refuses.
     pub fn start(
         &self,
         owner: &Owner,
@@ -556,9 +634,11 @@ impl Panes {
             .map_err(|error| StartRefusal::Failed(error.to_string()))?;
         // Compatibility for records written before existence reservations.
         // New starts, including this synchronous API, use the one claim path.
+        // Read lock-free (records are atomically replaced) and check process
+        // liveness outside `records/.lock`; any write happens in `reserve()`,
+        // which re-checks the exact record under `records/.lock`.
         let mut settled = false;
         let previous = loop {
-            let lock = self.lock().map_err(StartRefusal::Failed)?;
             let Some(existing) = self
                 .record(&request.pane)
                 .map_err(StartRefusal::RecordUnreadable)?
@@ -577,10 +657,10 @@ impl Panes {
                 }
                 Earlier::Lives => return Err(StartRefusal::Conflict(Box::new(existing))),
                 Earlier::Unsettled if !settled => {
-                    drop(lock);
                     settled = true;
                     self.settle_earlier(owner, &existing);
                 }
+                Earlier::Unconfirmed(why) => return Err(StartRefusal::HolderUnconfirmed(why)),
                 Earlier::Over | Earlier::Unsettled => break Some(existing.incarnation),
             }
         };
@@ -680,9 +760,12 @@ impl Panes {
     /// Settle a legacy start before explicitly replacing its incarnation.
     fn settle_earlier(&self, owner: &Owner, existing: &PaneRecord) {
         match existing.holder {
-            Some(holder) if existing.phase == Phase::Ended && holder.runs() => {
+            Some(holder)
+                if existing.phase == Phase::Ended
+                    && self.holder_liveness(&existing.pane, holder) == Liveness::Runs =>
+            {
                 self.end_unconfirmed_start(existing);
-                wait_gone(holder, START_LIMIT);
+                wait_gone(|| self.holder_liveness(&existing.pane, holder), START_LIMIT);
             }
             _ => {
                 let _ = self.judge(owner, existing);
@@ -697,11 +780,18 @@ impl Panes {
         record.boot.is_some() && self.boot.is_some() && record.boot != self.boot
     }
 
-    /// Whether an earlier start of a pane still holds its id. Read under the
-    /// lock, so it looks only at the record and the processes it names.
+    /// Whether an earlier start of a pane still holds its id. Always called
+    /// outside `records/.lock`, since `still_running` walks OS processes.
     fn state_of(&self, existing: &PaneRecord) -> Earlier {
-        let runs = existing.holder.is_some_and(|holder| holder.runs());
         let other_boot = self.of_another_boot(existing);
+        let holder = existing
+            .holder
+            .filter(|_| !other_boot)
+            .map(|holder| self.holder_liveness(&existing.pane, holder));
+        if let Some(Liveness::Unknown(why)) = holder {
+            return Earlier::Unconfirmed(why);
+        }
+        let runs = holder == Some(Liveness::Runs);
         match existing.phase {
             Phase::Reserved => Earlier::Lives,
             Phase::Ended if self.still_running(existing).is_empty() => Earlier::Over,
@@ -743,7 +833,7 @@ impl Panes {
         };
         let mut running: Vec<u32> = existing
             .holder
-            .filter(|holder| holder.runs())
+            .filter(|holder| self.holder_liveness(&existing.pane, *holder) != Liveness::Gone)
             .map(|holder| holder.pid)
             .into_iter()
             .collect();
@@ -791,7 +881,7 @@ impl Panes {
         reservation: &holders::Reservation,
         reserved: &PaneRecord,
         stages: &StartStages,
-    ) -> Result<PaneRecord, String> {
+    ) -> Result<PaneRecord, StartRefusal> {
         let pane = &request.pane;
         let mut command = ResidentCommand::new(&reservation.program);
         command.current_dir(&reservation.dir);
@@ -828,21 +918,10 @@ impl Panes {
         for (key, value) in &request.env {
             command.env(key, value);
         }
-        let (reader, writer) =
-            std::io::pipe().map_err(|error| format!("the report pipe: {error}"))?;
-        #[cfg(unix)]
-        let lent = [std::os::fd::AsFd::as_fd(&writer)];
-        #[cfg(windows)]
-        let lent = [std::os::windows::io::AsHandle::as_handle(&writer)];
-        let resident = match start_resident(&command, &lent) {
-            Ok(resident) => resident,
-            Err(error) => {
-                drop(writer);
-                let reason = format!("{} could not start: {error}", reservation.program.display());
-                return self.settle_failed_start(reserved, None, reason);
-            }
+        let (resident, reader) = match start_reporting(&command, &reservation.program) {
+            Ok(started) => started,
+            Err(reason) => return self.settle_failed_start(reserved, None, reason),
         };
-        drop(writer);
         let spawned = stages.begun.elapsed();
         let holder = Identity::of(resident.pid);
         if resident.outer_job {
@@ -887,21 +966,21 @@ impl Panes {
                         );
                         Ok(written)
                     }
-                    other => Err(format!(
+                    other => Err(StartRefusal::Uncertain(format!(
                         "the holder said it was ready but the record reads {other:?}"
-                    )),
+                    ))),
                 }
             }
             Report::Line(line) => {
                 let reason = line.strip_prefix("failed ").unwrap_or(&line).to_owned();
                 if let Some(holder) = holder {
-                    wait_gone(holder, START_LIMIT);
+                    wait_gone(|| self.holder_liveness(&request.pane, holder), START_LIMIT);
                 }
                 self.settle_failed_start(reserved, holder, reason)
             }
             Report::Closed => {
                 if let Some(holder) = holder {
-                    wait_gone(holder, START_LIMIT);
+                    wait_gone(|| self.holder_liveness(&request.pane, holder), START_LIMIT);
                 }
                 let reason = "the holder ended before it said it was ready or why".to_owned();
                 self.settle_failed_start(reserved, holder, reason)
@@ -919,51 +998,66 @@ impl Panes {
 
     /// After a start that did not say it was ready: a holder that wrote
     /// itself running meanwhile (a late `ready`) is taken as started; a
-    /// reservation whose holder is gone, or never ran, is removed, so the same
-    /// start may be asked again; one whose holder still runs is ended
+    /// reservation whose holder is gone, or never ran, is ended (or removed
+    /// for a legacy record) and answered as a definite failure so the same
+    /// pane can start again; one whose holder still runs is ended
     /// `start_unconfirmed` under the lock and its holder ended whole outside
-    /// it.
+    /// it, staying [`StartRefusal::Uncertain`]. When settlement cannot lock,
+    /// read or write the record (another program holds its file), any
+    /// confirmed-orphan live holder or stale socket is still cleaned up
+    /// outside the lock. That start is a definite failure all the same when
+    /// its holder had already ended, since nothing of it runs whatever the
+    /// record says, and the reservation left in the record is ended by the
+    /// request's cancel; one whose holder had to be ended here stays
+    /// [`StartRefusal::Uncertain`].
     fn settle_failed_start(
         &self,
         reserved: &PaneRecord,
         holder: Option<Identity>,
         reason: String,
-    ) -> Result<PaneRecord, String> {
+    ) -> Result<PaneRecord, StartRefusal> {
         let path = layout::pane_record(&self.state_dir, &reserved.pane);
         let decided = (|| -> Result<FailedStart, String> {
             let _lock = self.lock()?;
             let mut current = match record::read(&path) {
                 Ok(Some(current)) => current,
-                Ok(None) => return Ok(FailedStart::Gone),
+                Ok(None) => {
+                    return Ok(
+                        match holder.filter(|holder| {
+                            self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone
+                        }) {
+                            None => FailedStart::Gone,
+                            Some(holder) => FailedStart::Unconfirmed(holder),
+                        },
+                    );
+                }
                 Err(error) => return Err(error.to_string()),
             };
             if current.incarnation != reserved.incarnation {
                 return Ok(FailedStart::MovedOn);
             }
-            let written_in = current
-                .holder
-                .is_some_and(|named| holder.is_none_or(|holder| holder == named));
-            let took_place = match current.phase {
-                Phase::Reserved | Phase::Preparing => false,
-                Phase::Running | Phase::Closing => true,
-                Phase::Ended => !matches!(
-                    current.end.as_ref().map(|end| end.reason),
-                    Some(EndReason::StartFailed | EndReason::StartUnconfirmed)
-                ),
-            };
-            if written_in && took_place {
+            if start_took_place(&current, holder) {
                 return Ok(FailedStart::Started(Box::new(current)));
             }
-            if current.phase == Phase::Ended {
-                return Ok(FailedStart::MovedOn);
-            }
             let holder = current.holder.or(holder);
-            match holder.filter(|holder| holder.runs()) {
+            let live = holder
+                .filter(|holder| self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone);
+            if current.phase == Phase::Ended {
+                // The holder itself (or an earlier cancel/settlement) already
+                // ended this incarnation. Only once no holder runs is the
+                // failure definite.
+                return Ok(match live {
+                    None => FailedStart::Recorded,
+                    Some(holder) => FailedStart::Unconfirmed(holder),
+                });
+            }
+            match live {
                 None => {
                     if current.reservation.is_some() {
                         current.phase = Phase::Ended;
                         current.end = Some(End::new(EndReason::StartFailed, reason.as_str()));
-                        record::write(&path, &current).map_err(|error| error.to_string())?;
+                        self.write_record(&current)
+                            .map_err(|error| error.to_string())?;
                         return Ok(FailedStart::Recorded);
                     }
                     std::fs::remove_file(&path).map_err(|error| error.to_string())?;
@@ -973,21 +1067,30 @@ impl Panes {
                     current.holder = Some(holder);
                     current.phase = Phase::Ended;
                     current.end = Some(End::new(EndReason::StartUnconfirmed, reason.as_str()));
-                    record::write(&path, &current).map_err(|error| error.to_string())?;
+                    self.write_record(&current)
+                        .map_err(|error| error.to_string())?;
                     Ok(FailedStart::Unconfirmed(holder))
                 }
             }
         })();
+        let over = decided.is_err() && self.ended_unsettled(reserved, holder);
         let left = match &decided {
             // Ended outside the lock: the record no longer reserves its start,
             // so nothing writes it in meanwhile.
-            Ok(FailedStart::Unconfirmed(holder)) => end_holder_tree(*holder).err(),
+            Ok(FailedStart::Unconfirmed(holder)) => {
+                end_holder_tree(*holder, &self.socket(&reserved.pane)).err()
+            }
             // No record names the pane now, so its socket goes with the
             // reservation.
             Ok(FailedStart::Removed | FailedStart::Recorded) => {
                 self.remove_stale_socket(&reserved.pane, LOCK_RELEASE);
                 None
             }
+            // Settlement could not acquire or write the record (e.g. a lock
+            // timeout): still clean up a confirmed-orphan holder or stale
+            // socket if the atomically replaced record did not advance to a
+            // live start.
+            Err(_) => self.cleanup_unsettled_start(reserved, holder),
             _ => None,
         };
         self.emit(
@@ -1003,7 +1106,62 @@ impl Panes {
         );
         match decided {
             Ok(FailedStart::Started(record)) => Ok(*record),
-            _ => Err(reason),
+            Ok(FailedStart::Recorded | FailedStart::Removed | FailedStart::Gone) => {
+                Err(StartRefusal::Failed(reason))
+            }
+            Err(_) if over => Err(StartRefusal::Failed(reason)),
+            Ok(FailedStart::MovedOn | FailedStart::Unconfirmed(_)) | Err(_) => {
+                Err(StartRefusal::Uncertain(reason))
+            }
+        }
+    }
+
+    /// Whether a start whose record could not be settled is over all the
+    /// same: its holder ended, or none was made, and the record, as far as it
+    /// can be read without the lock, does not say the start took place.
+    fn ended_unsettled(&self, reserved: &PaneRecord, holder: Option<Identity>) -> bool {
+        holder.is_none_or(|holder| self.holder_liveness(&reserved.pane, holder) == Liveness::Gone)
+            && !matches!(
+                record::read(&layout::pane_record(&self.state_dir, &reserved.pane)),
+                Ok(Some(current)) if current.incarnation != reserved.incarnation
+                    || start_took_place(&current, holder)
+            )
+    }
+
+    /// Best-effort orphan cleanup when `settle_failed_start` could not lock or
+    /// write the pane's record. Reads the atomically replaced record lock-free
+    /// first so a holder that already wrote itself `running` is not killed.
+    /// Note: a holder that acquires the records' lock between this lock-free
+    /// read and `end_holder_tree` could write `running` right before being
+    /// ended, leaving a `Running` record for a dead holder until the next
+    /// reconcile reads it `Gone`; no second holder can start because the
+    /// unresolved request and incarnation fence stay in place.
+    fn cleanup_unsettled_start(
+        &self,
+        reserved: &PaneRecord,
+        holder: Option<Identity>,
+    ) -> Option<Vec<u32>> {
+        let path = layout::pane_record(&self.state_dir, &reserved.pane);
+        let current = match record::read(&path) {
+            Ok(Some(current)) => Some(current),
+            Ok(None) => None,
+            Err(_) => return None,
+        };
+        if let Some(current) = &current
+            && (current.incarnation != reserved.incarnation || start_took_place(current, holder))
+        {
+            return None;
+        }
+        let holder = current.as_ref().and_then(|record| record.holder).or(holder);
+        match holder.map(|holder| (holder, self.holder_liveness(&reserved.pane, holder))) {
+            Some((holder, Liveness::Runs)) => {
+                end_holder_tree(holder, &self.socket(&reserved.pane)).err()
+            }
+            Some((_, Liveness::Gone)) | None => {
+                self.remove_stale_socket(&reserved.pane, LOCK_RELEASE);
+                None
+            }
+            Some((_, Liveness::Unknown(_))) => None,
         }
     }
 
@@ -1024,7 +1182,7 @@ impl Panes {
                 return Err(CloseError::OtherOwner);
             }
             self.prepare_close(&mut current);
-            record::write(&path, &current)
+            self.write_record(&current)
                 .map_err(|error| CloseError::Failed(error.to_string()))?;
             current
         };
@@ -1076,43 +1234,93 @@ impl Panes {
 
     /// Removes an ended pane's record, its log and any socket it left. A
     /// pane that has not ended, or whose holder still runs, is refused.
+    /// Process checks and socket cleanup run outside `records/.lock`, and the
+    /// record is removed under `records/.lock` only if it still equals the
+    /// exact record checked.
     pub fn forget(&self, owner: &Owner, pane: &str) -> Result<(), ForgetRefusal> {
         self.check_owner(owner).map_err(ForgetRefusal::Failed)?;
         let path = layout::pane_record(&self.state_dir, pane);
-        let _lock = self.lock().map_err(ForgetRefusal::Failed)?;
-        let current = match record::read(&path) {
-            Ok(Some(current)) => current,
-            Ok(None) => return Ok(()),
-            Err(error) => return Err(ForgetRefusal::RecordUnreadable(error)),
+        let mut checked = match record::read(&path) {
+            Ok(Some(current))
+                if current.phase == Phase::Ended && !self.is_pending_for(owner, &current) =>
+            {
+                self.check_forgettable(pane, &current)?;
+                self.remove_stale_socket_if_present(pane, LOCK_RELEASE);
+                Some(current)
+            }
+            _ => None,
         };
-        if current.phase != Phase::Ended {
-            return Err(ForgetRefusal::NotEnded(current.phase));
+        let mut rounds = 0usize;
+        loop {
+            let current = {
+                let _lock = self.lock().map_err(ForgetRefusal::Failed)?;
+                let current = match record::read(&path) {
+                    Ok(Some(current)) => current,
+                    Ok(None) => return Ok(()),
+                    Err(error) => return Err(ForgetRefusal::RecordUnreadable(error)),
+                };
+                if current.phase != Phase::Ended {
+                    return Err(ForgetRefusal::NotEnded(current.phase));
+                }
+                if self.is_pending_for(owner, &current) {
+                    return Err(ForgetRefusal::Failed(
+                        "the current owner can still send this reservation".to_owned(),
+                    ));
+                }
+                if checked.as_ref() == Some(&current) {
+                    std::fs::remove_file(&path)
+                        .map_err(|error| ForgetRefusal::Failed(error.to_string()))?;
+                    self.remove_pane_logs(pane);
+                    return Ok(());
+                }
+                current
+            };
+            rounds += 1;
+            if rounds >= RECHECK_ROUNDS {
+                self.emit(
+                    "pane_holder.forget_unstable",
+                    json!({ "pane": pane, "rounds": rounds }),
+                );
+                return Err(ForgetRefusal::Failed(
+                    "the pane's record kept changing while forgetting it".to_owned(),
+                ));
+            }
+            self.check_forgettable(pane, &current)?;
+            self.remove_stale_socket_if_present(pane, LOCK_RELEASE);
+            checked = Some(current);
         }
-        if current.reservation.as_ref().is_some_and(|intent| {
-            intent.owner == owner.incarnation() && owner.request_pending(intent.number)
-        }) {
-            return Err(ForgetRefusal::Failed(
-                "the current owner can still send this reservation".to_owned(),
-            ));
-        }
+    }
+
+    /// Checks outside `records/.lock` that an ended record has neither a
+    /// running/unconfirmed holder nor leftover pane processes.
+    fn check_forgettable(&self, pane: &str, current: &PaneRecord) -> Result<(), ForgetRefusal> {
         if let Some(holder) = current.holder
-            && holder.runs()
+            && !self.of_another_boot(current)
+            && self.holder_liveness(pane, holder) != Liveness::Gone
         {
             return Err(ForgetRefusal::HolderRuns(holder));
         }
         // A record goes only once nothing it names runs: a replacement that
         // finds its record gone starts afresh (`reserve`).
-        let left = self.may_still_run(&current);
+        let left = self.may_still_run(current);
         if !left.is_empty() {
             return Err(ForgetRefusal::ProcessesRun(left));
         }
-        self.remove_pane_files(pane);
-        std::fs::remove_file(&path).map_err(|error| ForgetRefusal::Failed(error.to_string()))
+        Ok(())
     }
 
-    fn remove_pane_files(&self, pane: &str) {
+    fn remove_stale_socket_if_present(&self, pane: &str, wait: Duration) {
         let socket = layout::holder_socket(&self.state_dir, pane);
-        let _ = hide_platform::ipc::remove_leftover(&socket, LOCK_RELEASE);
+        let mut lock = socket.clone().into_os_string();
+        lock.push(".lock");
+        if std::fs::symlink_metadata(&socket).is_err() && std::fs::symlink_metadata(&lock).is_err()
+        {
+            return;
+        }
+        let _ = hide_platform::ipc::remove_leftover(&socket, wait);
+    }
+
+    fn remove_pane_logs(&self, pane: &str) {
         let log = layout::holder_log(&self.state_dir, pane);
         let _ = std::fs::remove_file(&log);
         let mut aside = log.into_os_string();
@@ -1121,20 +1329,24 @@ impl Panes {
     }
 
     /// How many panes may still run: the records not ended and the ones that
-    /// cannot be read, counted under the lock as a start counts them against
-    /// [`HOLDER_CAP`]. A daemon of the core's own engine lives while this is
-    /// above zero (PRD engine-bundle-3-core-owns D-10).
+    /// cannot be read, read lock-free over atomically replaced records so the
+    /// idle watchdog never contends on `records/.lock`. A daemon of the
+    /// core's own engine lives while this is above zero (PRD
+    /// engine-bundle-3-core-owns D-10).
     pub fn live(&self) -> Result<usize, String> {
         self.live_ids().map(|panes| panes.len())
     }
 
     /// The panes [`Self::live`] counts, in the order their records list.
+    /// Reads the atomically replaced record files without taking
+    /// `records/.lock`; a record removed between listing and reading was an
+    /// ended record and is skipped, while an unreadable record still counts
+    /// as live.
     pub fn live_ids(&self) -> Result<Vec<String>, String> {
-        let _lock = self.lock()?;
         // A liveness query does not own the connection and must not prune
         // records while a previous connection's workers are draining.
         Ok(self
-            .scan()?
+            .scan_unlocked()?
             .into_iter()
             .filter(|(_, read)| {
                 !read
@@ -1145,82 +1357,281 @@ impl Panes {
             .collect())
     }
 
-    /// The records not ended, and the ones that cannot be read, which may
-    /// name a holder. Ended records past [`ENDED_KEPT`] go, oldest first.
-    fn count_live_for(&self, owner: &Owner, scan: &[(String, RecordRead)]) -> usize {
-        let mut live = 0;
-        let mut ended = Vec::new();
-        for (pane, read) in scan {
-            match read {
-                Ok(record)
-                    if record.phase == Phase::Ended
-                        && !record.reservation.as_ref().is_some_and(|intent| {
-                            intent.owner == owner.incarnation()
-                                && owner.request_pending(intent.number)
-                        }) =>
-                {
-                    ended.push((
-                        record.end.as_ref().map_or(0, |end| end.at_unix_ms),
-                        pane.clone(),
-                        record,
-                    ))
-                }
-                _ => live += 1,
+    pub(super) fn is_pending_for(&self, owner: &Owner, record: &PaneRecord) -> bool {
+        record.reservation.as_ref().is_some_and(|intent| {
+            intent.owner == owner.incarnation() && owner.request_pending(intent.number)
+        })
+    }
+
+    pub(super) fn needs_liveness_check(&self, record: &PaneRecord) -> bool {
+        !self.of_another_boot(record)
+            && (record.holder.is_some()
+                || record.program.is_some()
+                || record.end.as_ref().is_some_and(|end| !end.left.is_empty()))
+    }
+
+    /// Checks outside `records/.lock` that nothing of `existing` still runs
+    /// and its holder is confirmed gone (never treating `Liveness::Unknown`
+    /// as gone).
+    pub(super) fn check_earlier_stopped(&self, pane: &str, existing: &PaneRecord) -> EarlierStop {
+        if let Some(holder) = existing.holder
+            && !self.of_another_boot(existing)
+        {
+            match self.holder_liveness(pane, holder) {
+                Liveness::Gone => {}
+                Liveness::Runs => return EarlierStop::EarlierRuns(vec![holder.pid]),
+                Liveness::Unknown(why) => return EarlierStop::HolderUnconfirmed(why),
             }
         }
-        if ended.len() > ENDED_KEPT {
-            ended.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-            for (_, pane, record) in &ended[..ended.len() - ENDED_KEPT] {
-                // A holder still exiting keeps its record until it is gone.
-                if let Some(holder) = record.holder.filter(|holder| holder.runs()) {
-                    self.emit(
-                        "pane_holder.ended_kept",
-                        json!({ "pane": pane, "holder": holder.pid, "reason": "holder_runs" }),
-                    );
-                    continue;
+        let left = self.still_running(existing);
+        if !left.is_empty() {
+            return EarlierStop::EarlierRuns(left);
+        }
+        EarlierStop::Stopped
+    }
+
+    /// Pre-scans `paths` outside `records/.lock`, recording each file's
+    /// `(FileId, Stamp)` from the exact open handle that was parsed so the
+    /// locked admission check can verify unchanged files without re-reading
+    /// or parsing them under `records/.lock`.
+    pub(super) fn prescan_stamped(
+        &self,
+        paths: &[(String, PathBuf)],
+    ) -> BTreeMap<String, StampedEntry> {
+        let mut map = BTreeMap::new();
+        for (pane, path) in paths {
+            let Ok(Some(stamped)) = record::read_stamped(path) else {
+                continue;
+            };
+            let state = match stamped.read {
+                Ok(record) if record.phase == Phase::Ended => StampedState::Ended(
+                    record
+                        .reservation
+                        .as_ref()
+                        .map(|intent| (intent.owner, intent.number)),
+                ),
+                _ => StampedState::Live,
+            };
+            map.insert(
+                pane.clone(),
+                StampedEntry {
+                    id: stamped.id,
+                    stamp: stamped.stamp,
+                    state,
+                },
+            );
+        }
+        map
+    }
+
+    /// Counts live records under `records/.lock` using a lock-free pre-scan.
+    /// Short-circuits in Pass 1 as soon as enough pre-scanned ended records are
+    /// proven unchanged by `(FileId, Stamp)` to guarantee `live < HOLDER_CAP`,
+    /// so normal admission never runs a full JSON scan under `records/.lock`.
+    /// Pass 2 runs only near or at `HOLDER_CAP` when fewer than `needed_ended`
+    /// unchanged ended records remain; it performs up to [`MAX_RECORD_FILES`]
+    /// `id_and_stamp` metadata checks under `records/.lock` (one metadata-only
+    /// `CreateFileW` per file on Windows), reading and parsing only files whose
+    /// `(FileId, Stamp)` changed since the pre-scan or that are newly added.
+    pub(super) fn count_live_under_lock(
+        &self,
+        owner: &Owner,
+        paths: &[(String, PathBuf)],
+        prescan: &BTreeMap<String, StampedEntry>,
+    ) -> usize {
+        let needed_ended = paths.len().saturating_sub(HOLDER_CAP - 1);
+        let mut verified_ended = 0usize;
+        let mut checked = vec![false; paths.len()];
+        // Pass 1: verify pre-scanned ended files first so folders with many
+        // ended records prove admission in O(needed_ended) metadata checks.
+        for (idx, (pane, path)) in paths.iter().enumerate() {
+            let Some(entry) = prescan.get(pane) else {
+                continue;
+            };
+            if !entry.is_ended_for(owner) {
+                continue;
+            }
+            if hide_platform::fs::identity::id_and_stamp(path)
+                .is_ok_and(|pair| pair == (entry.id, entry.stamp))
+            {
+                checked[idx] = true;
+                verified_ended += 1;
+                if verified_ended >= needed_ended {
+                    return paths.len() - verified_ended;
                 }
-                // So does one whose pane left processes running: a record goes
-                // only once nothing it names runs, which lets a replacement
-                // that finds its record gone start afresh (`reserve`).
-                let left = self.may_still_run(record);
-                if !left.is_empty() {
-                    self.emit(
-                        "pane_holder.ended_kept",
-                        json!({ "pane": pane, "left": left, "reason": "processes_run" }),
-                    );
-                    continue;
+            }
+        }
+        // Pass 2: near or at `HOLDER_CAP` — count exact live records, reusing
+        // `(FileId, Stamp)` for unchanged entries and reading only changed or
+        // newly added files.
+        let mut live = 0usize;
+        for (idx, (pane, path)) in paths.iter().enumerate() {
+            if checked[idx] {
+                continue;
+            }
+            if let Some(entry) = prescan.get(pane)
+                && hide_platform::fs::identity::id_and_stamp(path)
+                    .is_ok_and(|pair| pair == (entry.id, entry.stamp))
+            {
+                if !entry.is_ended_for(owner) {
+                    live += 1;
                 }
-                self.remove_pane_files(pane);
-                let _ = std::fs::remove_file(layout::pane_record(&self.state_dir, pane));
-                self.emit(
-                    "pane_holder.ended_dropped",
-                    json!({ "pane": pane, "kept": ENDED_KEPT }),
-                );
+                continue;
+            }
+            match record::read(path) {
+                Ok(Some(record))
+                    if record.phase == Phase::Ended && !self.is_pending_for(owner, &record) => {}
+                _ => live += 1,
             }
         }
         live
     }
 
-    /// Every record file, by pane, read. The caller holds the lock.
+    /// Drops ended records past [`ENDED_KEPT`], oldest first, without holding
+    /// `records/.lock` across record scans, process walks or socket cleanup.
+    /// Only the final compare-and-unlink of proven-idle records takes
+    /// `records/.lock`. Any failure (`scan`, `lock`, or `remove`) is logged as
+    /// `pane_holder.prune_failed` instead of being swallowed silently, and a
+    /// poisoned pruning mutex is recovered rather than disabling future prunes.
+    pub(super) fn prune_ended(&self, owner: &Owner) {
+        let _pruning = match self.pruning.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        let scan = match self.scan_unlocked() {
+            Ok(scan) => scan,
+            Err(error) => {
+                self.emit(
+                    "pane_holder.prune_failed",
+                    json!({ "stage": "scan", "error": error }),
+                );
+                return;
+            }
+        };
+        let mut ended = Vec::new();
+        for (pane, read) in scan {
+            if let Ok(record) = read
+                && record.phase == Phase::Ended
+                && !self.is_pending_for(owner, &record)
+            {
+                ended.push((
+                    record.end.as_ref().map_or(0, |end| end.at_unix_ms),
+                    pane,
+                    record,
+                ));
+            }
+        }
+        if ended.len() <= ENDED_KEPT {
+            return;
+        }
+        ended.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+        let mut removable = Vec::new();
+        for (_, pane, record) in &ended[..ended.len() - ENDED_KEPT] {
+            // A holder still exiting keeps its record until it is gone.
+            if let Some(holder) = record
+                .holder
+                .filter(|_| !self.of_another_boot(record))
+                .filter(|holder| self.holder_liveness(pane, *holder) != Liveness::Gone)
+            {
+                self.emit(
+                    "pane_holder.ended_kept",
+                    json!({ "pane": pane, "holder": holder.pid, "reason": "holder_runs" }),
+                );
+                continue;
+            }
+            // So does one whose pane left processes running: a record goes
+            // only once nothing it names runs, which lets a replacement
+            // that finds its record gone start afresh (`reserve`).
+            let left = self.may_still_run(record);
+            if !left.is_empty() {
+                self.emit(
+                    "pane_holder.ended_kept",
+                    json!({ "pane": pane, "left": left, "reason": "processes_run" }),
+                );
+                continue;
+            }
+            // Non-blocking socket cleanup outside `records/.lock`: a busy
+            // socket lock is left alone rather than stalling starts for
+            // `LOCK_RELEASE` (with-hide/hide#4197).
+            self.remove_stale_socket_if_present(pane, Duration::ZERO);
+            removable.push((pane.clone(), record.clone()));
+        }
+        if removable.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        tests::on_before_prune_lock();
+        let mut dropped = Vec::new();
+        let mut failed_removes = Vec::new();
+        {
+            let _lock = match self.lock() {
+                Ok(lock) => lock,
+                Err(error) => {
+                    self.emit(
+                        "pane_holder.prune_failed",
+                        json!({ "stage": "lock", "error": error }),
+                    );
+                    return;
+                }
+            };
+            for (pane, expected) in removable {
+                let path = layout::pane_record(&self.state_dir, &pane);
+                let Ok(Some(now)) = record::read(&path) else {
+                    continue;
+                };
+                if now != expected || self.is_pending_for(owner, &now) {
+                    continue;
+                }
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {
+                        self.remove_pane_logs(&pane);
+                        dropped.push(pane);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => failed_removes.push((pane, error.to_string())),
+                }
+            }
+        }
+        for pane in dropped {
+            self.emit(
+                "pane_holder.ended_dropped",
+                json!({ "pane": pane, "kept": ENDED_KEPT }),
+            );
+        }
+        for (pane, error) in failed_removes {
+            self.emit(
+                "pane_holder.prune_failed",
+                json!({ "stage": "remove", "pane": pane, "error": error }),
+            );
+        }
+    }
+
+    /// Every record file, by pane, read without taking `records/.lock`.
+    /// Records are replaced atomically, so a concurrent writer leaves either
+    /// the whole old record or the whole new one; a record removed between
+    /// listing and opening was an ended record and is skipped.
+    fn scan_unlocked(&self) -> Result<Vec<(String, RecordRead)>, String> {
+        let paths = self.record_paths()?;
+        let mut found = Vec::with_capacity(paths.len());
+        for (pane, path) in paths {
+            match record::read(&path) {
+                Ok(Some(record)) => found.push((pane, Ok(record))),
+                Ok(None) => {}
+                Err(unreadable) => found.push((pane, Err(unreadable))),
+            }
+        }
+        Ok(found)
+    }
+
+    #[cfg(test)]
     fn scan(&self) -> Result<Vec<(String, RecordRead)>, String> {
-        Ok(Self::read_records(self.record_paths()?))
+        self.scan_unlocked()
     }
 
-    fn read_records(paths: Vec<(String, PathBuf)>) -> Vec<(String, RecordRead)> {
-        paths
-            .into_iter()
-            .map(|(pane, path)| {
-                let read = record::read(&path).and_then(|found| {
-                    found.ok_or(Unreadable::Corrupt("removed while read".into()))
-                });
-                (pane, read)
-            })
-            .collect()
-    }
-
-    /// Lists under the records lock, with the same bound for an admission
-    /// and a full scan. Counting names alone never understates live panes.
-    fn record_paths(&self) -> Result<Vec<(String, PathBuf)>, String> {
+    /// Lists record file paths with the same bound for admission and scans.
+    /// Counting names alone never understates live panes.
+    pub(super) fn record_paths(&self) -> Result<Vec<(String, PathBuf)>, String> {
         let dir = layout::pane_records(&self.state_dir);
         let entries = std::fs::read_dir(&dir)
             .map_err(|error| format!("{} could not be listed: {error}", dir.display()))?;
@@ -1304,7 +1715,10 @@ impl Panes {
         let started = Instant::now();
         let deadline = started + budget;
         let mut found = Reconciled::default();
-        let scan = match self.lock().and_then(|_lock| self.scan()) {
+        // Records are replaced atomically, and every write in `judge()` uses
+        // exact-record CAS under `records/.lock`, so the initial scan does
+        // not need to hold `records/.lock` across every record file.
+        let scan = match self.scan_unlocked() {
             Ok(scan) => scan,
             Err(why) => {
                 self.emit("pane_holder.reconcile_failed", json!({ "error": why }));
@@ -1344,8 +1758,9 @@ impl Panes {
     }
 
     /// Whether `pane`'s record still says its holder runs while the holder's
-    /// pid and start time are confirmed gone (`Identity::gone`; a process table
-    /// that cannot be read is not proof): the holder was killed or crashed
+    /// pid and start time, or its listener's lock, confirm it gone
+    /// (`Identity::judge_holder`; a process table that cannot be read is not
+    /// proof): the holder was killed or crashed
     /// without saying why. It reads and changes nothing, and a record that is
     /// not `running`, is another folder's, or names a holder that runs (one
     /// that is only slow or busy) answers `false`; the next start of a node
@@ -1355,7 +1770,9 @@ impl Panes {
             current.phase == Phase::Running
                 && current.end.is_none()
                 && current.owner == self.owner
-                && current.holder.is_some_and(|holder| holder.gone())
+                && current
+                    .holder
+                    .is_some_and(|holder| self.holder_liveness(pane, holder) == Liveness::Gone)
         })
     }
 
@@ -1448,15 +1865,21 @@ impl Panes {
             let mut closing = current.clone();
             closing.phase = Phase::Closing;
             match self.write_if_unchanged(current, &closing) {
-                Ok(()) => match closing.holder {
-                    Some(holder) if holder.runs() => self.end_closing(&pane, holder),
+                Ok(()) => match closing
+                    .holder
+                    .map(|holder| (holder, self.holder_liveness(&pane, holder)))
+                {
+                    Some((holder, Liveness::Runs)) => self.end_closing(&pane, holder),
+                    Some((_, Liveness::Unknown(why))) => self.unconfirmed(&closing, why),
                     _ => self.settle_lost(&closing),
                 },
                 Err(why) => Judgment::Unsettled(why),
             }
         } else if current.phase == Phase::Ended {
             self.end_unconfirmed_start(current);
-            let gone = current.holder.is_none_or(|holder| !holder.runs());
+            let gone = current
+                .holder
+                .is_none_or(|holder| self.holder_liveness(&pane, holder) == Liveness::Gone);
             self.remove_stale_socket(&pane, if gone { LOCK_RELEASE } else { Duration::ZERO });
             Judgment::Ended(current.clone())
         } else if matches!(current.phase, Phase::Reserved | Phase::Preparing)
@@ -1472,13 +1895,17 @@ impl Panes {
             // Only explicit cancellation or a fenced recovery consumes it.
             Judgment::Starting(current.clone())
         } else {
-            match current.holder {
+            match current
+                .holder
+                .map(|holder| (holder, self.holder_liveness(&pane, holder)))
+            {
                 // A close a node asked for and did not see through.
-                Some(holder) if holder.runs() && current.phase == Phase::Closing => {
+                Some((holder, Liveness::Runs)) if current.phase == Phase::Closing => {
                     self.end_closing(&pane, holder)
                 }
-                Some(holder) if holder.runs() => Judgment::Alive(current.clone()),
-                Some(_) => self.settle_lost(current),
+                Some((_, Liveness::Runs)) => Judgment::Alive(current.clone()),
+                Some((_, Liveness::Unknown(why))) => self.unconfirmed(current, why),
+                Some((_, Liveness::Gone)) => self.settle_lost(current),
                 None if current.cancelled() => self.settle_lost(current),
                 None => {
                     let age = record::now_unix_ms().saturating_sub(current.reserved_at_unix_ms);
@@ -1517,7 +1944,9 @@ impl Panes {
             Ok(Some(after)) if after.phase == Phase::Ended && !after.cancelled() => {
                 Judgment::Ended(after)
             }
-            Ok(Some(after)) if !holder.runs() => self.settle_lost(&after),
+            Ok(Some(after)) if self.holder_liveness(pane, holder) == Liveness::Gone => {
+                self.settle_lost(&after)
+            }
             Ok(Some(after)) => {
                 let why = refused.unwrap_or_else(|| {
                     format!(
@@ -1555,13 +1984,18 @@ impl Panes {
             .as_ref()
             .is_some_and(|end| end.reason == EndReason::StartUnconfirmed);
         let this_boot = current.boot.is_none() || current.boot == self.boot;
-        let Some(holder) = current.holder.filter(|holder| holder.runs()) else {
-            return;
-        };
         if !unconfirmed || !this_boot {
             return;
         }
-        let left = end_holder_tree(holder).err().unwrap_or_default();
+        let Some(holder) = current
+            .holder
+            .filter(|holder| self.holder_liveness(&current.pane, *holder) == Liveness::Runs)
+        else {
+            return;
+        };
+        let left = end_holder_tree(holder, &self.socket(&current.pane))
+            .err()
+            .unwrap_or_default();
         self.emit(
             "pane_holder.unconfirmed_start_ended",
             json!({ "pane": current.pane, "incarnation": current.incarnation, "holder": holder.pid, "left": left }),
@@ -1628,11 +2062,41 @@ impl Panes {
         let _lock = self.lock()?;
         match record::read(&path) {
             Ok(Some(now)) if now == *read => {
-                record::write(&path, new).map_err(|error| error.to_string())
+                self.write_record(new).map_err(|error| error.to_string())
             }
             Ok(_) => Err("the record changed while it was settled".to_owned()),
             Err(error) => Err(error.to_string()),
         }
+    }
+
+    fn socket(&self, pane: &str) -> PathBuf {
+        layout::holder_socket(&self.state_dir, pane)
+    }
+
+    /// Whether `pane`'s holder `holder` runs, by the one judgment every
+    /// reader of a record makes ([`Identity::judge_holder`]).
+    fn holder_liveness(&self, pane: &str, holder: Identity) -> Liveness {
+        #[cfg(test)]
+        if let Some(why) = tests::unreadable(holder.pid) {
+            return Liveness::Unknown(why).or_listener(&self.socket(pane));
+        }
+        holder.judge_holder(&self.socket(pane))
+    }
+
+    /// A record whose holder can be told neither running nor gone: kept as
+    /// it is, never ended as lost, so its pane is not started a second
+    /// holder while the first may run.
+    fn unconfirmed(&self, current: &PaneRecord, why: String) -> Judgment {
+        self.emit(
+            "pane_holder.holder_unconfirmed",
+            json!({
+                "pane": current.pane,
+                "incarnation": current.incarnation,
+                "holder": current.holder.map(|holder| holder.pid),
+                "why": why,
+            }),
+        );
+        Judgment::Unconfirmed(current.clone(), why)
     }
 
     /// Removes the pane's socket when no listener holds it, waiting up to
@@ -1679,22 +2143,27 @@ impl Panes {
                     holder.pid
                 )));
             }
-            write_client(&mut stream, &ClientMessage::Terminate)
-                .map_err(|error| NotAsked::Refused(error.to_string()))?;
-            stream.set_deadline(deadline);
-            let answer = loop {
-                match read_holder(&mut stream) {
-                    Ok(HolderMessage::Closed(closed)) => break asked_to_end(closed.reason),
-                    Ok(_) => {}
-                    Err(error) => break dropped_connection(error),
+            let answer = match write_client(&mut stream, &ClientMessage::Terminate) {
+                Ok(()) => {
+                    stream.set_deadline(deadline);
+                    loop {
+                        match read_holder(&mut stream) {
+                            Ok(HolderMessage::Closed(closed)) => {
+                                break asked_to_end(closed.reason);
+                            }
+                            Ok(_) => {}
+                            Err(error) => break dropped_connection(error),
+                        }
+                    }
                 }
+                Err(error) => dropped_connection(FrameError::Io(error)),
             };
             let why = match answer {
                 Asked::Ended(reason) => return Ok(reason.name().to_owned()),
                 Asked::Again(why) => why,
                 Asked::Refused(why) => return Err(NotAsked::Refused(why)),
             };
-            if Instant::now() >= deadline || !holder.runs() {
+            if Instant::now() >= deadline || holder.judge_holder(&socket) == Liveness::Gone {
                 return Err(NotAsked::Refused(why));
             }
             self.emit(
@@ -1709,11 +2178,11 @@ impl Panes {
     fn end_closing(&self, pane: &str, holder: Identity) -> Judgment {
         match self.terminate(pane, holder) {
             Ok(_) => {
-                wait_gone(holder, CLOSE_LIMIT);
+                wait_gone(|| self.holder_liveness(pane, holder), CLOSE_LIMIT);
                 self.after_close(pane, holder, None)
             }
             Err(NotAsked::Unreachable(why)) => {
-                let left = end_holder_tree(holder).err();
+                let left = end_holder_tree(holder, &self.socket(pane)).err();
                 self.emit(
                     "pane_holder.closed_by_pids",
                     json!({ "pane": pane, "holder": holder.pid, "why": why, "left": left }),
@@ -1729,6 +2198,40 @@ impl Panes {
 
 /// A record file as read: the record, or why it cannot be.
 type RecordRead = Result<PaneRecord, Unreadable>;
+
+/// What a lock-free pre-scan found for one record file, paired with its
+/// `(FileId, Stamp)` from the exact open handle that was read.
+pub(super) struct StampedEntry {
+    pub(super) id: hide_platform::fs::identity::FileId,
+    pub(super) stamp: hide_platform::fs::identity::Stamp,
+    pub(super) state: StampedState,
+}
+
+pub(super) enum StampedState {
+    Ended(Option<(u64, u64)>),
+    Live,
+}
+
+impl StampedEntry {
+    pub(super) fn is_ended_for(&self, owner: &Owner) -> bool {
+        match self.state {
+            StampedState::Ended(Some((intent_owner, number))) => {
+                !(intent_owner == owner.incarnation() && owner.request_pending(number))
+            }
+            StampedState::Ended(None) => true,
+            StampedState::Live => false,
+        }
+    }
+}
+
+/// Outcome of checking outside `records/.lock` whether an earlier start of a
+/// pane has finished stopping.
+#[derive(Clone)]
+pub(super) enum EarlierStop {
+    Stopped,
+    EarlierRuns(Vec<u32>),
+    HolderUnconfirmed(String),
+}
 
 /// Why a holder was not asked to end over its socket.
 enum NotAsked {
@@ -1808,10 +2311,16 @@ fn asked_to_end(reason: CloseReason) -> Asked {
 /// A holder closes a connection whose output it could not hand over with no
 /// `Closed`, and a `Terminate` it had not read yet goes with that connection:
 /// one that still runs is asked again on a new connection until the bound.
+/// The same close is an end of the stream to a read, a broken pipe to the
+/// write of a `Terminate` that came after it, and a reset where the holder
+/// left that `Terminate` unread (with-hide/hide#3489).
 /// Any other failure is the ask's.
 fn dropped_connection(error: FrameError) -> Asked {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
     match error {
-        FrameError::Io(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+        FrameError::Io(error)
+            if matches!(error.kind(), UnexpectedEof | BrokenPipe | ConnectionReset) =>
+        {
             Asked::Again(error.to_string())
         }
         error => Asked::Refused(error.to_string()),
@@ -1843,6 +2352,25 @@ enum Earlier {
     /// It is closing, over but not written so, or something of it still
     /// runs.
     Unsettled,
+    /// Its holder can be told neither running nor gone; why.
+    Unconfirmed(String),
+}
+
+/// Whether `current` records that `holder` wrote itself in and moved past
+/// reservation/preparation (including exiting on its own after running).
+fn start_took_place(current: &PaneRecord, holder: Option<Identity>) -> bool {
+    let written_in = current
+        .holder
+        .is_some_and(|named| holder.is_none_or(|holder| holder == named));
+    let took_place = match current.phase {
+        Phase::Reserved | Phase::Preparing => false,
+        Phase::Running | Phase::Closing => true,
+        Phase::Ended => !matches!(
+            current.end.as_ref().map(|end| end.reason),
+            Some(EndReason::StartFailed | EndReason::StartUnconfirmed)
+        ),
+    };
+    written_in && took_place
 }
 
 /// What a start that did not say it was ready left in its record.
@@ -1888,8 +2416,9 @@ fn unreachable(error: &std::io::Error, socket: &Path) -> bool {
 /// session and each session its children lead (the pane's program leads
 /// one), whose members are found by their session id even once reparented;
 /// on Windows the holder's tree, and its job ends the rest.
-fn end_holder_tree(holder: Identity) -> Result<(), Vec<u32>> {
-    if !holder.runs() {
+fn end_holder_tree(holder: Identity, socket: &Path) -> Result<(), Vec<u32>> {
+    let liveness = || holder.judge_holder(socket);
+    if liveness() == Liveness::Gone {
         return Ok(());
     }
     #[cfg(unix)]
@@ -1916,7 +2445,7 @@ fn end_holder_tree(holder: Identity) -> Result<(), Vec<u32>> {
         for child in children {
             end(child);
         }
-        if holder.runs() {
+        if liveness() != Liveness::Gone {
             left.push(holder.pid);
         }
         left.sort_unstable();
@@ -1930,18 +2459,20 @@ fn end_holder_tree(holder: Identity) -> Result<(), Vec<u32>> {
             return Err(vec![holder.pid]);
         };
         let tree: Vec<Identity> = tree.into_iter().filter_map(Identity::of).collect();
-        if holder.runs() {
+        if liveness() == Liveness::Runs {
             let _ = hide_platform::process::kill_tree(holder.pid);
         }
-        wait_gone(holder, LEFTOVER_LIMIT);
-        let left: Vec<u32> = std::iter::once(holder)
-            .chain(tree)
-            .filter(|member| {
-                wait_gone(*member, LEFTOVER_LIMIT);
-                member.runs()
-            })
-            .map(|member| member.pid)
-            .collect();
+        wait_gone(liveness, LEFTOVER_LIMIT);
+        let mut left = Vec::new();
+        if liveness() != Liveness::Gone {
+            left.push(holder.pid);
+        }
+        for member in tree {
+            wait_gone(|| member.judge(), LEFTOVER_LIMIT);
+            if member.judge() != Liveness::Gone {
+                left.push(member.pid);
+            }
+        }
         if left.is_empty() { Ok(()) } else { Err(left) }
     }
 }
@@ -1971,13 +2502,57 @@ fn end_leftovers(current: &PaneRecord, end: &mut End) {
 #[cfg(windows)]
 fn end_leftovers(_current: &PaneRecord, _end: &mut End) {}
 
-/// Waits up to `limit` for `process` to end.
+/// Waits up to `limit` for `judge` to say the process is gone; one it
+/// cannot tell is waited for to the end.
 #[allow(clippy::disallowed_methods)] // a production wait for a process, bounded
-fn wait_gone(process: Identity, limit: Duration) {
+fn wait_gone(judge: impl Fn() -> Liveness, limit: Duration) {
     let deadline = Instant::now() + limit;
-    while process.runs() && Instant::now() < deadline {
+    while judge() != Liveness::Gone && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Sends `event` with `fields` to `sink`, naming the state folder.
+fn emit(sink: Sink, state_dir: &Path, event: &str, fields: serde_json::Value) {
+    let mut value = json!({ "event": event, "state_dir": state_dir });
+    if let (Some(target), Some(fields)) = (value.as_object_mut(), fields.as_object()) {
+        target.extend(fields.clone());
+    }
+    sink(value);
+}
+
+/// Whose name the holder of a folder `reservation` just made answers macOS's
+/// consent under, for the log; `None` for a folder found.
+fn identity_said(reservation: &holders::Reservation) -> Option<serde_json::Value> {
+    let given = reservation.made.as_ref()?;
+    let folder = reservation
+        .dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(json!({
+        "folder": folder,
+        "state": given.state(),
+        "reason": given.reason(),
+        "detail": given.detail(),
+    }))
+}
+
+/// Starts `command`, the holder `program`, as a resident child lent the pipe
+/// it reports its start on, and answers it with the end [`first_line`]
+/// reads.
+fn start_reporting(
+    command: &ResidentCommand,
+    program: &Path,
+) -> Result<(Resident, std::io::PipeReader), String> {
+    let (reader, writer) = std::io::pipe().map_err(|error| format!("the report pipe: {error}"))?;
+    #[cfg(unix)]
+    let lent = [std::os::fd::AsFd::as_fd(&writer)];
+    #[cfg(windows)]
+    let lent = [std::os::windows::io::AsHandle::as_handle(&writer)];
+    let resident = start_resident(command, &lent)
+        .map_err(|error| format!("{} could not start: {error}", program.display()))?;
+    Ok((resident, reader))
 }
 
 /// The first line `reader` gives within `limit`, without its line end.
@@ -2012,6 +2587,16 @@ fn first_line(reader: impl std::io::Read + Send + 'static, limit: Duration) -> R
         Err(mpsc::RecvTimeoutError::Disconnected) => Report::Unreadable(std::io::Error::other(
             "the thread reading the report ended without an answer",
         )),
+    }
+}
+
+/// This boot of the machine, as a record names the one it was made in;
+/// `None` where the system names none.
+fn this_boot() -> Result<Option<String>, String> {
+    match hide_platform::process::boot_id() {
+        Ok(boot) => Ok(Some(boot)),
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(None),
+        Err(error) => Err(format!("this boot could not be named: {error}")),
     }
 }
 
@@ -2081,6 +2666,50 @@ mod tests {
         fn drop(&mut self) {
             let _ = self.0.kill();
             let _ = self.0.wait();
+        }
+    }
+
+    /// Pids the system is taken to refuse to describe, as Windows refuses a
+    /// process of another account or an elevated one; see
+    /// [`Panes::holder_liveness`]. Each test names its own pids.
+    static UNREADABLE: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+
+    pub(super) fn unreadable(pid: u32) -> Option<String> {
+        UNREADABLE.lock().unwrap().get(&pid).cloned()
+    }
+
+    /// Makes the system refuse to describe `pid` for the rest of the run.
+    pub(super) fn refuse_to_describe(pid: u32) {
+        UNREADABLE.lock().unwrap().insert(
+            pid,
+            format!("process {pid} cannot be read: Access is denied"),
+        );
+    }
+
+    thread_local! {
+        static ON_LOCK_TIMEOUT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+        static BEFORE_PRUNE_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn set_on_lock_timeout(hook: Option<Box<dyn FnOnce()>>) {
+        ON_LOCK_TIMEOUT.with(|slot| *slot.borrow_mut() = hook);
+    }
+
+    pub(super) fn on_lock_timeout() {
+        if let Some(hook) = ON_LOCK_TIMEOUT.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+
+    pub(super) fn set_before_prune_lock(hook: Option<Box<dyn FnOnce()>>) {
+        BEFORE_PRUNE_LOCK.with(|slot| *slot.borrow_mut() = hook);
+    }
+
+    pub(super) fn on_before_prune_lock() {
+        if let Some(hook) = BEFORE_PRUNE_LOCK.with(|slot| slot.borrow_mut().take()) {
+            hook();
         }
     }
 
@@ -2159,13 +2788,12 @@ mod tests {
             Some(holder),
             "the holder said nothing".to_owned(),
         );
-        assert_eq!(
-            answer.as_ref().map(|record| record.phase),
-            Ok(Phase::Running),
+        assert!(
+            matches!(&answer, Ok(record) if record.phase == Phase::Running),
             "{answer:?}"
         );
         assert_eq!(panes.record("p1").unwrap(), Some(running));
-        assert!(holder.runs());
+        assert!(holder.judge() == Liveness::Runs);
     }
 
     #[test]
@@ -2201,7 +2829,10 @@ mod tests {
             };
             assert_eq!(ended.phase, Phase::Ended);
             assert!(ended.cancelled());
-            assert!(holder.runs(), "a previous boot does not own this process");
+            assert!(
+                holder.judge() == Liveness::Runs,
+                "a previous boot does not own this process"
+            );
         }
     }
 
@@ -2234,7 +2865,10 @@ mod tests {
         let kept = panes.record("p1").unwrap().unwrap();
         assert_eq!(kept.owner, panes.owner(), "the record is this folder's now");
         assert_eq!(kept.phase, Phase::Ended);
-        assert!(holder.runs(), "a process of this boot is not the record's");
+        assert!(
+            holder.judge() == Liveness::Runs,
+            "a process of this boot is not the record's"
+        );
     }
 
     /// A replacement that finds its record gone starts afresh, so a record
@@ -2270,8 +2904,8 @@ mod tests {
             write(&format!("e{n}"), 2 + n as u64, Vec::new());
         }
 
-        let scan = panes.scan().unwrap();
-        assert_eq!(panes.count_live_for(&owner, &scan), 0);
+        panes.prune_ended(&owner);
+        assert_eq!(panes.live().unwrap(), 0);
         assert!(
             panes.record("left").unwrap().is_some(),
             "dropped over a survivor"
@@ -2316,7 +2950,7 @@ mod tests {
                 record::write(&layout::pane_record(&panes.state_dir, "p1"), &current).unwrap();
             }
             assert_eq!(current.phase, Phase::Closing);
-            assert!(holder.runs());
+            assert!(holder.judge() == Liveness::Runs);
             if cleanup_refused {
                 // Inject a cleanup refusal at its production result boundary;
                 // the actual stand-in stays alive and must never be closed.
@@ -2340,7 +2974,7 @@ mod tests {
             let Judgment::Ended(ended) = panes.judge(&owner, &current) else {
                 panic!("the successor did not finish the cancelled holder");
             };
-            assert!(!holder.runs());
+            assert!(holder.judge() == Liveness::Gone);
             assert_eq!(ended.end.unwrap().reason, EndReason::Terminated);
         }
     }
@@ -2420,10 +3054,16 @@ mod tests {
     /// goes again, and a failure that says anything else does not.
     #[test]
     fn a_dropped_connection_asks_again_and_any_other_failure_does_not() {
-        assert!(matches!(
-            dropped_connection(FrameError::Io(std::io::ErrorKind::UnexpectedEof.into())),
-            Asked::Again(_)
-        ));
+        use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+        for closed in [UnexpectedEof, BrokenPipe, ConnectionReset] {
+            assert!(
+                matches!(
+                    dropped_connection(FrameError::Io(closed.into())),
+                    Asked::Again(_)
+                ),
+                "{closed:?}"
+            );
+        }
         assert!(matches!(
             dropped_connection(FrameError::Malformed("not this build's".to_owned())),
             Asked::Refused(_)
@@ -2444,7 +3084,10 @@ mod tests {
             Some(holder),
             "the holder said nothing".to_owned(),
         );
-        assert!(answer.is_err(), "{answer:?}");
+        assert!(
+            matches!(answer, Err(StartRefusal::Uncertain(_))),
+            "{answer:?}"
+        );
         let ended = panes.record("p1").unwrap().unwrap();
         assert_eq!(ended.phase, Phase::Ended);
         assert_eq!(
@@ -2452,6 +3095,131 @@ mod tests {
             Some(EndReason::StartUnconfirmed)
         );
         // Ended, so its parent can collect it at once.
+        let status = stand_in.0.wait().unwrap();
+        assert!(!status.success(), "{status:?}");
+    }
+
+    #[test]
+    fn confirmed_failed_start_outcomes_are_definite_failures() {
+        let home = crate::short_tempdir();
+        let panes = Panes::open(home.path(), &home.path().join("s"), quiet).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let digest = "a".repeat(64);
+        let gone_holder = {
+            let mut stand_in = StandIn::start();
+            let id = stand_in.identity();
+            let _ = stand_in.0.kill();
+            let _ = stand_in.0.wait();
+            id
+        };
+
+        // 1) Format-2 reservation in Preparing with gone holder -> Recorded -> definite Failed.
+        let mut preparing = reserved(&panes, Some(gone_holder), Phase::Preparing);
+        preparing.reservation = Some(record::Reservation {
+            owner: 1,
+            request: digest.clone(),
+            cwd: cwd.clone(),
+            cancelled: false,
+            number: 1,
+        });
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &preparing).unwrap();
+        let err = panes
+            .settle_failed_start(&preparing, Some(gone_holder), "holder failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+        let on_disk = panes.record("p1").unwrap().unwrap();
+        assert_eq!(on_disk.phase, Phase::Ended);
+        assert_eq!(
+            on_disk.end.as_ref().map(|end| end.reason),
+            Some(EndReason::StartFailed)
+        );
+
+        // 2) Format-2 reservation already written Ended(StartFailed) by the holder itself,
+        //    with the holder gone -> Recorded -> definite Failed (not MovedOn/Uncertain).
+        let err = panes
+            .settle_failed_start(&preparing, Some(gone_holder), "holder failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+
+        // 3) Legacy record (reservation: None) with gone holder -> Removed -> definite Failed.
+        let legacy = reserved(&panes, Some(gone_holder), Phase::Preparing);
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &legacy).unwrap();
+        let err = panes
+            .settle_failed_start(&legacy, Some(gone_holder), "legacy failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+        assert!(panes.record("p1").unwrap().is_none());
+
+        // 4) Record already gone and holder gone -> Gone -> definite Failed.
+        let err = panes
+            .settle_failed_start(&preparing, Some(gone_holder), "gone failed".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Failed(_)), "{err:?}");
+
+        // 5) Record gone while holder still runs -> Uncertain and ends the holder.
+        let mut live = StandIn::start();
+        let live_id = live.identity();
+        let err = panes
+            .settle_failed_start(&preparing, Some(live_id), "live while gone".to_owned())
+            .unwrap_err();
+        assert!(matches!(err, StartRefusal::Uncertain(_)), "{err:?}");
+        let status = live.0.wait().unwrap();
+        assert!(!status.success(), "{status:?}");
+    }
+
+    /// Another program holds the pane's record, so a failed start cannot be
+    /// written into it: the caller still hears the start failed, since its
+    /// holder is gone, and not that its outcome is unknown, which leaves the
+    /// pane on the screen (with-hide/hide#3847).
+    #[test]
+    fn a_start_whose_holder_ended_is_a_definite_failure_though_its_record_is_held() {
+        let home = crate::short_tempdir();
+        let mut panes = Panes::open(home.path(), &home.path().join("s"), quiet).unwrap();
+        panes.lock_wait = Duration::from_millis(20);
+        let mut stand_in = StandIn::start();
+        let holder = stand_in.identity();
+        stand_in.0.kill().unwrap();
+        stand_in.0.wait().unwrap();
+        let preparing = reserved(&panes, None, Phase::Preparing);
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &preparing).unwrap();
+
+        let held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+            .unwrap()
+            .expect("the test holds the records lock");
+        for holder in [None, Some(holder)] {
+            let answer = panes.settle_failed_start(&preparing, holder, "no terminal".to_owned());
+            assert!(
+                matches!(&answer, Err(StartRefusal::Failed(why)) if why == "no terminal"),
+                "{answer:?}"
+            );
+        }
+        drop(held);
+    }
+
+    #[test]
+    fn settle_failed_start_lock_timeout_still_ends_an_orphan_holder() {
+        let home = crate::short_tempdir();
+        let mut panes = Panes::open(home.path(), &home.path().join("s"), quiet).unwrap();
+        panes.lock_wait = Duration::from_millis(20);
+        let mut stand_in = StandIn::start();
+        let holder = stand_in.identity();
+        let preparing = reserved(&panes, Some(holder), Phase::Preparing);
+        record::write(&layout::pane_record(&panes.state_dir, "p1"), &preparing).unwrap();
+
+        let held = record::lock(&layout::pane_records_lock(&panes.state_dir), Duration::ZERO)
+            .unwrap()
+            .expect("the test holds the records lock");
+        let answer = panes.settle_failed_start(
+            &preparing,
+            Some(holder),
+            "the holder said nothing".to_owned(),
+        );
+        drop(held);
+        assert!(
+            matches!(answer, Err(StartRefusal::Uncertain(_))),
+            "{answer:?}"
+        );
+        // Even though the lock timed out, the orphan holder was still ended.
         let status = stand_in.0.wait().unwrap();
         assert!(!status.success(), "{status:?}");
     }

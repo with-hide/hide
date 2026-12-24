@@ -7,7 +7,7 @@
 //! Each run points the account's home and `HIDE_STATE_DIR` into an empty
 //! temporary folder.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -134,4 +134,87 @@ fn a_returned_old_code_prints_its_new_name_on_standard_error() {
     let line: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
     assert_eq!(line["ok"], false);
     assert_eq!(line["error"]["code"], "bot_from_pane", "{line}");
+}
+
+/// Runs the real CLI against answers in both daemon formats. An ANSI answer
+/// includes metadata too, to prove the CLI keeps it out of the screen.
+#[test]
+fn pane_read_prints_the_input_box_only_after_a_plain_new_answer() {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("read-reference.json");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let token = "a".repeat(64);
+    write!(
+        hide_platform::fs::private::create_new_file(&path).unwrap(),
+        "{}",
+        json!({"token": token, "port": port, "origin_port": port})
+    )
+    .unwrap();
+    let styled = "\u{1b}[2m❯ next\u{1b}[0m\n";
+    let server = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            tokio::time::timeout(HANG_GUARD, async {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let input = json!({"author": "suggestion", "text": "next"});
+                for (op, result) in [
+                    ("read", json!({"pane": "w1:p2", "text": "❯ next", "truncated": false, "input": input})),
+                    ("agent_read", json!({"pane": "w1:p2", "text": "❯ next\n", "truncated": false})),
+                    ("read_screen", json!({"pane": "w1:p2", "text": styled, "truncated": false, "input": input})),
+                ] {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    let hello: Value =
+                        serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap())
+                            .unwrap();
+                    assert_eq!(hello["token"], token);
+                    let request: Value =
+                        serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap())
+                            .unwrap();
+                    assert_eq!(request["type"], "pane");
+                    assert_eq!(request["command"]["op"], op);
+                    socket.send(Message::Text(json!({
+                        "type": "workspace_result",
+                        "request_id": request["request_id"],
+                        "ok": true,
+                        "result": result
+                    }).to_string().into())).await.unwrap();
+                    let claim: Value =
+                        serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap())
+                            .unwrap();
+                    assert_eq!(claim, json!({"type": "workspace_claim"}));
+                    socket.send(Message::Text(r#"{"type":"workspace_claimed"}"#.into())).await.unwrap();
+                }
+            }).await.expect("all three CLI reads reached their fixture daemon");
+        });
+    });
+    let env = [("HIDE_CAP_REF", path.to_str().unwrap())];
+    for (args, expected) in [
+        (
+            &["pane", "read", "w1:p2"][..],
+            "❯ next\n[hide: input box: the agent's own suggestion, which nobody typed: next]\n",
+        ),
+        (&["agent", "read", "w1:p2"][..], "❯ next\n"),
+        (
+            &[
+                "pane", "read", "w1:p2", "--source", "visible", "--format", "ansi",
+            ][..],
+            styled,
+        ),
+    ] {
+        let ran = hide_in(root.path(), args, &env);
+        assert_eq!(ran.code, Some(0), "{args:?}: {} {}", ran.stdout, ran.stderr);
+        assert_eq!(ran.stderr, "", "{args:?}");
+        assert_eq!(ran.stdout, expected, "{args:?}");
+    }
+    server.join().unwrap();
 }

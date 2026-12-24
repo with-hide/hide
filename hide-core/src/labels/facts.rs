@@ -452,6 +452,7 @@ impl SessionFacts {
                 from,
                 kind,
                 operator: false,
+                answer: false,
             });
         }
         self.verdicts
@@ -905,6 +906,7 @@ mod tests {
                 from: "agent-7".into(),
                 kind: "request".into(),
                 operator: false,
+                answer: false,
             },
         }];
         fold_with_bells(

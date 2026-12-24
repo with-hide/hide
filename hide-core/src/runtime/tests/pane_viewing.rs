@@ -80,6 +80,39 @@ fn a_pane_shown_beside_desk_stays_attached_until_the_window_looks_away() {
     assert_eq!(terminals.releases(), ["a"]);
 }
 
+/// A pane a Hide Bot thread's spawn made, whose holder attached it at its
+/// start while no layout the core had read held it: the core dropped that one
+/// report and holds the pane neither attached nor released (operator, thread
+/// #80, 2026-12-10). Shown beside Desk, the core asks its node to attach it.
+#[test]
+fn a_pane_the_core_never_attached_shown_beside_desk_attaches() {
+    let mut runtime = super::recent_places::runtime_with(&["a"]);
+    let terminals = record_terminals(&mut runtime);
+    runtime
+        .snapshot
+        .pane_layouts
+        .push(crate::model::PaneLayoutSnapshot {
+            workspace_id: "w-a".into(),
+            tab_id: "c-a:tab".into(),
+            focused_pane_id: "a".into(),
+            zoomed: false,
+            root: crate::model::PaneLayoutNodeSnapshot::Pane {
+                pane_id: "a".into(),
+            },
+        });
+    runtime.track_visible_tab_attachments();
+    terminals.take();
+
+    viewing(&mut runtime, "a", true);
+    let controls = terminals.take();
+    assert!(
+        controls
+            .iter()
+            .any(|control| matches!(control, TerminalControl::Attach { pane, .. } if pane == "a")),
+        "{controls:?}"
+    );
+}
+
 /// A window that went away without saying it looks away holds the pane only
 /// until its word runs out; saying it again keeps it.
 #[test]
@@ -111,4 +144,27 @@ fn a_pane_the_core_does_not_list_is_not_held() {
         )),
         "{controls:?}"
     );
+}
+
+/// A session read beside another is read as it is in its own tab: a turn that
+/// ends while a window shows its terminal outside its tab is no news, and one
+/// that ends after the window looked away is. The pane with the keyboard
+/// stays where the operator left it, keys typed into the one shown included.
+#[test]
+fn a_pane_shown_outside_its_tab_is_read_while_it_shows() {
+    use super::read_on_look::{T1, T2, local_two_tabs, two_finished_tabs};
+    use super::remote_views::{choose, row};
+    let path = "/private/tmp/hide-pane-viewing-read";
+    let mut runtime = two_finished_tabs(path);
+    choose(&mut runtime, T1, crate::runtime::look::LookScreen::Own);
+    viewing(&mut runtime, T2, true);
+    runtime.ingest_session(Ok(local_two_tabs(path, [1, 2])));
+    assert_eq!(row(&runtime, T2), (false, "seen".to_owned()));
+    typed_into(&mut runtime, T2, true);
+    assert_eq!(runtime.look.focus(), Some(T1), "no focus moved");
+    assert_eq!(runtime.snapshot.focused.pane_id.as_deref(), Some(T1));
+
+    viewing(&mut runtime, T2, false);
+    runtime.ingest_session(Ok(local_two_tabs(path, [1, 3])));
+    assert_eq!(row(&runtime, T2), (true, "done".to_owned()));
 }

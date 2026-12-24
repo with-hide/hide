@@ -74,11 +74,11 @@ Delete the section if none.
 
 <details><summary>Tests</summary>
 
-<!-- Delete this block if the diff adds or changes no test. Criteria: docs/CODE_REVIEW.md perspective 6 and docs/TESTING.md, Reviewing a pull request that adds or changes a test. -->
+<!-- Keep this block for test additions, changes, moves and removals. Criteria: docs/CODE_REVIEW.md perspective 6 and docs/TESTING.md, Reviewing a pull request that adds or changes a test. -->
 
 - **Layer**: <!-- unit / integration / e2e. For e2e: the user flow it protects and why a lower layer cannot observe it. -->
-- **Catches**: <!-- The plausible bug that makes it fail, and the planted defect you made to see it fail. -->
-- **Repeat**: <!-- Changed tests x runs, all green, with the link to the repeat job. -->
+- **Catches**: <!-- Name the bug and how you saw the test fail. For a removal or move, show what still catches it or why the check can go. -->
+- **Repeat**: <!-- New or modified tests x runs, all green, with the repeat job link. Omit for deletion alone. -->
 - **Waits**: <!-- Each new wait, timeout or poll and the state it waits for, or "none". -->
 
 </details>

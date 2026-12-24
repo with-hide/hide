@@ -14,6 +14,7 @@
 //! default.
 
 use super::*;
+use crate::model::PaneConversation;
 use hide_agent_adapter::{AccountKey, ProfileId};
 
 /// The model a start names, trimmed, with an empty one meaning the CLI's own
@@ -52,7 +53,7 @@ pub(crate) fn agent_arguments(
     let Some(kind) = kind else {
         return Vec::new();
     };
-    let Some(dialect) = hide_agent_adapter::adapter(kind).and_then(|row| row.start) else {
+    let Some(dialect) = hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start) else {
         return Vec::new();
     };
     let mut args = crate::agent_permission::arguments(kind, permission);
@@ -93,7 +94,7 @@ pub(crate) fn choice_arguments(
     if choice.is_default() {
         return Ok(Vec::new());
     }
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|row| row.start)
         .ok_or_else(|| format!("{kind} takes no model or effort"))?
         .choice_arguments(choice)
@@ -401,7 +402,7 @@ impl Runtime {
         path: &str,
         kind: &str,
     ) -> Option<hide_agent_adapter::ProfileId> {
-        let agent = hide_agent_adapter::adapter(kind)?.id;
+        let agent = hide_agent_adapter::builtin_adapter(kind)?.id;
         let root = self
             .catalog_project_of(device, path)
             .map_or(path, |project| project.root_path.as_str());
@@ -483,18 +484,29 @@ impl Runtime {
         self.run_in(pane_id, kind, recorded).account
     }
 
-    /// The account the agent in this machine's pane `pane_id` reads its
-    /// sessions in, as its row names it: what the phone's conversation of
-    /// that pane opens ([`Self::pane_account`]); `None` while no row shows
-    /// an agent there.
-    pub(crate) fn phone_pane_account(&self, pane_id: &str) -> Option<AccountKey> {
+    /// Where the conversation of the agent in this machine's pane `pane_id`
+    /// is read, as its row names it: what the phone's conversation of that
+    /// pane opens; `None` while no row shows an agent there.
+    pub(crate) fn phone_pane_conversation(&self, pane_id: &str) -> Option<PaneConversation> {
         let row = self.agent_rows().find(|row| row.pane_id == pane_id)?;
-        Some(self.pane_account(
+        let account = self.pane_account(
             pane_id,
             &row.agent_kind,
             row.started_name.as_deref(),
             row.session_id.as_deref(),
-        ))
+        );
+        let continued_in = row
+            .session_id
+            .as_deref()
+            .and_then(|session| {
+                self.agents_in_background
+                    .went_on_in(self.node.as_str(), pane_id, session)
+            })
+            .map(str::to_owned);
+        Some(PaneConversation {
+            account,
+            continued_in,
+        })
     }
 
     /// [`pane_run`] for the `kind` agent in `pane_id`, whose launch record

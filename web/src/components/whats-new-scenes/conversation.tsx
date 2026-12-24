@@ -172,7 +172,7 @@ export function ConversationScene({ at }: SceneProps) {
       <div className="relative min-h-0 flex-1">
         <Terminal turn={turn} prompt={prompt} reply={reply} />
         <div className="absolute inset-0 flex bg-background" style={{ opacity: turn, transform: `translateY(${(1 - turn) * 0.75}em)`, visibility: turn === 0 ? "hidden" : "visible" }} inert data-scene-conversation>
-          <ThreadView job={null} lines={lines} composer={{ value: typed(answer, at), tray: trayAt(at), onChange: noop, onSend: noop }} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadView job={null} lines={lines} views={null} composer={{ value: typed(answer, at), tray: trayAt(at), onChange: noop, onSend: noop }} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
         {shownPicture > 0 ? <LargePicture shown={shownPicture} /> : null}
       </div>

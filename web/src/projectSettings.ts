@@ -1,24 +1,11 @@
 import type { KitAgent, SnapshotRest, Workspace } from "./snapshot";
 import { hostRepository } from "./codeHost";
 import { agentInstalled, agentUnsupportedHere, supportedAgents } from "./settings/agentRows";
+import type { Guardrails, ProjectSettings, ProjectSettingsWrite } from "./generated/snapshot";
 
-export type RepositoryConnection = { mode: "auto" } | { mode: "repository"; repository: string };
-export type BaseBranchChoice = { mode: "auto" } | { mode: "branch"; branch: string };
-/** The protections of Working style (`hide_agent_hooks::guardrails::Rules`); every one starts off. */
-export type Guardrails = {
-  worktree_folder: boolean; base_branch: boolean; agent_merge: boolean; git_commands: boolean; files: boolean; paths: string[];
-};
-export type ProjectSettings = {
-  version: number; device_id: string; root: string;
-  /** The name the operator gave the project; absent is its folder's. */
-  name?: string;
-  repository?: RepositoryConnection; issue_source?: "auto" | "github" | "local";
-  new_work?: "checkout" | "worktree"; base_branch?: BaseBranchChoice; auto_fetch?: boolean; guardrails?: Guardrails;
-  /** The profile each agent starts with in this project, by agent id (PRD agent-profiles D-31); absent follows the agent's default. */
-  agent_profiles?: Record<string, string>;
-};
-/** `name: ""` gives the project its folder's name back; an agent's `null` profile follows the agent's default again. */
-export type ProjectSettingsPatch = Partial<Pick<ProjectSettings, "name" | "repository" | "issue_source" | "new_work" | "base_branch" | "auto_fetch" | "guardrails">> & { agent_profiles?: Record<string, string | null> };
+export type { ProjectSettingsPatch } from "./generated/snapshot";
+
+export type { BaseBranchChoice, Guardrails, ProjectSettings, ProjectSettingsWrite, RepositoryConnection } from "./generated/snapshot";
 
 /** The longest name the core keeps, in characters (`project_settings::NAME_LENGTH`). */
 export const PROJECT_NAME_LENGTH = 64;
@@ -85,7 +72,6 @@ export function guardedBase(rest: SnapshotRest | null, workspace: Workspace, rec
 export function unguardedAgents(agents: readonly KitAgent[] | undefined): KitAgent[] {
   return supportedAgents(agents).filter((agent) => agentInstalled(agent) && !agentUnsupportedHere(agent) && !(agent.enabled && agent.hook?.state === "installed"));
 }
-export type ProjectSettingsWrite = { request_id: string; state: "pending" | "saved" | "failed"; error: string | null; patch?: ProjectSettingsPatch };
 export type ProjectSettingsTarget = { deviceId: string; root: string; workspaceId: string; label: string };
 
 export const settingsTarget = (workspace: Workspace): ProjectSettingsTarget => ({ deviceId: workspace.device_id, root: workspace.path, workspaceId: workspace.id, label: workspace.label });

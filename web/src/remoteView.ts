@@ -10,7 +10,7 @@
 // again, so the page opens it at once rather than after a reconnect wait.
 
 import type { Clipboard } from "./clipboard";
-import type { BrowserBridge } from "./host";
+import type { BrowserBridge, LiveSpeechBridge } from "./host";
 import { readDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
 import { readStoredSet } from "./shortcuts";
 
@@ -32,7 +32,15 @@ export type BridgeSocketEvent =
  */
 export type RemoteWork =
   | { op: "show"; pane: string; request?: string }
+  /** A line of that computer's 내 차례 no agent row carries, or several at once (`list`), opened as its notice's click opens it there. */
+  | { op: "open"; line: OwnLine }
   | { op: "start"; request: string; place: RemotePlace; provider: string; model: string | null; prompt: string | null; profile: string | null };
+
+/** What a notice of a line no agent row carries opens: its mission, automation or Hide Bot question, or 내 차례 for several at once. */
+export type OwnLine = { kind: (typeof OWN_LINE_KINDS)[number]; id: string };
+
+/** The kinds of {@link OwnLine}, as a notice's tag spells them after `hide:`. */
+export const OWN_LINE_KINDS = ["list", "mission", "automation", "bot"] as const;
 
 /** Where a start goes on that computer: one checkout's folder, or a new worktree of a repository, each in the wire spelling. */
 export type RemotePlace = { checkout: string } | { repository: string; branch: string; base: string | null };
@@ -126,6 +134,8 @@ export type RemoteBridge = {
    * so an older page ignores it.
    */
   browser?: BrowserBridge;
+  /** On-device live speech words on this Mac while dictating in another machine's screen; absent elsewhere. */
+  liveSpeech?: LiveSpeechBridge;
 };
 
 /** A pane of another machine's work a page shows: that machine's device id and its node's own id for the pane (`navigator.guest_panes`). */
@@ -199,6 +209,7 @@ export class BridgeSocket extends EventTarget {
 /** The clipboard of another machine's view: writes go through the bridge; nothing reads the guest's clipboard. */
 export function remoteClipboard(bridge: RemoteBridge, diagnostic: (message: string) => void): Clipboard {
   return {
+    reads: false,
     async write(text, what) {
       const written = await bridge.clipboardWrite(text).catch(() => false);
       if (!written) diagnostic(`copy ${what}: the desktop app refused the clipboard`);

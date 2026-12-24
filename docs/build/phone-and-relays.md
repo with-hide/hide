@@ -24,16 +24,16 @@ The public checkout builds with the pinned Rust toolchain and registry dependenc
 
 ## The hosted phone release
 
-The release candidate first builds and uploads its source commit's phone app to `https://app.withhide.dev/p/<PHONE_PROTOCOL>/`.
+The release candidate builds and uploads its source commit's phone app to `https://app.withhide.dev/p/<PHONE_PROTOCOL>/`.
 Only `.github/workflows/release-candidate.yml`, manually dispatched on protected `main`, can perform this upload; a pull request, tag or workstation does not deploy it.
 The source is an exact commit already on main, built with the frozen dependency lockfile by `bash scripts/verify-web.sh web build:phone`.
 The phone job uses Vercel's [prebuilt deployment](https://vercel.com/docs/cli/deploy#prebuilt) and [Build Output API](https://vercel.com/docs/build-output-api/configuration); the host does not rebuild source or add analytics.
 This is a production side effect of preparing a candidate, including an RC or a candidate that later fails desktop checks.
 It creates no desktop tag or Release and does not replace the operator's installed app.
 
-The order is enforced by job dependencies: validate the main source, deploy and check the phone site, then prepare the desktop packages and Mac binaries, then write the candidate receipt.
+The order is enforced by job dependencies: validate the main source, wait for its verify run to start, deploy and check the phone site, and write the candidate receipt only after that and the desktop packages and Mac binaries, which start right after validation because they read nothing the phone job makes.
 No phone step continues on error, and the receipt has the phone job as a required dependency under GitHub's normal success condition.
-Missing secrets, a failed build, a failed retention read, upload failure or failed production check prevents those downstream jobs from running.
+Missing secrets, a failed build, a failed retention read, upload failure or failed production check prevents the receipt, so no candidate succeeds.
 The publisher in `with-hide/hide-private` requires the selected candidate's current run to have succeeded, so it cannot publish a desktop release after this phone job fails.
 Before the first relay release, review and update the private `release/policy.json` candidate-workflow pin to the merged main workflow containing this gate, following that repository's `release/README.md`.
 Do not dispatch an older pinned candidate workflow to bypass a missing phone deployment credential.
@@ -72,7 +72,8 @@ Previously referenced assets stay even when the same protocol is built again, an
 Only a project with no production deployment starts empty; a missing inventory, missing old asset, inconsistent protocol list or digest mismatch is a failure, never a reason to discard old bundles.
 The previous source must be an ancestor of the candidate source, preventing a delayed older candidate from replacing a newer phone app.
 There is no age-based deletion and no reliance on expiring Actions artifacts for retention.
-The assembled site is capped at 4,096 files and 256 MiB, with at most 16 MiB per file and 30 seconds per HTTP read; exceeding a cap stops the release and asks for a host-limit review, without pruning protocols.
+The assembled site is capped at 8,192 files and 512 MiB, with at most 16 MiB per file and 30 seconds per HTTP read; exceeding a cap stops the release and asks for a host-limit review, without pruning protocols.
+The caps are half of the host's own limits for one deployment (Vercel Pro: 15,000 files and 1 GB); they were 4,096 files and 256 MiB until the v1.4.0 candidates, when every build of protocol 5 retained since it began (21 builds, about 7 MiB and 117 files each) brought the site to 245 MiB.
 
 The existing phone build's CSP is checked before upload and also installed as an HTTP header, with `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
 Each retained protocol bundle under `/p/<N>/` is served with the policy its own page was built with, so a newer build that changes the policy leaves older bundles' headers matching their pages; the root and shared assets take the new build's policy, and the confirmation reads every page's header against its own page.
@@ -80,7 +81,7 @@ The one exception is each protocol's `look-frame.html`, the frame an HTML View i
 The files a phone's system reads to open the app from a scanned pairing link, `.well-known/apple-app-site-association` for iOS and `.well-known/assetlinks.json` for Android, must say exactly what `ASSOCIATIONS` in the script says, so a file for another app, a looser one or a missing one stops the release; they are served as `application/json` with no page policy, and the confirmation reads each back with its type.
 Scripts come only from the same site, with the narrow WASM compilation allowance; connections go only to the same site, `wss://relay.withhide.dev` and a computer's direct door on its tailnet name (`wss://*.ts.net:47443`, the port named once as `DIRECT_PORT` in `web/src/mobile/phoneVersion.ts`); the release check takes that policy for the current bundle and also the relay-only one for a retained older bundle (`contentPolicy` in `scripts/phone-release.mjs`).
 There are no external scripts or analytics in the phone app, and an analytics-enabled or Git-linked host project is refused.
-After upload, CI reads the inventory, protocol union and every listed file from `app.withhide.dev`, requiring the exact source, bytes and CSP headers before desktop preparation begins.
+After upload, CI reads the inventory, protocol union and every listed file from `app.withhide.dev`, requiring the exact source, bytes and CSP headers before the candidate's receipt is written.
 A failed confirmation can leave the newly uploaded phone site online, but the desktop release remains stopped; repair the cause and retry from main instead of publishing past it.
 The 30-minute job limit bounds the whole operation, and Vercel upload has its own ten-minute limit.
 The upload pins the npm-published Vercel CLI 65.10.0, whose deploy path accepts a project-scoped token when the project's GET succeeds but the owner team's GET returns `403 team_unauthorized`.

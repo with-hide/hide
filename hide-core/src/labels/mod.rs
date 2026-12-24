@@ -19,6 +19,7 @@ pub(crate) mod overlay;
 pub(crate) mod record;
 mod session_watch;
 pub(crate) mod store;
+pub(crate) mod thread;
 pub(crate) mod worker;
 
 #[cfg(test)]
@@ -38,6 +39,7 @@ use hide_node_link::protocol::Call;
 use hide_session::label_transcript::{LabelTranscript, LabelTranscriptRequest};
 
 use crate::node_access::{LinkError, NodeLink, call_as};
+use crate::recover::lock;
 use crate::runtime::Runtime;
 use analyzer::LabelAnalyzer;
 use generator::LockPlace;
@@ -61,6 +63,9 @@ pub(crate) struct LabelServices {
     /// than its coordinator (new pull request creation times).
     local_wake: Mutex<Option<Wake>>,
     home: Option<PathBuf>,
+    /// The runtime whose desk keeps the Hide Bot threads this Mac's worker
+    /// reads (`thread`).
+    runtime: Weak<Mutex<Runtime>>,
 }
 
 impl LabelServices {
@@ -81,8 +86,9 @@ impl LabelServices {
         let store = Arc::new(LabelStore::open(state_dir, home.as_deref(), node.as_str()));
         let settings_home = home.clone();
         let standing = Arc::new(crate::ai::AiStanding::default());
+        let settings_runtime = runtime.clone();
         let analyzer = LabelAnalyzer::spawn(
-            Box::new(move || analysis_settings(&runtime, settings_home.as_deref())),
+            Box::new(move || analysis_settings(&settings_runtime, settings_home.as_deref())),
             Arc::clone(&standing),
             machines,
             gate,
@@ -97,6 +103,7 @@ impl LabelServices {
             input: Arc::new(input::OperatorInput::new(node.as_str())),
             local_wake: Mutex::new(None),
             home,
+            runtime,
         })
     }
 
@@ -133,7 +140,11 @@ impl LabelServices {
             },
             Arc::clone(&self.store),
             Arc::clone(&self.analyzer),
-            Arc::new(NodeTranscripts::new(own_channel(&node)).with_engine(engine)),
+            Arc::new(
+                NodeTranscripts::new(own_channel(&node))
+                    .with_engine(engine)
+                    .with_threads(self.runtime.clone()),
+            ),
             wake,
         )
         .map(Some)
@@ -192,12 +203,9 @@ pub(crate) fn analysis_settings(
     runtime: &Weak<Mutex<Runtime>>,
     home: Option<&Path>,
 ) -> hide_ai::AiSettings {
-    let loaded = runtime.upgrade().and_then(|runtime| {
-        runtime
-            .lock()
-            .ok()
-            .and_then(|guard| guard.label_ai_settings())
-    });
+    let loaded = runtime
+        .upgrade()
+        .and_then(|runtime| lock(&runtime).label_ai_settings());
     if let Some(settings) = loaded {
         return settings;
     }
@@ -225,6 +233,9 @@ pub(crate) type ChannelSource =
 pub(crate) struct NodeTranscripts {
     channel: ChannelSource,
     engine: Option<crate::engine::SharedEngine>,
+    /// The runtime whose desk keeps the Hide Bot threads, for the core's
+    /// own node only.
+    threads: Option<Weak<Mutex<Runtime>>>,
 }
 
 impl NodeTranscripts {
@@ -232,11 +243,17 @@ impl NodeTranscripts {
         Self {
             channel,
             engine: None,
+            threads: None,
         }
     }
 
     fn with_engine(mut self, engine: crate::engine::SharedEngine) -> Self {
         self.engine = Some(engine);
+        self
+    }
+
+    fn with_threads(mut self, runtime: Weak<Mutex<Runtime>>) -> Self {
+        self.threads = Some(runtime);
         self
     }
 }
@@ -253,7 +270,7 @@ fn device_channel(device_id: &str, runtime: Weak<Mutex<Runtime>>) -> ChannelSour
     let device_id = device_id.to_owned();
     Box::new(move || {
         let runtime = runtime.upgrade().ok_or("runtime_gone")?;
-        let mut guard = runtime.lock().map_err(|_| "runtime_poisoned")?;
+        let mut guard = lock(&runtime);
         guard
             .node_link(&device_id)
             .map_err(|_| "device_helper_not_ready")
@@ -261,6 +278,42 @@ fn device_channel(device_id: &str, runtime: Weak<Mutex<Runtime>>) -> ChannelSour
 }
 
 impl TranscriptSource for NodeTranscripts {
+    /// The thread's items in memory are copied under a brief lock; a body
+    /// the desk let go is read from its file after the lock is let go.
+    fn read_thread(
+        &self,
+        number: u64,
+        after: Option<u64>,
+    ) -> Result<thread::ThreadTranscript, ReadFailure> {
+        let runtime = self
+            .threads
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| ReadFailure::Unavailable("thread_read_unavailable".to_owned()))?;
+        let read = lock(&runtime).desk_thread_transcript(number, after);
+        drop(runtime);
+        match read {
+            crate::runtime::ThreadRead::Ready(transcript) => Ok(*transcript),
+            crate::runtime::ThreadRead::Gone => {
+                Err(ReadFailure::Refused(worker::THREAD_GONE.to_owned()))
+            }
+            crate::runtime::ThreadRead::File {
+                dir,
+                mut transcript,
+            } => {
+                let body = crate::desk::thread_store::read_body(&dir, number)
+                    .map_err(ReadFailure::Unavailable)?
+                    .ok_or_else(|| ReadFailure::Refused(worker::THREAD_GONE.to_owned()))?;
+                let (events, checkpoint, unanswered) =
+                    thread::events_after(&body.conversation.items, after);
+                transcript.events = events;
+                transcript.checkpoint = checkpoint;
+                transcript.unanswered = unanswered;
+                Ok(*transcript)
+            }
+        }
+    }
+
     fn resolve(
         &self,
         pane: &str,
@@ -315,69 +368,5 @@ impl TranscriptSource for NodeTranscripts {
             }
             LinkError::Refused(error) => ReadFailure::Refused(error.message),
         })
-    }
-}
-
-/// Hide AI's read of one Hide Bot reply: the turn end's one line, which
-/// the thread's row shows as the reply's summary (D-30), and whether the
-/// reply ends on a question for the operator (D-11, D-29).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeskReplyRead {
-    pub(crate) line: String,
-    pub(crate) question: bool,
-}
-
-/// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
-/// D-30): the turn-end judgment of a root session, over the operator's
-/// message and the reply, keyed `desk/<thread>` so a newer ask of the
-/// thread replaces an older one; `done` gets the judgment's line and
-/// whether it ended on a question for every end, or none for a failure,
-/// Hide AI off included.
-pub(crate) fn desk_reply_job(
-    language: hide_ai::OutputLanguage,
-    thread: u64,
-    reply_item: u64,
-    operator: &str,
-    reply: &str,
-    done: impl FnOnce(Option<DeskReplyRead>) + Send + 'static,
-) -> analyzer::AnalysisJob {
-    use hide_session::label_transcript::{LabelEvent, LabelEventKind};
-    let event = |kind, text: &str| LabelEvent {
-        kind,
-        at_unix_ms: 0,
-        text: text.to_owned(),
-        offset: 0,
-        images: 0,
-        sender: None,
-    };
-    let events = [
-        event(LabelEventKind::Human, operator),
-        event(LabelEventKind::Assistant, reply),
-    ];
-    let context = format!(
-        "{}{}",
-        context_label::session_role(false),
-        analysis::analysis_context(
-            &events,
-            &|event| event.kind == LabelEventKind::Human,
-            &[],
-            0
-        )
-    );
-    analyzer::AnalysisJob {
-        phase: analysis::AnalysisPhase::TurnEnd,
-        request: context_label::request(
-            analysis::AnalysisPhase::TurnEnd,
-            language,
-            &format!("desk/{thread}"),
-            format!("desk-{thread}-{reply_item}"),
-            &context,
-        ),
-        done: Box::new(move |result| {
-            done(result.ok().map(|(_, analysis)| DeskReplyRead {
-                question: analysis.end == analysis::LabelEnd::Question,
-                line: analysis.line,
-            }))
-        }),
     }
 }

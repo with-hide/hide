@@ -903,6 +903,43 @@ fn a_command_answers_its_status_and_output_and_the_next_step_follows() {
     );
 }
 
+/// A machine still on a Hide from before its command became a program holds
+/// `hide.cmd` where this build names `hide.exe` (with-hide/hide#4149): the
+/// run step, which names it from the home as a look does, and the carry
+/// step, which names it absolute, both start that batch file.
+#[test]
+fn an_earlier_hides_batch_command_answers_where_hide_exe_is_named() {
+    let device = Device::new();
+    let folder = device.home().join(".local").join("bin");
+    device.echoing_program(&folder.join("hide.cmd"));
+    let mut pipe = device.connect();
+    device.probe(&mut pipe);
+    let ran = run(
+        &mut pipe,
+        &words(&[r".local\bin\hide.exe", "device", "look"]),
+        4096,
+        soon(),
+    )
+    .unwrap();
+    let said = String::from_utf8(ran.stdout).unwrap();
+    assert_eq!(ran.status, 0, "{said}");
+    assert!(said.starts_with("args:device look"), "{said}");
+
+    let mut pipe = device.connect();
+    device.probe(&mut pipe);
+    carry(
+        &mut pipe,
+        &words(&[
+            &Device::wire(&folder.join("hide.exe")),
+            "device",
+            "carry",
+            "--ssh",
+        ]),
+    )
+    .unwrap();
+    assert_eq!(line(&mut pipe), "args:device carry");
+}
+
 /// A command runs without the ssh session's variables, as the helper starts
 /// without them: the core a pairing starts with one (`hide connect`) runs on
 /// with what it started with, and a pane of it is on the machine, not in an
@@ -1070,7 +1107,8 @@ fn attach_hands_the_pipes_to_the_core_program() {
     ));
 }
 
-/// The carry step starts the `hide.cmd` it names in the script's place,
+/// The carry step starts the program it names (a batch file standing in for
+/// the command folder's `hide.exe`) in the script's place,
 /// with fixed words, under every login shell a Windows sshd may have: from
 /// its answer on the connection's pipes are that program's.
 #[test]

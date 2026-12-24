@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 2;
@@ -328,8 +330,25 @@ impl<T: Serialize> Serialize for Edited<T> {
     }
 }
 
+#[cfg(test)]
+impl<T: JsonSchema> JsonSchema for Edited<T> {
+    fn inline_schema() -> bool {
+        T::inline_schema()
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        T::schema_name()
+    }
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        T::schema_id()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        T::json_schema(generator)
+    }
+}
+
 /// The column a lane call brought forward (PRD lane-two-columns B19).
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LaneCallSide {
     /// The viewing column: the documents or the 보기 slot.
@@ -344,7 +363,7 @@ pub enum LaneCallSide {
 /// The editor's `active_tab_id` is the document of the active area's active
 /// display.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorkspaceView"))]
 pub struct WorkspaceViewSnapshot {
     pub device_id: String,
     pub path: String,
@@ -357,11 +376,13 @@ pub struct WorkspaceViewSnapshot {
     pub open: bool,
     /// The tool column's tool, or null while there is none.
     pub tool: Option<crate::workspace_views::Tool>,
+    /// Whether the viewing column's list column shows the checkout's file
+    /// tree (mission-152), at the list column's width; closed, the lane keeps
+    /// it for the next open, as `tool`.
+    pub explorer: bool,
     /// The tray's width, in CSS pixels, or null for the shell's default
     /// until it is resized (D-09).
     pub document_width: Option<u32>,
-    /// The tool column's width with the Explorer, the same way.
-    pub explorer_width: Option<u32>,
     /// The tool column's width with the Project or Changes, the same way.
     pub panel_width: Option<u32>,
     /// The last width request the core accepted for this Workspace. Runtime
@@ -413,9 +434,26 @@ pub struct WorkspaceViewSnapshot {
     pub session_drafts: Vec<SessionDraftsSnapshot>,
 }
 
+impl WorkspaceViewSnapshot {
+    /// Whether the file tree is on screen: in the open lane's viewing
+    /// column, or in the desk focus mode stands beside its pane. The one
+    /// rule the readers that gate on the tree read (the device Explorer
+    /// watch, the Explorer's Git marks), whatever the tool column shows.
+    pub fn shows_explorer(&self) -> bool {
+        // In focus mode the lane is the desk beside the pane, whatever the
+        // lane's own `open`; a pane drawn alone draws no tree.
+        self.explorer
+            && match &self.tray.pair {
+                Some(pair) => !pair.alone,
+                None => self.open,
+            }
+    }
+}
+
 /// One Agent tab's tray as the screen draws it (PRD lane-desk-pair-view
 /// D-06, D-29).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct TraySnapshot {
     /// The engine's id of the Agent tab whose tray this is; empty while the
     /// Workspace shows no tab.
@@ -440,6 +478,7 @@ pub struct TraySnapshot {
 
 /// The window's pair view mode (PRD lane-desk-pair-view D-45, D-47).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PairMode"))]
 pub struct PairModeSnapshot {
     pub on: bool,
     /// The left pane's share of the body in thousandths, the divider's
@@ -450,6 +489,7 @@ pub struct PairModeSnapshot {
 
 /// An Agent tab in pair view: the pane drawn beside its tray, or alone.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PairView"))]
 pub struct PairViewSnapshot {
     pub tab_id: String,
     pub pane_id: String,
@@ -472,18 +512,21 @@ pub struct PairViewSnapshot {
 
 /// The Views of unsaved documents one pane's session alone opened.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionDrafts"))]
 pub struct SessionDraftsSnapshot {
     pub pane_id: String,
     pub views: Vec<SessionDraftSnapshot>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionDraft"))]
 pub struct SessionDraftSnapshot {
     pub display_id: String,
     pub tab_id: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BrowserViewRow"))]
 pub struct BrowserViewInventoryRow {
     pub device_id: String,
     pub path: String,
@@ -501,6 +544,7 @@ pub struct BrowserViewInventoryRow {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BrowserAreaScope"))]
 pub struct BrowserAreaScopeRow {
     pub device_id: String,
     pub path: String,
@@ -512,6 +556,7 @@ pub struct BrowserAreaScopeRow {
 
 /// Agent tab identities only; pane contents remain in checkout.tabs.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentLayoutSnapshot {
     pub group_id: Option<String>,
     pub groups: Vec<AgentGroupSnapshot>,
@@ -527,6 +572,7 @@ pub struct AgentLayoutSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentGroupSnapshot {
     pub id: Option<String>,
     pub name: Option<String>,
@@ -535,9 +581,30 @@ pub struct AgentGroupSnapshot {
     /// surface's own mark; absent on the operator's own groups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<crate::agent_groups::GroupRole>,
+    /// The bot a `desk` group is kept for, by id; the screens draw the bot's
+    /// face and read its name from Desk's bot list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// A bot group's thread tabs, each drawn with its thread's number and
+    /// title; absent while it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<AgentGroupThreadSnapshot>,
+}
+
+/// One thread's tab in its bot's group.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct AgentGroupThreadSnapshot {
+    pub thread: u64,
+    pub tab_id: String,
+    /// The thread's title, which names the tab wherever it is drawn; none
+    /// while Hide Bot's threads are unread, or for a thread it no longer has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentGroupsSnapshot {
     pub selected: Option<String>,
     pub groups: Vec<AgentGroupSnapshot>,
@@ -547,6 +614,7 @@ pub struct AgentGroupsSnapshot {
 
 /// A start's identity and outcome. Prompts and ownership markers stay private.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentStartReceiptSnapshot {
     pub request_id: String,
     pub group_id: Option<String>,
@@ -555,7 +623,7 @@ pub struct AgentStartReceiptSnapshot {
     pub live_tab_id: Option<String>,
     pub pane_id: Option<String>,
     pub add_pane: bool,
-    pub state: String,
+    pub state: crate::runtime::group_starts::StartState,
     pub agent_kind: Option<String>,
     pub agent_phase: Option<String>,
 }
@@ -563,6 +631,7 @@ pub struct AgentStartReceiptSnapshot {
 /// The front Workspace's View areas (PRD S7): the tree the shell draws, the
 /// area in use, and the caps a split or an open is refused at.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewLayoutSnapshot {
     pub root: ViewNodeSnapshot,
     pub active_area: String,
@@ -571,6 +640,7 @@ pub struct ViewLayoutSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewLimitsSnapshot {
     pub areas: usize,
     pub depth: usize,
@@ -578,13 +648,16 @@ pub struct ViewLimitsSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "ViewNode"))]
 pub enum ViewNodeSnapshot {
     Area(ViewAreaSnapshot),
     Split(ViewSplitSnapshot),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewAreaSnapshot {
     pub id: String,
     pub active: Option<String>,
@@ -592,6 +665,7 @@ pub struct ViewAreaSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewSplitSnapshot {
     pub id: String,
     pub axis: crate::view_layout::SplitAxis,
@@ -630,6 +704,7 @@ impl WorkspaceViewSnapshot {
 
 /// One display: which document it shows and whether it can show it now.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewDisplaySnapshot {
     pub id: String,
     /// The editor tab (document buffer) it shows: set while `open`, and for
@@ -727,6 +802,7 @@ fn count_unset(count: &usize) -> bool {
 /// it is in now, found by its terminal and session, never by a pane id
 /// (D-23, B40).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewOpener"))]
 pub struct ViewOpenerSnapshot {
     pub name: String,
     pub provider: String,
@@ -740,6 +816,7 @@ pub struct ViewOpenerSnapshot {
 /// The operator's comments on the front Workspace's Views and where their
 /// Send stands (PRD view-opener-feedback). Absent while there is nothing.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewFeedback"))]
 pub struct ViewFeedbackSnapshot {
     /// The open comments on the Views the layout shows, with their text.
     pub comments: Vec<ViewCommentSnapshot>,
@@ -758,6 +835,7 @@ pub struct ViewFeedbackSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewComment"))]
 pub struct ViewCommentSnapshot {
     pub id: String,
     /// The displays of the layout it shows on.
@@ -782,6 +860,7 @@ pub struct ViewCommentSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewFeedbackGroup"))]
 pub struct ViewFeedbackGroupSnapshot {
     /// The recipient's key, `""` for comments on Views no agent opened,
     /// whose Send asks for a recipient (B18).
@@ -796,6 +875,7 @@ pub struct ViewFeedbackGroupSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OpenedView"))]
 pub struct OpenedViewSnapshot {
     pub pane_id: String,
     pub view_id: String,
@@ -822,6 +902,7 @@ pub struct OpenedViewSnapshot {
 /// what Hide already holds about it: an open document's first lines, never
 /// a read or a capture made for the tile.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecordView"))]
 pub struct RecordViewSnapshot {
     pub device_id: String,
     /// The checkout whose View list holds it.
@@ -876,6 +957,11 @@ pub struct LookView {
     pub unseen: bool,
     /// When the agent opened it while unseen, else when it was last looked at.
     pub at_unix_ms: u64,
+    /// When an agent last opened it, seen or not, by which the phone stands
+    /// it under the reply of the turn that opened it; absent for one opened
+    /// before Hide kept the time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened_at_unix_ms: Option<u64>,
 }
 
 /// The Views a pane's agent has open, newest first, and how many more than
@@ -886,8 +972,19 @@ pub struct LookViews {
     pub omitted: usize,
 }
 
+/// Where the conversation of a pane's agent is read, beside the session the
+/// agent reports: the account that holds it, and the background session it
+/// went on in while it is there (docs/delivery/commands.md, An agent in its
+/// background).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaneConversation {
+    pub account: hide_agent_adapter::AccountKey,
+    pub continued_in: Option<String>,
+}
+
 /// One file of a checkout's change list, as the phone shows it: a name and
-/// line counts, never a line of code (PRD mobile-companion-ui D-08).
+/// line counts. Its changed lines are a read of their own
+/// (`PreparedChanges::read_diff`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LookChange {
     /// Relative to the checkout root.
@@ -898,8 +995,18 @@ pub struct LookChange {
     pub removed: Option<u32>,
 }
 
+/// A checkout's change list as a diff View reads it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LookChanges {
+    pub files: Vec<LookChange>,
+    /// The place in `files` of the file the View was opened on; none once it
+    /// is not in the change.
+    pub opened: Option<usize>,
+}
+
 /// Where a Send stands (B21, B27, B28, B20).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ViewFeedbackSend"))]
 pub struct ViewFeedbackSendSnapshot {
     pub request_id: String,
     pub state: ViewFeedbackSendState,
@@ -918,6 +1025,7 @@ pub struct ViewFeedbackSendSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewFeedbackSendState {
     Sending,
@@ -929,6 +1037,7 @@ pub enum ViewFeedbackSendState {
 
 /// Why a Send did not go, each a sentence the screen says (B27, B20).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewFeedbackSendReason {
     AttachmentsFull,
@@ -944,6 +1053,7 @@ pub enum ViewFeedbackSendReason {
 /// its file is read, `open` with its document, `unavailable` when the read
 /// failed (Close and Retry).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ViewDisplayState {
     Open,
@@ -953,6 +1063,7 @@ pub enum ViewDisplayState {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecentClosed"))]
 pub struct RecentClosedSnapshot {
     pub count: usize,
     pub top_label: Option<String>,
@@ -967,12 +1078,14 @@ pub struct RecentClosedSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecentClosedNotice"))]
 pub struct RecentClosedNoticeSnapshot {
     pub pane_id: Option<String>,
     pub message: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RecentClosedPending"))]
 pub struct RecentClosedPendingSnapshot {
     pub key: String,
     pub target_id: String,
@@ -987,6 +1100,7 @@ pub struct RecentClosedPendingSnapshot {
 /// existing request-scoped affordance for the subject and never infers a
 /// server confirmation from the transport response alone.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AsyncOperation"))]
 pub struct AsyncOperationSnapshot {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub related_scope_ids: Vec<String>,
@@ -1008,6 +1122,7 @@ pub struct AsyncOperationSnapshot {
 /// shell draws holds only the visible rows, so a counter it computed itself
 /// would report what is on screen and call it the total.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFind"))]
 pub struct PaneFindSnapshot {
     /// Which pane the result belongs to, so a result that lands after the
     /// operator has moved on is ignored rather than shown over another pane.
@@ -1029,6 +1144,7 @@ pub struct PaneFindSnapshot {
 
 /// The answer to one `pane_find_open`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PaneFindOpened {
     pub request_id: String,
     pub route: PaneFindRoute,
@@ -1036,6 +1152,7 @@ pub struct PaneFindOpened {
 
 /// Where ⌘F's search went for an agent with its own find.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneFindRoute {
     /// The agent's own search is open in the pane and takes the typing.
@@ -1048,6 +1165,10 @@ pub enum PaneFindRoute {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NavigatorSnapshot {
     pub agent_scope: crate::agent_state::Scope,
+    /// The one notice list every screen draws and what each device's tile
+    /// counts (`agent_state::notices`, mission-135), built from the scopes
+    /// and the sections above at every publish.
+    pub notices: crate::agent_state::Notices,
     /// How many siblings a tree draws under one parent before its "N more"
     /// (PRD agent-hierarchy-screens B12). The core holds the number once; the
     /// sidebar, its popover and the phone's list all apply it.
@@ -1066,6 +1187,11 @@ pub struct NavigatorSnapshot {
     /// machine runs its own core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<crate::peer_machines::PeerMachine>,
+    /// How this machine's own Hide takes an update and whether it keeps
+    /// itself matched, as hided last told the core (with-hide/hide#3786);
+    /// none before it told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_updates: Option<crate::peer_machines::OwnUpdates>,
     /// The panes other machines' work runs in on this machine, by guest, as
     /// hided last told the core (PRD device-connect-iroh D-77 (5), B10).
     /// They are not this core's panes: its engine runs none of them.
@@ -1095,11 +1221,6 @@ pub struct NavigatorSnapshot {
     /// D-09); a row whose root is live again only feeds that root's record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archived_sessions: Vec<crate::session_archive::ArchivedSessionSnapshot>,
-    /// One cell per external tool connected at Act, beside the devices
-    /// (PRD hide-external-control D-45, D-47): the work it keeps, which the
-    /// operator's own scopes leave out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<crate::agent_state::ToolCell>,
 }
 
 /// Hide AI started this agent, read from the coordination ledger's record of
@@ -1110,6 +1231,7 @@ pub struct NavigatorSnapshot {
 /// hide-ai-work-home D-06, D-13). A kind this build has no home for keeps
 /// its mark and stays an operator row (D-19).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "HideAi"))]
 pub struct HideAiSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<crate::coordination::SpawnTask>,
@@ -1133,28 +1255,69 @@ pub struct HideAiSnapshot {
     pub once: bool,
 }
 
-/// An external tool's work on a row (PRD hide-external-control D-09, D-15).
+/// The outside connection that started a row's root or a mission, which
+/// names it and keeps none of it: every connection's work is the operator's
+/// (PRD external-connections D-12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ToolWorkSnapshot {
-    /// The tool's connection, by id (`AccessConnectionSnapshot::id`): a new
-    /// connection of the same name is another id, and takes none of this
-    /// work (D-40).
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ToolWork"))]
+pub struct ConnectionStarter {
+    /// The connection, by id (`AccessConnectionSnapshot::id`): a new
+    /// connection of the same name is another id (D-40).
     pub connection: String,
-    /// The name the tool connected with, which the pane head writes.
+    /// The name the connection had, which the rows write.
     pub name: String,
-    /// The bot keeps the work now: its connection stands in own mode. A bot
-    /// of the whole Hide works as the operator, so its work is the
-    /// operator's and this names it as the starter only. Read from the
-    /// connection list on every projection, never stored, so all mode, a
-    /// disconnect or a leave hands the work to the operator at once and own
-    /// mode takes it back (D-14, D-40, mission-87).
-    pub owns: bool,
+}
+
+/// A Hide Bot thread a press opens: its number and its bot, whose face and
+/// name the thing pressed wears, such as a mission's thread Conductor
+/// (`ConductorView::thread`, PRD bot-thread-conductor D-15).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct BotThreadRef {
+    /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
+    /// as a thread row leaves it out (`DeskThreadRow::bot`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// The thread's number.
+    pub thread: u64,
+}
+
+/// The Hide Bot thread that owns a row (mission-150): the one relation every
+/// rule about a thread's sessions reads, laid by `Runtime::lay_bot_work`
+/// from the ledger's parent chain while Hide Bot is
+/// on, never from a name. Its methods are the decisions; no reader compares
+/// its parts on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "HideAiBotOwner"))]
+pub struct BotOwner {
+    /// The thread's number.
+    pub thread: u64,
+    /// The thread's bot; absent for the default bot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+}
+
+impl BotOwner {
+    /// Thread `thread` keeps the row: the one rule that lets that thread's
+    /// agent type into the row's prompt (D-34).
+    pub fn kept_by(&self, thread: u64) -> bool {
+        self.thread == thread
+    }
+}
+
+#[cfg(test)]
+impl BotOwner {
+    /// Work thread `thread` of the default bot keeps.
+    pub(crate) fn kept(thread: u64) -> Self {
+        Self { thread, bot: None }
+    }
 }
 
 /// The home's turn: the operator is to act on the work the agent did
 /// (D-14). The agent's own question, approval or block is the row's demand,
 /// not this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HomeTurn {
     /// The pull request is open, ready, passing or unchecked, and nobody
@@ -1168,9 +1331,10 @@ pub enum HomeTurn {
     BranchReady,
 }
 
-/// A checkout Hide made for an agent Hide AI started, or for one an external
-/// tool started while the tool keeps its work.
+/// A checkout Hide made for an agent Hide AI started, or for one a full
+/// connection started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "HideAiCheckout"))]
 pub struct HideAiCheckoutSnapshot {
     pub device_id: String,
     pub path: String,
@@ -1185,6 +1349,7 @@ pub struct HideAiCheckoutSnapshot {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "InactiveProjectGroup"))]
 pub struct InactiveProjectGroupSnapshot {
     pub device_id: String,
     pub expanded: bool,
@@ -1193,6 +1358,7 @@ pub struct InactiveProjectGroupSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Device"))]
 pub struct DeviceSnapshot {
     pub agent_scope: crate::agent_state::Scope,
     pub id: String,
@@ -1209,8 +1375,8 @@ pub struct DeviceSnapshot {
     /// carries; `None` while it is.
     pub message: Option<String>,
     /// Why an SSH device's last attempt did not connect, as its row draws
-    /// it ([`DeviceProblem`]); `None` while it is ready or connecting.
-    pub problem: Option<String>,
+    /// it; `None` while it is ready or connecting.
+    pub problem: Option<DeviceProblem>,
     /// What the device's connection attempt waits on from the operator now
     /// (B4, B6, B9, B11, B12, B27); `None` when it waits on nothing.
     pub sign_in: Option<DeviceSignInSnapshot>,
@@ -1253,9 +1419,9 @@ pub struct DeviceSnapshot {
     pub switched: bool,
 }
 
-/// The steps of a device's switch, in the order hided runs them
-/// (`contracts/snapshot-wire-enums.json`: `device_switch_step`).
+/// The steps of a device's switch, in the order hided runs them.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceSwitchStep {
     /// The machine is read for the rule every switch passes.
@@ -1271,10 +1437,10 @@ pub enum DeviceSwitchStep {
     Projects,
 }
 
-/// Why the kit does not run on a machine at all, as a code the web words
-/// (`contracts/snapshot-wire-enums.json`: `kit_unavailable`); what went wrong
+/// Why the kit does not run on a machine at all, as a code the web words; what went wrong
 /// in the operator's terms goes to the `kit.unavailable` diagnostic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KitUnavailable {
     /// This daemon is not running from the installed app, so it installs
@@ -1307,6 +1473,7 @@ impl KitUnavailable {
 
 /// One machine's install kit as Settings shows it (PRD device-parity B7, B8).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Kit"))]
 pub struct KitSnapshot {
     /// Why the kit does not run on this machine at all: a daemon outside the
     /// app, a device with no consent or an unsupported platform. The parts
@@ -1382,10 +1549,17 @@ pub struct KitSnapshot {
     /// session of the cell's column that was running when the change landed
     /// still is.
     pub store_new_session: Vec<StoreCellRef>,
+    /// The agents definition files add that the machine's record keeps
+    /// switched off (`hide_kit::KitReport::added_off`), which Hide Bot reads
+    /// on the core's own machine; a screen reads each one's switch from
+    /// `status.agent_definitions.added`.
+    #[serde(skip)]
+    pub added_off: Vec<String>,
 }
 
 /// One cell of the store's table: an item and a column of its kind.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct StoreCellRef {
     pub item: String,
     pub column: String,
@@ -1398,6 +1572,7 @@ pub struct StoreCellRef {
 /// never reached the store; `refused` retains its cause and log sentence. A request from the screen
 /// and one from `hide skill` / `hide mcp` each find their own by id.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct StoreAnswer {
     pub request_id: String,
     pub device_id: String,
@@ -1411,6 +1586,7 @@ pub struct StoreAnswer {
 /// A machine's agent profiles: what its node lists, never a variable's
 /// value, each with its pieces as the kit last judged them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MachineAgentProfiles"))]
 pub struct ProfilesSnapshot {
     pub state: ProfilesState,
     /// The list's version, which a change names (`ProfileApply`).
@@ -1421,10 +1597,11 @@ pub struct ProfilesSnapshot {
     pub defaults: BTreeMap<String, String>,
 }
 
-/// Whether the machine's profiles could be read
-/// (`contracts/snapshot-wire-enums.json`: `profiles_state`).
+/// Whether the machine's profiles could be read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AgentProfilesState"))]
 pub enum ProfilesState {
     Listed,
     /// The machine's node predates profiles: only each agent's built-in
@@ -1436,6 +1613,7 @@ pub enum ProfilesState {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentProfileWire"))]
 pub struct ProfileSnapshot {
     pub id: String,
     /// The agent's id.
@@ -1481,12 +1659,19 @@ pub struct ProfileSnapshot {
     /// (`ListedProfile::account_variables`); the shell does not see them.
     #[serde(skip)]
     pub account_variables: Vec<(String, String)>,
+    /// Its program starts with words before the agent's arguments on its
+    /// machine (`ListedProfile::program_words`): a bot's agent that takes
+    /// its program as one file cannot run it (mission-132). The shell reads
+    /// the judgment, not this.
+    #[serde(skip)]
+    pub program_words: bool,
 }
 
-/// Where a profile's pieces are (`contracts/snapshot-wire-enums.json`:
-/// `profile_install`).
+/// Where a profile's pieces are.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AgentProfileInstall"))]
 pub enum ProfileInstall {
     /// The agent's default account: its pieces are the agent's own row.
     Default,
@@ -1549,6 +1734,7 @@ impl ProfilesSnapshot {
                     startable: !profile.removing,
                     account_key: profile.account_key.clone(),
                     account_variables: profile.account_variables.clone(),
+                    program_words: profile.program_words,
                 })
                 .collect(),
             defaults: list
@@ -1658,6 +1844,7 @@ impl ProfilesSnapshot {
 /// Why a machine's kit pass stopped, as the screen words it (`hide_kit::KitRefusal`
 /// without its detail, which stays in the log).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitRefusal"))]
 pub struct KitRefusalSnapshot {
     pub cause: hide_kit::RefusalCause,
     /// The folder or file at fault, as that machine spells it.
@@ -1683,6 +1870,7 @@ impl From<&hide_kit::KitRefusal> for KitRefusalSnapshot {
 /// Why a kit read did not come back with a report. A code, never the call's
 /// own words (the words go to the diagnostic log).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KitCheckFailure {
     /// The call to the machine's helper ended without a report.
@@ -1692,7 +1880,9 @@ pub enum KitCheckFailure {
 /// The outcome of the operator's request to turn Codex's shared server off on
 /// one machine. A failure carries a code, never the command's own words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "CodexDaemonOff"))]
 pub enum CodexDaemonOffSnapshot {
     Pending,
     Done,
@@ -1702,6 +1892,7 @@ pub enum CodexDaemonOffSnapshot {
 pub use hide_kit::CodexDaemonOffFailure;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitComponent"))]
 pub struct KitComponentSnapshot {
     pub id: hide_kit::ComponentId,
     pub label: String,
@@ -1732,6 +1923,7 @@ pub fn reinstall_repairs(
 /// One thing Reinstall repairs on a machine, as its row names it
 /// ([`KitSnapshot::problems`]).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitProblem"))]
 pub struct KitProblemSnapshot {
     pub label: String,
     pub state: hide_kit::ComponentState,
@@ -1741,6 +1933,7 @@ pub struct KitProblemSnapshot {
 
 /// One agent on one machine: its switch, and what Hide put there for it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitAgent"))]
 pub struct KitAgentSnapshot {
     pub id: String,
     pub label: String,
@@ -1775,6 +1968,7 @@ pub struct KitAgentSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct KitFeatureSnapshot {
     pub id: hide_kit::Feature,
     pub supported: bool,
@@ -1794,6 +1988,7 @@ impl KitAgentSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "KitPiece"))]
 pub struct KitPieceSnapshot {
     pub state: hide_kit::ComponentState,
     /// As [`KitComponentSnapshot::why`].
@@ -1912,6 +2107,7 @@ impl KitSnapshot {
             profiles: None,
             store: report.store.clone(),
             store_new_session: Vec::new(),
+            added_off: report.added_off.clone(),
         };
         snapshot.judge_reinstall();
         snapshot
@@ -2028,13 +2224,41 @@ impl KitSnapshot {
     }
 }
 
+/// Whether the operator allowed Hide's helper on a device.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HostConsentState {
+    /// The daemon's own machine.
+    ThisMachine,
+    #[default]
+    None,
+    Granted,
+    /// The consent covers an older scope.
+    Outdated,
+}
+
+/// Where the link to a machine's node stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceHostState {
+    Ready,
+    Connecting,
+    #[default]
+    NotAllowed,
+    IdentityChanged,
+    /// This build cannot serve the device.
+    Unsupported,
+    Unavailable,
+}
+
 /// A device's file host as the operator reads it in Settings and wherever a
 /// file or Git action needs it (PRD S5.5 B36, B50-B52).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceHost"))]
 pub struct DeviceHostSnapshot {
-    /// `this_machine` for the daemon's own machine; for a device `none`,
-    /// `granted`, or `outdated` when the consent covers an older scope.
-    pub consent: String,
+    pub consent: HostConsentState,
     /// The install root the consent names or would name. On this machine's
     /// row it is the root a new device consent would name, so the add form
     /// can say where the helper goes before the operator agrees.
@@ -2046,9 +2270,7 @@ pub struct DeviceHostSnapshot {
     /// `user@host:port (SHA256:...)` the consent is bound to, once bound.
     pub bound_identity: Option<String>,
     pub granted_at_unix_ms: Option<u64>,
-    /// `ready`, `connecting`, `not_allowed`, `identity_changed`,
-    /// `unsupported` (this build cannot serve the device) or `unavailable`.
-    pub state: String,
+    pub state: DeviceHostState,
     pub message: Option<String>,
     /// `macos aarch64` as the helper reported it.
     pub platform: Option<String>,
@@ -2071,13 +2293,16 @@ pub struct DeviceHostSnapshot {
 ///
 /// [`SshProblem::action`]: hide_node_link::device::SshProblem::action
 /// [`SshProblem`]: hide_node_link::device::SshProblem
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum DeviceProblem {
     SignInNeeded,
     SignInRefused,
     HostKeyChanged,
     CannotConnect,
     SshMissing,
+    #[serde(rename = "openssh_old")]
     OpenSshOld,
     Unsupported,
     HideUpdated,
@@ -2112,18 +2337,9 @@ impl DeviceProblem {
         matches!(code, 4551 | 1260).then_some(Self::WindowsNotStarted)
     }
 
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::SignInNeeded => "sign_in_needed",
-            Self::SignInRefused => "sign_in_refused",
-            Self::HostKeyChanged => "host_key_changed",
-            Self::CannotConnect => "cannot_connect",
-            Self::SshMissing => "ssh_missing",
-            Self::OpenSshOld => "openssh_old",
-            Self::Unsupported => "unsupported",
-            Self::HideUpdated => "hide_updated",
-            Self::WindowsNotStarted => "windows_not_started",
-        }
+    /// Its word on the wire, for a log line.
+    pub fn code(self) -> String {
+        crate::schema::word(self)
     }
 }
 
@@ -2133,6 +2349,7 @@ pub type DeviceSignInSnapshot = hide_node_link::device::ShownSignIn;
 /// One staged connection test of an SSH device: SSH, authentication,
 /// protocol, PTY and Git, each with the host's answer.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceTest"))]
 pub struct DeviceTestSnapshot {
     /// `running`, `passed` or `failed`.
     pub state: String,
@@ -2141,6 +2358,7 @@ pub struct DeviceTestSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceTestStage"))]
 pub struct DeviceTestStageSnapshot {
     pub stage: String,
     /// `pending`, `passed` or `failed`.
@@ -2156,6 +2374,7 @@ fn is_zero_u32(value: &u32) -> bool {
 /// rather than as words, so each shell, the bell and the phone say it in
 /// their own language (hide-plan B14).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "cause", rename_all = "snake_case")]
 pub enum AskSubject {
     /// The agent's proposed plan of `steps` steps waits for the operator's
@@ -2214,6 +2433,33 @@ pub enum AskSubject {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote: Option<String>,
     },
+    /// The agent rests without answering the question a child it delegated
+    /// waits on, the child's title (`escalation::lay_unanswered`): who did
+    /// not do what. With its own question leading, the operator opens the
+    /// agent to have it answer; `answer_here` says the ask is the child's
+    /// raised question, which opens the child, where the operator answers.
+    ChildUnanswered {
+        child: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answer_here: bool,
+    },
+    /// The agent stopped on a screen only a person ends, which the rule
+    /// its screen matched names (`hide_screen_rules::Asks`): another
+    /// account's session, a send it refused, a usage limit, a sign-in or the
+    /// question whether to trust its folder. It stands while that screen
+    /// holds the row, ahead of the label's sentence about the turn before.
+    Screen {
+        asks: hide_agent_adapter::definition::Asks,
+    },
+}
+
+impl AskSubject {
+    /// Whether the core laid this as a question of its own on the row. Only
+    /// `ChildUnanswered` is not: it words the agent's own question, which
+    /// stays the row's demand wherever a surface reads the demand itself.
+    pub fn is_laid(&self) -> bool {
+        !matches!(self, Self::ChildUnanswered { .. })
+    }
 }
 
 /// The questions a row's session put to the operator that still wait, as
@@ -2221,6 +2467,7 @@ pub enum AskSubject {
 /// the row's `?N`, the pane's mark and the turn card draw, and the session
 /// 무시하기 names (docs/status-model.md, A question still waiting).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OpenAsks"))]
 pub struct OpenAsksSnapshot {
     pub session: crate::links::ledger::SessionIdentity,
     pub items: Vec<OpenAskSnapshot>,
@@ -2249,6 +2496,7 @@ pub(crate) fn open_ask_id(session: &crate::links::ledger::SessionIdentity, id: &
 
 /// One question that still waits on the operator.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OpenAsk"))]
 pub struct OpenAskSnapshot {
     /// The record's id for it, which 무시하기 names.
     pub id: String,
@@ -2263,6 +2511,7 @@ pub struct OpenAskSnapshot {
 
 /// A person's turn a row's own agent declared, as the row carries it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeclaredHumanTurn"))]
 pub struct DeclaredHumanTurn {
     /// The declaration Done settles.
     pub id: String,
@@ -2290,6 +2539,7 @@ impl DeclaredHumanTurn {
 /// on the agent that declared it and on its lineage root, never on a
 /// parent between them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct HumanTurnLead {
     /// The declaration Done settles.
     pub id: String,
@@ -2316,7 +2566,9 @@ pub struct HumanTurnLead {
 /// projected row, not yet stamped, is the same row as the stamped one it
 /// replaces, so no comparison reads a stamp as a change.
 #[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(transparent)]
+#[cfg_attr(test, schemars(inline))]
 pub struct Derived<T>(pub T);
 
 impl<T> PartialEq for Derived<T> {
@@ -2329,6 +2581,7 @@ impl<T> Eq for Derived<T> {}
 
 /// Whether the pane's agent has a conversation reader and a usable session reference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadCapability {
     None,
@@ -2346,6 +2599,7 @@ pub enum ThreadCapability {
 /// Everything below `unread` is derived here so the shell only draws (design
 /// rule 4).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRow"))]
 pub struct SidebarAgentSnapshot {
     /// From the session reader boundary, for this machine and connected devices alike.
     pub thread_capability: ThreadCapability,
@@ -2365,6 +2619,7 @@ pub struct SidebarAgentSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_summary: Option<String>,
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) record_metadata: Option<crate::links::ledger::SessionMetadata>,
     /// A delayed telemetry read leaves the last confirmed read fingerprint intact.
     #[serde(skip)]
@@ -2376,6 +2631,7 @@ pub struct SidebarAgentSnapshot {
     pub(crate) start: crate::agent_state::AgentStart,
     /// Raw engine session bound to destructive close approval, never a label fallback.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub close_session: Option<crate::sidebar::SessionAgentSessionPayload>,
     pub state: crate::agent_state::RowState,
     pub resolved: Option<crate::agent_state::sessions::Resolution>,
@@ -2439,6 +2695,7 @@ pub struct SidebarAgentSnapshot {
     /// The label line of the most recently changed working descendant, the
     /// Sessions line of a root waiting on its children (PRD B31).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub descendant_line: Option<String>,
     pub id: String,
     /// The name someone gave the agent (`hide agent spawn --name`), which ⌘K
@@ -2452,12 +2709,14 @@ pub struct SidebarAgentSnapshot {
     /// which a pane's launch record is matched by (`runtime::agent_choice`).
     /// Never on the wire.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub started_name: Option<String>,
     /// What this pane declares about the agent it was forked from: the
     /// source's pane and the digest of the session it hosted
     /// (`wire::fork_declaration`). A fork is the operator's root, so this is
     /// provenance and never enters ownership.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub declared_fork: Option<(String, Option<String>)>,
     /// Present on a pane Hide's Fork agent made, after its title on every
     /// row and header that draws the fork mark
@@ -2485,6 +2744,7 @@ pub struct SidebarAgentSnapshot {
     /// opened agent can be stopped while it waits for its first instruction;
     /// that ready state is not a completion and must not appear as Done.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub completed: bool,
     /// Whether this pane has changed since the operator last had it focused.
     /// Owned by Hide per pane, never by a tab-scoped seen.
@@ -2521,9 +2781,11 @@ pub struct SidebarAgentSnapshot {
     pub profile: Option<String>,
     /// The label's one-line progress sentence (`labels`).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub progress: Option<String>,
     /// The one action the operator is being asked for, at most 40 characters.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub expected_reply: Option<String>,
     /// Derived: the row's second line, chosen by the group from the three
     /// sentences above (PRD D-06). `None` draws no sentence.
@@ -2635,6 +2897,7 @@ pub struct SidebarAgentSnapshot {
     /// hours from, because a relaunch moves no line of
     /// the conversation. `None` until a session read proves one.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub last_conversation_at_unix_ms: Option<u64>,
     /// The ordering key: `changed_at_unix_ms` as thirteen digits when the
     /// core has it, otherwise the engine's state change sequence zero-padded.
@@ -2642,6 +2905,7 @@ pub struct SidebarAgentSnapshot {
     /// The engine's own state change sequence, one of the three inputs to a pane's
     /// read record.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub state_change_seq: Option<u64>,
     /// The conversation id this agent is running, kept only when the engine recorded
     /// the session as an id. A session recorded as a path is dropped here,
@@ -2662,20 +2926,25 @@ pub struct SidebarAgentSnapshot {
     /// pane is a root rather than a child of whoever the pane's last agent
     /// was spawned by.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub spawned_from_pane_id: Option<String>,
     /// The exact pane token before device scoping. It lets a disconnected
     /// cross-device parent resolve again when its machine reconnects.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub declared_parent_pane_id: Option<String>,
     /// The stable machine identity recorded for a cross-device parent.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub spawned_from_machine_id: Option<String>,
     /// The digest of the parent's session the declaration was written for.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub declared_parent_session: Option<String>,
     /// The digest of the session this pane's agent runs now, which a child's
     /// declaration is compared with when this row is its parent.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub lineage_session: Option<String>,
     /// Why the provider refused the turn this row's own session last ended,
     /// as its hook said it (`agent_hooks::facts::TurnRefused`); none for any
@@ -2686,6 +2955,7 @@ pub struct SidebarAgentSnapshot {
     /// which run of the engine a saved `state_change_seq` for this pane can be
     /// compared on.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub server_mark: Option<String>,
     /// Ownership, derived from the lineage alone: a root is the operator's own
     /// work, a descendant is work the root delegated. It is the fourth derived
@@ -2739,11 +3009,13 @@ pub struct SidebarAgentSnapshot {
     /// session just printed whose read has not landed (`AgentWait::Checks`).
     /// Laid before the lineage (`Runtime::lay_checks`); the line names it.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub checks_wait: Option<u32>,
     /// The checks this row waited on finished in its current state, and how
     /// (docs/status-model.md, A quiet row that waits). It is part of the read
     /// fingerprint, so the end turns the row unread once.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub checks_ended: Option<ChecksEnded>,
     /// The background tasks a finished turn left running, which its line
     /// names (status-marks D-19); 0 on any other row.
@@ -2788,33 +3060,46 @@ pub struct SidebarAgentSnapshot {
     /// How many of the replies this row awaits are still being made
     /// (`axes.rs::answer_in_progress`), decided on the lineage pass.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub replies_in_progress: u32,
     /// The lineage's half of a children wait: a root, quiet itself, with work
     /// moving on below it. Whether it waits on them is decided with the read
     /// axis (`axes.rs::settle_wait`).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub children_moving: bool,
     /// The lineage's answer for the read rule: the row, a question the core
     /// laid on it set aside, rests on work still in progress after its turn
     /// ended (`axes.rs::rests_on_work`), so a read question stays read over
     /// that turn (`axes.rs::record_covers_turn`).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub rests_on_work: bool,
     /// What the row waits on for itself (`axes.rs::own_wait`), which is its
     /// wait whenever it does not wait on its children.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub own_wait: Option<AgentWait>,
     /// Whether the operator has not read the row's own turn, compared on its
     /// own fields only (`axes.rs::record_covers_turn`): a child finishing, a
     /// check ending or a person's turn turns the row unread and leaves this
     /// alone, and a record that cannot be compared leaves it false.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub own_unread: bool,
+    /// Whether that unread turn answers a request the operator made after
+    /// the row was last read, not one a child's letter woke it for
+    /// (`PaneReadRecord::operator_asked`): only such a turn, finished,
+    /// stands over the work still moving under the row (`axes.rs::settle_wait`).
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
+    pub answer_unread: bool,
     /// The demands and completions of this row's live descendants, keyed by
     /// the descendant pane. It is what the read record compares against, so
     /// a descendant asking or finishing turns this row unread the same way
     /// its own state change would (PRD B5, B6, D-03).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub descendant_signals: BTreeSet<DescendantSignal>,
     /// Tree-only presentation. The canonical agent list and its read axes stay flat.
     pub lineage_depth: usize,
@@ -2845,10 +3130,12 @@ pub struct SidebarAgentSnapshot {
     /// What the label worker read of this agent's session, which the request
     /// block is built from (PRD overview-request-view D-14).
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) row_facts: Option<crate::request_view::RowFacts>,
     /// What the agent's hook reported of its turn, carried to the turn alone
     /// (`agent_state::agent_turn`): the tasks its end listed as running.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) hook: crate::agent_state::agent_turn::Hook,
     /// Notification delivery waits for the final turn-end analysis; the
     /// visible row continues to follow its own activity and demand facts.
@@ -2861,6 +3148,7 @@ pub struct SidebarAgentSnapshot {
     /// `row_facts` present; the lineage pass decides from the recipients
     /// whether one of those answers is still being made.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) awaited_replies: Vec<AwaitedReply>,
     /// Hide AI started this agent (PRD hide-ai-origin-mark D-01). Set by the
     /// runtime from the coordination ledger, so a session read never makes
@@ -2875,21 +3163,16 @@ pub struct SidebarAgentSnapshot {
     /// for every other agent (`botStarter` in
     /// `contracts/hided-ws.schema.json`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool: Option<ToolWorkSnapshot>,
-    /// The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26,
-    /// D-33): a session the thread started under itself, or one delegated
-    /// below it, unless it or a session above it conducts a mission (D-39).
-    /// The thread answers what the row asks first, so nothing on the row
-    /// calls the operator; the thread's own Needs You line does when it
-    /// must (`DeskThreadAskKind::Session`). Set by the runtime from the
-    /// coordination ledger, so a session read never makes it; absent for
-    /// every other row.
+    pub tool: Option<ConnectionStarter>,
+    /// The Hide Bot thread that owns this row and how (`BotOwner`); absent
+    /// for every other row, and for every row while Hide Bot is off or once
+    /// the thread left, when they are the operator's own again.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot_thread: Option<u64>,
+    pub bot_owner: Option<BotOwner>,
     /// The operator's own lists leave this row out
-    /// (`agent_state::listed_for_operator`): work Hide AI's home or an
-    /// external tool keeps, while it asks nothing of the operator. Written
-    /// with the group, so a wire reader (the phone) follows the core's one
+    /// (`agent_state::listed_for_operator`): work Hide AI's home, an
+    /// external tool or a Hide Bot thread keeps, while it asks nothing of
+    /// the operator. Written with the group, so a wire reader (the phone) follows the core's one
     /// decision instead of making its own; absent while the row is listed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unlisted: bool,
@@ -2903,6 +3186,7 @@ pub struct SidebarAgentSnapshot {
     /// the runtime from the View layouts before the lineage, never by a
     /// session read; a delegated row hands them up as descendant signals.
     #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub(crate) unseen_views: Vec<UnseenViewFact>,
     /// `볼 것` on an operator's own row: what its line names and what a press
     /// brings forward (D-05, D-14). Absent on every other row.
@@ -2928,6 +3212,7 @@ pub(crate) struct UnseenViewFact {
 /// What an operator's row says about the Views it opened that they have not
 /// seen: the newest, named and pressed, and how many there are (D-14).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LookAt"))]
 pub struct LookSnapshot {
     /// The group the row would be in with nothing to look at, which tells
     /// the notifications whether the row asks something of its own or only
@@ -2940,11 +3225,23 @@ pub struct LookSnapshot {
     pub checkout_id: Option<String>,
 }
 
+/// Where a sleeping agent stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AgentSleepState"))]
+pub enum SleepState {
+    Sleeping,
+    Waking,
+    /// The last wake failed.
+    Failed,
+}
+
 /// What a sleeping agent's row and pane say about it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentSleep"))]
 pub struct AgentSleepSnapshot {
-    /// `sleeping`, `waking` or `failed`.
-    pub state: String,
+    pub state: SleepState,
     /// Why the last wake failed, in the operator's words; only on `failed`.
     pub reason: Option<String>,
     /// When the agent last changed state before it slept, for "Resuming the
@@ -2963,15 +3260,16 @@ pub struct AgentSleepSnapshot {
 
 /// Whether the pane menu's Sleep agent can run now, and why not (PRD B15).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentSleepAction"))]
 pub struct AgentSleepActionSnapshot {
     pub available: bool,
     pub reason: Option<AgentActionRefusal>,
 }
 
 /// Why the pane menu's Sleep agent or Fork cannot run now, as a code the web
-/// words (`contracts/snapshot-wire-enums.json`: `agent_action_refusal`); the
-/// English `detail` is for the log and a refused request's diagnostic.
+/// words; the English `detail` is for the log and a refused request's diagnostic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActionRefusal {
     /// This agent's reader cannot sleep it.
@@ -3002,6 +3300,7 @@ impl AgentActionRefusal {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Workspace"))]
 pub struct WorkspaceSnapshot {
     pub agent_scope: crate::agent_state::Scope,
     pub home_issues: crate::issues::ProjectIssuesSnapshot,
@@ -3053,10 +3352,9 @@ pub struct WorkspaceSnapshot {
     /// (D-07), so an unregistered workspace is never pinned.
     #[serde(default)]
     pub pinned: bool,
-    /// The core keeps this project off every list (the sidebar, the phone,
-    /// the project picker): an automation's own folder, registered only so
-    /// its runs can start there (PRD automations D-08, B30). Absent while
-    /// false.
+    /// The sidebar, phone and project picker omit internal workspaces
+    /// for automation runs and workers in a bot's own folder. Absent
+    /// while false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unlisted: bool,
     pub checkouts: Vec<CheckoutSnapshot>,
@@ -3089,6 +3387,7 @@ pub struct WorkspaceSnapshot {
 /// What a project's agents are doing, decided by the core so the shell only
 /// draws it (`project_context::agent_presence`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectAgentPresence"))]
 pub struct ProjectAgentPresenceSnapshot {
     /// An awake agent here draws a mark (turn, going, waiting, done or unread);
     /// quiet, sleeping or no agents leave it false.
@@ -3102,6 +3401,7 @@ pub struct ProjectAgentPresenceSnapshot {
 /// asleep, and stays open once the operator opens it until an agent wakes
 /// (the `asleep/<project>` key of `session_open_folds`, D-19).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ProjectAsleepSnapshot {
     /// When the most recent of its agents fell asleep, in Unix milliseconds.
     pub since_unix_ms: u64,
@@ -3114,6 +3414,7 @@ pub struct ProjectAsleepSnapshot {
 /// says the Projects tab's sweep is measuring it now and `queued` that it
 /// will (PRD overview-device-tasks B53), both drawn over the last size.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectDisk"))]
 pub struct ProjectDiskSnapshot {
     pub total_bytes: Option<u64>,
     pub unavailable_reason: Option<String>,
@@ -3141,6 +3442,7 @@ pub struct ProjectDiskSnapshot {
 /// A project's allocated bytes by layer: the sum over its checkouts, and the
 /// shared Git directory on its own.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectDiskLayers"))]
 pub struct ProjectDiskLayersSnapshot {
     pub build_cache: u64,
     pub dependencies: u64,
@@ -3157,6 +3459,7 @@ impl ProjectDiskSnapshot {
 
 /// The counts the project removal confirmation reads (D-10).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorkspaceRemovalGateSnapshot {
     pub pane_count: usize,
     /// Panes whose agent is currently working.
@@ -3164,6 +3467,7 @@ pub struct WorkspaceRemovalGateSnapshot {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct InactiveCheckoutGroupSnapshot {
     pub expanded: bool,
     /// IDs in the same recent-activity order as `WorkspaceSnapshot.checkouts`.
@@ -3171,6 +3475,7 @@ pub struct InactiveCheckoutGroupSnapshot {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionCheckoutFolds {
     pub empty: Vec<String>,
     /// Worktrees whose unresolved agents are all delegated children. They get
@@ -3185,6 +3490,7 @@ pub struct SessionCheckoutFolds {
 
 /// Agent counts and representative after Hide applies its pane-level read records.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CheckoutAgentSummary {
     pub representative_pane_id: Option<String>,
     pub needs_you: usize,
@@ -3202,6 +3508,7 @@ pub struct CheckoutAgentSummary {
 /// badge): the operator's turn, in progress, to read as finished, and to read
 /// otherwise. A quiet row draws no mark and is counted in none.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MarkCounts"))]
 pub struct MarkCountsSnapshot {
     pub turn: u32,
     pub going: u32,
@@ -3214,6 +3521,7 @@ pub struct MarkCountsSnapshot {
 /// The shell uses this only for presentation tone. Resolution stays here so
 /// every surface reads the same fallback order instead of reconstructing it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CheckoutPurposeOrigin {
     Token,
@@ -3223,12 +3531,14 @@ pub enum CheckoutPurposeOrigin {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Purpose"))]
 pub struct CheckoutPurposeSnapshot {
     pub text: String,
     pub origin: CheckoutPurposeOrigin,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Checkout"))]
 pub struct CheckoutSnapshot {
     pub agent_groups: Option<AgentGroupsSnapshot>,
     pub agent_scope: crate::agent_state::Scope,
@@ -3332,6 +3642,7 @@ pub struct CheckoutSnapshot {
 /// change on a keystroke, and the strip rides the revisioned navigator
 /// section, which must not be resent for every edited character.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StripTab"))]
 pub struct StripTabSnapshot {
     /// Strip-wide identity, unique across kinds.
     pub id: String,
@@ -3355,6 +3666,7 @@ pub struct StripTabSnapshot {
 
 /// The kinds of tab a strip holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StripTabKind {
     Engine,
@@ -3483,32 +3795,75 @@ pub fn display_tab_label(
         .unwrap_or_else(|| format!("Tab {}", automatic_number.unwrap_or(number)))
 }
 
-/// Sidebar names use only the operator's name, never a pane's automatic title.
+/// What a tab's sidebar line names itself by.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SidebarTabName"))]
+struct SidebarName<'a> {
+    focused_pane_id: &'a str,
+    manual_name: Option<&'a str>,
+    number: u32,
+    named_by_operator: bool,
+    program: Option<&'a str>,
+}
+
+/// Sidebar names use only the operator's name, never a pane's automatic title;
+/// `program` is what the focused pane runs in front of its shell, absent while
+/// the shell itself holds the terminal, so a tab with no agent can say what it
+/// runs (docs/ui-behavior/sidebar.md, the terminal tab line).
 fn sidebar_tab_naming<S: serde::Serializer>(
     naming: &TabNaming,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    #[derive(Serialize)]
-    struct SidebarName<'a> {
-        focused_pane_id: &'a str,
-        manual_name: Option<&'a str>,
-        number: u32,
-        named_by_operator: bool,
-    }
     SidebarName {
         focused_pane_id: &naming.focused_pane_id,
         manual_name: naming.manual_name(),
         number: naming.number,
         named_by_operator: naming.operator_name().is_some(),
+        program: naming
+            .processes
+            .get(&naming.focused_pane_id)
+            .map(String::as_str),
     }
     .serialize(serializer)
+}
+
+#[cfg(test)]
+mod sidebar_tab_naming_tests {
+    use super::TabNaming;
+    use serde::Serialize;
+
+    #[derive(Serialize)]
+    struct Sidebar(#[serde(serialize_with = "super::sidebar_tab_naming")] TabNaming);
+
+    fn sidebar(processes: &[(&str, &str)]) -> serde_json::Value {
+        serde_json::to_value(Sidebar(TabNaming {
+            focused_pane_id: "p1".into(),
+            number: 1,
+            processes: processes
+                .iter()
+                .map(|(pane, name)| ((*pane).into(), (*name).into()))
+                .collect(),
+            ..TabNaming::default()
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tab_line_names_what_its_focused_pane_runs_and_nothing_while_the_shell_waits() {
+        assert_eq!(sidebar(&[("p1", "node"), ("p2", "vim")])["program"], "node");
+        assert!(sidebar(&[("p2", "vim")])["program"].is_null());
+    }
 }
 
 /// One agent's turn as the core makes it, in one place
 /// (`agent_state::agent_turn`, `docs/adr/0064-one-turn-per-agent.md`): a
 /// screen draws whether the agent works, asks, waits or rests, the time a
 /// turn counts from and what it left, from this alone.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.turn`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RowTurn"))]
 pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
     /// What the agent asks while the phase is `asking`.
@@ -3549,6 +3904,17 @@ fn turn_unnumbered(number: &u64) -> bool {
     *number == 0
 }
 
+impl SidebarAgentSnapshot {
+    /// The digest (`engine::tokens::session_digest`) of the conversation the
+    /// engine reports this pane is running — the same form `Actor::session`
+    /// keeps for every agent kind, whether the engine names its session by an
+    /// id or by a file path. `None` when the engine has reported no session
+    /// for this pane yet.
+    pub(crate) fn session_digest(&self) -> Option<&str> {
+        self.lineage_session.as_deref()
+    }
+}
+
 #[cfg(test)]
 impl SidebarAgentSnapshot {
     /// Sets a hand-made row's activity with the turn phase the core shows
@@ -3568,6 +3934,7 @@ impl SidebarAgentSnapshot {
 #[derive(
     Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
 )]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnPhase {
     Working,
@@ -3584,6 +3951,7 @@ pub enum TurnPhase {
 
 /// What an asking agent asks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnAsk {
     /// A permission prompt or dialog holds the pane.
@@ -3594,6 +3962,7 @@ pub enum TurnAsk {
 
 /// What a waiting turn waits on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnWait {
     Background,
@@ -3604,6 +3973,7 @@ pub enum TurnWait {
 
 /// How a turn ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnEnd {
     Done,
@@ -3620,6 +3990,7 @@ pub enum TurnEnd {
 /// (`runtime::child_ends`): done, or stopped and why. A Hide Bot thread's
 /// line (`DeskItem::SessionEnd`) and a pane parent's Hide cell carry it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionEnd {
     Done,
@@ -3630,7 +4001,7 @@ pub enum SessionEnd {
     Error,
     /// The account's usage limit refused the turn.
     Limit,
-    /// Its program ended and its pane went with it.
+    /// Its program ended: its pane went with it, or stays as a shell.
     Exited,
 }
 
@@ -3649,6 +4020,7 @@ impl SessionEnd {
 
 /// The work a turn left running.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentWorkLeft"))]
 pub struct WorkLeft {
     pub background: u32,
     pub children: u32,
@@ -3657,6 +4029,7 @@ pub struct WorkLeft {
 
 /// Why a quiet row is waiting rather than finished or stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentWait {
     /// A live descendant is working, or stopped on a background task its
@@ -3697,6 +4070,7 @@ pub(crate) struct AwaitedReply {
 /// the word in the operator's language, and `english` is the word for output
 /// that is not a screen (the project context an agent reads).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentStatusCode {
     /// The agent stopped and named what stopped it (the label's `blocked`
@@ -3750,6 +4124,7 @@ impl AgentStatusCode {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TabAgent"))]
 pub struct TabAgentSnapshot {
     pub state: crate::agent_state::TabState,
     pub agent_kind: String,
@@ -3815,6 +4190,7 @@ pub fn next_tab_label<'a>(raw_labels: impl IntoIterator<Item = &'a str>) -> Stri
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Overlay"))]
 pub struct OverlaySnapshot {
     pub kind: Option<String>,
     pub title: Option<String>,
@@ -3823,6 +4199,7 @@ pub struct OverlaySnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "OverlayAction"))]
 pub struct OverlayActionSnapshot {
     pub id: String,
     pub label: String,
@@ -3865,25 +4242,52 @@ impl TabNaming {
     }
 }
 
+/// How a rename the shell asked for stands: a session's and a mission's are
+/// answered at once, a tab's waits for the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RenamePhase {
+    Pending,
+    Succeeded,
+    Failed,
+}
+
 /// The answer to the shell's last `session_rename`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionRename"))]
 pub struct SessionRenameSnapshot {
     pub request_id: String,
-    /// `succeeded` or `failed`; the reason goes to the diagnostic log.
-    pub phase: String,
+    /// The reason of a failed one goes to the diagnostic log.
+    pub phase: RenamePhase,
+}
+
+/// The answer to the shell's last `mission_rename` (with-hide/hide#3465).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionRename"))]
+pub struct MissionRenameSnapshot {
+    pub request_id: String,
+    pub phase: RenamePhase,
+    /// Why it failed, a refusal code the screen words
+    /// (`mission_title_invalid`, `mission_node_unknown`, `mission_unknown`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TabRename"))]
 pub struct TabRenameSnapshot {
     pub request_id: String,
     pub tab_id: String,
     pub label: String,
-    pub phase: String,
+    pub phase: RenamePhase,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Tab"))]
 pub struct TabSnapshot {
     #[serde(rename = "sidebar", serialize_with = "sidebar_tab_naming")]
+    #[cfg_attr(test, schemars(with = "SidebarName"))]
     pub naming: TabNaming,
     pub agent: Option<TabAgentSnapshot>,
     pub id: Option<String>,
@@ -3905,6 +4309,7 @@ pub struct TabSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneRow"))]
 pub struct PaneSnapshot {
     /// The machine the pane is on and the id that machine gives it, as on
     /// an agent row ([`SidebarAgentSnapshot::device_id`]).
@@ -3919,6 +4324,11 @@ pub struct PaneSnapshot {
     /// The engine could not restore this terminal. Never inferred from its cwd or agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_terminal_id: Option<String>,
+    /// With `failed_terminal_id`: the shell ended with a conversation still to
+    /// resume, which the pane keeps and Retry resumes. Absent for a terminal
+    /// that failed any other way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conversation_kept: bool,
     pub id: String,
     /// The three names a pane can be shown by, in the order the header prefers
     /// them. The core ships the ingredients rather than a chosen title so the
@@ -3965,6 +4375,7 @@ pub struct PaneSnapshot {
 
 /// Why a session is not connected to Hide.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneConnectionReason {
     /// Codex on its shared server runs its hooks there, not in the pane, so
@@ -3985,10 +4396,16 @@ pub enum PaneConnectionReason {
     /// whose read reports turns. Neither Settings nor Reopen fixes it; a new
     /// session does.
     SessionUnreadable,
+    /// The agent moved its conversation to its own background session,
+    /// outside the pane (Claude Code's `/bg` or `←`), so no letter reaches
+    /// it (with-hide/hide#4066). Resuming the session in the pane brings it
+    /// back; Reopen is not offered, since the background session runs on.
+    InBackground,
 }
 
 /// What a Reopen of a not connected pane is doing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PaneReopenSnapshot {
     Pending,
@@ -4000,6 +4417,7 @@ pub enum PaneReopenSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneReopenFailure {
     /// The engine or the agent could not start the session again.
@@ -4018,6 +4436,7 @@ pub enum PaneReopenFailure {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneConnection"))]
 pub struct PaneConnectionSnapshot {
     pub connected: bool,
     /// Whether the popover offers Reopen: false for a session that Reopen
@@ -4040,6 +4459,7 @@ pub struct PaneConnectionSnapshot {
 /// confirmed "this agent is working alone", and `instrumented: false` means
 /// Hide cannot see and says why (PRD B21, B23, B32).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneChildren"))]
 pub struct PaneChildrenSnapshot {
     pub instrumented: bool,
     /// The first matching reason from the fixed order, present exactly when
@@ -4074,6 +4494,7 @@ pub struct PaneChildrenSnapshot {
 /// One agent in a line of them: a pane header chip, a breadcrumb step's
 /// sibling, or an Overview worktree row's agent.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentChip"))]
 pub struct AgentChipSnapshot {
     pub tone: crate::agent_state::Tone,
     pub pane_id: String,
@@ -4105,6 +4526,7 @@ pub struct AgentChipSnapshot {
 /// badge that cannot say what a child is doing has nothing to claim, and the
 /// exclusion goes to the diagnostic log instead (PRD B7).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DescendantCounts"))]
 pub struct DescendantCountsSnapshot {
     pub error: u32,
     pub approval: u32,
@@ -4143,6 +4565,7 @@ pub type SubagentRowSnapshot = hide_node_link::panes::HookSubagent;
 /// that cannot observe one leaves it `None`, and `None` draws as unknown
 /// rather than as zero (PRD B24, B32, D-53).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SubagentCounts"))]
 pub struct SubagentCountsSnapshot {
     pub working: Option<u32>,
     pub done: Option<u32>,
@@ -4160,6 +4583,7 @@ impl SubagentCountsSnapshot {
 
 /// One step of a pane header's lineage breadcrumb.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LineageStep"))]
 pub struct LineageStepSnapshot {
     pub pane_id: String,
     pub label: String,
@@ -4189,6 +4613,7 @@ pub struct ListeningPortSnapshot {
 
 /// A reachable address for one observed TCP listener, before HTTP navigation.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ServerEndpointSnapshot {
     pub host: String,
     pub port: u16,
@@ -4199,6 +4624,7 @@ pub struct ServerEndpointSnapshot {
 /// that closed or moved on to another conversation leaves both absent, and
 /// the mark then names no pane and opens nothing.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ForkSource"))]
 pub struct ForkSourceSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane_id: Option<String>,
@@ -4216,6 +4642,7 @@ pub struct ForkSourceSnapshot {
 /// not yet, so the menu item that is drawn disabled can say why; an agent that
 /// cannot be forked at all, and a pane with no agent, carry neither.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFork"))]
 pub struct PaneForkSnapshot {
     pub available: bool,
     pub reason: Option<AgentActionRefusal>,
@@ -4225,6 +4652,7 @@ pub struct PaneForkSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Connection"))]
 pub struct ConnectionSnapshot {
     pub kind: String,
     pub state: String,
@@ -4232,7 +4660,9 @@ pub struct ConnectionSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "ConnectionSurface"))]
 pub enum Surface {
     Sidebar,
     Terminal,
@@ -4240,6 +4670,7 @@ pub enum Surface {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Focused"))]
 pub struct FocusedSnapshot {
     pub surface: Surface,
     pub pane_id: Option<String>,
@@ -4260,13 +4691,16 @@ pub struct FocusedSnapshot {
 /// refused it or found it already there, because the page is waiting on the
 /// answer, not on the move.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct OperatorFocusAck {
     pub client_id: String,
     pub sequence: u64,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "LayoutDirection"))]
 pub enum PaneLayoutDirection {
     Right,
     Down,
@@ -4278,6 +4712,7 @@ pub enum PaneLayoutDirection {
 /// menu's Fork agent to the side read `split_right`, and Agent Views' minimum
 /// beside a standing desk reads `min_width_px`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFloor"))]
 pub struct PaneFloorSnapshot {
     /// Each pane a split right is refused for, by its id, with why.
     pub split_right: BTreeMap<String, PaneFloorRefusal>,
@@ -4288,6 +4723,7 @@ pub struct PaneFloorSnapshot {
 
 /// Why a width-changing operation is refused by the pane floor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneFloorRefusal {
     /// A pane would hold fewer columns than the floor.
@@ -4297,6 +4733,7 @@ pub enum PaneFloorRefusal {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneLayout"))]
 pub struct PaneLayoutSnapshot {
     pub workspace_id: String,
     pub tab_id: String,
@@ -4326,7 +4763,9 @@ impl PaneLayoutSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "LayoutNode"))]
 pub enum PaneLayoutNodeSnapshot {
     Pane {
         pane_id: String,
@@ -4365,6 +4804,7 @@ pub struct TerminalSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "InputRequest"))]
 pub struct InputRequestSnapshot {
     pub request_id: String,
     pub state: InputRequestState,
@@ -4378,6 +4818,7 @@ pub struct InputRequestSnapshot {
 /// Where keys sent against a creation request stand: kept until the engine
 /// answers, following the pane the engine named, or dropped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestState {
     Pending,
@@ -4386,6 +4827,7 @@ pub enum InputRequestState {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TerminalPane"))]
 pub struct TerminalPaneSnapshot {
     pub pane_id: String,
     pub closed: bool,
@@ -4397,9 +4839,17 @@ pub struct TerminalPaneSnapshot {
     pub transport_last_attempt_at_unix_ms: Option<u64>,
     pub transport_exit_category: Option<String>,
     pub transport_retry_decision: String,
+    /// True while an operator-requested Retry on a failed pane is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retrying: bool,
+    /// Reason the last operator-requested Retry on a failed pane failed,
+    /// shown on the pane itself instead of a global error banner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorSnapshot {
     /// Every open document; with View areas (PRD S7) a tab's `preview` says
     /// whether every display of it is a preview.
@@ -4418,6 +4868,7 @@ pub struct EditorSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorOpeningSnapshot {
     pub workspace_id: String,
     pub checkout_id: String,
@@ -4425,6 +4876,7 @@ pub struct EditorOpeningSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorTabSnapshot {
     pub id: String,
     /// The machine the tab's checkout is on, read from `checkout_id` by the
@@ -4459,6 +4911,7 @@ pub struct EditorTabSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EditorTabKind {
     File,
@@ -4467,6 +4920,7 @@ pub enum EditorTabKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ArchiveDetailSnapshot {
     pub id: String,
     pub kind: String,
@@ -4477,6 +4931,7 @@ pub struct ArchiveDetailSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ArchiveEventSnapshot {
     pub source_offset: Option<u64>,
     pub role: String,
@@ -4492,6 +4947,7 @@ pub struct ArchiveEventSnapshot {
 
 /// Where the first-run agent choice stands (`ui_state.agent_onboarding`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentOnboarding {
     /// This Mac's kit record waits for the operator's answer.
@@ -4509,6 +4965,7 @@ pub const FIRST_RUN_VERSION: u32 = 1;
 /// (B6). It exists only on a Mac whose kit record waited for the first-run
 /// agent choice, so an existing install never sees the wizard (D-08).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct FirstRun {
     pub version: u32,
     pub step: FirstRunStep,
@@ -4516,6 +4973,7 @@ pub struct FirstRun {
 
 /// The wizard's steps in order; `Done` once the last was finished or skipped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FirstRunStep {
     /// Also a step an earlier build saved as `herdr`, which moved an older
@@ -4543,6 +5001,7 @@ impl FirstRunStep {
 /// Choices are independent of navigation: Back, reload and Help never redo
 /// an effect or restore the initial installed-agent defaults.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(default)]
 pub struct FirstRunChoices {
     pub agents: Option<Vec<String>>,
@@ -4553,9 +5012,25 @@ pub struct FirstRunChoices {
     pub project_device: Option<String>,
     pub project_form: FirstRunProjectForm,
     pub notifications_answered: bool,
+    /// The way of working the last step's picker chose, which only decides
+    /// where the wizard takes the operator first; none until a card is
+    /// pressed, and again after Back to the picker.
+    pub way: Option<FirstRunWay>,
+}
+
+/// The two ways the last step offers (operator decision 2026-12-09, Hide Bot
+/// thread 60): working in agents' terminals, or handing work to a bot in a
+/// thread. Neither turns the other off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FirstRunWay {
+    Terminal,
+    Bot,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(default)]
 pub struct FirstRunProjectForm {
     pub view: String,
@@ -4563,6 +5038,7 @@ pub struct FirstRunProjectForm {
         deserialize_with = "deserialize_first_run_url",
         serialize_with = "serialize_first_run_url"
     )]
+    #[cfg_attr(test, schemars(with = "String"))]
     pub url: String,
     pub parent: String,
     pub name: String,
@@ -4605,6 +5081,7 @@ fn serialize_first_run_url<S: serde::Serializer>(
 /// A screen whose one-line introduction shows on the first visit only
 /// (`ui_state.screen_intros_seen`, PRD first-run-onboarding B43).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenIntro {
     Factory,
@@ -4614,6 +5091,7 @@ pub enum ScreenIntro {
 /// operator's OS appearance live; Dark is the default so an update never
 /// brightens the screen on its own (web-design-system-reset D-14).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePreference {
     System,
@@ -4645,6 +5123,7 @@ impl ThemePreference {
 /// provider logo before its title (PRD agent-logo-view-mode D-02). Hidden is the
 /// quiet default, so an update never changes a screen on its own (D-03).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentLogoMode {
     Shown,
@@ -4675,6 +5154,7 @@ impl AgentLogoMode {
 /// narrow pane. Two lines give the request its own line; off draws no turn
 /// row, and an ask then rides the pane head as a mark.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PaneTurnRowMode {
     #[default]
@@ -4707,6 +5187,7 @@ impl PaneTurnRowMode {
 /// colors, Neutral the grey chrome. Hide is the default, including for a store
 /// written before the choice existed (hide-color-theme D-04).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ColorTheme {
     #[default]
@@ -4738,6 +5219,7 @@ impl ColorTheme {
 /// including for a store written before the choice existed (operator
 /// decision 2026-12-04).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LinkOpen {
     #[default]
@@ -4768,6 +5250,7 @@ impl LinkOpen {
 /// not always a row's `provider` (Antigravity's rows say `agy`); a new agent
 /// needs no change here.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionsProviderFilter {
     #[default]
@@ -4777,6 +5260,7 @@ pub enum SessionsProviderFilter {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Sessions"))]
 pub struct SessionsSnapshot {
     pub project_id: Option<String>,
     pub checkout_path: Option<String>,
@@ -4789,6 +5273,7 @@ pub struct SessionsSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionsRow"))]
 pub struct SessionRowSnapshot {
     pub id: String,
     pub provider: String,
@@ -4809,6 +5294,7 @@ pub struct SessionRowSnapshot {
 /// Project Memory on the wire: the Project a shell opened Memory for in its
 /// lane's Memory tool.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemorySection"))]
 pub struct MemorySnapshot {
     pub project: Option<ProjectMemorySnapshot>,
 }
@@ -4817,6 +5303,7 @@ pub struct MemorySnapshot {
 /// project-memory-v2 B20-B24): the switch, the cards, what analysis needs
 /// from the operator, and the card just forgotten with its Undo.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectMemory"))]
 pub struct ProjectMemorySnapshot {
     /// The catalog Project the shell named.
     pub workspace_id: String,
@@ -4838,6 +5325,7 @@ pub struct ProjectMemorySnapshot {
     pub evicted_through_unix_ms: Option<u64>,
     /// Live cards, the most recently changed first.
     #[serde(serialize_with = "serialize_memory_rows")]
+    #[cfg_attr(test, schemars(with = "Vec<MemoryRowSnapshot>"))]
     pub rows: Arc<Vec<MemoryRowSnapshot>>,
     /// What the operator is asked about (B28): cards suggested for a
     /// repository file, then promotions that ended without a pull request.
@@ -4865,6 +5353,7 @@ pub struct ProjectMemorySnapshot {
 
 /// One archived card of the Memory tab's archive list.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryArchivedSnapshot {
     pub number: u64,
     pub title: String,
@@ -4873,6 +5362,7 @@ pub struct MemoryArchivedSnapshot {
 
 /// Why a Project's Memory cannot be read.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum MemoryUnavailableSnapshot {
     /// The Project left the catalog.
@@ -4883,6 +5373,7 @@ pub enum MemoryUnavailableSnapshot {
 
 /// One card of a Project's Memory list (B21).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryRow"))]
 pub struct MemoryRowSnapshot {
     /// `m<number>` names it to agents (`hide memory show`) and to every
     /// Memory event.
@@ -4913,6 +5404,7 @@ pub struct MemoryRowSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryPromotionSnapshot {
     pub state: MemoryPromotionState,
     /// The durable attempt's start, never the time the shell first saw it.
@@ -4940,6 +5432,7 @@ pub struct MemoryPromotionSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryPromotionState {
     Running,
@@ -4964,6 +5457,7 @@ pub enum MemoryPromotionState {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryPromotionAgentSnapshot {
     pub name: String,
     /// The pane the agent runs in now, which the name jumps to; absent once
@@ -4976,6 +5470,7 @@ pub struct MemoryPromotionAgentSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryDocument"))]
 pub struct MemoryDocumentSnapshot {
     pub authority: hide_memory::DocumentAuthority,
     pub document: String,
@@ -5017,7 +5512,9 @@ impl From<&hide_memory::DocumentComparison> for MemoryDocumentSnapshot {
 
 /// One thing the Memory tab asks the operator (B28-B32).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MemoryQuestion"))]
 pub enum MemoryQuestionSnapshot {
     DocsDisagree {
         number: u64,
@@ -5062,6 +5559,7 @@ impl MemoryQuestionSnapshot {
 
 /// Why a failed promotion's agent never started, as its spawn answered.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryStartFailure {
     pub code: MemoryStartFailureCode,
     /// The last line the new pane's shell showed for `shell_starting`, at
@@ -5072,6 +5570,7 @@ pub struct MemoryStartFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryStartFailureCode {
     /// The new pane's shell stopped in its startup files (a question).
@@ -5122,6 +5621,7 @@ impl MemoryStartFailure {
 /// What a card is; the same words the extraction and `hide memory show`
 /// use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryCardKind {
     Rule,
@@ -5133,6 +5633,7 @@ pub enum MemoryCardKind {
 
 /// One card in full, as a row expanded in place shows it (B19, B21).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryCard"))]
 pub struct MemoryCardSnapshot {
     pub number: u64,
     pub body: String,
@@ -5151,6 +5652,7 @@ pub struct MemoryCardSnapshot {
 
 /// One row of a card's change history (B21, B34).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryChange"))]
 pub struct MemoryChangeSnapshot {
     /// What `memory_action` `undo_change` names.
     pub id: u64,
@@ -5163,9 +5665,11 @@ pub struct MemoryChangeSnapshot {
     pub undo_blocked: Option<MemoryUndoBlocked>,
 }
 
-/// What one change did (`memory_change_kind`).
+/// What one change did.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MemoryChangeKind"))]
 pub enum MemoryChange {
     Stale,
     Archive,
@@ -5200,8 +5704,9 @@ impl MemoryChange {
     }
 }
 
-/// Why a change cannot be taken back (`memory_undo_blocked`).
+/// Why a change cannot be taken back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryUndoBlocked {
     /// A later aging move replaced it; that one is taken back instead.
@@ -5227,6 +5732,7 @@ impl MemoryUndoBlocked {
 
 /// Where a card came from: one event of one session.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemorySourceSnapshot {
     /// The runtime's name as the screens write it (`Claude Code`).
     pub provider_label: String,
@@ -5237,6 +5743,7 @@ pub struct MemorySourceSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemoryPreviousSnapshot {
     pub body: String,
     /// When the current text replaced it.
@@ -5245,6 +5752,7 @@ pub struct MemoryPreviousSnapshot {
 
 /// The cards a `memory_search` matched, best first.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MemorySearchSnapshot {
     pub query: String,
     pub numbers: Vec<u64>,
@@ -5253,6 +5761,7 @@ pub struct MemorySearchSnapshot {
 /// What a Project's Memory analysis shows the operator (B23, D-27). A
 /// failure the operator cannot act on is logged and never shown.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryAnalysisState {
     #[default]
@@ -5267,6 +5776,7 @@ pub enum MemoryAnalysisState {
 
 /// One operator action on a Project's Memory (`memory_action`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryAction {
     Enable,
@@ -5322,6 +5832,7 @@ fn serialize_memory_rows<S: serde::Serializer>(
 pub use hide_node_link::document::DocumentKind;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorDocumentSnapshot {
     pub path: String,
     pub language: Option<String>,
@@ -5340,22 +5851,37 @@ pub struct EditorDocumentSnapshot {
     pub save: Option<EditorSaveSnapshot>,
 }
 
+/// Where a save stands. An unknown save blocks the next one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EditorSaveState {
+    /// It runs; a newer draft may wait behind it.
+    Saving,
+    /// It waits for the device's helper to finish connecting.
+    Waiting,
+    /// The answer was lost and the file has not been read back yet.
+    Unknown,
+    /// An unknown save is being read back.
+    Checking,
+    /// The last save was refused or never sent.
+    Refused,
+    /// An unknown save was read back unchanged: it has not reached the file
+    /// yet and may still, so it is not called unsaved.
+    NotApplied,
+}
+
 /// A save in progress, or one whose answer was lost (PRD S5.5 B14).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorSaveSnapshot {
-    /// `saving` while it runs (a newer draft may wait behind it), `waiting`
-    /// while it waits for the device's helper to finish connecting, `unknown`
-    /// when the answer was lost and the file has not been read back yet, and
-    /// `checking` while it is read back. An unknown save blocks the next one.
-    /// `refused` when the last save was refused or never sent, and
-    /// `not_applied` when an unknown save was read back unchanged: it has not
-    /// reached the file yet and may still, so it is not called unsaved.
-    pub state: String,
+    pub state: EditorSaveState,
     pub message: Option<String>,
 }
 
 /// The right panel's persisted sections. AgentSessions never opens Memory.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RightPanelSection {
     #[default]
@@ -5383,7 +5909,8 @@ impl RightPanelSection {
 }
 
 /// Explicit interface languages shared by every client of this core.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub enum InterfaceLanguage {
     #[serde(rename = "en")]
     English,
@@ -5434,16 +5961,166 @@ fn serialize_interface_language<S: serde::Serializer>(
         .serialize(serializer)
 }
 
+/// One movable top-level section of the sidebar (mission-170):
+/// - `Shortcuts`: `바로가기` (Overview, Missions, Automations)
+/// - `Bots`: `봇` (Hide Bot tiles)
+/// - `List`: `목록` (Projects | Tasks switch and its list; cannot be hidden)
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarSection {
+    Shortcuts,
+    Bots,
+    List,
+}
+
+impl SidebarSection {
+    pub const ALL: [Self; 3] = [Self::Shortcuts, Self::Bots, Self::List];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "shortcuts" => Some(Self::Shortcuts),
+            "bots" => Some(Self::Bots),
+            "list" => Some(Self::List),
+            _ => None,
+        }
+    }
+
+    /// The list block is the sidebar's purpose and can only be moved or folded,
+    /// never hidden.
+    pub fn can_hide(self) -> bool {
+        !matches!(self, Self::List)
+    }
+}
+
+/// The sidebar's per-device section layout (`ui_state.sidebar_sections`,
+/// mission-170): display order of all three sections, which sections are folded
+/// to their head row, and which sections are hidden (restorable from Settings).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct SidebarSections {
+    pub order: Vec<SidebarSection>,
+    #[serde(default)]
+    pub folded: Vec<SidebarSection>,
+    #[serde(default)]
+    pub hidden: Vec<SidebarSection>,
+}
+
+impl Default for SidebarSections {
+    fn default() -> Self {
+        Self {
+            order: SidebarSection::ALL.to_vec(),
+            folded: Vec::new(),
+            hidden: Vec::new(),
+        }
+    }
+}
+
+impl SidebarSections {
+    /// Decodes a stored JSON value from `core-state.json`. Unknown section
+    /// names, duplicates, missing sections in `order`, or `"list"` in `hidden`
+    /// are repaired instead of failing the load; the returned `bool` is `true`
+    /// when anything unrecognized or invalid was dropped or repaired.
+    pub fn read_stored(value: serde_json::Value) -> Result<(Self, bool), ()> {
+        let Some(map) = value.as_object() else {
+            return Err(());
+        };
+        let mut dropped = false;
+        let mut order = Vec::new();
+        if let Some(raw) = map.get("order") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if !order.contains(&section) => order.push(section),
+                    _ => dropped = true,
+                }
+            }
+        }
+        for section in SidebarSection::ALL {
+            if !order.contains(&section) {
+                if map.contains_key("order") {
+                    dropped = true;
+                }
+                order.push(section);
+            }
+        }
+
+        let mut folded = Vec::new();
+        if let Some(raw) = map.get("folded") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if !folded.contains(&section) => folded.push(section),
+                    _ => dropped = true,
+                }
+            }
+        }
+
+        let mut hidden = Vec::new();
+        if let Some(raw) = map.get("hidden") {
+            let Some(items) = raw.as_array() else {
+                return Err(());
+            };
+            for item in items {
+                match item.as_str().and_then(SidebarSection::parse) {
+                    Some(section) if section.can_hide() && !hidden.contains(&section) => {
+                        hidden.push(section);
+                    }
+                    _ => dropped = true,
+                }
+            }
+        }
+
+        Ok((
+            Self {
+                order,
+                folded,
+                hidden,
+            },
+            dropped,
+        ))
+    }
+
+    pub fn set_folded(&mut self, section: SidebarSection, folded: bool) -> bool {
+        let had = self.folded.contains(&section);
+        if had == folded {
+            return false;
+        }
+        if folded {
+            self.folded.push(section);
+        } else {
+            self.folded.retain(|entry| *entry != section);
+        }
+        true
+    }
+
+    pub fn set_hidden(&mut self, section: SidebarSection, hidden: bool) -> bool {
+        let had = self.hidden.contains(&section);
+        if had == hidden {
+            return false;
+        }
+        if hidden {
+            self.hidden.push(section);
+        } else {
+            self.hidden.retain(|entry| *entry != section);
+        }
+        true
+    }
+}
+
 /// Which list the sidebar shows under its head (PRD sidebar-task-lens
-/// D-10; lane-two-columns D-20): the projects tree, every task of the rail's
-/// device, or every pull request of its projects.
+/// D-10): the projects tree or every task of the rail's device.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarLens {
     #[default]
     Projects,
     Tasks,
-    Prs,
 }
 
 impl SidebarLens {
@@ -5451,8 +6128,16 @@ impl SidebarLens {
         match value {
             "projects" => Some(Self::Projects),
             "tasks" => Some(Self::Tasks),
-            "prs" => Some(Self::Prs),
             _ => None,
+        }
+    }
+
+    /// Reads a persisted `sidebar_lens` from `core-state.json`: the retired
+    /// `"prs"` tab opens as `Tasks` as a transition path.
+    pub fn parse_stored(value: &str) -> Option<Self> {
+        match value {
+            "prs" => Some(Self::Tasks),
+            _ => Self::parse(value),
         }
     }
 
@@ -5460,7 +6145,6 @@ impl SidebarLens {
         match self {
             Self::Projects => "projects",
             Self::Tasks => "tasks",
-            Self::Prs => "prs",
         }
     }
 }
@@ -5468,6 +6152,7 @@ impl SidebarLens {
 /// How the 태스크 list groups (PRD sidebar-task-lens D-11): by state across
 /// every project, or one group per project.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TaskView {
     #[default]
@@ -5495,6 +6180,7 @@ impl TaskView {
 /// The project the sidebar's 태스크 and PR lists are narrowed to: one
 /// registered project on one machine, kept until the operator lifts it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SidebarProject {
     pub device_id: String,
@@ -5512,6 +6198,7 @@ pub const PRACTICE_STEP_LIMIT: u32 = 255;
 /// The chapters run in their own window on scripted data, so the core keeps
 /// only this, per chapter id (`ui_state.practice`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PracticeProgress {
     pub version: u32,
@@ -5532,6 +6219,7 @@ pub fn practice_chapter_id_valid(id: &str) -> bool {
 /// D-50, lane-desk-pair-view D-13): a card display carries it
 /// (`view_layout::Display::card`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DetailItem {
     /// A pull request's card, by catalog project and number.
@@ -5539,6 +6227,19 @@ pub enum DetailItem {
     /// A session's record (D-44).
     Record {
         session: crate::links::ledger::SessionIdentity,
+    },
+    /// A session itself, its terminal or its conversation, opened beside the
+    /// session or the mission it was pressed in, which stays where it is
+    /// (operator decision 2026-12-15). Named by its terminal, which a move to
+    /// another tab keeps, with the native session it ran last, which finds it
+    /// again in another terminal and is the record the tab turns into once
+    /// the session is gone; the core keeps both current
+    /// (`Runtime::settle_session_cards`).
+    Session {
+        device_id: String,
+        terminal_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<crate::links::ledger::SessionIdentity>,
     },
     /// A Conductor's mission map, opened from wherever a mission is pressed
     /// outside the mission screen's table (operator decision 2026-11-09,
@@ -5575,6 +6276,29 @@ pub enum DetailItem {
     AutomationRun { automation: String, run: u64 },
 }
 
+impl DetailItem {
+    /// Whether the two are one card, which a checkout holds once: a session by
+    /// its terminal, whichever native session each was last told of, and every
+    /// other card by what it names.
+    pub fn same_card(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Session {
+                    device_id,
+                    terminal_id,
+                    ..
+                },
+                Self::Session {
+                    device_id: other_device,
+                    terminal_id: other_terminal,
+                    ..
+                },
+            ) => device_id == other_device && terminal_id == other_terminal,
+            _ => self == other,
+        }
+    }
+}
+
 /// The cards an older build's 보기 slot kept for one pane, waiting to move
 /// once onto the tray of that pane's Agent tab (PRD lane-desk-pair-view
 /// D-18, B34): the pane's tab is known only once the engine lists it. `pane`
@@ -5592,6 +6316,7 @@ pub struct MovingCards {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "UiState"))]
 pub struct UiStateSnapshot {
     #[serde(default)]
     pub resolved_sessions: BTreeMap<String, crate::agent_state::sessions::Resolution>,
@@ -5601,6 +6326,7 @@ pub struct UiStateSnapshot {
     /// The operator's 놔두기 on the Project tool's 흘린 것, by checkout
     /// (PRD project-panel-results D-17). Core only.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub stray_dismissals:
         BTreeMap<String, crate::agent_state::tally::project_status::StrayDismissal>,
     /// A new input starts work beyond any PR that had already settled.
@@ -5624,6 +6350,13 @@ pub struct UiStateSnapshot {
     /// and the section has to come back the way it was left.
     #[serde(default)]
     pub right_panel_section: RightPanelSection,
+    /// Whether the front Workspace's file tree is on screen
+    /// (`WorkspaceViewSnapshot::shows_explorer`), set with the panel above
+    /// as the view publishes: what the tree's readers (the device Explorer
+    /// watch, the Explorer's Git marks) gate on, whatever the tool column
+    /// shows. Never stored or sent.
+    #[serde(skip)]
+    pub explorer_shown: bool,
     pub expanded_paths: Vec<String>,
     /// Folders expanded in each SSH device's Explorer, by device id; this
     /// machine's are `expanded_paths`. A path means something only on its
@@ -5696,10 +6429,18 @@ pub struct UiStateSnapshot {
     /// How the 태스크 list groups its tasks (D-11), kept like the lens.
     #[serde(default)]
     pub task_view: TaskView,
-    /// The one project both of the sidebar's 태스크 and PR lists show, or
-    /// every project; kept like the lens.
+    /// The one project the sidebar's 태스크 list shows, or every project; kept
+    /// like the lens.
     #[serde(default)]
     pub sidebar_project: Option<SidebarProject>,
+    /// Whether the 태스크 list keeps only rows carrying a pull request; kept
+    /// like `sidebar_project` so it survives a reload.
+    #[serde(default)]
+    pub task_pr_only: bool,
+    /// Order, folded and hidden state for the sidebar's sections (`바로가기`,
+    /// `봇`, `목록`), kept per device in `core-state.json` (mission-170).
+    #[serde(default)]
+    pub sidebar_sections: SidebarSections,
     /// Practice mode's progress, by chapter id (`practice_progress_set`):
     /// the learner's place in each onboarding chapter, kept like the lens so
     /// a relaunch resumes it. At most [`PRACTICE_CHAPTER_LIMIT`] chapters.
@@ -5713,6 +6454,7 @@ pub struct UiStateSnapshot {
     /// Slot cards still moving onto their pane's tray (`MovingCards`). Core
     /// only.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub moving_cards: Vec<MovingCards>,
     /// The Overview Work map's filter, hidden and folded projects, hand
     /// team folds and dragged places (PRD overview-graph-remembered D-05).
@@ -5773,6 +6515,7 @@ pub struct UiStateSnapshot {
     /// None follows each client's system language. Raw JSON preserves an
     /// invalid stored selection through unrelated saves without publishing it.
     #[serde(default, serialize_with = "serialize_interface_language")]
+    #[cfg_attr(test, schemars(with = "Option<InterfaceLanguage>"))]
     pub interface_language: Option<serde_json::Value>,
     #[serde(default)]
     pub usage: crate::usage::prefs::UsagePreferences,
@@ -5808,10 +6551,6 @@ pub struct UiStateSnapshot {
     /// the wire.
     #[serde(skip)]
     pub product_active_days: crate::product_analytics::ActiveDays,
-    /// Done notifications are independent of Needs You; a fresh install
-    /// leaves them off. Persistence migrates the former shared switch.
-    #[serde(default)]
-    pub desktop_notifications_done: bool,
     /// The screens whose one-line introduction was shown once (B43).
     #[serde(default)]
     pub screen_intros_seen: BTreeSet<ScreenIntro>,
@@ -5873,27 +6612,32 @@ pub struct UiStateSnapshot {
     /// existed loads with an empty record, which reads as everything unread.
     // The store owns persistence; the shell only reads the derived unread axis.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub pane_read_records: BTreeMap<String, PaneReadRecord>,
     /// The panes whose last stop finished work, keyed by pane id, so a
     /// completion a restored engine no longer reports is still shown
     /// (`agent_state::apply_completions`). The store owns it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub pane_completions: BTreeMap<String, PaneCompletion>,
     /// The model and effort Hide started each pane's agent with, keyed by
     /// pane id, so a sleep, a close or a fork captures them for the restart
     /// it makes (`runtime::agent_choice`). The store owns it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub pane_launches: BTreeMap<String, PaneLaunch>,
     /// The devices switched to their machine's own connection whose first
     /// engine open on it has not ended (`runtime::device_switch`): that open
     /// closes the panes the new link does not hold, and a core that stopped
     /// before it still owes it. The store owns it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub device_switch_opens: BTreeSet<String>,
     /// Each agent pane's request-view verb and when it took it, so the time
     /// a row has waited survives a restart (PRD overview-request-view D-40).
     /// The store owns it; the shell reads it on the row.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub request_verbs: BTreeMap<String, crate::request_view::VerbRecord>,
     /// How long an agent may go untouched before Hide ends its process and
     /// keeps its conversation to resume: 1, 2, 4, 12 (the default) or 24
@@ -5930,16 +6674,19 @@ pub struct UiStateSnapshot {
     /// wire: the last look of the tab on screen moves every minute, and a
     /// field that did would resend the navigator to every client.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub agent_sleep: crate::agent_sleep::AgentSleepStore,
     /// The sessions the operator archived (PRD session-archive). Persisted
     /// with this store and never on the wire: the navigator carries the
     /// rows the shell draws (`archived_sessions`).
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub session_archive: crate::session_archive::SessionArchive,
     /// The agents' waits (PRD core-wait D-21, B26). Persisted with this
     /// store and never on the wire: an asleep row carries its one wait line
     /// (`AgentSleepSnapshot::wait`).
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub waits: crate::waits::WaitStore,
     /// The checkouts last brought to the front, newest first, at most
     /// `RECENT_CHECKOUT_LIMIT` (PRD cmdk-recent D-05, D-08, D-09). ⌘K reads
@@ -5951,7 +6698,8 @@ pub struct UiStateSnapshot {
     /// The places the operator has been, newest first, at most
     /// `RECENT_PLACE_LIMIT`: the order Ctrl+Tab walks outside a View area
     /// (issue 301): the terminal panes the keyboard has been in, the missions
-    /// and automations whose detail was in front, and Desk. The shell reports
+    /// and automations whose detail was in front, and each bot's room and the
+    /// threads at its right. The shell reports
     /// each visit with `place_visit`; a remote pane is held by its
     /// device-scoped id. A store written before places existed holds its
     /// panes as `recent_pane_ids`, which load as pane places.
@@ -5963,11 +6711,13 @@ pub struct UiStateSnapshot {
     /// ids through a restore). A spawn's name, or one given before this was
     /// recorded, is not the operator's. Persisted and never on the wire.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub operator_tab_names: BTreeMap<String, String>,
     /// The devices whose old Home still waits for their helper's one-time
     /// retirement (`runtime/home_retire.rs`). Only a store written by the
     /// release before this one makes an entry; the answer removes it.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
     pub home_retire: Vec<HomeRetirement>,
 }
 
@@ -5982,6 +6732,7 @@ pub const RECENT_PLACE_LIMIT: usize = 50;
 /// Ctrl+Tab row brings to the front. A list screen (the Overview, the mission
 /// or automation table) is where the operator picks a place, not one.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecentPlace {
     /// A terminal pane the keyboard was in; a connected device's by its
@@ -5992,8 +6743,21 @@ pub enum RecentPlace {
     Mission { mission_id: String },
     /// An automation whose detail the automation screen showed.
     Automation { automation_id: String },
-    /// Desk's room.
-    Desk,
+    /// A bot's room in Desk, each its own place, or with `thread` one of
+    /// that bot's threads at the room's right, a place of its own beside the
+    /// room (operator 2026-12-18). An order an earlier build wrote names no
+    /// bot, which is the default bot's room; a build before thread places
+    /// reads one as its bot's room, since it ignores the field.
+    Desk {
+        #[serde(default = "default_place_bot")]
+        bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
+    },
+}
+
+fn default_place_bot() -> String {
+    crate::desk::bots::DEFAULT_BOT.to_owned()
 }
 
 /// The most tab names the operator's Rename is remembered for; past it, the
@@ -6013,6 +6777,7 @@ pub const OPERATOR_TAB_NAME_LIMIT: usize = 256;
 /// names from its row in its own language. A record from an older build
 /// still carries a `device_name`, which is read past.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RecentCheckout {
     pub device_id: String,
     pub checkout_id: String,
@@ -6082,6 +6847,15 @@ pub struct PaneReadRecord {
     /// View to look at).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views_opened: Option<u64>,
+    /// When the operator made the newest request of theirs the pane's agent
+    /// had taken when the pane was read (`RowFacts::operator_request`): a
+    /// later one makes the agent's unread turn an answer to the operator,
+    /// whose finished end stands over its children still working, while a
+    /// turn a child's letter woke does not (`axes.rs::settle_wait`). None
+    /// in a record written before it was kept, which takes any request of
+    /// the operator's as not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_asked: Option<u64>,
 }
 
 /// A pane whose last stop finished work, as Hide last saw it. A
@@ -6156,6 +6930,7 @@ pub(crate) fn default_pane_text_scale() -> f32 {
 
 /// How starting work from an issue behaves, chosen in Settings › Issues.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueSettings"))]
 pub struct IssueSettingsSnapshot {
     /// Ask the background AI for the new worktree's name; the deterministic
     /// name from the issue's number and title stands until it answers.
@@ -6191,6 +6966,7 @@ pub const AGENT_KINDS: [&str; hide_agent_adapter::START_KINDS.len()] =
 /// its CLI's own default, and no kind at all means the first start of this
 /// store.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentStartChoice {
     #[serde(default)]
     pub kind: Option<String>,
@@ -6216,6 +6992,7 @@ impl AgentStartChoice {
 /// replaces, like `task_operation`: the web matches a slot to its own request
 /// by id and ignores one it did not ask for.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueWork"))]
 pub struct IssueWorkSnapshot {
     pub detail: Option<IssueDetailSnapshot>,
     pub name: Option<WorktreeNameSnapshot>,
@@ -6248,6 +7025,7 @@ pub struct IssueWorkSnapshot {
 /// One backlog item made from the backlog's input, the quick add or a
 /// missed line, named by the shell's intent key.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BacklogItem"))]
 pub struct BacklogItemSnapshot {
     pub intent: String,
     pub workspace_id: String,
@@ -6267,6 +7045,7 @@ pub struct BacklogItemSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BacklogPhase {
     Waiting,
@@ -6280,6 +7059,7 @@ pub enum BacklogPhase {
 /// may no longer go to, Hide's own record that could not be read just now
 /// (worth trying again), and a refusal (final).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BacklogFailure {
     NotInstalled,
@@ -6311,23 +7091,53 @@ impl From<hide_node_link::gh::GithubFailureCategory> for BacklogFailure {
     }
 }
 
+/// Where one read of a page's stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReadPhase {
+    Reading,
+    Ready,
+    Failed,
+}
+
+/// Where a request that answers with something stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RequestPhase {
+    Working,
+    Ready,
+    Failed,
+}
+
+/// Where a request that only changes something stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WritePhase {
+    Working,
+    Done,
+    Failed,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BacklogUndo"))]
 pub struct BacklogUndoSnapshot {
     pub workspace_id: String,
     pub device_id: String,
     pub task_key: String,
-    /// `working`, `done` or `failed`.
-    pub phase: String,
+    pub phase: WritePhase,
     pub failure: Option<BacklogFailure>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BacklogOrigin"))]
 pub struct BacklogOriginSnapshot {
     pub workspace_id: String,
     pub device_id: String,
     pub task_key: String,
-    /// `reading`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: ReadPhase,
     /// Absent once read when no missed line made the item.
     pub session: Option<crate::links::ledger::SessionIdentity>,
     pub session_title: Option<String>,
@@ -6338,6 +7148,11 @@ pub struct BacklogOriginSnapshot {
     /// this device and never sent to GitHub (D-21).
     pub request: Option<String>,
     pub answer: Option<String>,
+    /// The Hide Bot thread the missed line came from, with its item, which
+    /// the item's source chip names in place of a session (PRD
+    /// bot-thread-analysis B11); absent for a session's line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::links::ledger::ThreadSource>,
 }
 
 impl BacklogOriginSnapshot {
@@ -6353,11 +7168,11 @@ impl BacklogOriginSnapshot {
 /// with. `results` is empty until `ready`; `message` says why a search
 /// `failed`, or that a `ready` one did not cover every repository.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "GithubSearch"))]
 pub struct GithubSearchSnapshot {
     pub request_id: String,
     pub query: String,
-    /// `working`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: RequestPhase,
     pub results: Vec<GithubSearchResult>,
     pub message: Option<String>,
 }
@@ -6365,9 +7180,9 @@ pub struct GithubSearchSnapshot {
 /// One pull request or issue a search found: at most 20 of each, pull
 /// requests first, in the order the repositories are searched.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct GithubSearchResult {
-    /// `pr` or `issue`.
-    pub kind: String,
+    pub kind: crate::github::SearchKind,
     /// `owner/name`.
     pub repository: String,
     pub number: u32,
@@ -6385,7 +7200,7 @@ impl GithubSearchSnapshot {
         Self {
             request_id,
             query,
-            phase: "working".into(),
+            phase: RequestPhase::Working,
             results: Vec::new(),
             message: None,
         }
@@ -6393,7 +7208,7 @@ impl GithubSearchSnapshot {
 
     pub fn failed(request_id: String, query: String, message: impl Into<String>) -> Self {
         Self {
-            phase: "failed".into(),
+            phase: RequestPhase::Failed,
             message: Some(message.into()),
             ..Self::working(request_id, query)
         }
@@ -6405,12 +7220,12 @@ impl GithubSearchSnapshot {
 /// author, assignees and latest comments. The fields past `message` are
 /// empty until `ready`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueDetail"))]
 pub struct IssueDetailSnapshot {
     pub workspace_id: String,
     pub device_id: String,
     pub task_key: String,
-    /// `reading`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: ReadPhase,
     pub body: Option<String>,
     /// Why the read failed, as a code the page words: a `local_issue.*`
     /// code, or `issue_detail.read_failed` with `gh`'s words in the
@@ -6430,7 +7245,7 @@ pub struct IssueDetailSnapshot {
 
 impl IssueDetailSnapshot {
     pub fn reading(workspace_id: String, device_id: String, task_key: String) -> Self {
-        Self::settled(workspace_id, device_id, task_key, "reading", None)
+        Self::settled(workspace_id, device_id, task_key, ReadPhase::Reading, None)
     }
 
     /// The answer to a read: `ready` with what it read, or `failed` with the
@@ -6442,10 +7257,16 @@ impl IssueDetailSnapshot {
         answer: Result<crate::tasks::TaskDetail, String>,
     ) -> Self {
         match answer {
-            Ok(detail) => Self::settled(workspace_id, device_id, task_key, "ready", Some(detail)),
+            Ok(detail) => Self::settled(
+                workspace_id,
+                device_id,
+                task_key,
+                ReadPhase::Ready,
+                Some(detail),
+            ),
             Err(failure) => Self {
                 failure: Some(failure),
-                ..Self::settled(workspace_id, device_id, task_key, "failed", None)
+                ..Self::settled(workspace_id, device_id, task_key, ReadPhase::Failed, None)
             },
         }
     }
@@ -6460,7 +7281,7 @@ impl IssueDetailSnapshot {
         workspace_id: String,
         device_id: String,
         task_key: String,
-        phase: &str,
+        phase: ReadPhase,
         detail: Option<crate::tasks::TaskDetail>,
     ) -> Self {
         let read = detail.is_some();
@@ -6469,7 +7290,7 @@ impl IssueDetailSnapshot {
             workspace_id,
             device_id,
             task_key,
-            phase: phase.into(),
+            phase,
             body: read.then_some(detail.body),
             failure: None,
             labels: detail.labels,
@@ -6489,11 +7310,11 @@ impl IssueDetailSnapshot {
 /// The answer to a Local issue's title and body edit (`local_issue_update`),
 /// matched by the web's own request id.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct IssueUpdateSnapshot {
     pub request_id: String,
     pub task_key: String,
-    /// `ready` or `failed`.
-    pub phase: String,
+    pub phase: RequestPhase,
     pub failure: Option<CodedFailure>,
 }
 
@@ -6501,6 +7322,7 @@ pub struct IssueUpdateSnapshot {
 /// `pr_link.*`, `explorer.*`, `host.*`, `link.*`) with the one limit its
 /// sentence names; the core's own words go to that operation's diagnostic.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CodedFailure {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6530,6 +7352,7 @@ impl From<crate::local_issues::LocalIssueError> for CodedFailure {
 /// an agent's first prompt. Each is one slot a newer request replaces; the
 /// web matches a slot to its own request by `request_id`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrWork"))]
 pub struct PrWorkSnapshot {
     pub link: Option<PrLinkSnapshot>,
     pub feedback: Option<PrFeedbackSnapshot>,
@@ -6548,6 +7371,7 @@ pub struct PrWorkSnapshot {
 /// One file's committed diff on a Hide AI branch against its base, read on
 /// the machine that holds the Project and never from the checkout in front.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BranchDiff"))]
 pub struct BranchDiffSnapshot {
     pub workspace_id: String,
     /// The 제안 row (`s12`, `m72`) whose branch it is.
@@ -6574,6 +7398,7 @@ pub const PR_CARD_LIMIT: usize = 8;
 /// that could not be read is named in `failed` and drawn as
 /// `읽지 못함 · 다시 시도` (B52); the others stand.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrCard"))]
 pub struct PrCardSnapshot {
     pub workspace_id: String,
     pub number: u32,
@@ -6593,8 +7418,8 @@ pub struct PrCardSnapshot {
     pub files_total: u32,
     pub threads: Option<Vec<PrCardThread>>,
     pub merge: Option<PrCardMerge>,
-    /// `body`, `files` or `threads`, whichever the last read could not get.
-    pub failed: Vec<&'static str>,
+    /// The parts the last read could not get.
+    pub failed: Vec<PrCardPart>,
     /// When the head commit's checks last completed, for the card's
     /// timeline (PRD pr-card-and-session-record-redesign D-15); absent while
     /// unread, none completed or the read lacked it.
@@ -6609,6 +7434,7 @@ pub struct PrCardSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCardFile {
     pub path: String,
     pub additions: u32,
@@ -6619,6 +7445,7 @@ pub struct PrCardFile {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCardThread {
     pub reviewer: Option<String>,
     pub path: String,
@@ -6628,6 +7455,7 @@ pub struct PrCardThread {
 
 /// What the repository lets a merge be (D-21).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCardMerge {
     /// The methods the repository allows, in the order Merge offers them.
     pub methods: Vec<hide_node_link::change_request::PrMergeMethod>,
@@ -6642,26 +7470,67 @@ pub struct PrCardMerge {
     pub host_sets_method: bool,
 }
 
+/// A part of a pull request's card that is read on its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PrCardPart {
+    Body,
+    Files,
+    Threads,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PrWriteAction {
+    Merge,
+    UpdateBranch,
+}
+
+/// Why a write from a card failed, which the card words with what to do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PrWriteFailure {
+    HeadMoved,
+    Denied,
+    Conflict,
+    NotMergeable,
+    /// On gitlab.com it can follow a merge that landed, whose answer was
+    /// lost; asking again then succeeds without a second write.
+    Unreachable,
+    /// The host or the node does not offer it.
+    Unsupported,
+    /// gitlab.com set auto-merge and merged nothing.
+    AutoMerge,
+    /// Hide's share of the account's gitlab.com requests this minute is
+    /// spent, and nothing was sent.
+    BudgetSpent,
+    Failed,
+}
+
 /// One GitHub write asked for from a card (D-22, B31-B34).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrWrite"))]
 pub struct PrWriteSnapshot {
-    /// `merge` or `update_branch`.
-    pub action: &'static str,
+    pub action: PrWriteAction,
     /// The head commit the operator was shown.
     pub head: String,
     pub method: Option<hide_node_link::change_request::PrMergeMethod>,
-    /// `working`, `done` or `failed`.
-    pub phase: &'static str,
-    /// Why it failed, as a code the card words with what to do:
-    /// `head_moved`, `denied`, `conflict`, `not_mergeable`, `unreachable`,
-    /// `unsupported` (the host or the node does not offer it), `auto_merge`
-    /// (gitlab.com set auto-merge and merged nothing), `budget_spent`
-    /// (Hide's share of the account's gitlab.com requests this minute is
-    /// spent, and nothing was sent) or `failed`. On gitlab.com
-    /// `unreachable` can follow a merge that landed, whose answer was lost;
-    /// asking again then succeeds without a second write. The host's own
-    /// text goes to the diagnostic log.
-    pub reason: Option<&'static str>,
+    pub phase: WritePhase,
+    /// Why it failed; the host's own text goes to the diagnostic log.
+    pub reason: Option<PrWriteFailure>,
+}
+
+/// A step of `pr_link_issue`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PrLinkStep {
+    Create,
+    Link,
+    Body,
 }
 
 /// `pr_link_issue`'s progress: the issue made (a new one), the link Hide
@@ -6669,14 +7538,14 @@ pub struct PrWriteSnapshot {
 /// keeps what came before it (D-31, D-53); `issue_key` names the issue the
 /// pull request is linked to, the new one included, so a retry sends it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrLink"))]
 pub struct PrLinkSnapshot {
     pub request_id: String,
     pub workspace_id: String,
     pub pr_number: u32,
-    /// `create`, `link` or `body`: the step working now, or the one that failed.
-    pub step: String,
-    /// `working`, `ready` or `failed`.
-    pub phase: String,
+    /// The step working now, or the one that failed.
+    pub step: PrLinkStep,
+    pub phase: RequestPhase,
     pub issue_key: Option<String>,
     /// The id the source shows for `issue_key` (`#12`, `L-3`).
     pub issue_id: Option<String>,
@@ -6689,6 +7558,7 @@ pub struct PrLinkSnapshot {
 /// that says why. A check GitHub gives no name has none, and the page words
 /// it.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrFailedCheck {
     pub name: Option<String>,
     pub url: Option<String>,
@@ -6696,6 +7566,7 @@ pub struct PrFailedCheck {
 
 /// A review that asked for changes, as its author wrote it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrChangeRequest {
     pub author: Option<String>,
     pub body: String,
@@ -6705,13 +7576,13 @@ pub struct PrChangeRequest {
 /// a new issue made from it (B12), and its failed checks and change
 /// requests, for the first prompt of an agent it is handed to (D-46).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrFeedback"))]
 pub struct PrFeedbackSnapshot {
     pub request_id: String,
     pub device_id: String,
     pub root: String,
     pub pr_number: u32,
-    /// `reading`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: ReadPhase,
     /// The body once read.
     pub body: Option<String>,
     pub failed_checks: Vec<PrFailedCheck>,
@@ -6724,11 +7595,11 @@ pub struct PrFeedbackSnapshot {
 
 /// The background AI's name for a worktree started from an issue.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorktreeNameSnapshot {
     /// The web's own id for the request it made.
     pub request_id: String,
-    /// `working`, `ready` or `failed`.
-    pub phase: String,
+    pub phase: RequestPhase,
     pub name: Option<String>,
     pub message: Option<String>,
 }
@@ -6750,6 +7621,7 @@ impl Default for UiStateSnapshot {
             device_rail_visible: true,
             right_panel_visible: true,
             right_panel_section: RightPanelSection::default(),
+            explorer_shown: false,
             expanded_paths: Vec::new(),
             device_expanded_paths: BTreeMap::new(),
             add_project_folder: None,
@@ -6768,6 +7640,8 @@ impl Default for UiStateSnapshot {
             sidebar_lens: SidebarLens::default(),
             task_view: TaskView::default(),
             sidebar_project: None,
+            task_pr_only: false,
+            sidebar_sections: SidebarSections::default(),
             practice: BTreeMap::new(),
             practice_invite_closed: false,
             moving_cards: Vec::new(),
@@ -6799,7 +7673,6 @@ impl Default for UiStateSnapshot {
             product_analytics_enabled: true,
             rail_counts_shown: true,
             product_active_days: Default::default(),
-            desktop_notifications_done: false,
             screen_intros_seen: BTreeSet::new(),
             sidebar_width: default_sidebar_width(),
             font_size: default_font_size(),
@@ -6832,6 +7705,7 @@ impl Default for UiStateSnapshot {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorkspaceRegistration {
     /// None preserves the root default for registrations written before this choice existed.
     #[serde(default)]
@@ -6847,6 +7721,24 @@ pub struct WorkspaceRegistration {
     /// takes the pin with it; nothing else about the pin is stored.
     #[serde(default)]
     pub pinned: bool,
+    /// Set while the project is one an agent added with `hide <path>` and
+    /// the operator has not taken as theirs: it leaves the list once nothing
+    /// works in it (`Runtime::settle_temporary_projects`). The operator's
+    /// pin, add, own `hide <path>`, new tab or agent start there clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary: Option<TemporaryProject>,
+}
+
+/// What keeps a temporary project listed before an agent works in it.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct TemporaryProject {
+    /// The registration of the agent that added the project, until an agent
+    /// is first registered working there: until then the project stays
+    /// while that registration lives, and after it the project leaves once
+    /// no live (running or asleep) registration works in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
 }
 
 /// A device's old Home registration (`~/hide`) whose retirement the helper has
@@ -6861,6 +7753,7 @@ pub struct HomeRetirement {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(
     try_from = "StoredDeviceRegistration",
     into = "StoredDeviceRegistration"
@@ -7078,6 +7971,7 @@ impl LinkOrigin {
 /// one. A build that knows only the first two reads a WSL or a paired
 /// machine's record as naming neither and drops it alone (`persistence`).
 #[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(inline))]
 struct StoredDeviceRegistration {
     id: String,
     label: String,
@@ -7258,6 +8152,7 @@ pub(crate) fn default_panel_visible() -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct EditorConflictSnapshot {
     /// The revision the draft was based on.
     pub opened_revision: String,
@@ -7270,6 +8165,7 @@ pub struct EditorConflictSnapshot {
 /// folder lies inside its primary checkout's, so the view matches the
 /// checkout, never a folder prefix.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RemainsSnapshot {
     pub workspace_id: String,
     pub checkout_id: String,
@@ -7281,6 +8177,7 @@ pub struct RemainsSnapshot {
 /// selected in the changes view. Produced by [`crate::changes`] outside the
 /// runtime mutex and ingested whole.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangesSnapshot {
     /// The checkout these entries describe. A view that renders entries under
     /// a different root than it asked about would be lying about whose
@@ -7326,6 +8223,7 @@ pub struct ChangesSnapshot {
 /// carry more distinctions than the view uses; [`ChangedFileStatus::from_porcelain`]
 /// is the single place they collapse.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ChangedFileStatus {
     Modified,
@@ -7376,6 +8274,7 @@ impl ChangedFileStatus {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangedFileSnapshot {
     /// Absolute, so activating a row needs no second join against the root.
     pub path: String,
@@ -7394,6 +8293,7 @@ pub struct ChangedFileSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangedFileDiffSnapshot {
     pub path: String,
     pub text: String,
@@ -7406,6 +8306,7 @@ pub struct ChangedFileDiffSnapshot {
 /// A diff a View display shows: the file, the group it is taken in, and the
 /// text, bounded like every diff.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DiffSnapshot"))]
 pub struct ViewDiffSnapshot {
     pub path: String,
     pub committed: bool,
@@ -7420,6 +8321,7 @@ pub struct ViewDiffSnapshot {
 /// `isDraft` triple lives in [`crate::github`]; nothing downstream re-derives
 /// it, so the badge cannot drift between the row and the card.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestBadge {
     Merged,
@@ -7449,6 +8351,7 @@ impl PullRequestBadge {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewDecision {
     ReviewRequired,
@@ -7458,6 +8361,7 @@ pub enum ReviewDecision {
 
 /// CI rollup. Unknown and absent checks must never look like a pass.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestChecks {
     #[default]
@@ -7472,6 +8376,7 @@ pub enum PullRequestChecks {
 /// visual states), worst first: a checkout's pull request and an agent row's
 /// own pull requests take it from [`PrState::of`] and nothing else decides it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrState {
     /// Checks failed, or a reviewer asked for changes.
@@ -7567,6 +8472,7 @@ pub struct PullRequestSnapshot {
 /// (PRD work-tab-pr-lens D-20). A value this build does not know reads as
 /// `Unknown`, which keeps the pull request where it was.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MergeState {
     #[default]
@@ -7597,6 +8503,7 @@ impl MergeState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewRequestKind {
     User,
@@ -7605,6 +8512,7 @@ pub enum ReviewRequestKind {
 
 /// One person or team a review was asked of.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ReviewRequest {
     pub kind: ReviewRequestKind,
     pub name: String,
@@ -7612,6 +8520,7 @@ pub struct ReviewRequest {
 
 /// Whether a review was asked of the signed-in account.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewAsk {
     /// The question that tells was not answered, so the pull request may or
@@ -7631,6 +8540,7 @@ pub enum ReviewAsk {
 /// B2, B6): their latest submitted review, or `Requested` while a review is
 /// still asked of them, which wins over an earlier review (D-13).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrReviewerState {
     ChangesRequested,
@@ -7644,6 +8554,7 @@ pub enum PrReviewerState {
 
 /// One person or team a pull request's review involves.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrReviewer {
     /// A login, or a team's slug when `team`.
     pub login: String,
@@ -7662,6 +8573,7 @@ pub const PR_REVIEWER_LIMIT: usize = 20;
 /// A pull request's place in its base branch's merge queue, as far as GitHub
 /// has said.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case", tag = "state", content = "position")]
 pub enum MergeQueuePlace {
     /// The queue question was not answered. A pull request starts here.
@@ -7680,6 +8592,7 @@ pub enum MergeQueuePlace {
 /// (issue #1189). The list alone decides whether the read succeeds; one of
 /// these failing leaves the judgments derived from it unknown.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExtraQuery {
     /// The signed-in account (`gh api user`): which pull requests are mine.
@@ -7698,6 +8611,7 @@ pub enum ExtraQuery {
 /// The GitHub values the PRs tool's list and the card read beyond the
 /// badge, checks and review: see [`PullRequestSnapshot::work`].
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PullRequestWork {
     pub author: Option<String>,
     pub author_is_bot: bool,
@@ -7761,6 +8675,7 @@ pub struct PullRequestWork {
 
 /// Disjoint counts from one GitHub status-check rollup, never inferred from its summary.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrCheckCounts {
     pub total: u32,
     pub passed: u32,
@@ -7844,30 +8759,64 @@ pub(crate) enum CiEnd {
     Ended(crate::missions::CiResult),
 }
 
+/// What a pull request is on the wire. The head commit, the repository and
+/// the closed time stay off it: only the core compares them.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PullRequest"))]
+struct PullRequestWire<'a> {
+    closing_issues: &'a [crate::issues::IssueReference],
+    title: &'a str,
+    checks: PullRequestChecks,
+    number: u32,
+    head_branch: &'a str,
+    base_branch: &'a str,
+    url: &'a str,
+    badge: PullRequestBadge,
+    /// Present only for a `review` badge, and only to pick its colour.
+    review: Option<ReviewDecision>,
+    is_draft: bool,
+    merged_at_unix_ms: Option<u64>,
+    /// The card's `PR 열림` milestone (PRD
+    /// pr-card-and-session-record-redesign B5).
+    created_at_unix_ms: Option<u64>,
+    updated_at_unix_ms: Option<u64>,
+    state: PrState,
+    work: &'a PullRequestWork,
+    reference: Option<&'a crate::code_host::ChangeRequestRef>,
+}
+
 impl Serialize for PullRequestSnapshot {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        // The head commit, the repository and the closed time stay off the
-        // wire: only the core compares them. The created time is the card's
-        // `PR 열림` milestone (PRD pr-card-and-session-record-redesign B5).
-        let mut out = serializer.serialize_struct("PullRequestSnapshot", 16)?;
-        out.serialize_field("closing_issues", &self.closing_issues)?;
-        out.serialize_field("title", &self.title)?;
-        out.serialize_field("checks", &self.checks)?;
-        out.serialize_field("number", &self.number)?;
-        out.serialize_field("head_branch", &self.head_branch)?;
-        out.serialize_field("base_branch", &self.base_branch)?;
-        out.serialize_field("url", &self.url)?;
-        out.serialize_field("badge", &self.badge)?;
-        out.serialize_field("review", &self.review)?;
-        out.serialize_field("is_draft", &self.is_draft)?;
-        out.serialize_field("merged_at_unix_ms", &self.merged_at_unix_ms)?;
-        out.serialize_field("created_at_unix_ms", &self.created_at_unix_ms)?;
-        out.serialize_field("updated_at_unix_ms", &self.updated_at_unix_ms)?;
-        out.serialize_field("state", &self.state())?;
-        out.serialize_field("work", &self.work)?;
-        out.serialize_field("reference", &self.reference)?;
-        out.end()
+        PullRequestWire {
+            closing_issues: &self.closing_issues,
+            title: &self.title,
+            checks: self.checks,
+            number: self.number,
+            head_branch: &self.head_branch,
+            base_branch: &self.base_branch,
+            url: &self.url,
+            badge: self.badge,
+            review: self.review,
+            is_draft: self.is_draft,
+            merged_at_unix_ms: self.merged_at_unix_ms,
+            created_at_unix_ms: self.created_at_unix_ms,
+            updated_at_unix_ms: self.updated_at_unix_ms,
+            state: self.state(),
+            work: &self.work,
+            reference: self.reference.as_ref(),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+impl JsonSchema for PullRequestSnapshot {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        PullRequestWire::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        PullRequestWire::json_schema(generator)
     }
 }
 
@@ -7880,6 +8829,7 @@ pub use hide_node_link::gh::GithubFailureCategory;
 /// staleness, and the reason travel beside the results rather than being
 /// inferred from an empty list.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "GithubStatus"))]
 pub struct GithubStatusSnapshot {
     pub failure_category: Option<GithubFailureCategory>,
     /// `gh` is installed and logged in.
@@ -7919,6 +8869,7 @@ pub struct GithubStatusSnapshot {
 
 /// A repository as the screen names and opens it ([`GithubStatusSnapshot::repository`]).
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RepositoryOnScreen {
     /// The name its host stores it by (`OWNER/NAME`, `gitlab.com/GROUP/PROJECT`).
     pub name: String,
@@ -8222,6 +9173,7 @@ impl CheckoutSnapshot {
 /// branch has no upstream, because "nothing to push" and "nowhere to push to"
 /// are different facts and the card shows only the first.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Unpushed"))]
 pub struct UnpushedSnapshot {
     pub remote: String,
     pub count: u32,
@@ -8230,6 +9182,7 @@ pub struct UnpushedSnapshot {
 /// One worktree of one repository, as `git worktree list` reports it plus the
 /// counts the row badge and the card show.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeRow"))]
 pub struct WorktreeSnapshot {
     pub lock_reason: Option<String>,
     pub ignored_repositories: Vec<String>,
@@ -8296,6 +9249,7 @@ pub struct WorktreeSnapshot {
 /// different answer and is drawn as one (PRD B35, D-60, `design/principles.md`
 /// rule 9).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeAgentLine"))]
 pub struct WorktreeAgentLineSnapshot {
     /// The agents attached to this worktree's panes, in the sidebar's own
     /// order so the two screens name them the same way.
@@ -8312,6 +9266,7 @@ pub struct WorktreeAgentLineSnapshot {
 /// fact or a code the page words (docs/LOCALIZATION.md, Translation
 /// boundary); the core sends no sentence here.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeletionGate"))]
 pub struct WorktreeDeletionGateSnapshot {
     /// Why deletion cannot start: main, locked or unmeasured ignored folders.
     pub blocked: Option<WorktreeDeletionBlock>,
@@ -8334,7 +9289,9 @@ pub struct WorktreeDeletionGateSnapshot {
 
 /// Why a worktree cannot be deleted at all.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "DeletionBlock"))]
 pub enum WorktreeDeletionBlock {
     Main,
     /// Git's own lock; `reason` is the text the lock was given, empty when
@@ -8350,7 +9307,9 @@ pub enum WorktreeDeletionBlock {
 
 /// One warning badge in the deletion confirmation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "DeletionWarning"))]
 pub enum WorktreeDeletionWarning {
     /// `files` is 0 when Git reported dirt without a count.
     Uncommitted {
@@ -8370,7 +9329,9 @@ pub enum WorktreeDeletionWarning {
 
 /// What deleting the branch with the folder loses.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "BranchLoss"))]
 pub enum WorktreeBranchLoss {
     /// Commits the base branch does not have; `base` is absent when the
     /// worktree's base is unknown.
@@ -8383,6 +9344,7 @@ pub enum WorktreeBranchLoss {
 
 /// What the folder's removal would lose, which the operator accepts.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeletionDiscard"))]
 pub struct WorktreeDiscard {
     /// Present when the folder has uncommitted changes; 0 when Git gave no count.
     pub changed_files: Option<u32>,
@@ -8395,6 +9357,7 @@ pub struct WorktreeDiscard {
 /// The accepted deletion, measured before any pane closes and executed by
 /// the worker only after the engine confirms every pane is gone.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeRemoval"))]
 pub struct WorktreeRemovalSnapshot {
     pub id: u64,
     /// The device the worktree is on; `None` is this machine. Its path and
@@ -8423,7 +9386,9 @@ pub struct WorktreeRemovalSnapshot {
 /// How a worktree removal ended, or why it stopped
 /// (docs/LOCALIZATION.md, Translation boundary).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "code", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "RemovalNotice"))]
 pub enum WorktreeRemovalNotice {
     /// The folder is gone; `branch` says what became of the local branch.
     Removed {
@@ -8459,6 +9424,7 @@ pub enum WorktreeRemovalNotice {
 
 /// A program still running in a worktree its panes were closed for.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RunningProgram {
     pub name: String,
     pub pid: u32,
@@ -8470,6 +9436,7 @@ pub struct RunningProgram {
 /// pane, or show the exact failed step. A single slot also makes a repeated
 /// submission idempotent while an operation is in flight.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TaskOperation"))]
 pub struct TaskOperationSnapshot {
     pub id: u64,
     /// The device the task runs on; `None` is this machine. Its paths and
@@ -8519,6 +9486,7 @@ pub struct TaskOperationSnapshot {
 /// folder is registered through `create_workspace`), `failed` with the
 /// `failure` code the shell words, or `cancelled`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RepositoryClone"))]
 pub struct RepositoryCloneSnapshot {
     pub id: u64,
     /// The machine the clone runs on and its project is registered on.
@@ -8546,6 +9514,7 @@ pub struct RepositoryCloneSnapshot {
 /// request replaces a settled slot; a request while one is working is
 /// refused, so a double-click cannot run the same rename twice.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ExplorerOperation"))]
 pub struct ExplorerOperationSnapshot {
     pub id: u64,
     pub kind: String,
@@ -8563,6 +9532,7 @@ pub struct ExplorerOperationSnapshot {
 
 /// One repository's worktrees.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectWorktrees"))]
 pub struct ProjectWorktreesSnapshot {
     pub github: GithubStatusSnapshot,
     pub pull_requests: Vec<PullRequestSnapshot>,
@@ -8611,6 +9581,7 @@ impl WorktreeCatalogSnapshot {
 /// How much disk one checkout occupies, and which of its top-level folders is
 /// the biggest share of it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WorktreeDisk"))]
 pub struct DiskUsageSnapshot {
     pub measured_at_unix_ms: Option<u64>,
     /// The checkout this measurement describes. A card whose selection has
@@ -8645,6 +9616,7 @@ pub struct DiskUsageSnapshot {
 /// not: the repository's `gh` health, the one measured checkout's disk usage,
 /// and whether the worktree may be removed.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CheckoutCard"))]
 pub struct CheckoutCardSnapshot {
     /// Absent when nothing is selected, or when the selection is a remote
     /// checkout - remote worktree management is out of scope, so no card.
@@ -8659,6 +9631,7 @@ pub struct CheckoutCardSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CheckoutPaneContext {
     pub pane_id: String,
     pub title: String,
@@ -8668,6 +9641,7 @@ pub struct CheckoutPaneContext {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Ime"))]
 pub struct ImeSnapshot {
     pub marked_text: String,
     pub selected_range: TextRangeSnapshot,
@@ -8675,27 +9649,41 @@ pub struct ImeSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TextRange"))]
 pub struct TextRangeSnapshot {
     pub location: u64,
     pub length: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneMovePreviewPane"))]
 pub struct PaneMovePreviewPaneSnapshot {
     pub pane_id: String,
     pub text: String,
 }
+/// How the reading of a move's panes stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PaneMovePreviewPhase {
+    Preparing,
+    Ready,
+    Failed,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneMovePreview"))]
 pub struct PaneMovePreviewSnapshot {
     pub request_id: String,
     pub tab_id: String,
-    pub phase: String,
+    pub phase: PaneMovePreviewPhase,
     pub panes: Vec<PaneMovePreviewPaneSnapshot>,
     pub message: Option<String>,
 }
 
 /// A project's automatic start choice, from the same picker a start uses.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StartProfiles"))]
 pub struct StartProfilesSnapshot {
     pub device_id: String,
     pub root: String,
@@ -8708,6 +9696,8 @@ pub struct StatusSnapshot {
     pub server_discovery: ServerDiscoverySnapshot,
     pub tab_rename: Option<TabRenameSnapshot>,
     pub session_rename: Option<SessionRenameSnapshot>,
+    /// The answer to the shell's last `mission_rename`.
+    pub mission_rename: Option<MissionRenameSnapshot>,
     pub engine: ProviderStatusSnapshot,
     /// What this machine's Herdr save offers to import into the core's own
     /// engine (PRD engine-bundle-4-herdr-removal); absent while there is
@@ -8774,30 +9764,148 @@ pub struct StatusSnapshot {
 
 /// What the last read of the operator's agent definition folder left out.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentDefinitions"))]
 pub struct AgentDefinitionsSnapshot {
     /// Each file left out, in the folder's name order.
     pub rejected: Vec<RejectedDefinitionSnapshot>,
     /// The folder itself could not be listed, so only the built-in agents
     /// are known; the reason in one line.
     pub unreadable: Option<String>,
+    /// The operator's copies of built-in agents (`based_on`), which a screen
+    /// names by their own definitions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<CopiedDefinitionSnapshot>,
+    /// Settings › Agents' 직접 추가 (mission-164): each agent a definition
+    /// file adds beside the catalog's, in the catalog's order, as
+    /// `runtime/agent_definitions.rs` says which are listed.
+    pub added: Vec<AddedAgentSnapshot>,
+    /// Each added agent's picture by its id, a `data:` address; one whose
+    /// file names none, or whose picture could not be used, has no entry
+    /// and is drawn with the neutral mark.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub logos: std::collections::BTreeMap<String, String>,
+    /// The names of the files 빼기 moved aside into `~/.hide/agents/removed`,
+    /// one per name, the newest first, as the last folder read found them,
+    /// each listed with 되돌리기, which outlasts a restart: at most 64,
+    /// `set_aside_total` counting them all.
+    pub set_aside: Vec<String>,
+    pub set_aside_total: usize,
+}
+
+/// One agent a definition file adds, as Settings › Agents lists it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AddedAgent"))]
+pub struct AddedAgentSnapshot {
+    pub id: String,
+    /// Its definition's `name`.
+    pub name: String,
+    /// The operator's file's name in the agent folder; none for a file that
+    /// ships with Hide.
+    pub file: Option<String>,
+    /// That file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: Option<String>,
+    /// How Hide Bot talks to it, for a file that names `[acp]`; none for
+    /// one that does not, which Hide Bot cannot talk to.
+    pub talk: Option<AddedTalkSnapshot>,
+    /// Hide Bot lists and starts it: on unless the operator switched it
+    /// off here, which the core's machine's kit record keeps
+    /// (`hide_kit::KitReport::added_off`); always on for one with no
+    /// `talk`, which has no switch.
+    pub on: bool,
+}
+
+/// How far an added agent's test is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AddedAgentTest"))]
+pub enum TalkTest {
+    Passed,
+    Failed,
+    Pending,
+    Untested,
+}
+
+/// Why Hide did not test an added agent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AddedAgentUntested"))]
+pub enum UntestedCause {
+    /// Hide Bot is off, and Hide starts an agent only while it is on.
+    BotOff,
+    /// Its program is not on this machine.
+    ProgramMissing,
+    /// The operator switched it off in Settings › Agents.
+    SwitchedOff,
+    /// Its definition file names no `[acp]` any more.
+    NoAcp,
+}
+
+/// How an added agent's test went: the same answer `hide agent catalog`
+/// gives in its row's `acp`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct AddedTalkSnapshot {
+    pub test: TalkTest,
+    /// Why a `failed` test did not pass, in the agent's or the session's
+    /// own words; for an `untested` one, the program `program_missing`
+    /// names.
+    pub reason: Option<String>,
+    /// Why an `untested` one was not run, for the screen to word.
+    pub cause: Option<UntestedCause>,
+}
+
+/// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
+/// `agents` frame carry it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentCopy"))]
+pub struct CopiedDefinitionSnapshot {
+    pub id: String,
+    pub name: String,
+    /// The built-in agent it copies, whose runtime it speaks: its mark, its
+    /// model switch and its session reader (ADR 0018).
+    pub based_on: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RejectedAgentDefinition"))]
 pub struct RejectedDefinitionSnapshot {
     pub file: String,
+    /// The file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: String,
     /// One line that starts with the file's name.
     pub reason: String,
+}
+
+/// Where the listing of the ssh config's hosts stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SshHostsState {
+    /// Before the first request.
+    #[default]
+    Idle,
+    /// One runs; a later request shows the last answer until the new one lands.
+    Loading,
+    Ready,
+}
+
+/// Why this PC's WSL distributions are not listed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WslListingProblem {
+    Unreadable,
 }
 
 /// The concrete Host entries of the account's `~/.ssh/config`, as Add device
 /// lists them (PRD settings-cleanup D-19). Hide keeps only an alias and a name
 /// for a device; this is read on request and never stored.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SshHosts"))]
 pub struct SshHostsSnapshot {
-    /// `idle` before the first request, `loading` while one runs, `ready`
-    /// once its answer is in; a later request shows the last answer as
-    /// `loading` until the new one lands.
-    pub state: String,
+    pub state: SshHostsState,
     pub hosts: Vec<SshHostSnapshot>,
     /// The config names more concrete aliases than are listed.
     pub truncated: bool,
@@ -8806,13 +9914,13 @@ pub struct SshHostsSnapshot {
     pub wsl: Vec<WslDistributionSnapshot>,
     /// Why this PC's WSL distributions could not be read; a failed read is
     /// never shown as "no WSL" (B25).
-    pub wsl_problem: Option<String>,
+    pub wsl_problem: Option<WslListingProblem>,
 }
 
 impl Default for SshHostsSnapshot {
     fn default() -> Self {
         Self {
-            state: "idle".to_owned(),
+            state: SshHostsState::Idle,
             hosts: Vec::new(),
             truncated: false,
             wsl: Vec::new(),
@@ -8821,8 +9929,20 @@ impl Default for SshHostsSnapshot {
     }
 }
 
+/// Why a WSL distribution cannot be connected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WslProblem {
+    /// Its first-run user setup has not finished (B28).
+    SetupUnfinished,
+    /// It runs under WSL 1.
+    Wsl1,
+}
+
 /// One WSL distribution of this PC, as Add device lists it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WslDistribution"))]
 pub struct WslDistributionSnapshot {
     pub name: String,
     /// The name the device gets when it is added (PRD wsl-device D-20).
@@ -8833,13 +9953,13 @@ pub struct WslDistributionSnapshot {
     pub default: bool,
     /// The name of the registered device that already is this distribution.
     pub added_as: Option<String>,
-    /// Why it cannot be connected: `setup_unfinished` (its first-run user
-    /// setup has not finished, B28) or `wsl1`.
-    pub problem: Option<String>,
+    /// Why it cannot be connected.
+    pub problem: Option<WslProblem>,
 }
 
 /// One alias of the config.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SshHost"))]
 pub struct SshHostSnapshot {
     pub alias: String,
     /// `user@host:port` as `ssh -G` resolved it; absent when it could not.
@@ -8847,13 +9967,25 @@ pub struct SshHostSnapshot {
     /// The name of the registered device that already uses this alias or
     /// reaches the same address.
     pub added_as: Option<String>,
-    /// Why there is no address: `ssh_missing`, `ssh_failed` or `timed_out`.
-    pub problem: Option<String>,
+    /// Why there is no address.
+    pub problem: Option<hide_node_link::device::SshHostProblem>,
+}
+
+/// Where the read of the machines Add device lists stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MachineProfilesState {
+    Idle,
+    Loading,
+    Ready,
+    Failed,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MachineProfiles"))]
 pub struct MachineProfilesSnapshot {
-    pub state: String,
+    pub state: MachineProfilesState,
     pub error: Option<String>,
     pub profiles: Vec<MachineProfileSnapshot>,
     pub truncated: bool,
@@ -8862,7 +9994,7 @@ pub struct MachineProfilesSnapshot {
 impl Default for MachineProfilesSnapshot {
     fn default() -> Self {
         Self {
-            state: "idle".to_owned(),
+            state: MachineProfilesState::Idle,
             error: None,
             profiles: Vec::new(),
             truncated: false,
@@ -8874,6 +10006,7 @@ impl Default for MachineProfilesSnapshot {
 /// ssh config (Add device's list), one row per `user@host:port`, or this
 /// PC's default WSL distribution.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MachineProfile"))]
 pub struct MachineProfileSnapshot {
     pub id: String,
     pub label: String,
@@ -8893,7 +10026,7 @@ pub struct MachineProfileSnapshot {
     pub device_id: Option<String>,
     pub connect_state: String,
     /// Why Hide itself declined to connect the profile, as a code the web
-    /// words (`contracts/snapshot-wire-enums.json`: `profile_refusal`).
+    /// words.
     /// A connection that was tried and failed has none: its row reads the
     /// device's connection state.
     pub connect_refusal: Option<MachineProfileRefusal>,
@@ -8902,6 +10035,7 @@ pub struct MachineProfileSnapshot {
 /// Why Hide declined to connect a first-run machine, one per thing the
 /// operator does next.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MachineProfileRefusal {
     /// The helper installation was not allowed.
@@ -8915,9 +10049,20 @@ pub enum MachineProfileRefusal {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ServerDiscovery"))]
 pub struct ServerDiscoverySnapshot {
     pub loading: bool,
     pub failure: Option<String>,
+}
+
+/// Where a 마무리 맡기기 press stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HandOffState {
+    Sending,
+    Sent,
+    Failed,
 }
 
 /// One 마무리 맡기기 and where it stands: `sending` while the words go to the
@@ -8925,14 +10070,16 @@ pub struct ServerDiscoverySnapshot {
 /// with the reason in the diagnostic log (PRD project-panel-results B12,
 /// B13).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StrayHandOff"))]
 pub struct StrayHandOffSnapshot {
     pub request_id: String,
     pub checkout_id: String,
-    pub state: &'static str,
+    pub state: HandOffState,
 }
 
 /// One add's receipt: the folder it named on its machine and where it stands.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectAddReceipt"))]
 pub struct ProjectAddReceiptSnapshot {
     pub request_id: String,
     pub device_id: String,
@@ -8943,6 +10090,7 @@ pub struct ProjectAddReceiptSnapshot {
 
 /// Where one add stands.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProjectAddOutcome {
     Pending,
@@ -8957,6 +10105,7 @@ pub enum ProjectAddOutcome {
 
 /// One `browser_open` request's outcome: where the page opened, or why not.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BrowserOpenReceipt"))]
 pub struct BrowserOpenReceiptSnapshot {
     pub request_id: String,
     pub ok: bool,
@@ -8968,6 +10117,7 @@ pub struct BrowserOpenReceiptSnapshot {
 
 /// One explicitly correlated pane-focus request and its core-owned outcome.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PaneFocusRequest"))]
 pub struct PaneFocusRequestSnapshot {
     pub request_id: String,
     pub target_pane_id: String,
@@ -8985,6 +10135,7 @@ pub struct PaneFocusRequestSnapshot {
 /// short machine code: the shell writes the words, and nothing here carries
 /// an account, a path or a conversation (B68).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "BackgroundAi"))]
 pub struct BackgroundAiSnapshot {
     /// Use Hide AI (D-14). Off, no model is asked anything and the other
     /// settings are kept.
@@ -9049,6 +10200,7 @@ impl BackgroundAiSnapshot {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiProvider"))]
 pub struct BackgroundAiProviderSnapshot {
     /// The provider layer's own id, such as `codex`.
     pub id: String,
@@ -9093,6 +10245,18 @@ pub struct BackgroundAiProviderSnapshot {
     /// B8): a start passes the model and a menu shows this name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    /// The model a session started with a listed model records where it is
+    /// not the model itself (Claude Code's `resolvedModel`: `opus` runs as
+    /// `claude-opus-5-5`), so a session's bar finds the entry its records
+    /// name (with-hide/hide#3823).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
+    /// The listed model the agent runs with when a start names none, as its
+    /// CLI resolves the account's settings on the row's machine; `None`
+    /// where the CLI does not say or runs one it does not list. Only
+    /// `hide agent catalog` reads it, so no frame carries it.
+    #[serde(skip)]
+    pub cli_default_model: Option<String>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -9117,6 +10281,7 @@ pub struct BackgroundAiProviderSnapshot {
 
 /// One profile's model list, beside its agent's built-in default's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiProfileModels"))]
 pub struct BackgroundAiProfileModels {
     /// The profile's id.
     pub profile: String,
@@ -9129,6 +10294,12 @@ pub struct BackgroundAiProfileModels {
     pub models: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
+    /// [`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's
+    /// own account.
+    #[serde(skip)]
+    pub cli_default_model: Option<String>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it
@@ -9148,6 +10319,7 @@ pub struct BackgroundAiProfileModels {
 
 /// One agent's weekly usage: the share spent and when the window resets.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiWeekly"))]
 pub struct BackgroundAiWeekly {
     pub used_percent: f64,
     /// Unix milliseconds, when the agent said.
@@ -9172,6 +10344,7 @@ impl BackgroundAiProviderSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiFallback"))]
 pub struct BackgroundAiFallbackSnapshot {
     pub provider: String,
     /// The profile of the agent it runs as; `None` is its built-in default.
@@ -9187,6 +10360,7 @@ pub struct BackgroundAiFallbackSnapshot {
 /// "Using Codex · Claude Code is out of usage until 3:10 PM" (B41), or the
 /// Runs on row's reason when nothing answers (B42). Codes only.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiRefusal"))]
 pub struct BackgroundAiRefusalSnapshot {
     /// The agent that cannot answer: Runs on.
     pub provider: String,
@@ -9213,6 +10387,7 @@ pub struct BackgroundAiRefusalSnapshot {
 /// What the Settings diagnosis says about agent hooks (PRD B27, B28, D-31,
 /// D-48).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentHooks"))]
 pub struct AgentHooksSnapshot {
     /// Each machine's hook parts are its kit rows (`DeviceSnapshot.kit`,
     /// PRD device-parity B27), and the sessions Hide does not hear are
@@ -9227,6 +10402,7 @@ pub struct AgentHooksSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "EnvironmentStatus"))]
 pub struct EnvironmentStatusSnapshot {
     pub key: String,
     pub required: bool,
@@ -9237,6 +10413,7 @@ pub struct EnvironmentStatusSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CoreDiagnostic"))]
 pub struct DiagnosticSnapshot {
     pub kind: String,
     pub message: String,
@@ -9248,22 +10425,53 @@ pub struct DiagnosticSnapshot {
 /// the reader is current - so a clock reading nothing renders made every
 /// heartbeat re-send the whole navigator, ui state and status.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "EngineStatus"))]
 pub struct ProviderStatusSnapshot {
     pub state: String,
     pub message: Option<String>,
+}
+
+/// What the import row is about.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SaveImportKind {
+    /// A save, read only (D-8).
+    Import,
+    /// Nothing is left to offer, and the last import's result waits to be read.
+    Result,
+}
+
+/// Where the import stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SaveImportStage {
+    Offered,
+    /// The import is asked for and the core starts again with it.
+    Moving,
+    Failed,
+    /// A `result`'s.
+    Moved,
+}
+
+/// Why an import failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SaveImportFailure {
+    /// The save could not be read (B11).
+    Unreadable,
 }
 
 /// What this machine's Herdr save offers to import into the core's own engine,
 /// and what the last import came to (PRD engine-bundle-4-herdr-removal D-7,
 /// D-8, B11, B14 to B17).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SaveImport"))]
 pub struct HerdrImportSnapshot {
-    /// `import` for a save, read only (D-8); `result` when nothing is left to
-    /// offer and the last import's result waits to be read.
-    pub kind: String,
-    /// `offered`, `moving` while the import is asked for and the core starts
-    /// again with it, `failed`, or `moved` for a `result`.
-    pub stage: String,
+    pub kind: SaveImportKind,
+    pub stage: SaveImportStage,
     /// What importing offers: workspaces, tabs and agents not imported yet.
     pub workspaces: usize,
     pub tabs: usize,
@@ -9274,8 +10482,8 @@ pub struct HerdrImportSnapshot {
     /// A Herdr runs on with the save's conversations open, so an import
     /// opens their panes as shells (B15).
     pub herdr_running: bool,
-    /// `unreadable` (the save could not be read, B11) while `stage` is `failed`.
-    pub failure: Option<String>,
+    /// Set while `stage` is `failed`.
+    pub failure: Option<SaveImportFailure>,
     /// Why the save could not be read, in one line.
     pub reason: Option<String>,
     /// The workspaces the last import left out, with why (B11).
@@ -9287,12 +10495,14 @@ pub struct HerdrImportSnapshot {
 
 /// A workspace a move left out.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SaveImportRefused"))]
 pub struct HerdrImportRefusedSnapshot {
     pub label: String,
     pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteStatus"))]
 pub struct RemoteStatusSnapshot {
     pub target_id: String,
     pub state: String,
@@ -9310,6 +10520,17 @@ pub struct RemoteStatusSnapshot {
     pub unreachable_since_unix_ms: Option<u64>,
 }
 
+/// Where the read of a device's projects stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceCatalogState {
+    #[default]
+    Resolving,
+    Ready,
+    Unavailable,
+}
+
 /// How far a device's projects are confirmed by its helper (PRD S5.5 B3,
 /// B4). `resolving`: the helper is being asked; `ready`: every directory the
 /// device's engine names has the helper's answer; `unavailable`: the helper
@@ -9318,8 +10539,9 @@ pub struct RemoteStatusSnapshot {
 /// answered for is shown as its engine workspace alone, never grouped by a
 /// guess and never read on this machine.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeviceCatalog"))]
 pub struct DeviceCatalogSnapshot {
-    pub state: String,
+    pub state: DeviceCatalogState,
     /// Directories the helper answered with a refusal (missing, unreadable),
     /// each with its reason; their workspaces stay ungrouped.
     pub refused: Vec<DeviceCatalogRefusal>,
@@ -9328,19 +10550,21 @@ pub struct DeviceCatalogSnapshot {
 impl Default for DeviceCatalogSnapshot {
     fn default() -> Self {
         Self {
-            state: "resolving".to_owned(),
+            state: DeviceCatalogState::Resolving,
             refused: Vec::new(),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DeviceCatalogRefusal {
     pub path: String,
     pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteFileList"))]
 pub struct RemoteFileListSnapshot {
     pub root_path: Option<String>,
     pub state: String,
@@ -9362,6 +10586,7 @@ impl RemoteFileListSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteFileEntry"))]
 pub struct RemoteFileEntrySnapshot {
     pub path: String,
     pub name: String,
@@ -9369,6 +10594,7 @@ pub struct RemoteFileEntrySnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemoteSession"))]
 pub struct RemoteSessionSnapshot {
     pub workspaces: Vec<WorkspaceSnapshot>,
     pub agents: Vec<SidebarAgentSnapshot>,
@@ -9398,6 +10624,7 @@ pub struct RemoteSessionSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemotePaneLayout"))]
 pub struct RemotePaneLayoutSnapshot {
     pub workspace_id: String,
     pub tab_id: String,
@@ -9407,6 +10634,7 @@ pub struct RemotePaneLayoutSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "RemotePaneFrame"))]
 pub struct RemotePaneLayoutFrame {
     pub pane_id: String,
     pub x: f64,
@@ -9416,6 +10644,7 @@ pub struct RemotePaneLayoutFrame {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "LastError"))]
 pub struct LastErrorSnapshot {
     pub kind: String,
     pub message: String,
@@ -9435,6 +10664,11 @@ pub struct LastErrorSnapshot {
     /// device's home itself, which the shell asks about in its own words.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
+    /// The pane a terminal's failure is about, as its row names it, so a
+    /// phone tells keys typed there that did not arrive only on that pane's
+    /// screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
 }
 
 impl Snapshot {
@@ -9451,6 +10685,7 @@ impl Snapshot {
             plans: Default::default(),
             navigator: NavigatorSnapshot {
                 agent_scope: Default::default(),
+                notices: Default::default(),
                 siblings_shown: crate::agent_state::tally::lineage::SIBLINGS_SHOWN,
                 root_path: None,
                 changes_root_path: None,
@@ -9463,6 +10698,7 @@ impl Snapshot {
                     None,
                 )],
                 peers: Vec::new(),
+                own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
                 workspaces: Vec::new(),
@@ -9471,7 +10707,6 @@ impl Snapshot {
                 hide_ai_checkouts: Vec::new(),
                 sleeping_sessions: Vec::new(),
                 archived_sessions: Vec::new(),
-                tools: Vec::new(),
             },
             overlay: OverlaySnapshot {
                 kind: None,
@@ -9546,6 +10781,7 @@ impl Snapshot {
                 start_profiles: BTreeMap::new(),
                 tab_rename: None,
                 session_rename: None,
+                mission_rename: None,
                 // The engine's status until the session sync first answers.
                 engine: ProviderStatusSnapshot {
                     state: "unconfigured".to_owned(),
@@ -9608,7 +10844,7 @@ impl Snapshot {
 
 mod access;
 mod desk;
-mod overview_graph;
+pub(crate) mod overview_graph;
 pub(crate) mod overview_graph_choices;
 /// The sections of [`Snapshot`] that ride the revisioned `rest` channel of
 /// the delta wire: everything except the editor and the changes view (each
@@ -9617,6 +10853,7 @@ pub(crate) mod overview_graph_choices;
 /// Owned copy retained by the runtime to stamp revisions by comparison, so
 /// no mutation site needs dirty-tracking discipline.
 mod rest;
+mod rest_patch;
 mod session_thread;
 mod suggestions;
 pub use access::*;
@@ -9625,7 +10862,8 @@ pub use overview_graph::{GraphSession, OverviewGraphSnapshot};
 pub use overview_graph_choices::{
     OVERVIEW_GRAPH_LIST_LIMIT, OverviewGraphChange, OverviewGraphChoices,
 };
-pub use rest::{RestSections, RestWire};
+pub use rest::{RestForm, RestSections, RestWire};
+pub use rest_patch::{RestPatch, step as rest_patch_step};
 pub use session_thread::*;
 pub use suggestions::*;
 
@@ -9694,6 +10932,10 @@ pub struct SnapshotDeltaWire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rest_format: Option<&'static str>,
     pub rest: Option<RestWire<'a>>,
+    /// The changed rows of the long lists, for a reader that asked for them;
+    /// `rest` beside it leaves those fields out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest_patch: Option<&'a RestPatch>,
     /// Usage-only changes never resend the navigator or unrelated UI state.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<&'a crate::usage::model::UsageSnapshot>,
@@ -9760,8 +11002,18 @@ impl<'a> SnapshotDeltaWire<'a> {
         wire.rest = payload.rest.as_deref().map(|rest| RestWire {
             rest,
             have_revision: payload.have_revision,
-            legacy: false,
+            form: RestForm::Fields,
         });
+        wire
+    }
+
+    /// The granular delta with `patch` in place of the fields it patches.
+    pub fn patched(payload: &'a SnapshotDeltaPayload, patch: Option<&'a RestPatch>) -> Self {
+        let mut wire = Self::granular(payload);
+        if let Some(rest) = &mut wire.rest {
+            rest.form = RestForm::Rows;
+        }
+        wire.rest_patch = patch;
         wire
     }
 
@@ -9773,8 +11025,9 @@ impl<'a> SnapshotDeltaWire<'a> {
             rest: payload.rest.as_deref().map(|rest| RestWire {
                 rest,
                 have_revision: 0,
-                legacy: true,
+                form: RestForm::Legacy,
             }),
+            rest_patch: None,
             usage: payload.usage.as_deref(),
             editor: payload.editor.as_deref(),
             changes: payload.changes.as_deref(),
@@ -9810,12 +11063,14 @@ impl<'a> SnapshotDeltaWire<'a> {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DocumentsSection"))]
 pub struct DocumentsWire<'a> {
     pub visible: &'a [String],
     pub changed: Vec<ChangedDocumentWire<'a>>,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ChangedDocumentWire<'a> {
     pub tab_id: &'a str,
     pub document: &'a EditorDocumentSnapshot,
@@ -9956,3276 +11211,8 @@ mod pull_request_state_tests {
 }
 
 #[cfg(test)]
-mod wire_enum_tests {
-    //! The shell decodes these strings strictly, so the values the core emits
-    //! are a contract, pinned in `contracts/snapshot-wire-enums.json` and
-    //! decoded by the shell's `SnapshotWireEnumTests`. Each list below is
-    //! matched exhaustively: a new variant fails to compile here until it is
-    //! listed, and then fails this test until it is in the contract file.
+mod device_problem_tests {
     use super::*;
-
-    fn contract() -> serde_json::Map<String, serde_json::Value> {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../contracts/snapshot-wire-enums.json"
-        );
-        let text = std::fs::read_to_string(path).expect("contracts/snapshot-wire-enums.json");
-        match serde_json::from_str(&text).expect("contract is JSON") {
-            serde_json::Value::Object(map) => map,
-            other => panic!("contract must be an object, got {other}"),
-        }
-    }
-
-    fn assert_wire<T: Serialize>(
-        contract: &serde_json::Map<String, serde_json::Value>,
-        key: &str,
-        variants: &[T],
-    ) {
-        let listed = contract[key]
-            .as_array()
-            .unwrap_or_else(|| panic!("{key} must be an array"))
-            .iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .unwrap_or_else(|| panic!("{key} holds strings"))
-                    .to_owned()
-            })
-            .collect::<Vec<_>>();
-        let emitted = variants
-            .iter()
-            .map(|variant| match serde_json::to_value(variant).unwrap() {
-                serde_json::Value::String(value) => value,
-                other => panic!("{key} serializes as a string, got {other}"),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            emitted, listed,
-            "{key}: the core emits the left, the contract lists the right"
-        );
-    }
-
-    #[test]
-    fn every_snapshot_enum_value_is_in_the_contract() {
-        let contract = contract();
-        let mut checked = BTreeSet::new();
-
-        let origins = [
-            CheckoutPurposeOrigin::Token,
-            CheckoutPurposeOrigin::BranchDescription,
-            CheckoutPurposeOrigin::AgentTitle,
-            CheckoutPurposeOrigin::PullRequestTitle,
-        ];
-        for variant in origins {
-            match variant {
-                CheckoutPurposeOrigin::Token
-                | CheckoutPurposeOrigin::BranchDescription
-                | CheckoutPurposeOrigin::AgentTitle
-                | CheckoutPurposeOrigin::PullRequestTitle => {}
-            }
-        }
-        assert_wire(&contract, "checkout_purpose_origin", &origins);
-        checked.insert("checkout_purpose_origin");
-
-        let switch_steps = [
-            DeviceSwitchStep::Checking,
-            DeviceSwitchStep::Starting,
-            DeviceSwitchStep::Pairing,
-            DeviceSwitchStep::Connecting,
-            DeviceSwitchStep::Projects,
-        ];
-        for variant in switch_steps {
-            match variant {
-                DeviceSwitchStep::Checking
-                | DeviceSwitchStep::Starting
-                | DeviceSwitchStep::Pairing
-                | DeviceSwitchStep::Connecting
-                | DeviceSwitchStep::Projects => {}
-            }
-        }
-        assert_wire(&contract, "device_switch_step", &switch_steps);
-        checked.insert("device_switch_step");
-
-        let badges = [
-            PullRequestBadge::Merged,
-            PullRequestBadge::Closed,
-            PullRequestBadge::Review,
-            PullRequestBadge::Open,
-        ];
-        for variant in badges {
-            match variant {
-                PullRequestBadge::Merged
-                | PullRequestBadge::Closed
-                | PullRequestBadge::Review
-                | PullRequestBadge::Open => {}
-            }
-        }
-        assert_wire(&contract, "pull_request_badge", &badges);
-        checked.insert("pull_request_badge");
-
-        let decisions = [
-            ReviewDecision::ReviewRequired,
-            ReviewDecision::ChangesRequested,
-            ReviewDecision::Approved,
-        ];
-        for variant in decisions {
-            match variant {
-                ReviewDecision::ReviewRequired
-                | ReviewDecision::ChangesRequested
-                | ReviewDecision::Approved => {}
-            }
-        }
-        assert_wire(&contract, "review_decision", &decisions);
-        checked.insert("review_decision");
-
-        let reviewer_states = [
-            PrReviewerState::ChangesRequested,
-            PrReviewerState::Approved,
-            PrReviewerState::Requested,
-            PrReviewerState::Commented,
-            PrReviewerState::Dismissed,
-        ];
-        for variant in reviewer_states {
-            match variant {
-                PrReviewerState::ChangesRequested
-                | PrReviewerState::Approved
-                | PrReviewerState::Requested
-                | PrReviewerState::Commented
-                | PrReviewerState::Dismissed => {}
-            }
-        }
-        assert_wire(&contract, "pr_reviewer_state", &reviewer_states);
-        checked.insert("pr_reviewer_state");
-
-        let checks = [
-            PullRequestChecks::Unknown,
-            PullRequestChecks::None,
-            PullRequestChecks::Pending,
-            PullRequestChecks::Failed,
-            PullRequestChecks::Passing,
-        ];
-        for variant in checks {
-            match variant {
-                PullRequestChecks::Unknown
-                | PullRequestChecks::None
-                | PullRequestChecks::Pending
-                | PullRequestChecks::Failed
-                | PullRequestChecks::Passing => {}
-            }
-        }
-        assert_wire(&contract, "pull_request_checks", &checks);
-        checked.insert("pull_request_checks");
-
-        use crate::agent_state::RequestVerb;
-        let verbs = [
-            RequestVerb::Answer,
-            RequestVerb::Blocked,
-            RequestVerb::Fix,
-            RequestVerb::Review,
-            RequestVerb::Stopped,
-            RequestVerb::Result,
-            RequestVerb::Working,
-            RequestVerb::Waiting,
-            RequestVerb::Idle,
-        ];
-        for variant in verbs {
-            match variant {
-                RequestVerb::Answer
-                | RequestVerb::Blocked
-                | RequestVerb::Fix
-                | RequestVerb::Review
-                | RequestVerb::Stopped
-                | RequestVerb::Result
-                | RequestVerb::Working
-                | RequestVerb::Waiting
-                | RequestVerb::Idle => {}
-            }
-        }
-        assert_wire(&contract, "request_verb", &verbs);
-        checked.insert("request_verb");
-
-        let waits = [
-            AgentWait::Children,
-            AgentWait::Background,
-            AgentWait::Reply,
-            AgentWait::Checks,
-            AgentWait::Subagents,
-        ];
-        for variant in waits {
-            match variant {
-                AgentWait::Children
-                | AgentWait::Background
-                | AgentWait::Reply
-                | AgentWait::Checks
-                | AgentWait::Subagents => {}
-            }
-        }
-        assert_wire(&contract, "agent_wait", &waits);
-        checked.insert("agent_wait");
-
-        use crate::agent_state::RowMark;
-        let marks = [
-            RowMark::Turn,
-            RowMark::Going,
-            RowMark::Waiting,
-            RowMark::Done,
-            RowMark::Unread,
-            RowMark::Quiet,
-            RowMark::Unknown,
-            RowMark::Asleep,
-            RowMark::Look,
-        ];
-        for variant in marks {
-            match variant {
-                RowMark::Turn
-                | RowMark::Look
-                | RowMark::Going
-                | RowMark::Waiting
-                | RowMark::Done
-                | RowMark::Unread
-                | RowMark::Quiet
-                | RowMark::Unknown
-                | RowMark::Asleep => {}
-            }
-        }
-        assert_wire(&contract, "row_mark", &marks);
-        checked.insert("row_mark");
-
-        let codes = [
-            AgentStatusCode::Error,
-            AgentStatusCode::Question,
-            AgentStatusCode::Approval,
-            AgentStatusCode::Working,
-            AgentStatusCode::Done,
-            AgentStatusCode::Idle,
-            AgentStatusCode::Unknown,
-            AgentStatusCode::Starting,
-            AgentStatusCode::Waiting,
-            AgentStatusCode::Unfinished,
-            AgentStatusCode::Stopped,
-            AgentStatusCode::Attached,
-            AgentStatusCode::Sleeping,
-            AgentStatusCode::Waking,
-            AgentStatusCode::SleepFailed,
-        ];
-        for variant in codes {
-            match variant {
-                AgentStatusCode::Error
-                | AgentStatusCode::Question
-                | AgentStatusCode::Approval
-                | AgentStatusCode::Working
-                | AgentStatusCode::Done
-                | AgentStatusCode::Idle
-                | AgentStatusCode::Unknown
-                | AgentStatusCode::Starting
-                | AgentStatusCode::Waiting
-                | AgentStatusCode::Unfinished
-                | AgentStatusCode::Stopped
-                | AgentStatusCode::Attached
-                | AgentStatusCode::Sleeping
-                | AgentStatusCode::Waking
-                | AgentStatusCode::SleepFailed => {}
-            }
-        }
-        assert_wire(&contract, "agent_status_code", &codes);
-        checked.insert("agent_status_code");
-
-        use crate::labels::analysis::LabelEnd;
-        let ends = [
-            LabelEnd::Working,
-            LabelEnd::Question,
-            LabelEnd::Blocked,
-            LabelEnd::Done,
-            LabelEnd::Waiting,
-            LabelEnd::Unfinished,
-            LabelEnd::Limited,
-        ];
-        for variant in ends {
-            match variant {
-                LabelEnd::Working
-                | LabelEnd::Question
-                | LabelEnd::Blocked
-                | LabelEnd::Done
-                | LabelEnd::Waiting
-                | LabelEnd::Unfinished
-                | LabelEnd::Limited => {}
-            }
-        }
-        assert_wire(&contract, "label_end", &ends);
-        checked.insert("label_end");
-
-        use hide_session::turns::UserTurnKind;
-        let user_turns = [UserTurnKind::PlanApproval, UserTurnKind::Question];
-        for variant in user_turns {
-            match variant {
-                UserTurnKind::PlanApproval | UserTurnKind::Question => {}
-            }
-        }
-        assert_wire(&contract, "user_turn_kind", &user_turns);
-        checked.insert("user_turn_kind");
-
-        let subjects = [
-            AskSubject::PlanReview { steps: 1 },
-            AskSubject::MissionDecision {
-                line: "line".into(),
-                views: 0,
-            },
-            AskSubject::MissionAttention {
-                node: "node".into(),
-                reason: crate::missions::AttentionReason::WorkerEnded,
-                unmet: 0,
-            },
-            AskSubject::InputUnconfirmed {
-                input: crate::delivery::typed::InputKind::Brief,
-                spent: false,
-                held: false,
-            },
-            AskSubject::HumanTurn {
-                id: "agent-1.1".into(),
-                kind: crate::coordination::human_turn::HumanKind::Auth,
-                place: "github.com/login".into(),
-                device: Some("mini".into()),
-            },
-            AskSubject::OpenAsk {
-                id: "m1".into(),
-                line: "line".into(),
-                quote: None,
-            },
-        ];
-        for variant in &subjects {
-            match variant {
-                AskSubject::PlanReview { .. }
-                | AskSubject::MissionDecision { .. }
-                | AskSubject::MissionAttention { .. }
-                | AskSubject::InputUnconfirmed { .. }
-                | AskSubject::HumanTurn { .. }
-                | AskSubject::OpenAsk { .. } => {}
-            }
-        }
-        let causes = subjects
-            .iter()
-            .map(|subject| serde_json::to_value(subject).unwrap()["cause"].clone())
-            .collect::<Vec<_>>();
-        assert_wire(&contract, "ask_subject_cause", &causes);
-        checked.insert("ask_subject_cause");
-
-        use crate::coordination::human_turn::HumanKind;
-        let human_kinds = [HumanKind::Auth, HumanKind::Permission, HumanKind::Install];
-        for variant in human_kinds {
-            match variant {
-                HumanKind::Auth | HumanKind::Permission | HumanKind::Install => {}
-            }
-        }
-        assert_wire(&contract, "human_kind", &human_kinds);
-        checked.insert("human_kind");
-
-        let statuses = [
-            ChangedFileStatus::Modified,
-            ChangedFileStatus::Added,
-            ChangedFileStatus::Deleted,
-            ChangedFileStatus::Untracked,
-            ChangedFileStatus::Renamed,
-            ChangedFileStatus::Conflict,
-        ];
-        for variant in statuses {
-            match variant {
-                ChangedFileStatus::Modified
-                | ChangedFileStatus::Added
-                | ChangedFileStatus::Deleted
-                | ChangedFileStatus::Untracked
-                | ChangedFileStatus::Renamed
-                | ChangedFileStatus::Conflict => {}
-            }
-        }
-        assert_wire(&contract, "changed_file_status", &statuses);
-        checked.insert("changed_file_status");
-
-        let tab_kinds = [
-            EditorTabKind::File,
-            EditorTabKind::Diff,
-            EditorTabKind::Session,
-        ];
-        for variant in tab_kinds {
-            match variant {
-                EditorTabKind::File | EditorTabKind::Diff | EditorTabKind::Session => {}
-            }
-        }
-        assert_wire(&contract, "editor_tab_kind", &tab_kinds);
-        checked.insert("editor_tab_kind");
-
-        let document_kinds = [
-            DocumentKind::Text,
-            DocumentKind::Markdown,
-            DocumentKind::Image,
-            DocumentKind::Pdf,
-            DocumentKind::Binary,
-        ];
-        for variant in document_kinds {
-            match variant {
-                DocumentKind::Text
-                | DocumentKind::Markdown
-                | DocumentKind::Image
-                | DocumentKind::Pdf
-                | DocumentKind::Binary => {}
-            }
-        }
-        assert_wire(&contract, "document_kind", &document_kinds);
-        checked.insert("document_kind");
-
-        let sections = [
-            RightPanelSection::Overview,
-            RightPanelSection::Explorer,
-            RightPanelSection::Changes,
-            RightPanelSection::AgentSessions,
-            RightPanelSection::Sessions,
-            RightPanelSection::Memory,
-        ];
-        for variant in sections {
-            match variant {
-                RightPanelSection::Overview
-                | RightPanelSection::Explorer
-                | RightPanelSection::Changes
-                | RightPanelSection::AgentSessions
-                | RightPanelSection::Sessions
-                | RightPanelSection::Memory => {}
-            }
-        }
-        assert_wire(&contract, "right_panel_section", &sections);
-        checked.insert("right_panel_section");
-
-        use crate::agent_state::escalation::{MarkKind, Verb};
-        use crate::agent_state::sessions::Group;
-        let session_groups = crate::agent_state::sessions::GROUPS;
-        for group in session_groups {
-            match group {
-                Group::NeedsYou | Group::Working | Group::Done | Group::Idle | Group::Resolved => {}
-            }
-        }
-        assert_wire(&contract, "session_group", &session_groups);
-        checked.insert("session_group");
-        let lenses = [SidebarLens::Projects, SidebarLens::Tasks, SidebarLens::Prs];
-        for variant in lenses {
-            match variant {
-                SidebarLens::Projects | SidebarLens::Tasks | SidebarLens::Prs => {}
-            }
-        }
-        assert_wire(&contract, "sidebar_lens", &lenses);
-        checked.insert("sidebar_lens");
-
-        let views = [TaskView::Status, TaskView::Project];
-        for variant in views {
-            match variant {
-                TaskView::Status | TaskView::Project => {}
-            }
-        }
-        assert_wire(&contract, "task_view", &views);
-        checked.insert("task_view");
-        use overview_graph_choices::OverviewGraphFocus;
-        let focuses = [
-            OverviewGraphFocus::All,
-            OverviewGraphFocus::Turn,
-            OverviewGraphFocus::Working,
-            OverviewGraphFocus::Results,
-        ];
-        for variant in focuses {
-            match variant {
-                OverviewGraphFocus::All
-                | OverviewGraphFocus::Turn
-                | OverviewGraphFocus::Working
-                | OverviewGraphFocus::Results => {}
-            }
-        }
-        assert_wire(&contract, "overview_graph_focus", &focuses);
-        checked.insert("overview_graph_focus");
-        let verbs = [Verb::Approval, Verb::Answer, Verb::Confirm, Verb::Draft];
-        for verb in verbs {
-            match verb {
-                Verb::Approval | Verb::Answer | Verb::Confirm | Verb::Draft => {}
-            }
-        }
-        assert_wire(&contract, "raise_verb", &verbs);
-        checked.insert("raise_verb");
-        let pr_states = [
-            PrState::Failed,
-            PrState::Pending,
-            PrState::Mergeable,
-            PrState::Draft,
-            PrState::Merged,
-            PrState::Closed,
-        ];
-        for state in pr_states {
-            match state {
-                PrState::Failed
-                | PrState::Pending
-                | PrState::Mergeable
-                | PrState::Draft
-                | PrState::Merged
-                | PrState::Closed => {}
-            }
-        }
-        assert_wire(&contract, "pr_state", &pr_states);
-        checked.insert("pr_state");
-        let marks = [MarkKind::Raised, MarkKind::Working];
-        for mark in marks {
-            match mark {
-                MarkKind::Raised | MarkKind::Working => {}
-            }
-        }
-        assert_wire(&contract, "descendant_mark", &marks);
-        checked.insert("descendant_mark");
-
-        let strip_kinds = [
-            StripTabKind::Engine,
-            StripTabKind::File,
-            StripTabKind::Diff,
-            StripTabKind::Session,
-        ];
-        for variant in strip_kinds {
-            match variant {
-                StripTabKind::Engine
-                | StripTabKind::File
-                | StripTabKind::Diff
-                | StripTabKind::Session => {}
-            }
-        }
-        assert_wire(&contract, "strip_tab_kind", &strip_kinds);
-        checked.insert("strip_tab_kind");
-
-        let card_kinds = [
-            MemoryCardKind::Rule,
-            MemoryCardKind::Decision,
-            MemoryCardKind::Lesson,
-            MemoryCardKind::Fact,
-            MemoryCardKind::Preference,
-        ];
-        for variant in card_kinds {
-            match variant {
-                MemoryCardKind::Rule
-                | MemoryCardKind::Decision
-                | MemoryCardKind::Lesson
-                | MemoryCardKind::Fact
-                | MemoryCardKind::Preference => {}
-            }
-        }
-        assert_wire(&contract, "memory_card_kind", &card_kinds);
-        checked.insert("memory_card_kind");
-
-        let analysis_states = [
-            MemoryAnalysisState::Idle,
-            MemoryAnalysisState::Analyzing,
-            MemoryAnalysisState::AiNotReady,
-            MemoryAnalysisState::Checking,
-            MemoryAnalysisState::CheckBudgetExhausted,
-        ];
-        for variant in analysis_states {
-            match variant {
-                MemoryAnalysisState::Idle
-                | MemoryAnalysisState::Analyzing
-                | MemoryAnalysisState::AiNotReady
-                | MemoryAnalysisState::Checking
-                | MemoryAnalysisState::CheckBudgetExhausted => {}
-            }
-        }
-        assert_wire(&contract, "memory_analysis_state", &analysis_states);
-        checked.insert("memory_analysis_state");
-
-        let promotion_states = [
-            MemoryPromotionState::Running,
-            MemoryPromotionState::PrOpen,
-            MemoryPromotionState::Merged,
-            MemoryPromotionState::Failed,
-            MemoryPromotionState::Unconfirmed,
-            MemoryPromotionState::Building,
-            MemoryPromotionState::Unbuilt,
-            MemoryPromotionState::Ready,
-        ];
-        for variant in promotion_states {
-            match variant {
-                MemoryPromotionState::Running
-                | MemoryPromotionState::PrOpen
-                | MemoryPromotionState::Merged
-                | MemoryPromotionState::Failed
-                | MemoryPromotionState::Unconfirmed
-                | MemoryPromotionState::Building
-                | MemoryPromotionState::Unbuilt
-                | MemoryPromotionState::Ready => {}
-            }
-        }
-        assert_wire(&contract, "memory_promotion_state", &promotion_states);
-        checked.insert("memory_promotion_state");
-
-        let start_failures = [
-            MemoryStartFailureCode::ShellStarting,
-            MemoryStartFailureCode::AgentNotStarted,
-            MemoryStartFailureCode::AgentHookNotReady,
-            MemoryStartFailureCode::CardNotProcessed,
-            MemoryStartFailureCode::Other,
-        ];
-        for variant in start_failures {
-            match variant {
-                MemoryStartFailureCode::ShellStarting
-                | MemoryStartFailureCode::CardNotProcessed
-                | MemoryStartFailureCode::AgentNotStarted
-                | MemoryStartFailureCode::AgentHookNotReady
-                | MemoryStartFailureCode::Other => {}
-            }
-        }
-        assert_wire(&contract, "memory_start_failure_code", &start_failures);
-        checked.insert("memory_start_failure_code");
-
-        let actions = [
-            MemoryAction::Enable,
-            MemoryAction::Disable,
-            MemoryAction::Delete,
-            MemoryAction::Forget,
-            MemoryAction::Undo,
-            MemoryAction::Promote,
-            MemoryAction::Dismiss,
-            MemoryAction::CardRight,
-            MemoryAction::DocRight,
-            MemoryAction::Revive,
-            MemoryAction::Recheck,
-            MemoryAction::UndoChange,
-        ];
-        for variant in actions {
-            match variant {
-                MemoryAction::Enable
-                | MemoryAction::Disable
-                | MemoryAction::Delete
-                | MemoryAction::Forget
-                | MemoryAction::Undo
-                | MemoryAction::Promote
-                | MemoryAction::Dismiss
-                | MemoryAction::CardRight
-                | MemoryAction::DocRight
-                | MemoryAction::Revive
-                | MemoryAction::Recheck
-                | MemoryAction::UndoChange => {}
-            }
-            assert_eq!(serde_json::to_value(variant).unwrap(), variant.as_str());
-        }
-        assert_wire(&contract, "memory_action", &actions);
-        checked.insert("memory_action");
-
-        let changes = [
-            MemoryChange::Stale,
-            MemoryChange::Archive,
-            MemoryChange::Revive,
-            MemoryChange::Alias {
-                aliases: Vec::new(),
-            },
-            MemoryChange::Merge { cards: Vec::new() },
-            MemoryChange::Recheck {
-                by_agent: false,
-                letters: None,
-                unreadable: None,
-            },
-        ];
-        for change in &changes {
-            match change {
-                MemoryChange::Stale
-                | MemoryChange::Archive
-                | MemoryChange::Revive
-                | MemoryChange::Alias { .. }
-                | MemoryChange::Merge { .. }
-                | MemoryChange::Recheck { .. } => {}
-            }
-            assert_eq!(
-                serde_json::to_value(change).unwrap()["kind"],
-                change.kind_str()
-            );
-        }
-        let kinds = changes
-            .iter()
-            .map(MemoryChange::kind_str)
-            .collect::<Vec<_>>();
-        assert_eq!(contract["memory_change_kind"], serde_json::json!(kinds));
-        checked.insert("memory_change_kind");
-
-        let blocked = [
-            MemoryUndoBlocked::LaterChange,
-            MemoryUndoBlocked::MergedCardChanged,
-            MemoryUndoBlocked::MergedCardGone,
-            MemoryUndoBlocked::RecheckFinished,
-        ];
-        for variant in blocked {
-            match variant {
-                MemoryUndoBlocked::LaterChange
-                | MemoryUndoBlocked::MergedCardChanged
-                | MemoryUndoBlocked::MergedCardGone
-                | MemoryUndoBlocked::RecheckFinished => {}
-            }
-            assert_eq!(serde_json::to_value(variant).unwrap(), variant.as_str());
-        }
-        assert_wire(&contract, "memory_undo_blocked", &blocked);
-        checked.insert("memory_undo_blocked");
-
-        let send_states = [
-            ViewFeedbackSendState::Sending,
-            ViewFeedbackSendState::Sent,
-            ViewFeedbackSendState::Waiting,
-            ViewFeedbackSendState::Reopening,
-            ViewFeedbackSendState::Failed,
-        ];
-        for variant in send_states {
-            match variant {
-                ViewFeedbackSendState::Sending
-                | ViewFeedbackSendState::Sent
-                | ViewFeedbackSendState::Waiting
-                | ViewFeedbackSendState::Reopening
-                | ViewFeedbackSendState::Failed => {}
-            }
-        }
-        assert_wire(&contract, "view_feedback_send_state", &send_states);
-        checked.insert("view_feedback_send_state");
-
-        let send_reasons = [
-            ViewFeedbackSendReason::AttachmentsFull,
-            ViewFeedbackSendReason::LetterUnsaved,
-            ViewFeedbackSendReason::LettersFull,
-            ViewFeedbackSendReason::ShotCopy,
-            ViewFeedbackSendReason::ReopenFailed,
-            ViewFeedbackSendReason::Closed,
-        ];
-        for variant in send_reasons {
-            match variant {
-                ViewFeedbackSendReason::AttachmentsFull
-                | ViewFeedbackSendReason::LetterUnsaved
-                | ViewFeedbackSendReason::LettersFull
-                | ViewFeedbackSendReason::ShotCopy
-                | ViewFeedbackSendReason::ReopenFailed
-                | ViewFeedbackSendReason::Closed => {}
-            }
-        }
-        assert_wire(&contract, "view_feedback_send_reason", &send_reasons);
-        checked.insert("view_feedback_send_reason");
-
-        let find_routes = [PaneFindRoute::Agent, PaneFindRoute::Bar];
-        for variant in find_routes {
-            match variant {
-                PaneFindRoute::Agent | PaneFindRoute::Bar => {}
-            }
-        }
-        assert_wire(&contract, "pane_find_route", &find_routes);
-        checked.insert("pane_find_route");
-
-        let input_states = [
-            InputRequestState::Pending,
-            InputRequestState::Ready,
-            InputRequestState::Discarded,
-        ];
-        for variant in input_states {
-            match variant {
-                InputRequestState::Pending
-                | InputRequestState::Ready
-                | InputRequestState::Discarded => {}
-            }
-        }
-        assert_wire(&contract, "input_request_state", &input_states);
-        checked.insert("input_request_state");
-
-        let kit_parts = hide_kit::ComponentId::ALL;
-        for variant in kit_parts {
-            match variant {
-                hide_kit::ComponentId::Cli
-                | hide_kit::ComponentId::ClaudeCodeHook
-                | hide_kit::ComponentId::CodexHook
-                | hide_kit::ComponentId::CoordinationRetirement => {}
-            }
-        }
-        assert_wire(&contract, "kit_component_id", &kit_parts);
-        checked.insert("kit_component_id");
-
-        let kit_states = [
-            hide_kit::ComponentState::Installed,
-            hide_kit::ComponentState::Outdated,
-            hide_kit::ComponentState::NotInstalled,
-            hide_kit::ComponentState::Removed,
-            hide_kit::ComponentState::Failed,
-            hide_kit::ComponentState::Absent,
-            hide_kit::ComponentState::Off,
-        ];
-        for variant in kit_states {
-            match variant {
-                hide_kit::ComponentState::Installed
-                | hide_kit::ComponentState::Outdated
-                | hide_kit::ComponentState::NotInstalled
-                | hide_kit::ComponentState::Removed
-                | hide_kit::ComponentState::Failed
-                | hide_kit::ComponentState::Absent
-                | hide_kit::ComponentState::Off => {}
-            }
-        }
-        assert_wire(&contract, "kit_component_state", &kit_states);
-        checked.insert("kit_component_state");
-
-        let profiles_states = [
-            ProfilesState::Listed,
-            ProfilesState::Unsupported,
-            ProfilesState::Unreadable,
-        ];
-        for variant in profiles_states {
-            match variant {
-                ProfilesState::Listed | ProfilesState::Unsupported | ProfilesState::Unreadable => {}
-            }
-        }
-        assert_wire(&contract, "profiles_state", &profiles_states);
-        checked.insert("profiles_state");
-
-        {
-            use crate::settings_copy::{CopyState, FollowUp, Item, Outcome, RowFailure};
-            for variant in Item::ALL {
-                match variant {
-                    Item::Appearance
-                    | Item::Mission
-                    | Item::Models
-                    | Item::HideAi
-                    | Item::SleepAfter
-                    | Item::IssueLink
-                    | Item::Labs
-                    | Item::Skills
-                    | Item::Agents
-                    | Item::Profiles => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_item", &Item::ALL);
-            checked.insert("settings_copy_item");
-            let states = [
-                CopyState::Asking,
-                CopyState::Offered,
-                CopyState::Failed,
-                CopyState::Applying,
-                CopyState::Applied,
-            ];
-            for variant in states {
-                match variant {
-                    CopyState::Asking
-                    | CopyState::Offered
-                    | CopyState::Failed
-                    | CopyState::Applying
-                    | CopyState::Applied => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_state", &states);
-            checked.insert("settings_copy_state");
-            let outcomes = [Outcome::Copied, Outcome::Failed];
-            for variant in outcomes {
-                match variant {
-                    Outcome::Copied | Outcome::Failed => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_outcome", &outcomes);
-            checked.insert("settings_copy_outcome");
-            let failures = [RowFailure::ConnectionEnded, RowFailure::Failed];
-            for variant in failures {
-                match variant {
-                    RowFailure::ConnectionEnded | RowFailure::Failed => {}
-                }
-            }
-            assert_wire(&contract, "settings_copy_row_failure", &failures);
-            checked.insert("settings_copy_row_failure");
-            let follow_ups = [
-                FollowUp::AgentSignIn {
-                    agent: String::new(),
-                },
-                FollowUp::ProfileVariable {
-                    agent: String::new(),
-                    profile: String::new(),
-                    variable: String::new(),
-                },
-                FollowUp::CodeHostSignIn {
-                    host: String::new(),
-                    command: String::new(),
-                },
-                FollowUp::McpKey {
-                    server: String::new(),
-                    key: String::new(),
-                },
-            ];
-            let kinds: Vec<serde_json::Value> = follow_ups
-                .iter()
-                .map(|variant| {
-                    match variant {
-                        FollowUp::AgentSignIn { .. }
-                        | FollowUp::ProfileVariable { .. }
-                        | FollowUp::CodeHostSignIn { .. }
-                        | FollowUp::McpKey { .. } => {}
-                    }
-                    serde_json::to_value(variant).unwrap()["kind"].clone()
-                })
-                .collect();
-            assert_eq!(
-                contract["settings_copy_follow_up"],
-                serde_json::Value::from(kinds)
-            );
-            checked.insert("settings_copy_follow_up");
-        }
-
-        let sleep_causes = [crate::agent_sleep::SleepCause::MemoryPressure];
-        for variant in sleep_causes {
-            match variant {
-                crate::agent_sleep::SleepCause::MemoryPressure => {}
-            }
-        }
-        assert_wire(&contract, "sleep_cause", &sleep_causes);
-        checked.insert("sleep_cause");
-
-        let installs = [
-            ProfileInstall::Default,
-            ProfileInstall::Own,
-            ProfileInstall::Refused,
-            ProfileInstall::Removing,
-            ProfileInstall::RemoveFailed,
-        ];
-        for variant in installs {
-            match variant {
-                ProfileInstall::Default
-                | ProfileInstall::Own
-                | ProfileInstall::Refused
-                | ProfileInstall::Removing
-                | ProfileInstall::RemoveFailed => {}
-            }
-        }
-        assert_wire(&contract, "profile_install", &installs);
-        checked.insert("profile_install");
-
-        use hide_node_link::profiles::ProfileLogin;
-        let logins = [
-            ProfileLogin::SignedIn,
-            ProfileLogin::SignedOut,
-            ProfileLogin::Unknown,
-        ];
-        for variant in logins {
-            match variant {
-                ProfileLogin::SignedIn | ProfileLogin::SignedOut | ProfileLogin::Unknown => {}
-            }
-        }
-        assert_wire(&contract, "profile_login", &logins);
-        checked.insert("profile_login");
-
-        use crate::agent_profiles::AnswerState as ProfileAnswerState;
-        let answers = [
-            ProfileAnswerState::Pending,
-            ProfileAnswerState::Done,
-            ProfileAnswerState::Refused,
-        ];
-        for variant in answers {
-            match variant {
-                ProfileAnswerState::Pending
-                | ProfileAnswerState::Done
-                | ProfileAnswerState::Refused => {}
-            }
-        }
-        assert_wire(&contract, "profile_answer_state", &answers);
-        checked.insert("profile_answer_state");
-
-        use hide_node_link::profiles::ProfileField;
-        let fields = [
-            ProfileField::Kind,
-            ProfileField::Name,
-            ProfileField::Account,
-            ProfileField::Program,
-            ProfileField::Env,
-            ProfileField::Profile,
-        ];
-        for variant in fields {
-            match variant {
-                ProfileField::Kind
-                | ProfileField::Name
-                | ProfileField::Account
-                | ProfileField::Program
-                | ProfileField::Env
-                | ProfileField::Profile => {}
-            }
-        }
-        assert_wire(&contract, "profile_field", &fields);
-        checked.insert("profile_field");
-
-        use hide_node_link::profiles::ProfileReason;
-        let reasons = [
-            ProfileReason::KindUnknown,
-            ProfileReason::ProfilesFull,
-            ProfileReason::NameEmpty,
-            ProfileReason::NameLong,
-            ProfileReason::NameControl,
-            ProfileReason::NameBuiltin,
-            ProfileReason::NameTaken,
-            ProfileReason::ProgramLong,
-            ProfileReason::ProfileBuiltin,
-            ProfileReason::ProfileMissing,
-            ProfileReason::ProfileRemoving,
-            ProfileReason::ProfileOtherKind,
-            ProfileReason::NodeVariable,
-            ProfileReason::AccountHomeMissing,
-            ProfileReason::AccountUnsupported,
-            ProfileReason::AccountNeedsFolder,
-            ProfileReason::AccountNeedsName,
-            ProfileReason::AccountEmpty,
-            ProfileReason::AccountRelative,
-            ProfileReason::AccountIsDefault,
-            ProfileReason::AccountName,
-            ProfileReason::AccountUnprepared,
-            ProfileReason::EnvTooMany,
-            ProfileReason::EnvName,
-            ProfileReason::EnvReserved,
-            ProfileReason::EnvRepeated,
-            ProfileReason::EnvValue,
-            ProfileReason::Other,
-        ];
-        for variant in reasons {
-            match variant {
-                ProfileReason::KindUnknown
-                | ProfileReason::ProfilesFull
-                | ProfileReason::NameEmpty
-                | ProfileReason::NameLong
-                | ProfileReason::NameControl
-                | ProfileReason::NameBuiltin
-                | ProfileReason::NameTaken
-                | ProfileReason::ProgramLong
-                | ProfileReason::ProfileBuiltin
-                | ProfileReason::ProfileMissing
-                | ProfileReason::ProfileRemoving
-                | ProfileReason::ProfileOtherKind
-                | ProfileReason::NodeVariable
-                | ProfileReason::AccountHomeMissing
-                | ProfileReason::AccountUnsupported
-                | ProfileReason::AccountNeedsFolder
-                | ProfileReason::AccountNeedsName
-                | ProfileReason::AccountEmpty
-                | ProfileReason::AccountRelative
-                | ProfileReason::AccountIsDefault
-                | ProfileReason::AccountName
-                | ProfileReason::AccountUnprepared
-                | ProfileReason::EnvTooMany
-                | ProfileReason::EnvName
-                | ProfileReason::EnvReserved
-                | ProfileReason::EnvRepeated
-                | ProfileReason::EnvValue
-                | ProfileReason::Other => {}
-            }
-        }
-        assert_wire(&contract, "profile_reason", &reasons);
-        checked.insert("profile_reason");
-
-        let onboarding = [AgentOnboarding::Pending, AgentOnboarding::Done];
-        for variant in onboarding {
-            match variant {
-                AgentOnboarding::Pending | AgentOnboarding::Done => {}
-            }
-        }
-        assert_wire(&contract, "agent_onboarding", &onboarding);
-        checked.insert("agent_onboarding");
-
-        let first_run = [
-            FirstRunStep::Agents,
-            FirstRunStep::Devices,
-            FirstRunStep::Notifications,
-            FirstRunStep::Project,
-            FirstRunStep::Done,
-        ];
-        for variant in first_run {
-            match variant {
-                FirstRunStep::Agents
-                | FirstRunStep::Devices
-                | FirstRunStep::Notifications
-                | FirstRunStep::Project
-                | FirstRunStep::Done => {}
-            }
-        }
-        assert_wire(&contract, "first_run_step", &first_run);
-        checked.insert("first_run_step");
-
-        let intros = [ScreenIntro::Factory];
-        for variant in intros {
-            match variant {
-                ScreenIntro::Factory => {}
-            }
-        }
-        assert_wire(&contract, "screen_intro", &intros);
-        checked.insert("screen_intro");
-
-        let logo_modes = [AgentLogoMode::Shown, AgentLogoMode::Hidden];
-        for variant in logo_modes {
-            match variant {
-                AgentLogoMode::Shown | AgentLogoMode::Hidden => {}
-            }
-        }
-        assert_wire(&contract, "agent_logo_mode", &logo_modes);
-        checked.insert("agent_logo_mode");
-
-        let turn_row_modes = [
-            PaneTurnRowMode::OneLine,
-            PaneTurnRowMode::TwoLines,
-            PaneTurnRowMode::Off,
-        ];
-        for variant in turn_row_modes {
-            match variant {
-                PaneTurnRowMode::OneLine | PaneTurnRowMode::TwoLines | PaneTurnRowMode::Off => {}
-            }
-        }
-        assert_wire(&contract, "pane_turn_row_mode", &turn_row_modes);
-        checked.insert("pane_turn_row_mode");
-
-        let kit_availability = [
-            hide_kit::Availability::Available,
-            hide_kit::Availability::NotInstalled,
-            hide_kit::Availability::UnsupportedSystem,
-        ];
-        for variant in kit_availability {
-            match variant {
-                hide_kit::Availability::Available
-                | hide_kit::Availability::NotInstalled
-                | hide_kit::Availability::UnsupportedSystem => {}
-            }
-        }
-        assert_wire(&contract, "kit_agent_availability", &kit_availability);
-        checked.insert("kit_agent_availability");
-
-        let features = hide_kit::Feature::ALL;
-        for variant in features {
-            match variant {
-                hide_kit::Feature::Skill
-                | hide_kit::Feature::Guidance
-                | hide_kit::Feature::Letters
-                | hide_kit::Feature::Bell
-                | hide_kit::Feature::Memory
-                | hide_kit::Feature::Sleep
-                | hide_kit::Feature::Fork
-                | hide_kit::Feature::Start
-                | hide_kit::Feature::Titles => {}
-            }
-        }
-        assert_wire(&contract, "kit_feature", &features);
-        checked.insert("kit_feature");
-
-        let reasons = [
-            PaneConnectionReason::CodexSharedServer,
-            PaneConnectionReason::StartedBeforeHide,
-            PaneConnectionReason::SetupNeeded,
-            PaneConnectionReason::UpdateAgent,
-            PaneConnectionReason::SessionUnreadable,
-        ];
-        for variant in reasons {
-            match variant {
-                PaneConnectionReason::CodexSharedServer
-                | PaneConnectionReason::StartedBeforeHide
-                | PaneConnectionReason::SetupNeeded
-                | PaneConnectionReason::UpdateAgent
-                | PaneConnectionReason::SessionUnreadable => {}
-            }
-        }
-        assert_wire(&contract, "pane_connection_reason", &reasons);
-        checked.insert("pane_connection_reason");
-
-        let reopen_failures = [
-            PaneReopenFailure::StartRefused,
-            PaneReopenFailure::SessionGone,
-            PaneReopenFailure::CodexUnread,
-            PaneReopenFailure::AgentBusy,
-            PaneReopenFailure::EndRefused,
-        ];
-        for variant in reopen_failures {
-            match variant {
-                PaneReopenFailure::StartRefused
-                | PaneReopenFailure::SessionGone
-                | PaneReopenFailure::CodexUnread
-                | PaneReopenFailure::AgentBusy
-                | PaneReopenFailure::EndRefused => {}
-            }
-        }
-        assert_wire(&contract, "pane_reopen_failure", &reopen_failures);
-        checked.insert("pane_reopen_failure");
-
-        let daemon_failures = [
-            CodexDaemonOffFailure::CodexMissing,
-            CodexDaemonOffFailure::CodexRefused,
-            CodexDaemonOffFailure::TimedOut,
-            CodexDaemonOffFailure::Unreachable,
-            CodexDaemonOffFailure::StopFailed,
-        ];
-        for variant in daemon_failures {
-            match variant {
-                CodexDaemonOffFailure::CodexMissing
-                | CodexDaemonOffFailure::CodexRefused
-                | CodexDaemonOffFailure::TimedOut
-                | CodexDaemonOffFailure::Unreachable
-                | CodexDaemonOffFailure::StopFailed => {}
-            }
-        }
-        assert_wire(&contract, "codex_daemon_off_failure", &daemon_failures);
-        checked.insert("codex_daemon_off_failure");
-
-        let check_failures = [KitCheckFailure::ReadFailed];
-        for variant in check_failures {
-            match variant {
-                KitCheckFailure::ReadFailed => {}
-            }
-        }
-        assert_wire(&contract, "kit_check_failure", &check_failures);
-        checked.insert("kit_check_failure");
-
-        let refusal_causes = [
-            hide_kit::RefusalCause::Unsafe,
-            hide_kit::RefusalCause::Record,
-            hide_kit::RefusalCause::Busy,
-            hide_kit::RefusalCause::Projects,
-            hide_kit::RefusalCause::Other,
-        ];
-        for variant in refusal_causes {
-            match variant {
-                hide_kit::RefusalCause::Unsafe
-                | hide_kit::RefusalCause::Record
-                | hide_kit::RefusalCause::Busy
-                | hide_kit::RefusalCause::Projects
-                | hide_kit::RefusalCause::Other => {}
-            }
-        }
-        assert_wire(&contract, "kit_refusal_cause", &refusal_causes);
-        checked.insert("kit_refusal_cause");
-
-        let part_causes = [
-            hide_kit::PartCause::TakenOut,
-            hide_kit::PartCause::OlderVersion,
-            hide_kit::PartCause::Edited,
-            hide_kit::PartCause::HelperGone,
-            hide_kit::PartCause::RouteChanged,
-            hide_kit::PartCause::OtherBuild,
-            hide_kit::PartCause::NotHides,
-            hide_kit::PartCause::NoHelper,
-            hide_kit::PartCause::Unreadable,
-            hide_kit::PartCause::OtherProgram,
-            hide_kit::PartCause::Foreign,
-            hide_kit::PartCause::AgentAbsent,
-            hide_kit::PartCause::NotCreatedYet,
-            hide_kit::PartCause::ProgramMissing,
-            hide_kit::PartCause::Unsupported,
-            hide_kit::PartCause::UpdateAgent,
-            hide_kit::PartCause::AiFolder,
-            hide_kit::PartCause::StillInPlace,
-            hide_kit::PartCause::NotChanged,
-            hide_kit::PartCause::CodexUntrusted,
-            hide_kit::PartCause::RecordUnsaved,
-            hide_kit::PartCause::RetirementPending,
-            hide_kit::PartCause::OtherInstall,
-            hide_kit::PartCause::Other,
-        ];
-        for variant in part_causes {
-            match variant {
-                hide_kit::PartCause::TakenOut
-                | hide_kit::PartCause::OlderVersion
-                | hide_kit::PartCause::Edited
-                | hide_kit::PartCause::HelperGone
-                | hide_kit::PartCause::RouteChanged
-                | hide_kit::PartCause::OtherBuild
-                | hide_kit::PartCause::NotHides
-                | hide_kit::PartCause::NoHelper
-                | hide_kit::PartCause::Unreadable
-                | hide_kit::PartCause::OtherProgram
-                | hide_kit::PartCause::Foreign
-                | hide_kit::PartCause::AgentAbsent
-                | hide_kit::PartCause::NotCreatedYet
-                | hide_kit::PartCause::ProgramMissing
-                | hide_kit::PartCause::Unsupported
-                | hide_kit::PartCause::UpdateAgent
-                | hide_kit::PartCause::AiFolder
-                | hide_kit::PartCause::StillInPlace
-                | hide_kit::PartCause::NotChanged
-                | hide_kit::PartCause::CodexUntrusted
-                | hide_kit::PartCause::RecordUnsaved
-                | hide_kit::PartCause::RetirementPending
-                | hide_kit::PartCause::OtherInstall
-                | hide_kit::PartCause::Other => {}
-            }
-        }
-        assert_wire(&contract, "kit_part_cause", &part_causes);
-        checked.insert("kit_part_cause");
-
-        let unavailable = [
-            KitUnavailable::Standalone,
-            KitUnavailable::NoConsent,
-            KitUnavailable::ConsentOutdated,
-            KitUnavailable::UnsupportedPlatform,
-            KitUnavailable::InstallerUnavailable,
-            KitUnavailable::Unreadable,
-        ];
-        for variant in unavailable {
-            match variant {
-                KitUnavailable::Standalone
-                | KitUnavailable::NoConsent
-                | KitUnavailable::ConsentOutdated
-                | KitUnavailable::UnsupportedPlatform
-                | KitUnavailable::InstallerUnavailable
-                | KitUnavailable::Unreadable => {}
-            }
-        }
-        assert_wire(&contract, "kit_unavailable", &unavailable);
-        checked.insert("kit_unavailable");
-
-        let profile_refusals = [
-            MachineProfileRefusal::NoConsent,
-            MachineProfileRefusal::InvalidTarget,
-            MachineProfileRefusal::DiscoveryPending,
-            MachineProfileRefusal::DeviceLimit,
-        ];
-        for variant in profile_refusals {
-            match variant {
-                MachineProfileRefusal::NoConsent
-                | MachineProfileRefusal::InvalidTarget
-                | MachineProfileRefusal::DiscoveryPending
-                | MachineProfileRefusal::DeviceLimit => {}
-            }
-        }
-        assert_wire(&contract, "profile_refusal", &profile_refusals);
-        checked.insert("profile_refusal");
-
-        let action_refusals = [
-            AgentActionRefusal::Unsupported,
-            AgentActionRefusal::CoreMachineOnly,
-            AgentActionRefusal::Asleep,
-            AgentActionRefusal::Working,
-            AgentActionRefusal::WaitingForYou,
-            AgentActionRefusal::UnknownActivity,
-            AgentActionRefusal::NoConversation,
-        ];
-        for variant in action_refusals {
-            match variant {
-                AgentActionRefusal::Unsupported
-                | AgentActionRefusal::CoreMachineOnly
-                | AgentActionRefusal::Asleep
-                | AgentActionRefusal::Working
-                | AgentActionRefusal::WaitingForYou
-                | AgentActionRefusal::UnknownActivity
-                | AgentActionRefusal::NoConversation => {}
-            }
-        }
-        assert_wire(&contract, "agent_action_refusal", &action_refusals);
-        checked.insert("agent_action_refusal");
-
-        let state_variables = [
-            hide_kit::layout::StateVariable::HideStateDir,
-            hide_kit::layout::StateVariable::XdgStateHome,
-        ];
-        for variant in state_variables {
-            match variant {
-                hide_kit::layout::StateVariable::HideStateDir
-                | hide_kit::layout::StateVariable::XdgStateHome => {}
-            }
-        }
-        assert_wire(&contract, "kit_state_variable", &state_variables);
-        checked.insert("kit_state_variable");
-        use crate::links::{FileState, IssueSource, LinkTarget, SessionRole};
-        let files = [FileState::Present, FileState::Missing, FileState::Unknown];
-        for variant in files {
-            match variant {
-                FileState::Present | FileState::Missing | FileState::Unknown => {}
-            }
-        }
-        assert_wire(&contract, "link_file_state", &files);
-        checked.insert("link_file_state");
-
-        let sources = [IssueSource::Closes, IssueSource::Hide];
-        for variant in sources {
-            match variant {
-                IssueSource::Closes | IssueSource::Hide => {}
-            }
-        }
-        assert_wire(&contract, "link_issue_source", &sources);
-        checked.insert("link_issue_source");
-
-        let roles = [
-            SessionRole::Created,
-            SessionRole::Worked,
-            SessionRole::Reviewed,
-        ];
-        for variant in roles {
-            match variant {
-                SessionRole::Created | SessionRole::Worked | SessionRole::Reviewed => {}
-            }
-        }
-        assert_wire(&contract, "link_session_role", &roles);
-        checked.insert("link_session_role");
-
-        // An internally tagged enum: its `kind` is the wire string.
-        let targets = [
-            LinkTarget::Pr { number: 1 },
-            LinkTarget::Issue { key: "k".into() },
-        ];
-        let kinds = targets
-            .iter()
-            .map(|target| {
-                match target {
-                    LinkTarget::Pr { .. } | LinkTarget::Issue { .. } => {}
-                }
-                serde_json::to_value(target).unwrap()["kind"].clone()
-            })
-            .collect::<Vec<_>>();
-        assert_wire(&contract, "link_target_kind", &kinds);
-        checked.insert("link_target_kind");
-
-        use crate::agent_state::tally::tasks::TaskState as OverviewTaskState;
-        let task_states = [
-            OverviewTaskState::NeedsYou,
-            OverviewTaskState::Blocked,
-            OverviewTaskState::Working,
-            OverviewTaskState::Waiting,
-            OverviewTaskState::Done,
-            OverviewTaskState::Revisit,
-            OverviewTaskState::Resting,
-            OverviewTaskState::Cleanup,
-        ];
-        for variant in task_states {
-            match variant {
-                OverviewTaskState::NeedsYou
-                | OverviewTaskState::Blocked
-                | OverviewTaskState::Working
-                | OverviewTaskState::Waiting
-                | OverviewTaskState::Done
-                | OverviewTaskState::Revisit
-                | OverviewTaskState::Resting
-                | OverviewTaskState::Cleanup => {}
-            }
-        }
-        assert_wire(&contract, "task_state", &task_states);
-        checked.insert("task_state");
-
-        use crate::model::{BacklogFailure, BacklogPhase};
-        let backlog_phases = [
-            BacklogPhase::Waiting,
-            BacklogPhase::Creating,
-            BacklogPhase::Created,
-            BacklogPhase::Failed,
-        ];
-        for variant in backlog_phases {
-            match variant {
-                BacklogPhase::Waiting
-                | BacklogPhase::Creating
-                | BacklogPhase::Created
-                | BacklogPhase::Failed => {}
-            }
-        }
-        assert_wire(&contract, "backlog_phase", &backlog_phases);
-        checked.insert("backlog_phase");
-        let backlog_failures = [
-            BacklogFailure::NotInstalled,
-            BacklogFailure::Outdated,
-            BacklogFailure::NotLoggedIn,
-            BacklogFailure::NoGithubRemote,
-            BacklogFailure::NetworkOrRateLimit,
-            BacklogFailure::QueueFull,
-            BacklogFailure::Unconfirmed,
-            BacklogFailure::RepositoryChanged,
-            BacklogFailure::Unavailable,
-            BacklogFailure::Refused,
-        ];
-        for variant in backlog_failures {
-            match variant {
-                BacklogFailure::NotInstalled
-                | BacklogFailure::Outdated
-                | BacklogFailure::NotLoggedIn
-                | BacklogFailure::NoGithubRemote
-                | BacklogFailure::NetworkOrRateLimit
-                | BacklogFailure::QueueFull
-                | BacklogFailure::Unconfirmed
-                | BacklogFailure::RepositoryChanged
-                | BacklogFailure::Unavailable
-                | BacklogFailure::Refused => {}
-            }
-        }
-        assert_wire(&contract, "backlog_failure", &backlog_failures);
-        checked.insert("backlog_failure");
-
-        let color_themes = [ColorTheme::Hide, ColorTheme::Neutral];
-        for variant in color_themes {
-            match variant {
-                ColorTheme::Hide | ColorTheme::Neutral => {}
-            }
-        }
-        assert_wire(&contract, "color_theme", &color_themes);
-        checked.insert("color_theme");
-
-        let link_opens = [LinkOpen::Hide, LinkOpen::Browser];
-        for variant in link_opens {
-            match variant {
-                LinkOpen::Hide | LinkOpen::Browser => {}
-            }
-        }
-        assert_wire(&contract, "link_open", &link_opens);
-        checked.insert("link_open");
-
-        {
-            use crate::missions::{
-                Blocked, Delivery, MissionScope, MissionStatus, NodeKind, NodeStatus,
-            };
-            let statuses = [
-                MissionStatus::Planning,
-                MissionStatus::Running,
-                MissionStatus::MergeWait,
-                MissionStatus::Done,
-                MissionStatus::Cancelled,
-            ];
-            for variant in statuses {
-                match variant {
-                    MissionStatus::Planning
-                    | MissionStatus::Running
-                    | MissionStatus::MergeWait
-                    | MissionStatus::Done
-                    | MissionStatus::Cancelled => {}
-                }
-            }
-            assert_wire(&contract, "mission_status", &statuses);
-            checked.insert("mission_status");
-            let scopes = [MissionScope::Pr, MissionScope::Merge];
-            for variant in scopes {
-                match variant {
-                    MissionScope::Pr | MissionScope::Merge => {}
-                }
-            }
-            assert_wire(&contract, "mission_scope", &scopes);
-            checked.insert("mission_scope");
-            use crate::missions::Strength;
-            let strengths = [Strength::Fast, Strength::Normal, Strength::Thorough];
-            for variant in strengths {
-                match variant {
-                    Strength::Fast | Strength::Normal | Strength::Thorough => {}
-                }
-            }
-            assert_wire(&contract, "mission_strength", &strengths);
-            checked.insert("mission_strength");
-            let kinds = [NodeKind::Change, NodeKind::General, NodeKind::Wait];
-            for variant in kinds {
-                match variant {
-                    NodeKind::Change | NodeKind::General | NodeKind::Wait => {}
-                }
-            }
-            assert_wire(&contract, "mission_node_kind", &kinds);
-            checked.insert("mission_node_kind");
-            use crate::missions::{GateWhen, PRESETS, Preset};
-            let presets = [Preset::Research, Preset::Verify, Preset::Deploy];
-            for variant in presets {
-                match variant {
-                    Preset::Research | Preset::Verify | Preset::Deploy => {}
-                }
-            }
-            assert_wire(&contract, "mission_node_preset", &presets);
-            checked.insert("mission_node_preset");
-            // The table's name keys are the wire's names, and a general node
-            // with no preset has its own row.
-            let keys: Vec<&str> = PRESETS.iter().map(|row| row.key).collect();
-            let named: Vec<String> = presets
-                .iter()
-                .map(|preset| {
-                    serde_json::to_value(preset)
-                        .unwrap()
-                        .as_str()
-                        .unwrap()
-                        .to_owned()
-                })
-                .chain(["general".to_owned()])
-                .collect();
-            assert_eq!(keys, named);
-            let whens = [GateWhen::Start, GateWhen::End];
-            for variant in whens {
-                match variant {
-                    GateWhen::Start | GateWhen::End => {}
-                }
-            }
-            assert_wire(&contract, "mission_gate_when", &whens);
-            checked.insert("mission_gate_when");
-            let deliveries = [Delivery::Pr, Delivery::Direct];
-            for variant in deliveries {
-                match variant {
-                    Delivery::Pr | Delivery::Direct => {}
-                }
-            }
-            assert_wire(&contract, "mission_delivery", &deliveries);
-            checked.insert("mission_delivery");
-            let node_statuses = [
-                NodeStatus::Planned,
-                NodeStatus::Working,
-                NodeStatus::Done,
-                NodeStatus::Dropped,
-            ];
-            for variant in node_statuses {
-                match variant {
-                    NodeStatus::Planned
-                    | NodeStatus::Working
-                    | NodeStatus::Done
-                    | NodeStatus::Dropped => {}
-                }
-            }
-            assert_wire(&contract, "mission_node_status", &node_statuses);
-            checked.insert("mission_node_status");
-            let blocked = [Blocked::UpstreamDropped];
-            for variant in blocked {
-                match variant {
-                    Blocked::UpstreamDropped => {}
-                }
-            }
-            assert_wire(&contract, "mission_blocked", &blocked);
-            checked.insert("mission_blocked");
-            let verdicts = [
-                crate::missions::Verdict::Pass,
-                crate::missions::Verdict::Fail,
-            ];
-            for variant in verdicts {
-                match variant {
-                    crate::missions::Verdict::Pass | crate::missions::Verdict::Fail => {}
-                }
-            }
-            assert_wire(&contract, "mission_verdict", &verdicts);
-            checked.insert("mission_verdict");
-            use crate::runtime::mission_landing::LandingAction;
-            let landing_actions = [LandingAction::Merge, LandingAction::Join];
-            for variant in landing_actions {
-                match variant {
-                    LandingAction::Merge | LandingAction::Join => {}
-                }
-            }
-            assert_wire(&contract, "mission_landing_action", &landing_actions);
-            checked.insert("mission_landing_action");
-            use crate::runtime::mission_landing::{LandingProof, NodeLanding};
-            let proofs = [
-                LandingProof::Merged,
-                LandingProof::InMain {
-                    commit: "c0ffee".into(),
-                },
-                LandingProof::Outside,
-            ];
-            for variant in &proofs {
-                match variant {
-                    LandingProof::Merged | LandingProof::InMain { .. } | LandingProof::Outside => {}
-                }
-            }
-            // Internally tagged: the wire value is each variant's tag.
-            let tag = |value: serde_json::Value, key: &str| value[key].as_str().unwrap().to_owned();
-            let proof_tags: Vec<String> = proofs
-                .iter()
-                .map(|proof| tag(serde_json::to_value(proof).unwrap(), "by"))
-                .collect();
-            assert_wire(&contract, "mission_landing_proof", &proof_tags);
-            checked.insert("mission_landing_proof");
-            let landings = [
-                NodeLanding::Landed {
-                    proof: LandingProof::Merged,
-                },
-                NodeLanding::Left {
-                    action: LandingAction::Merge,
-                },
-                NodeLanding::Unread {
-                    action: LandingAction::Join,
-                },
-            ];
-            for variant in &landings {
-                match variant {
-                    NodeLanding::Landed { .. }
-                    | NodeLanding::Left { .. }
-                    | NodeLanding::Unread { .. } => {}
-                }
-            }
-            let landing_tags: Vec<String> = landings
-                .iter()
-                .map(|landing| tag(serde_json::to_value(landing).unwrap(), "state"))
-                .collect();
-            assert_wire(&contract, "mission_landing_state", &landing_tags);
-            checked.insert("mission_landing_state");
-            use crate::mission_criteria::{CriterionKind, CriterionState, Role, Rule};
-            let criterion_kinds = [
-                CriterionKind::Own,
-                CriterionKind::Check,
-                CriterionKind::Ci,
-                CriterionKind::Review,
-                CriterionKind::Verify,
-                CriterionKind::Defect,
-                CriterionKind::Human,
-            ];
-            for variant in criterion_kinds {
-                match variant {
-                    CriterionKind::Own
-                    | CriterionKind::Check
-                    | CriterionKind::Ci
-                    | CriterionKind::Review
-                    | CriterionKind::Verify
-                    | CriterionKind::Defect
-                    | CriterionKind::Human => {}
-                }
-            }
-            assert_wire(&contract, "mission_criterion_kind", &criterion_kinds);
-            checked.insert("mission_criterion_kind");
-            use crate::mission_criteria::GateVia;
-            let vias = [GateVia::Card, GateVia::Phone, GateVia::Pane];
-            for variant in vias {
-                match variant {
-                    GateVia::Card | GateVia::Phone | GateVia::Pane => {}
-                }
-            }
-            assert_wire(&contract, "mission_gate_via", &vias);
-            checked.insert("mission_gate_via");
-            use crate::runtime::mission_gates::GateState;
-            let gate_states = [GateState::Ahead, GateState::Open, GateState::Passed];
-            for variant in gate_states {
-                match variant {
-                    GateState::Ahead | GateState::Open | GateState::Passed => {}
-                }
-            }
-            assert_wire(&contract, "mission_gate_state", &gate_states);
-            checked.insert("mission_gate_state");
-            use crate::runtime::mission_landing::{MergeBy, MergeStep};
-            let merge_by = [MergeBy::Operator, MergeBy::Conductor];
-            for variant in merge_by {
-                match variant {
-                    MergeBy::Operator | MergeBy::Conductor => {}
-                }
-            }
-            assert_wire(&contract, "mission_merge_by", &merge_by);
-            checked.insert("mission_merge_by");
-            let merge_steps = [MergeStep::Ahead, MergeStep::Due, MergeStep::Merged];
-            for variant in merge_steps {
-                match variant {
-                    MergeStep::Ahead | MergeStep::Due | MergeStep::Merged => {}
-                }
-            }
-            assert_wire(&contract, "mission_merge_step", &merge_steps);
-            checked.insert("mission_merge_step");
-            let criterion_states = [
-                CriterionState::Open,
-                CriterionState::Pass,
-                CriterionState::Fail,
-                CriterionState::Skipped,
-            ];
-            for variant in criterion_states {
-                match variant {
-                    CriterionState::Open
-                    | CriterionState::Pass
-                    | CriterionState::Fail
-                    | CriterionState::Skipped => {}
-                }
-            }
-            assert_wire(&contract, "mission_criterion_state", &criterion_states);
-            checked.insert("mission_criterion_state");
-            let rules = [Rule::All, Rule::Majority];
-            for variant in rules {
-                match variant {
-                    Rule::All | Rule::Majority => {}
-                }
-            }
-            assert_wire(&contract, "mission_check_rule", &rules);
-            checked.insert("mission_check_rule");
-            let roles = [
-                Role::Worker,
-                Role::Checker,
-                Role::Conductor,
-                Role::Hide,
-                Role::Operator,
-            ];
-            for variant in roles {
-                match variant {
-                    Role::Worker
-                    | Role::Checker
-                    | Role::Conductor
-                    | Role::Hide
-                    | Role::Operator => {}
-                }
-            }
-            assert_wire(&contract, "mission_recorded_role", &roles);
-            checked.insert("mission_recorded_role");
-            use crate::runtime::missions::AnswerState;
-            let states = [
-                AnswerState::Sending,
-                AnswerState::Waiting,
-                AnswerState::Unconfirmed,
-            ];
-            for variant in states {
-                match variant {
-                    AnswerState::Sending | AnswerState::Waiting | AnswerState::Unconfirmed => {}
-                }
-            }
-            assert_wire(&contract, "mission_answer_state", &states);
-            checked.insert("mission_answer_state");
-            use crate::runtime::missions::AnswerHold;
-            let holds = [
-                AnswerHold::Working,
-                AnswerHold::Typing,
-                AnswerHold::Recent,
-                AnswerHold::Approval,
-                AnswerHold::Other,
-                AnswerHold::Forced,
-            ];
-            for variant in holds {
-                match variant {
-                    AnswerHold::Working
-                    | AnswerHold::Typing
-                    | AnswerHold::Recent
-                    | AnswerHold::Approval
-                    | AnswerHold::Other
-                    | AnswerHold::Forced => {}
-                }
-            }
-            assert_wire(&contract, "mission_answer_hold", &holds);
-            checked.insert("mission_answer_hold");
-            use crate::mission_events::{AnswerSource, EventKind};
-            let kinds = [
-                EventKind::Planned,
-                EventKind::Replanned,
-                EventKind::Node,
-                EventKind::Retried,
-                EventKind::PrOpened,
-                EventKind::PrMerged,
-                EventKind::Landed,
-                EventKind::Asked,
-                EventKind::Answered,
-                EventKind::AnswerUndelivered,
-                EventKind::AnswerUnconfirmed,
-                EventKind::Reported,
-                EventKind::Cancelled,
-                EventKind::Skipped,
-                EventKind::Reopened,
-                EventKind::Strength,
-                EventKind::Hide,
-                EventKind::HideClosed,
-                EventKind::Raised,
-                EventKind::RaisedToOperator,
-                EventKind::Resolved,
-            ];
-            for variant in kinds {
-                match variant {
-                    EventKind::Planned
-                    | EventKind::Replanned
-                    | EventKind::Node
-                    | EventKind::Retried
-                    | EventKind::PrOpened
-                    | EventKind::PrMerged
-                    | EventKind::Landed
-                    | EventKind::Asked
-                    | EventKind::Answered
-                    | EventKind::AnswerUndelivered
-                    | EventKind::AnswerUnconfirmed
-                    | EventKind::Reported
-                    | EventKind::Cancelled
-                    | EventKind::Skipped
-                    | EventKind::Reopened
-                    | EventKind::Strength
-                    | EventKind::Hide
-                    | EventKind::HideClosed
-                    | EventKind::Raised
-                    | EventKind::RaisedToOperator
-                    | EventKind::Resolved => {}
-                }
-            }
-            assert_wire(&contract, "mission_event_kind", &kinds);
-            checked.insert("mission_event_kind");
-            use crate::missions::{AttentionReason, FixReason, HideAction, OperatorAction};
-            let reasons = [
-                AttentionReason::MergedUnproven,
-                AttentionReason::WorkerEnded,
-                AttentionReason::PrClosed,
-                AttentionReason::UnplannedPr,
-                AttentionReason::ConductorFailed,
-                AttentionReason::WakeRefused,
-                AttentionReason::CloseRefused,
-                AttentionReason::HumanGate,
-                AttentionReason::NotStarted,
-                AttentionReason::WarningStood,
-                AttentionReason::WaitStood,
-                AttentionReason::CiFailed,
-                AttentionReason::MissionCancelled,
-                AttentionReason::NodeDropped,
-                AttentionReason::WaitExpired,
-            ];
-            for variant in reasons {
-                match variant {
-                    AttentionReason::MergedUnproven
-                    | AttentionReason::WorkerEnded
-                    | AttentionReason::PrClosed
-                    | AttentionReason::UnplannedPr
-                    | AttentionReason::ConductorFailed
-                    | AttentionReason::WakeRefused
-                    | AttentionReason::CloseRefused
-                    | AttentionReason::HumanGate
-                    | AttentionReason::NotStarted
-                    | AttentionReason::WarningStood
-                    | AttentionReason::WaitStood
-                    | AttentionReason::CiFailed
-                    | AttentionReason::MissionCancelled
-                    | AttentionReason::NodeDropped
-                    | AttentionReason::WaitExpired => {}
-                }
-            }
-            assert_wire(&contract, "mission_attention_reason", &reasons);
-            checked.insert("mission_attention_reason");
-            use crate::waits::WaitOutcome;
-            let outcomes = [
-                WaitOutcome::Merged,
-                WaitOutcome::ClosedUnmerged,
-                WaitOutcome::CiPassed,
-                WaitOutcome::CiFailed { checks: Vec::new() },
-                WaitOutcome::MissionDone,
-                WaitOutcome::MissionCancelled,
-                WaitOutcome::NodeDone,
-                WaitOutcome::NodeDropped,
-                WaitOutcome::Expired,
-            ];
-            for variant in &outcomes {
-                match variant {
-                    WaitOutcome::Merged
-                    | WaitOutcome::ClosedUnmerged
-                    | WaitOutcome::CiPassed
-                    | WaitOutcome::CiFailed { .. }
-                    | WaitOutcome::MissionDone
-                    | WaitOutcome::MissionCancelled
-                    | WaitOutcome::NodeDone
-                    | WaitOutcome::NodeDropped
-                    | WaitOutcome::Expired => {}
-                }
-            }
-            let keys: Vec<&str> = outcomes.iter().map(WaitOutcome::key).collect();
-            assert_wire(&contract, "wait_outcome", &keys);
-            checked.insert("wait_outcome");
-            use crate::missions::AttentionTo;
-            let whom = [AttentionTo::Conductor, AttentionTo::Operator];
-            for variant in whom {
-                match variant {
-                    AttentionTo::Conductor | AttentionTo::Operator => {}
-                }
-            }
-            assert_wire(&contract, "mission_attention_to", &whom);
-            checked.insert("mission_attention_to");
-            let actions = [HideAction::Done, HideAction::Attached, HideAction::Woke];
-            for variant in actions {
-                match variant {
-                    HideAction::Done | HideAction::Attached | HideAction::Woke => {}
-                }
-            }
-            assert_wire(&contract, "mission_hide_action", &actions);
-            checked.insert("mission_hide_action");
-            let fixes = [
-                FixReason::CiFailed,
-                FixReason::Conflict,
-                FixReason::ChangesRequested,
-            ];
-            for variant in fixes {
-                match variant {
-                    FixReason::CiFailed | FixReason::Conflict | FixReason::ChangesRequested => {}
-                }
-            }
-            assert_wire(&contract, "mission_fix_reason", &fixes);
-            checked.insert("mission_fix_reason");
-            use crate::missions::WarningKind;
-            let warnings = [WarningKind::ReviewFails, WarningKind::Stopped];
-            for variant in warnings {
-                match variant {
-                    WarningKind::ReviewFails | WarningKind::Stopped => {}
-                }
-            }
-            assert_wire(&contract, "mission_warning_kind", &warnings);
-            checked.insert("mission_warning_kind");
-            let chosen = [
-                OperatorAction::Done,
-                OperatorAction::Drop,
-                OperatorAction::Attach,
-                OperatorAction::Leave,
-                OperatorAction::Resume,
-            ];
-            for variant in chosen {
-                match variant {
-                    OperatorAction::Done
-                    | OperatorAction::Drop
-                    | OperatorAction::Attach
-                    | OperatorAction::Leave
-                    | OperatorAction::Resume => {}
-                }
-            }
-            assert_wire(&contract, "mission_operator_action", &chosen);
-            checked.insert("mission_operator_action");
-            let sources = [AnswerSource::Banner, AnswerSource::Conversation];
-            for variant in sources {
-                match variant {
-                    AnswerSource::Banner | AnswerSource::Conversation => {}
-                }
-            }
-            assert_wire(&contract, "mission_answer_source", &sources);
-            checked.insert("mission_answer_source");
-            use crate::runtime::mission_views::LinkedViewBy;
-            let linked_by = [LinkedViewBy::Conductor, LinkedViewBy::Worker];
-            for variant in linked_by {
-                match variant {
-                    LinkedViewBy::Conductor | LinkedViewBy::Worker => {}
-                }
-            }
-            assert_wire(&contract, "mission_decision_view_by", &linked_by);
-            checked.insert("mission_decision_view_by");
-            use crate::missions::AnswerFailure;
-            let failures = [
-                AnswerFailure::ConductorGone,
-                AnswerFailure::DeviceDisconnected,
-                AnswerFailure::SendFailed,
-                AnswerFailure::SessionUnreadable,
-            ];
-            for variant in failures {
-                match variant {
-                    AnswerFailure::ConductorGone
-                    | AnswerFailure::DeviceDisconnected
-                    | AnswerFailure::SendFailed
-                    | AnswerFailure::SessionUnreadable => {}
-                }
-            }
-            assert_wire(&contract, "mission_answer_failure", &failures);
-            checked.insert("mission_answer_failure");
-            use crate::delivery::held::HeldFor;
-            let held = [HeldFor::Approval, HeldFor::Draft, HeldFor::Unreadable];
-            for variant in held {
-                match variant {
-                    HeldFor::Approval | HeldFor::Draft | HeldFor::Unreadable => {}
-                }
-            }
-            assert_wire(&contract, "mission_letters_held_for", &held);
-            checked.insert("mission_letters_held_for");
-            use crate::runtime::missions::NodeWork;
-            let work = [
-                NodeWork::Working,
-                NodeWork::Waiting {
-                    on: crate::missions::WaitingOn::Review,
-                },
-                NodeWork::Asleep,
-                NodeWork::Stopped {
-                    cause: None,
-                    since_unix_ms: 0,
-                },
-                NodeWork::NoWorker {
-                    since_unix_ms: None,
-                },
-            ];
-            for variant in &work {
-                match variant {
-                    NodeWork::Working
-                    | NodeWork::Waiting { .. }
-                    | NodeWork::Asleep
-                    | NodeWork::Stopped { .. }
-                    | NodeWork::NoWorker { .. } => {}
-                }
-            }
-            let states: Vec<String> = work
-                .iter()
-                .map(|variant| {
-                    serde_json::to_value(variant).unwrap()["state"]
-                        .as_str()
-                        .unwrap()
-                        .to_owned()
-                })
-                .collect();
-            assert_wire(&contract, "mission_node_work", &states);
-            checked.insert("mission_node_work");
-        }
-
-        {
-            use crate::plans::{Output, Review, StepStatus};
-            let statuses = [
-                StepStatus::Planned,
-                StepStatus::Working,
-                StepStatus::Done,
-                StepStatus::Dropped,
-            ];
-            for variant in statuses {
-                match variant {
-                    StepStatus::Planned
-                    | StepStatus::Working
-                    | StepStatus::Done
-                    | StepStatus::Dropped => {}
-                }
-            }
-            assert_wire(&contract, "plan_step_status", &statuses);
-            checked.insert("plan_step_status");
-            let reviews = [Review::Approved, Review::Proposed];
-            for variant in reviews {
-                match variant {
-                    Review::Approved | Review::Proposed => {}
-                }
-            }
-            assert_wire(&contract, "plan_review", &reviews);
-            checked.insert("plan_review");
-            let outputs = [Output::Pr, Output::File, Output::None];
-            for variant in outputs {
-                match variant {
-                    Output::Pr | Output::File | Output::None => {}
-                }
-            }
-            assert_wire(&contract, "plan_output", &outputs);
-            checked.insert("plan_output");
-            use crate::plans::{DelegationState, Evidence};
-            let states = [
-                DelegationState::Working,
-                DelegationState::Reported,
-                DelegationState::Blocked,
-                DelegationState::Closed,
-            ];
-            for variant in states {
-                match variant {
-                    DelegationState::Working
-                    | DelegationState::Reported
-                    | DelegationState::Blocked
-                    | DelegationState::Closed => {}
-                }
-            }
-            assert_wire(&contract, "plan_delegation_state", &states);
-            checked.insert("plan_delegation_state");
-            // An evidence's kind is its tag on the wire.
-            let evidence = [
-                Evidence::Pr {
-                    repo: String::new(),
-                    number: 1,
-                },
-                Evidence::File {
-                    path: String::new(),
-                },
-            ];
-            let kinds: Vec<serde_json::Value> = evidence
-                .iter()
-                .map(|variant| match variant {
-                    Evidence::Pr { .. } | Evidence::File { .. } => {
-                        serde_json::to_value(variant).unwrap()["kind"].clone()
-                    }
-                })
-                .collect();
-            assert_wire(&contract, "plan_evidence_kind", &kinds);
-            checked.insert("plan_evidence_kind");
-        }
-
-        let session = crate::links::ledger::SessionIdentity {
-            device_id: "mac".into(),
-            agent: "codex".into(),
-            session_id: "s".into(),
-        };
-        let items = [
-            DetailItem::PullRequest {
-                workspace_id: "w".into(),
-                number: 1,
-            },
-            DetailItem::Record {
-                session: session.clone(),
-            },
-            DetailItem::Mission {
-                mission: "mission-1".into(),
-            },
-            DetailItem::Worktrees {
-                workspace_id: "w".into(),
-            },
-            DetailItem::Cost {
-                workspace_id: "w".into(),
-            },
-            DetailItem::Remains {
-                workspace_id: "w".into(),
-                checkout_id: "c".into(),
-            },
-            DetailItem::Plan { session },
-            DetailItem::Branch {
-                workspace_id: "w".into(),
-                row: "s1".into(),
-                path: None,
-            },
-            DetailItem::AutomationRun {
-                automation: "a1".into(),
-                run: 1,
-            },
-        ];
-        for item in &items {
-            match item {
-                DetailItem::PullRequest { .. }
-                | DetailItem::Record { .. }
-                | DetailItem::Mission { .. }
-                | DetailItem::Worktrees { .. }
-                | DetailItem::Cost { .. }
-                | DetailItem::Remains { .. }
-                | DetailItem::Plan { .. }
-                | DetailItem::Branch { .. }
-                | DetailItem::AutomationRun { .. } => {}
-            }
-        }
-        let kinds: Vec<String> = items
-            .iter()
-            .map(|item| {
-                serde_json::to_value(item).unwrap()["kind"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            })
-            .collect();
-        assert_wire(&contract, "detail_item_kind", &kinds);
-        checked.insert("detail_item_kind");
-
-        let freshness = [
-            crate::observed::Freshness::Fresh,
-            crate::observed::Freshness::Stale,
-            crate::observed::Freshness::Failed,
-        ];
-        for variant in freshness {
-            match variant {
-                crate::observed::Freshness::Fresh
-                | crate::observed::Freshness::Stale
-                | crate::observed::Freshness::Failed => {}
-            }
-        }
-        assert_wire(&contract, "observed_freshness", &freshness);
-        checked.insert("observed_freshness");
-
-        {
-            use crate::suggestions::ledger::{ImprovementKind, Signal};
-            use crate::suggestions::notebook::Outcome;
-            use crate::suggestions::policy::Quantity;
-            use crate::suggestions::settings::ApplyMode;
-
-            let signals = Signal::ALL;
-            for variant in signals {
-                match variant {
-                    Signal::FailedTool
-                    | Signal::AgentWait
-                    | Signal::Correction
-                    | Signal::LabelMissed
-                    | Signal::Improvement
-                    | Signal::CheckFailed
-                    | Signal::ChangeRequest
-                    | Signal::RepeatedRequest
-                    | Signal::MemoryIgnored => {}
-                }
-            }
-            assert_wire(&contract, "suggestion_signal", &signals);
-            checked.insert("suggestion_signal");
-
-            let kinds = ImprovementKind::ALL;
-            for variant in kinds {
-                match variant {
-                    ImprovementKind::NoDoc
-                    | ImprovementKind::SearchedAgain
-                    | ImprovementKind::WrongGuess
-                    | ImprovementKind::ToolFriction => {}
-                }
-            }
-            assert_wire(&contract, "suggestion_improvement_kind", &kinds);
-            checked.insert("suggestion_improvement_kind");
-
-            let quantities = Quantity::ALL;
-            for variant in quantities {
-                match variant {
-                    Quantity::Few | Quantity::Normal | Quantity::Many => {}
-                }
-            }
-            assert_wire(&contract, "suggestion_quantity", &quantities);
-            checked.insert("suggestion_quantity");
-
-            let modes = [ApplyMode::Confirm, ApplyMode::AutoPr];
-            for variant in modes {
-                match variant {
-                    ApplyMode::Confirm | ApplyMode::AutoPr => {}
-                }
-            }
-            assert_wire(&contract, "suggestion_apply_mode", &modes);
-            checked.insert("suggestion_apply_mode");
-
-            let outcomes = [Outcome::Pr, Outcome::Issue, Outcome::Local];
-            for variant in outcomes {
-                match variant {
-                    Outcome::Pr | Outcome::Issue | Outcome::Local => {}
-                }
-            }
-            assert_wire(&contract, "suggestion_outcome", &outcomes);
-            checked.insert("suggestion_outcome");
-
-            use crate::suggestions::lifecycle::LocalFailure;
-            let failures = [
-                LocalFailure::NoRoom,
-                LocalFailure::TooLarge,
-                LocalFailure::Unreadable,
-                LocalFailure::Changed,
-                LocalFailure::Edited,
-                LocalFailure::WriteFailed,
-                LocalFailure::EvidenceUnconfirmed,
-                LocalFailure::BadLine,
-            ];
-            for variant in failures {
-                match variant {
-                    LocalFailure::NoRoom
-                    | LocalFailure::TooLarge
-                    | LocalFailure::Unreadable
-                    | LocalFailure::Changed
-                    | LocalFailure::Edited
-                    | LocalFailure::WriteFailed
-                    | LocalFailure::EvidenceUnconfirmed
-                    | LocalFailure::BadLine => {}
-                }
-            }
-            assert_wire(&contract, "suggestion_local_failure", &failures);
-            checked.insert("suggestion_local_failure");
-
-            use crate::global_instruction::Unusable;
-            let unusable = [Unusable::TooLarge, Unusable::Unreadable];
-            for variant in unusable {
-                match variant {
-                    Unusable::TooLarge | Unusable::Unreadable => {}
-                }
-            }
-            assert_wire(&contract, "global_instruction_unusable", &unusable);
-            checked.insert("global_instruction_unusable");
-
-            use crate::suggestions::ledger::Given;
-            let given = [Given::Index, Given::Body];
-            for variant in given {
-                match variant {
-                    Given::Index | Given::Body => {}
-                }
-            }
-            assert_wire(&contract, "suggestion_given", &given);
-            checked.insert("suggestion_given");
-        }
-
-        let unavailable = [
-            SuggestionsUnavailable::Unregistered,
-            SuggestionsUnavailable::Unreadable,
-        ];
-        for variant in unavailable {
-            match variant {
-                SuggestionsUnavailable::Unregistered | SuggestionsUnavailable::Unreadable => {}
-            }
-        }
-        assert_wire(&contract, "suggestions_unavailable", &unavailable);
-        checked.insert("suggestions_unavailable");
-
-        let statuses = [
-            SuggestionsStatus::FirstRunPending,
-            SuggestionsStatus::Investigating,
-            SuggestionsStatus::NoneToday,
-            SuggestionsStatus::NotInvestigated,
-            SuggestionsStatus::Idle,
-            SuggestionsStatus::Off,
-        ];
-        for variant in statuses {
-            match variant {
-                SuggestionsStatus::FirstRunPending
-                | SuggestionsStatus::Investigating
-                | SuggestionsStatus::NoneToday
-                | SuggestionsStatus::NotInvestigated
-                | SuggestionsStatus::Idle
-                | SuggestionsStatus::Off => {}
-            }
-        }
-        assert_wire(&contract, "suggestions_status", &statuses);
-        checked.insert("suggestions_status");
-
-        let ai = [SuggestionsAi::Ready, SuggestionsAi::NotReady];
-        for variant in ai {
-            match variant {
-                SuggestionsAi::Ready | SuggestionsAi::NotReady => {}
-            }
-        }
-        assert_wire(&contract, "suggestions_ai", &ai);
-        checked.insert("suggestions_ai");
-
-        let github = [SuggestionsGithub::Connected, SuggestionsGithub::Missing];
-        for variant in github {
-            match variant {
-                SuggestionsGithub::Connected | SuggestionsGithub::Missing => {}
-            }
-        }
-        assert_wire(&contract, "suggestions_github", &github);
-        checked.insert("suggestions_github");
-
-        let signal_unavailable = [
-            SignalUnavailable::NoGithub,
-            SignalUnavailable::MemoryOff,
-            SignalUnavailable::AnalysisOff,
-        ];
-        for variant in signal_unavailable {
-            match variant {
-                SignalUnavailable::NoGithub
-                | SignalUnavailable::MemoryOff
-                | SignalUnavailable::AnalysisOff => {}
-            }
-        }
-        assert_wire(
-            &contract,
-            "suggestion_signal_unavailable",
-            &signal_unavailable,
-        );
-        checked.insert("suggestion_signal_unavailable");
-
-        let groups = [
-            SuggestionGroup::Choose,
-            SuggestionGroup::Applying,
-            SuggestionGroup::Applied,
-        ];
-        for variant in groups {
-            match variant {
-                SuggestionGroup::Choose | SuggestionGroup::Applying | SuggestionGroup::Applied => {}
-            }
-        }
-        assert_wire(&contract, "suggestion_group", &groups);
-        checked.insert("suggestion_group");
-
-        let states = [
-            SuggestionState::New,
-            SuggestionState::MyTurn,
-            SuggestionState::HideAiWorking,
-            SuggestionState::Watching,
-            SuggestionState::Effective,
-            SuggestionState::Applied,
-        ];
-        for variant in states {
-            match variant {
-                SuggestionState::New
-                | SuggestionState::MyTurn
-                | SuggestionState::HideAiWorking
-                | SuggestionState::Watching
-                | SuggestionState::Effective
-                | SuggestionState::Applied => {}
-            }
-        }
-        assert_wire(&contract, "suggestion_state", &states);
-        checked.insert("suggestion_state");
-
-        let sources = [SuggestionSource::Notebook, SuggestionSource::Memory];
-        for variant in sources {
-            match variant {
-                SuggestionSource::Notebook | SuggestionSource::Memory => {}
-            }
-        }
-        assert_wire(&contract, "suggestion_source", &sources);
-        checked.insert("suggestion_source");
-
-        let holds = [
-            SuggestionHold::GithubNeeded,
-            SuggestionHold::AutoPrUnreviewed,
-        ];
-        for variant in holds {
-            match variant {
-                SuggestionHold::GithubNeeded | SuggestionHold::AutoPrUnreviewed => {}
-            }
-        }
-        assert_wire(&contract, "suggestion_hold", &holds);
-        checked.insert("suggestion_hold");
-
-        let evidence = [SuggestionEvidenceKind::Session, SuggestionEvidenceKind::Pr];
-        for variant in evidence {
-            match variant {
-                SuggestionEvidenceKind::Session | SuggestionEvidenceKind::Pr => {}
-            }
-        }
-        assert_wire(&contract, "suggestion_evidence_kind", &evidence);
-        checked.insert("suggestion_evidence_kind");
-
-        let phases = [
-            SuggestionAttemptPhase::Starting,
-            SuggestionAttemptPhase::Working,
-            SuggestionAttemptPhase::Ready,
-            SuggestionAttemptPhase::Merging,
-            SuggestionAttemptPhase::Syncing,
-            SuggestionAttemptPhase::PrOpen,
-            SuggestionAttemptPhase::CiFailed,
-            SuggestionAttemptPhase::Failed,
-            SuggestionAttemptPhase::IssueOpen,
-            SuggestionAttemptPhase::Merged,
-        ];
-        for variant in phases {
-            match variant {
-                SuggestionAttemptPhase::Starting
-                | SuggestionAttemptPhase::Working
-                | SuggestionAttemptPhase::Ready
-                | SuggestionAttemptPhase::Merging
-                | SuggestionAttemptPhase::Syncing
-                | SuggestionAttemptPhase::PrOpen
-                | SuggestionAttemptPhase::CiFailed
-                | SuggestionAttemptPhase::Failed
-                | SuggestionAttemptPhase::IssueOpen
-                | SuggestionAttemptPhase::Merged => {}
-            }
-        }
-        assert_wire(&contract, "suggestion_attempt_phase", &phases);
-        checked.insert("suggestion_attempt_phase");
-
-        use crate::suggestions::lifecycle::AttemptPurpose;
-        let purposes = [
-            AttemptPurpose::Branch,
-            AttemptPurpose::Pr,
-            AttemptPurpose::Rebase,
-        ];
-        for variant in purposes {
-            match variant {
-                AttemptPurpose::Branch | AttemptPurpose::Pr | AttemptPurpose::Rebase => {}
-            }
-        }
-        assert_wire(&contract, "suggestion_attempt_purpose", &purposes);
-        checked.insert("suggestion_attempt_purpose");
-
-        use hide_node_link::device::SignInWait;
-        let problems = [
-            DeviceProblem::SignInNeeded,
-            DeviceProblem::SignInRefused,
-            DeviceProblem::HostKeyChanged,
-            DeviceProblem::CannotConnect,
-            DeviceProblem::SshMissing,
-            DeviceProblem::OpenSshOld,
-            DeviceProblem::Unsupported,
-            DeviceProblem::HideUpdated,
-            DeviceProblem::WindowsNotStarted,
-        ];
-        for variant in problems {
-            match variant {
-                DeviceProblem::SignInNeeded
-                | DeviceProblem::SignInRefused
-                | DeviceProblem::HostKeyChanged
-                | DeviceProblem::CannotConnect
-                | DeviceProblem::SshMissing
-                | DeviceProblem::OpenSshOld
-                | DeviceProblem::Unsupported
-                | DeviceProblem::HideUpdated
-                | DeviceProblem::WindowsNotStarted => {}
-            }
-        }
-        assert_wire(
-            &contract,
-            "device_problem",
-            &problems.map(DeviceProblem::code),
-        );
-        checked.insert("device_problem");
-
-        let text = String::new;
-        let waits = [
-            SignInWait::Secret {
-                prompt: text(),
-                key_file: None,
-            },
-            SignInWait::HostKey {
-                host: text(),
-                fingerprint: text(),
-            },
-            SignInWait::Confirm { prompt: text() },
-            SignInWait::Touch { prompt: text() },
-            SignInWait::Browser { url: text() },
-        ];
-        for variant in &waits {
-            match variant {
-                SignInWait::Secret { .. }
-                | SignInWait::HostKey { .. }
-                | SignInWait::Confirm { .. }
-                | SignInWait::Touch { .. }
-                | SignInWait::Browser { .. } => {}
-            }
-        }
-        assert_wire(
-            &contract,
-            "device_sign_in_kind",
-            &waits.each_ref().map(SignInWait::kind),
-        );
-        checked.insert("device_sign_in_kind");
-
-        assert_wire(
-            &contract,
-            "desk_agent",
-            &hide_desk::AdapterId::all().collect::<Vec<_>>(),
-        );
-        checked.insert("desk_agent");
-        let states = [
-            DeskAgentState::Checking,
-            DeskAgentState::Ready,
-            DeskAgentState::Preparing,
-            DeskAgentState::InstallFailed,
-            DeskAgentState::NodeMissing,
-            DeskAgentState::CliMissing,
-            DeskAgentState::Off,
-        ];
-        for state in states {
-            match state {
-                DeskAgentState::Checking
-                | DeskAgentState::Ready
-                | DeskAgentState::Preparing
-                | DeskAgentState::InstallFailed
-                | DeskAgentState::NodeMissing
-                | DeskAgentState::CliMissing
-                | DeskAgentState::Off => {}
-            }
-        }
-        assert_wire(&contract, "desk_agent_state", &states);
-        checked.insert("desk_agent_state");
-        assert_wire(
-            &contract,
-            "desk_reply_state",
-            &[DeskReplyState::Done, DeskReplyState::Stopped],
-        );
-        checked.insert("desk_reply_state");
-        assert_wire(
-            &contract,
-            "desk_card_kind",
-            &[
-                DeskCardKind::Command,
-                DeskCardKind::Edit,
-                DeskCardKind::Read,
-                DeskCardKind::Other,
-            ],
-        );
-        checked.insert("desk_card_kind");
-        assert_wire(
-            &contract,
-            "desk_option_kind",
-            &[
-                DeskOptionKind::AllowOnce,
-                DeskOptionKind::AllowAlways,
-                DeskOptionKind::RejectOnce,
-                DeskOptionKind::RejectAlways,
-                DeskOptionKind::Other,
-            ],
-        );
-        checked.insert("desk_option_kind");
-        assert_wire(
-            &contract,
-            "desk_permission",
-            &[DeskPermission::AllowAll, DeskPermission::Agent],
-        );
-        checked.insert("desk_permission");
-        assert_wire(
-            &contract,
-            "desk_approval_state",
-            &[
-                DeskApprovalState::Waiting,
-                DeskApprovalState::Allowed,
-                DeskApprovalState::Rejected,
-                DeskApprovalState::Closed,
-            ],
-        );
-        checked.insert("desk_approval_state");
-        assert_wire(
-            &contract,
-            "desk_answered",
-            &[
-                DeskAnswered::Typed,
-                DeskAnswered::Chose,
-                DeskAnswered::Refused,
-            ],
-        );
-        checked.insert("desk_answered");
-        assert_wire(
-            &contract,
-            "desk_notice",
-            &[
-                DeskNotice::Preparing,
-                DeskNotice::HostStopped,
-                DeskNotice::ResumeFailed,
-                DeskNotice::LoginNeeded,
-                DeskNotice::InstallFailed,
-                DeskNotice::TurnFailed,
-                DeskNotice::AttachmentsGone,
-                DeskNotice::CommandLeftOut,
-            ],
-        );
-        checked.insert("desk_notice");
-        assert_wire(
-            &contract,
-            "session_end",
-            &[
-                SessionEnd::Done,
-                SessionEnd::Interrupted,
-                SessionEnd::Error,
-                SessionEnd::Limit,
-                SessionEnd::Exited,
-            ],
-        );
-        checked.insert("session_end");
-        assert_wire(
-            &contract,
-            "desk_location",
-            &[
-                DeskLocation::Desk,
-                DeskLocation::Worktree,
-                DeskLocation::Checkout,
-            ],
-        );
-        checked.insert("desk_location");
-        assert_wire(
-            &contract,
-            "desk_mention_kind",
-            &[
-                DeskMentionKind::Session,
-                DeskMentionKind::Project,
-                DeskMentionKind::Thread,
-            ],
-        );
-        checked.insert("desk_mention_kind");
-        assert_wire(
-            &contract,
-            "desk_thread_state",
-            &[
-                DeskThreadState::Asking,
-                DeskThreadState::Thinking,
-                DeskThreadState::Waiting,
-                DeskThreadState::Stopped,
-                DeskThreadState::Working,
-                DeskThreadState::Done,
-            ],
-        );
-        checked.insert("desk_thread_state");
-        assert_wire(
-            &contract,
-            "desk_thread_blocked",
-            &[
-                DeskThreadBlocked::AgentOff,
-                DeskThreadBlocked::NotInstalled,
-                DeskThreadBlocked::SignedOut,
-                DeskThreadBlocked::NodeMissing,
-                DeskThreadBlocked::InstallFailed,
-            ],
-        );
-        checked.insert("desk_thread_blocked");
-        assert_wire(
-            &contract,
-            "desk_bot_animal",
-            &[
-                DeskBotAnimal::Fox,
-                DeskBotAnimal::Cat,
-                DeskBotAnimal::Otter,
-                DeskBotAnimal::Penguin,
-                DeskBotAnimal::Rabbit,
-                DeskBotAnimal::Frog,
-                DeskBotAnimal::Koala,
-            ],
-        );
-        checked.insert("desk_bot_animal");
-        assert_wire(
-            &contract,
-            "desk_bot_color",
-            &[
-                DeskBotColor::Slate,
-                DeskBotColor::Coral,
-                DeskBotColor::Teal,
-                DeskBotColor::Lavender,
-                DeskBotColor::Mustard,
-                DeskBotColor::Sage,
-                DeskBotColor::Charcoal,
-            ],
-        );
-        checked.insert("desk_bot_color");
-        assert_wire(
-            &contract,
-            "desk_job_state",
-            &[
-                DeskJobState::Queued,
-                DeskJobState::Starting,
-                DeskJobState::Open,
-                DeskJobState::Failed,
-                DeskJobState::Cancelled,
-                DeskJobState::Closed,
-                DeskJobState::MovedOut,
-                DeskJobState::Archived,
-            ],
-        );
-        checked.insert("desk_job_state");
-        assert_wire(
-            &contract,
-            "desk_job_activity",
-            &[
-                DeskJobActivity::Working,
-                DeskJobActivity::Asking,
-                DeskJobActivity::Done,
-                DeskJobActivity::Sleeping,
-            ],
-        );
-        checked.insert("desk_job_activity");
-        assert_wire(
-            &contract,
-            "desk_ask_kind",
-            &[
-                DeskAskKind::Question,
-                DeskAskKind::Approval,
-                DeskAskKind::Decision,
-                DeskAskKind::PlanReview,
-                DeskAskKind::Blocked,
-            ],
-        );
-        checked.insert("desk_ask_kind");
-        assert_wire(
-            &contract,
-            "desk_job_reason",
-            &[
-                DeskJobReason::SpawnFailed,
-                DeskJobReason::Exited,
-                DeskJobReason::DeviceDisconnected,
-            ],
-        );
-        checked.insert("desk_job_reason");
-        assert_wire(
-            &contract,
-            "desk_job_failure",
-            &[
-                DeskJobFailure::DeviceUnavailable,
-                DeskJobFailure::AgentNotInstalled,
-                DeskJobFailure::AgentHookNotReady,
-                DeskJobFailure::BranchInUse,
-                DeskJobFailure::ProjectUnavailable,
-                DeskJobFailure::AlreadyStarted,
-                DeskJobFailure::Busy,
-                DeskJobFailure::NotStarted,
-                DeskJobFailure::InvalidRequest,
-                DeskJobFailure::Other,
-            ],
-        );
-        checked.insert("desk_job_failure");
-        assert_wire(
-            &contract,
-            "desk_output_kind",
-            &[
-                DeskOutputKind::Image,
-                DeskOutputKind::Page,
-                DeskOutputKind::Doc,
-                DeskOutputKind::Pr,
-            ],
-        );
-        checked.insert("desk_output_kind");
-        assert_wire(
-            &contract,
-            "desk_job_location",
-            &[DeskJobLocationKind::Checkout, DeskJobLocationKind::Worktree],
-        );
-        checked.insert("desk_job_location");
-        let capabilities = [
-            ThreadCapability::None,
-            ThreadCapability::Pending,
-            ThreadCapability::Ready,
-        ];
-        for capability in capabilities {
-            match capability {
-                ThreadCapability::None | ThreadCapability::Pending | ThreadCapability::Ready => {}
-            }
-        }
-        assert_wire(&contract, "thread_capability", &capabilities);
-        checked.insert("thread_capability");
-        let thread_states = [
-            ThreadState::Closed,
-            ThreadState::Loading,
-            ThreadState::Ready,
-            ThreadState::Failed,
-        ];
-        for variant in thread_states {
-            match variant {
-                ThreadState::Closed
-                | ThreadState::Loading
-                | ThreadState::Ready
-                | ThreadState::Failed => {}
-            }
-        }
-        assert_wire(&contract, "session_thread_state", &thread_states);
-        checked.insert("session_thread_state");
-        let thread_failures = [ThreadFailure::NoRecord, ThreadFailure::Refused];
-        for variant in thread_failures {
-            match variant {
-                ThreadFailure::NoRecord | ThreadFailure::Refused => {}
-            }
-        }
-        assert_wire(&contract, "session_thread_failure", &thread_failures);
-        checked.insert("session_thread_failure");
-        let thread_panes = [ThreadPane::Same, ThreadPane::Changed, ThreadPane::Gone];
-        for variant in thread_panes {
-            match variant {
-                ThreadPane::Same | ThreadPane::Changed | ThreadPane::Gone => {}
-            }
-        }
-        assert_wire(&contract, "session_thread_pane", &thread_panes);
-        checked.insert("session_thread_pane");
-        let thread_older = [ThreadOlder::Idle, ThreadOlder::Loading, ThreadOlder::Failed];
-        for variant in thread_older {
-            match variant {
-                ThreadOlder::Idle | ThreadOlder::Loading | ThreadOlder::Failed => {}
-            }
-        }
-        assert_wire(&contract, "session_thread_older", &thread_older);
-        checked.insert("session_thread_older");
-        let thread_inputs = [
-            ThreadInputState::Sending,
-            ThreadInputState::Sent,
-            ThreadInputState::Queued,
-            ThreadInputState::Refused,
-        ];
-        for variant in thread_inputs {
-            match variant {
-                ThreadInputState::Sending
-                | ThreadInputState::Sent
-                | ThreadInputState::Queued
-                | ThreadInputState::Refused => {}
-            }
-        }
-        assert_wire(&contract, "session_thread_input_state", &thread_inputs);
-        checked.insert("session_thread_input_state");
-        let queue_states = [InputQueueState::Waiting, InputQueueState::Paused];
-        for variant in queue_states {
-            match variant {
-                InputQueueState::Waiting | InputQueueState::Paused => {}
-            }
-        }
-        assert_wire(&contract, "input_queue_state", &queue_states);
-        checked.insert("input_queue_state");
-        let queue_failures = [
-            crate::input_queue::Failure::Uncertain,
-            crate::input_queue::Failure::DeviceUnreachable,
-            crate::input_queue::Failure::FileMissing,
-            crate::input_queue::Failure::Refused,
-        ];
-        for variant in queue_failures {
-            match variant {
-                crate::input_queue::Failure::Uncertain
-                | crate::input_queue::Failure::DeviceUnreachable
-                | crate::input_queue::Failure::FileMissing
-                | crate::input_queue::Failure::Refused => {}
-            }
-        }
-        assert_wire(&contract, "input_queue_failure", &queue_failures);
-        checked.insert("input_queue_failure");
-        let hide_parts = [
-            hide_session::thread::HideCall::Plan,
-            hide_session::thread::HideCall::Spawn {
-                name: None,
-                intent: None,
-                agent_id: None,
-            },
-            hide_session::thread::HideCall::Letter {
-                to: None,
-                body: None,
-                letter_kind: None,
-                reply_to: None,
-            },
-            hide_session::thread::HideCall::View {
-                view: hide_session::thread::ViewKind::File,
-                target: String::new(),
-                view_id: None,
-            },
-            hide_session::thread::HideCall::Mission { mission: None },
-        ];
-        for variant in &hide_parts {
-            match variant {
-                hide_session::thread::HideCall::Plan
-                | hide_session::thread::HideCall::Spawn { .. }
-                | hide_session::thread::HideCall::Letter { .. }
-                | hide_session::thread::HideCall::View { .. }
-                | hide_session::thread::HideCall::Mission { .. } => {}
-            }
-        }
-        assert_wire(
-            &contract,
-            "session_thread_part_kind",
-            &hide_parts
-                .iter()
-                .map(|part| serde_json::to_value(part).unwrap()["kind"].clone())
-                .collect::<Vec<_>>(),
-        );
-        checked.insert("session_thread_part_kind");
-        let views = [
-            hide_session::thread::ViewKind::Browser,
-            hide_session::thread::ViewKind::File,
-            hide_session::thread::ViewKind::Diff,
-        ];
-        for variant in views {
-            match variant {
-                hide_session::thread::ViewKind::Browser
-                | hide_session::thread::ViewKind::File
-                | hide_session::thread::ViewKind::Diff => {}
-            }
-        }
-        assert_wire(&contract, "session_thread_view_kind", &views);
-        checked.insert("session_thread_view_kind");
-
-        use crate::automations::{MissedReason, PauseReason, RunState, Trigger, Weekday};
-        let triggers = [Trigger::Scheduled, Trigger::Manual, Trigger::Missed];
-        for variant in triggers {
-            match variant {
-                Trigger::Scheduled | Trigger::Manual | Trigger::Missed => {}
-            }
-        }
-        assert_wire(&contract, "automation_trigger", &triggers);
-        checked.insert("automation_trigger");
-
-        let states = [
-            RunState::Starting,
-            RunState::Running,
-            RunState::Succeeded,
-            RunState::Failed,
-            RunState::Stopped,
-        ];
-        for variant in states {
-            match variant {
-                RunState::Starting
-                | RunState::Running
-                | RunState::Succeeded
-                | RunState::Failed
-                | RunState::Stopped => {}
-            }
-        }
-        assert_wire(&contract, "automation_run_state", &states);
-        checked.insert("automation_run_state");
-
-        let pauses = [
-            PauseReason::Operator,
-            PauseReason::LoginExpired,
-            PauseReason::FolderMissing,
-            PauseReason::AgentMissing,
-            PauseReason::FolderDetached,
-            PauseReason::MachineChanged,
-            PauseReason::FolderInRepository,
-        ];
-        for variant in pauses {
-            match variant {
-                PauseReason::Operator
-                | PauseReason::LoginExpired
-                | PauseReason::FolderMissing
-                | PauseReason::AgentMissing
-                | PauseReason::FolderDetached
-                | PauseReason::MachineChanged
-                | PauseReason::FolderInRepository => {}
-            }
-        }
-        assert_wire(&contract, "automation_pause_reason", &pauses);
-        checked.insert("automation_pause_reason");
-
-        let missed = [MissedReason::CoreOff, MissedReason::Asleep];
-        for variant in missed {
-            match variant {
-                MissedReason::CoreOff | MissedReason::Asleep => {}
-            }
-        }
-        assert_wire(&contract, "automation_missed_reason", &missed);
-        checked.insert("automation_missed_reason");
-
-        let days = [
-            Weekday::Sun,
-            Weekday::Mon,
-            Weekday::Tue,
-            Weekday::Wed,
-            Weekday::Thu,
-            Weekday::Fri,
-            Weekday::Sat,
-        ];
-        for variant in days {
-            match variant {
-                Weekday::Sun
-                | Weekday::Mon
-                | Weekday::Tue
-                | Weekday::Wed
-                | Weekday::Thu
-                | Weekday::Fri
-                | Weekday::Sat => {}
-            }
-        }
-        assert_wire(&contract, "automation_weekday", &days);
-        checked.insert("automation_weekday");
-
-        {
-            use crate::peer_machines::{
-                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerUpdate,
-            };
-            let opens = [
-                PeerOpens::Confirming,
-                PeerOpens::Active,
-                PeerOpens::Paused,
-                PeerOpens::PausedThere,
-                PeerOpens::Removing,
-                PeerOpens::Unpaired,
-            ];
-            for variant in opens {
-                match variant {
-                    PeerOpens::Confirming
-                    | PeerOpens::Active
-                    | PeerOpens::Paused
-                    | PeerOpens::PausedThere
-                    | PeerOpens::Removing
-                    | PeerOpens::Unpaired => {}
-                }
-            }
-            assert_wire(&contract, "peer_opens", &opens);
-            checked.insert("peer_opens");
-
-            let opened_by = [PeerOpenedBy::Active, PeerOpenedBy::Paused];
-            for variant in opened_by {
-                match variant {
-                    PeerOpenedBy::Active | PeerOpenedBy::Paused => {}
-                }
-            }
-            assert_wire(&contract, "peer_opened_by", &opened_by);
-            checked.insert("peer_opened_by");
-
-            let paths = [
-                PeerPath::Direct,
-                PeerPath::Tailscale,
-                PeerPath::Relay,
-                PeerPath::Local,
-                PeerPath::Ssh,
-            ];
-            for variant in paths {
-                match variant {
-                    PeerPath::Direct
-                    | PeerPath::Tailscale
-                    | PeerPath::Relay
-                    | PeerPath::Local
-                    | PeerPath::Ssh => {}
-                }
-            }
-            assert_wire(&contract, "peer_path", &paths);
-            checked.insert("peer_path");
-
-            let blocked = [
-                PeerSshBlocked::SignIn,
-                PeerSshBlocked::CheckHostKey,
-                PeerSshBlocked::ReopenHide,
-                PeerSshBlocked::UpdateThere,
-                PeerSshBlocked::Retry,
-                PeerSshBlocked::NotSaved,
-            ];
-            for variant in blocked {
-                match variant {
-                    PeerSshBlocked::SignIn
-                    | PeerSshBlocked::CheckHostKey
-                    | PeerSshBlocked::ReopenHide
-                    | PeerSshBlocked::UpdateThere
-                    | PeerSshBlocked::Retry
-                    | PeerSshBlocked::NotSaved => {}
-                }
-            }
-            assert_wire(&contract, "peer_ssh_blocked", &blocked);
-            checked.insert("peer_ssh_blocked");
-
-            let reasons = [PeerReason::RelayUnreachable, PeerReason::RelayMonthlyLimit];
-            for variant in reasons {
-                match variant {
-                    PeerReason::RelayUnreachable | PeerReason::RelayMonthlyLimit => {}
-                }
-            }
-            assert_wire(&contract, "peer_reason", &reasons);
-            checked.insert("peer_reason");
-
-            let updates = [
-                PeerUpdate::Here,
-                PeerUpdate::There,
-                PeerUpdate::HereAsked,
-                PeerUpdate::ThereAsked,
-                PeerUpdate::Updating,
-                PeerUpdate::UpdateNotReached,
-                PeerUpdate::UpdateRolledBack,
-                PeerUpdate::UpdateBusy,
-                PeerUpdate::UpdateFailed,
-            ];
-            for variant in updates {
-                match variant {
-                    PeerUpdate::Here
-                    | PeerUpdate::There
-                    | PeerUpdate::HereAsked
-                    | PeerUpdate::ThereAsked
-                    | PeerUpdate::Updating
-                    | PeerUpdate::UpdateNotReached
-                    | PeerUpdate::UpdateRolledBack
-                    | PeerUpdate::UpdateBusy
-                    | PeerUpdate::UpdateFailed => {}
-                }
-            }
-            assert_wire(&contract, "peer_update", &updates);
-            checked.insert("peer_update");
-        }
-
-        {
-            use hide_kit::store::{
-                CellFailure, CellState, ItemKind, StorePassRefusal, StoreRefusalCause,
-            };
-            let kinds = [ItemKind::Skill, ItemKind::Mcp];
-            for variant in kinds {
-                match variant {
-                    ItemKind::Skill | ItemKind::Mcp => {}
-                }
-            }
-            assert_wire(&contract, "store_item_kind", &kinds);
-            checked.insert("store_item_kind");
-
-            let cells = [
-                CellState::On,
-                CellState::Off,
-                CellState::Waiting,
-                CellState::HandWritten,
-                CellState::Failed,
-                CellState::Unsupported,
-                CellState::AgentOff,
-            ];
-            for variant in cells {
-                match variant {
-                    CellState::On
-                    | CellState::Off
-                    | CellState::Waiting
-                    | CellState::HandWritten
-                    | CellState::Failed
-                    | CellState::Unsupported
-                    | CellState::AgentOff => {}
-                }
-            }
-            assert_wire(&contract, "store_cell_state", &cells);
-            checked.insert("store_cell_state");
-
-            let causes = [
-                StoreRefusalCause::NotFound,
-                StoreRefusalCause::NoSkills,
-                StoreRefusalCause::NoAccess,
-                StoreRefusalCause::Unreachable,
-                StoreRefusalCause::NoGit,
-                StoreRefusalCause::TooLarge,
-                StoreRefusalCause::NameTaken,
-                StoreRefusalCause::Differs,
-                StoreRefusalCause::TooMany,
-                StoreRefusalCause::Unsupported,
-                StoreRefusalCause::Failed,
-            ];
-            for variant in causes {
-                match variant {
-                    StoreRefusalCause::NotFound
-                    | StoreRefusalCause::NoSkills
-                    | StoreRefusalCause::NoAccess
-                    | StoreRefusalCause::Unreachable
-                    | StoreRefusalCause::NoGit
-                    | StoreRefusalCause::TooLarge
-                    | StoreRefusalCause::NameTaken
-                    | StoreRefusalCause::Differs
-                    | StoreRefusalCause::TooMany
-                    | StoreRefusalCause::Unsupported
-                    | StoreRefusalCause::Failed => {}
-                }
-            }
-            assert_wire(&contract, "store_refusal_cause", &causes);
-            checked.insert("store_refusal_cause");
-
-            let refusals = [
-                StorePassRefusal::KeysSecretGone,
-                StorePassRefusal::Unreadable,
-            ];
-            for variant in refusals {
-                match variant {
-                    StorePassRefusal::KeysSecretGone | StorePassRefusal::Unreadable => {}
-                }
-            }
-            assert_wire(&contract, "store_pass_refusal", &refusals);
-            checked.insert("store_pass_refusal");
-
-            let failures = [
-                CellFailure::Unreadable,
-                CellFailure::Unwritable,
-                CellFailure::Keys,
-                CellFailure::Pending,
-            ];
-            for variant in failures {
-                match variant {
-                    CellFailure::Unreadable
-                    | CellFailure::Unwritable
-                    | CellFailure::Keys
-                    | CellFailure::Pending => {}
-                }
-            }
-            assert_wire(&contract, "store_cell_failure", &failures);
-            checked.insert("store_cell_failure");
-        }
-
-        let unchecked = contract
-            .keys()
-            .filter(|key| !checked.contains(key.as_str()))
-            .collect::<Vec<_>>();
-        assert!(
-            unchecked.is_empty(),
-            "contract lists enums this test does not pin: {unchecked:?}"
-        );
-    }
 
     /// The operator's three row states (2026-10-30): every ssh class lands
     /// on sign in, the server key or a retry, and only the retries ssh has
@@ -13345,6 +11332,7 @@ mod release_1_2_1_wire_tests {
             start_claim: None,
             terminal_id: Some("h1:p4".into()),
             failed_terminal_id: None,
+            conversation_kept: false,
             id: "h1:p4".into(),
             engine_label: None,
             terminal_title: None,

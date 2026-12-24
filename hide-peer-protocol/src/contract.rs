@@ -10,10 +10,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::bots;
 use crate::build::{self, BuildFile, FileMessage};
-use crate::core::{Agent, Ask, CoreMessage, Item, Party};
+use crate::core::{self, Agent, Ask, CoreMessage, Item, Party};
 use crate::event::{self, Acked, Event};
-use crate::hello::{self, GrantState, Hello, HelloFrame, LinkRange};
+use crate::hello::{self, GrantState, Hello, HelloFrame, LinkRange, Takes};
 use crate::launch::{
     self, BoxFull, EndMode, FromNode, HandedTo, Installation, Position, Ready, ToNode,
 };
@@ -103,6 +104,8 @@ fn hello_frames() -> Vec<HelloFrame> {
             HelloFrame::Grant { .. }
             | HelloFrame::Update
             | HelloFrame::UpdateAnswer { .. }
+            | HelloFrame::Updates { .. }
+            | HelloFrame::AutoMatch { .. }
             | HelloFrame::Beat => {}
         }
     }
@@ -118,6 +121,11 @@ fn hello_frames() -> Vec<HelloFrame> {
             reason: Some(String::new()),
         },
         HelloFrame::Beat,
+        HelloFrame::Updates {
+            takes: Takes::Auto,
+            auto_match: true,
+        },
+        HelloFrame::AutoMatch { on: true },
     ]
 }
 
@@ -257,10 +265,20 @@ fn core_messages() -> Vec<CoreMessage> {
             | CoreMessage::Work { .. }
             | CoreMessage::Seat { .. }
             | CoreMessage::Notice { .. }
+            | CoreMessage::NoticeState { .. }
             | CoreMessage::NoticeAnswer { .. }
             | CoreMessage::NoticeClear { .. }
             | CoreMessage::PhonePaired { .. }
-            | CoreMessage::WorkNames { .. } => {}
+            | CoreMessage::WorkNames { .. }
+            | CoreMessage::Bots { .. }
+            | CoreMessage::BotSaid { .. }
+            | CoreMessage::BotTaken { .. }
+            | CoreMessage::BotRefused { .. }
+            | CoreMessage::BotReply { .. }
+            | CoreMessage::BotLost { .. }
+            | CoreMessage::BotSeat { .. }
+            | CoreMessage::BotAnswer { .. }
+            | CoreMessage::BotStop { .. } => {}
         }
     }
     let _ = exhaustive;
@@ -304,6 +322,16 @@ fn core_messages() -> Vec<CoreMessage> {
         CoreMessage::Notice {
             id: 0,
             notice: sample_notice(),
+            notice_state: Some(core::NoticeState {
+                tags: vec![text()],
+                complete: true,
+            }),
+        },
+        CoreMessage::NoticeState {
+            state: core::NoticeState {
+                tags: vec![text()],
+                complete: true,
+            },
         },
         CoreMessage::NoticeAnswer {
             id: 0,
@@ -315,7 +343,201 @@ fn core_messages() -> Vec<CoreMessage> {
             names: vec![sample_work_name()],
             work: vec![sample_work()],
         },
+        CoreMessage::Bots {
+            bots: vec![sample_bot()],
+        },
+        CoreMessage::BotSaid {
+            id: text(),
+            seat: text(),
+            said: sample_said(),
+        },
+        CoreMessage::BotTaken { id: text() },
+        CoreMessage::BotRefused {
+            id: text(),
+            reason: text(),
+        },
+        CoreMessage::BotReply {
+            id: text(),
+            seat: text(),
+            said: text(),
+            reply: sample_reply(),
+        },
+        CoreMessage::BotLost {
+            id: text(),
+            seat: text(),
+            said: text(),
+        },
+        CoreMessage::BotSeat {
+            id: text(),
+            seat: text(),
+            now: sample_seat_now(),
+        },
+        CoreMessage::BotAnswer {
+            id: text(),
+            seat: text(),
+            answer: sample_answer(),
+        },
+        CoreMessage::BotStop {
+            id: text(),
+            seat: text(),
+            gone: true,
+        },
     ]
+}
+
+fn sample_look() -> bots::Look {
+    bots::Look {
+        animal: String::new(),
+        color: String::new(),
+    }
+}
+
+fn sample_bot() -> bots::Bot {
+    bots::Bot {
+        id: String::new(),
+        name: String::new(),
+        look: Some(sample_look()),
+        role: Some(String::new()),
+    }
+}
+
+fn sample_speaker() -> bots::Speaker {
+    bots::Speaker {
+        id: String::new(),
+        name: String::new(),
+    }
+}
+
+fn sample_said() -> bots::Said {
+    bots::Said {
+        bot: String::new(),
+        thread: 1,
+        from: Some(sample_speaker()),
+        call: Some(1),
+        text: String::new(),
+        prompt: String::new(),
+    }
+}
+
+fn sample_reply() -> bots::Reply {
+    bots::Reply {
+        agent: String::new(),
+        text: String::new(),
+        state: bots::ReplyState::Done,
+        worked_ms: Some(0),
+        reason: Some(String::new()),
+    }
+}
+
+fn sample_choice() -> bots::Choice {
+    bots::Choice {
+        id: String::new(),
+        kind: bots::ChoiceKind::AllowOnce,
+        name: String::new(),
+    }
+}
+
+fn sample_card() -> bots::Card {
+    bots::Card {
+        id: String::new(),
+        kind: bots::CardKind::Command,
+        command: String::new(),
+        folder: Some(String::new()),
+        reason: Some(String::new()),
+        runs: vec![String::new()],
+        plan_runs: vec![String::new()],
+        options: vec![sample_choice()],
+    }
+}
+
+fn sample_question() -> bots::Question {
+    bots::Question {
+        id: String::new(),
+        text: String::new(),
+        choices: vec![String::new()],
+        no_result: true,
+    }
+}
+
+fn sample_seat_now() -> bots::SeatNow {
+    bots::SeatNow {
+        state: bots::SeatState::Resting,
+        agent: Some(String::new()),
+        model: Some(String::new()),
+        effort: Some(String::new()),
+        words: Some(String::new()),
+        cards: vec![sample_card()],
+        question: Some(sample_question()),
+    }
+}
+
+fn sample_answer() -> bots::Answer {
+    bots::Answer {
+        to: String::new(),
+        option: Some(String::new()),
+        text: Some(String::new()),
+    }
+}
+
+fn sample_bot_call() -> bots::Call {
+    bots::Call {
+        seat: String::new(),
+        said: String::new(),
+        bot: String::new(),
+        there: true,
+        body: String::new(),
+        intent: String::new(),
+        expect: Some(String::new()),
+    }
+}
+
+/// A told list with every field it can carry.
+fn sample_told() -> crate::told::Told {
+    let text = String::new;
+    crate::told::Told {
+        needs_you: 1,
+        done: 0,
+        rows: vec![crate::told::WorkRow {
+            id: text(),
+            group: text(),
+            title: text(),
+            agent_kind: text(),
+            place: Some(text()),
+            mark: text(),
+            status_code: text(),
+            detail: Some(text()),
+            read: true,
+            changed_at_unix_ms: Some(0),
+            request_since_unix_ms: Some(0),
+            standing: Some(text()),
+            line: Some(serde_json::json!({})),
+            turn: Some(serde_json::json!({})),
+            ask: Some(serde_json::json!({})),
+            wait: Some(text()),
+            wait_count: 1,
+            wait_subagents: 1,
+            background_left: 1,
+            children_left: 1,
+            subagents_left: 1,
+            asks_behind: 1,
+        }],
+        lines_needs_you: 1,
+        lines: vec![crate::told::WorkLine {
+            kind: text(),
+            id: text(),
+            title: text(),
+            detail: Some(text()),
+            changed_at_unix_ms: Some(0),
+            place: Some(text()),
+            mission: Some(serde_json::json!({})),
+            ask: Some(serde_json::json!({})),
+            mark: Some(text()),
+            reply: Some(serde_json::json!({})),
+            run: Some(serde_json::json!({})),
+        }],
+        lines_done: 1,
+        done_lines: vec![crate::told::WorkLine::default()],
+    }
 }
 
 fn sample_work_name() -> crate::core::WorkName {
@@ -345,6 +567,8 @@ fn sample_notice() -> crate::core::Notice {
         detail: Some(String::new()),
         subject: Some(json!({})),
         place: String::new(),
+        kind: Some(String::new()),
+        count: Some(0),
     }
 }
 
@@ -455,6 +679,45 @@ fn hex_byte(byte: u8) -> String {
     format!("0x{byte:02x}")
 }
 
+/// The messages about the two machines' bots ([`bots`]): their parts and
+/// their bounds.
+fn bots_shape() -> Value {
+    json!({
+        "bot_fields": fields(&sample_bot()),
+        "look_fields": fields(&sample_look()),
+        "said_fields": fields(&sample_said()),
+        "speaker_fields": fields(&sample_speaker()),
+        "reply_fields": fields(&sample_reply()),
+        "reply_states": names!(bots::ReplyState: Done, Stopped),
+        "seat_now_fields": fields(&sample_seat_now()),
+        "seat_states": names!(bots::SeatState: Waiting, Thinking, Asking, Resting),
+        "card_fields": fields(&sample_card()),
+        "card_kinds": names!(bots::CardKind: Command, Edit, Read, Other),
+        "choice_fields": fields(&sample_choice()),
+        "choice_kinds": names!(
+            bots::ChoiceKind: AllowOnce, AllowAlways, RejectOnce, RejectAlways, Other
+        ),
+        "question_fields": fields(&sample_question()),
+        "answer_fields": fields(&sample_answer()),
+        "call_fields": fields(&sample_bot_call()),
+        "max_bots": bots::MAX_BOTS,
+        "max_id_bytes": bots::MAX_ID_BYTES,
+        "max_option_id_bytes": bots::MAX_OPTION_ID_BYTES,
+        "max_name_chars": bots::MAX_NAME_CHARS,
+        "max_role_chars": bots::MAX_ROLE_CHARS,
+        "max_words_bytes": bots::MAX_WORDS_BYTES,
+        "max_prompt_bytes": bots::MAX_PROMPT_BYTES,
+        "max_reply_bytes": bots::MAX_REPLY_BYTES,
+        "max_live_bytes": bots::MAX_LIVE_BYTES,
+        "max_card_text_bytes": bots::MAX_CARD_TEXT_BYTES,
+        "max_card_runs": bots::MAX_CARD_RUNS,
+        "max_options": bots::MAX_OPTIONS,
+        "max_cards": bots::MAX_CARDS,
+        "max_answer_bytes": bots::MAX_ANSWER_BYTES,
+        "max_code_bytes": bots::MAX_CODE_BYTES,
+    })
+}
+
 /// What `contracts/peer-link.json` must say.
 pub fn shape() -> Value {
     let sample_hello = Hello {
@@ -525,6 +788,8 @@ pub fn shape() -> Value {
             "link_fields": fields(&sample_hello.link),
             "frames": messages(&HelloFrame::TYPES, &hello_frames()),
             "grant_states": names!(GrantState: None, Pending, Active, Paused, Revoked),
+            "takes": names!(Takes: Auto, Manual, Source),
+            "update_not_started": hello::not_started::ALL,
         },
         "streams": {
             "header_bytes": stream::HEADER_BYTES,
@@ -559,7 +824,9 @@ pub fn shape() -> Value {
             "agent_fields": fields(&sample_agent()),
             "notice_fields": fields(&sample_notice()),
             "notice_states": ["needs_you", "done"],
+            "notice_kinds": crate::core::NOTICE_KINDS,
             "max_clear_tags": crate::core::MAX_CLEAR_TAGS,
+            "max_notice_state_tags": crate::core::MAX_NOTICE_STATE_TAGS,
             "max_phone_name_chars": crate::core::MAX_PHONE_NAME_CHARS,
             "work_name_fields": fields(&sample_work_name()),
             "max_work_names": crate::core::MAX_WORK_NAMES,
@@ -567,9 +834,24 @@ pub fn shape() -> Value {
             "work_fields": fields(&sample_work()),
             "max_work_branch_bytes": crate::core::MAX_WORK_BRANCH_BYTES,
             "max_work_mark_bytes": crate::core::MAX_WORK_MARK_BYTES,
+            "told": {
+                "fields": fields(&sample_told()),
+                "row_fields": fields(&sample_told().rows[0]),
+                "line_fields": fields(&sample_told().lines[0]),
+                "groups": crate::told::GROUPS,
+                "line_kinds": crate::told::LINE_KINDS,
+                "max_rows": crate::told::MAX_ROWS,
+                "max_name_chars": crate::told::MAX_NAME_CHARS,
+                "max_detail_chars": crate::told::MAX_DETAIL_CHARS,
+                "max_row_line_bytes": crate::told::MAX_ROW_LINE_BYTES,
+                "max_line_mission_bytes": crate::told::MAX_LINE_MISSION_BYTES,
+                "max_line_reply_bytes": crate::told::MAX_LINE_REPLY_BYTES,
+                "line_missions_budget": crate::told::LINE_MISSIONS_BUDGET,
+            },
             "items": names!(Item: Agent, Pane),
-            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage),
+            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog, Project, BotCall),
             "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),
+            "bots": bots_shape(),
         },
         "file": {
             "messages": messages(&FileMessage::TYPES, &file_messages()),
@@ -665,6 +947,7 @@ pub fn shape() -> Value {
                 "paste": hex_byte(tap::kind::PASTE),
                 "resize": hex_byte(tap::kind::RESIZE),
                 "terminate": hex_byte(tap::kind::TERMINATE),
+                "submit": hex_byte(tap::kind::SUBMIT),
                 "redraw": hex_byte(tap::kind::REDRAW),
             },
             "to_host": {

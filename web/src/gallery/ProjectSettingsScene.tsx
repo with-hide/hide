@@ -45,7 +45,7 @@ export function ProjectSettingsScene({ params }: { params: URLSearchParams }) {
         // An agent's null profile follows the agent's default again, as the core merges it.
         const { agent_profiles: profiles, ...patch } = request.patch;
         const agentProfiles = Object.fromEntries(Object.entries({ ...saved?.agent_profiles, ...profiles }).filter((entry): entry is [string, string] => entry[1] !== null));
-        return { rest: { ...shell.rest, ui_state: { ...shell.rest?.ui_state, project_settings: { example: { device_id: workspace.device_id, root: workspace.path, ...saved, ...patch, agent_profiles: agentProfiles, version } }, project_settings_writes: { example: { device_id: workspace.device_id, root: workspace.path, request_id: request.request_id, state: "saved", error: null } } } } };
+        return { rest: { ...shell.rest, ui_state: { ...shell.rest?.ui_state, project_settings: { example: { device_id: workspace.device_id, root: workspace.path, repository: null, issue_source: null, new_work: null, base_branch: null, ...saved, ...patch, agent_profiles: agentProfiles, version } }, project_settings_writes: { example: { device_id: workspace.device_id, root: workspace.path, request_id: request.request_id, state: "saved", error: null, patch: {} } } } } };
       });
     }
     return true;
@@ -55,11 +55,11 @@ export function ProjectSettingsScene({ params }: { params: URLSearchParams }) {
     const guard = GUARD_STATES[state];
     const receipt: Record<string, ProjectSettingsWrite & { device_id: string; root: string }> = state === "pending" || state === "failed" ? { example: { device_id: workspace.device_id, root: workspace.path, request_id: "scene-intent", state, error: state === "failed" ? "project_settings_save_failed" : null, patch: { issue_source: "local" } } }
       : state === "guard-failed" ? { example: { device_id: workspace.device_id, root: workspace.path, request_id: "scene-intent", state: "failed", error: "project_settings_policy_failed", patch: { guardrails: { ...guard!, git_commands: true } } } } : {};
-    const settings: Record<string, ProjectSettings> = guard ? { example: { version: 2, device_id: workspace.device_id, root: workspace.path, guardrails: guard } } : {};
+    const settings: Record<string, ProjectSettings> = guard ? { example: { version: 2, device_id: workspace.device_id, root: workspace.path, guardrails: guard, repository: null, issue_source: null, new_work: null, base_branch: null } } : {};
     // The coverage line names the agents of this machine the guardrails do not reach (B25).
     // Agent accounts draws only on a machine that keeps a profile of its own (agent-profiles B15).
     const profiled = state === "agent-accounts";
-    const devices = scene.rest.navigator!.devices!.map((device) => device.id === workspace.device_id && (guard || profiled) ? { ...device, kit: { unavailable: null, busy: false, components: [], agents: sceneAgents(state === "guard-uncovered"), offers_reinstall: false, problems: [], shares_account_with: null, profiles: profiled ? SCENE_PROFILES : undefined } } : device);
+    const devices = scene.rest.navigator!.devices!.map((device) => device.id === workspace.device_id && (guard || profiled) ? { ...device, kit: { unavailable: null, busy: false, components: [], agents: sceneAgents(state === "guard-uncovered"), offers_reinstall: false, problems: [], shares_account_with: null, profiles: profiled ? SCENE_PROFILES : null, refused: null, checking: false, check_failed: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, store: null, store_new_session: [] } } : device);
     const rest = { ...scene.rest, navigator: { ...scene.rest.navigator, workspaces, devices }, ui_state: { ...scene.rest.ui_state, interface_language: lang as "en" | "ko" | "ja" | "zh-CN", project_settings: settings, project_settings_writes: receipt } };
     useShellStore.setState({ rest, agents: scene.agents, connection: state === "unavailable" ? "gone" : "live", memory: { project: { ...memorySceneProject(state === "memory-off" ? "off" : "empty"), workspace_id: workspace.id } } });
     useUiStore.setState({ overlay: "project_settings", projectSettingsTarget: target });
@@ -85,13 +85,13 @@ const GUARD_STATES: Record<string, ProjectSettings["guardrails"]> = {
 
 const installed: KitPiece = { state: "installed", why: null, location: null, repairs: false };
 
-const profile = (id: string, name: string): AgentProfileWire => ({ id, kind: "claude-code", name, account: `~/accounts/claude-${name}`, program: null, env_keys: [], version: 1, install: "own", folder: null, hook: installed, skill: installed, startable: true });
+const profile = (id: string, name: string): AgentProfileWire => ({ id, kind: "claude-code", name, account: `~/accounts/claude-${name}`, program: null, env_keys: [], version: 1, install: "own", folder: null, hook: installed, skill: installed, startable: true, login: null });
 /** Claude Code's two profiles on this machine, `side` its default; Codex and Grok keep none. */
 const SCENE_PROFILES: MachineAgentProfiles = { state: "listed", version: 2, profiles: [profile("p-work", "work"), profile("p-side", "side")], defaults: { "claude-code": "p-side" } };
 
 /** This machine's agents: every hook in place, or Codex's untrusted and Grok switched off. */
 function sceneAgents(uncovered: boolean): KitAgent[] {
-  const agent = (id: string, label: string, hook: KitPiece = installed, enabled = true): KitAgent => ({ id, label, availability: "available", enabled, chosen: true, skill: installed, hook, doc_url: "" });
+  const agent = (id: string, label: string, hook: KitPiece = installed, enabled = true): KitAgent => ({ id, label, availability: "available", enabled, chosen: true, skill: installed, hook, doc_url: "", partial: false, features: [], sessions: null, update: null });
   return [
     agent("claude-code", "Claude Code"),
     agent("codex", "Codex", uncovered ? { state: "failed", why: { cause: "codex_untrusted" }, location: null, repairs: true } : installed),

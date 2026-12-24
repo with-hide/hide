@@ -5,7 +5,8 @@
 //! nothing else of the snapshot.
 
 pub use hide_core::agent_state::phone::{
-    AgentKey, PhoneAgent, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection, project,
+    AgentKey, PhoneAgent, PhoneAutomations, PhoneBotTurns, PhoneBots, PhoneMissions, PhoneNotices,
+    PhonePrs, PhoneUsage, Projection, project,
 };
 use serde_json::Value;
 
@@ -61,22 +62,30 @@ pub fn update_inputs(
             .collect();
         changed |= replace(&mut kept["navigator"]["peer_work"], Value::Array(work));
     }
-    // Every list of the scope a phone frame reads, kept here in one place:
-    // the automations the core counts as the operator's turn
-    // (`super::automation_asks`) and the missions (`PhoneMissions::project`).
-    // Only these, so a count elsewhere in the scope moves no phone input.
+    // Every list of the scope the phone's notices read, kept here in one
+    // place (`push::OwnAsks::read`): what the core counts as the operator's
+    // turn. Only these, so a count elsewhere in the scope moves no phone
+    // input.
     if rest.navigator.agent_scope.revision > have {
         let scope = &rest.navigator.agent_scope.value;
         let lists = serde_json::json!({
             "automation_asks": scope.automation_asks,
             "automation_looks": scope.automation_looks,
             "mission_asks": scope.mission_asks,
+            // The notifier's alone: no phone frame names them (PRD
+            // external-connections B21).
+            "connection_requests": scope.connection_requests,
         });
         changed |= replace(&mut kept["navigator"]["agent_scope"], lists);
     }
+    // The one notice list, whose 내 차례 each machine's number counts
+    // (`Projection::devices`).
+    field!("navigator", "notices", rest.navigator.notices);
     field!("status", "remote", rest.status.remote);
     field!("status", "background_ai", rest.status.background_ai);
     field!("status", "last_error", rest.status.last_error);
+    // The copies of built-in agents name the phone's rows (`Projection::agent_copies`).
+    field!("status", "agent_definitions", rest.status.agent_definitions);
     if rest.missions.revision > have {
         kept["missions"] = serde_json::to_value(rest.missions.value.as_ref())?;
         changed = true;
@@ -118,9 +127,10 @@ mod tests {
     use hide_core::agent_state::phone::{Group, GroupRow, Line};
     use serde_json::json;
 
-    /// The agent at the top of a group at `at`, which is never a sleeping row.
+    /// The agent at `at` among a group's top rows, shown then folded,
+    /// which is never a sleeping row.
     fn top(group: &Group, at: usize) -> &PhoneAgent {
-        match &group.rows[at] {
+        match group.rows.iter().chain(&group.more).nth(at).unwrap() {
             GroupRow::Agent(agent) => agent,
             GroupRow::Sleeping(_) => panic!("row {at} sleeps"),
         }
@@ -173,6 +183,12 @@ mod tests {
         json!({"text": text, "mode": mode, "tone": {"kind": tone, "read": false}})
     }
 
+    /// A task card as the core publishes it: its root, its state and the
+    /// group the state stands in, and its members.
+    fn card(root: &str, state: &str, group: &str, members: &[&str]) -> Value {
+        json!({"root": root, "state": state, "group": group, "members": members, "checkouts": [], "recency": ""})
+    }
+
     fn rest() -> Value {
         json!({
             "navigator": {
@@ -190,7 +206,17 @@ mod tests {
                         {"label": "notes", "branch": null, "tabs": [{"panes": [{"id": "w1:p4"}]}]},
                     ]},
                 ],
-                "devices": [{"id": "local", "label": null}, {"id": "mini", "label": "mini"}],
+                // Each machine's tasks as the core's scope publishes them (`tasks::Card`).
+                "devices": [
+                    {"id": "local", "label": null, "agent_scope": {"tasks": {"cards": [
+                        card("w1:p2", "needs_you", "needs_you", &["w1:p2"]),
+                        card("w1:p1", "working", "working", &["w1:p1", "w1:p3"]),
+                        card("w1:p4", "resting", "resting", &["w1:p4"]),
+                    ]}}},
+                    {"id": "mini", "label": "mini", "agent_scope": {"tasks": {"cards": [
+                        card("remote:mini:pane:w2:p1", "done", "done", &["remote:mini:pane:w2:p1"]),
+                    ]}}},
+                ],
             },
             "status": {"remote": [
                 {"target_id": "mini", "state": "connected", "session": {
@@ -217,10 +243,10 @@ mod tests {
         }]}});
         let projection = project(&input, "local");
         assert_eq!(projection.groups.len(), 1);
-        assert_eq!(projection.groups[0].group, "seen");
+        assert_eq!(projection.groups[0].group, "seen", "it rests in 쉬는 중");
         assert_eq!(projection.groups[0].count, 1);
         assert_eq!(projection.agents().count(), 0);
-        let GroupRow::Sleeping(session) = &projection.groups[0].rows[0] else {
+        let GroupRow::Sleeping(session) = &projection.groups[0].more[0] else {
             panic!("the group's one row is the sleeping conversation");
         };
         assert_eq!(session.title, "Review parser");
@@ -298,7 +324,13 @@ mod tests {
                 "state": {"line": line("tests left", "kept", "subtle")}})),
             agent("unknown", "seen", json!({"mark": "unknown",
                 "state": {"line": line("quiet", "quiet", "subtle")}})),
-        ]}});
+        ], "devices": [{"id": "local", "agent_scope": {"tasks": {"cards": [
+            card("stopped", "done", "done", &["stopped"]),
+            card("root", "waiting", "working", &["root", "child"]),
+            {"root": "read-question", "state": "resting", "group": "resting", "members": ["read-question"], "checkouts": [], "recency": "3"},
+            {"root": "kept", "state": "resting", "group": "resting", "members": ["kept"], "checkouts": [], "recency": "2"},
+            {"root": "unknown", "state": "resting", "group": "resting", "members": ["unknown"], "checkouts": [], "recency": "1"},
+        ]}}}]}});
         let projection = project(&input, "local");
         let rows: Vec<_> = projection
             .agents()
@@ -509,5 +541,38 @@ mod tests {
         let projected = project(&kept, "local");
         assert_eq!(projected.color_theme.as_deref(), Some("neutral"));
         assert_ne!(projected, hide, "the watch channel must republish");
+    }
+
+    /// A copy (`based_on`) reaches the phone with its name and its base, so
+    /// the phone draws its base's mark under its own name (ADR 0018).
+    #[test]
+    fn the_copies_of_built_in_agents_reach_the_phone_with_their_base() {
+        let options: hide_core::CoreOptions = serde_json::from_value(json!({
+            "schema_version": 2, "node_id": "test-node", "app_state_path": ""
+        }))
+        .unwrap();
+        let mut snapshot = hide_core::Snapshot::initial(&options);
+        let first = hide_core::RestSections::capture(&snapshot, None, 1);
+        let mut kept = Value::Null;
+        assert!(update_inputs(&mut kept, &first, 0).unwrap());
+        let none = project(&kept, "local");
+        assert!(none.agent_copies.is_empty(), "before a read");
+        let mut read = snapshot.status.agent_definitions.take().unwrap_or_default();
+        read.copies = vec![hide_core::CopiedDefinitionSnapshot {
+            id: "gjc".to_owned(),
+            name: "GJC".to_owned(),
+            based_on: "codex".to_owned(),
+        }];
+        snapshot.status.agent_definitions = Some(read);
+        let read = hide_core::RestSections::capture(&snapshot, Some(&first), 2);
+        assert!(update_inputs(&mut kept, &read, 1).unwrap());
+        let projected = project(&kept, "local");
+        let copies: Vec<_> = projected
+            .agent_copies
+            .iter()
+            .map(|copy| (copy.id.as_str(), copy.name.as_str(), copy.based_on.as_str()))
+            .collect();
+        assert_eq!(copies, [("gjc", "GJC", "codex")]);
+        assert_ne!(projected, none, "the watch channel must republish");
     }
 }

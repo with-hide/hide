@@ -18,12 +18,12 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { delegatePrompt } from "../prDelegate";
 import { closeDelegate, editDelegate, fillDelegatePrompt, readFeedbackAgain, submitDelegate } from "./connection";
 import { AgentChoice } from "./AgentChoice";
-import { OfflineText } from "./OfflineText";
+import { ConnectionLine } from "./OfflineText";
 import { Field } from "./parts";
 import { prOf } from "./prModel";
 import { noticeText } from "./protocol";
 import { selectionOf, startFailure, startProblem } from "./start";
-import { usePhone } from "./store";
+import { outOfReach, usePhone } from "./store";
 
 export function PrDelegateSheet() {
   const { t } = useInterfaceTranslation();
@@ -31,7 +31,7 @@ export function PrDelegateSheet() {
   const pr = usePhone((s) => (s.prDelegate ? prOf(s.prs?.items ?? null, s.prDelegate.key) : null));
   const feedback = usePhone((s) => s.prs?.feedback ?? null);
   const catalog = usePhone((s) => s.startCatalog);
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   // The read this sheet asked for, not an older one the core still holds.
   const read = sheet && feedback && sheet.feedbackId === feedback.request_id ? feedback : null;
   const number = pr?.number ?? 0;
@@ -48,19 +48,14 @@ export function PrDelegateSheet() {
   const tooLong = problem === "too_long";
   const shown = tooLong ? startFailure("too_long") : (sheet?.error ?? null);
   const pending = sheet?.pending != null;
-  const ready = connected && !pending && catalog !== null && problem === null;
+  const ready = !away && !pending && catalog !== null && problem === null;
   const reading = read === null ? sheet?.feedbackId !== null : read.phase === "reading";
   return (
     <Sheet open={open} onOpenChange={(next) => !next && closeDelegate()}>
       <SheetContent side="bottom" className="phone-safe-bottom max-h-full gap-md overflow-y-auto rounded-t-xl px-lg pt-lg pb-lg" data-phone-pr-delegate-sheet={pr?.key} onOpenAutoFocus={(event) => event.preventDefault()}>
         <SheetTitle className="text-headline">{t("prWork.delegateTitle", pullWords({ number, reference }))}</SheetTitle>
         <SheetDescription className="line-clamp-2 break-words text-body text-muted-foreground">{title}</SheetDescription>
-        {!connected ? (
-          <p role="status" className="flex items-center gap-md rounded-lg bg-secondary px-md py-sm text-subhead text-subtle-foreground" data-phone-unreachable="true">
-            <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 animate-spin" />
-            <span><OfflineText /></span>
-          </p>
-        ) : null}
+        <ConnectionLine box />
         <Field label={t("issue.worktreeBranch")}>
           <Input
             mono
@@ -87,8 +82,8 @@ export function PrDelegateSheet() {
         </Field>
         {read?.phase === "failed" ? (
           <p role="status" className="flex flex-wrap items-center gap-sm text-body text-warning" data-phone-pr-delegate-read-failed="true">
-            <span className="min-w-0 break-keep wrap-anywhere">{t("githubReason.feedbackReadFailed")}</span>
-            <Button variant="secondary" size="sm" className="min-h-(--size-touch-target)" disabled={!connected} onClick={readFeedbackAgain}>{t("prWork.readAgain")}</Button>
+            <span className="min-w-0 break-keep">{t("githubReason.feedbackReadFailed")}</span>
+            <Button variant="secondary" size="sm" className="min-h-(--size-touch-target)" disabled={away} onClick={readFeedbackAgain}>{t("prWork.readAgain")}</Button>
           </p>
         ) : (
           <p className="text-body text-muted-foreground" data-phone-pr-delegate-read={reading ? "reading" : "ready"}>{t(reading ? "prWork.readingFeedback" : "prWork.feedbackPrefilled")}</p>

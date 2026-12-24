@@ -15,7 +15,7 @@ it("names each preset by its key, which is the English screen's word, and a node
   const table = source("hide-core/src/missions.rs");
   const keys = [...table.slice(table.indexOf("pub const PRESETS")).matchAll(/preset: (?:Some\(Preset::\w+\)|None),\s*key: "([a-z-]+)"/g)].map(([, key = ""]) => key);
   expect(keys).toEqual(["research", "verify", "deploy", "general"]);
-  const word = (key: string) => nodeKindWord(key === "general" ? { kind: "general", preset: null } : { kind: "general", preset: key as "research" | "verify" | "deploy" });
+  const word = (key: string) => nodeKindWord(key === "general" ? { kind: "general" } : { kind: "general", preset: key as "research" | "verify" | "deploy" });
   const en = missionsCatalogs.en as Record<string, string>;
   const ko = missionsCatalogs.ko as Record<string, string>;
   expect(keys.map((key) => en[word(key)]?.toLowerCase())).toEqual(keys);

@@ -41,6 +41,18 @@ export async function chooseCoreLanguage(control: HidedControl, language: "en" |
   );
 }
 
+/** Existing diagnostics in FIFO order, in the daemon's two bounded files. */
+export function coreRecords(daemon: Pick<Daemon, "stateDir">): { kind: string; message?: string }[] {
+  return ["core.previous.jsonl", "core.jsonl"].flatMap((name) => {
+    const file = path.join(daemon.stateDir, "Logs", name);
+    if (!fs.existsSync(file)) return [];
+    // The writer may be appending the last record. Only complete lines count;
+    // malformed complete records fail instead of silently losing evidence.
+    return fs.readFileSync(file, "utf8").split("\n").slice(0, -1)
+      .map((line) => JSON.parse(line));
+  });
+}
+
 /** The core's log of `daemon`, every file of it, as text. */
 export function coreLog(daemon: Pick<Daemon, "stateDir">): string {
   const dir = path.join(daemon.stateDir, "Logs");
@@ -215,10 +227,13 @@ export function agentIn(rest: Rest, pane: string): AgentRow | undefined {
  * start pending, and its row reads Starting, until the agent's screen rests
  * past the start's settle (3 s); a row changes its line and its height when it
  * settles, so a helper that starts an agent hands it on only through this.
+ * An agent typed at a prompt is listed before its screen was read, and Hide
+ * refuses to close a pane whose activity is unknown, so that row is not settled
+ * either (with-hide/hide#3415, with-hide/hide#3500).
  */
 export function startedAgentIn(rest: Rest, pane: string): AgentRow | undefined {
   const row = agentIn(rest, pane);
-  return row && row.status_code !== "starting" ? row : undefined;
+  return row && row.status_code !== "starting" && row.status_code !== "unknown" ? row : undefined;
 }
 
 /** A project the daemon opened: its checkout, the checkout's first tab and that tab's shell. */

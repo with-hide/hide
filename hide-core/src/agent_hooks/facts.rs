@@ -270,6 +270,28 @@ pub(crate) struct Reported<'a> {
     pub start: u64,
 }
 
+/// What the core has heard from one pane's agent hook ([`HookFacts::heard`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Heard {
+    /// No report from the pane reached the core.
+    Nothing,
+    /// Reports came, and none named a session.
+    Report,
+    /// A report named the agent's session.
+    Session,
+}
+
+impl Heard {
+    /// The word the diagnostic log writes.
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            Self::Nothing => "none",
+            Self::Report => "report",
+            Self::Session => "session",
+        }
+    }
+}
+
 /// What recording a report did.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Recorded {
@@ -582,6 +604,21 @@ impl HookFacts {
                 start: fact.account_start,
             })
         })
+    }
+
+    /// What the core has heard from the agent hook in `pane`, the id the
+    /// facts are kept under: no report, reports that named no session, or a
+    /// report that named one. A spawn that waits for its child's session
+    /// logs it, so a hook that never reached the core reads apart from a
+    /// session the engine has not taken.
+    pub(crate) fn heard(&self, pane: &str) -> Heard {
+        match self.panes.get(pane) {
+            None => Heard::Nothing,
+            Some(facts) if facts.sessions.iter().any(|fact| fact.session.is_some()) => {
+                Heard::Session
+            }
+            Some(_) => Heard::Report,
+        }
     }
 
     /// Whether a projection moved what the panes' accounts are read from
@@ -984,6 +1021,21 @@ mod tests {
             asked: None,
             background: None,
         }
+    }
+
+    #[test]
+    fn a_pane_reads_as_heard_only_once_its_hook_reported_and_named_a_session() {
+        let mut facts = HookFacts::default();
+        assert_eq!(facts.heard("w1:p1"), Heard::Nothing);
+        facts
+            .record("w1:p1", &report(None, Some(HookTurn::Working)), 1)
+            .unwrap();
+        assert_eq!(facts.heard("w1:p1"), Heard::Report);
+        facts
+            .record("w1:p1", &report(Some("s-1"), None), 2)
+            .unwrap();
+        assert_eq!(facts.heard("w1:p1"), Heard::Session);
+        assert_eq!(facts.heard("w1:p2"), Heard::Nothing);
     }
 
     fn payload(session: &str) -> SessionSnapshotPayload {

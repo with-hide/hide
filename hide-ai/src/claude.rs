@@ -159,7 +159,7 @@ pub enum UsageError {
 pub struct ClaudeCliBackend {
     config: ClaudeConfig,
     /// The account's model list and when it was read.
-    models: Mutex<Option<(Instant, Vec<Model>)>>,
+    models: Mutex<Option<(Instant, ModelCatalog)>>,
 }
 
 impl ClaudeCliBackend {
@@ -301,8 +301,10 @@ impl ClaudeCliBackend {
     }
 
     /// The argument vector the account's model list is asked with: the
-    /// stream-json control protocol with only an `initialize` request, so no
-    /// model turn runs and nothing is persisted.
+    /// stream-json control protocol with no message, so no model turn runs
+    /// and nothing is persisted. It reads the account's own settings, as a
+    /// session started there does, with their hooks off, since no session
+    /// starts here.
     pub fn models_arguments() -> Vec<String> {
         [
             "-p",
@@ -315,7 +317,9 @@ impl ClaudeCliBackend {
             "--tools",
             "",
             "--setting-sources",
-            "",
+            "user",
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
             "--strict-mcp-config",
             "--disable-slash-commands",
         ]
@@ -323,25 +327,33 @@ impl ClaudeCliBackend {
         .to_vec()
     }
 
-    /// The one line written to the child's stdin for [`Self::models_arguments`].
-    const INITIALIZE_REQUEST: &'static str = r#"{"type":"control_request","request_id":"hide-models","request":{"subtype":"initialize"}}"#;
+    /// The two lines written to the child's stdin for
+    /// [`Self::models_arguments`]: the list, and the settings the CLI
+    /// resolved, which say the model a session with none named runs.
+    const MODELS_REQUESTS: &'static str = concat!(
+        r#"{"type":"control_request","request_id":"hide-models","request":{"subtype":"initialize"}}"#,
+        "\n",
+        r#"{"type":"control_request","request_id":"hide-default-model","request":{"subtype":"get_settings"}}"#,
+        "\n",
+    );
 
-    /// Asks the CLI which models the logged-in account can use, in the
-    /// item's own environment: the variables of its account and profile, and
-    /// its wrapper, which is what moves the list to a gateway's models.
+    /// Asks the CLI which models the logged-in account can use and which one
+    /// a session started with none runs, in the item's own environment and
+    /// settings: the variables of its account and profile, and its wrapper,
+    /// which is what moves the list to a gateway's models.
     ///
-    /// The `initialize` answer also carries the account (an email, an
-    /// organization, the plan): only the models' names are read from it, and
-    /// neither the answer nor any part of it is logged or returned.
-    fn read_models(&self, binary: &Program) -> Result<Vec<Model>, String> {
-        let mut input = Self::INITIALIZE_REQUEST.to_owned();
-        input.push('\n');
+    /// The answers also carry the account (an email, an organization, the
+    /// plan) and its whole settings, their variables among them: only the
+    /// models' names are read from them, and no part of them is logged or
+    /// returned. A CLI from before the settings request leaves the list
+    /// without a default, never with a guessed one.
+    fn read_models(&self, binary: &Program) -> Result<ModelCatalog, String> {
         let run = runner::run(
             &Spec {
                 binary,
                 args: &Self::models_arguments(),
                 cwd: &self.config.cwd,
-                stdin: Some(&input),
+                stdin: Some(Self::MODELS_REQUESTS),
                 environment: Environment::Inherit,
                 set: &self.config.run.set(),
                 deadline: MODELS_TIMEOUT,
@@ -349,9 +361,32 @@ impl ClaudeCliBackend {
             &CancelToken::new(),
         )
         .map_err(|error| error.diagnostic("claude_models"))?;
-        parse_models(&run.stdout)
-            .ok_or_else(|| format!("claude_models_unreadable:exit={}", run.exit()))
+        let models = parse_models(&run.stdout)
+            .ok_or_else(|| format!("claude_models_unreadable:exit={}", run.exit()))?;
+        let settings = control_answer(&run.stdout, "applied");
+        let default = settings
+            .as_ref()
+            .and_then(|settings| settings.pointer("/applied/model"))
+            .and_then(Value::as_str);
+        Ok(ModelCatalog::Offered(models).with_default(default))
     }
+}
+
+/// The control answer that carries `field`; `None` for a refusal or no
+/// answer.
+fn control_answer(stdout: &str, field: &str) -> Option<Value> {
+    stdout.lines().find_map(|line| {
+        let mut frame = serde_json::from_str::<Value>(line.trim()).ok()?;
+        if frame.get("type").and_then(Value::as_str) != Some("control_response") {
+            return None;
+        }
+        let response = frame.get_mut("response")?;
+        if response.get("subtype").and_then(Value::as_str) != Some("success") {
+            return None;
+        }
+        let answer = response.get_mut("response")?.take();
+        answer.get(field).is_some().then_some(answer)
+    })
 }
 
 /// The models in the `initialize` control response, in the order the CLI
@@ -365,15 +400,8 @@ impl ClaudeCliBackend {
 /// one name: the first of them stands for it, since either runs that model
 /// (PRD agent-profiles-phase2 B8).
 fn parse_models(stdout: &str) -> Option<Vec<Model>> {
-    let frame = stdout.lines().find_map(|line| {
-        let frame = serde_json::from_str::<Value>(line.trim()).ok()?;
-        (frame.get("type").and_then(Value::as_str) == Some("control_response")).then_some(frame)
-    })?;
-    let response = frame.get("response")?;
-    if response.get("subtype").and_then(Value::as_str) != Some("success") {
-        return None;
-    }
-    let models = response.get("response")?.get("models")?.as_array()?;
+    let answer = control_answer(stdout, "models")?;
+    let models = answer.get("models")?.as_array()?;
     let mut listed: Vec<Model> = Vec::new();
     for model in models {
         let Some(id) = model.get("value").and_then(Value::as_str) else {
@@ -394,9 +422,18 @@ fn parse_models(stdout: &str) -> Option<Vec<Model>> {
         {
             continue;
         }
+        // The model a session started with it records (`opus` runs as
+        // `claude-opus-5-5`, claude 2.1.340 on 2026-12-09).
+        let runs = model
+            .get("resolvedModel")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|runs| !runs.is_empty() && *runs != id);
         listed.push(Model {
             id: id.to_owned(),
             label: label.map(str::to_owned),
+            runs: runs.map(str::to_owned),
+            default: false,
         });
     }
     (!listed.is_empty()).then_some(listed)
@@ -465,12 +502,12 @@ impl AiBackend for ClaudeCliBackend {
         if let Some((read_at, models)) = cached.as_ref()
             && read_at.elapsed() < MODELS_TTL
         {
-            return ModelCatalog::Offered(models.clone());
+            return models.clone();
         }
         match self.read_models(&binary) {
-            Ok(models) => {
-                *cached = Some((Instant::now(), models.clone()));
-                ModelCatalog::Offered(models)
+            Ok(offered) => {
+                *cached = Some((Instant::now(), offered.clone()));
+                offered
             }
             Err(reason) => ModelCatalog::Unknown { reason },
         }
@@ -1067,7 +1104,18 @@ mod tests {
         });
         let stdout = format!("{}\n", answer);
         let models = parse_models(&stdout).unwrap();
-        assert_eq!(models, [Model::plain("opus"), Model::plain("sonnet")]);
+        // `opus` runs as the model its `resolvedModel` names, which a session
+        // started with it records.
+        assert_eq!(
+            models,
+            [
+                Model {
+                    runs: Some("claude-opus-5-5".to_owned()),
+                    ..Model::plain("opus")
+                },
+                Model::plain("sonnet")
+            ]
+        );
         assert!(!format!("{models:?}").contains("example"));
     }
 
@@ -1094,8 +1142,8 @@ mod tests {
             }
         });
         let labelled = |id: &str, label: &str| Model {
-            id: id.to_owned(),
             label: Some(label.to_owned()),
+            ..Model::plain(id)
         };
         assert_eq!(
             parse_models(&format!("{answer}\n")).unwrap(),

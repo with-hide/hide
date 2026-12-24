@@ -58,15 +58,15 @@ export function clickAsksSystem(pressed: LinkPressed, modifier: boolean, linkOpe
  * `external` says the operator asked for the operating system: a modifier
  * click as `clickAsksSystem` reads it, or a choice that names it; a mail
  * address goes there however it was pressed. A press in
- * a bot's room never leaves the room: what Hide Bot's desk cannot hold (a
- * folder, a file outside every checkout) goes to the system as the modifier
- * sends it, where the desktop host reveals a folder or a program rather than
- * running it.
+ * a bot's room never leaves the room: a file outside every checkout opens on
+ * Hide Bot's desk as it opens in a Workspace, and a folder, which that desk
+ * cannot hold, goes to the system as the modifier sends it, where the desktop
+ * host reveals it rather than running anything.
  */
 export function linkWhere(pressed: LinkPressed, external: boolean, { screen, front, desk }: LinkPlace): LinkWhere {
   if (external || pressed === "mail") return { to: "system" };
   if (screen?.kind === "workspace" && front) return { to: "workspace", workspace: front };
-  if (screen?.kind === "desk" && desk) return pressed === "folder" || pressed === "outside" ? { to: "system" } : { to: "desk", workspace: desk };
+  if (screen?.kind === "desk" && desk) return pressed === "folder" ? { to: "system" } : { to: "desk", workspace: desk };
   return { to: "none" };
 }
 
@@ -83,7 +83,8 @@ export type LinkOpener = { open: (url: string, modifier: boolean) => void; modif
  * where the app draws it: a pull request's body, a turn's answer): the app's
  * `actions.openClickedLink`, and inside a pane's conversation the same with
  * that pane named, so its device's address goes through it and its agent
- * opens the View. Null outside the app (a gallery scene) and on the phone,
- * whose links leave for its browser.
+ * opens the View; in Hide & Peek's small window, which has no Views, the
+ * default browser's always (`AskApp`). Null outside the app (a gallery scene)
+ * and on the phone, whose links leave for its browser.
  */
 export const LinkOpenContext = createContext<LinkOpener | null>(null);

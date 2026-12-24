@@ -35,23 +35,20 @@ import { commandLabel } from "./shortcutLabels";
  * A child pane's ancestors left of its title, root first (PRD
  * agent-hierarchy-screens D-14, B20): each name opens that pane. A narrow
  * pane drops the names and keeps each arrow, whose accessible name and
- * tooltip still say where it goes. A root pane has none.
- *
- * `names="always"` is a head that is no pane (Desk's session head, PRD
- * desk-2-ui B47): the pane's width query cannot reach it, so the names stay
- * and truncate with the title instead.
+ * tooltip still say where it goes. A root pane has none. Desk's session
+ * head is a pane head too (`PaneHeadBar`), so its names follow its own width.
  */
-export function AncestorPath({ pane, actions, names = "wide" }: { pane: PaneRow; actions: Actions; names?: "wide" | "always" }) {
+export function AncestorPath({ pane, actions }: { pane: PaneRow; actions: Actions }) {
   const ancestors = (pane.lineage_path ?? []).slice(0, -1);
   if (ancestors.length === 0) return null;
   return (
     <nav className="flex min-w-0 shrink items-center" data-pane-path={pane.id}>
-      {ancestors.map((step) => <AncestorStep key={step.pane_id} pane={pane} step={step} actions={actions} names={names} />)}
+      {ancestors.map((step) => <AncestorStep key={step.pane_id} pane={pane} step={step} actions={actions} />)}
     </nav>
   );
 }
 
-function AncestorStep({ pane, step, actions, names }: { pane: PaneRow; step: NonNullable<PaneRow["lineage_path"]>[number]; actions: Actions; names: "wide" | "always" }) {
+function AncestorStep({ pane, step, actions }: { pane: PaneRow; step: NonNullable<PaneRow["lineage_path"]>[number]; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const pending = useRelationPending(pane.id, step.pane_id);
   const label = t("panes.relation.return", { name: step.label });
@@ -66,7 +63,7 @@ function AncestorStep({ pane, step, actions, names }: { pane: PaneRow; step: Non
         disabled={pending}
         onClick={() => actions.followRelation(pane.id, step.pane_id, step.label)}
       >
-        <span className={`min-w-0 max-w-(--size-pane-child-chip-max) truncate ${names === "always" ? "inline" : "hidden pane-wide:inline"}`}>{step.label}</span>
+        <span className="hidden min-w-0 max-w-(--size-pane-child-chip-max) truncate pane-wide:inline">{step.label}</span>
         <span aria-hidden="true" className="shrink-0 text-muted-foreground">{pending ? "…" : "›"}</span>
       </button>
     </Hint>
@@ -199,6 +196,8 @@ export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffe
 export type TerminalMenuContext = {
   /** The pane has a drag selection, so Copy has something to copy. */
   selection: boolean;
+  /** The pane is drawn as a session's tab on a desk: what arranges its own tab (the splits, the zoom) is not offered there. */
+  beside?: boolean;
   zoomed: boolean;
   /** Panes in the tab, the zoomed one's hidden siblings included. */
   paneCount: number;
@@ -251,7 +250,7 @@ export function terminalMenuItems(pane: PaneRow, title: string, context: Termina
   }
   items.push({ id: "find", icon: "find", label: translate("panes.menu.find"), unavailable: null, shortcut: chords.find });
   if (conversation) items.push({ id: "desk_terminal", icon: "terminal", label: translate("panes.conversation.showTerminal"), unavailable: null, shortcut: conversation.terminalChord || undefined });
-  items.push(
+  if (!context.beside) items.push(
     { id: "split_right", icon: "split_right", label: splitLabel("right"), unavailable: null, separated: true, shortcut: chords.splitRight },
     { id: "split_down", icon: "split_down", label: splitLabel("down"), unavailable: null, shortcut: chords.splitDown },
     {

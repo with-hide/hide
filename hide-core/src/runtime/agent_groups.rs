@@ -170,6 +170,7 @@ impl Runtime {
                 })
             };
         }
+        let carried = self.carried_start(&key);
         let Some(store) = self.workspace_views.as_mut() else {
             return false;
         };
@@ -182,6 +183,9 @@ impl Runtime {
                 Action::Create { name, tab_id } => {
                     let group = view.create_agent_group(&name)?;
                     if let Some(tab) = tab_id {
+                        view.release_unanswered_starts(carried.as_deref(), |start| {
+                            start.holds_tab(&tab)
+                        });
                         view.move_agent_to_group(&tab, Some(&group), stamp)?;
                     }
                 }
@@ -200,14 +204,21 @@ impl Runtime {
                     }
                 }
                 Action::Move { tab_id } => {
+                    view.release_unanswered_starts(carried.as_deref(), |start| {
+                        start.holds_tab(&tab_id)
+                    });
                     view.move_agent_to_group(&tab_id, payload.group_id.as_deref(), stamp)?
                 }
-                Action::Dissolve => view.dissolve_agent_group(
-                    payload
+                Action::Dissolve => {
+                    let group = payload
                         .group_id
                         .as_deref()
-                        .ok_or(GroupError::MissingGroup)?,
-                )?,
+                        .ok_or(GroupError::MissingGroup)?;
+                    view.release_unanswered_starts(carried.as_deref(), |start| {
+                        start.group_id.as_deref() == Some(group)
+                    });
+                    view.dissolve_agent_group(group)?
+                }
                 Action::Undo => view.undo_agent_group()?,
                 Action::NewTab { area_id, .. } => {
                     if view.agent_groups.selected != payload.group_id {
@@ -230,6 +241,9 @@ impl Runtime {
                 GroupError::DuplicateName => "A group with that name already exists.",
                 GroupError::GroupLimit => "At most 32 groups can belong to a checkout.",
                 GroupError::NoUndo => "The group can no longer be restored.",
+                GroupError::BotNamed => {
+                    "A bot's group is named after its bot. Rename the bot in its room instead."
+                }
                 GroupError::StartPending => {
                     "A start is still being confirmed in this tab. Check its result before moving or closing it."
                 }
@@ -268,7 +282,48 @@ impl Runtime {
         true
     }
 
+    /// `WorkspaceView::select_own_agent_group` for this machine's checkout
+    /// `checkout_id` of project `workspace_id`, as the operator chooses it;
+    /// answers whether its front moved.
+    pub(super) fn select_own_agent_group_of(
+        &mut self,
+        workspace_id: &str,
+        checkout_id: &str,
+    ) -> bool {
+        let Some(path) = self
+            .snapshot
+            .navigator
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.id == workspace_id)
+            .and_then(|workspace| {
+                workspace
+                    .checkouts
+                    .iter()
+                    .find(|checkout| checkout.id == checkout_id)
+            })
+            .map(|checkout| checkout.path.clone())
+        else {
+            return false;
+        };
+        let key = (self.node.as_str().to_owned(), path);
+        let Some(view) = self
+            .workspace_views
+            .as_mut()
+            .and_then(|store| store.views.get_mut(&key.0, &key.1))
+        else {
+            return false;
+        };
+        if !view.select_own_agent_group() {
+            return false;
+        }
+        self.prune_agent_group_canvases(&key);
+        self.persist_workspace_views();
+        true
+    }
+
     fn close_agent_draft(&mut self, key: &super::workspace_view::WorkspaceKey, id: &str) -> bool {
+        let carried = self.carried_start(key);
         let Some(view) = self
             .workspace_views
             .as_mut()
@@ -279,6 +334,9 @@ impl Runtime {
         if !view.agent_groups.drafts.contains(id) {
             return false;
         }
+        view.release_unanswered_starts(carried.as_deref(), |start| {
+            start.draft_tab_id.as_deref() == Some(id)
+        });
         if view
             .agent_starts
             .values()

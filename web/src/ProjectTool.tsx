@@ -5,6 +5,7 @@ import type { Actions } from "./actions";
 import type { ProjectStatus, ProjectStray } from "./agentScope";
 import { agentProductName } from "./agentAdapters";
 import { PrMark } from "./components/pr-mark";
+import { DayBars, Figure } from "./components/week-parts";
 import { Button } from "./components/ui/button";
 import { RowOverlayButton } from "./components/ui/row-button";
 import { Hint } from "./components/ui/tooltip";
@@ -20,7 +21,7 @@ import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
 import { ageWords } from "./overviewLens";
 import { allAgents } from "./paneAgents";
-import { hasPullRequests, prListModel } from "./prWork";
+import { hasPullRequests, prReading } from "./prWork";
 import { projectRepository, settingsTarget } from "./projectSettings";
 import { COSTLY_SHOWN, costPrefix, dayHeights, durationWords, frontProject, missedCount, pricedUsd, projectCost, removableDisk, strayParts, strayView, taskName, tokenWords, usd, type TaskFilter } from "./projectStatus";
 import { machineName } from "./screenMachine";
@@ -117,8 +118,7 @@ function Counts({ project, status, actions }: { project: Workspace; status: Proj
   const buckets = project.agent_scope.buckets;
   const sessions = buckets.turn + buckets.working + buckets.delegating + buckets.resting;
   const missed = useShellStore((s) => missedCount(s.linkSummaries, project.id, summariesEnabled(s.rest?.status?.background_ai)));
-  const agents = useShellStore((s) => s.agents);
-  const reading = useMemo(() => prListModel([{ workspace: project, agents, device: null }], null, Date.now()).reading, [project, agents]);
+  const reading = useMemo(() => prReading(hasPullRequests(project) ? [project] : [], Date.now()), [project]);
   const worktrees: DetailItem = { kind: "worktrees", workspace_id: project.id };
   const worktreesOpen = useDetailOpen(worktrees);
   const prs = status?.prs.open ?? null;
@@ -131,7 +131,7 @@ function Counts({ project, status, actions }: { project: Workspace; status: Proj
   ];
   if (hasPullRequests(project)) {
     items.push(
-      <Button key="prs" variant="text" size="inline" className="text-caption" onClick={() => actions.showProjectInSidebar("prs", project.device_id, project.id)} data-project-count="prs">
+      <Button key="prs" variant="text" size="inline" className="text-caption" onClick={() => actions.openOverview(project.device_id, { view: "prs", projectId: project.id })} data-project-count="prs">
         {t("projectTool.count.prs")} {prPending ? <Pending /> : <span className="tabular-nums text-foreground" data-count-value={prs}>{prs}</span>}
         {reading.state === "stale" ? (
           <span className="inline-flex items-center gap-xxs text-warning" data-count-stale="true">
@@ -414,44 +414,6 @@ function Week({ project, actions }: { project: Workspace; actions: Actions }) {
   );
 }
 
-/**
- * The week's bars, oldest first with today last (B21): a bar's height is its
- * day's cost against the week's largest, a dot over it says something merged
- * that day, and hovered or focused it names the day, its cost and merges.
- */
-function DayBars({ days, heights, merged }: { days: readonly { date: string; micro_usd: number }[]; heights: readonly number[]; merged: readonly number[] }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  const names = days.map((day, index) => (index === days.length - 1 ? t("projectTool.week.today") : weekdayWords(language, day.date)));
-  return (
-    <div className="flex min-w-0 flex-col gap-xxs" data-week-days={days.length}>
-      <span className="flex h-(--size-control-sm) items-end gap-px">
-        {days.map((day, index) => {
-          const height = heights[index] ?? 0;
-          const count = merged[index] ?? 0;
-          const label = t("projectTool.week.dayHint", { day: names[index]!, cost: usd(day.micro_usd, language), count });
-          return (
-            <Hint key={day.date} label={label} side="bottom">
-              <span role="img" tabIndex={0} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-px rounded-xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring" data-cost-day={day.date} data-day-merged={count}>
-                {count > 0 ? <span className="size-(--lens-bar-height) shrink-0 rounded-full bg-pr-merged" data-day-merge-dot="true" /> : null}
-                <span className="w-full shrink-0 rounded-t-xs bg-primary" style={{ height: `${Math.max(height * 80, height > 0 ? 8 : 2)}%`, opacity: height > 0 ? 1 : 0.3 }} />
-              </span>
-            </Hint>
-          );
-        })}
-      </span>
-      <span aria-hidden="true" className="flex gap-px text-micro text-subtle-foreground">
-        {names.map((name, index) => <span key={days[index]!.date} className="min-w-0 flex-1 truncate text-center">{name}</span>)}
-      </span>
-    </div>
-  );
-}
-
-/** A day's short weekday name, read as the calendar date it is (`금`). */
-function weekdayWords(language: string, date: string): string {
-  return new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
-}
-
 /** The decorative heights of the empty week's faint bars; never a reading. */
 const PREVIEW_DAYS = [30, 55, 20, 75, 45, 95, 40] as const;
 
@@ -493,29 +455,6 @@ function WeekPreview({ project, actions }: { project: Workspace; actions: Action
         <Button size="sm" variant="secondary" className="mt-xxs" onClick={() => actions.openStartPanel(project.id)} data-week-start={project.id}>{t("projectTool.week.start")}</Button>
       </div>
     </section>
-  );
-}
-
-/**
- * A 최근 7일 figure: its value and note, or, with nothing yet, what fills it,
- * dimmed (B21). The dimming is the words' colour, never the card's opacity:
- * a translucent card lets its background show through unevenly at its edges.
- */
-function Figure({ label, kind, ...shown }: { label: string; kind: string } & ({ value: string; note: string | null } | { empty: string })) {
-  if ("empty" in shown) {
-    return (
-      <span className="flex min-w-0 flex-col rounded-sm bg-card px-sm py-xs" data-week-figure={kind} data-week-figure-empty="true">
-        <span className="truncate text-micro text-subtle-foreground">{label}</span>
-        <span className="truncate py-xxs text-caption text-subtle-foreground">{shown.empty}</span>
-      </span>
-    );
-  }
-  return (
-    <span className="flex min-w-0 flex-col rounded-sm bg-card px-sm py-xs" data-week-figure={kind}>
-      <span className="truncate text-micro text-muted-foreground">{label}</span>
-      <span className="truncate text-subhead font-semibold tabular-nums text-foreground">{shown.value}</span>
-      {shown.note ? <span className="truncate text-micro text-muted-foreground">{shown.note}</span> : null}
-    </span>
   );
 }
 

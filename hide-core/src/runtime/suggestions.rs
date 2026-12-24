@@ -11,6 +11,7 @@ use crate::model::{
     SuggestionCountsSnapshot, SuggestionGroup, SuggestionHold, SuggestionState, SuggestionsAi,
     SuggestionsGithub, SuggestionsSnapshot,
 };
+use crate::recover::lock;
 use crate::suggestions::analysis::{Analysis, TagGrouping};
 use crate::suggestions::investigation::node::{Checkout, ProjectReads};
 use crate::suggestions::investigation::{Admission, Investigation};
@@ -502,6 +503,7 @@ impl Runtime {
                         head: pr.head_oid.clone(),
                         improvement: None,
                         said: None,
+                        item: None,
                     };
                     let open = pr.merged_at_unix_ms.is_none() && pr.closed_at_unix_ms.is_none();
                     if open {
@@ -988,16 +990,37 @@ struct RuntimeSink {
     /// The link record, read on the worker's thread for which sessions'
     /// records a press can still open (B10).
     links: std::path::PathBuf,
+    /// This core's own machine, which keeps its Hide Bot threads.
+    local: String,
 }
 
 impl RuntimeSink {
+    /// The conversation `session` of a record of a Project on `node`: a
+    /// pane's session is on the machine of the Project it worked in, and a
+    /// Hide Bot thread's on this core, which keeps the thread wherever the
+    /// Projects it worked in are (PRD bot-thread-analysis D-11).
+    fn conversation(
+        &self,
+        node: &str,
+        session: &crate::suggestions::ledger::SessionRef,
+    ) -> crate::links::ledger::SessionIdentity {
+        crate::links::ledger::SessionIdentity {
+            device_id: match session.conversation() {
+                crate::links::ledger::Conversation::Thread(_) => self.local.clone(),
+                crate::links::ledger::Conversation::Session(_) => node.to_owned(),
+            },
+            agent: session.agent.clone(),
+            session_id: session.id.clone(),
+        }
+    }
+
     fn apply(&self, change: impl FnOnce(&mut Runtime) -> bool) {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => change(&mut guard),
-            Err(_) => return,
+        let changed = {
+            let mut guard = lock(&runtime);
+            change(&mut guard)
         };
         drop(runtime);
         if changed {
@@ -1020,9 +1043,7 @@ impl Sink for RuntimeSink {
         let Some(runtime) = self.runtime.upgrade() else {
             return closed;
         };
-        runtime
-            .lock()
-            .map_or(closed, |guard| guard.suggestions_gate())
+        lock(&runtime).suggestions_gate()
     }
 
     fn restore_memory(&self, workspace_id: String) {
@@ -1031,7 +1052,7 @@ impl Sink for RuntimeSink {
 
     fn link(&self, node: &crate::node::NodeId) -> Option<Arc<dyn crate::node_access::NodeLink>> {
         let runtime = self.runtime.upgrade()?;
-        let guard = runtime.lock().ok()?;
+        let guard = lock(&runtime);
         guard.linked_node(node.as_str()).ok().map(|(_, link)| link)
     }
 
@@ -1054,7 +1075,8 @@ impl Sink for RuntimeSink {
         let Some(runtime) = self.runtime.upgrade() else {
             return false;
         };
-        runtime.lock().is_ok_and(|guard| match outcome {
+        let guard = lock(&runtime);
+        match outcome {
             // A document fix needs a git repository for its branch (PRD
             // hide-ai-branch-first-apply D-09).
             Outcome::Pr => guard.is_git_project(&node, &location.path),
@@ -1062,7 +1084,44 @@ impl Sink for RuntimeSink {
                 guard.suggestions_github(&node, &location.path) == SuggestionsGithub::Connected
             }
             Outcome::Local => false,
-        })
+        }
+    }
+
+    fn thread_sources(
+        &self,
+        node: &str,
+        sessions: &std::collections::BTreeSet<crate::suggestions::ledger::SessionRef>,
+    ) -> std::collections::BTreeMap<
+        crate::suggestions::ledger::SessionRef,
+        crate::links::ledger::ThreadSource,
+    > {
+        let threads: Vec<_> = sessions
+            .iter()
+            .filter(|session| session.conversation().thread().is_some())
+            .collect();
+        if threads.is_empty() {
+            return Default::default();
+        }
+        let store = match crate::links::store::LinkStore::open_read_only(&self.links) {
+            Ok(store) => store,
+            Err(code) => {
+                crate::diagnostic!(json!({
+                    "component": "suggestions", "kind": "evidence.threads_unread",
+                    "node": node, "code": code,
+                }));
+                return Default::default();
+            }
+        };
+        threads
+            .into_iter()
+            .filter_map(|session| {
+                let source = store
+                    .thread_source(&self.conversation(node, session))
+                    .ok()
+                    .flatten()?;
+                Some((session.clone(), source))
+            })
+            .collect()
     }
 
     fn kept_sessions(
@@ -1072,11 +1131,7 @@ impl Sink for RuntimeSink {
     ) -> Option<std::collections::BTreeSet<crate::suggestions::ledger::SessionRef>> {
         let asked = sessions
             .iter()
-            .map(|session| crate::links::ledger::SessionIdentity {
-                device_id: node.to_owned(),
-                agent: session.agent.clone(),
-                session_id: session.id.clone(),
-            })
+            .map(|session| self.conversation(node, session))
             .collect::<Vec<_>>();
         let held = crate::links::store::LinkStore::open_read_only(&self.links)
             .and_then(|store| store.held(&asked));
@@ -1155,7 +1210,7 @@ pub(super) fn analysis_factory(runtime: Weak<Mutex<Runtime>>) -> AnalysisFactory
             .ai_ready
             .then(|| runtime.upgrade())
             .flatten()
-            .and_then(|runtime| runtime.lock().ok()?.investigation_parts());
+            .and_then(|runtime| lock(&runtime).investigation_parts());
         let Some(parts) = parts else {
             return Box::new(TagGrouping) as Box<dyn Analysis>;
         };
@@ -1201,11 +1256,10 @@ pub(crate) fn spawn_worker(
     runtime: &Arc<Mutex<Runtime>>,
     notifier: ChangeNotifier,
 ) -> Result<SuggestionWorker, String> {
-    let state_path = runtime
-        .lock()
-        .map_err(|_| "runtime lock poisoned")?
-        .state_path
-        .clone();
+    let (state_path, local) = {
+        let guard = lock(runtime);
+        (guard.state_path.clone(), guard.node.as_str().to_owned())
+    };
     let directory = state_path
         .parent()
         .filter(|directory| !directory.as_os_str().is_empty())
@@ -1219,9 +1273,10 @@ pub(crate) fn spawn_worker(
             runtime: Arc::downgrade(runtime),
             notifier,
             links: hide_kit::layout::links_store(directory),
+            local,
         },
     )?;
-    let mut guard = runtime.lock().map_err(|_| "runtime lock poisoned")?;
+    let mut guard = lock(runtime);
     guard.suggestions_work.client = Some(worker.client());
     // What the GitHub reads restored at start already say.
     guard.feed_suggestion_prs();
@@ -1236,4 +1291,79 @@ pub(crate) fn spawn_worker(
         });
     }
     Ok(worker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::links::ledger::{
+        LedgerUpdate, RecordedRequest, SessionIdentity, THREAD_AGENT, WorkAuthor,
+    };
+    use crate::suggestions::ledger::SessionRef;
+
+    /// PRD bot-thread-analysis D-10, D-11, B15: a suggestion of a Project
+    /// on another machine names the thread that worked in it, which this
+    /// core keeps, and finds it there, not on the Project's machine.
+    #[test]
+    fn a_thread_on_this_core_is_the_evidence_of_a_project_on_another_machine() {
+        let root = tempfile::tempdir().unwrap();
+        let links = root.path().join("links.sqlite3");
+        let (mut store, _) = crate::links::store::LinkStore::open(&links).unwrap();
+        let thread = SessionIdentity::thread("core-node", 75);
+        for update in [
+            LedgerUpdate::Requests {
+                session: thread.clone(),
+                cwd: String::new(),
+                path: None,
+                requests: vec![RecordedRequest {
+                    offset: 1,
+                    at_unix_ms: 1_000,
+                    text: "배포 방법 찾아줘".into(),
+                    author: WorkAuthor::Operator,
+                    ..RecordedRequest::default()
+                }],
+            },
+            LedgerUpdate::Thread {
+                session: thread.clone(),
+                bot: "bot-2".into(),
+                bot_name: "지킬".into(),
+                places: vec![("remote-node".into(), "/work/app".into())],
+            },
+        ] {
+            store.apply_ledger_update(&update).unwrap();
+        }
+        let sink = RuntimeSink {
+            runtime: Weak::new(),
+            notifier: ChangeNotifier::noop(),
+            links,
+            local: "core-node".into(),
+        };
+        let sessions = std::collections::BTreeSet::from([SessionRef {
+            agent: THREAD_AGENT.into(),
+            id: "75".into(),
+        }]);
+        let sources: Vec<_> = sink
+            .thread_sources("remote-node", &sessions)
+            .into_values()
+            .map(|source| (source.bot_name, source.number, source.gone))
+            .collect();
+        assert_eq!(sources, [("지킬".to_owned(), 75, false)]);
+        assert_eq!(
+            sink.kept_sessions("remote-node", &sessions),
+            Some(sessions.clone()),
+            "its record is still there to open"
+        );
+
+        // Deleted, the thread is evidence that went (D-14, B17).
+        store
+            .apply_ledger_update(&LedgerUpdate::ThreadGone { session: thread })
+            .unwrap();
+        drop(store);
+        let gone: Vec<_> = sink
+            .thread_sources("remote-node", &sessions)
+            .into_values()
+            .map(|source| (source.number, source.gone))
+            .collect();
+        assert_eq!(gone, [(75, true)]);
+    }
 }

@@ -37,6 +37,7 @@ pub use agent_client_protocol_schema::v1 as acp;
 
 mod antigravity;
 mod build;
+mod choice;
 mod claude;
 mod codex;
 mod cursor;
@@ -44,8 +45,10 @@ mod grok;
 mod hide_call;
 mod pi;
 
+pub use choice::{Field, PageChoice, Ran, Replied, Replies, SessionChoice, Taken, Unread};
 pub use hide_call::{
-    HideCall, ViewKind, hide_call, letter_addressee, opened_view, recorded_syntax, spawned_agent,
+    HideCall, LetterAnswer, ViewKind, hide_call, letter_addressee, letter_refused, opened_view,
+    recorded_syntax, spawned_agent,
 };
 
 use crate::source::frame::{Forward, Frame};
@@ -97,18 +100,11 @@ impl ThreadCursor {
     }
 }
 
-/// The longest model or effort name kept; a longer one is no name.
-const CHOICE_LIMIT_CHARS: usize = 128;
-
-/// A model or effort name as an agent wrote it, kept only when it is one: a
-/// non-empty word of at most [`CHOICE_LIMIT_CHARS`] with no line break.
-fn choice_value(value: &str) -> Option<String> {
-    let value = value.trim();
-    (!value.is_empty()
-        && value.chars().count() <= CHOICE_LIMIT_CHARS
-        && !value.contains(['\n', '\r']))
-    .then(|| value.to_owned())
-}
+/// Reasons a page passed something over ([`ThreadPage::skipped`]) that may
+/// have been where background work started ([`ThreadPage::may_hide_work`]).
+const LINE_CAPACITY: &str = "line_capacity";
+const RECORD_UNPARSABLE: &str = "record_unparsable";
+const BACKGROUND_START_UNKNOWN: &str = "background_start_unknown";
 
 /// One page of a session's thread.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -130,14 +126,31 @@ pub struct ThreadPage {
     /// the page cap (`line_capacity`) or one whose shape the converter does
     /// not know.
     pub skipped: BTreeMap<String, usize>,
-    /// The model and the effort the session runs with as its agent wrote
-    /// them down: in the page's records (Claude Code's replies, Codex's turn
-    /// context, Pi's replies and changes), or, for an agent whose records
-    /// name neither, in the file it keeps them in (Grok's session summary,
-    /// agy's settings); each `None` where nothing named it, and both on an
-    /// older page, whose records say what the session ran with then.
+    /// The model and the effort the page's records last named as what the
+    /// session runs with (each agent's converter says where: a reply, a
+    /// turn's context, a model change, the prompt a turn is sent with), and
+    /// for an agent that keeps them in a file beside its records, that
+    /// file's (Grok's session summary); each `None` where nothing named it,
+    /// and both on an older page, whose records say what the session ran
+    /// with then.
     #[serde(default, skip_serializing_if = "LaunchChoice::is_default")]
     pub choice: LaunchChoice,
+    /// Whether the agent's replies on the page ran with what `choice` names
+    /// (`choice.rs`): a page from a reader that predates it carries none,
+    /// which proves nothing.
+    #[serde(default, skip_serializing_if = "Replies::is_none")]
+    pub replied: Replies,
+}
+
+impl ThreadPage {
+    /// Whether the page passed over a record it could not read, or a call that
+    /// may leave work the records do not follow: background work may have
+    /// started there that no update of the page names.
+    pub fn may_hide_work(&self) -> bool {
+        [LINE_CAPACITY, RECORD_UNPARSABLE, BACKGROUND_START_UNKNOWN]
+            .iter()
+            .any(|reason| self.skipped.contains_key(*reason))
+    }
 }
 
 /// Which page of a session a read asks for.
@@ -315,43 +328,51 @@ fn read_page(
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
     let mut page = read_records(accounts, agent, path, scope, read)?;
+    if let Some(count) = page.skipped.remove("program_notice") {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "session_thread",
+            "kind": "session_thread.program_notice",
+            "agent": agent.as_str(),
+            "session_id": scope.id,
+            "from": page.start.position,
+            "count": count,
+        }));
+    }
     match read {
         // An older page's records say what the session ran with then.
-        ThreadRead::Before(_) => page.choice = LaunchChoice::default(),
-        ThreadRead::Newest | ThreadRead::From(_) => kept_beside(accounts, agent, path, &mut page),
+        ThreadRead::Before(_) => {
+            page.choice = LaunchChoice::default();
+            page.replied = Replies::default();
+        }
+        ThreadRead::Newest | ThreadRead::From(_) => kept_beside(agent, path, &mut page),
     }
     Ok(page)
 }
 
 /// The choice an agent keeps outside its conversation records, which says
-/// what the session runs with now in place of what the records named:
-/// Grok's session summary and agy's settings. One that cannot be read is
-/// counted on the page as `choice_unreadable`, and the records' choice
-/// stands.
-fn kept_beside(accounts: &Accounts, agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
+/// what the session runs with now, named after the page's last record:
+/// Grok's session summary. One that cannot be read is counted on the page
+/// as `choice_unreadable`, and the records' choice stands.
+fn kept_beside(agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
     let kept = match agent.format() {
         SessionFormat::Grok => path.map(|path| {
             crate::grok::summary(path, &mut 0).map(|summary| (summary.model, summary.effort))
         }),
-        SessionFormat::Antigravity => accounts
-            .place(agent, hide_agent_adapter::AccountPath::FolderTrust)
-            .map(|settings| crate::antigravity::chosen_model(settings).map(|model| (model, None))),
         _ => None,
     };
     match kept {
         None => {}
         Some(Ok((model, effort))) => {
-            if let Some(model) = model.as_deref().and_then(choice_value) {
-                page.choice.model = Some(model);
-            }
-            if let Some(effort) = effort.as_deref().and_then(choice_value) {
-                page.choice.effort = Some(effort);
+            for (field, name) in [(Field::Model, model), (Field::Effort, effort)] {
+                if let Some(name) = name {
+                    choice::name_after(page, field, &name);
+                }
             }
         }
         Some(Err(_)) => {
             *page
                 .skipped
-                .entry("choice_unreadable".to_owned())
+                .entry(choice::BESIDE_UNREADABLE.to_owned())
                 .or_default() += 1
         }
     }
@@ -380,10 +401,11 @@ fn read_records(
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
             crate::inside_session_root(accounts, &[agent], path)
                 .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
+            let home = accounts.home();
             crate::read_session_file(accounts, agent, path, Some(scope), || match read {
-                ThreadRead::Newest => read_lines(path, lines, ends, None),
-                ThreadRead::Before(cursor) => read_lines(path, lines, ends, Some(cursor)),
-                ThreadRead::From(cursor) => read_lines_from(path, lines, ends, cursor),
+                ThreadRead::Newest => read_lines(path, home, lines, ends, None),
+                ThreadRead::Before(cursor) => read_lines(path, home, lines, ends, Some(cursor)),
+                ThreadRead::From(cursor) => read_lines_from(path, home, lines, ends, cursor),
             })
             .map_err(ReadRefusal::from)
         }
@@ -406,6 +428,7 @@ fn open(path: &Path) -> Result<Opened, String> {
 
 fn read_lines(
     path: &Path,
+    home: &Path,
     lines: Lines,
     ends: bool,
     before: Option<&ThreadCursor>,
@@ -421,9 +444,9 @@ fn read_lines(
         THREAD_PAGE_BYTES,
     )
     .map_err(|_| "thread_file_unreadable".to_owned())?;
-    let mut thread = Thread::new(ends);
+    let mut thread = Thread::new(ends).at_home(home);
     if page.contents.is_empty() && page.start_offset < page.end_offset {
-        thread.skip("line_capacity");
+        thread.skip(LINE_CAPACITY);
     }
     let mut records = Vec::new();
     for (at, line) in page.records() {
@@ -432,7 +455,7 @@ fn read_lines(
         }
         match serde_json::from_str::<Value>(line) {
             Ok(record) => records.push((at, record)),
-            Err(_) => thread.unreadable("record_unparsable"),
+            Err(_) => thread.unreadable(RECORD_UNPARSABLE),
         }
     }
     // A page that does not start the file begins at the first record a page
@@ -473,7 +496,7 @@ fn read_lines(
 
 /// The page a converted run of records makes.
 fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -> ThreadPage {
-    let choice = thread.choice().clone();
+    let (choice, replied) = thread.naming();
     let (updates, skipped) = thread.into_parts();
     ThreadPage {
         updates,
@@ -486,6 +509,7 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
             .map(|(reason, count)| (reason.to_owned(), count))
             .collect(),
         choice,
+        replied,
     }
 }
 
@@ -495,6 +519,7 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
 /// line that has no newline yet.
 fn read_lines_from(
     path: &Path,
+    home: &Path,
     lines: Lines,
     ends: bool,
     from: &ThreadCursor,
@@ -509,7 +534,7 @@ fn read_lines_from(
     let unreadable = |_| "thread_file_unreadable".to_owned();
     file.seek(SeekFrom::Start(from.position))
         .map_err(unreadable)?;
-    let mut thread = Thread::new(ends);
+    let mut thread = Thread::new(ends).at_home(home);
     let mut records = Vec::new();
     let mut forward = Forward::new(&file, THREAD_PAGE_BYTES as usize, from.position)
         .with_block(THREAD_BLOCK_BYTES);
@@ -530,7 +555,7 @@ fn read_lines_from(
             None => break,
             Some(Frame::Over { ended, .. }) => {
                 if ended {
-                    thread.skip("line_capacity");
+                    thread.skip(LINE_CAPACITY);
                 }
             }
             Some(Frame::Record { start, bytes }) => {
@@ -543,7 +568,7 @@ fn read_lines_from(
                         break;
                     }
                     Ok(record) => records.push(record),
-                    Err(_) => thread.unreadable("record_unparsable"),
+                    Err(_) => thread.unreadable(RECORD_UNPARSABLE),
                 }
             }
         }

@@ -30,6 +30,8 @@
 //! action is one change (B18). The caps are the core's; the shell enforces
 //! pixel minimums on top of them because only it has the geometry.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// View areas one checkout's layout may hold at once.
@@ -64,6 +66,7 @@ pub const MAX_BROWSER_TITLE_CHARS: usize = 512;
 pub const BLANK_PAGE: &str = "about:blank";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayKind {
     File,
@@ -182,6 +185,7 @@ pub const MAX_EXTERNAL_NAME_CHARS: usize = 255;
 /// Which viewer an external file opens in, decided by the desktop host when
 /// it granted the file.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExternalKind {
     Text,
@@ -192,12 +196,23 @@ pub enum ExternalKind {
 }
 
 /// An outside file as the core knows it: the desktop host's grant and what
-/// the tab shows. The path stays in the desktop host.
+/// the tab shows. The path stays in the desktop host, and in hided's memory
+/// for a file an agent opened.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ExternalFile {
     pub grant: String,
     pub name: String,
     pub kind: ExternalKind,
+    /// An agent's own `hide file open` or `hide browser open` put it here,
+    /// by the core's opener rule (an agent whose sessions it reads,
+    /// `stamp_control_opener`), not only a link pressed in a terminal or a
+    /// plain shell's open. Only such a file of this machine a
+    /// phone and another machine's screen of it show (`browser_route_source`,
+    /// `outside_grants`); a later click
+    /// on the same file keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_opened: bool,
 }
 
 impl ExternalFile {
@@ -221,6 +236,7 @@ impl ExternalFile {
             grant: grant.to_owned(),
             name,
             kind,
+            agent_opened: false,
         })
     }
 
@@ -317,7 +333,8 @@ pub struct Display {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<crate::model::DetailItem>,
     /// The terminal of a pane with no agent whose link the operator pressed
-    /// to open this (PRD lane-desk-pair-view D-54): the View is that pane's.
+    /// to open this (PRD lane-desk-pair-view D-54), or, on a session's tab,
+    /// of the pane it was opened beside: the View is that pane's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_terminal: Option<crate::view_feedback::LinkTerminal>,
     /// The checkout a View on Desk's desk shows a file of, or a page of
@@ -332,6 +349,7 @@ pub struct Display {
 /// The checkout a View of Desk's desk reads its file from: its machine and
 /// its folder, the two that key a Workspace.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewOrigin {
     pub device_id: String,
     pub path: String,
@@ -353,6 +371,15 @@ impl Display {
             self.card,
             Some(crate::model::DetailItem::AutomationRun { .. })
         )
+    }
+
+    /// Whether this is a card that lives only as long as what it stands
+    /// beside, so it is never written to the stored file and leaves with its
+    /// desk: a run's summary, which the core places again, and a session's
+    /// tab, which one press opens again and which stands beside a pane a
+    /// restart may not bring back.
+    pub fn is_passing_card(&self) -> bool {
+        self.is_run_summary() || matches!(self.card, Some(crate::model::DetailItem::Session { .. }))
     }
 
     /// A shell-owned new-tab page; no native page exists until navigation.
@@ -463,6 +490,7 @@ pub const KEPT_LABEL_LIMIT: usize = 256;
 /// (`automations::RunResult`) are the same record, its kind, name and
 /// address. The address limit is the owner's: what it is willing to keep.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct KeptView {
     pub kind: DisplayKind,
     pub label: String,
@@ -786,13 +814,12 @@ impl Layout {
         }
     }
 
-    /// Takes every run summary card out, as the stored file wants the tree:
-    /// the core places the card again when the run's screen shows the run,
-    /// so it is never written. Returns how many went.
-    pub fn remove_run_summaries(&mut self) -> usize {
+    /// Takes every passing card out (`Display::is_passing_card`), as the
+    /// stored file wants the tree. Returns how many went.
+    pub fn remove_passing_cards(&mut self) -> usize {
         let gone: Vec<String> = self
             .displays()
-            .filter(|display| display.is_run_summary())
+            .filter(|display| display.is_passing_card())
             .map(|display| display.id.clone())
             .collect();
         for id in &gone {
@@ -1355,6 +1382,7 @@ mod tests {
             name: "Agent".into(),
             profile: None,
             thread: None,
+            proved_terminal: None,
         };
         layout.display_mut(&marked).unwrap().opener = Some(opener.clone());
         assert!(layout.repair().is_empty(), "the move says nothing");
@@ -1413,7 +1441,7 @@ mod tests {
         );
         assert!(!empty.holds_views_beyond_run_summary());
 
-        assert_eq!(layout.remove_run_summaries(), 1);
+        assert_eq!(layout.remove_passing_cards(), 1);
         assert!(layout.display(&summary_id).is_none());
         assert_eq!(layout.display_count(), 2);
     }

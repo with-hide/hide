@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hide_holder_protocol::{
-    Answer, Appearance, Key, MAX_READ_BYTES, Modifiers, Mouse, MouseAction, MouseButton, Scroll,
-    Size, Theme, styled,
+    Answer, Appearance, Key, MAX_READ_BYTES, MAX_READ_SCREEN_BYTES, Modifiers, Mouse, MouseAction,
+    MouseButton, Scroll, Size, Theme, styled,
 };
 use hide_vt::{ActiveScreen, DefaultColor, RgbColor, Terminal};
 
@@ -623,6 +623,37 @@ impl Pane {
     pub fn read(&self, lines: u16) -> Result<Answer, hide_vt::Error> {
         let (text, truncated) = self.recent_text(usize::from(lines))?;
         Ok(Answer::Text { text, truncated })
+    }
+
+    /// The ordinary read and the active screen from the same terminal
+    /// state. The holder owns the pane lock across this call. A scrolled
+    /// viewport shows old output and does not move the active screen.
+    pub fn read_with_screen(&self, lines: u16) -> Result<Answer, hide_vt::Error> {
+        let (text, truncated) = self.recent_text(usize::from(lines))?;
+        let screen = self
+            .active_ansi()
+            .ok()
+            .filter(|screen| screen.len() <= MAX_READ_SCREEN_BYTES);
+        Ok(Answer::ReadWithScreen {
+            text,
+            truncated,
+            screen,
+        })
+    }
+
+    fn active_ansi(&self) -> Result<String, hide_vt::Error> {
+        let total = self.terminal.total_rows()?;
+        let rows = usize::from(self.terminal.rows()?);
+        let cols = self.terminal.cols()?;
+        if total == 0 || rows == 0 || cols == 0 {
+            return Ok(String::new());
+        }
+        self.terminal.read_ansi_screen(
+            (0, total.saturating_sub(rows) as u32),
+            (cols - 1, (total - 1) as u32),
+            false,
+            false,
+        )
     }
 
     /// The rows the screen shows now, wherever the screen connection

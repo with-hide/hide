@@ -170,6 +170,18 @@ impl Calls {
                             .and_then(serde_json::Value::as_u64),
                     });
                 }
+                // Where a turn was cut short ends it too: what the stop left
+                // without a result runs no more, as the screen draws it.
+                acp::SessionUpdate::ToolCallUpdate(update)
+                    if update
+                        .meta
+                        .as_ref()
+                        .and_then(|meta| meta.get("hide"))
+                        .is_some_and(|hide| hide.get("turn_end").is_some()) =>
+                {
+                    self.open.clear();
+                    self.full = false;
+                }
                 acp::SessionUpdate::ToolCallUpdate(update)
                     if update.fields.status.is_some_and(ended) =>
                 {
@@ -282,6 +294,18 @@ mod tests {
         assert!(calls.command().is_some());
         calls.fold(&[update(json!({"sessionUpdate": "user_message_chunk",
             "content": {"type": "text", "text": "멈추고 다시"}}))]);
+        assert_eq!(calls.command(), None);
+        // The operator's stop ends what the stop left without a result
+        // (with-hide/hide#3676 review M2).
+        calls.fold(&[update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": "d",
+            "title": "sleep 150", "kind": "execute", "status": "in_progress"}),
+        )]);
+        assert!(calls.command().is_some());
+        calls.fold(&[update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "turn_end:t1",
+            "_meta": {"hide": {"at_ms": 9, "turn_end": {"reason": "interrupted"}}}}),
+        )]);
         assert_eq!(calls.command(), None);
     }
 

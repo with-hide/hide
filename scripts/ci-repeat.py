@@ -2,7 +2,7 @@
 """Which tests a pull request adds or changes, and how often the repeat lane runs them.
 
 A new test that fails one run in ten passes its own pull request nine times in
-ten, so the `repeat` lane (`.github/workflows/repeat.yml`) runs every test a
+ten, so the `repeat` lane (`repeat-count.yml` and `repeat-run.yml`, which `pr.yml` calls) runs every test a
 pull request adds or changes many times, with no retry: one failed run fails
 the lane. docs/TESTING.md, "Flaky tests", owns the policy and the reasons.
 
@@ -15,7 +15,7 @@ tests, a fixture at the top of the file):
   `*.test.mjs` or `*.unit.ts` of the `web`, `desktop` or `mobile` package,
   whose tests the `checks` lane runs under Vitest; every test in the file,
   run with `vitest run --retry=0` once per iteration (Vitest has no
-  `--repeat-each`). The package is the file's
+  `--repeat-each`), the changed files of one package together. The package is the file's
   top folder, and a file the package's Vitest config does not collect is not
   selected. A file runs on Linux unless its tests all declare another system
   (`describe.runIf(process.platform === "win32")`), so Linux lists none:
@@ -48,8 +48,7 @@ Two budgets, because a web test costs seconds and a unit or Rust test does not:
   The specs run on as many shards of `web-e2e.yml` as keep each one at
   `WEB_SHARD_SECONDS` of planned test time or less, at most `WEB_MAX_SHARDS`,
   dealt by `e2e-shard.py split`; when even `MIN_REPEAT` passes exceed the
-  budget they run `MIN_REPEAT` times anyway, on at most
-  `WEB_OVER_BUDGET_MAX_SHARDS` shards (`web_plan`).
+  budget they run `MIN_REPEAT` times anyway, on no more shards (`web_plan`).
 * Rust modules and the unit test files repeated on Linux: `BUDGET` test runs
   together. Each test runs `repeats(N)` times, N being those Rust and unit
   tests that will run, counted by the tools that run them (`vitest list`,
@@ -66,8 +65,12 @@ pull request's Rust repeat when the pull request does not change the file that
 declares it: a module above it or a shared helper selected it, and the `rust`
 lane still runs it with its one retry. A change to its own file, its fix
 included, repeats it with no retry like any other test
-(`leave_out_known_flaky`). A web spec or unit test file is selected only by a
-change to itself, so each of its tests is always repeated.
+(`leave_out_known_flaky`). A web spec is selected only by a change to itself,
+so its file says nothing about which test changed: a known flaky test of it is
+left out when the pull request does not change its own lines, the `test` call
+Playwright lists it by (`web/scripts/e2e-test-lines.mjs`), and the `web-e2e`
+lane still runs it with its one retry (`leave_out_known_flaky_web`). A unit
+test file's tests are always repeated, whether or not an issue tracks one.
 
 The count job's listing builds the changed crates' tests once; it packs each
 target it listed into a nextest archive with the same cargo arguments
@@ -77,9 +80,11 @@ repeat, counts nothing and runs on one web shard, its Rust leg building and its
 units leg listing on the system it asked for.
 
 `select` is what `scripts/ci-plan.py` calls; the subcommands are what
-`repeat.yml` and `web-e2e.yml` call.
+`repeat-count.yml`, which chooses, `repeat-run.yml`, which runs the choice, and
+`web-e2e.yml` call.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -108,9 +113,11 @@ _FLAKY_REPORT.loader.exec_module(flaky_report)
 BUDGET = 200
 # The web specs' budget, in the recorded seconds of one test run each.
 WEB_BUDGET_SECONDS = 2400
-WEB_SHARD_SECONDS = 600
-WEB_MAX_SHARDS = 4
-WEB_OVER_BUDGET_MAX_SHARDS = 6
+# A shard starts on the run's web builds, about six minutes in, so five
+# minutes of tests end the lane beside the suite's own shards; the budget over
+# it is the cap.
+WEB_SHARD_SECONDS = 300
+WEB_MAX_SHARDS = WEB_BUDGET_SECONDS // WEB_SHARD_SECONDS
 # The Linux suite's table, which a pull request's web repeat runs against.
 WEB_TABLE = "web/e2e/shard-durations.json"
 MIN_REPEAT = 3
@@ -172,7 +179,7 @@ def count_value(value):
 
 
 def choose(event, web, rust, named, planned, rust_count, units=None, units_count="", units_elsewhere=None, runner="linux",
-           rust_left_out=0):
+           rust_left_out=0, web_left_out=0):
     """One explicit run decision for every leg of the lane.
 
     The legs are the Playwright specs (`web`), the Rust tests (`rust`) and the
@@ -187,7 +194,9 @@ def choose(event, web, rust, named, planned, rust_count, units=None, units_count
     them and chooses their repeat from that count (`repeat` 0 in the leg),
     since Linux cannot count them. Selected files that leave no test to run
     fail, unless every Rust test they reached is a known flaky one left out
-    (`rust_left_out`, `leave_out_known_flaky`): then the Rust leg does not run.
+    (`rust_left_out`, `leave_out_known_flaky`), or every web test of the
+    selected specs is (`web_left_out`, `leave_out_known_flaky_web`): then that
+    leg does not run.
     """
     units = [] if units is None else units
     units_elsewhere = [] if units_elsewhere is None else units_elsewhere
@@ -201,7 +210,9 @@ def choose(event, web, rust, named, planned, rust_count, units=None, units_count
         legs = [{"os": runner, "runner": RUNNERS[runner], "files": units, "repeat": named}] if units else []
     else:
         if selected["web"] and not planned:
-            raise ValueError("selected web files listed no tests")
+            if not count_value(web_left_out):
+                raise ValueError("selected web files listed no tests")
+            selected["web"] = False
         web_times, web_shards, web_parts = ((planned["repeat"], planned["shards"], planned["parts"])
                                             if selected["web"] else (0, 0, 0))
         if not set(units_elsewhere) <= set(units):
@@ -254,19 +265,23 @@ def web_plan(listing, table):
     total = listed_tests(listing)
     if len(tests) != total:
         raise ValueError(f"the Playwright list totals {total} tests but names {len(tests)}")
+    # A repeat can send all ten runs to one worker before the shard jobs
+    # report drift. Surface the missing measurement at the decision itself.
+    missing = e2e_shard.missing_duration_note(tests, table, "the web duration table")
+    if missing:
+        print(f"::warning::{flaky_report.escape_data(missing)}", file=sys.stderr)
     one_pass = sum(e2e_shard.weights(tests, table).values())
     if one_pass > 0:
         times = max(MIN_REPEAT, min(MAX_REPEAT, math.floor(WEB_BUDGET_SECONDS / one_pass)))
     else:
         # Tests the Linux lane only skips cost it nothing.
         times = MAX_REPEAT
-    most = WEB_MAX_SHARDS if one_pass * times <= WEB_BUDGET_SECONDS else WEB_OVER_BUDGET_MAX_SHARDS
     candidates = []
     # No more groups than tests and no more parts than repeats: a shard with
     # no test or no run would prove nothing.
-    for groups in range(1, min(most, len(tests)) + 1):
+    for groups in range(1, min(WEB_MAX_SHARDS, len(tests)) + 1):
         heaviest_pass = max(e2e_shard.split(tests, table, groups)[1])
-        for parts in range(1, min(most // groups, times) + 1):
+        for parts in range(1, min(WEB_MAX_SHARDS // groups, times) + 1):
             heaviest = heaviest_pass * math.ceil(times / parts)
             fits = heaviest <= WEB_SHARD_SECONDS
             shards = groups * parts
@@ -291,21 +306,76 @@ def shard_share(shard, shards, parts, times):
     return (shard - 1) % groups + 1, groups, times // parts + (part < times % parts)
 
 
-def total_completed(paths, shards):
-    """The completed runs of a sharded web repeat: one count per shard, each read from that shard's own report."""
-    if len(paths) != shards:
-        raise ValueError(f"{len(paths)} shard counts for a repeat on {shards} shards")
-    counts = [count_value(Path(path).read_text(encoding="utf-8").strip()) for path in paths]
-    if 0 in counts:
-        raise ValueError("a repeat shard completed zero tests")
-    return sum(counts)
+def web_digest(names):
+    """An order-independent fingerprint of the count job's filtered test list."""
+    return hashlib.sha256(json.dumps(sorted(names), ensure_ascii=False).encode()).hexdigest()
 
 
-def verdict(needs):
-    """A selected repeat leg must succeed and report completed test runs, each units leg its own."""
-    if needs["count"]["result"] != "success":
-        raise ValueError("choosing the repeat did not succeed")
-    outputs = needs["count"]["outputs"]
+def web_runs(report):
+    """Each spec copy is one repeat. No retries, failures or undeclared skips."""
+    runs = {}
+
+    def visit(suite, trail):
+        for spec in suite.get("specs", []):
+            name = " › ".join([spec["file"], *trail, spec["title"]])
+            for test in spec["tests"]:
+                results = test["results"]
+                if len(results) != 1 or results[0].get("retry", 0) != 0:
+                    raise ValueError(f"{name}: expected one attempt without retries")
+                status = results[0]["status"]
+                if status not in ("passed", "skipped") or status != test["expectedStatus"]:
+                    raise ValueError(f"{name}: unexpected repeat result {status}")
+                counts = runs.setdefault(name, {"passed": 0, "skipped": 0})
+                counts[status] += 1
+        for child in suite.get("suites", []):
+            visit(child, [*trail, child["title"]])
+
+    for suite in report["suites"]:
+        visit(suite, [])
+    return runs
+
+
+def total_completed(paths, shards, repeat, parts, expected):
+    """Prove each named test's share and total across the complete set of shards."""
+    if not 1 <= shards <= REPORT_FILES or len(paths) != shards or {
+        Path(path).name for path in paths
+    } != {f"{index}.json" for index in range(1, shards + 1)}:
+        raise ValueError(f"expected one report for each of {shards} shards")
+    if sum(Path(path).stat().st_size for path in paths) > REPORT_BYTES:
+        raise ValueError("repeat manifests exceed 16 MiB")
+    totals = {}
+    owners = {}
+    for path in map(Path, paths):
+        group, _, share = shard_share(int(path.stem), shards, parts, repeat)
+        passed = 0
+        for name, counts in json.loads(path.read_text(encoding="utf-8")).items():
+            if owners.setdefault(name, group) != group:
+                raise ValueError(f"{name}: reported by more than one test group")
+            done, skipped = counts["passed"], counts["skipped"]
+            if (type(done) is not int or type(skipped) is not int
+                    or (done, skipped) not in ((share, 0), (0, share))):
+                raise ValueError(f"{name}: expected {share} passes or declared skips on shard {path.stem}")
+            passed += done
+            total = totals.setdefault(name, [0, 0])
+            total[0] += done
+            total[1] += skipped
+        if not passed:
+            raise ValueError(f"repeat shard {path.stem} completed zero tests")
+    for name, counts in totals.items():
+        if counts not in ([repeat, 0], [0, repeat]):
+            raise ValueError(f"{name}: expected {repeat} consistent results, got {counts}")
+    # A hand run checks the runner's own filtered listing in completed_runs.
+    if expected != "manual" and expected != web_digest(totals):
+        raise ValueError("the reported web tests differ from the filtered plan")
+    return sum(done for done, _ in totals.values())
+
+
+def verdict(outputs, needs):
+    """A selected repeat leg must succeed and report completed test runs, each units leg its own.
+
+    `outputs` is what the count chose. A run whose count failed has none: it
+    never starts, and `pr.yml`'s `verify` fails a planned lane that was skipped.
+    """
     # The web specs repeat by their seconds budget, the Rust tests and the
     # counted units leg by their shared count.
     times = {"web": count_value(outputs["web-repeat"])}
@@ -342,7 +412,7 @@ def verdict(needs):
         raise ValueError("the repeat and run decisions disagree")
 
 
-def completed_runs(playwright, junit):
+def completed_runs(playwright, junit, manifest=None, planned=None):
     """Read actual passes, excluding skips, from the runners' own reports.
 
     Nextest emits a suite per stress iteration, so each testcase is one run:
@@ -356,14 +426,14 @@ def completed_runs(playwright, junit):
         if report.get("errors"):
             raise ValueError("the Playwright report contains run errors")
 
-        def passed(suite):
-            return sum(
-                result["status"] == "passed"
-                for spec in suite.get("specs", [])
-                for test in spec["tests"] for result in test["results"]
-            ) + sum(passed(child) for child in suite.get("suites", []))
-
-        completed = passed(report)
+        runs = web_runs(report)
+        if planned:
+            listing = planned.read_text(encoding="utf-8")
+            if set(runs) != set(e2e_shard.listed_tests(listing)) or len(runs) != listed_tests(listing):
+                raise ValueError("the reported web tests differ from the manual listing")
+        completed = sum(counts["passed"] for counts in runs.values())
+        if manifest and completed:
+            manifest.write_text(json.dumps(runs), encoding="utf-8")
     else:
         completed = 0
         for path in paths:
@@ -895,20 +965,200 @@ def known_flaky_issues(call=None):
         return None, str(error) or type(error).__name__
 
 
-def known_flaky_summary(left_out, repeated, issues):
-    """The job summary's account of the known flaky tests, as Markdown lines."""
+# What the summary says a pull request changed of a known flaky test, and
+# the lane that still runs one it leaves out, for each kind of test.
+KNOWN_FLAKY_WORDS = {
+    "Rust": ("the file that declares it", "rust"),
+    "web": ("its own lines", "web-e2e"),
+}
+
+
+def known_flaky_summary(left_out, repeated, issues, kind="Rust"):
+    """The job summary's account of the known flaky tests of one kind, as Markdown lines.
+
+    A repeated web test whose lines could not be told apart (`"lines": False`)
+    is listed on its own, with why its file decided.
+    """
     issue = lambda known: f"`{known['test']}` ({flaky_report.ISSUE_REPOSITORY}#{known['issue']})"
-    lines = ["### Known flaky tests", ""]
+    changed, lane = KNOWN_FLAKY_WORDS[kind]
+    lines = [f"### Known flaky {kind} tests" if kind != "Rust" else "### Known flaky tests", ""]
     if not left_out and not repeated:
-        return lines + [f"None of the selected Rust tests is tracked by one of the {len(issues)} open `quarantine` issues.", ""]
+        return lines + [f"None of the selected {kind} tests is tracked by one of the {len(issues)} open `quarantine` issues.", ""]
     if left_out:
-        lines += ["Left out of this repeat: an open `quarantine` issue tracks each, and this pull request does not change "
-                  "the file that declares it. The `rust` lane still runs it, with its one retry.", ""]
+        lines += [f"Left out of this repeat: an open `quarantine` issue tracks each, and this pull request does not change "
+                  f"{changed}. The `{lane}` lane still runs it, with its one retry.", ""]
         lines += [f"- {issue(known)}" for known in left_out] + [""]
-    if repeated:
-        lines += ["Repeated with no retry, because this pull request changes the file that declares it:", ""]
-        lines += [f"- {issue(known)}" for known in repeated] + [""]
+    own = [known for known in repeated if known.get("lines", True)]
+    if own:
+        lines += [f"Repeated with no retry, because this pull request changes {changed}:", ""]
+        lines += [f"- {issue(known)}" for known in own] + [""]
+    unread = [known for known in repeated if not known.get("lines", True)]
+    if unread:
+        lines += ["Repeated with no retry, because no `test` call starts on the line Playwright lists it on, "
+                  "so its lines cannot be told apart and its changed file decides:", ""]
+        lines += [f"- {issue(known)}" for known in unread] + [""]
     return lines
+
+
+# The program that reads the lines each test of a spec spans, run from the
+# repository root with the web package's TypeScript.
+TEST_LINES = "web/scripts/e2e-test-lines.mjs"
+SPEC_DIRECTORY = "web/e2e"
+
+
+def listed_at(listing):
+    """Each test `playwright test --list --reporter=list` names: `(file › title, spec path, line)`.
+
+    `file › title` is the name `e2e-shard.py` and Playwright's test lists read,
+    and the line is the one its `test` call starts on.
+    """
+    tests = []
+    for row in listing.splitlines():
+        found = e2e_shard.LISTED.match(row)
+        if found:
+            tests.append((f"{found['file']} › {found['title']}", f"{SPEC_DIRECTORY}/{found['file']}", int(found["line"])))
+    return tests
+
+
+def web_issue(issues, name, path):
+    """The open `quarantine` issue that tracks a listed web test, or None.
+
+    The flaky report files a Playwright test by its spec's path and its
+    describe and test titles joined by ` > ` (`playwright_tests`), which the
+    listing joins by ` › `.
+    """
+    return flaky_report.tracking(issues, {"file": path, "name": name.partition(" › ")[2].replace(" › ", " > ")})
+
+
+def touches(hunks, start, end):
+    """Whether one of a file's changed `(start, count)` hunks, on its new side, changes a line from `start` to `end`.
+
+    A hunk of no new line removed lines after its `start`, which is inside the
+    span only when the lines on both sides of the removal are.
+    """
+    return any((first <= end and first + count - 1 >= start) if count else (start <= first and first + 1 <= end)
+               for first, count in hunks)
+
+
+def leave_out_known_flaky_web(tests, issues, hunks, spans):
+    """The known flaky web tests a pull request leaves out of its repeat, and those it repeats.
+
+    A web spec is selected only by a change to itself, so its file says
+    nothing about which of its tests the pull request changed; the test's own
+    lines do. `tests` are `listed_at`'s, `hunks` each spec's changed lines
+    (`changed_hunks`) and `spans` the lines each `test` call of a spec spans
+    (`test_spans`), found by the line Playwright lists the test on. A known
+    flaky test, one an open `quarantine` issue tracks (`web_issue`), whose
+    lines the pull request changes, its fix included, is repeated with no
+    retry; any other is left out, and the `web-e2e` lane still runs it with
+    its one retry. One no `test` call starts on its listed line cannot be told
+    apart from the rest of its file, which changed, so it is repeated as
+    before and marked `"lines": False`.
+
+    Answers `(left_out, repeated)`, lists of `{test, issue}` with the test as
+    `file › title`, the form Playwright's `--test-list-invert` reads.
+    """
+    left_out, repeated = [], []
+    for name, path, line in tests:
+        issue = web_issue(issues, name, path)
+        if issue is None:
+            continue
+        known = {"test": name, "issue": issue["number"]}
+        own = [(start, end) for start, end in spans.get(path, []) if start == line]
+        if not own:
+            repeated.append({**known, "lines": False})
+        elif any(touches(hunks.get(path, []), start, end) for start, end in own):
+            repeated.append(known)
+        else:
+            left_out.append(known)
+    return left_out, repeated
+
+
+DIFF_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def changed_hunks(base, paths, root=ROOT):
+    """Each path's changed lines from `base` to the checkout, as `(start, count)` on the new side.
+
+    `git diff -U0` names a file in its header and each hunk by its new lines;
+    a header is read only before a file's first hunk, since an added line that
+    begins `++ ` shows as `+++ ` among the hunk's lines. The prefixes are
+    named, so a clone's `diff.noprefix` or `diff.mnemonicPrefix` cannot move
+    the name, and a name this was not asked for fails rather than leave a spec
+    with no hunk, which would leave its known flaky tests out. A path with no
+    hunk has an empty list. A diff git cannot make fails: the count job checks
+    the merge commit out with its base (`fetch-depth: 2`).
+    """
+    raw = subprocess.run(["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/",
+                          "--dst-prefix=b/", base, "HEAD", "--", *paths],
+                         cwd=root, capture_output=True, check=True).stdout.decode("utf-8", "replace")
+    hunks = {path: [] for path in paths}
+    name, header = None, False
+    for row in raw.splitlines():
+        if row.startswith("diff --git "):
+            name, header = None, True
+        elif header and row.startswith("+++ "):
+            name = None if row == "+++ /dev/null" else row[len("+++ b/"):]
+        elif row.startswith("@@ "):
+            header = False
+            found = DIFF_HUNK.match(row)
+            if name is None or found is None:
+                raise ValueError(f"an unreadable hunk in the diff of {paths}: {row!r}")
+            if name not in hunks:
+                raise ValueError(f"the diff names {name!r}, which is none of {paths}")
+            hunks[name].append((int(found[1]), int(found[2]) if found[2] is not None else 1))
+    return hunks
+
+
+def test_spans(paths, root=ROOT):
+    """The lines each `test` call of these specs spans (`TEST_LINES`), by spec path."""
+    done = subprocess.run(["node", TEST_LINES, *paths], cwd=root, capture_output=True, check=True)
+    return {path: [tuple(span) for span in spans] for path, spans in json.loads(done.stdout.decode("utf-8")).items()}
+
+
+def playwright_lister(specs, leave_out, root=ROOT):
+    """`playwright test --list` of the specs without the tests the `leave_out` test list names."""
+    done = subprocess.run([bash(), "scripts/verify-web.sh", "web", "e2e-list", "--reporter=list",
+                           *(spec_pattern(path) for path in specs), "--test-list-invert", str(leave_out)],
+                          cwd=root, capture_output=True, check=True)
+    return done.stdout.decode("utf-8")
+
+
+def known_flaky_web_plan(listing, read, diff, measure, lister, leave_out):
+    """A pull request's web listing after the known flaky tests are left out, and what the run says of them.
+
+    Answers `(listing, left_out, summary lines, unread)`. `read` answers the
+    open `quarantine` issues (`known_flaky_issues`), as for Rust; when it
+    cannot, nothing is left out and `unread` says why. `diff` and `measure`
+    answer `changed_hunks` and `test_spans` for the specs that hold a known
+    flaky test. The tests left out are written to `leave_out`, one
+    `file › title` a line, and `lister` lists the specs again without them,
+    which must name exactly the other tests: that proves Playwright reads the
+    list the web leg is given. The listing is None when every test is left
+    out, and then the web leg does not run.
+    """
+    tests = listed_at(listing)
+    issues, unread = read()
+    if issues is None:
+        reason = flaky_report.clean(unread)
+        return listing, [], ["### Known flaky web tests", "",
+                             f"The open `quarantine` issues could not be read ({reason}), so no known flaky test was left out.",
+                             ""], reason
+    paths = sorted({path for name, path, _ in tests if web_issue(issues, name, path)})
+    hunks, spans = (diff(paths), measure(paths)) if paths else ({}, {})
+    left_out, repeated = leave_out_known_flaky_web(tests, issues, hunks, spans)
+    lines = known_flaky_summary(left_out, repeated, issues, "web")
+    if not left_out:
+        return listing, [], lines, ""
+    names = {known["test"] for known in left_out}
+    Path(leave_out).write_text("".join(f"{name}\n" for name in sorted(names)), encoding="utf-8")
+    kept = [name for name, _, _ in tests if name not in names]
+    if not kept:
+        return None, left_out, lines + ["Every selected web test is a known flaky test left out, so the web leg does not run.", ""], ""
+    again = lister(sorted({path for _, path, _ in tests}), leave_out)
+    if sorted(e2e_shard.listed_tests(again)) != sorted(kept):
+        raise ValueError("Playwright's listing without the known flaky tests is not the listed tests without them")
+    return again, left_out, lines, ""
 
 
 def bash():
@@ -1116,7 +1366,7 @@ def main():
     units_parser.add_argument("--elsewhere", choices=[UNITS_ELSEWHERE],
                               help="a pull request's count: the system a file that lists no test here goes to")
     units_parser.add_argument("--repeat", help="a units leg: the repeat the count chose, or 0 to choose it from this listing")
-    units_lines = sub.add_parser("units-lines", help="one `package<TAB>file` line per file of a units plan")
+    units_lines = sub.add_parser("units-lines", help="one line per package of a units plan: the package and its files as its Vitest names them, split by tabs")
     units_lines.add_argument("--plan", required=True, help="the JSON plan")
     choose_parser = sub.add_parser("choose", help="write an explicit run decision for every repeat leg")
     choose_parser.add_argument("--event", required=True)
@@ -1131,17 +1381,30 @@ def main():
     choose_parser.add_argument("--runner", default="linux", choices=sorted(RUNNERS), help="a hand run's system")
     choose_parser.add_argument("--rust-count", default="")
     choose_parser.add_argument("--rust-left-out", default="0", help="how many known flaky Rust tests the plan left out")
-    sub.add_parser("verdict", help="fail unless every chosen repeat leg completed tests (NEEDS JSON)")
+    choose_parser.add_argument("--web-left-out", default="0", help="how many known flaky web tests the listing left out")
+    web_flaky_parser = sub.add_parser("web-known-flaky", help="leave the known flaky web tests a pull request does not change out of its listing")
+    web_flaky_parser.add_argument("--list", required=True, type=Path, help="`playwright test --list --reporter=list` of the selected specs")
+    web_flaky_parser.add_argument("--base", required=True, help="the commit the pull request merges into (HEAD^1 of its merge commit)")
+    web_flaky_parser.add_argument("--leave-out", required=True, type=Path, help="where the test list of the tests left out is written")
+    web_flaky_parser.add_argument("--kept", required=True, type=Path, help="where the listing without them is written")
+    leave_out_parser = sub.add_parser("leave-out-list", help="the test list `--test-list-invert` reads, one `file › title` a line")
+    leave_out_parser.add_argument("--tests", required=True, help="the JSON list of `file › title` tests left out")
+    sub.add_parser("verdict", help="fail unless every chosen repeat leg completed tests (CHOICE and NEEDS JSON)")
     share_parser = sub.add_parser("shard-share", help="print `group/groups repeat` for one shard of a web repeat")
     share_parser.add_argument("--shard", required=True, help="CURRENT/TOTAL, one-based")
     share_parser.add_argument("--parts", required=True, type=int)
     share_parser.add_argument("--repeat", required=True)
     total_parser = sub.add_parser("total", help="sum the completed runs each shard of a web repeat kept")
     total_parser.add_argument("--shards", required=True, type=int)
-    total_parser.add_argument("counts", nargs="*", help="one file per shard holding its completed runs")
+    total_parser.add_argument("--repeat", required=True, type=int)
+    total_parser.add_argument("--parts", required=True, type=int)
+    total_parser.add_argument("--expected", required=True, help="the filtered listing digest, or manual for a hand run")
+    total_parser.add_argument("counts", nargs="+", help="one JSON manifest per shard")
     report_parser = sub.add_parser("report", help="report completed runs from Playwright JSON or a JUnit report")
     reports = report_parser.add_mutually_exclusive_group(required=True)
     reports.add_argument("--playwright")
+    report_parser.add_argument("--planned", type=Path, help="manual shard listing with the run filters")
+    report_parser.add_argument("--manifest", type=Path, help="write the web shard counts by test")
     reports.add_argument("--junit", nargs="+")
     report_parser.add_argument("--leg", choices=sorted(RUNNERS), help="a units leg's system, which names its output")
     args = parser.parse_args()
@@ -1150,14 +1413,18 @@ def main():
         if args.command == "choose":
             plan = None
             if args.web_list:
-                plan = web_plan(Path(args.web_list).read_text(encoding="utf-8"), e2e_shard.read_table(args.table))
+                listing = Path(args.web_list).read_text(encoding="utf-8")
+                plan = web_plan(listing, e2e_shard.read_table(args.table))
             decision = choose(args.event, args.web, json.loads(args.rust), args.repeat, plan, args.rust_count,
                               json.loads(args.units), args.units_count, json.loads(args.units_elsewhere), args.runner,
-                              rust_left_out=args.rust_left_out or "0")
+                              rust_left_out=args.rust_left_out or "0", web_left_out=args.web_left_out or "0")
+            if plan:
+                decision["web-expected"] = web_digest(e2e_shard.listed_tests(listing))
             write_outputs(decision)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
                 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                    web = (f"{plan['tests']} ({plan['seconds']} s a pass, the heaviest of {plan['shards']} shards "
+                    web = (f"{plan['tests']} ({plan['seconds']} s a pass, "
+                           f"the heaviest of {plan['shards']} shards "
                            f"in {plan['parts']} repeat parts {plan['heaviest']} s)") if plan else "not counted"
                     summary.write(f"Tests counted: web={web}, "
                                   f"units={args.units_count or 'not counted'}, Rust={args.rust_count or 'not counted'}; "
@@ -1168,17 +1435,17 @@ def main():
             if not found:
                 raise ValueError(f"expected CURRENT/TOTAL, got {args.shard!r}")
             group, groups, times = shard_share(int(found[1]), int(found[2]), args.parts, count_value(args.repeat))
-            print(f"{group}/{groups} {times}")
+            write_lines([f"{group}/{groups} {times}"])
         elif args.command == "total":
-            write_outputs({"completed": total_completed(args.counts, args.shards)})
+            write_outputs({"completed": total_completed(args.counts, args.shards, args.repeat, args.parts, args.expected)})
         elif args.command == "rust-archive":
             rust_archive(json.loads(args.plan), args.dir, nextest_packer)
             write_outputs({"rust-archived": "true"})
         elif args.command == "verdict":
-            verdict(json.loads(os.environ["NEEDS"]))
+            verdict(json.loads(os.environ["CHOICE"]), json.loads(os.environ["NEEDS"]))
             print("Every chosen repeat leg completed its tests.")
         elif args.command == "report":
-            write_outputs({f"completed-{args.leg}" if args.leg else "completed": completed_runs(args.playwright, args.junit)})
+            write_outputs({f"completed-{args.leg}" if args.leg else "completed": completed_runs(args.playwright, args.junit, args.manifest, args.planned)})
         elif args.command == "resolve":
             work = resolve(args.event, args.web, args.rust, args.repeat, args.runner, args.units)
             write_outputs({
@@ -1206,6 +1473,29 @@ def main():
             flaky_report.summary(lines)
             write_outputs({"rust-plan": json.dumps(plan, separators=(",", ":")), "rust-count": sum(entry["tests"] for entry in plan),
                            "rust-left-out": len(left_out)})
+        elif args.command == "web-known-flaky":
+            # Only a pull request's listing reaches here; a hand run names its
+            # specs and leaves out nothing, which is how a fix is shown.
+            listing, left_out, lines, unread = known_flaky_web_plan(
+                args.list.read_text(encoding="utf-8"), known_flaky_issues, lambda paths: changed_hunks(args.base, paths),
+                test_spans, playwright_lister, args.leave_out)
+            if unread:
+                print(f"::warning title={flaky_report.escape_property('Known flaky tests not read')}::"
+                      f"{flaky_report.escape_data(unread)}")
+            flaky_report.summary(lines)
+            web_list = ""
+            if listing is not None:
+                args.kept.write_text(listing, encoding="utf-8")
+                web_list = str(args.kept)
+            write_outputs({"web-list": web_list, "web-left-out": len(left_out),
+                           "web-leave-out": json.dumps(sorted(known["test"] for known in left_out), ensure_ascii=False,
+                                                       separators=(",", ":"))})
+        elif args.command == "leave-out-list":
+            tests = json.loads(args.tests or "[]")
+            for name in tests:
+                if not isinstance(name, str) or "\n" in name or " › " not in name or not WEB_SPEC.match(f"{SPEC_DIRECTORY}/{name.partition(' › ')[0]}"):
+                    raise ValueError(f"not a listed web test: {name!r}")
+            write_lines(tests)
         elif args.command == "units-plan":
             plan, moved = units_plan(json.loads(args.units), units_lister, args.system, args.elsewhere)
             count = sum(entry["tests"] for entry in plan)
@@ -1220,12 +1510,11 @@ def main():
         elif args.command == "units-lines":
             lines = []
             for entry in json.loads(args.plan):
-                if entry["package"] not in UNIT_PACKAGES:
+                named = [UNIT_TEST.match(path) for path in entry["files"]]
+                if entry["package"] not in UNIT_PACKAGES or not named or any(not found or found["package"] != entry["package"] for found in named):
                     raise ValueError(f"not a units plan entry: {entry!r}")
-                for path in entry["files"]:
-                    if not UNIT_TEST.match(path) or UNIT_TEST.match(path)["package"] != entry["package"]:
-                        raise ValueError(f"not a units plan entry: {entry!r}")
-                    lines.append(f"{entry['package']}\t{path}")
+                # The package's Vitest matches a filter from its own folder.
+                lines.append("\t".join([entry["package"], *(found["file"] for found in named)]))
             write_lines(lines)
         elif args.command == "plan-lines":
             lines = []
@@ -1237,11 +1526,10 @@ def main():
         elif args.command == "count-nextest":
             print(nextest_listed(sys.stdin.read()))
         elif args.command == "spec-patterns":
-            for path in args.specs:
-                print(spec_pattern(path))
+            write_lines(spec_pattern(path) for path in args.specs)
         else:
             raise ValueError(f"unknown command {args.command}")
-    except (ValueError, KeyError, TypeError, OSError, ET.ParseError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, e2e_shard.Refused, ET.ParseError, subprocess.CalledProcessError) as error:
         print(f"ci-repeat: {error}" + (f"\n{error.stderr}" if isinstance(error, subprocess.CalledProcessError) and error.stderr else ""), file=sys.stderr)
         sys.exit(1)
 

@@ -259,7 +259,10 @@ fn an_answer_reaches_the_attempt_that_asked_and_nothing_else() {
     let runtime = shared.lock().unwrap();
     let device = row(&runtime);
     assert_eq!(device.sign_in, None);
-    assert_eq!(device.problem.as_deref(), Some("sign_in_refused"));
+    assert_eq!(
+        device.problem,
+        Some(crate::model::DeviceProblem::SignInRefused)
+    );
     assert!(
         no_retry_waits(&runtime),
         "a refused sign-in is retried by the operator only"
@@ -298,7 +301,10 @@ fn a_stale_answer_reaches_nothing_and_cancel_ends_the_attempt() {
         [Err(Refusal::NotAllowed), Err(Refusal::Cancelled)]
     );
     let runtime = shared.lock().unwrap();
-    assert_eq!(row(&runtime).problem.as_deref(), Some("sign_in_needed"));
+    assert_eq!(
+        row(&runtime).problem,
+        Some(crate::model::DeviceProblem::SignInNeeded)
+    );
     assert!(no_retry_waits(&runtime));
 }
 
@@ -315,7 +321,10 @@ fn hides_own_attempt_asks_nobody_and_the_app_opening_may_ask() {
         assert_eq!(answers(&asked), [Err(Refusal::NotAllowed)]);
         let device = row(&runtime);
         assert_eq!(device.sign_in, None);
-        assert_eq!(device.problem.as_deref(), Some("sign_in_needed"));
+        assert_eq!(
+            device.problem,
+            Some(crate::model::DeviceProblem::SignInNeeded)
+        );
         assert!(no_retry_waits(&runtime));
     }
     let app_open = event("hide_ai_wake", serde_json::json!({"cause": "app_open"}));
@@ -354,7 +363,10 @@ fn once_a_sign_in_is_needed_hides_own_work_starts_no_ssh() {
     settled(&shared);
     {
         let mut runtime = shared.lock().unwrap();
-        assert_eq!(row(&runtime).problem.as_deref(), Some("sign_in_needed"));
+        assert_eq!(
+            row(&runtime).problem,
+            Some(crate::model::DeviceProblem::SignInNeeded)
+        );
         // The core starting again, a read that needs the link, a due retry
         // and the device's session answering again.
         runtime.connect_registered_devices();
@@ -362,7 +374,10 @@ fn once_a_sign_in_is_needed_hides_own_work_starts_no_ssh() {
         runtime.tick_device_hosts(u64::MAX);
         runtime.device_reachable_again(DEVICE);
         assert!(!runtime.device_host_connecting(DEVICE));
-        assert_eq!(row(&runtime).problem.as_deref(), Some("sign_in_needed"));
+        assert_eq!(
+            row(&runtime).problem,
+            Some(crate::model::DeviceProblem::SignInNeeded)
+        );
     }
     assert_eq!(*asked.wakes.lock().unwrap(), [Wake::NotAllowed]);
     let retry = event(
@@ -459,10 +474,10 @@ fn a_changed_server_key_stays_the_rows_reason_until_an_attempt_ends_otherwise() 
     settled(&shared);
     let reason = |runtime: &Runtime| {
         let device = row(runtime);
-        (device.problem.clone(), device.message.clone())
+        (device.problem, device.message.clone())
     };
     let changed = reason(&shared.lock().unwrap());
-    assert_eq!(changed.0.as_deref(), Some("host_key_changed"));
+    assert_eq!(changed.0, Some(crate::model::DeviceProblem::HostKeyChanged));
     {
         let mut runtime = shared.lock().unwrap();
         let status = runtime
@@ -504,15 +519,23 @@ fn a_changed_server_key_stays_the_rows_reason_until_an_attempt_ends_otherwise() 
 #[test]
 fn a_hide_an_update_replaced_waits_to_be_opened_again() {
     for (problem, shown, retried) in [
-        (SshProblem::HideUpdated, "hide_updated", false),
-        (SshProblem::Unreachable, "cannot_connect", true),
+        (
+            SshProblem::HideUpdated,
+            crate::model::DeviceProblem::HideUpdated,
+            false,
+        ),
+        (
+            SshProblem::Unreachable,
+            crate::model::DeviceProblem::CannotConnect,
+            true,
+        ),
     ] {
         let (shared, asked) = ssh_runtime();
         *asked.fails_with.lock().unwrap() = Some(problem);
         shared.lock().unwrap().connect_registered_devices();
         settled(&shared);
         let runtime = shared.lock().unwrap();
-        assert_eq!(row(&runtime).problem.as_deref(), Some(shown));
+        assert_eq!(row(&runtime).problem, Some(shown));
         assert_eq!(!no_retry_waits(&runtime), retried, "{problem:?}");
     }
 }
@@ -747,7 +770,7 @@ fn hide_device_retry_answers_as_its_published_schema() {
 fn step_lists_the_host(shared: &Arc<Mutex<Runtime>>) {
     let mut runtime = shared.lock().unwrap();
     runtime.snapshot.status.machine_profiles = crate::model::MachineProfilesSnapshot {
-        state: "ready".to_owned(),
+        state: crate::model::MachineProfilesState::Ready,
         error: None,
         profiles: vec![crate::model::MachineProfileSnapshot {
             id: format!("ssh:{DEVICE}"),
@@ -800,7 +823,10 @@ fn leaving_the_first_run_step_ends_the_question_its_connect_asked() {
     );
     let runtime = shared.lock().unwrap();
     assert_eq!(row(&runtime).sign_in, None);
-    assert_eq!(row(&runtime).problem.as_deref(), Some("sign_in_needed"));
+    assert_eq!(
+        row(&runtime).problem,
+        Some(crate::model::DeviceProblem::SignInNeeded)
+    );
 }
 
 /// The step ends only what its own Connect started: a sign-in the device

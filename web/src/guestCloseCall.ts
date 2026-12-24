@@ -1,8 +1,8 @@
 // A window's close of another machine's pane on this computer (PRD
 // device-connect-iroh B10, D-74): one `guest_pane_close` per close, answered
 // by hided to this window alone with a guest_pane_close_result frame under
-// the same request id, so the window moves only once the pane ended and keeps
-// its place, with the reason, when it did not.
+// the same request id once the pane ended, or with the reason it did not,
+// which the window, gone from the pane's page at once, says in one line.
 
 import type { MessageKey } from "./i18n/catalogs";
 import { type CallAnswer, windowCalls } from "./windowCall";

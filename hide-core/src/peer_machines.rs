@@ -7,6 +7,8 @@
 //! and `hide device list` read who opens this machine, whom it opens and
 //! whether the two are connected from the snapshot like everything else.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The most machines a list holds: every guest a host grants and every
@@ -17,10 +19,15 @@ pub const MAX_PEERS: usize = 96;
 const KEY_CHARS: usize = 64;
 const MAX_DEVICE_BYTES: usize = 128;
 pub const MAX_NAME_BYTES: usize = 64;
+/// The longest version a machine's row carries: a release with a local
+/// build's `-main.<commit>` is far shorter.
+const MAX_VERSION_BYTES: usize = 64;
 
 /// One paired machine and both directions of the pair.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "Peer"))]
 pub struct PeerMachine {
     /// Its connection id: 64 lower hex characters.
     pub key: String,
@@ -54,14 +61,45 @@ pub struct PeerMachine {
     /// daemon from the connection's hello.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub usage_days: bool,
+    /// Connected, and both builds named `agent_catalog`: this machine, when
+    /// it opens that one, asks it for its own agent catalog, which it keeps
+    /// as a Hide of its own (with-hide/hide#3747), and answers a machine
+    /// that opens it with its own. Told by the daemon from the connection's
+    /// hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_catalog: bool,
+    /// Connected, and both builds named `project_kind`: this machine, when
+    /// it opens that one, asks it what a path is among its own projects
+    /// before it starts an agent there with no branch
+    /// (with-hide/hide#3755), and answers a machine that opens it. Told by
+    /// the daemon from the connection's hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_kind: bool,
+    /// Connected, and both builds named `bot_talk` (PRD bot-other-device): a
+    /// thread here may talk with a bot of that machine when this one opens
+    /// it, and that machine's threads with a bot here when it opens this
+    /// one. Told by the daemon from the connection's hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot_talk: bool,
+    /// Connected, and both builds named `bot_asks`: what a bot at work for a
+    /// thread of the other asks a person (an approval, a question, work that
+    /// went with a restart) reaches them in that thread. Told by the daemon
+    /// from the connection's hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot_asks: bool,
     /// How the connection's bytes travel now; `None` while not connected.
     pub path: Option<PeerPath>,
     /// Why it is not connected, when the transport can say more than that
     /// the machine did not answer.
     pub reason: Option<PeerReason>,
     /// Which of the two has to update before they connect again, or where
-    /// this machine's update of the Hide it started there stands.
+    /// this machine's update of the Hide there stands: the one it started
+    /// there through a login, or the one it asked of that machine's app.
     pub update: Option<PeerUpdate>,
+    /// Its Hide while the two are connected (with-hide/hide#3786): what
+    /// its hello named and how it takes an update. Told by the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide: Option<PeerHide>,
     /// The WSL distribution of this PC it is, when this PC reaches it
     /// through `wsl.exe`: its own Hide names itself by an id that is not
     /// the one the distribution's device has here, so this is what says
@@ -85,8 +123,60 @@ pub struct PeerMachine {
     pub ssh: Option<PeerSsh>,
 }
 
+/// A connected machine's Hide, as the daemon read it from the connection
+/// (with-hide/hide#3786).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PeerHide {
+    /// The version its hello named.
+    pub version: String,
+    /// Its release is older than this machine's: the version's
+    /// `MAJOR.MINOR.PATCH` is lower, so two builds of one release are not.
+    pub older: bool,
+    pub takes: PeerTakes,
+    /// It keeps itself matched to the machines that open it: it updates
+    /// itself when one of them runs a newer Hide.
+    pub auto_match: bool,
+    /// It told how it takes an update: its build names `peer_update`, so
+    /// it takes this machine's ask over the connection and its screen the
+    /// asks of this build's window. A build from before tells nothing:
+    /// `takes` is read from its hello and `auto_match` is off.
+    pub tells: bool,
+}
+
+/// How this machine's own Hide takes an update and whether it keeps itself
+/// matched to the machines that open it, as its daemon tells the core
+/// (with-hide/hide#3786): what Settings › About shows on this machine's
+/// window and on a paired machine's view of it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OwnUpdates {
+    pub takes: PeerTakes,
+    pub auto_match: bool,
+}
+
+/// How a machine's Hide takes an update, as its app told (or, from a build
+/// that tells none, as its hello shows).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PeerTakes {
+    /// An official install whose app updates itself with no one at it: a
+    /// machine that opens it may update it from there.
+    Auto,
+    /// An official install whose update needs a person at it: an app that
+    /// cannot replace itself where it stands, a restart that asks for the
+    /// system password, no app open there, or a build that cannot be asked.
+    Manual,
+    /// Built from source: it takes no update, only an install there.
+    Source,
+}
+
 /// This machine's SSH route to a paired machine, as a row shows it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PeerSsh {
     pub blocked: PeerSshBlocked,
@@ -94,6 +184,7 @@ pub struct PeerSsh {
 
 /// Why an SSH route waits for the operator: what they do about it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerSshBlocked {
     /// The login asks something, which a route nobody pressed for never
@@ -115,6 +206,7 @@ pub enum PeerSshBlocked {
 
 /// Where the direction "this machine opens it" stands.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerOpens {
     /// Saved here; the host has not confirmed yet.
@@ -131,6 +223,7 @@ pub enum PeerOpens {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerOpenedBy {
     Active,
@@ -139,6 +232,7 @@ pub enum PeerOpenedBy {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerPath {
     Direct,
@@ -152,6 +246,7 @@ pub enum PeerPath {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerReason {
     /// This machine cannot reach the relay.
@@ -161,6 +256,7 @@ pub enum PeerReason {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerUpdate {
     /// This machine's Hide is the older one.
@@ -185,6 +281,38 @@ pub enum PeerUpdate {
     UpdateBusy,
     /// or it stopped for a reason the diagnostic log holds.
     UpdateFailed,
+    /// This machine asked that machine's app to update and it did not
+    /// (with-hide/hide#3786): it found no newer release,
+    UpdateNoneNewer,
+    /// it could not read the release list,
+    UpdateCheckFailed,
+    /// its download or the download's check failed,
+    UpdateDownloadFailed,
+    /// it said it restarts into the update and came back on the build
+    /// it ran,
+    UpdateNotInstalled,
+    /// it said it restarts into the update and its installer failed before
+    /// the app quit,
+    UpdateInstallFailed,
+    /// or it neither answered nor came back on another build in the time
+    /// this machine waits: whether it updated is not known.
+    UpdateUnconfirmed,
+}
+
+impl PeerUpdate {
+    /// An update of that machine's app this machine asked for that did
+    /// not happen: what the operator is told in 내 차례.
+    pub fn app_failed(self) -> bool {
+        matches!(
+            self,
+            Self::UpdateNoneNewer
+                | Self::UpdateCheckFailed
+                | Self::UpdateDownloadFailed
+                | Self::UpdateNotInstalled
+                | Self::UpdateInstallFailed
+                | Self::UpdateUnconfirmed
+        )
+    }
 }
 
 fn shown(text: &str, most: usize) -> bool {
@@ -218,6 +346,10 @@ pub fn valid(machines: &[PeerMachine]) -> bool {
                     .wsl
                     .as_deref()
                     .is_none_or(|distro| shown(distro, MAX_NAME_BYTES))
+                && machine
+                    .hide
+                    .as_ref()
+                    .is_none_or(|hide| machine.connected && shown(&hide.version, MAX_VERSION_BYTES))
         })
 }
 
@@ -233,6 +365,7 @@ pub fn answer(machine: &PeerMachine) -> serde_json::Value {
         "path": machine.path,
         "reason": machine.reason,
         "update": machine.update,
+        "hide": machine.hide,
         "helper_device": machine.helper_device,
         "ssh": machine.ssh,
     })
@@ -254,9 +387,14 @@ mod tests {
             connected: true,
             settings_copy: false,
             usage_days: false,
+            agent_catalog: false,
+            project_kind: false,
+            bot_talk: false,
+            bot_asks: false,
             path: Some(PeerPath::Direct),
             reason: None,
             update: None,
+            hide: None,
             wsl: None,
             helper_device: None,
             ssh: None,
@@ -268,7 +406,16 @@ mod tests {
         assert!(valid(&[machine('a'), machine('b')]));
         assert!(valid(&[]));
         type Break = fn(&mut PeerMachine);
-        let broken: [(&str, Break); 8] = [
+        let mut told = machine('a');
+        told.hide = Some(PeerHide {
+            version: "1.3.2".to_owned(),
+            older: true,
+            takes: PeerTakes::Auto,
+            auto_match: false,
+            tells: true,
+        });
+        assert!(valid(&[told]));
+        let broken: [(&str, Break); 10] = [
             ("a key that is not a key", |m| m.key = "A".repeat(64)),
             ("a short key", |m| m.key.truncate(16)),
             ("a device id that could name a pane", |m| {
@@ -280,6 +427,26 @@ mod tests {
             ("a path with no connection", |m| m.connected = false),
             ("a distribution with no name", |m| {
                 m.wsl = Some(String::new())
+            }),
+            ("a Hide told with no connection", |m| {
+                m.connected = false;
+                m.path = None;
+                m.hide = Some(PeerHide {
+                    version: "1.3.2".to_owned(),
+                    older: false,
+                    takes: PeerTakes::Manual,
+                    auto_match: false,
+                    tells: false,
+                });
+            }),
+            ("a version past its bound", |m| {
+                m.hide = Some(PeerHide {
+                    version: "1".repeat(MAX_VERSION_BYTES + 1),
+                    older: false,
+                    takes: PeerTakes::Manual,
+                    auto_match: false,
+                    tells: false,
+                });
             }),
         ];
         for (what, change) in broken {

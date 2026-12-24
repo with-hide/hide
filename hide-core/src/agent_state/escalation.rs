@@ -1,5 +1,7 @@
 //! The operator only receives delegated work that its parent cannot handle.
 //! Doorbell and watch workers own the clocks; this reads their decisions.
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -10,6 +12,7 @@ use crate::delivery::ledger::{Ledger, State};
 use crate::model::SidebarAgentSnapshot;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
     ParentBlocked,
@@ -27,12 +30,11 @@ pub enum Cause {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentEscalation"))]
 pub struct Escalation {
     pub cause: Cause,
     pub letter_id: Option<String>,
     pub since_unix_ms: Option<u64>,
-    /// The existing delivery human notice already announces this cause.
-    pub human_notice: bool,
 }
 
 /// How long a delegated child stays blocked before its lineage root is raised:
@@ -61,7 +63,6 @@ pub(crate) fn own(child: &SidebarAgentSnapshot, now: u64) -> Option<Escalation> 
             cause: Cause::HumanTurn,
             letter_id: None,
             since_unix_ms: Some(declared.since_unix_ms),
-            human_notice: false,
         });
     }
     // The parent has the grace to answer it; meanwhile the other causes keep
@@ -72,7 +73,6 @@ pub(crate) fn own(child: &SidebarAgentSnapshot, now: u64) -> Option<Escalation> 
             cause: Cause::ChildBlocked,
             letter_id: None,
             since_unix_ms: child.blocked_since_unix_ms,
-            human_notice: false,
         })
 }
 
@@ -82,10 +82,18 @@ pub(crate) fn of(
     holds: &BTreeMap<String, Hold>,
     now: u64,
 ) -> Option<Escalation> {
-    let parent = child.lineage_parent_pane_id.as_deref()?;
-    if !child.delegated {
-        return None;
-    }
+    let Some(parent) = child
+        .lineage_parent_pane_id
+        .as_deref()
+        .filter(|_| child.delegated)
+    else {
+        // A row no parent answers for raises only an observer's warning
+        // nobody read (operator decision 2026-12-03): to itself, since it
+        // stands as its own root.
+        return ledger
+            .and_then(|ledger| unconfirmed_watch(child, ledger, None))
+            .map(observer_unconfirmed);
+    };
     if let Some(own) = own(child, now) {
         return Some(own);
     }
@@ -101,28 +109,12 @@ pub(crate) fn of(
             cause: Cause::InputUnconfirmed,
             letter_id: None,
             since_unix_ms: child.laid_since_unix_ms,
-            human_notice: false,
         });
     }
     let ledger = ledger?;
-    // Its observer did not look at its warning within the hour, and the
-    // operator was told (`delivery::human::claim`) for this quiet episode.
-    if let Some(watch) = ledger.watches.iter().find(|watch| {
-        watch.operator_notified
-            && watch.target.pane_id == child.pane_id
-            && watch.target.session == child.lineage_session
-            && watch.parent.pane_id == parent
-            && child
-                .declared_parent_session
-                .as_ref()
-                .is_none_or(|session| watch.parent.session.as_ref() == Some(session))
-    }) {
-        return Some(Escalation {
-            cause: Cause::ObserverUnconfirmed,
-            letter_id: None,
-            since_unix_ms: watch.first_warning_at_unix_ms,
-            human_notice: true,
-        });
+    // Its observer, the parent, did not look at its warning within the hour.
+    if let Some(watch) = unconfirmed_watch(child, ledger, Some(parent)) {
+        return Some(observer_unconfirmed(watch));
     }
     for letter in &ledger.letters {
         if matches!(
@@ -164,10 +156,40 @@ pub(crate) fn of(
             cause,
             letter_id: Some(letter.id.clone()),
             since_unix_ms: Some(letter.created_at_unix_ms),
-            human_notice: cause == Cause::ObserverUnconfirmed,
         });
     }
     None
+}
+
+/// The watch on `child` whose observer did not look at its first warning
+/// of this quiet episode within the hour, so the operator's turn holds it
+/// (`delivery::human::claim` marks it): one its parent started, for a
+/// delegated child (`parent`), or any for a row no parent answers for.
+fn unconfirmed_watch<'a>(
+    child: &SidebarAgentSnapshot,
+    ledger: &'a Ledger,
+    parent: Option<&str>,
+) -> Option<&'a crate::delivery::watch::Watch> {
+    ledger.watches.iter().find(|watch| {
+        watch.operator_notified
+            && watch.target.pane_id == child.pane_id
+            && watch.target.session == child.lineage_session
+            && parent.is_none_or(|parent| {
+                watch.parent.pane_id == parent
+                    && child
+                        .declared_parent_session
+                        .as_ref()
+                        .is_none_or(|session| watch.parent.session.as_ref() == Some(session))
+            })
+    })
+}
+
+fn observer_unconfirmed(watch: &crate::delivery::watch::Watch) -> Escalation {
+    Escalation {
+        cause: Cause::ObserverUnconfirmed,
+        letter_id: None,
+        since_unix_ms: watch.first_warning_at_unix_ms,
+    }
 }
 
 /// Whether the child's session took up a request written after `at`: a new
@@ -198,7 +220,9 @@ impl RaisedAsk {
 /// What the operator does about one raised descendant, in the order a root
 /// shows them: an approval first, then an answer, a confirmation, a draft.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "RaiseVerb"))]
 pub enum Verb {
     Approval,
     Answer,
@@ -225,6 +249,7 @@ impl Cause {
 /// since when. `what` is absent when no label line or letter says it; the
 /// shell then words the verb's own fallback.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RaisedAsk {
     pub verb: Verb,
     pub what: Option<String>,
@@ -256,8 +281,6 @@ pub struct RaisedAsk {
     /// Titles from the root to the agent named, for the name's hover.
     pub path: Vec<String>,
     pub checkout: Option<String>,
-    /// The delivery notice already announces this cause (no second push).
-    pub human_notice: bool,
 }
 
 /// Lifts every raised descendant to its lineage root (PRD D-10, D-27): the
@@ -330,9 +353,11 @@ pub(crate) fn lift(
             Cause::ChildBlocked => super::turn::demand_verb(&rows[i]).unwrap_or(verb),
             _ => verb,
         };
-        let Some(&root) = chain.last() else {
-            continue;
-        };
+        // A delegated row raises to its lineage root; a row no parent
+        // answers for (`of`: an observer's warning nobody read) stands as
+        // its own root and raises to itself.
+        let chain = if rows[i].delegated { chain } else { Vec::new() };
+        let root = chain.last().copied().unwrap_or(i);
         for &a in &chain {
             *raised_below.entry(a).or_default() += 1;
         }
@@ -349,7 +374,15 @@ pub(crate) fn lift(
                 .and_then(|request| request.line.clone())
                 .or_else(|| row.progress.clone())
         };
+        // A child stopped on a screen only a person ends rises said by what
+        // stopped it, whatever verb it rises with, never by the label's line
+        // about the turn before.
+        let screen = row.ask_subject.clone().filter(|subject| {
+            escalation.cause == Cause::ChildBlocked
+                && matches!(subject, crate::model::AskSubject::Screen { .. })
+        });
         let what = match verb {
+            _ if screen.is_some() => None,
             Verb::Approval | Verb::Confirm => label_line(row),
             // A question the core asks for the child is said by its
             // subject, never by the label's line about the work around it.
@@ -379,6 +412,7 @@ pub(crate) fn lift(
             verb,
             what,
             subject: match escalation.cause {
+                _ if screen.is_some() => screen,
                 Cause::HumanTurn => row
                     .declared_human_turn
                     .as_ref()
@@ -407,7 +441,6 @@ pub(crate) fn lift(
             .flatten(),
             path,
             checkout: named.checkout_label.clone(),
-            human_notice: escalation.human_notice,
         };
         if ask.human_turn() {
             for &middle in &chain[..chain.len() - 1] {
@@ -453,16 +486,136 @@ pub(crate) fn lift(
     }
 }
 
+/// Whether a delegated child waits on its parent's answer: its turn is asking
+/// the operator's kind of question, which is the core's one answer
+/// (`TurnProjection::operator_wait`, carried on the row as `turn.asks`): a
+/// native question or plan approval, or a turn the session read holds as
+/// waiting, which the doorbell, the screen axes and the tool-letter handover
+/// read too. Whether keys can be typed (a permission prompt) is a separate
+/// guard of the delivery, not part of waiting. A question the core laid on
+/// the row (a plan review, a mission's ask, input Hide typed and it did not
+/// confirm) is the operator's or Hide's, not its parent's.
+fn waits_on_parent(child: &SidebarAgentSnapshot) -> bool {
+    use crate::model::{TurnAsk, TurnPhase};
+    child.ask_subject.is_none()
+        && child.turn.phase != TurnPhase::Working
+        && child.turn.asks == Some(TurnAsk::Question)
+}
+
+/// Whether a letter of `parent` reached `child` after `since`, by the
+/// delivery ledger's own receipt: taken in, not merely sent or acknowledged.
+fn answered(ledger: &Ledger, parent: &str, child: &SidebarAgentSnapshot, since: u64) -> bool {
+    ledger.letters.iter().any(|letter| {
+        // The ledger names a pane as the rows do, another device's scoped to
+        // it (`Runtime::observe_delivery`), as `of` compares them too.
+        letter.sender.pane_id == parent
+            && letter.recipient.pane_id == child.pane_id
+            && letter.recipient.session == child.lineage_session
+            && letter.created_at_unix_ms >= since
+            && letter.intake_confirmed()
+    })
+}
+
+/// Words the ask of a parent that rests while a delegated child waits on its
+/// answer: who did not do what, never the parent's remaining work. A child
+/// waits when it stopped on a question (`waits_on_parent`) and no letter of
+/// the parent reached it since it asked, by the delivery ledger's own
+/// reading of intake; the oldest such child is named, wherever it runs. It
+/// lays `AskSubject::ChildUnanswered` on this machine's parent only where
+/// that parent's own question is the ask its row leads with (no person's
+/// turn, no raised ask that leads it, no question of the core's laid), so the
+/// row's ask, its line, its notice and the phone say the one selected value.
+/// A parent in Needs You only for its child's raised question or block says
+/// that ask, the child's own words, and needs no wording of its own.
+pub(crate) fn lay_unanswered(rows: &mut [SidebarAgentSnapshot], ledger: Option<&Ledger>) {
+    use crate::model::{AskSubject, TurnPhase};
+    // The rows keep what a pass lays, so it is laid again each time; letters
+    // are this machine's, so only its own rows are parents here.
+    let here = |row: &SidebarAgentSnapshot| !crate::address::is_device_scoped(&row.pane_id);
+    for row in rows.iter_mut().filter(|row| here(row)) {
+        if matches!(row.ask_subject, Some(AskSubject::ChildUnanswered { .. })) {
+            row.ask_subject = None;
+        }
+    }
+    let Some(ledger) = ledger else {
+        return;
+    };
+    // Every child waiting on a parent, oldest question first.
+    let mut waiting: BTreeMap<String, Vec<(u64, String, String)>> = BTreeMap::new();
+    for child in rows
+        .iter()
+        .filter(|row| row.delegated && waits_on_parent(row))
+    {
+        let (Some(parent), Some(since)) = (
+            child.lineage_parent_pane_id.as_deref(),
+            child
+                .request
+                .as_ref()
+                .map(|request| request.verb_since_unix_ms),
+        ) else {
+            continue;
+        };
+        if !answered(ledger, parent, child, since) {
+            waiting.entry(parent.to_owned()).or_default().push((
+                since,
+                child.pane_id.clone(),
+                child.identity_label.clone(),
+            ));
+        }
+    }
+    for row in rows.iter_mut().filter(|row| here(row)) {
+        let Some(mut children) = waiting.remove(&row.pane_id) else {
+            continue;
+        };
+        if !matches!(row.turn.phase, TurnPhase::Resting | TurnPhase::Asking)
+            || row.declared_human_turn.is_some()
+            || row.raised.iter().any(RaisedAsk::human_turn)
+        {
+            continue;
+        }
+        children.sort();
+        let leading_raise = !row.raised.is_empty()
+            && (super::turn::demand_verb(row).is_none() || super::turn::raised_leads(row));
+        if leading_raise {
+            // The child's own question raised to the parent leads: that ask
+            // names the child, and pressing it opens the child, where the
+            // operator answers it. Another raised ask that leads is left as
+            // it is, and so is the parent's own question of the core's.
+            let lead = &mut row.raised[0];
+            if let Some((_, _, child)) = children
+                .into_iter()
+                .find(|(_, pane, _)| *pane == lead.raised_pane_id)
+                .filter(|_| lead.subject.is_none() && lead.verb == Verb::Answer)
+            {
+                lead.subject = Some(AskSubject::ChildUnanswered {
+                    child,
+                    answer_here: true,
+                });
+                lead.what = None;
+            }
+        } else if row.ask_subject.is_none() && super::turn::demand_verb(row) == Some(Verb::Answer) {
+            let (_, _, child) = children.swap_remove(0);
+            row.ask_subject = Some(AskSubject::ChildUnanswered {
+                child,
+                answer_here: false,
+            });
+        }
+    }
+}
+
 /// The one mark a folded parent wears for its descendants (PRD D-40): the
 /// raised ones if any, else the working ones, else none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DescendantMark {
     pub kind: MarkKind,
     pub count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "DescendantMarkKind"))]
 pub enum MarkKind {
     Raised,
     Working,
@@ -662,6 +815,519 @@ mod tests {
         );
     }
 
+    /// The request a row that stopped on a question carries, from `since`.
+    fn answer_request(since: u64) -> crate::request_view::AgentRequestSnapshot {
+        crate::request_view::AgentRequestSnapshot {
+            verb: crate::agent_state::RequestVerb::Answer,
+            verb_since_unix_ms: since,
+            line: None,
+            end: None,
+            request: None,
+            request_summary: None,
+            recent_turns: Vec::new(),
+            later_by: None,
+            pull_requests: Vec::new(),
+            answer: None,
+            letters: None,
+        }
+    }
+
+    /// A delegated child of `parent` that stopped on a question at `since`.
+    fn asking_child(pane: &str, since: u64) -> SidebarAgentSnapshot {
+        let mut row = child();
+        row.pane_id = pane.into();
+        row.identity_label = pane.into();
+        row.lineage_session = Some(format!("{pane}-session"));
+        row.demand = "question".into();
+        // Asking the operator's kind of question: what the core's one answer
+        // (`TurnProjection::operator_wait`) leaves on the row.
+        row.turn.phase = crate::model::TurnPhase::Asking;
+        row.turn.asks = Some(crate::model::TurnAsk::Question);
+        row.request = Some(answer_request(since));
+        row
+    }
+
+    /// A root that stopped on a question of its own, which the operator reads.
+    fn resting_parent() -> SidebarAgentSnapshot {
+        let mut row = child();
+        row.pane_id = "parent".into();
+        row.identity_label = "Conductor".into();
+        row.delegated = false;
+        row.lineage_parent_pane_id = None;
+        row.demand = "question".into();
+        row.unread = true;
+        row.turn.phase = crate::model::TurnPhase::Resting;
+        row.group = "needs_you".into();
+        row.detail = Some("verification round 2 and the merge are left".into());
+        row
+    }
+
+    fn unanswered_of(parent: &SidebarAgentSnapshot) -> Option<String> {
+        match &parent.ask_subject {
+            Some(crate::model::AskSubject::ChildUnanswered { child, .. }) => Some(child.clone()),
+            _ => None,
+        }
+    }
+
+    /// A parent that rests on a question of its own while a child it
+    /// delegated waits on its answer says so: the ask is who did not do what,
+    /// worded from the one subject, and never the parent's remaining work. A
+    /// letter of the parent the child took since it asked answers it; one
+    /// still held does not.
+    #[test]
+    fn a_parent_resting_while_its_child_waits_on_it_asks_with_the_child_unanswered() {
+        let mut rows = vec![resting_parent(), asking_child("Verifier", 100)];
+        let mut ledger = Ledger::default();
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]).as_deref(), Some("Verifier"));
+        // The projection derives the row's values after the pass lays it.
+        crate::agent_state::derive_from_axes(&mut rows[0]);
+        let ask = rows[0].state.ask.clone().expect("it asks");
+        assert_eq!(ask.verb, Verb::Answer);
+        assert_eq!(
+            ask.subject,
+            Some(crate::model::AskSubject::ChildUnanswered {
+                child: "Verifier".into(),
+                answer_here: false,
+            })
+        );
+        assert_eq!(ask.what, None, "not the parent's remaining work");
+        // A letter nobody typed (held) answers nothing.
+        mailbox::send(
+            &mut ledger,
+            &actor("parent"),
+            &actor("Verifier"),
+            "round-2",
+            "Run round two",
+            "progress",
+            None,
+            200,
+        )
+        .unwrap();
+        let mut rows = vec![resting_parent(), asking_child("Verifier", 100)];
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]).as_deref(), Some("Verifier"));
+        // The child took it in, after it asked: answered.
+        ledger.letters[0].state = State::Delivered;
+        ledger.letters[0].hook_confirmed = Some(true);
+        let mut rows = vec![resting_parent(), asking_child("Verifier", 100)];
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]), None);
+        // One it took before it asked is not an answer to it.
+        let mut rows = vec![resting_parent(), asking_child("Verifier", 300)];
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]).as_deref(), Some("Verifier"));
+    }
+
+    /// The wording only replaces a rest on a question: a parent that works, a
+    /// child that does not wait on an answer, a question of the core on the
+    /// row already, and a person's turn all keep their own ask.
+    #[test]
+    fn the_child_unanswered_wording_replaces_no_other_ask() {
+        let ledger = Ledger::default();
+        let lay = |mut rows: Vec<SidebarAgentSnapshot>| {
+            lay_unanswered(&mut rows, Some(&ledger));
+            unanswered_of(&rows[0])
+        };
+        let mut working = resting_parent();
+        working.turn.phase = crate::model::TurnPhase::Working;
+        assert_eq!(lay(vec![working, asking_child("Verifier", 1)]), None);
+        // A child that rests with no question is waiting on nothing.
+        let mut done = asking_child("Verifier", 1);
+        done.demand = "none".into();
+        done.turn.phase = crate::model::TurnPhase::Resting;
+        done.turn.asks = None;
+        assert_eq!(lay(vec![resting_parent(), done]), None);
+        // A child held by a permission prompt asks for an approval, not an answer.
+        let mut permission = asking_child("Verifier", 1);
+        permission.blocked = true;
+        permission.turn.asks = Some(crate::model::TurnAsk::Permission);
+        assert_eq!(lay(vec![resting_parent(), permission]), None);
+        // A native question, held or not, and a plan approval its own words
+        // asked are the same answer of the core (`operator_wait`): each waits
+        // on the parent, whatever the session's kind of turn.
+        for kind in [
+            hide_session::turns::UserTurnKind::Question,
+            hide_session::turns::UserTurnKind::PlanApproval,
+        ] {
+            let mut native = asking_child("Verifier", 1);
+            native.blocked = true;
+            native.user_turn = Some(hide_session::turns::UserTurnFact {
+                kind,
+                content: None,
+            });
+            assert_eq!(
+                lay(vec![resting_parent(), native]).as_deref(),
+                Some("Verifier"),
+                "{kind:?}"
+            );
+        }
+        // A working child has not stopped.
+        let mut busy = asking_child("Verifier", 1);
+        busy.turn.phase = crate::model::TurnPhase::Working;
+        busy.turn.asks = None;
+        assert_eq!(lay(vec![resting_parent(), busy]), None);
+        // A question the core laid on the child is the operator's or Hide's, not its parent's.
+        for subject in [
+            crate::model::AskSubject::PlanReview { steps: 2 },
+            crate::model::AskSubject::InputUnconfirmed {
+                input: crate::delivery::typed::InputKind::Brief,
+                spent: false,
+                held: false,
+            },
+        ] {
+            let mut laid = asking_child("Verifier", 1);
+            laid.ask_subject = Some(subject);
+            assert_eq!(lay(vec![resting_parent(), laid]), None);
+        }
+        let mut decided = resting_parent();
+        decided.ask_subject = Some(crate::model::AskSubject::PlanReview { steps: 2 });
+        assert_eq!(lay(vec![decided, asking_child("Verifier", 1)]), None);
+        let mut approving = resting_parent();
+        approving.demand = "approval".into();
+        assert_eq!(lay(vec![approving, asking_child("Verifier", 1)]), None);
+        let mut person = resting_parent();
+        declare(&mut person, human_turn("agent-3.1"), 5);
+        assert_eq!(lay(vec![person, asking_child("Verifier", 1)]), None);
+        // An undelegated row's question is its own, not a child's.
+        let mut root = asking_child("Verifier", 1);
+        root.delegated = false;
+        assert_eq!(lay(vec![resting_parent(), root]), None);
+    }
+
+    /// With several children waiting, the one that asked first is named; and
+    /// what an earlier pass laid is taken away when the child no longer
+    /// waits, since the rows keep it.
+    #[test]
+    fn the_oldest_waiting_child_is_named_and_a_stale_wording_goes() {
+        let ledger = Ledger::default();
+        let mut rows = vec![
+            resting_parent(),
+            asking_child("Second", 200),
+            asking_child("First", 100),
+        ];
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]).as_deref(), Some("First"));
+        for row in &mut rows[1..] {
+            row.turn.phase = crate::model::TurnPhase::Resting;
+            row.turn.asks = None;
+        }
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]), None);
+        // A parent of another machine is that machine's own to word.
+        let mut remote = vec![resting_parent(), asking_child("Verifier", 1)];
+        let device = "remote:other-device:pane";
+        remote[0].pane_id = format!("{device}:h1:p1");
+        remote[1].pane_id = format!("{device}:h1:p2");
+        remote[1].lineage_parent_pane_id = Some(format!("{device}:h1:p1"));
+        lay_unanswered(&mut remote, Some(&ledger));
+        assert_eq!(unanswered_of(&remote[0]), None);
+    }
+
+    /// A child on another machine waits on a parent of this one as any child
+    /// does, and a letter of the parent it took, named by its machine's own
+    /// pane id in the ledger, answers it.
+    #[test]
+    fn a_child_on_another_machine_waits_on_its_parent_here() {
+        let mut ledger = Ledger::default();
+        // The pane id the runtime gives a remote actor and its row alike
+        // (`Runtime::observe_delivery`, `pane_for_caller`).
+        let pane = crate::address::pane_for_caller(
+            crate::address::Reader::On("this-node"),
+            "other-device",
+            "h1:p2",
+        );
+        assert!(crate::address::is_device_scoped(&pane));
+        let remote_child = |since: u64| {
+            let mut row = asking_child("Verifier", since);
+            row.pane_id = pane.clone();
+            row
+        };
+        let recipient = Actor {
+            pane_id: pane.clone(),
+            name: "Verifier".into(),
+            kind: "codex".into(),
+            device_id: "other-device".into(),
+            session: Some("Verifier-session".into()),
+        };
+        let mut rows = vec![resting_parent(), remote_child(100)];
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]).as_deref(), Some("Verifier"));
+        mailbox::send(
+            &mut ledger,
+            &actor("parent"),
+            &recipient,
+            "round-2",
+            "Run round two",
+            "request",
+            None,
+            200,
+        )
+        .unwrap();
+        // Held, it answers nothing; taken in, the wording goes.
+        let mut rows = vec![resting_parent(), remote_child(100)];
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]).as_deref(), Some("Verifier"));
+        ledger.letters[0].state = State::Delivered;
+        ledger.letters[0].hook_confirmed = Some(true);
+        let mut rows = vec![resting_parent(), remote_child(100)];
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]), None);
+    }
+
+    /// A letter answers only once the ledger's own reading says it reached
+    /// the child: one acknowledged before its intake was confirmed has not.
+    #[test]
+    fn a_letter_the_child_has_not_taken_in_answers_nothing() {
+        let mut ledger = Ledger::default();
+        mailbox::send(
+            &mut ledger,
+            &actor("parent"),
+            &actor("Verifier"),
+            "round-2",
+            "Run round two",
+            "request",
+            None,
+            200,
+        )
+        .unwrap();
+        let unanswered = |ledger: &Ledger| {
+            let mut rows = vec![resting_parent(), asking_child("Verifier", 100)];
+            lay_unanswered(&mut rows, Some(ledger));
+            unanswered_of(&rows[0])
+        };
+        ledger.letters[0].state = State::Acknowledged;
+        ledger.letters[0].hook_confirmed = Some(false);
+        assert_eq!(unanswered(&ledger).as_deref(), Some("Verifier"));
+        // A legacy acknowledgement with no receipt is not proof either.
+        ledger.letters[0].hook_confirmed = None;
+        assert_eq!(unanswered(&ledger).as_deref(), Some("Verifier"));
+        // Nor is a handed letter that ended without one.
+        ledger.letters[0].state = State::Delivered;
+        ledger.letters[0].handed = true;
+        assert_eq!(unanswered(&ledger).as_deref(), Some("Verifier"));
+        ledger.letters[0].handed = false;
+        ledger.letters[0].hook_confirmed = Some(true);
+        assert_eq!(unanswered(&ledger), None);
+    }
+
+    /// A parent in Needs You only for its child's native question raised to
+    /// it says whose question it did not answer, and the press opens the
+    /// child: the raised ask carries the wording, the row's line is the same
+    /// value, and another raised ask that leads keeps its own words.
+    #[test]
+    fn a_parent_resting_on_its_childs_raised_question_names_the_child_and_opens_it() {
+        let ledger = Ledger::default();
+        let rows = || {
+            let mut rows = vec![child(), asking_child("Verifier", 100)];
+            rows[0].pane_id = "root".into();
+            rows[0].delegated = false;
+            rows[0].lineage_parent_pane_id = None;
+            rows[1].lineage_parent_pane_id = Some("root".into());
+            rows[1].blocked = true;
+            rows[1].turn.phase = crate::model::TurnPhase::Asking;
+            rows[1].user_turn = Some(hide_session::turns::UserTurnFact {
+                kind: hide_session::turns::UserTurnKind::Question,
+                content: None,
+            });
+            rows[1].escalation = Some(Escalation {
+                cause: Cause::ChildBlocked,
+                letter_id: None,
+                since_unix_ms: Some(100),
+            });
+            rows
+        };
+        let here = crate::model::AskSubject::ChildUnanswered {
+            child: "Verifier".into(),
+            answer_here: true,
+        };
+        let mut rows = rows();
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+        lay_unanswered(&mut rows, Some(&ledger));
+        super::super::turn::derive_from_axes(&mut rows[0]);
+        assert_eq!(rows[0].raised[0].subject, Some(here.clone()));
+        assert_eq!(rows[0].raised[0].what, None);
+        assert_eq!(rows[0].raised[0].open_pane_id, "Verifier");
+        let state = &rows[0].state;
+        assert_eq!(
+            state.ask.as_ref().and_then(|ask| ask.subject.clone()),
+            Some(here.clone())
+        );
+        assert_eq!(
+            state.line.as_ref().and_then(|line| line.subject.clone()),
+            Some(here)
+        );
+        // An older raised ask of another child leads and is left as it is.
+        let mut rows = rows_with_older_raise(rows);
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(rows[0].raised[0].raised_pane_id, "Older");
+        assert_eq!(rows[0].raised[0].subject, None);
+    }
+
+    /// A native question the child asked, held at its pane, raised to `root`.
+    fn raised_native_child(pane: &str, since: u64) -> SidebarAgentSnapshot {
+        let mut row = asking_child(pane, since);
+        row.lineage_parent_pane_id = Some("root".into());
+        row.blocked = true;
+        row.turn.phase = crate::model::TurnPhase::Asking;
+        row.user_turn = Some(hide_session::turns::UserTurnFact {
+            kind: hide_session::turns::UserTurnKind::Question,
+            content: None,
+        });
+        row.escalation = Some(Escalation {
+            cause: Cause::ChildBlocked,
+            letter_id: None,
+            since_unix_ms: Some(since),
+        });
+        row
+    }
+
+    /// A parent holding a question of the core's own, with its child's
+    /// question raised earlier, leads with the child's ask: the ask, the line
+    /// and the notice carry that one wording, not the parent's laid question.
+    #[test]
+    fn a_raised_child_ask_leads_the_notice_over_a_laid_question_behind_it() {
+        let ledger = Ledger::default();
+        let mut parent = child();
+        parent.pane_id = "root".into();
+        parent.delegated = false;
+        parent.lineage_parent_pane_id = None;
+        parent.demand = "question".into();
+        parent.unread = true;
+        parent.ask_subject = Some(crate::model::AskSubject::PlanReview { steps: 3 });
+        parent.laid_since_unix_ms = Some(200);
+        let mut rows = vec![parent, raised_native_child("Verifier", 100)];
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+        lay_unanswered(&mut rows, Some(&ledger));
+        super::super::turn::derive_from_axes(&mut rows[0]);
+        let here = crate::model::AskSubject::ChildUnanswered {
+            child: "Verifier".into(),
+            answer_here: true,
+        };
+        assert_eq!(
+            rows[0]
+                .state
+                .ask
+                .as_ref()
+                .and_then(|ask| ask.subject.clone()),
+            Some(here.clone())
+        );
+        assert_eq!(
+            rows[0]
+                .state
+                .line
+                .as_ref()
+                .and_then(|line| line.subject.clone()),
+            Some(here.clone())
+        );
+        let projection = crate::agent_state::phone::project(
+            &json!({"navigator": {"agents": rows}}),
+            crate::labels::store::LOCAL_TARGET,
+        );
+        let list = crate::agent_state::push::TurnList::of(
+            &projection,
+            &Default::default(),
+            &Default::default(),
+        );
+        let notices: Vec<_> = list
+            .rows()
+            .filter(|row| row.key().pane_id == "root")
+            .map(|row| row.notice.subject.clone())
+            .collect();
+        assert_eq!(notices, [Some(here)]);
+    }
+
+    /// With several children waiting, the raised lead's own child is the one
+    /// worded, whichever asked first.
+    #[test]
+    fn the_raised_lead_is_worded_even_when_another_waiting_child_asked_first() {
+        let ledger = Ledger::default();
+        let mut parent = child();
+        parent.pane_id = "root".into();
+        parent.delegated = false;
+        parent.lineage_parent_pane_id = None;
+        let mut older = asking_child("Older", 50);
+        older.lineage_parent_pane_id = Some("root".into());
+        let mut rows = vec![parent, older, raised_native_child("Raised", 100)];
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+        assert_eq!(rows[0].raised[0].raised_pane_id, "Raised");
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(
+            rows[0].raised[0].subject,
+            Some(crate::model::AskSubject::ChildUnanswered {
+                child: "Raised".into(),
+                answer_here: true,
+            })
+        );
+    }
+
+    /// `rows` plus a second child of the root whose block was raised earlier.
+    fn rows_with_older_raise(mut rows: Vec<SidebarAgentSnapshot>) -> Vec<SidebarAgentSnapshot> {
+        let mut older = asking_child("Older", 50);
+        older.lineage_parent_pane_id = Some("root".into());
+        older.blocked = true;
+        older.escalation = Some(Escalation {
+            cause: Cause::ChildBlocked,
+            letter_id: None,
+            since_unix_ms: Some(50),
+        });
+        rows.push(older);
+        rows
+    }
+
+    /// The wording is the ask the row leads with, so the ask and the line
+    /// every surface draws carry the one value: laid when the parent's own
+    /// question leads, left out when a raised ask or a person's turn does.
+    #[test]
+    fn the_wording_is_laid_only_where_the_parents_own_question_leads() {
+        let ledger = Ledger::default();
+        let subject = |row: &SidebarAgentSnapshot| {
+            (
+                row.state.ask.as_ref().and_then(|ask| ask.subject.clone()),
+                row.state
+                    .line
+                    .as_ref()
+                    .and_then(|line| line.subject.clone()),
+            )
+        };
+        let unanswered = crate::model::AskSubject::ChildUnanswered {
+            child: "Verifier".into(),
+            answer_here: false,
+        };
+        // Own question leading, with a raised ask behind it.
+        let mut rows = raised_lineage(Cause::ChildBlocked);
+        rows.truncate(1);
+        rows.push(asking_child("Verifier", 100));
+        rows[1].lineage_parent_pane_id = Some("root".into());
+        rows[0].demand = "question".into();
+        rows[0].unread = true;
+        rows[0].request = Some(answer_request(50));
+        rows[0].group = "needs_you".into();
+        lay_unanswered(&mut rows, Some(&ledger));
+        super::super::turn::derive_from_axes(&mut rows[0]);
+        assert_eq!(
+            subject(&rows[0]),
+            (Some(unanswered.clone()), Some(unanswered.clone()))
+        );
+        // A raised ask that waited longer leads, and the parent's wording stays out of both.
+        let mut rows = raised_lineage(Cause::ChildBlocked);
+        rows[0].demand = "question".into();
+        rows[0].unread = true;
+        rows[0].request = Some(answer_request(500));
+        rows[0].group = "needs_you".into();
+        rows.push(asking_child("Verifier", 100));
+        rows[3].lineage_parent_pane_id = Some("root".into());
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+        assert!(!rows[0].raised.is_empty());
+        lay_unanswered(&mut rows, Some(&ledger));
+        assert_eq!(unanswered_of(&rows[0]), None);
+        super::super::turn::derive_from_axes(&mut rows[0]);
+        let (ask, line) = subject(&rows[0]);
+        assert_ne!(ask, Some(unanswered.clone()));
+        assert_ne!(line, Some(unanswered));
+    }
+
     fn raised_lineage(cause: Cause) -> Vec<SidebarAgentSnapshot> {
         let mut root = child();
         root.pane_id = "root".into();
@@ -680,7 +1346,6 @@ mod tests {
             cause,
             letter_id: None,
             since_unix_ms: Some(10),
-            human_notice: false,
         });
         vec![root, middle, raised]
     }
@@ -754,8 +1419,8 @@ mod tests {
             row.blocked = blocked;
             let raised = of(&row, None, &BTreeMap::new(), LATER).expect("it rises");
             assert_eq!(
-                (raised.cause, raised.since_unix_ms, raised.human_notice),
-                (Cause::HumanTurn, Some(42), false),
+                (raised.cause, raised.since_unix_ms),
+                (Cause::HumanTurn, Some(42)),
                 "{activity} {blocked}"
             );
         }
@@ -832,8 +1497,12 @@ mod tests {
         .expect("the middle pane's head says it");
         let raised = band.raised.expect("as the root's does");
         assert_eq!(
-            (band.kind.as_str(), band.more, raised.subject),
-            ("raised", 1, Some(human_turn("agent-4.10")))
+            (band.kind, band.more, raised.subject),
+            (
+                crate::agent_state::header::BandKind::Raised,
+                1,
+                Some(human_turn("agent-4.10"))
+            )
         );
         assert!(
             rows[0].human_below.is_empty(),
@@ -849,7 +1518,7 @@ mod tests {
     /// once, in its own words, not the lead's, also when the root already
     /// stands in Needs You and when two arrive at once.
     #[test]
-    fn a_second_persons_turn_on_a_waiting_root_is_announced_in_its_own_words() {
+    fn a_second_persons_turn_on_a_waiting_root_rings_its_line_once_more() {
         let second = crate::model::AskSubject::HumanTurn {
             id: "agent-5.20".into(),
             kind: crate::coordination::human_turn::HumanKind::Permission,
@@ -880,7 +1549,7 @@ mod tests {
                 crate::labels::store::LOCAL_TARGET,
             )
         };
-        let mut notices = crate::agent_state::push::Transitions::default();
+        let mut notices = crate::agent_state::push::Rings::default();
         notices.observe(&projected(&[]));
         let (first, _) = notices.observe(&projected(&[("first", human_turn("agent-4.10"), 10)]));
         assert_eq!(
@@ -901,14 +1570,18 @@ mod tests {
             ("second", second.clone(), 20),
             ("third", third.clone(), 30),
         ];
+        // The root is one line of 내 차례: new persons' turns on it are new
+        // asks, so it rings once more, in the words of a turn that is new,
+        // not the one it leads with and already rang for.
         let (again, _) = notices.observe(&projected(&both));
         assert_eq!(
             again
                 .iter()
                 .map(|notice| notice.subject.clone())
                 .collect::<Vec<_>>(),
-            [Some(second), Some(third)]
+            [Some(second)]
         );
+        let _ = third;
         let (same, _) = notices.observe(&projected(&both));
         assert!(same.is_empty(), "announced once");
     }
@@ -975,7 +1648,10 @@ mod tests {
         assert_eq!(rows[0].mark, super::super::tally::RowMark::Turn);
         let state = super::super::turn::row_state(&rows[0]);
         assert_eq!(state.ask.map(|ask| ask.verb), Some(Verb::Approval));
-        assert_eq!(state.mark_tone.kind, "warning");
+        assert_eq!(
+            state.mark_tone.kind,
+            crate::agent_state::turn::ToneKind::Warning
+        );
     }
 
     // B3, B6: a blocked menu stays an approval; a draft names and opens the
@@ -1160,10 +1836,6 @@ mod tests {
         let raised = of(&child, Some(&ledger), &BTreeMap::new(), LATER).unwrap();
         assert_eq!(raised.cause, Cause::ObserverUnconfirmed);
         assert_eq!(raised.since_unix_ms, Some(200));
-        assert!(
-            raised.human_notice,
-            "the existing watch notice owns the push"
-        );
         ledger.watches[0].operator_notified = false;
         assert!(
             of(&child, Some(&ledger), &BTreeMap::new(), LATER).is_none(),
@@ -1174,6 +1846,113 @@ mod tests {
         assert!(
             of(&child, Some(&ledger), &BTreeMap::new(), LATER).is_none(),
             "cancelling the watch clears the raise"
+        );
+    }
+
+    /// Operator decision 2026-12-03 (mission-126): an observer's warning
+    /// nobody read within the hour is the operator's turn whether or not the
+    /// watched row is a delegated child: a root, or a row started beside its
+    /// caller, raises it to itself and stands in Needs You, the one line its
+    /// notice reads.
+    #[test]
+    fn an_unread_observer_warning_raises_a_row_no_parent_answers_for_to_itself() {
+        for lineage_parent in [None, Some("caller")] {
+            let mut watched = child();
+            watched.delegated = false;
+            watched.lineage_parent_pane_id = lineage_parent.map(str::to_owned);
+            let mut ledger = Ledger::default();
+            crate::delivery::watch::start(&mut ledger, &actor("observer"), &actor("child"), 100)
+                .unwrap();
+            ledger.watches[0].first_warning_at_unix_ms = Some(200);
+            assert!(of(&watched, Some(&ledger), &BTreeMap::new(), LATER).is_none());
+            ledger.watches[0].operator_notified = true;
+            watched.escalation = of(&watched, Some(&ledger), &BTreeMap::new(), LATER);
+            assert_eq!(
+                watched.escalation.as_ref().map(|raised| raised.cause),
+                Some(Cause::ObserverUnconfirmed),
+                "{lineage_parent:?}"
+            );
+            let mut caller = child();
+            caller.pane_id = "caller".into();
+            caller.delegated = false;
+            caller.lineage_parent_pane_id = None;
+            let mut rows = vec![caller, watched];
+            lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+            assert!(rows[0].raised.is_empty(), "{lineage_parent:?}");
+            assert_eq!(
+                rows[1]
+                    .raised
+                    .iter()
+                    .map(|ask| (ask.verb, ask.raised_pane_id.as_str()))
+                    .collect::<Vec<_>>(),
+                [(Verb::Confirm, "child")],
+                "{lineage_parent:?}"
+            );
+            if lineage_parent.is_some() {
+                continue;
+            }
+            // A root is its own line of 내 차례, the one its notice reads.
+            for row in &mut rows {
+                super::super::turn::derive_from_axes(row);
+            }
+            let projection = crate::agent_state::phone::project(
+                &json!({"navigator": {"agents": rows}}),
+                crate::labels::store::LOCAL_TARGET,
+            );
+            let list = crate::agent_state::push::TurnList::of(
+                &projection,
+                &Default::default(),
+                &Default::default(),
+            );
+            assert_eq!(
+                list.rows()
+                    .map(|row| row.key().pane_id.clone())
+                    .collect::<Vec<_>>(),
+                ["child"]
+            );
+        }
+    }
+
+    /// The same warning on a delegated child stands on its lineage root's
+    /// row, as a confirmation that names the child, and never on the
+    /// child's own row, which only reads Working or Seen: one line of 내 차례
+    /// for one warning (docs/status-model/ownership.md, Where a raise
+    /// stands).
+    #[test]
+    fn an_unread_observer_warning_on_a_delegated_row_stands_on_its_lineage_root() {
+        let mut watched = child();
+        let mut ledger = Ledger::default();
+        crate::delivery::watch::start(&mut ledger, &actor("parent"), &actor("child"), 100).unwrap();
+        ledger.watches[0].first_warning_at_unix_ms = Some(200);
+        ledger.watches[0].operator_notified = true;
+        watched.escalation = of(&watched, Some(&ledger), &BTreeMap::new(), LATER);
+        assert_eq!(
+            watched.escalation.as_ref().map(|raised| raised.cause),
+            Some(Cause::ObserverUnconfirmed)
+        );
+        let mut parent = child();
+        parent.pane_id = "parent".into();
+        parent.delegated = false;
+        parent.lineage_parent_pane_id = None;
+        let mut rows = vec![parent, watched];
+        lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+        assert!(rows[1].raised.is_empty());
+        assert_eq!(
+            rows[0]
+                .raised
+                .iter()
+                .map(|ask| (ask.verb, ask.raised_pane_id.as_str()))
+                .collect::<Vec<_>>(),
+            [(Verb::Confirm, "child")]
+        );
+        for row in &mut rows {
+            super::super::turn::derive_from_axes(row);
+        }
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.group.as_str())
+                .collect::<Vec<_>>(),
+            ["needs_you", "seen"]
         );
     }
 

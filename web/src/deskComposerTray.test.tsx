@@ -3,7 +3,8 @@ import { Blob as NodeBlob } from "node:buffer";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { dropTrayFiles, letGoTrays, sessionTrayKey, useComposerTray, type ComposerTray } from "./deskComposer";
+import { MAX_FILE_BYTES } from "./attachments";
+import { dropTrayFiles, letGoTrays, moveTray, sessionTrayKey, useComposerTray, type ComposerTray } from "./deskComposer";
 import "./sessionDraftSends";
 import { useShellStore } from "./store";
 
@@ -50,34 +51,58 @@ async function stand(keep: string, device: string | null = null) {
   return { container, draw, tray: () => tray, unmount: () => act(async () => root.unmount()) };
 }
 
-function picture(name: string): File {
+/** A picture of three bytes, said to weigh `size`. */
+function picture(name: string, size = 3): File {
   const bytes = new Uint8Array([1, 2, 3]);
   const file = new File([bytes], name, { type: "image/png" });
+  Object.defineProperty(file, "size", { value: size });
   file.stream = () => new NodeBlob([bytes]).stream() as ReadableStream<Uint8Array<ArrayBuffer>>;
   return file;
 }
 
-async function attach(box: Awaited<ReturnType<typeof stand>>, name: string) {
-  await act(async () => box.tray().add([picture(name)]));
+async function attach(box: Awaited<ReturnType<typeof stand>>, name: string, size?: number) {
+  await act(async () => box.tray().add([picture(name, size)]));
   await vi.waitFor(() => expect(box.container.querySelector(`[data-file="${name}"][data-state="ready"]`)).not.toBeNull());
 }
 
-it("never lets a tray go for the cap while a box shows it, and lets the one left longest ago go, its thumbnail with it", async () => {
-  const shown = await stand("desk");
-  await attach(shown, "desk.png");
+it("finishes a pick still reading when its start joins a thread with a tray of its own", async () => {
+  const start = await stand("start:9:4");
+  const reply = await stand("thread:7");
+  await attach(reply, "other.png");
+  const picked = picture("later.png");
+  let finish!: () => void;
+  picked.stream = () => new ReadableStream({ start(controller) {
+    finish = () => { controller.enqueue(new Uint8Array([4, 5, 6])); controller.close(); };
+  } });
+  await act(async () => start.tray().add([picked]));
+  await act(async () => moveTray("start:9:4", "thread:7"));
+  await start.unmount();
+  await act(async () => finish());
+  expect(reply.tray().outgoing()?.map(({ name, bytes }) => [name, ...bytes])).toEqual([["other.png", 1, 2, 3], ["later.png", 4, 5, 6]]);
+});
+
+// Contract B22: a box keeps its files for as long as the window lives; what is capped is their weight together.
+it("never lets a tray go for the cap while a box shows it or a new thread's line stands for it, and lets the one left longest ago go, its thumbnail with it", async () => {
+  const shown = await stand("bot:hide");
+  await attach(shown, "desk.png", MAX_FILE_BYTES);
+  const draft = await stand("start:9:4");
+  await attach(draft, "draft.png", MAX_FILE_BYTES);
+  await draft.unmount();
   const oldest = await stand("thread:0");
-  await attach(oldest, "oldest.png");
+  await attach(oldest, "oldest.png", MAX_FILE_BYTES);
   await oldest.unmount();
-  const oldestPreview = vi.mocked(URL.createObjectURL).mock.results[1]!.value;
-  for (let thread = 1; thread <= 16; thread += 1) {
+  const oldestPreview = vi.mocked(URL.createObjectURL).mock.results[2]!.value;
+  // Sixteen of the largest files are what the trays hold together: the three above and fourteen more pass it by one.
+  for (let thread = 1; thread <= 14; thread += 1) {
     const box = await stand(`thread:${thread}`);
-    await attach(box, `${thread}.png`);
+    await attach(box, `${thread}.png`, MAX_FILE_BYTES);
     await box.unmount();
   }
   expect(shown.container.querySelector('[data-file="desk.png"]')).not.toBeNull();
   expect(vi.mocked(URL.revokeObjectURL)).toHaveBeenCalledWith(oldestPreview);
   expect((await stand("thread:0")).container.querySelector("[data-file]")).toBeNull();
-  expect((await stand("thread:16")).container.querySelector('[data-file="16.png"]')).not.toBeNull();
+  expect((await stand("start:9:4")).container.querySelector('[data-file="draft.png"]')).not.toBeNull();
+  expect((await stand("thread:1")).container.querySelector('[data-file="1.png"]')).not.toBeNull();
 });
 
 it("sends a kept tray's own bytes when a box moves to another key that holds files", async () => {
@@ -132,4 +157,17 @@ it("keeps a device pane's files while the device has no session and lets them go
   expect(box.container.querySelectorAll("[data-file]")).toHaveLength(1);
   await act(async () => useShellStore.setState(remote("connected", [])));
   expect(box.container.querySelectorAll("[data-file]")).toHaveLength(0);
+});
+
+// Review round 2, O1: past what the kept boxes may hold, with only new threads' files left (which are never let go), a new
+// file is refused with its reason rather than kept without end.
+it("refuses a file past what kept boxes hold together once only new threads' files are left to keep", async () => {
+  for (let item = 1; item <= 16; item += 1) {
+    const draft = await stand(`start:9:${item}`);
+    await attach(draft, `${item}.png`, MAX_FILE_BYTES);
+    await draft.unmount();
+  }
+  const box = await stand("thread:1");
+  await act(async () => box.tray().add([picture("late.png", MAX_FILE_BYTES)]));
+  expect(box.container.querySelector('[data-file="late.png"]')?.getAttribute("data-state")).toBe("kept_full");
 });

@@ -2,7 +2,8 @@ import type { TFunction } from "i18next";
 import { agentProductName } from "./agentAdapters";
 import { formatElapsed } from "./components/elapsed";
 import type { InterfaceLanguage } from "./i18n/locale";
-import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationSchedule, AutomationSpend, AutomationWeekday } from "./snapshot";
+import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationRunThread, AutomationSchedule, AutomationSpend, AutomationWeekday } from "./snapshot";
+import { targetAim, waitConditionWords } from "./missionLine";
 import { compactTokens } from "./usageHistory";
 
 // The words of an automation (PRD automations B3, B6, B11, B16-B23, B34),
@@ -39,11 +40,21 @@ export function scheduleText(schedule: AutomationSchedule, language: InterfaceLa
     case "every_minutes":
       return t("automation.schedule.everyMinutes", { minutes: schedule.minutes });
     case "every_hours":
+      // Every hour runs on one minute of each hour, so its hour says nothing: `매시 정각`, `매시 30분`.
+      if (schedule.hours === 1) {
+        const minute = schedule.time.slice(3);
+        return minute === "00" ? t("automation.schedule.hourly") : t("automation.schedule.hourlyAt", { minute });
+      }
       return t("automation.schedule.everyHours", { count: schedule.hours, time: schedule.time });
     case "cron":
       return t("automation.schedule.cron", { expr: schedule.expr });
     case "once":
       return t("automation.schedule.once");
+    case "wait": {
+      const aim = targetAim(schedule.target);
+      const when = aim ? waitConditionWords(aim, t) : "";
+      return t(schedule.repeat ? "automation.schedule.waitRepeat" : "automation.schedule.waitOnce", { when });
+    }
   }
 }
 
@@ -95,6 +106,11 @@ export function wallDay(unixMs: number, zone: string | undefined): string {
 }
 
 /** The wall date and time of `unixMs` in `zone`. */
+/** `00:00`: the wall time of `unixMs` in `zone`. */
+export function wallTime(unixMs: number, zone: string | undefined): string {
+  return wall(unixMs, zone).time;
+}
+
 function wall(unixMs: number, zone: string | undefined): { day: string; time: string } {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(unixMs);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((one) => one.type === type)?.value ?? "";
@@ -158,6 +174,12 @@ export function pauseReasonText(reason: AutomationPauseReason, t: Translate): st
       return t("automation.pause.machineChanged");
     case "folder_in_repository":
       return t("automation.pause.folderInRepository");
+    case "bot_deleted":
+      return t("automation.pause.botDeleted");
+    case "thread_deleted":
+      return t("automation.pause.threadDeleted");
+    case "unchecked":
+      return t("automation.pause.unchecked");
   }
 }
 
@@ -169,16 +191,29 @@ const PAUSE_CODES: Record<string, AutomationPauseReason> = {
   automation_folder_detached: "folder_detached",
   automation_machine_changed: "machine_changed",
   automation_folder_in_repository: "folder_in_repository",
+  automation_bot_deleted: "bot_deleted",
+  automation_thread_deleted: "thread_deleted",
+  automation_unchecked: "unchecked",
 };
 
-/** How a record's mark reads (B3, B16, B20, B22): ✓, ✗, –, ● or ■. */
-export type RecordTone = "ok" | "failed" | "skipped" | "running" | "stopped";
+/** How a record's mark reads (B3, B16, B20, B22): ✓, ✗, –, ● or ■; a bot automation's run whose thread asks the operator, ! (PRD bot-automation B13). */
+export type RecordTone = "ok" | "failed" | "skipped" | "running" | "stopped" | "asking";
 
 /** A record's mark and its words after the time: `✓ 12분`, `✗ 실패 · 3번 시도`, `✗ 로그인 만료`, `■ 멈춤 · 사람이 끝냄`, `– 건너뜀 · Claude 사용 한도`, `– 건너뜀 · 이전 회차 진행 중 · 12번 · 오늘 14:00–18:55`, `– 어제 10:00 ~ 오늘 08:00 · 놓침 24회 · Hide가 꺼져 있었음`. */
-export type RecordText = { tone: RecordTone; text: string };
+export type RecordText = {
+  tone: RecordTone;
+  text: string;
+  /** A bot automation's run: the thread its mark opens, absent once the thread is gone, when the mark is dimmed and opens nothing (B13). */
+  thread?: number;
+  /** The bot whose room holds that thread. */
+  bot?: string;
+  /** The run's own message in that thread, where its press opens it (round-3, automation and thread both ways). */
+  item?: number;
+  gone?: boolean;
+};
 
 /** The fields of a run its words are read from; the phone's frame carries only these, never a path, a branch, a pane or a conversation. */
-export type RunFacts = Pick<AutomationRun, "state" | "attempt" | "reason" | "started_at_unix_ms" | "ended_at_unix_ms">;
+export type RunFacts = Pick<AutomationRun, "state" | "attempt" | "reason" | "started_at_unix_ms" | "ended_at_unix_ms" | "thread">;
 /** A record as its words read it: a run's facts, a skipped time or the times missed. */
 export type AutomationRecordLike = ({ kind: "run" } & RunFacts) | Exclude<AutomationRecord, { kind: "run" }>;
 
@@ -189,7 +224,11 @@ export function recordText(record: AutomationRecordLike, now: number, zone: stri
     case "skipped": {
       const what = record.reason.kind === "previous_running"
         ? t("automation.record.skippedPrevious")
-        : t("automation.record.skippedLimit", { agent: agentProductName(record.reason.agent) });
+        : record.reason.kind === "bot_off"
+          ? t("automation.record.skippedBotOff")
+          : record.reason.kind === "seats_full"
+            ? t("automation.record.skippedSeatsFull")
+            : t("automation.record.skippedLimit", { agent: agentProductName(record.reason.agent) });
       if (!skippedFolded(record)) return { tone: "skipped", text: what };
       const span = spanText(record.at_unix_ms, record.last_unix_ms, now, zone, language, t);
       return { tone: "skipped", text: t("automation.record.skippedFolded", { what, times: record.count, span }) };
@@ -252,6 +291,11 @@ function spanText(first: number, last: number, now: number, zone: string | undef
 
 /** A run's mark and words (B16, B22, B24): its length when it finished the task, else why it did not. */
 export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate): RecordText {
+  if (run.thread) return sharedThreadRunText(run, run.thread, t);
+  // A bot automation's post that could not be placed names why (PRD bot-automation B13): the room's own words for a full line.
+  if (run.state === "failed" && run.reason && !PAUSE_CODES[run.reason] && run.attempt <= 1 && POST_REFUSALS.has(run.reason)) {
+    return { tone: "failed", text: t("automation.record.postFailed", { reason: postRefusalText(run.reason, t) }), gone: true };
+  }
   switch (run.state) {
     case "starting":
     case "running":
@@ -266,6 +310,54 @@ export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate
     case "stopped":
       // A person ended it, or the core of another machine read it and stopped it.
       return { tone: "stopped", text: run.reason === "automation_machine_changed" ? t("automation.record.stoppedMachine") : t("automation.record.stopped") };
+  }
+}
+
+/** The codes a bot automation's run ends with when its post was not placed: `desk_automation_post`'s refusals, and a Hide Bot that never started (`drive_bot_run`). */
+const POST_REFUSALS = new Set(["desk_posts_full", "desk_threads_unreadable", "desk_command_left_out", "message_size", "desk_off", "desk_not_started"]);
+
+function postRefusalText(code: string, t: Translate): string {
+  if (code === "desk_not_started") return t("automation.record.botNotStarted");
+  return code === "desk_posts_full" ? t("desk.send.desk_posts_full") : t("automationScreen.refusal.other");
+}
+
+/**
+ * The runs of an automation share its one thread (ADR 0070), whose state now is the newest one's: each run reads as it ended
+ * itself, and one that still goes as asking or working. A run from before that, which has no message of its own there (`item`),
+ * had its thread to itself and reads as the thread does; so does any whose thread is gone.
+ */
+function sharedThreadRunText(run: RunFacts, thread: AutomationRunThread, t: Translate): RecordText {
+  if (thread.state === null || thread.item === undefined) return threadRunText(thread, t);
+  switch (run.state) {
+    case "succeeded": return threadRunText({ ...thread, state: "done" }, t);
+    case "failed": return threadRunText({ ...thread, state: "stopped" }, t);
+    case "stopped": return { ...threadRunText(thread, t), tone: "stopped", text: t("automation.record.threadEnded", { thread: thread.number }) };
+    case "starting":
+    case "running": return threadRunText({ ...thread, state: thread.state === "asking" ? "asking" : "working" }, t);
+  }
+}
+
+/**
+ * A thread as a run's mark (PRD bot-automation B13, D-28): `#57 · 진행 중` grey while the bot
+ * or a session it started works or waits for a seat, `!` while it asks the operator, ✓ once all is done, ✗ when it failed; a
+ * thread no longer kept dims and opens nothing.
+ */
+export function threadRunText(thread: AutomationRunThread, t: Translate): RecordText {
+  const number = { thread: thread.number };
+  const at = { thread: thread.number, bot: thread.bot, ...(thread.item !== undefined ? { item: thread.item } : {}) };
+  switch (thread.state) {
+    case null:
+      return { tone: "skipped", text: t("automation.record.threadGone", number), gone: true };
+    case "asking":
+      return { tone: "asking", text: t("automation.record.threadAsking", number), ...at };
+    case "done":
+      return { tone: "ok", text: t("automation.record.threadDone", number), ...at };
+    case "stopped":
+      return { tone: "failed", text: t("automation.record.threadStopped", number), ...at };
+    case "thinking":
+    case "waiting":
+    case "working":
+      return { tone: "running", text: t("automation.record.threadWorking", number), ...at };
   }
 }
 

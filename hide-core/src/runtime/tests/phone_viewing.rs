@@ -41,7 +41,7 @@ fn a_phone_that_opens_a_finished_agent_reads_it_without_moving_the_desktop() {
     let focused = runtime.snapshot.focused.pane_id.clone();
 
     assert!(runtime.dispatch_json(&viewing(&["session"])));
-    assert_eq!(row(&runtime), (false, "seen".to_owned()), "확인함 on open");
+    assert_eq!(row(&runtime), (false, "seen".to_owned()), "쉬는 중 on open");
     assert!(
         persistence::load(&runtime.state_path)
             .0
@@ -208,4 +208,28 @@ fn a_phone_reads_a_device_s_agent_while_it_has_it_open() {
         unread(&runtime),
         "a turn finished after the phone closed is news"
     );
+}
+
+/// A connected phone that shows the usage has it read as a window on screen
+/// does, each profile's account included, and no longer once none does.
+#[test]
+fn a_phone_that_shows_the_usage_has_it_read_with_no_window() {
+    let mut runtime = runtime();
+    assert!(!runtime.usage_activity().shown && !runtime.reads_usage_headless());
+    let shows = |usage: bool| {
+        serde_json::to_vec(&json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "phone_viewing",
+            "payload": {"pane_ids": [], "usage": usage},
+        }))
+        .unwrap()
+    };
+    runtime.dispatch_json(&shows(true));
+    let activity = runtime.usage_activity();
+    assert!(activity.shown && activity.window_visible);
+    // What the reader's loop asks before it reads with no window attached.
+    assert!(runtime.reads_usage_headless());
+    // A list from a daemon before it names no usage: none is shown.
+    runtime.dispatch_json(&viewing(&[]));
+    assert!(!runtime.usage_activity().shown && !runtime.reads_usage_headless());
 }

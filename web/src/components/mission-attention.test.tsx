@@ -24,9 +24,9 @@ async function draw({ present, choices, criteria = [], reason = "worker_ended" }
   // A pull request GitHub reads as green whose head conflicts with main: only the PRs list's reason says so.
   const rest = { navigator: { workspaces: [{ id: "w", pull_requests: [{ number: 7, title: "", url: "", badge: "open", review: null, is_draft: false, state: "mergeable" }], agent_scope: { prs: { groups: [], rows: [{ number: 7, group: "needs_you", fold: null, reason: { kind: "conflict", base: "main", since_unix_ms: 1 }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [] }] } } }] } } as unknown as SnapshotRest;
   useShellStore.setState({ rest, connection: "live" });
-  const mission = { id: "m", workspace_id: "w", conductor: { present } } as unknown as Mission;
+  const mission = { id: "m", workspace_id: "w", conductor: { present }, nodes: [] } as unknown as Mission;
   const node = { key: "n", pr: 7, pr_state: "mergeable", external: null, criteria } as unknown as MissionNode;
-  const attention: MissionAttention = { reason, pr: null, to: "operator", since_unix_ms: 5, choices };
+  const attention: MissionAttention = { reason, pr: null, to: "operator", since_unix_ms: 5, choices, unmet_nodes: 0 };
   const sent: unknown[] = [];
   const container = document.createElement("div");
   document.body.append(container);

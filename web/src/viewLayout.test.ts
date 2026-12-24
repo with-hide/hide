@@ -5,6 +5,7 @@ import type { ViewDisplaySnapshot, ViewLayoutSnapshot, ViewNode } from "./snapsh
 import {
   RATIO_MIN,
   besideUnavailable,
+  closableViews,
   displayIdentity,
   displayMenu,
   type ExternalReveal,
@@ -46,6 +47,8 @@ function split(id: string, axis: "row" | "column", ratio: number, first: ViewNod
 function layout(root: ViewNode, limits: Partial<ViewLayoutSnapshot["limits"]> = {}): ViewLayoutSnapshot {
   return { root, active_area: "a1", limits: { areas: 6, depth: 3, displays: 64, ...limits }, display_count: 0 };
 }
+
+const all = { ids: ["d1"], unavailable: null };
 
 const body = (width: number, height = 600): Rect => ({ x: 0, y: 0, width, height });
 
@@ -188,37 +191,57 @@ describe("a display's menu", () => {
   const g = viewGeometry(tree, body(2000), SIZES);
   const desktop: ExternalReveal = { host: { label: "explorer.revealFinder" }, device: "local", node: "local" };
   const browser: ExternalReveal = { host: null, device: "local", node: "local" };
-  const ids = (displayId: string, external = desktop) => displayMenu(layout(tree), g, SIZES, displayId, external).map((entry) => entry.id);
+  const ids = (displayId: string, external = desktop) => displayMenu(layout(tree), g, SIZES, displayId, external, all).map((entry) => entry.id);
 
   it("offers Keep open only for a preview, moves only toward an area, and nothing else", () => {
-    expect(ids("d1")).toEqual(["keep_open", "split_right", "split_left", "split_up", "split_down", "move_right", "copy_path", "select_in_tree", "reveal_external", "close_view"]);
-    expect(ids("d2")).toEqual(["split_right", "split_left", "split_up", "split_down", "move_right", "copy_path", "select_in_tree", "reveal_external", "close_view"]);
-    expect(ids("d3")).toEqual(["split_right", "split_left", "split_up", "split_down", "move_left", "copy_path", "select_in_tree", "reveal_external", "close_view"]);
+    expect(ids("d1")).toEqual(["keep_open", "split_right", "split_left", "split_up", "split_down", "move_right", "copy_path", "select_in_tree", "reveal_external", "close_view", "close_all_views"]);
+    expect(ids("d2")).toEqual(["split_right", "split_left", "split_up", "split_down", "move_right", "copy_path", "select_in_tree", "reveal_external", "close_view", "close_all_views"]);
+    expect(ids("d3")).toEqual(["split_right", "split_left", "split_up", "split_down", "move_left", "copy_path", "select_in_tree", "reveal_external", "close_view", "close_all_views"]);
   });
 
   it("names the in-app select and the OS file manager apart, the second only where the host has one (issue 324)", () => {
-    const tail = (external: ExternalReveal) => displayMenu(layout(tree), g, SIZES, "d3", external).slice(-4).map((entry) => [entry.label, entry.unavailable, entry.separated ?? false]);
+    const tail = (external: ExternalReveal) => displayMenu(layout(tree), g, SIZES, "d3", external, all).slice(-5).map((entry) => [entry.label, entry.unavailable, entry.separated ?? false]);
     expect(tail(desktop)).toEqual([
       ["Copy path", null, true],
       ["Select in File Tree", null, false],
       ["Reveal in Finder", null, false],
       ["Close view", null, true],
+      ["Close all views", null, false],
     ]);
-    expect(ids("d3", browser).slice(-3)).toEqual(["copy_path", "select_in_tree", "close_view"]);
-    const remote = displayMenu(layout(tree), g, SIZES, "d3", { host: { label: "explorer.revealFileExplorer" }, device: "studio", node: "local" }).find((entry) => entry.id === "reveal_external");
+    expect(ids("d3", browser).slice(-4)).toEqual(["copy_path", "select_in_tree", "close_view", "close_all_views"]);
+    const remote = displayMenu(layout(tree), g, SIZES, "d3", { host: { label: "explorer.revealFileExplorer" }, device: "studio", node: "local" }, all).find((entry) => entry.id === "reveal_external");
     expect(remote).toMatchObject({ label: "Reveal in File Explorer", unavailable: "Only for files and folders on this computer." });
     const page = split("s1", "row", 0.5, area("a1", [display("d1", { kind: "browser", path: "", url: "https://example.invalid/" }), "d2"]), area("a2", ["d3"]));
-    expect(displayMenu(layout(page), g, SIZES, "d1", desktop).map((entry) => entry.id)).not.toContain("reveal_external");
-    expect(displayMenu(layout(page), g, SIZES, "d1", desktop).map((entry) => entry.id)).not.toContain("select_in_tree");
+    expect(displayMenu(layout(page), g, SIZES, "d1", desktop, all).map((entry) => entry.id)).not.toContain("reveal_external");
+    expect(displayMenu(layout(page), g, SIZES, "d1", desktop, all).map((entry) => entry.id)).not.toContain("select_in_tree");
   });
 
   it("disables what cannot land with its reason", () => {
-    const menu = displayMenu(layout(tree), g, SIZES, "d3", desktop);
+    const menu = displayMenu(layout(tree), g, SIZES, "d3", desktop, all);
     expect(menu.find((entry) => entry.id === "split_right")?.unavailable).toBe("This is the only view in its area.");
     const gone = split("s1", "row", 0.5, area("a1", [display("d1", { state: "unavailable", reason: "No such file" }), "d2"]), area("a2", ["d3"]));
-    const goneMenu = displayMenu(layout(gone), g, SIZES, "d1", desktop);
+    const goneMenu = displayMenu(layout(gone), g, SIZES, "d1", desktop, all);
     expect(goneMenu.find((entry) => entry.id === "select_in_tree")?.unavailable).toBe("The file is unavailable");
     expect(goneMenu.find((entry) => entry.id === "reveal_external")?.unavailable).toBe("The file is unavailable");
+  });
+});
+
+describe("Close all views", () => {
+  const summary = display("s1", { kind: "card", path: "", tab_id: null, card: { kind: "automation_run", automation: "auto-1", run: 1 } });
+  const page = display("p1", { kind: "browser", path: "", tab_id: null });
+  const unsaved = (one: ViewDisplaySnapshot) => one.id === "draft";
+
+  it("takes every tab of the strip but a fixed card and a document with unsaved changes", () => {
+    expect(closableViews([summary, display("a"), page, display("draft")], unsaved)).toEqual({ ids: ["a", "p1"], unavailable: null });
+  });
+
+  it("is drawn unavailable with the reason when nothing in the strip can close", () => {
+    expect(closableViews([summary, display("draft")], unsaved)).toEqual({ ids: [], unavailable: "Every view here has unsaved changes. Close them one at a time." });
+    const fixed = closableViews([summary], unsaved);
+    expect(fixed).toEqual({ ids: [], unavailable: "A run's summary stays open." });
+    const root = area("a1", [summary]);
+    const menu = displayMenu(layout(root), viewGeometry(root, body(1000), SIZES), SIZES, "s1", { host: null, device: "local", node: "local" }, fixed);
+    expect(menu.find((entry) => entry.id === "close_all_views")?.unavailable).toBe("A run's summary stays open.");
   });
 });
 
@@ -288,16 +311,16 @@ describe("where a display's place and the keyboard go", () => {
     const request = { workspace: here, browserOpen: "follow:1" };
     const shown = layout(area("a1", ["a", "page"]));
     shown.root = { area: { id: "a1", active: "page", displays: [display("a"), display("page", { kind: "browser", path: "" })] } };
-    const answered = [{ request_id: "follow:1", ok: true, display_id: "page" }];
+    const answered = [{ request_id: "follow:1", ok: true, display_id: "page", message: null, device_id: null, path: null }];
     expect(focusRequestArrived(request, here, shown)).toBe(false);
-    expect(focusRequestArrived(request, here, shown, [{ request_id: "follow:0", ok: true, display_id: "page" }])).toBe(false);
+    expect(focusRequestArrived(request, here, shown, [{ request_id: "follow:0", ok: true, display_id: "page", message: null, device_id: null, path: null }])).toBe(false);
     expect(focusRequestArrived(request, here, shown, answered)).toBe(true);
     expect(focusRequestArrived(request, "mini\u0000/repo", shown, answered)).toBe(false);
     // Not yet the active view, or refused: the keyboard stays where it is.
     const behind = layout(area("a1", ["a", "page"]));
     behind.root = { area: { id: "a1", active: "a", displays: [display("a"), display("page", { kind: "browser", path: "" })] } };
     expect(focusRequestArrived(request, here, behind, answered)).toBe(false);
-    expect(focusRequestArrived(request, here, shown, [{ request_id: "follow:1", ok: false, display_id: null }])).toBe(false);
+    expect(focusRequestArrived(request, here, shown, [{ request_id: "follow:1", ok: false, display_id: null, message: null, device_id: null, path: null }])).toBe(false);
   });
 
   it("follows an opened card once it is in front of the active area, on whichever Workspace's desk the core put it", () => {
@@ -435,9 +458,9 @@ describe("a run's summary card is fixed on its desk", () => {
   });
 
   it("offers no close, keep open, split or move in its menu, while another tab keeps them", () => {
-    const fixedMenu = ids(displayMenu(layout(root), viewGeometry(root, body(1000), SIZES), SIZES, "s1", external));
+    const fixedMenu = ids(displayMenu(layout(root), viewGeometry(root, body(1000), SIZES), SIZES, "s1", external, all));
     for (const gone of ["close_view", "keep_open", "split_right", "split_down", "move_right", "move_left"]) expect(fixedMenu).not.toContain(gone);
-    const ordinary = ids(displayMenu(layout(root), viewGeometry(root, body(1000), SIZES), SIZES, "a", external));
+    const ordinary = ids(displayMenu(layout(root), viewGeometry(root, body(1000), SIZES), SIZES, "a", external, all));
     expect(ordinary).toContain("close_view");
   });
 });

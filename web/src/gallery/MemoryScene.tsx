@@ -11,6 +11,7 @@ import { Lane } from "../Tools";
 import { useUiStore } from "../ui";
 import type { LaneFrame, LaneSizes, WorkspaceView } from "../workspace";
 import { hideAiSceneProject } from "./HideAiScene";
+import { blankWorkspaceView } from "../blankRows";
 
 export const MEMORY_SCENE_STATES = ["workspace", "correction", "off", "ai_not_ready", "analyzing", "empty", "unreadable", "forgotten", "verifying", "reconsent", "checking", "check_budget_exhausted", "evicted", "full", "upkeep"] as const;
 export type MemorySceneState = (typeof MEMORY_SCENE_STATES)[number];
@@ -29,14 +30,14 @@ export function memorySceneParams(params: URLSearchParams): MemorySceneParams {
 
 const MINUTE = 60_000;
 const row = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
-  number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: Date.now() - ago, verifying: false, promotion,
+  number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: Date.now() - ago, verifying: false, promotion, stale: false,
 });
 const ROWS: MemoryRow[] = [
   row(17, "스크린샷이 큰 세션을 읽다 막히면 종 알림이 멈추므로, 먼저 tool_result 크기를 확인한다", "lesson", 0, 0, 1, 60 * MINUTE),
-  row(7, "앱 교체는 운영자가 요청할 때만 한다", "rule", 6, 4, 2, 5 * 1440 * MINUTE, { state: "running", agent: { name: "memory-promote-m7", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null }),
-  row(9, "라이선스는 FCL로 바꾸고 저장소는 공개로 둔다", "decision", 3, 2, 2, 3 * 1440 * MINUTE, { state: "pr_open", agent: null, pr_number: 924, target_path: null, github_failure: null }),
-  row(10, "릴리스 노트는 운영자가 확인한 뒤 올린다", "rule", 2, 1, 1, 2 * 1440 * MINUTE, { state: "unconfirmed", agent: null, pr_number: null, target_path: null, github_failure: "not_logged_in" }),
-  row(8, "하위 작업은 hide agent spawn --parent here로 띄운다", "rule", 7, 5, 1, 6 * 1440 * MINUTE, { state: "merged", agent: null, pr_number: 921, target_path: "AGENTS.md", github_failure: null }),
+  row(7, "앱 교체는 운영자가 요청할 때만 한다", "rule", 6, 4, 2, 5 * 1440 * MINUTE, { state: "running", agent: { name: "memory-promote-m7", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
+  row(9, "라이선스는 FCL로 바꾸고 저장소는 공개로 둔다", "decision", 3, 2, 2, 3 * 1440 * MINUTE, { state: "pr_open", agent: null, pr_number: 924, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
+  row(10, "릴리스 노트는 운영자가 확인한 뒤 올린다", "rule", 2, 1, 1, 2 * 1440 * MINUTE, { state: "unconfirmed", agent: null, pr_number: null, target_path: null, github_failure: "not_logged_in", started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
+  row(8, "하위 작업은 hide agent spawn --parent here로 띄운다", "rule", 7, 5, 1, 6 * 1440 * MINUTE, { state: "merged", agent: null, pr_number: 921, target_path: "AGENTS.md", github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
   row(12, "nextest 0.9.145 미만은 macOS에서 가짜 LEAK를 낸다", "lesson", 2, 1, 1, 12 * MINUTE),
   row(3, "Rust 검증은 scripts/verify-cargo.sh로만 돌린다", "rule", 9, 12, 3, 1440 * MINUTE),
   row(5, "커밋 메시지에 도구 이름을 넣지 않는다", "rule", 6, 4, 2, 4 * 1440 * MINUTE),
@@ -50,13 +51,13 @@ const EXPANDED: ProjectMemory["expanded"] = {
     { provider_label: "Claude Code", at_unix_ms: Date.now() - 1440 * MINUTE, human: true },
     { provider_label: "Codex", at_unix_ms: Date.now() - 3 * 1440 * MINUTE, human: false },
   ],
-  previous: { body: "0.9.132 미만 nextest는 macOS에서 가짜 LEAK를 낸다.", changed_at_unix_ms: Date.now() - 12 * MINUTE },
+  previous: { body: "0.9.132 미만 nextest는 macOS에서 가짜 LEAK를 낸다.", changed_at_unix_ms: Date.now() - 12 * MINUTE }, changes: [],
 };
 
 export function memorySceneProject(state: MemorySceneState): ProjectMemory {
   const base: ProjectMemory = {
     workspace_id: "herdr-ide", unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
-    rows: ROWS, questions: [], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null,
+    rows: ROWS, questions: [], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
   };
   switch (state) {
     case "workspace":
@@ -97,9 +98,9 @@ export function memorySceneProject(state: MemorySceneState): ProjectMemory {
 }
 
 /** The lane open on the Hide AI tool (lane id `memory`), the scene's width wide. */
-const VIEW: WorkspaceView = { device_id: "local", path: "/projects/herdr-ide", open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "memory", document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
+const VIEW: WorkspaceView = { ...blankWorkspaceView(), device_id: "local", path: "/projects/herdr-ide", open: true, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: "memory", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
 const FRAME: LaneFrame = { mode: "overlay", agents: 0, width: 0, view: null, tool: { field: "panel_width", width: 0, min: 360 }, stacked: false };
-const SIZES: LaneSizes = { agentMin: 480, viewMin: 360, viewIdeal: 520, lanePage: 900, explorerMin: 180, explorerIdeal: 240, panelMin: 360, panelIdeal: 400, divider: 8 };
+const SIZES: LaneSizes = { agentMin: 480, viewMin: 360, viewIdeal: 520, lanePage: 900, panelMin: 360, panelIdeal: 400, divider: 8 };
 
 export function MemoryScene({ theme, state, width, language }: MemorySceneParams) {
   const actions = useMemo(() => createActions((event) => {
@@ -107,7 +108,7 @@ export function MemoryScene({ theme, state, width, language }: MemorySceneParams
       const project = useShellStore.getState().memory?.project;
       if (!project) return false;
       const card = project.rows.find((row) => row.number === event.payload.number);
-      useShellStore.setState({ memory: { project: { ...project, expanded: card ? { number: card.number, body: card.body_preview ?? card.title, cited_paths: [], sources: [], previous: null } : null } } });
+      useShellStore.setState({ memory: { project: { ...project, expanded: card ? { number: card.number, body: card.body_preview ?? card.title, cited_paths: [], sources: [], previous: null, changes: [] } : null } } });
     }
     return true;
   }), []);

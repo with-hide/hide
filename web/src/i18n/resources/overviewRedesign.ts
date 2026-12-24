@@ -2,6 +2,16 @@ import type { Catalogs } from "../schema";
 
 const words = {
   "overviewRedesign.work": ["Work", "작업", "作業", "工作"],
+  "overviewRedesign.prs": ["PRs", "PR", "PR", "PR"],
+  "overviewRedesign.prsOpenCount": ["{{count}} open", "열린 것 {{count}}", "オープン {{count}}", "打开 {{count}}"],
+  "overviewRedesign.prsProjectOpenCount": ["{{project}} · {{count}} open", "{{project}} · 열린 것 {{count}}", "{{project}} · オープン {{count}}", "{{project}} · 打开 {{count}}"],
+  "overviewRedesign.prsFilter": ["Filter pull requests", "PR 필터", "PR フィルター", "筛选 PR"],
+  "overviewRedesign.prsChip.review": ["Waiting for review", "리뷰 기다림", "レビュー待ち", "等待审查"],
+  "overviewRedesign.prsChip.agent": ["Opened by agents", "에이전트가 연 것", "エージェントが作成", "智能体打开"],
+  "overviewRedesign.prsChip.other": ["Others", "다른 사람", "ほかの人", "其他人"],
+  "overviewRedesign.prsChip.all": ["All", "전체", "すべて", "全部"],
+  "overviewRedesign.prsEmptyFilter": ["No open pull requests in this filter", "이 조건에 맞는 열린 PR이 없어요", "この条件に合うオープンな PR はありません", "没有符合此筛选条件的打开 PR"],
+  "overviewRedesign.prsShowAll": ["Show all", "전체 보기", "すべて表示", "显示全部"],
   "overviewRedesign.history": ["History", "기록", "履歴", "记录"],
   "overviewRedesign.projectHome": ["Project home", "프로젝트 홈", "プロジェクトホーム", "项目主页"],
   "overviewRedesign.checkouts": ["Checkouts", "체크아웃", "チェックアウト", "检出"],

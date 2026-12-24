@@ -7,7 +7,7 @@ import type { StartTarget, StartTargets } from "./startTargets";
 const NOW = 1_800_000_000_000;
 
 function wire(id: string, fields: Partial<AgentProfileWire> = {}): AgentProfileWire {
-  return { id, kind: "claude-code", name: id, account: `/accounts/${id}`, program: null, env_keys: [], version: 1, install: "own", folder: `/accounts/${id}`, hook: null, skill: null, startable: true, ...fields };
+  return { id, kind: "claude-code", name: id, account: `/accounts/${id}`, program: null, env_keys: [], version: 1, install: "own", folder: `/accounts/${id}`, hook: null, skill: null, startable: true, login: null, ...fields };
 }
 
 function weekly(used: number): LimitCell {

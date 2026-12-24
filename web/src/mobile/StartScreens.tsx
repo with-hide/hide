@@ -11,7 +11,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { appHost } from "./appHost";
 import { relayReady } from "./relayRuntime";
-import { isScanRefusal, scanInApp, WebScanner, type ScanError } from "./ScanQr";
+import { isScannerFailure, isScanRefusal, scanInApp, WebScanner, type ScanError } from "./ScanQr";
 import { AboutSection, DisplaySection, ROW_INSET, Section } from "./SettingsParts";
 
 /** One numbered step: a bold title with an optional line under it, or, `plain`, one sentence in the body's weight. */
@@ -20,8 +20,8 @@ function Step({ n, title, plain, children }: { n: number; title: string; plain?:
     <li className="flex gap-md">
       <span aria-hidden="true" className="grid size-(--size-icon-lg) shrink-0 place-items-center rounded-full bg-muted text-body font-semibold text-muted-foreground">{n}</span>
       <div className="flex min-w-0 flex-col">
-        <b className={plain ? "break-keep text-subhead font-normal text-subtle-foreground wrap-anywhere" : "break-keep text-subhead font-semibold wrap-anywhere"}>{title}</b>
-        {children ? <span className="break-keep text-body text-muted-foreground wrap-anywhere">{children}</span> : null}
+        <b className={plain ? "break-keep text-subhead font-normal text-subtle-foreground" : "break-keep text-subhead font-semibold"}>{title}</b>
+        {children ? <span className="break-keep text-body text-muted-foreground">{children}</span> : null}
       </div>
     </li>
   );
@@ -42,11 +42,14 @@ export type StartError = ScanError | "storage" | "loadError" | "limit";
 
 /**
  * The QR scan as the screen's one big button, with why the last try gave no pairing on one warning line above it (a
- * `mobile.relay.*` key); after a code was read and refused the button reads 다시 스캔.
+ * `mobile.relay.*` key); after a code was read and refused the button reads 다시 스캔. On a screen with the paste row
+ * (`paste`), a scanner that did not open also says the link can be pasted there.
  */
-function ScanButton({ t, error, onScan }: { t: TFunction; error: StartError | null; onScan: () => void }) {
+function ScanButton({ t, error, onScan, paste }: { t: TFunction; error: StartError | null; onScan: () => void; paste?: boolean }) {
   return <>
-    {error ? <p role="alert" className="break-keep pb-md text-center text-body text-warning wrap-anywhere" data-phone-scan-error={error}>{t(`mobile.relay.${error}`)}</p> : null}
+    {error ? <p role="alert" className="break-keep pb-md text-center text-body text-warning" data-phone-scan-error={error}>
+      {t(`mobile.relay.${error}`)}{paste && isScannerFailure(error) ? <> {t("mobile.relay.scannerPaste")}</> : null}
+    </p> : null}
     <Button className="min-h-(--size-touch-target) gap-sm text-subhead" data-phone-scan="true" onClick={onScan}>
       <QrCodeIcon aria-hidden="true" className="size-(--size-icon)" />{t(isScanRefusal(error) ? "mobile.relay.scanAgain" : "mobile.relay.scan")}
     </Button>
@@ -105,8 +108,8 @@ export function AddScreen({ t, full, onBack, onPair }: { t: TFunction; full: boo
         <Step n={3} plain title={t("mobile.add.step3")} />
       </ol>
       <div className="min-h-xl flex-1" />
-      {full ? <p role="status" className="break-keep pb-md text-body text-muted-foreground wrap-anywhere" data-phone-add-full="true">{t("mobile.relay.limit")}</p> : null}
-      <ScanButton t={t} error={error} onScan={() => {
+      {full ? <p role="status" className="break-keep pb-md text-body text-muted-foreground" data-phone-add-full="true">{t("mobile.relay.limit")}</p> : null}
+      <ScanButton t={t} error={error} paste onScan={() => {
         setError(null);
         if (appHost()) void scanInApp(t, onPair, setError);
         else setCamera(true);
@@ -122,7 +125,7 @@ export function AddScreen({ t, full, onBack, onPair }: { t: TFunction; full: boo
           {t("mobile.relay.paste")}
         </Button>
       )}
-      <p className="break-keep pt-sm pb-lg text-center text-caption text-muted-foreground wrap-anywhere" data-phone-add-server="true">{t("mobile.add.server")}</p>
+      <p className="break-keep pt-sm pb-lg text-center text-caption text-muted-foreground" data-phone-add-server="true">{t("mobile.add.server")}</p>
     </main>
   );
 }
@@ -138,7 +141,7 @@ export function StartSettings({ t, onBack }: { t: TFunction; onBack: () => void 
         <h1 className="text-headline font-semibold">{t("mobile.settings.title")}</h1>
       </header>
       <Section title={t("mobile.settings.computers")} data-phone-settings-section="computers">
-        <p className={`break-keep py-sm text-body text-muted-foreground wrap-anywhere ${ROW_INSET}`}>{t("mobile.first.noComputers")}</p>
+        <p className={`break-keep py-sm text-body text-muted-foreground ${ROW_INSET}`}>{t("mobile.first.noComputers")}</p>
       </Section>
       <DisplaySection t={t} follows="phone" />
       <AboutSection t={t} />

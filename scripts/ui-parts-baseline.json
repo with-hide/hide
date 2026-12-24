@@ -27,7 +27,7 @@
     "button": 1
   },
   "web/src/FirstRunWizard.tsx": {
-    "button": 4
+    "button": 3
   },
   "web/src/HideAiSettings.tsx": {
     "button": 1
@@ -100,9 +100,6 @@
   "web/src/PrLinks.tsx": {
     "button": 2
   },
-  "web/src/PrList.tsx": {
-    "button": 4
-  },
   "web/src/ProjectDetail.tsx": {
     "button": 1
   },
@@ -137,7 +134,7 @@
     "button": 2
   },
   "web/src/ViewComments.tsx": {
-    "button": 3,
+    "button": 2,
     "textarea": 1
   },
   "web/src/WorkspaceScreen.tsx": {
@@ -198,7 +195,7 @@
     "button": 4
   },
   "web/src/practice/PracticeCoach.tsx": {
-    "button": 11
+    "button": 9
   },
   "web/src/settings/PartialChip.tsx": {
     "button": 1

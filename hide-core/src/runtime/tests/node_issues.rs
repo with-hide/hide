@@ -12,7 +12,9 @@ use super::device_catalog::{engine_workspace, session};
 use super::device_worktrees::git;
 use super::documents::FakeDevice;
 use super::*;
+use crate::model::{ReadPhase, RequestPhase, WritePhase};
 use crate::node_access::{LinkAnswer, LinkError, NodeLink};
+use crate::worktree_cleanup::{CleanupOutcome, CleanupResultCode, DiskCleanupPhase};
 use hide_node_link::protocol::Call;
 
 const NODE: &str = "macbook-node";
@@ -414,7 +416,7 @@ fn a_local_issue_key_is_applied_only_to_the_project_the_request_names() {
     );
     let runtime = shared.lock().unwrap();
     let update = runtime.snapshot.issue_work.update.clone().unwrap();
-    assert_eq!(update.phase, "failed");
+    assert_eq!(update.phase, RequestPhase::Failed);
     let store = runtime.local_issues.as_ref().unwrap();
     assert_eq!(
         store.issue(None, "/elsewhere", 3).unwrap().title,
@@ -429,7 +431,7 @@ fn a_local_issue_key_is_applied_only_to_the_project_the_request_names() {
     let runtime = shared.lock().unwrap();
     assert_eq!(
         runtime.snapshot.issue_work.update.as_ref().unwrap().phase,
-        "ready"
+        RequestPhase::Ready
     );
     let store = runtime.local_issues.as_ref().unwrap();
     assert_eq!(
@@ -493,7 +495,7 @@ fn same_path_memo_details_stay_with_the_requested_device() {
         let runtime = shared.lock().unwrap();
         let detail = runtime.snapshot.issue_work.detail.as_ref().unwrap();
         assert!(detail.matches(workspace_id, device_id, &key));
-        assert_eq!(detail.phase, "ready");
+        assert_eq!(detail.phase, ReadPhase::Ready);
         assert_eq!(detail.body.as_deref(), Some(body));
     }
 
@@ -517,7 +519,7 @@ fn same_path_memo_details_stay_with_the_requested_device() {
     ));
     let detail = runtime.snapshot.issue_work.detail.as_ref().unwrap();
     assert!(detail.matches(&node_workspace, NODE, &key));
-    assert_eq!(detail.phase, "reading");
+    assert_eq!(detail.phase, ReadPhase::Reading);
     assert_eq!(detail.body, None);
     assert!(runtime.ingest_issue_detail(
         &node_workspace,
@@ -755,7 +757,7 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
                 .issue_work
                 .origins
                 .iter()
-                .any(|origin| origin.matches(owner) && origin.phase == "ready")
+                .any(|origin| origin.matches(owner) && origin.phase == ReadPhase::Ready)
         });
     }
     let assert_origins = |runtime: &Runtime| {
@@ -810,7 +812,7 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
                 .issue_work
                 .origins
                 .iter()
-                .any(|origin| origin.matches(&a) && origin.phase == "ready")
+                .any(|origin| origin.matches(&a) && origin.phase == ReadPhase::Ready)
         },
     );
     {
@@ -848,9 +850,9 @@ fn same_path_memo_origins_and_undo_stay_with_the_admitted_device() {
                 &undo.workspace_id,
                 &undo.device_id,
                 &undo.task_key,
-                undo.phase.as_str()
+                undo.phase
             ),
-            (&b.workspace_id, &b.device_id, &key, "done")
+            (&b.workspace_id, &b.device_id, &key, WritePhase::Done)
         );
         assert_eq!(runtime.snapshot.issue_work.origins.len(), 1);
         let origin = &runtime.snapshot.issue_work.origins[0];
@@ -1956,7 +1958,7 @@ fn a_node_s_merged_worktree_is_removed_on_the_node_and_a_changed_one_is_refused(
                 let Some(review) = runtime
                     .cleanup
                     .clone()
-                    .filter(|review| record.is_none() && review.phase == "review")
+                    .filter(|review| record.is_none() && review.phase == DiskCleanupPhase::Review)
                 else {
                     return;
                 };
@@ -1980,7 +1982,7 @@ fn a_node_s_merged_worktree_is_removed_on_the_node_and_a_changed_one_is_refused(
     );
     wait_for("the review's answer", || pressed.lock().unwrap().is_some());
     let (review, shown, accepted) = pressed.lock().unwrap().take().unwrap();
-    assert_eq!(review.phase, "review", "{review:?}");
+    assert_eq!(review.phase, DiskCleanupPhase::Review, "{review:?}");
     // Named as the node's rows spell the project, the key its facts are under.
     assert_eq!(review.repository_root, repo.root);
     let eligible = |path: &str| {
@@ -2004,16 +2006,22 @@ fn a_node_s_merged_worktree_is_removed_on_the_node_and_a_changed_one_is_refused(
         runtime
             .cleanup
             .as_ref()
-            .is_some_and(|run| run.phase == "complete")
+            .is_some_and(|run| run.phase == DiskCleanupPhase::Complete)
     });
     let run = shared.lock().unwrap().cleanup.clone().unwrap();
     let result = |path: &str| {
         let row = run.rows.iter().find(|row| row.path == path).unwrap();
-        (row.result.as_deref(), row.result_code)
+        (row.result, row.result_code)
     };
-    assert_eq!(result(&repo.linked), (Some("removed"), None));
+    assert_eq!(result(&repo.linked), (Some(CleanupOutcome::Removed), None));
     assert!(!Path::new(&repo.linked).exists());
-    assert_eq!(result(&changed), (Some("skipped"), Some("dirty")));
+    assert_eq!(
+        result(&changed),
+        (
+            Some(CleanupOutcome::Skipped),
+            Some(CleanupResultCode::Dirty)
+        )
+    );
     assert!(Path::new(&changed).join("notes.txt").exists());
     assert!(
         own.calls.lock().unwrap().is_empty(),
@@ -2285,7 +2293,7 @@ fn pr_link(shared: &SharedRuntime) -> crate::model::PrLinkSnapshot {
             .pr_work
             .link
             .as_ref()
-            .is_some_and(|link| link.phase != "working")
+            .is_some_and(|link| link.phase != RequestPhase::Working)
     });
     shared
         .lock()
@@ -2327,7 +2335,7 @@ fn a_node_pull_request_links_its_github_issue_on_the_node_and_closes_it_by_name(
             "issue_key": "github:acme/app#12"}),
     );
     let link = pr_link(&shared);
-    assert_eq!(link.phase, "ready", "{:?}", link.failure);
+    assert_eq!(link.phase, RequestPhase::Ready, "{:?}", link.failure);
     let calls = own.gh_calls();
     assert!(
         calls
@@ -2392,8 +2400,8 @@ fn a_node_pull_request_s_new_local_issue_is_made_under_the_node() {
     );
     let link = pr_link(&shared);
     assert_eq!(
-        (link.phase.as_str(), link.issue_id.as_deref(), link.created),
-        ("ready", Some("L-5"), true),
+        (link.phase, link.issue_id.as_deref(), link.created),
+        (RequestPhase::Ready, Some("L-5"), true),
         "{:?}",
         link.failure
     );
@@ -2457,12 +2465,12 @@ fn a_node_pull_request_is_handed_to_an_agent_on_the_node() {
             .pr_work
             .feedback
             .as_ref()
-            .is_some_and(|feedback| feedback.phase != "reading")
+            .is_some_and(|feedback| feedback.phase != ReadPhase::Reading)
     });
     let feedback = shared.lock().unwrap().snapshot.pr_work.feedback.clone();
     assert_eq!(
-        feedback.as_ref().map(|feedback| feedback.phase.as_str()),
-        Some("ready"),
+        feedback.as_ref().map(|feedback| feedback.phase),
+        Some(ReadPhase::Ready),
         "{feedback:?}"
     );
     let (cwd, repository, args) = own.gh_calls().remove(0);
@@ -2862,7 +2870,7 @@ fn a_cleanup_on_another_project_takes_a_node_project_s_review_off_its_rows() {
             && runtime
                 .cleanup
                 .as_ref()
-                .is_some_and(|review| review.phase != "loading")
+                .is_some_and(|review| review.phase != DiskCleanupPhase::Loading)
     });
     let mut runtime = shared.lock().unwrap();
     assert!(node_project(&runtime).unwrap().cleanup.is_some());
@@ -2938,7 +2946,7 @@ fn a_node_cleanup_says_why_github_cannot_prove_a_merge() {
         runtime
             .cleanup
             .as_ref()
-            .is_some_and(|review| review.phase != "loading")
+            .is_some_and(|review| review.phase != DiskCleanupPhase::Loading)
     });
     let review = shared.lock().unwrap().cleanup.clone().unwrap();
     let row = review
@@ -3108,4 +3116,265 @@ fn confirmed_override_names_remote_search_and_auto_source_before_a_provider_repl
     let (targets, _) = runtime.github_search_targets();
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].repository.as_deref(), Some("example/override"));
+}
+
+#[test]
+fn a_mission_spawn_reads_only_its_unlisted_device_folder_without_a_window() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(Some("https://github.com/acme/app.git"), "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    ingest_node_pull_request(&mut runtime, &repo);
+    let now = std::time::Instant::now();
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+    let folder = "/work/unlisted";
+    let origin = || Some("https://github.com/acme/project.git".to_owned());
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, folder, origin()),
+        FolderRead::Unread
+    );
+    let request = runtime
+        .github_background_request(Some(NODE), now)
+        .expect("the spawn must reach the code host with no renderer");
+    assert_eq!(request.projects.len(), 1);
+    assert_eq!(request.projects[0].root, std::path::Path::new(folder));
+    assert_eq!(
+        request.projects[0]
+            .place
+            .as_place()
+            .and_then(crate::code_host::Place::stored_name)
+            .as_deref(),
+        Some("acme/project")
+    );
+    runtime.ingest_device_github(
+        NODE,
+        &request,
+        super::missions::repository_read(folder, Some("R_3")),
+    );
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, folder, origin()),
+        FolderRead::Id("R_3".into())
+    );
+    // An unrelated listed project's last answer survives the partial read.
+    assert!(runtime.github_project_on(NODE, &repo.root).is_some());
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+}
+
+#[test]
+fn a_windowless_device_spawn_retries_a_failed_read_at_the_host_clock() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(None, "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    let root = "/work/unlisted";
+    let spawn = |runtime: &mut Runtime| {
+        runtime.read_spawn_folder(
+            NODE,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        )
+    };
+    assert_eq!(spawn(&mut runtime), FolderRead::Unread);
+    let now = std::time::Instant::now();
+    let first = runtime.github_background_request(Some(NODE), now).unwrap();
+    let mut failed = super::missions::repository_read(root, None);
+    failed.projects[0].pull_requests_read = false;
+    failed.projects[0].status.failure_category =
+        Some(hide_node_link::gh::GithubFailureCategory::NetworkOrRateLimit);
+    runtime.ingest_device_github(NODE, &first, failed);
+    assert!(matches!(spawn(&mut runtime), FolderRead::Failed(_)));
+    let after = |seconds| now + Duration::from_secs(seconds);
+    assert_eq!(
+        runtime
+            .github_background_request(Some(NODE), after(29))
+            .unwrap(),
+        first
+    );
+    let retry = runtime
+        .github_background_request(Some(NODE), after(30))
+        .unwrap();
+    assert_ne!(retry.projects[0].generation, first.projects[0].generation);
+    runtime.ingest_device_github(
+        NODE,
+        &retry,
+        super::missions::repository_read(root, Some("R_3")),
+    );
+    assert_eq!(spawn(&mut runtime), FolderRead::Id("R_3".into()));
+    assert!(
+        runtime
+            .github_background_request(Some(NODE), after(600))
+            .is_none()
+    );
+}
+
+/// Enough unrelated listed projects to fill the host's entire read before
+/// the requested clone in path order.
+pub(super) fn fill_device_project_limit(runtime: &mut Runtime, device: &str) {
+    for i in 0..64 {
+        let path = format!("/0{i:02}");
+        runtime
+            .device_worktrees
+            .get_mut(device)
+            .unwrap()
+            .projects
+            .insert(
+                path.clone(),
+                crate::model::ProjectWorktreesSnapshot {
+                    root_path: path,
+                    repository: Some(format!("acme/app{i}")),
+                    ..Default::default()
+                },
+            );
+    }
+}
+
+#[test]
+fn a_windowless_device_spawn_gets_a_slot_before_unrelated_projects_at_the_limit() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(None, "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    fill_device_project_limit(&mut runtime, NODE);
+    let now = std::time::Instant::now();
+    let root = "/z";
+    runtime.read_spawn_folder(
+        NODE,
+        root,
+        Some("https://github.com/acme/project.git".into()),
+    );
+    let request = runtime
+        .github_background_request(Some(NODE), now)
+        .expect("the named clone gets a slot");
+    assert_eq!(request.projects.len(), 1);
+    assert_eq!(request.projects[0].root, Path::new(root));
+    assert_eq!(runtime.device_github_request(NODE, now).projects.len(), 64);
+    runtime.ingest_device_github(
+        NODE,
+        &request,
+        super::missions::repository_read(root, Some("R_3")),
+    );
+    assert_eq!(
+        runtime.mission_folder_read(NODE, root),
+        FolderRead::Id("R_3".into())
+    );
+
+    // A different partial answer lands before the caller can retry. The
+    // poll no longer needs /z, but the spawn and bind still need its id.
+    runtime.read_spawn_folder(NODE, "/y", Some("https://github.com/acme/other.git".into()));
+    let other = runtime.github_background_request(Some(NODE), now).unwrap();
+    assert_eq!(other.projects.len(), 1);
+    assert_eq!(other.projects[0].root, Path::new("/y"));
+    runtime.ingest_device_github(
+        NODE,
+        &other,
+        super::missions::repository_read("/y", Some("R_4")),
+    );
+    assert!(runtime.github_project_on(NODE, root).is_none());
+    assert_eq!(
+        runtime.read_spawn_folder(
+            NODE,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        ),
+        FolderRead::Id("R_3".into())
+    );
+    assert_eq!(runtime.device_root_of(NODE, root), Some(root));
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, root, Some("https://github.com/acme/fork.git".into())),
+        FolderRead::Unread
+    );
+    assert_eq!(runtime.mission_folder_read(NODE, root), FolderRead::Unread);
+}
+
+#[test]
+fn a_windowless_device_spawn_is_answered_by_the_remote_coordinator() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(None, "feature");
+    let login = Recording::of(None);
+    *login.gh_stdout.lock().unwrap() = Some("[]".into());
+    *login.gh_answers.lock().unwrap() = vec![
+        ("--version", "gh version 2.82.0 (2026-02-02)".into()),
+        ("auth status", "github.com\n  ✓ Logged in to github.com account example-user".into()),
+        ("api user", "example-user".into()),
+        ("repo view", r#"{"nameWithOwner":"acme/project","id":"R_3","visibility":"PRIVATE","defaultBranchRef":{"name":"main"}}"#.into()),
+    ];
+    let engine = FakeEngine::start(|method, _| match method {
+        "session" => reply(fake::session(serde_json::json!({}))),
+        _ => unanswered("no other session work"),
+    });
+    let shared = node_runtime_with(
+        &repo,
+        FakeDevice::new(),
+        login.clone(),
+        Default::default(),
+        engine.engine(),
+        vec![
+            engine_workspace(NODE, "w1", &repo.root, &[("t1", &repo.root)]),
+            engine_workspace(NODE, "w2", &repo.linked, &[("t2", &repo.linked)]),
+        ],
+    );
+    let root = "/work/unlisted";
+    let spawn = |runtime: &mut Runtime| {
+        runtime.read_spawn_folder(
+            NODE,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        )
+    };
+    {
+        let mut runtime = shared.lock().unwrap();
+        assert!(runtime.remote_coordinator_is_current(NODE, &engine.engine()));
+        runtime.ui_attached = false;
+        assert_eq!(spawn(&mut runtime), FolderRead::Unread);
+    }
+    let context = crate::session_sync::SessionSyncContext::remote(
+        NODE,
+        "device",
+        engine.engine(),
+        shared.weak(),
+        ChangeNotifier::noop(),
+        login.clone(),
+    );
+    let _coordinator = crate::session_sync::spawn(context, None).unwrap();
+    wait_for("a remote session read", || {
+        engine.methods().contains(&"session")
+    });
+    wait_for(
+        "the windowless remote coordinator to ask for the repository",
+        || !login.gh_calls().is_empty(),
+    );
+    wait(
+        &shared,
+        "the remote coordinator to publish the clone identity without a window",
+        |runtime| runtime.mission_folder_read(NODE, root) != FolderRead::Unread,
+    );
+    assert!(
+        login
+            .gh_calls()
+            .iter()
+            .any(|(_, name, args)| name.as_deref() == Some("acme/project")
+                && args.starts_with(&["repo".into(), "view".into()])),
+        "{:?}",
+        login.gh_calls()
+    );
+    assert_eq!(
+        spawn(&mut shared.lock().unwrap()),
+        FolderRead::Id("R_3".into())
+    );
 }

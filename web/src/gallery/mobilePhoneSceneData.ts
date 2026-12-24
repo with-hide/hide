@@ -3,11 +3,18 @@
 // Names, places and counts are fixtures, never operator data.
 
 import { ADD_HINTS_KEY } from "../mobile/addHint";
+import { noticeItem } from "../noticeStandIn";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
-import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate } from "../mobile/protocol";
+import { messageUpdates, type AgentGroup, type AgentKey, type Conversation, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate, type PhoneUsage } from "../mobile/protocol";
+import type { LimitCell, WindowKind } from "../generated/hided-ws";
 import type { Presence } from "../mobile/presence";
-import type { Detail } from "../mobile/store";
+import { noticeConversation, railConversation } from "./railConversationData";
+import { freshCopy, type Detail, type LookCopy } from "../mobile/store";
+import { listOrder } from "../mobile/lookPages";
+import { CHANGES } from "../mobile/demoData";
+import { sampleQuote } from "../mobile/samplePdf";
+import { patchLines } from "../editor/patch";
 
 export const PHONE_ROOM = "a".repeat(43);
 export const PHONE_MAC = "호연의 MacBook Pro";
@@ -18,7 +25,10 @@ function agent(pane: string, title: string, ago: number, over: Partial<PhoneAgen
   return {
     device_id: "local", pane_id: pane, root_pane_id: pane, group: "working", mark: "going", wait: null, descendants_working: 0,
     agent_kind: "claude", title, place: null, device_label: null, changed_at_unix_ms: Date.now() - ago * MINUTE,
-    line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false, ...over,
+    line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false,
+    // A row of 내 차례 waits since its ask, which a line with no agent row stands among the rows by (`groupLines`).
+    ...(over.group === "needs_you" ? { request_since_unix_ms: Date.now() - ago * MINUTE } : {}),
+    ...over,
   };
 }
 
@@ -40,7 +50,7 @@ function sleeping(index: number): PhoneSleepingSession {
 
 const FOLDED_TITLES = ["강의 영상 자막 점검", "주간 회고 정리", "카톡 수집기 로그 확인", "뉴스레터 초안", "테스트 서버 정리", "릴리스 체크리스트"];
 
-/** The five groups the board shows, with the folds the caps make: 내 차례 3, 작업 중 6 (5 listed), 확인함 24 (3 listed, 9 asleep among the rest). */
+/** The groups the board shows, with the 태스크 list's folds: 내 차례 3 and 작업 중 6 listed whole, 쉬는 중 24 folded (9 asleep among them). */
 export function phoneGroups(): AgentGroup[] {
   const parent = agent("a1", "리뷰 코멘트 반영하기", 3, {
     group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "herdr-ide · prd/review",
@@ -87,8 +97,8 @@ export function phoneGroups(): AgentGroup[] {
   ];
   return [
     { group: "needs_you", count: 3, rows: needsYou },
-    { group: "working", count: 6, rows: working, more: [row(agent("w6", "벤치마크 결과 정리", 40, { place: "herdr-ide · perf" }))] },
-    { group: "seen", count: 24, rows: seen, more: seenMore, more_asleep: 9 },
+    { group: "working", count: 6, rows: [...working, row(agent("w6", "벤치마크 결과 정리", 40, { place: "herdr-ide · perf" }))] },
+    { group: "seen", count: 24, rows: [], more: [...seen, ...seenMore], more_asleep: 9 },
   ];
 }
 
@@ -105,6 +115,35 @@ export function phoneDevices(groups: readonly AgentGroup[]): PhoneDevice[] {
     { device_id: "old", label: "Linux 서버", connected: false, needs_you: 0, working: 0, link: "ssh" },
   ];
 }
+
+const HOUR = 60 * MINUTE;
+
+/** An account's reading as a computer sends it: its windows by the percent used and the time left, read `ago` ago. */
+function limitsRead(ago: number, windows: { kind: WindowKind; used: number; left: number; model?: string }[], freshness: "fresh" | "stale" = "fresh"): LimitCell {
+  const now = Date.now();
+  return { state: "reading", freshness, observed_at_ms: now - ago, value: { windows: windows.map(({ kind, used, left, model }) => ({
+    kind, scope: model ? { kind: "model", label: model } : { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Math.floor((now + left) / 1000) },
+  })) } };
+}
+
+/** This computer's usage: three agents pinned on the desktop, one with a second account whose last read failed. */
+export function phoneUsage(): PhoneUsage {
+  return {
+    preferences: { hidden: [], pinned: [{ agent: "claude", window: "five_hour" }, { agent: "codex", window: "weekly" }, { agent: "agy", window: "five_hour" }] },
+    agents: [
+      { agent: "claude", limits: limitsRead(2 * MINUTE, [{ kind: "five_hour", used: 38, left: 3 * HOUR }, { kind: "weekly", used: 52, left: 76 * HOUR }, { kind: "weekly", used: 64, left: 76 * HOUR, model: "Fable" }]),
+        profiles: [{ label: "회사", limits: limitsRead(95 * MINUTE, [{ kind: "five_hour", used: 93, left: 40 * MINUTE }, { kind: "weekly", used: 71, left: 7.5 * 24 * HOUR }], "stale") }] },
+      { agent: "codex", limits: limitsRead(MINUTE, [{ kind: "weekly", used: 81, left: 30 * HOUR }]) },
+      { agent: "agy", limits: limitsRead(MINUTE, [{ kind: "five_hour", used: 12, left: 2 * HOUR }]) },
+    ],
+  };
+}
+
+/** Another computer's usage, whose one agent is nearly spent. */
+const imacUsage = (): PhoneUsage => ({
+  preferences: { hidden: [], pinned: [{ agent: "codex", window: "weekly" }] },
+  agents: [{ agent: "codex", limits: limitsRead(4 * MINUTE, [{ kind: "weekly", used: 94, left: 50 * HOUR }]) }],
+});
 
 /** The other computers the gathered view's phone is paired with (PRD device-connect-iroh B55, B62), invented: one answers, one is still connecting, one is out of reach and one speaks another phone protocol. */
 export const GATHERED_COMPUTERS = [
@@ -138,7 +177,18 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
       { group: "done", count: 1, rows: [row(agent("i2", "테스트 고치기", 12, { device_id: "imac", group: "done", mark: "done", status_code: "idle", emphasized: true, place: "shop-api · fix/tests", line: { text: "완료 · 바뀐 파일 4개", mode: "news", tone: "news" } }))] },
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
-    asks: [{ id: "morning-report", name: "아침 리포트", once: false, reason: "login_expired" }],
+    frames: { missions: null, bots: null, automations: [
+      { id: "morning-report", name: "아침 리포트", schedule: { kind: "daily", time: "08:00" }, next_run_at_unix_ms: null, unseen: 0, running: false, records: [], paused: { reason: "login_expired", at_unix_ms: Date.now() - 120 * MINUTE } },
+    ] },
+    notices: { omitted: 0, needs_you: 2, items: [
+      noticeItem("automation_paused", { kind: "automation", device: "imac", id: "morning-report" }, "needs_you"),
+    ] },
+    // Its own Hide bot and one more, which the 에이전트 tab's bot section lists after this computer's (mission-131).
+    bots: [
+      { id: "hide", name: "Hide", default: true, look: null, unread: false, turn: false },
+      { id: "research", name: "리서치", default: false, look: { animal: "otter", color: "teal" }, unread: false, turn: true },
+    ],
+    usage: imacUsage(),
     omitted: 3 });
   }
   if (host.room === box.room) changed({ online: false, lastSeen: Date.now() - 90 * MINUTE });
@@ -147,9 +197,9 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
 }
 
 /** The scenes of the 볼 것 tab and its viewers (PRD mobile-companion-ui B10-B19, B23, B26, B27), in the order the board draws them. */
-export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading";
+export type PhoneLookScene = "phone-looks" | "phone-look-changes" | "phone-look-doc" | "phone-look-image" | "phone-look-shot" | "phone-look-shot-refreshing" | "phone-look-page" | "phone-look-other" | "phone-look-large" | "phone-look-html-large" | "phone-look-failed" | "phone-look-closed" | "phone-look-refused" | "phone-look-ended" | "phone-look-device" | "phone-look-loading" | "phone-look-code" | "phone-look-opened" | "phone-look-pdf" | "phone-look-web" | "phone-look-outside" | "phone-look-kept" | "phone-look-budget" | "phone-look-turn";
 
-export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading"];
+export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "phone-look-changes", "phone-look-doc", "phone-look-image", "phone-look-shot", "phone-look-shot-refreshing", "phone-look-page", "phone-look-other", "phone-look-large", "phone-look-html-large", "phone-look-failed", "phone-look-closed", "phone-look-refused", "phone-look-ended", "phone-look-device", "phone-look-loading", "phone-look-code", "phone-look-opened", "phone-look-pdf", "phone-look-web", "phone-look-outside", "phone-look-kept", "phone-look-budget", "phone-look-turn"];
 
 const LOOK_AGENT = "l1";
 
@@ -202,7 +252,7 @@ const PAGE_SHOT = `data:image/svg+xml;utf8,${encodeURIComponent(
 
 export function phoneLooks(): LookRow[] {
   return [
-    { id: "v1", kind: "changes", name: "경로 구분자 수정", unseen: true, at: Date.now() - 3 * MINUTE },
+    { id: "v1", kind: "changes", name: "path.rs", unseen: true, at: Date.now() - 3 * MINUTE },
     { id: "v2", kind: "image", name: "memory-holder.png", unseen: true, at: Date.now() - 5 * MINUTE },
     { id: "v3", kind: "page", name: "랜딩 미리보기", unseen: true, at: Date.now() - 8 * MINUTE, url: "https://withhide.dev/preview" },
     { id: "v7", kind: "html", name: "설정 화면 목업.html", unseen: true, at: Date.now() - 9 * MINUTE },
@@ -217,9 +267,11 @@ const FILES: LookFile[] = [
   { path: "docs/diagram.pdf", status: "untracked", added: null, removed: null, binary: true },
 ];
 
+const MENU_PICTURES: LookFile[] = Array.from({ length: 14 }, (_, at) => ({ path: `assets/menu/menu-${at + 1}.png`, status: "modified", added: null, removed: null, binary: true }));
+
 const PAGE_ADDRESS = "https://withhide.dev/preview";
-const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; content: LookContent; refreshing?: boolean }> = {
-  "phone-look-changes": { id: "v1", content: { state: "changes", files: FILES, count: 4, added: 77, removed: 10 } },
+const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks" | "phone-look-turn">, { id: string; content: LookContent; refreshing?: boolean; copy?: LookCopy }> = {
+  "phone-look-changes": { id: "v1", content: { state: "changes", list: "r-1", files: FILES, opened: 0, count: 4, added: 77, removed: 10, code: {} } },
   "phone-look-doc": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-image": { id: "v2", content: { state: "image", url: CHART, size: 319_488 } },
   "phone-look-shot": { id: "v3", content: { state: "shot", url: PAGE_SHOT, size: 412_160, address: PAGE_ADDRESS, takenAt: Date.now() - 20_000, takenBy: "local" } },
@@ -236,13 +288,31 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
   "phone-look-ended": { id: "v4", content: { state: "text", markdown: true, text: INSTALL_GUIDE, truncated: false } },
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },
   "phone-look-loading": { id: "v2", content: { state: "loading" } },
+  // The results of one turn (mission-177, frames ② to ⑦), beside its own list (`TURN_ROWS`).
+  "phone-look-code": { id: "t1", content: { state: "changes", list: "r-2", files: CHANGES.map((change) => change.file), opened: 0, count: 2, added: 9, removed: 2, code: Object.fromEntries(CHANGES.map((change, at) => [at, { state: "code", lines: patchLines(change.hunks), cut: false }])) } },
+  // The file the agent opened stands last of a list longer than the screen, whose first is a picture.
+  "phone-look-opened": { id: "t1", content: { state: "changes", list: "r-3", files: [...MENU_PICTURES, ...CHANGES.map((change) => change.file).reverse()], opened: MENU_PICTURES.length + CHANGES.length - 1, count: MENU_PICTURES.length + CHANGES.length, added: 9, removed: 2, code: { [MENU_PICTURES.length + CHANGES.length - 1]: { state: "code", lines: patchLines(CHANGES[0]!.hunks), cut: false } } } },
+  "phone-look-pdf": { id: "t2", content: { state: "pdf", bytes: new TextEncoder().encode(sampleQuote()), size: 0 } },
+  "phone-look-web": { id: "t3", content: { state: "web", url: "https://docs.example.com/payments/start", viewId: "t3" } },
+  "phone-look-outside": { id: "t4", content: { state: "html", document: "<!doctype html><meta name=viewport content='width=device-width'><h2>주문 확인</h2><p>린넨 셔츠 2개 78,000원</p>", size: 0 } },
+  "phone-look-kept": { id: "t5", content: { state: "text", markdown: true, text: "# 장바구니 합계 수정 보고\n\n합계가 상품 개수로 계산되던 문제를 고쳤습니다.\n\n## 확인한 것\n\n- 상품이 없을 때 0원\n- 같은 상품을 여러 개 담았을 때\n", truncated: false }, copy: { kept: true, receivedAt: Date.now() - 10 * MINUTE } },
+  "phone-look-budget": { id: "t2", content: { state: "budget_spent", opensAt: new Date(new Date().setHours(33, 0, 0, 0)).getTime() } },
 };
+
+/** What one turn left, as its rows under its words and its 볼 것 list draw them. */
+const TURN_ROWS: LookRow[] = [
+  { id: "t1", kind: "changes", name: "cart.ts", unseen: true, at: Date.now() - 2 * MINUTE },
+  { id: "t2", kind: "pdf", name: "견적서.pdf", unseen: true, at: Date.now() - 3 * MINUTE },
+  { id: "t3", kind: "page", name: "결제 연동 안내", unseen: true, at: Date.now() - 4 * MINUTE, url: "https://docs.example.com/payments/start", public: true },
+  { id: "t4", kind: "html", name: "결제 화면 시안", unseen: false, at: Date.now() - 5 * MINUTE, outside: true },
+  { id: "t5", kind: "doc", name: "작업 보고서.md", unseen: false, at: Date.now() - 6 * MINUTE },
+];
 
 /**
  * A conversation the phone draws with the desktop's parts, in the scene's language: the agent's words led by ●, a run's
  * gray line and a background failure, so each leading mark's place on its first line can be looked at and measured.
  */
-export function phoneConversationDetail(language: string): Detail {
+export function phoneConversationDetail(language: string, rail: boolean | "notices" = false): Detail {
   const at = Date.now() - 4 * MINUTE;
   const ko = language === "ko";
   const meta = (offset: number) => ({ hide: { at_ms: at + offset } });
@@ -257,7 +327,15 @@ export function phoneConversationDetail(language: string): Detail {
     words(6, ko ? "고쳤고 테스트도 통과했어요. PR을 열게요." : "Fixed, and the tests pass. Opening the PR now.", 9000),
   ] as PhoneThreadUpdate[];
   const base = phoneLookDetail("phone-looks");
+  if (rail === "notices") return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: noticeConversation(Date.now()) };
+  if (rail) return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: railConversation(Date.now()) };
   return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
+}
+
+/** An agent's terminal asking before a command, over which the phone's keys stand (issue 3978). */
+export function phoneTerminalDetail(): Detail {
+  const text = ["\x1b[2m›\x1b[0m 리뷰 코멘트 반영하고 테스트 돌려 줘", "", "\x1b[32m✓\x1b[0m src/paths.rs 고침 \x1b[32m+6\x1b[0m \x1b[31m-2\x1b[0m", "", "\x1b[33m? 이 명령을 실행해도 될까요?\x1b[0m", "  git push origin fix/review-2090", "", "\x1b[36m❯ 1. 예\x1b[0m", "  2. 아니요, 다르게 하기", ""].join("\n");
+  return { ...phoneLookDetail("phone-looks"), tab: "terminal", view: "terminal", looks: { rows: [], omitted: 0 }, rows: { state: "ok", text, lines: 60, more: false } };
 }
 
 /** The detail of a stopped turn whose words went back to the terminal's input, after a send refused for them: the strip over the box (words-back option D). */
@@ -280,7 +358,24 @@ export function phoneLookDetail(scene: PhoneLookScene): Detail {
   ];
   const base: Detail = { key: KEY, view: "conversation", tab: "looks", rows: null, moreAskedAt: null, conversation: { messages: [], updates: [], parts: {}, sessions: {}, before: null }, olderAskedAt: null, looks: { rows, omitted: 0 }, look: null, ask: null, running: null, queue: null, leftover: null };
   if (scene === "phone-looks") return base;
+  if (scene === "phone-look-turn") return { ...base, tab: "conversation", looks: { rows: TURN_ROWS, omitted: 0 }, conversation: turnConversation() };
   const viewed = VIEWED[scene];
-  const row = [...rows, ...extra].find((candidate) => candidate.id === viewed.id)!;
-  return { ...base, looks: { rows: [...rows, ...extra], omitted: 0 }, look: { row, requestId: `gallery-${scene}`, content: viewed.content, shown: true, refreshing: viewed.refreshing ?? false } };
+  const listed = viewed.id.startsWith("t") ? TURN_ROWS : [...rows, ...extra];
+  const row = listed.find((candidate) => candidate.id === viewed.id)!;
+  return { ...base, looks: { rows: listed, omitted: 0 }, look: { row, requestId: `gallery-${scene}`, content: viewed.content, shown: true, refreshing: viewed.refreshing ?? false, reading: null, order: listOrder(listed), copy: viewed.copy ?? freshCopy(Date.now()) } };
+}
+
+/** A turn that opened four Views after its words (mission-177, frame ①). */
+function turnConversation(): Conversation {
+  const at = Date.now() - 8 * MINUTE;
+  const opened = TURN_ROWS.slice(0, 4);
+  const said = (id: number, who: "you" | "agent", text: string, offset: number): ConversationMessage => ({ id, who, text, truncated: false, at_ms: at + offset });
+  return {
+    messages: [], sessions: {}, before: null,
+    updates: [
+      ...messageUpdates([said(1, "you", "장바구니 합계가 이상해. 고치고 견적서도 다시 뽑아줘", 0), said(2, "agent", "합계가 상품 개수로 계산되고 있었어요. 가격을 더하도록 고치고 견적서와 결제 화면 시안도 새로 만들었어요.", 6 * MINUTE)]),
+      ...opened.map((row, index): PhoneThreadUpdate => ({ id: 10 + index, update: { sessionUpdate: "tool_call", toolCallId: `open-${row.id}`, title: "", kind: "execute", status: "completed" } })),
+    ],
+    parts: Object.fromEntries(opened.map((row) => [`open-${row.id}`, { kind: "view" as const, view: "file" as const, target: row.id, view_id: row.id }])),
+  };
 }

@@ -288,6 +288,8 @@ impl Runtime {
                     crate::model::AskSubject::InputUnconfirmed { .. } => "input_unconfirmed",
                     crate::model::AskSubject::HumanTurn { .. } => "human_turn",
                     crate::model::AskSubject::OpenAsk { .. } => "open_ask",
+                    crate::model::AskSubject::Screen { .. } => "screen",
+                    crate::model::AskSubject::ChildUnanswered { .. } => "child_unanswered",
                 }),
             }));
         }
@@ -428,7 +430,12 @@ impl Runtime {
             .then(|| self.delivery_holds.operator_digest());
         let mut changed = false;
         if let Some(letters) = moved.letters {
-            changed |= letters != self.delivery_holds.letters;
+            if letters != self.delivery_holds.letters {
+                changed = true;
+                // A letter held on its recipient's input box is told to
+                // its sender (`held_letters.rs`).
+                self.held_letters.touch();
+            }
             self.delivery_holds.letters = letters;
         }
         if let Some(mut notices) = moved.notices {
@@ -598,6 +605,7 @@ impl Runtime {
                 .find(|letter| letter.id == id)
                 .and_then(|letter| crate::display_text::one_line(letter.body.lines().next()?, 80))
         });
+        escalation::lay_unanswered(&mut rows, ledger.map(AsRef::as_ref));
         let mut stale_revisits = Vec::new();
         let mut adopted_revisits = Vec::new();
         for row in &mut rows {

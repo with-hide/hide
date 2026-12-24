@@ -1,12 +1,12 @@
 //! PRD mission-worker-sleep through the runtime: a letter to an agent Hide
-//! put to sleep, the wake a `request` or `block` asks for, a finished
+//! put to sleep, the wake a `request`, `block` or reply asks for, a finished
 //! mission's agents put to sleep, and `hide agent sleep`. The engine workers
 //! are not run (the live context's runtime is gone, so nothing they do comes
 //! back); what they hand back is fed in through the calls a worker makes.
 
 use super::*;
 use crate::agent_sleep::{SleepPhase, SleepRecord, WakeMode};
-use crate::agent_sleep_engine::WakeOutcome;
+use crate::agent_sleep_engine::{EndError, WakeOutcome};
 use crate::coordination::AgentRecord;
 use crate::delivery::Actor;
 use crate::delivery::ledger::{Ledger, Letter, State};
@@ -16,11 +16,11 @@ use hide_node_link::memory::{MemoryPressure, PressureAnswer, PressureSource};
 
 const CHECKOUT: &str = "/private/tmp/hide-mission-worker-sleep";
 const TABS: [&str; 2] = ["w-order:t1", "w-order:t2"];
-const LEAD: &str = "w-order:t1:p";
-const WORKER: &str = "w-order:t2:p";
+pub(super) const LEAD: &str = "w-order:t1:p";
+pub(super) const WORKER: &str = "w-order:t2:p";
 
 /// The agent's conversation id in `pane`, in the shape Claude Code's are.
-fn native(pane: &str) -> String {
+pub(super) fn native(pane: &str) -> String {
     let digest = crate::engine::tokens::session_digest(pane).unwrap();
     format!(
         "{}-{}-{}-{}-{}",
@@ -32,7 +32,7 @@ fn native(pane: &str) -> String {
     )
 }
 
-fn actor(pane: &str) -> Actor {
+pub(super) fn actor(pane: &str) -> Actor {
     Actor {
         pane_id: pane.into(),
         name: format!("{pane}-agent"),
@@ -42,7 +42,7 @@ fn actor(pane: &str) -> Actor {
     }
 }
 
-fn registration(id: &str, pane: &str, parent: Option<&str>) -> AgentRecord {
+pub(super) fn registration(id: &str, pane: &str, parent: Option<&str>) -> AgentRecord {
     AgentRecord {
         id: id.into(),
         name: Some(format!("{pane}-agent")),
@@ -57,6 +57,7 @@ fn registration(id: &str, pane: &str, parent: Option<&str>) -> AgentRecord {
         project: None,
         actor: actor(pane),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -77,12 +78,12 @@ fn record(pane: &str) -> SleepRecord {
 
 /// The two-tab session with `front` in front: the lead at work in t1, and,
 /// when `worker` gives its status, the worker in t2.
-fn session(front: &str, worker: Option<&str>) -> SessionSnapshotPayload {
+pub(super) fn session(front: &str, worker: Option<&str>) -> SessionSnapshotPayload {
     session_with(&TABS, front, "working", worker)
 }
 
 /// [`session`] over the tabs `tabs`, with the lead's status `lead`.
-fn session_with(
+pub(super) fn session_with(
     tabs: &[&str],
     front: &str,
     lead: &str,
@@ -113,7 +114,7 @@ fn session_with(
 /// A live runtime showing `session`, with the engine's agents observed for
 /// delivery and registrations `agent-1` (the lead) and `agent-2` (the
 /// worker, the lead's child).
-fn live(session: SessionSnapshotPayload) -> Runtime {
+pub(super) fn live(session: SessionSnapshotPayload) -> Runtime {
     let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
     runtime.snapshot.ui_state.agent_sleep_after_hours = Some(24);
     show(&mut runtime, session);
@@ -142,14 +143,14 @@ fn visit(runtime: &mut Runtime, tab: &str) {
     runtime.dispatch_json(&focus_tab_event(&checkout, tab));
 }
 
-fn show(runtime: &mut Runtime, session: SessionSnapshotPayload) {
+pub(super) fn show(runtime: &mut Runtime, session: SessionSnapshotPayload) {
     runtime.ingest_session(Ok(session.clone()));
     runtime.observe_delivery_laid(crate::node::TEST_NODE, &session, Some("scope"), None);
 }
 
 /// Registrations `agent-1` (the lead) and one per pane of `panes`, each
 /// asleep in its pane.
-fn sleepers(panes: &[&str]) -> Runtime {
+pub(super) fn sleepers(panes: &[&str]) -> Runtime {
     let mut runtime = live(session("w-order:t1", None));
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     ledger.agents.retain(|record| record.id == "agent-1");
@@ -172,19 +173,19 @@ fn sleepers(panes: &[&str]) -> Runtime {
 }
 
 /// The lead's letter of `kind` to the agent in `to`, as the store keeps it.
-fn letter(runtime: &mut Runtime, to: &str, kind: &str) -> String {
+pub(super) fn letter(runtime: &mut Runtime, to: &str, kind: &str) -> String {
     letter_from(runtime, LEAD, to, kind)
 }
 
 /// The letter of `kind` from the agent in `from` to the agent in `to`,
 /// published as the store publishes each save.
-fn letter_from(runtime: &mut Runtime, from: &str, to: &str, kind: &str) -> String {
+pub(super) fn letter_from(runtime: &mut Runtime, from: &str, to: &str, kind: &str) -> String {
     letters_from(runtime, &[(from, to, kind)]).remove(0)
 }
 
 /// Each `(from, to, kind)` letter in turn, all published in one save of the
 /// store, as sends that land together are.
-fn letters_from(runtime: &mut Runtime, letters: &[(&str, &str, &str)]) -> Vec<String> {
+pub(super) fn letters_from(runtime: &mut Runtime, letters: &[(&str, &str, &str)]) -> Vec<String> {
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     let ids = letters
         .iter()
@@ -208,7 +209,28 @@ fn letters_from(runtime: &mut Runtime, letters: &[(&str, &str, &str)]) -> Vec<St
     ids
 }
 
-fn phase(runtime: &Runtime, pane: &str) -> Option<SleepPhase> {
+/// The reply `from` writes to letter `id` with `hide letter reply`, as the
+/// store keeps it.
+pub(super) fn reply(runtime: &mut Runtime, from: &str, id: &str) -> String {
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let reply = crate::delivery::mailbox::apply(
+        &mut ledger,
+        &actor(from),
+        None,
+        &crate::delivery::Command::Reply {
+            id: id.into(),
+            intent: format!("reply-{id}"),
+            body: "Noted".into(),
+            now: false,
+        },
+        unix_milliseconds(),
+    )
+    .unwrap();
+    runtime.publish_delivery(Arc::new(ledger), true);
+    reply["id"].as_str().unwrap().to_owned()
+}
+
+pub(super) fn phase(runtime: &Runtime, pane: &str) -> Option<SleepPhase> {
     runtime
         .snapshot
         .ui_state
@@ -220,7 +242,7 @@ fn phase(runtime: &Runtime, pane: &str) -> Option<SleepPhase> {
 
 /// Changes the letter `id` by `edit` and publishes the ledger as the store
 /// does.
-fn edit_letter(runtime: &mut Runtime, id: &str, edit: impl FnOnce(&mut Letter)) {
+pub(super) fn edit_letter(runtime: &mut Runtime, id: &str, edit: impl FnOnce(&mut Letter)) {
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     edit(
         ledger
@@ -310,7 +332,8 @@ fn a_request_wakes_its_recipient_once_and_a_taken_one_not_at_all() {
     let taken = letter(&mut runtime, WORKER, "request");
     edit_letter(&mut runtime, &taken, |letter| {
         letter.bell_sent = true;
-        letter.handed = true;
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
     });
     runtime.drive_letter_wakes();
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
@@ -565,16 +588,13 @@ fn pressure(runtime: &mut Runtime, level: MemoryPressure, now: u64) {
     runtime.ingest_memory_pressure(
         None,
         PressureReading {
-            answer: Ok(PressureAnswer {
-                level,
-                source: PressureSource::System,
-            }),
+            answer: Ok(PressureAnswer::level(level, PressureSource::System)),
             read_at_unix_ms: now,
         },
     );
 }
 
-const MINUTE: u64 = 60 * 1000;
+pub(super) const MINUTE: u64 = 60 * 1000;
 
 /// A worker asleep in its pane that a `request` woke, back with the
 /// conversation it resumed, whose last reply came 51 minutes before the wake
@@ -666,12 +686,13 @@ fn a_worker_a_letter_woke_is_not_slept_by_pressure_before_the_letter_reaches_it(
         "the worker's pane takes the letter's bell"
     );
 
-    // The bell is typed and its prompt hook takes the letter: nothing holds
-    // the worker but its idle time.
+    // The bell is typed and its prompt hook takes and confirms the letter:
+    // nothing holds the worker but its idle time.
     edit_letter(&mut runtime, &id, |letter| {
         letter.bell_sent = true;
         letter.bell_typed_at_unix_ms = Some(held + MINUTE / 2);
-        letter.handed = true;
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
     });
     assert_eq!(
         pressure_minute(&mut runtime, held + MINUTE),
@@ -694,12 +715,17 @@ fn a_worker_a_letter_woke_is_not_slept_by_pressure_before_the_letter_reaches_it(
 #[test]
 fn a_letter_whose_bell_was_typed_but_not_taken_wakes_its_recipient_after_a_later_sleep() {
     let (mut runtime, woke_for, woke) = woken_worker();
-    edit_letter(&mut runtime, &woke_for, |letter| letter.handed = true);
-    // A request while it is awake: its bell is typed, and a screen takes it.
+    edit_letter(&mut runtime, &woke_for, |letter| {
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
+    });
+    // A request while it is awake: its bell is typed and pulled, but the hook
+    // timed out before confirming (only `handed_at_unix_ms` was recorded).
     let id = letter(&mut runtime, WORKER, "request");
     edit_letter(&mut runtime, &id, |letter| {
         letter.bell_sent = true;
         letter.bell_typed_at_unix_ms = Some(woke + MINUTE);
+        letter.handed_at_unix_ms = Some(woke + MINUTE + 500);
     });
     assert_eq!(
         pressure_minute(&mut runtime, woke + 31 * MINUTE),
@@ -732,38 +758,39 @@ fn only_a_pending_letter_yet_to_reach_the_conversation_holds_its_recipient() {
         .find(|agent| agent.pane_id == WORKER)
         .cloned()
         .unwrap();
-    for (state, rung, handed, holds) in [
-        (State::Pending, false, false, true),
-        (State::Pending, true, false, false),
-        (State::Pending, false, true, false),
-        (State::Delivered, false, false, false),
-        (State::Acknowledged, false, false, false),
-        (State::Cancelled, false, false, false),
-        (State::Superseded, false, false, false),
-        (State::NoRecipient, false, false, false),
-        (State::Expired, false, false, false),
+    for (state, rung, holds) in [
+        (State::Pending, false, true),
+        (State::Pending, true, false),
+        (State::Delivered, false, false),
+        (State::Acknowledged, false, false),
+        (State::Cancelled, false, false),
+        (State::Superseded, false, false),
+        (State::NoRecipient, false, false),
+        (State::Expired, false, false),
     ] {
         edit_letter(&mut runtime, &id, |letter| {
             letter.state = state;
             letter.bell_sent = rung;
-            letter.handed = handed;
         });
-        let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap());
-        assert_eq!(
-            waits.holds(&worker),
-            holds,
-            "{state:?}, rung {rung}, handed {handed}"
+        let waits = crate::agent_sleep::PaneSessions::letters(
+            &runtime.delivery_state().unwrap(),
+            |actor| runtime.turn_asks(actor),
         );
+        assert_eq!(waits.holds(&worker), holds, "{state:?}, rung {rung}");
     }
-    // No bell is coming for a progress letter (`Letter::rings`): it holds
-    // no one awake, and asleep it waits for the next wake.
+    // No bell is coming for a progress letter its recipient waits on no
+    // answer of (`Ledger::rings`): it holds no one awake, and asleep it
+    // waits for the next wake.
     edit_letter(&mut runtime, &id, |letter| {
         letter.state = State::Pending;
         letter.bell_sent = false;
         letter.handed = false;
         letter.kind = "progress".into();
     });
-    let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap());
+    let waits =
+        crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
+            runtime.turn_asks(actor)
+        });
     assert!(!waits.holds(&worker));
 }
 
@@ -796,7 +823,10 @@ fn a_bell_for_an_older_letter_ends_the_hold_of_the_letters_it_names() {
         .unwrap()
         .created_at_unix_ms;
     let holds = |runtime: &Runtime| {
-        crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap()).holds(&worker)
+        crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
+            runtime.turn_asks(actor)
+        })
+        .holds(&worker)
     };
     assert!(holds(&runtime), "both letters wait");
     // A bell for another session in the pane, or for another pane, names
@@ -856,7 +886,7 @@ fn set_node(runtime: &mut Runtime, status: crate::missions::NodeStatus) {
     runtime.save_missions();
 }
 
-fn marks(runtime: &Runtime) -> Vec<String> {
+pub(super) fn marks(runtime: &Runtime) -> Vec<String> {
     runtime
         .missions
         .sleep_marks
@@ -918,7 +948,7 @@ fn a_refused_mission_sleep_is_tried_again_the_next_minute() {
     let mut runtime = mission_runtime();
     set_node(&mut runtime, crate::missions::NodeStatus::Dropped);
     runtime.sleep_finished_mission_agents(unix_milliseconds());
-    runtime.ingest_agent_sleep_end(WORKER, Err("busy".into()));
+    runtime.ingest_agent_sleep_end(WORKER, Err(EndError::Busy("busy".into())));
     assert_eq!(phase(&runtime, WORKER), None);
     assert!(marks(&runtime).contains(&"agent-2".to_owned()));
     runtime.sleep_finished_mission_agents(unix_milliseconds());
@@ -1034,7 +1064,7 @@ fn a_finish_sleeps_nothing_while_sleep_is_off() {
 
 /// Which kind of mark each marked agent carries: `mission`, `plan` or
 /// `report`.
-fn origins(runtime: &Runtime) -> Vec<(String, &'static str)> {
+pub(super) fn origins(runtime: &Runtime) -> Vec<(String, &'static str)> {
     runtime
         .missions
         .sleep_marks
@@ -1163,7 +1193,8 @@ fn a_reported_child_waits_for_its_own_working_child() {
 
 /// The child's next letter to its parent that is not a report, or a
 /// `request` or `block` sent to it before it sleeps, drops its report's
-/// mark; another letter to it (a reply) leaves it.
+/// mark, and so does any letter of the parent's while the child waits on
+/// its answer; another letter to it (a report or a progress) leaves it.
 #[test]
 fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
     let mut runtime = live(session("w-order:t1", Some("working")));
@@ -1178,10 +1209,105 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
         letter(&mut runtime, WORKER, kind);
         assert!(marks(&runtime).is_empty(), "a {kind} to it");
     }
+    // The child's requests above still wait on its parent's answer, which
+    // any letter of the parent's is (`Ledger::wakes`): a child that waits
+    // on no answer of its parent keeps its mark through a report or a
+    // progress letter, and loses it to the answer its request waits on.
+    let mut runtime = live(session("w-order:t1", Some("working")));
     letter_from(&mut runtime, WORKER, LEAD, "report");
-    letter(&mut runtime, WORKER, "reply");
-    letter(&mut runtime, WORKER, "progress");
+    let report = letter(&mut runtime, WORKER, "report");
+    let progress = letter(&mut runtime, WORKER, "progress");
     assert_eq!(marks(&runtime), ["agent-2"]);
+    // Taken in first: a letter still waiting for the child when it asks
+    // would be its request's answer at once (`mailbox::link_answers`).
+    for id in [&report, &progress] {
+        edit_letter(&mut runtime, id, |letter| {
+            letter.state = State::Delivered;
+            letter.hook_confirmed = Some(true);
+        });
+    }
+    letter_from(&mut runtime, WORKER, LEAD, "request");
+    letter_from(&mut runtime, WORKER, LEAD, "report");
+    assert_eq!(marks(&runtime), ["agent-2"]);
+    letter(&mut runtime, WORKER, "progress");
+    assert!(
+        marks(&runtime).is_empty(),
+        "the answer its request waits on"
+    );
+}
+
+/// The parent's `hide letter reply` to its child's report, which waited on
+/// no answer, wakes the child Hide put to sleep after that report, while a
+/// report of the parent's to it waits for the next wake (B3): a reply
+/// answers what its recipient said, so it reaches the child asleep as it
+/// would awake (the incident of mission-174, 2026-12-21: a worker's report
+/// asked for a decision, it slept 26 seconds later, and its Conductor's
+/// reply waited four hours).
+#[test]
+fn a_reply_to_its_report_wakes_the_child_that_report_put_to_sleep() {
+    let mut runtime = live(session("w-order:t1", Some("idle")));
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    runtime.sleep_finished_mission_agents(unix_milliseconds());
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+    letter(&mut runtime, WORKER, "report");
+    runtime.drive_letter_wakes();
+    assert_eq!(
+        phase(&runtime, WORKER),
+        Some(SleepPhase::Sleeping),
+        "a report to it"
+    );
+    reply(&mut runtime, LEAD, &report);
+    assert!(runtime.drive_letter_wakes());
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+}
+
+/// The parent's reply to its child's report, landing before the child
+/// sleeps, drops the report's mark, so the child reads it awake; a report
+/// of the parent's to it leaves the mark.
+#[test]
+fn a_reply_to_its_report_before_the_child_sleeps_keeps_it_awake() {
+    let mut runtime = live(session("w-order:t1", Some("working")));
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    letter(&mut runtime, WORKER, "report");
+    assert_eq!(marks(&runtime), ["agent-2"], "a report to it");
+    reply(&mut runtime, LEAD, &report);
+    assert!(marks(&runtime).is_empty());
+    show(&mut runtime, session("w-order:t1", Some("idle")));
+    runtime.sleep_finished_mission_agents(unix_milliseconds());
+    assert_eq!(phase(&runtime, WORKER), None);
+}
+
+/// The parent's reply to its child's report, landing while the child's end
+/// still runs, wakes it once that end lands, and once only.
+#[test]
+fn a_reply_to_its_report_while_the_child_falls_asleep_wakes_it_once() {
+    let mut runtime = live(session("w-order:t1", Some("idle")));
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    runtime.sleep_finished_mission_agents(unix_milliseconds());
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    reply(&mut runtime, LEAD, &report);
+    runtime.drive_letter_wakes();
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+    runtime.drive_letter_wakes();
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+    runtime.drive_letter_wakes();
+    assert_eq!(runtime.letter_wakes_running(), 1);
+    // Awake again and asleep once more, with nobody having read it: the
+    // same reply starts no second wake.
+    runtime.snapshot.ui_state.agent_sleep.records.remove(WORKER);
+    runtime.letter_wakes.touch();
+    runtime.drive_letter_wakes();
+    runtime
+        .snapshot
+        .ui_state
+        .agent_sleep
+        .records
+        .insert(WORKER.into(), record(WORKER));
+    runtime.letter_wakes.touch();
+    runtime.drive_letter_wakes();
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
 }
 
 /// Letters that land in one save are read in the order they were sent: a
@@ -1588,9 +1714,10 @@ fn hide_agent_sleep_takes_a_workers_successor_from_its_conductor() {
 }
 
 /// PRD hide-plan-delegate B6: a `request` that would wake a sleeping plan
-/// child while its main's plans already have three children awake is
-/// refused before the store keeps it; with a place free, or as a `report`
-/// that wakes no one, the letter goes as before.
+/// child, or a reply to its `report` or `request`, while its main's plans
+/// already have three children awake is refused before the store keeps it;
+/// with a place free, as a `report` that wakes no one, or as a retry of a
+/// reply the store kept, the letter goes as before.
 #[test]
 fn a_letter_waking_a_sleeping_plan_child_past_its_mains_cap_is_refused() {
     let (mut runtime, _views) = views(sleepers(&[WORKER]));
@@ -1634,38 +1761,67 @@ fn a_letter_waking_a_sleeping_plan_child_past_its_mains_cap_is_refused() {
         .workspace_control_query(crate::node::TEST_NODE, LEAD, Query::Info)
         .unwrap()
         .context;
-    let send = |runtime: &mut Runtime, kind: &str| {
+    let prepared = |runtime: &mut Runtime, command: crate::delivery::Command| {
         runtime
-            .prepare_delivery(
-                crate::node::TEST_NODE,
-                LEAD,
-                &context,
-                None,
-                crate::delivery::Command::Send {
-                    target: "agent-2".into(),
-                    intent: format!("wake-{kind}"),
-                    body: "Fix the next bug".into(),
-                    kind: kind.into(),
-                    now: false,
-                    force: false,
-                },
-            )
+            .prepare_delivery(crate::node::TEST_NODE, LEAD, &context, None, command)
             .map(drop)
             .unwrap_err()
     };
+    let send = |runtime: &mut Runtime, kind: &str| {
+        prepared(
+            runtime,
+            crate::delivery::Command::Send {
+                target: "agent-2".into(),
+                intent: format!("wake-{kind}"),
+                body: "Fix the next bug".into(),
+                kind: kind.into(),
+                now: false,
+                force: false,
+            },
+        )
+    };
+    // The command `reply` writes, so its retry is one here.
+    let answer = |runtime: &mut Runtime, id: &str| {
+        prepared(
+            runtime,
+            crate::delivery::Command::Reply {
+                id: id.into(),
+                intent: format!("reply-{id}"),
+                body: "Noted".into(),
+                now: false,
+            },
+        )
+    };
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    let asked = letter_from(&mut runtime, WORKER, LEAD, "request");
+    let full = crate::coordination::refusal("plan_delegate_full", "3");
     // Two awake: the woken child is the third, as the store would take it.
     assert_eq!(send(&mut runtime, "request"), "delivery_unavailable");
+    for id in [&report, &asked] {
+        assert_eq!(answer(&mut runtime, id), "delivery_unavailable");
+    }
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     ledger
         .agents
         .push(registration("agent-5", "w-order:t5:p", Some("agent-1")));
     handed(&mut ledger, "c", "agent-5");
-    runtime.delivery_ledger = Ok(Arc::new(ledger));
-    assert_eq!(
-        send(&mut runtime, "request"),
-        crate::coordination::refusal("plan_delegate_full", "3")
-    );
+    runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+    assert_eq!(send(&mut runtime, "request"), full);
+    assert_eq!(answer(&mut runtime, &report), full, "a reply to its report");
+    assert_eq!(answer(&mut runtime, &asked), full, "a reply to its request");
     assert_eq!(send(&mut runtime, "report"), "delivery_unavailable");
+    // The refused reply changed nothing, so the same command goes through
+    // once a child ended.
+    ledger.agents.last_mut().unwrap().ended = true;
+    runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+    assert_eq!(answer(&mut runtime, &report), "delivery_unavailable");
+    // A reply the store kept is answered again whatever the cap says.
+    reply(&mut runtime, LEAD, &report);
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    ledger.agents.last_mut().unwrap().ended = false;
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    assert_eq!(answer(&mut runtime, &asked), full);
+    assert_eq!(answer(&mut runtime, &report), "delivery_unavailable");
 }
 
 /// PRD hide-plan-delegate B5, B6: a child whose sleep is still ending holds
@@ -1724,12 +1880,16 @@ fn a_child_still_ending_its_sleep_holds_its_place_against_a_waking_letter() {
         .workspace_control_query(crate::node::TEST_NODE, LEAD, Query::Info)
         .unwrap()
         .context;
-    let refusal = runtime
-        .prepare_delivery(
-            crate::node::TEST_NODE,
-            LEAD,
-            &context,
-            None,
+    let report = letter_from(&mut runtime, ENDING, LEAD, "report");
+    let prepared = |runtime: &mut Runtime, command: crate::delivery::Command| {
+        runtime
+            .prepare_delivery(crate::node::TEST_NODE, LEAD, &context, None, command)
+            .map(drop)
+            .unwrap_err()
+    };
+    assert_eq!(
+        prepared(
+            &mut runtime,
             crate::delivery::Command::Send {
                 target: "agent-2".into(),
                 intent: "wake-request".into(),
@@ -1738,12 +1898,22 @@ fn a_child_still_ending_its_sleep_holds_its_place_against_a_waking_letter() {
                 now: false,
                 force: false,
             },
-        )
-        .map(drop)
-        .unwrap_err();
-    assert_eq!(
-        refusal,
+        ),
         crate::coordination::refusal("plan_delegate_full", "3")
+    );
+    // The one still ending holds its own place, so a letter to it asks for
+    // no other and goes to the store.
+    assert_eq!(
+        prepared(
+            &mut runtime,
+            crate::delivery::Command::Reply {
+                id: report,
+                intent: "decided".into(),
+                body: "Go on".into(),
+                now: false,
+            },
+        ),
+        "delivery_unavailable"
     );
 }
 
@@ -2244,6 +2414,7 @@ fn a_workers_new_status_cell_wakes_it_asleep_once() {
             seq: mission.wake_seq,
             node: mission.nodes[0].key.clone(),
             pr: Some(7),
+            repo: None,
             event: WakeEvent::Fix,
             head: Some("c3".into()),
             to: Some("agent-2".into()),
@@ -2259,6 +2430,7 @@ fn a_workers_new_status_cell_wakes_it_asleep_once() {
             opened_seq: None,
             round: None,
             owed: Vec::new(),
+            handed_back: None,
         };
         crate::runtime::missions::push_wake(mission, wake).unwrap();
         runtime.letter_wakes.touch();
@@ -2314,6 +2486,7 @@ fn a_cell_wake_that_fails_is_tried_again_and_then_raised_to_the_conductor() {
             seq: mission.wake_seq,
             node: mission.nodes[0].key.clone(),
             pr: Some(7),
+            repo: None,
             event: WakeEvent::Fix,
             head: Some("c3".into()),
             to: Some("agent-2".into()),
@@ -2329,6 +2502,7 @@ fn a_cell_wake_that_fails_is_tried_again_and_then_raised_to_the_conductor() {
             opened_seq: None,
             round: None,
             owed: Vec::new(),
+            handed_back: None,
         };
         crate::runtime::missions::push_wake(mission, wake).unwrap();
     }
@@ -2402,6 +2576,7 @@ fn list_spare_profile(runtime: &mut Runtime) {
             skill: None,
             login: None,
             wrapper_folder: false,
+            program_words: false,
             startable: true,
             account_key: Some(hide_agent_adapter::AccountKey::Folder(
                 "/accounts/spare".to_owned(),

@@ -819,6 +819,11 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
                 login: facts.login,
                 account_variables: facts.variables,
                 account_key: facts.key,
+                program_words: profile
+                    .program
+                    .as_deref()
+                    .and_then(|program| program_start(program).ok())
+                    .is_some_and(|start| !start.leading.is_empty()),
             }
         })
         .collect();
@@ -1788,8 +1793,8 @@ mod tests {
         assert_eq!(
             answer.value,
             hide_ai::ModelCatalog::Offered(vec![hide_ai::Model {
-                id: "opus".to_owned(),
                 label: Some("glm-4.6".to_owned()),
+                ..hide_ai::Model::plain("opus")
             }])
         );
         assert_eq!(

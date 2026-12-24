@@ -7,12 +7,13 @@ import { initializeInterfaceI18n } from "./i18n/instance";
 import type { MissionAsk } from "./missions";
 import type { OwnAsk } from "./ownAsks";
 import type { AgentRow, Checkout, GithubStatus, PullRequest, Workspace } from "./snapshot";
+import { blankWorkspace } from "./blankRows";
 
 const t = initializeInterfaceI18n("en").t;
 const tKo = initializeInterfaceI18n("ko").t;
 
 function workspace(id: string, extra: Partial<Workspace> = {}): Workspace {
-  return { agent_scope: emptyScope(),
+  return { ...blankWorkspace(), agent_scope: emptyScope(),
     id,
     label: id,
     path: `/h/${id}`,
@@ -121,7 +122,7 @@ describe("checkoutPresentation", () => {
   const now = 1_000_000_000_000;
   const github = (extra: Partial<GithubStatus> = {}): GithubStatus =>
     ({ failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: now, ...extra }) as GithubStatus;
-  const pr = (extra: Partial<PullRequest> = {}): PullRequest => ({ number: 155, title: "Browser display", url: "", badge: "open", review: null, is_draft: false, state: "pending", ...extra });
+  const pr = (extra: Partial<PullRequest> = {}): PullRequest => ({ number: 155, title: "Browser display", url: "", badge: "open", review: null, is_draft: false, state: "pending", closing_issues: [], checks: "unknown", head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null, ...extra });
   const project = workspace("repo", { path: "/h/repo", is_git: true });
   const checkout = (extra: Partial<Checkout> = {}): Checkout =>
     ({ agent_scope: emptyScope(),
@@ -189,7 +190,7 @@ describe("checkoutPresentation", () => {
 describe("checkoutCard", () => {
   const now = 1_000_000_000_000;
   const project = workspace("repo", { path: "/h/repo", is_git: true });
-  const pr = (extra: Partial<PullRequest> = {}): PullRequest => ({ number: 180, title: "Sidebar readability", url: "https://example.invalid/pull/180", badge: "review", review: "approved", is_draft: false, checks: "passing", state: "mergeable", ...extra });
+  const pr = (extra: Partial<PullRequest> = {}): PullRequest => ({ number: 180, title: "Sidebar readability", url: "https://example.invalid/pull/180", badge: "review", review: "approved", is_draft: false, checks: "passing", state: "mergeable", closing_issues: [], head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null, ...extra });
   const summary = (marks: Partial<typeof NO_MARKS>, counts: Partial<{ needs_you: number; done: number; working: number; seen: number }> = {}) => ({
     representative_pane_id: null,
     needs_you: 0,

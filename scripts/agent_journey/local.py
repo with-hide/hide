@@ -230,13 +230,26 @@ def wrapper(directory, executable, operator, state, kind, home, sandbox, path, e
     return target
 
 
-def agy_onboarded(home):
-    """agy's first-run onboarding (a color scheme, then a security notice)
-    finished, the status it saves in `cache/onboarding.json`, as an account's
-    own agy keeps it once it has been used. In a HOME without it the
-    onboarding opens over the first prompt and can hold it, so the start
-    answers nothing (agy 1.5.18 writes it unfinished in a new HOME, and its
-    notice then took a signed-in journey's later input, 2026-11-28)."""
+def agy_used(home):
+    """What an account's own agy keeps in `home` once it has been used, made
+    before the candidate's kit first reads it and before agy first runs.
+
+    Its first-run onboarding (a color scheme, then a security notice)
+    finished, the status it saves in `cache/onboarding.json`. In a HOME
+    without it the onboarding opens over the first prompt and can hold it,
+    so the start answers nothing (agy 1.5.18 writes it unfinished in a new
+    HOME, and its notice then took a signed-in journey's later input,
+    2026-11-28).
+
+    Its settings folder, `~/.gemini/config`, which agy makes on its first
+    real run (not on `--version`) and the kit puts Hide's hook and skill in
+    only once it is there (`not_created_yet`). Without it the run depended
+    on the candidate's own first `agy -p /usage` usage read making it before
+    the first-run answer's kit pass: on 2026-12-20 the pass came first, the
+    hook stayed absent and the whole run timed out (#4221). agy 1.4.8's first
+    run keeps a hooks.json and a skill already in the folder and adds its own
+    files beside them (measured 2026-12-20)."""
+    private_directory(home / ".gemini/config")
     folder = home / ".gemini/antigravity-cli/cache"
     private_directory(folder)
     write_private(folder / "onboarding.json", json.dumps({
@@ -244,13 +257,64 @@ def agy_onboarded(home):
         "enterpriseOnboardingComplete": False}).encode())
 
 
+# What a used Pi keeps in its agent folder's `settings.json` once it has
+# started interactively. Pi 1.9.1 plays a one-time intro of its Radius
+# service over a new folder's first interactive start: it takes every key
+# until it is dismissed, and its Enter starts Radius's sign-in, so a brief
+# typed there was lost and the sign-in's method question stood in its place
+# (nightly 48745998868). Pi 1.10.0 no longer plays it; earlier Pis ignore the
+# key.
+PI_STARTED = {"radiusIntroShown": True}
+
+
+def pi_started(folder):
+    """Pi's agent `folder` (PI_CODING_AGENT_DIR) with the settings a used Pi
+    keeps (PI_STARTED), made before Pi first runs; a signed-in run's folder
+    holds a copy of the login and none of the operator's settings."""
+    private_directory(folder)
+    write_private(folder / "settings.json", json.dumps(PI_STARTED).encode())
+
+
+# The settings omp runs with in every journey account, the fake model's and
+# a signed-in one. omp's setup wizard asks its new onboarding steps over the
+# first prompt of a start, once per setup version, and a release that adds a
+# step raises the version (19.0 raised it to 3 with its update question), so
+# the wizard is off instead of a version named (`startup.setupWizard`, which
+# 18.7.0 reads too) and a release that adds a step still starts on the
+# prompt. omp 19 turns composer predictions on by default: after each turn
+# it asks the model for the next prompt and draws it as ghost text in the
+# empty composer, in a colour a theme may give typed text too, so Hide reads
+# it as a draft (docs/delivery/bell-and-composer.md, Reading the composer).
+# They are off, so the composer cell measures drafts; 18.7.0 has no such
+# setting and ignores the key.
+OMP_SET_UP = "startup:\n  setupWizard: false\ncomposer:\n  predictions: false\n"
+# The file of the run's own that holds OMP_SET_UP for a signed-in omp.
+OMP_SETTINGS = ".omp/journey-settings.yml"
+
+
+def omp_set_up(home):
+    """Writes OMP_SET_UP for a signed-in omp in the daemon `home`, before omp
+    first runs, and returns the variable every start carries for it. The
+    route copies the account's own `config.yml` for its model roles, and on
+    the journey account writes the copy back after the run, so the settings
+    go in a file of the run's own that omp reads over it (`PI_CONFIG_FILES`,
+    an overlay of `config.yml` keys) and the copy stays the account's. With the
+    account's predictions on, omp 19.4.11's guess at the next prompt came
+    back after the composer cell erased its draft, which kept the composer
+    from reading empty (the daily real-login runs of 2026-12-14,
+    with-hide/hide#3967)."""
+    path = home / OMP_SETTINGS
+    private_directory(path.parent)
+    write_private(path, OMP_SET_UP.encode())
+    return {"PI_CONFIG_FILES": str(path)}
+
+
 def agy_home(home, operator):
     """The daemon home a signed-in agy runs in (ROUTES), made before agy
-    first runs: its first-run onboarding finished, as the operator's own agy
-    keeps it, and HOME's `Library/Keychains`, where agy finds its sign-in
+    first runs: what the operator's own used agy keeps (agy_used), and HOME's `Library/Keychains`, where agy finds its sign-in
     (one keychain item), linked to the operator's, so the login stays the
     operator's own item, read and refreshed in place and never copied."""
-    agy_onboarded(home)
+    agy_used(home)
     keychains = home / "Library/Keychains"
     private_directory(keychains.parent)
     keychains.symlink_to(operator / "Library/Keychains", target_is_directory=True)

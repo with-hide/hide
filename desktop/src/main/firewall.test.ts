@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { allowFirewall, firewallState, type RunChild } from "./firewall";
 import type { ChildResult } from "./spawn";
 
-const answer = (code: number | null, stdout = ""): ChildResult => ({ code, signal: null, stdout, stderr: "", timedOut: false, spawnError: null });
+const answer = (code: number | null, stdout = ""): ChildResult => ({ code, signal: null, stdout, stderr: "", timedOut: false, truncated: false, spawnError: null });
 
 /** A run that answers each verb from a table and records each call. */
 function runs(table: Record<string, ChildResult>): { run: RunChild; calls: string[][] } {

@@ -1,6 +1,7 @@
 //! One content-free outcome each time an outbound device's connection result
 //! changes: a scheduled retry that fails as the last one did, or a reconnect
-//! that is ready as the last one was, sends nothing.
+//! that is ready as the last one was, sends nothing, and a paired machine
+//! found away is no outcome at all.
 //! Tokens stay inside the runtime and never enter an analytics event.
 
 use std::collections::BTreeMap;
@@ -69,11 +70,14 @@ impl Runtime {
 
     pub(super) fn fail_device_connect(&mut self, device: &str, error: &EstablishError) {
         let failure = match error {
+            // The paired machine's connection was not up: the machine is
+            // away, which says nothing of how connecting to it goes, so the
+            // ready its return brings is the same state as before it left.
+            EstablishError::Connect(_) => return self.forget_device_connect(device),
             EstablishError::Download { os, arch, .. } => {
                 self.device_connect_platform(device, os, arch);
                 DeviceFailure::Download
             }
-            EstablishError::Connect(_) => DeviceFailure::Connect,
             EstablishError::Ssh(failure) => DeviceFailure::Ssh(failure.problem),
             EstablishError::Stopped(_) => DeviceFailure::MachineStopped,
             EstablishError::IdentityChanged { .. } => DeviceFailure::IdentityChanged,

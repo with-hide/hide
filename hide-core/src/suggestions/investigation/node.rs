@@ -198,6 +198,12 @@ impl ReadTools for NodeReads {
         session: &SessionRef,
         window: SessionWindow,
     ) -> Result<Excerpt, ReadRefused> {
+        // A Hide Bot thread's record rests on its record line alone: the
+        // thread's words are the desk's, which no node reads (PRD
+        // bot-thread-analysis, Risks: a thread's evidence is thinner).
+        if session.conversation().thread().is_some() {
+            return Err(ReadRefused::Unavailable("thread_words_not_read".into()));
+        }
         let agent = Agent::from_kind(&session.agent)
             .ok_or_else(|| ReadRefused::Unavailable("session_agent_unknown".into()))?;
         let found = self

@@ -353,6 +353,14 @@ esac"#,
         .unwrap_err();
         assert!(failure.reason.contains("timed out"), "{}", failure.reason);
     }
+}
+
+// The real `glab`, so these run on every system.
+#[cfg(test)]
+mod oldest_release {
+    use std::path::PathBuf;
+
+    use super::*;
 
     /// Every command line the node runs `glab` with, as the core builds it,
     /// against the oldest release Hide supports
@@ -360,16 +368,16 @@ esac"#,
     /// command's flags before it asks GitLab anything, so each line must get
     /// as far as the network, which a proxy that refuses every connection
     /// stops there: no line reaches GitLab, and none needs a login.
-    /// Ignored by default because it needs that release: the rust lane
-    /// downloads it (`scripts/fetch-glab.sh`) and names it in
+    /// Ignored by default because it needs that release: the rust lane and
+    /// the Windows check download it (`scripts/fetch-glab.sh`) and name it in
     /// `HIDE_TEST_GLAB_BIN`. A new shape in `allowed` gets a line here.
     #[test]
     #[ignore = "needs the minimum glab release named in HIDE_TEST_GLAB_BIN"]
     fn every_command_line_parses_on_the_oldest_glab_hide_supports() {
         use hide_node_link::glab::{
-            GlabVersion, MINIMUM_VERSION, card_arguments, commit_checks_arguments,
-            listed_arguments, merge_arguments, merge_base_arguments, merge_request_arguments,
-            merged_arguments,
+            AUTH_STATUS, GlabVersion, MINIMUM_VERSION, VERSION, card_arguments,
+            commit_checks_arguments, listed_arguments, merge_arguments, merge_base_arguments,
+            merge_request_arguments, merge_requests_arguments, merged_arguments,
         };
         const PROJECT: &str = "acme/sub/app";
         const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";

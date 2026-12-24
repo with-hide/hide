@@ -9,6 +9,7 @@ gave the screens (`journey_composer`).
 """
 
 import hashlib
+import itertools
 import os.path
 
 PASS, FAIL, NOT_MEASURED, NA, EXCLUDED, PENDING = "pass", "fail", "not measured", "N/A", "excluded", "pending"
@@ -254,12 +255,13 @@ def brief_verdict(spawn, launched=False):
 
 def as_started(text):
     """`text` as an agent's record of a start's prompt argument may give it:
-    each line break, which the start line carries as U+2028 and an agent
-    records as given, as LF or as CRLF, read as LF, and each tab as the four
-    spaces the start line gives it (`worktree_control::prompt_argument`).
-    Nothing else changes, so a record that lost, added or moved a character
-    differs."""
-    return (text.replace("\r\n", "\n").replace("\u2028", "\n").replace("\t", "    ")).strip()
+    each line break as LF or as CRLF, read as LF, and each tab as the four
+    spaces the start gives it (`start_prompt::prompt_argument`). Nothing
+    else changes, so a record that lost, added or moved a character
+    differs, and so does one whose line breaks came as anything else: a
+    brief whose breaks reached omp as U+2028 showed as one line, which
+    models read as a corrupted message (with-hide/hide#3229)."""
+    return (text.replace("\r\n", "\n").replace("\t", "    ")).strip()
 
 
 def record_verdict(read, brief, token):
@@ -304,8 +306,10 @@ def rung_verdict(declared, records):
 
 
 def busy_letter_verdict(shown, read, session, held, token, *, declared, input_rungs,
-                        rungs, responses=None, sent_at=None, stops=None, observed_at=None):
-    """One declared delivery path and one held -> letter answer sequence.
+                        rungs, sent_at, activities, responses=None, stops=None, observed_at=None):
+    """One declared delivery path and one held -> letter answer sequence,
+    for a letter that existed (`sent_at`, Hide's own time for it) before the
+    held turn ended (`activities`, the row's since that turn's prompt).
 
     Stop can continue the same assistant event. Such an event alone cannot
     prove two responses: require Stop payloads or a fake provider trace.
@@ -315,6 +319,12 @@ def busy_letter_verdict(shown, read, session, held, token, *, declared, input_ru
         return FAIL, "hide letter show gave no letter"
     if shown.get("state") != "delivered" or shown.get("hook_confirmed") is not True:
         return FAIL, "the letter has no confirmed delivery"
+    # A letter to an agent already at rest is the `letter` cell's, however it
+    # went in, and proves nothing of one sent while the agent works.
+    worked = itertools.dropwhile(lambda seen: seen[0] != "working", activities)
+    ended = next((at for activity, at in worked if activity == "stopped"), None)
+    if ended is not None and ended < sent_at:
+        return FAIL, f"the held turn ended {sent_at - ended} ms before the letter was sent"
     bells, handovers = shown.get("bell_attempts"), shown.get("tool_handovers")
     if (bells, handovers) == (1, 0):
         route = "bell"
@@ -438,8 +448,11 @@ def turn_verdict(observed, events, token, after=0):
     detection misses a turn shorter than its reading."""
     answer = answer_of(events, token, after)
     if answer is None:
-        return Verdict(FAIL, "Hide's reader found no answer to the prompt",
-                       NO_ANSWER if unanswered(events, token, after) else None)
+        # An answer in other words is the agent's, as Grok's refusal of the
+        # token was (with-hide/hide#4176), not a session Hide failed to read.
+        if unanswered(events, token, after):
+            return Verdict(FAIL, "Hide's reader found no answer to the prompt", NO_ANSWER)
+        return FAIL, "the agent answered without " + token
     prompt_at, answer_at = answer
     if not answer_at:
         return FAIL, "the answer has no session time"

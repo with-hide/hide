@@ -43,10 +43,20 @@ const CHECKOUT_READ: Duration = Duration::from_secs(4);
 /// that was owed, as it forgets a fetch; the next close asks again.
 #[derive(Default)]
 pub(crate) struct MissionPulls {
-    /// Missions whose close owes a pull, oldest first, each once.
-    owed: VecDeque<String>,
-    /// The mission whose pull is out on the worker.
-    in_flight: Option<String>,
+    /// The repositories, by mission and key, whose mission's close owes a
+    /// pull, oldest first, each once (PRD mission-multi-repo D-12).
+    owed: VecDeque<(String, String)>,
+    /// The mission and repository whose pull is out on the worker.
+    in_flight: Option<(String, String)>,
+}
+
+impl MissionPulls {
+    /// Whether a pull of mission `id` is owed or out, while which its
+    /// repositories stay read (`Runtime::mission_read_roots`).
+    pub(crate) fn owes(&self, id: &str) -> bool {
+        self.in_flight.as_ref().is_some_and(|(owed, _)| owed == id)
+            || self.owed.iter().any(|(owed, _)| owed == id)
+    }
 }
 
 #[cfg(test)]
@@ -350,10 +360,29 @@ impl Runtime {
     /// A close of mission `id` as done or `merge_wait`, or a waiting one
     /// turning done, owes its operator's checkout a pull (D-43); a cancel
     /// never calls this. The pull starts once the one before it ended.
+    ///
+    /// Each repository of the mission is pulled (PRD mission-multi-repo
+    /// D-12): its home's checkout and the folder of each other repository
+    /// its plan names, the ones a change landed in.
     pub(super) fn owe_folder_pull(&mut self, id: &str) {
+        let keys: Vec<String> = self
+            .missions
+            .book
+            .get(id)
+            .map(|mission| {
+                mission
+                    .repositories()
+                    .into_iter()
+                    .map(|repository| repository.key)
+                    .collect()
+            })
+            .unwrap_or_default();
         let pulls = &mut self.missions.pulls;
-        if !pulls.owed.iter().any(|owed| owed == id) {
-            pulls.owed.push_back(id.to_owned());
+        for key in keys {
+            let owed = (id.to_owned(), key);
+            if !pulls.owed.contains(&owed) {
+                pulls.owed.push_back(owed);
+            }
         }
         self.drive_folder_pulls();
     }
@@ -361,38 +390,42 @@ impl Runtime {
     /// Starts the next pull owed while none is out.
     fn drive_folder_pulls(&mut self) {
         while self.missions.pulls.in_flight.is_none() {
-            let Some(id) = self.missions.pulls.owed.pop_front() else {
+            let Some((id, key)) = self.missions.pulls.owed.pop_front() else {
                 return;
             };
-            let (job, node) = match self.folder_pull_job(&id) {
+            let (job, node) = match self.folder_pull_job(&id, &key) {
                 Ok(found) => found,
                 Err(reason) => {
-                    self.note_folder_pull(&id, None, &Pulled::skipped(reason));
+                    self.note_folder_pull(&id, &key, None, &Pulled::skipped(reason));
                     continue;
                 }
             };
-            self.missions.pulls.in_flight = Some(id.clone());
-            let (asked, mission) = (job.clone(), id.clone());
+            self.missions.pulls.in_flight = Some((id.clone(), key.clone()));
+            let (asked, mission, repo) = (job.clone(), id.clone(), key.clone());
             let spawned = self.spawn_issue_worker(
                 "mission-pull",
                 move || pull(node.as_ref(), &asked),
                 move |runtime, pulled| {
                     runtime.missions.pulls.in_flight = None;
-                    let changed = runtime.note_folder_pull(&mission, Some(&job), &pulled);
+                    let changed = runtime.note_folder_pull(&mission, &repo, Some(&job), &pulled);
                     runtime.drive_folder_pulls();
                     changed
                 },
             );
             if let Err(error) = spawned {
                 self.missions.pulls.in_flight = None;
-                self.note_folder_pull(&id, None, &Pulled::skipped_with(Skip::Failed, error));
+                self.note_folder_pull(&id, &key, None, &Pulled::skipped_with(Skip::Failed, error));
             }
         }
     }
 
     /// What mission `id`'s pull reads and the node it asks, from memory
     /// only; or why there is no pull.
-    fn folder_pull_job(&mut self, id: &str) -> Result<(Job, std::sync::Arc<dyn NodeLink>), Skip> {
+    fn folder_pull_job(
+        &mut self,
+        id: &str,
+        key: &str,
+    ) -> Result<(Job, std::sync::Arc<dyn NodeLink>), Skip> {
         let mission = self.missions.book.get(id).ok_or(Skip::Reopened)?;
         if !matches!(
             mission.status,
@@ -400,8 +433,17 @@ impl Runtime {
         ) {
             return Err(Skip::Reopened);
         }
+        let repository = mission
+            .repositories()
+            .into_iter()
+            .find(|repository| repository.key == key)
+            .ok_or(Skip::NothingLanded)?;
+        // A change of this repository reached its destination (D-12).
         let landed = mission.nodes().any(|node| {
             node.plan.kind == NodeKind::Change
+                && mission
+                    .node_repository(node)
+                    .is_some_and(|known| known.root == repository.root)
                 && matches!(
                     node_landing(mission, node, false),
                     Some(NodeLanding::Landed { .. })
@@ -413,16 +455,19 @@ impl Runtime {
         if mission.device_id != self.node.as_str() {
             return Err(Skip::Device);
         }
-        let checkout = if mission.checkout_path.is_empty() {
+        // The home's checkout is the one the mission was made in; another
+        // repository's is the folder its plan names.
+        let checkout = if !repository.home {
+            repository.root.clone()
+        } else if mission.checkout_path.is_empty() {
             mission.project.clone()
         } else {
             mission.checkout_path.clone()
         };
         let listed = self
-            .project_worktrees_on(&mission.device_id, &mission.project)
+            .project_worktrees_on(&mission.device_id, &repository.root)
             .ok_or(Skip::Unlisted)?;
-        let destination = mission
-            .blueprint
+        let destination = repository
             .destination
             .clone()
             .or_else(|| listed.base_branch.clone())
@@ -435,7 +480,7 @@ impl Runtime {
             return Err(Skip::Unlisted);
         }
         let job = Job {
-            project: mission.project.clone(),
+            project: repository.root,
             checkout,
             destination,
         };
@@ -448,7 +493,13 @@ impl Runtime {
     /// report of a mission still closed; whether the book changed. A pull
     /// that finds the checkout current after one that brought it there or
     /// found it there keeps that line, which says what the first one took.
-    fn note_folder_pull(&mut self, id: &str, job: Option<&Job>, pulled: &Pulled) -> bool {
+    fn note_folder_pull(
+        &mut self,
+        id: &str,
+        key: &str,
+        job: Option<&Job>,
+        pulled: &Pulled,
+    ) -> bool {
         let (outcome, reason, commits) = pulled.logged();
         let detail = match pulled {
             Pulled::Skipped { detail, .. } => detail.as_deref(),
@@ -456,7 +507,7 @@ impl Runtime {
         };
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.folder_pull",
-            "mission": id, "outcome": outcome, "reason": reason, "commits": commits,
+            "mission": id, "repo": key, "outcome": outcome, "reason": reason, "commits": commits,
             "checkout": job.map(|job| job.checkout.as_str()),
             "destination": job.map(|job| job.destination.as_str()),
             "message": detail,
@@ -473,25 +524,61 @@ impl Runtime {
         }) else {
             return false;
         };
-        let line = match &mission.folder_line {
+        // The home's line is the mission's own; another repository's is kept
+        // by its key and names it once the mission works in more than one
+        // (PRD mission-multi-repo D-12, D-18).
+        let home = mission.home_key() == key;
+        let text = if mission.names_repositories() {
+            format!("{key} · {text}")
+        } else {
+            text
+        };
+        let kept = if home {
+            mission.folder_line.as_ref()
+        } else {
+            mission
+                .folder_lines
+                .iter()
+                .find(|line| line.repo.as_deref() == Some(key))
+        };
+        let line = match kept {
             Some(kept) if kept.current && *pulled == Pulled::Current => kept.clone(),
             _ => FolderLine {
                 text,
+                repo: (!home).then(|| key.to_owned()),
                 current: matches!(pulled, Pulled::Updated { .. } | Pulled::Current),
             },
         };
-        let report = with_line(
-            mission.report.as_deref(),
-            mission.folder_line.as_ref().map(|line| line.text.as_str()),
-            &line.text,
-        );
+        let mut folder_line = mission.folder_line.clone();
+        let mut folder_lines = mission.folder_lines.clone();
+        if home {
+            folder_line = Some(line);
+        } else {
+            folder_lines.retain(|kept| kept.repo.as_deref() != Some(key));
+            folder_lines.push(line);
+        }
+        // The report ends with every repository's line, the home's first,
+        // which a later close replaces whole.
+        let block = |home: &Option<FolderLine>, others: &[FolderLine]| {
+            let lines: Vec<&str> = home
+                .iter()
+                .chain(others)
+                .map(|line| line.text.as_str())
+                .collect();
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        };
+        let before = block(&mission.folder_line, &mission.folder_lines);
+        let after = block(&folder_line, &folder_lines).unwrap_or_default();
+        let report = with_line(mission.report.as_deref(), before.as_deref(), &after);
         if mission.report.as_deref() == Some(report.as_str())
-            && mission.folder_line.as_ref() == Some(&line)
+            && mission.folder_line == folder_line
+            && mission.folder_lines == folder_lines
         {
             return false;
         }
         mission.report = Some(report);
-        mission.folder_line = Some(line);
+        mission.folder_line = folder_line;
+        mission.folder_lines = folder_lines;
         self.save_missions();
         true
     }

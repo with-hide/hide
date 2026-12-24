@@ -2,13 +2,17 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_MENU_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 import type { HostLog } from "./log";
 import { MAX_SEND_BYTES, pageAddress } from "./remotePage";
 import { HAND_WITHIN_MS } from "../../../web/src/remoteView";
-import { RemoteScreens } from "./remoteScreens";
+import { HELD_COMMAND_MS, RemoteScreens } from "./remoteScreens";
 
 const ipc = vi.hoisted(() => new Map<string, (event: unknown, value?: unknown) => void>());
+/** What the host answers `invoke` on, by channel. */
+const handlers = vi.hoisted(() => new Map<string, (event: unknown, value?: unknown) => unknown>());
+/** What the host put on the clipboard, in order. */
+const copied = vi.hoisted(() => [] as string[]);
 /** What each `new WebContentsView()` gave the host, newest last. */
 const views = vi.hoisted(() => [] as { webContents: { send: (channel: string, value: unknown) => void; loaded: string[]; closed: boolean; focused: boolean; handlers: Map<string, (...args: unknown[]) => void>; openHandler: null | ((details: { url: string }) => { action: string }) } }[]);
 /** Each session partition the host asked for, in order. */
@@ -19,6 +23,8 @@ const shellSent = vi.hoisted(() => [] as { channel: string; value: unknown }[]);
 const shellHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 /** Ends each page load the host started, in order. */
 const loads = vi.hoisted(() => [] as (() => void)[]);
+/** The permission handlers each isolated session was given, by partition. */
+const permissions = vi.hoisted(() => new Map<string, { request?: (contents: unknown, permission: string, callback: (allowed: boolean) => void, details: Record<string, unknown>) => void; check?: (contents: unknown, permission: string, origin: string, details: Record<string, unknown>) => boolean }>());
 /** Electron's registered page loader, by isolated session partition. */
 const pageLoads = vi.hoisted(() => new Map<string, (request: { url: string }) => Promise<Response>>());
 vi.mock("electron", () => {
@@ -30,13 +36,20 @@ vi.mock("electron", () => {
     on: () => undefined,
   };
   return {
-    ipcMain: { on: (channel: string, listener: (event: unknown, value?: unknown) => void) => ipc.set(channel, listener), handle: () => undefined },
-    clipboard: { writeText: () => undefined },
+    ipcMain: { on: (channel: string, listener: (event: unknown, value?: unknown) => void) => ipc.set(channel, listener), handle: (channel: string, listener: (event: unknown, value?: unknown) => unknown) => handlers.set(channel, listener) },
+    clipboard: { writeText: (text: string) => copied.push(text) },
     protocol: {},
     session: {
       fromPartition: (partition: string) => {
         partitions.push(partition);
-        return { ...fakeSession, protocol: { handle: (_scheme: string, handler: (request: { url: string }) => Promise<Response>) => pageLoads.set(partition, handler) } };
+        const held = permissions.get(partition) ?? {};
+        permissions.set(partition, held);
+        return {
+          ...fakeSession,
+          setPermissionRequestHandler: (handler: typeof held.request) => (held.request = handler),
+          setPermissionCheckHandler: (handler: typeof held.check) => (held.check = handler),
+          protocol: { handle: (_scheme: string, handler: (request: { url: string }) => Promise<Response>) => pageLoads.set(partition, handler) },
+        };
       },
     },
     WebContentsView: function WebContentsView() {
@@ -156,6 +169,37 @@ function fromPage(view: (typeof views)[number]) {
   return { sender: view.webContents, senderFrame: { parent: null, url: pageAddress(DEVICE) } };
 }
 
+describe("a remote screen's permissions", () => {
+  // docs/ui-behavior/voice-input.md: another machine's screen is Hide's own page and may dictate, sound only.
+  it("lets the screen's own page record sound and nothing else, and no other page anything", () => {
+    const log = { event: vi.fn() };
+    const screens = screensOn(1, log);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const own = permissions.get(`hide-remote-${DEVICE}-${KEY}`)!;
+      const page = `hide-remote://${DEVICE}/`;
+      const asked = (permission: string, details: Record<string, unknown>) => {
+        let answer: boolean | null = null;
+        own.request!({}, permission, (allowed) => (answer = allowed), details);
+        return answer;
+      };
+      expect(asked("media", { requestingUrl: page, mediaTypes: ["audio"] })).toBe(true);
+      expect(asked("media", { requestingUrl: page, mediaTypes: ["video"] })).toBe(false);
+      expect(asked("media", { requestingUrl: page, mediaTypes: ["audio", "video"] })).toBe(false);
+      expect(asked("media", { requestingUrl: "https://example.com/", mediaTypes: ["audio"] })).toBe(false);
+      expect(asked("clipboard-read", { requestingUrl: page })).toBe(false);
+      expect(asked("notifications", { requestingUrl: page })).toBe(false);
+      expect(log.event).toHaveBeenCalledWith("remote.permission_refused", { device: DEVICE, permission: "notifications" });
+      expect(own.check!({}, "media", page, { mediaType: "audio" })).toBe(true);
+      expect(own.check!({}, "media", page, { mediaType: "video" })).toBe(false);
+      expect(own.check!({}, "media", "https://example.com", { mediaType: "audio" })).toBe(false);
+    } finally {
+      screens.show(null);
+      screens.closeAll();
+    }
+  });
+});
+
 describe("a remote screen's socket", () => {
   it("opens a replacement key without reporting a failure for the page it was asked to replace", async () => {
     const screens = screensOn(1, { event: vi.fn() });
@@ -192,6 +236,22 @@ describe("a remote screen's socket", () => {
       await Promise.resolve();
       expect(states().at(-1)).toEqual({ device: DEVICE, state: "failed", reason: "not_connected" });
     } finally {
+      screens.closeAll();
+    }
+  });
+
+  // Another machine's page comes with its own policy; dropped here, that page
+  // would run under none.
+  it("gives the page the security headers the daemon answered with", async () => {
+    const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, { daemon: true, window: true });
+    const answered = { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'", "x-content-type-options": "nosniff" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<p>", { headers: { ...answered, "x-other": "kept out" } })));
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const response = await pageLoads.get(`hide-remote-${DEVICE}-${KEY}`)!({ url: pageAddress(DEVICE) });
+      expect(Object.fromEntries(response.headers)).toEqual(answered);
+    } finally {
+      vi.unstubAllGlobals();
       screens.closeAll();
     }
   });
@@ -341,6 +401,60 @@ const start = (request: string) => ({ op: "start", request, place: { checkout: "
 // PRD device-connect-iroh D-73, D-78: the operator's ask of another
 // computer's screen reaches its page once, after the page loaded, for the
 // key it was asked under and while the operator still waits on it.
+// issue 3786: Copy diagnostics from the shell's `?` Help, whose menu
+// stands over the screen it asks, reaches that screen's page once the screen
+// shows again, once, and never after its bound.
+describe("a command held for a screen a menu stands over", () => {
+  it("reaches the page once the screen shows again, and is dropped past its bound", async () => {
+    let clock = 1_000;
+    const screens = screensOn(9, { event: vi.fn() }, () => clock);
+    const shown = () => screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    shown();
+    await loaded(1);
+    const view = views.at(-1)!;
+    const commands = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_MENU_CHANNEL).map((sent) => sent.value);
+    screens.show(null);
+    screens.commandWhenShown(DEVICE, "copy_diagnostics");
+    expect(commands()).toEqual([]);
+    shown();
+    expect(commands()).toEqual(["copy_diagnostics"]);
+    screens.show(null);
+    shown();
+    expect(commands()).toEqual(["copy_diagnostics"]);
+    screens.show(null);
+    screens.commandWhenShown(DEVICE, "copy_diagnostics");
+    clock += HELD_COMMAND_MS + 1;
+    shown();
+    expect(commands()).toEqual(["copy_diagnostics"]);
+    // While the screen shows, it is handed at once.
+    screens.commandWhenShown(DEVICE, "copy_diagnostics");
+    expect(commands()).toEqual(["copy_diagnostics", "copy_diagnostics"]);
+  });
+
+  it("lets the page write the clipboard once for the copy, though the shell holds the keyboard", async () => {
+    let clock = 1_000;
+    const screens = screensOn(9, { event: vi.fn() }, () => clock);
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    await loaded(1);
+    const view = views.at(-1)!;
+    const write = (text: string) => handlers.get(REMOTE_CLIPBOARD_CHANNEL)!(fromPage(view), text);
+    copied.length = 0;
+    // Not asked and not holding the keyboard: refused, as before.
+    expect(write("unasked")).toBe(false);
+    screens.commandWhenShown(DEVICE, "copy_diagnostics");
+    expect(write("diagnostics")).toBe(true);
+    expect(write("again")).toBe(false);
+    // Past its bound, the copy it was asked for is refused too.
+    screens.commandWhenShown(DEVICE, "copy_diagnostics");
+    clock += HELD_COMMAND_MS + 1;
+    expect(write("late")).toBe(false);
+    // A page that holds the keyboard writes as it always did.
+    view.webContents.focused = true;
+    expect(write("typed")).toBe(true);
+    expect(copied).toEqual(["diagnostics", "typed"]);
+  });
+});
+
 describe("an ask of a remote screen", () => {
   const work = { op: "show", pane: "w1:p2" } as const;
 

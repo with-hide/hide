@@ -14,6 +14,7 @@ import { MissionScreen } from "./MissionScreen";
 import type { Mission, MissionGate, MissionNode, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { MISSION_ENTRY, useUiStore } from "./ui";
+import { blankMission, blankMissionNode } from "./blankRows";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 const savedShell = useShellStore.getState();
@@ -28,15 +29,15 @@ afterEach(() => {
 const HOUR = 60 * 60_000;
 
 function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
-  return { key, title: `Node ${key}`, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, prs: [], ...extra };
+  return { ...blankMissionNode(), key, title: `Node ${key}`, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, prs: [], ...extra };
 }
 
 function gate(state: MissionGate["state"], look: string, extra: Partial<MissionGate> = {}): MissionGate {
-  return { state, look, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: null, said: null, ...extra };
+  return { state, look, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: null, said: null, when: "end", ...extra };
 }
 
 function mission(extra: Partial<Mission> = {}): Mission {
-  return { id: "mission-1", title: "Fix the bug", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: Date.now() - 180_000, closed_at_unix_ms: null, running: 1, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id: "mission-1", title: "Fix the bug", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: Date.now() - 180_000, closed_at_unix_ms: null, running: 1, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 function stub() {
@@ -82,7 +83,7 @@ it("lists where the operator will look over a plan that waits for approval, each
     expect(map.q('[data-mission-node="screen"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("ahead");
     expect(map.q('[data-mission-node="screen"] [data-node-gate]')?.textContent).toBe("two screen drafts");
     expect(map.q('[data-mission-node="api"] [data-node-gate]')).toBeNull();
-    expect(map.container.querySelector("[data-node-turn], [data-node-gate-tag], [data-mission-turn]")).toBeNull();
+    expect(map.container.querySelector("[data-node-yours], [data-node-gate-tag], [data-mission-turn]")).toBeNull();
     // A row's node picks it on the map.
     await act(async () => map.q('[data-mission-gate-node="screen"]')!.click());
     expect(map.q("[data-mission-panel]")?.getAttribute("data-mission-panel")).toBe("screen");
@@ -106,10 +107,10 @@ it("marks a reached gate as the operator's turn on its card, draws no second car
   const map = await mountMap(reached);
   try {
     const card = map.q('[data-mission-node="screen"]')!;
-    expect(card.querySelector("[data-node-turn]")).not.toBeNull();
+    expect(card.hasAttribute("data-node-yours")).toBe(true);
     expect(card.querySelector("[data-node-gate]")?.getAttribute("data-node-gate")).toBe("open");
     expect(card.querySelector('[data-node-gate-tag="open"]')?.textContent).toBe("Needs you · Waiting long");
-    expect(map.q('[data-mission-node="next"] [data-node-turn]')).toBeNull();
+    expect(map.q('[data-mission-node="next"][data-node-yours]')).toBeNull();
     // The decision card says it waited long, beside its waiting time.
     expect(map.q("[data-mission-banner-long]")?.textContent).toBe("· Waiting long");
     await map.pick("screen");
@@ -130,7 +131,7 @@ it("with no Conductor, says what to look at in 내 차례 and draws the reached 
   const since = Date.now() - 30 * HOUR;
   const map = await mountMap(mission({
     conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false },
-    nodes: [node("screen", { status: "working", attention: { reason: "human_gate", pr: null, to: "operator", since_unix_ms: since, choices: [] }, gate: gate("open", "two screen drafts", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * HOUR }) })],
+    nodes: [node("screen", { status: "working", attention: { reason: "human_gate", pr: null, to: "operator", since_unix_ms: since, choices: [], unmet_nodes: 0 }, gate: gate("open", "two screen drafts", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * HOUR }) })],
   }));
   try {
     expect(map.q('[data-mission-turn-reason="human_gate"] [data-mission-turn-what]')?.textContent).toBe("two screen drafts");
@@ -149,7 +150,7 @@ it("draws a passed gate grey with a check, and its panel card says where the ans
   try {
     expect(map.q('[data-mission-node="cause"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("passed");
     expect(map.q('[data-mission-node="cause"]')?.getAttribute("aria-label")).toContain("To look at · the cause written down · Looked at");
-    expect(map.q("[data-node-turn]")).toBeNull();
+    expect(map.q("[data-node-yours]")).toBeNull();
     await map.pick("cause");
     expect(map.q("[data-panel-gate-when]")?.textContent).toBe("Looked at");
     expect(map.q('[data-panel-gate-via="pane"]')?.textContent).toBe("Answered in the window · “ㄱㄱ”");

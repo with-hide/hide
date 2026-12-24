@@ -14,6 +14,7 @@ use crate::model::{
     DeviceRegistration, DeviceTestSnapshot, DeviceTestStageSnapshot, RemoteFileListSnapshot,
     RemoteStatusSnapshot,
 };
+use crate::recover::lock;
 use crate::remote::{Arrived, CapabilityReport, CapabilityState, DeviceTransport, DialedTransport};
 
 /// Where a registration's link comes from.
@@ -364,6 +365,7 @@ impl Runtime {
     /// lock, by whoever drains `take_retired_remote_syncs`.
     pub(super) fn disconnect_remote_device(&mut self, device_id: &str, why: Retiring) {
         self.device_machine_ids.remove(device_id);
+        self.agents_in_background.forget(device_id);
         self.device_ports.remove(device_id);
         self.device_disk.remove(device_id);
         self.forget_disk_sweep(device_id);
@@ -373,6 +375,8 @@ impl Runtime {
         self.device_github_read_generation
             .retain(|(device, _), _| device != device_id);
         self.device_github_over_limit.remove(device_id);
+        self.mission_folder_reads
+            .retain(|folder| folder.device != device_id);
         self.forget_device_host(device_id, why);
         if let Some(connection) = self.remote_connections.remove(device_id)
             && let Some(sync) = connection.sync
@@ -607,10 +611,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_device_test(&worker_device_id, &report),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_device_test(&worker_device_id, &report);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -719,6 +720,7 @@ impl Runtime {
                 hosts::HostPhase::Unavailable(_)
                 | hosts::HostPhase::Unsupported(_)
                 | hosts::HostPhase::IdentityChanged(_)
+                | hosts::HostPhase::Away
                 | hosts::HostPhase::Connecting => host.failure.clone(),
                 _ => None,
             });
@@ -733,8 +735,7 @@ impl Runtime {
                         .start_refused
                         .and_then(crate::model::DeviceProblem::of_start_refused))
                 })
-                .filter(|_| state != "ready")
-                .map(|problem| problem.code().to_owned());
+                .filter(|_| state != "ready");
             let sign_in = sign_ins.get(&device.id).cloned();
             let test = tests.get(&device.id).cloned();
             let not_carried = self.device_not_carried.get(&device.id).copied();
@@ -1099,6 +1100,47 @@ impl Runtime {
         Ok(true)
     }
 
+    /// Whom `hide device leftover` asks, for a caller on `caller_device`:
+    /// the node of the connected device `named`, or of the core's own
+    /// machine. A paired machine runs its own Hide, whose kit there is its
+    /// own to change.
+    pub(crate) fn device_leftover_ask(
+        &self,
+        caller_device: &str,
+        named: Option<&str>,
+        remove: bool,
+    ) -> Result<crate::core_calls::DeviceLeftoverAsk, String> {
+        if caller_device != self.node.as_str() {
+            return Err("machine_not_permitted".into());
+        }
+        let device = match named {
+            Some(name) => self.machine_named(name)?,
+            None => self.node.to_string(),
+        };
+        if device == self.node.as_str() {
+            return Ok(crate::core_calls::DeviceLeftoverAsk {
+                node: self.own_node(),
+                device,
+                cli_dir: crate::kit::LOCAL_CLI_DIR.to_owned(),
+                remove,
+            });
+        }
+        let registration = self.device_registration(&device).ok_or("device_unknown")?;
+        if registration.origin.keeps_own_settings() {
+            return Err("device_keeps_its_own".into());
+        }
+        let cli_dir = self.device_cli_dir(registration);
+        let (_, node) = self
+            .linked_node(&device)
+            .map_err(|_| "machine_unavailable")?;
+        Ok(crate::core_calls::DeviceLeftoverAsk {
+            node,
+            device,
+            cli_dir,
+            remove,
+        })
+    }
+
     /// `hide device` from a caller on `caller_device`: the answer, and
     /// whether the snapshot changed. Only the core's own machine may ask,
     /// as only it may start agents on another machine.
@@ -1199,6 +1241,8 @@ impl Runtime {
                     changed,
                 ))
             }
+            // Asked of the machine off this lock (`Self::device_leftover_ask`).
+            DeviceCommand::Leftover { .. } => Err("device_unavailable".into()),
             DeviceCommand::Retry { device_id } => {
                 let device_id = self.machine_named(&device_id)?;
                 let registration = self

@@ -4,6 +4,7 @@ The external commands record the argv and environment received by CI, and
 fail on demand. Real build freshness remains test_verification_builds.py's job.
 """
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -34,7 +35,7 @@ class EntryPoints(unittest.TestCase):
                             "if os.path.basename(sys.argv[0]) == os.environ.get('FAIL_PROGRAM'):\n"
                             " sys.exit(23)\n"
                             "with open(os.environ['RECORD'], 'a') as f:\n"
-                            " f.write(json.dumps({'argv': [os.path.basename(sys.argv[0]), *sys.argv[1:]], 'cwd': os.getcwd(), 'env': dict(os.environ)})+'\\n')\n"
+                            " f.write(json.dumps({'argv': [os.path.basename(sys.argv[0]), *sys.argv[1:]], 'cwd': os.getcwd(), 'env': dict(os.environ), 'nice': os.nice(0)})+'\\n')\n"
                             "if sys.argv[1:] == ['--version']:\n"
                             " print(os.path.basename(sys.argv[0]) + ' 0.0.0-fixture')\n"
                             " sys.exit(0)\n"
@@ -98,6 +99,11 @@ for name in ('relay.js', 'relay.d.ts', 'relay_bg.wasm'):
         program = '''#!/usr/bin/env python3
 import json, os, pathlib, shlex, subprocess, sys
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+# A script that gives tsc a heap runs it through node; that call is tsc's.
+if name == 'node':
+    tsc = [i for i, arg in enumerate(args) if arg.replace('\\\\', '/').endswith('typescript/bin/tsc')]
+    if tsc:
+        name, args = 'tsc', args[tsc[0] + 1:]
 with open(os.environ['RECORD'], 'a') as record:
     record.write(json.dumps({'argv': [name, *args], 'cwd': os.getcwd()}) + '\\n')
 if name == os.environ.get('FAIL_PROGRAM'):
@@ -138,6 +144,15 @@ if name == 'playwright' and '--list' in args:
         return subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=self.root,
                               env={**self.env, **env}, capture_output=True, text=True, timeout=15)
 
+    def test_outside_ci_a_verification_and_what_it_nests_run_at_a_lower_priority(self):
+        # `web e2e` reaches the cargo entrypoint too, so a second lowering would show.
+        for ci, lowered in (("", 10), ("true", 0)):
+            with self.subTest(ci=ci):
+                self.record.unlink(missing_ok=True)
+                result = self.run_entry("verify-web.sh", "web", "e2e", CI=ci, HIDE_BUILD_NICED="")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual({r["nice"] for r in self.records()}, {os.nice(0) + lowered})
+
     def test_full_gate_typechecks_and_builds_each_input_once(self):
         self.enable_package_scripts()
         result = self.run_entry("verify-web.sh")
@@ -153,30 +168,45 @@ if name == 'playwright' and '--list' in args:
 
     def test_ci_web_step_typechecks_once_and_stops_on_type_errors(self):
         self.enable_package_scripts()
-        name = "Web shell typecheck, lint, unit test, and build"
+        name = "Web shell typecheck, build, and lint"
         result = self.workflow_step("pr.yml", "checks", name)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.tool_calls("tsc", "web"), [["--noEmit"]])
         self.assertEqual(self.tool_calls("vite", "web"), [["build"]])
+        self.assertEqual(len(self.tool_calls("eslint", "web")), 1)
         self.record.unlink()
         result = self.workflow_step("pr.yml", "checks", name, FAIL_PROGRAM="tsc")
         self.assertEqual(result.returncode, 23, result.stderr)
         self.assertFalse(self.tool_calls("vite", "web"))
-        self.assertFalse(self.tool_calls("vitest", "web"))
+        self.record.unlink()
+        # The unit suite is another runner's, and typechecks nothing again.
+        result = self.workflow_step("pr.yml", "checks", "Web shell unit test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.tool_calls("vitest", "web"), [["run"]])
+        self.assertFalse(self.tool_calls("tsc", "web"))
 
     def test_windows_runs_both_unit_suites_without_repeating_static_checks(self):
         self.enable_package_scripts()
         # The Windows lane's `web` job (`windows-check.yml`); its other jobs run no web step.
         lane = yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"]
         steps = [step for job in lane.values() for step in job["steps"]]
-        for package, name in (("web", "Web shell unit suite"), ("desktop", "Desktop app unit suite")):
+        # The web shell suite is dealt over the job's two shards (issue #3458).
+        # The JUnit report is what the job's own report steps read, and the web
+        # suite keeps the reporters its config names.
+        config = (ROOT / "web/vite.config.ts").read_text()
+        self.assertIn('reporters: ["default", "./e2e/unit-failure-reporter.ts"],', config)
+        junit = ["--reporter=junit", "--outputFile.junit=unit-report.xml"]
+        for package, name, args in (
+                ("web", "Web shell unit suite",
+                 ["run", "--shard=1/2", "--reporter=default", "--reporter=./e2e/unit-failure-reporter.ts", *junit]),
+                ("desktop", "Desktop app unit suite", ["run", "--reporter=default", *junit])):
             with self.subTest(package=package):
                 self.record.unlink(missing_ok=True)
-                result = self.workflow_step("windows-check.yml", "web", name)
+                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/2")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.tool_calls("vitest", package), [["run"]])
+                self.assertEqual(self.tool_calls("vitest", package), [args])
                 self.record.unlink()
-                result = self.workflow_step("windows-check.yml", "web", name, FAIL_PROGRAM="vitest")
+                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/2", FAIL_PROGRAM="vitest")
                 self.assertEqual(result.returncode, 23, result.stderr)
         # Check every step, so putting a duplicate back under another name fails.
         commands = "\n".join(step.get("run", "") for step in steps)
@@ -191,18 +221,22 @@ if name == 'playwright' and '--list' in args:
     def test_web_shards_share_current_run_output_and_single_shard_keeps_its_build(self):
         lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())
         daemon, build, e2e = (lane["jobs"][key] for key in ("build", "build-web", "e2e"))
-        self.assertEqual(build["if"], "${{ inputs.shards > 1 }}")
+        # One shard builds in place and `built-by` names a call that built; `shards: 0` only builds.
+        self.assertEqual(build["if"], "${{ inputs.shards != 1 && inputs.built-by == '' }}")
         self.assertEqual(daemon["if"], build["if"])
         for job in (daemon, build):
             self.assertNotIn("needs", job)
             self.assertNotIn("continue-on-error", job)
         self.assertEqual(e2e["needs"], ["build", "build-web"])
-        self.assertEqual(e2e["if"], "${{ !cancelled() && "
+        self.assertEqual(e2e["if"], "${{ inputs.shards > 0 && !cancelled() && "
                          "contains(fromJSON('[\"success\",\"skipped\"]'), needs.build.result) && "
                          "contains(fromJSON('[\"success\",\"skipped\"]'), needs.build-web.result) }}")
         self.assertNotIn("continue-on-error", build)
-        self.assertEqual(build["runs-on"], e2e["runs-on"])
-        self.assertEqual(build.get("env", {}), e2e.get("env", {}))
+        # The daemon builds on the lane's runner and the shell on Linux for every lane.
+        self.assertEqual(daemon["runs-on"], e2e["runs-on"])
+        self.assertEqual(build["runs-on"], "ubuntu-latest")
+        self.assertEqual(build.get("env", {}), {})
+        self.assertEqual(e2e["env"], {"PREBUILT": "${{ inputs.shards > 1 || inputs.built-by != '' }}"})
 
         def one(job, *, name=None, uses=None):
             return next(step for step in job["steps"]
@@ -223,16 +257,29 @@ if name == 'playwright' and '--list' in args:
             self.assertLess(job["steps"].index(prepare), job["steps"].index(shell))
             self.assertEqual(shell["timeout-minutes"], 5)
         self.assertNotIn("if", one(build, name="Build the web shell"))
-        self.assertEqual(one(e2e, name="Build the web shell")["if"], "${{ inputs.shards == 1 }}")
+        # A shard on built output compiles nothing: no build step runs, and neither does a cache only a build reads.
+        for step in e2e["steps"]:
+            builds = re.search(r"verify-cargo\.sh build|verify-web\.sh web build|build-relay-wasm\.sh", step.get("run") or "")
+            if builds or step.get("uses") in ("./.github/actions/rust-cache", "./.github/actions/vt-cache", "./.github/actions/relay-tools"):
+                with self.subTest(step=step.get("name") or step["uses"]):
+                    self.assertTrue(step["if"].startswith("env.PREBUILT != 'true'"))
         upload = one(build, name="Keep the web shell for the shards")
         download = one(e2e, name="Fetch the web shell from the build job")
         self.assertEqual(upload["uses"], "actions/upload-artifact@v7")
-        self.assertEqual(upload["with"], {"name": "web-dist-${{ inputs.lane }}", "path": "web/dist",
+        self.assertEqual(upload["with"], {"name": "web-dist-${{ inputs.lane }}",
+                                          "path": "web/dist\nweb/phone-dist\nhide-relay-protocol/pkg\n",
                                           "if-no-files-found": "error", "retention-days": 1})
         self.assertEqual(download["uses"], "actions/download-artifact@v8")
         # No token/run-id lookup: download-artifact defaults to this run.
-        self.assertEqual(download["with"], {"name": upload["with"]["name"], "path": "web/dist"})
-        self.assertEqual(download["if"], "${{ inputs.shards > 1 }}")
+        self.assertEqual(download["with"], {"name": "web-dist-${{ inputs.built-by || inputs.lane }}", "path": "."})
+        self.assertEqual(download["if"], "env.PREBUILT == 'true'")
+        programs = one(e2e, name="Fetch hided from the build job")
+        self.assertEqual(programs["with"], {"name": "hided-debug-${{ inputs.built-by || inputs.lane }}", "path": "target/debug"})
+        self.assertEqual(programs["if"], "env.PREBUILT == 'true'")
+        # Everything the shard runs was uploaded, and an artifact keeps no executable bit.
+        kept = one(daemon, name="Keep the binaries for the shards")["with"]["path"]
+        for program in one(e2e, name="Mark the binaries executable")["run"].split()[2:]:
+            self.assertIn(program, kept)
         self.assertLess(e2e["steps"].index(download),
                         e2e["steps"].index(one(e2e, name="End-to-end")))
         for step in (upload, download):
@@ -305,6 +352,47 @@ if name == 'playwright' and '--list' in args:
                     self.assertTrue(all("--no-deps" in call for call in calls))
                     self.assertIn("--test-list", calls[-1])
                 self.record.unlink()
+
+    def test_a_desktop_repeat_runs_the_named_specs_as_often_as_asked_with_no_retry(self):
+        self.enable_package_scripts()
+        (self.root / "desktop/e2e").mkdir()
+        (self.root / "desktop/e2e/a-b.spec.ts").write_text("")
+
+        def run(specs, times):
+            self.record.unlink(missing_ok=True)
+            return self.workflow_step("desktop-e2e.yml", "e2e", "Desktop app end-to-end", RUNNER_OS="macOS",
+                                      RUNNER_TEMP=str(self.root), HIDE_E2E_SCREENSHOT_DIR=str(self.root / "screenshots"),
+                                      GREP="", SHARD="1/1", SPECS=specs, REPEAT=times)
+        result = run("a-b.spec.ts", "20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.tool_calls("playwright", "desktop")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][-4:], ["--no-deps", "--retries=0", "--repeat-each=20", r"e2e[/\\]a-b\.spec\.ts$"])
+        # A spec that does not exist, or a repeat that is no number, runs nothing.
+        for specs, times in (("gone.spec.ts", "20"), ("../a-b.spec.ts", "20"), ("a-b.spec.ts", ""), ("a-b.spec.ts", "0"), ("a-b.spec.ts", "101")):
+            with self.subTest(specs=specs, times=times):
+                self.assertEqual(run(specs, times).returncode, 2)
+                self.assertFalse(self.record.exists() and self.tool_calls("playwright", "desktop"))
+
+    def test_a_shard_on_built_output_makes_no_phone_app(self):
+        self.enable_package_scripts()
+        for prebuilt, made in (("true", []), ("false", [["scripts/build-phone.mjs"]])):
+            with self.subTest(prebuilt=prebuilt):
+                self.record.unlink(missing_ok=True)
+                result = self.workflow_step("web-e2e.yml", "e2e", "End-to-end",
+                                            RUNNER_TEMP=str(self.root), PREBUILT=prebuilt,
+                                            HIDE_E2E_SCREENSHOT_DIR=str(self.root / "screenshots"),
+                                            GREP="", SPECS="", REPEAT="", SHARD="1/1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.tool_calls("node", "web"), made)
+                self.assertEqual(self.tool_calls("playwright", "web"), [["test"]])
+        # What it does without is made by the build jobs, by the same scripts.
+        lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())["jobs"]
+        entry = (ROOT / "scripts/verify-web.sh").read_text()
+        peer = "bash scripts/verify-cargo.sh build -p hide-relay-protocol --example phone_peer"
+        self.assertIn(peer, entry)
+        self.assertIn(peer, [step.get("run") for step in lane["build"]["steps"]])
+        self.assertIn("bash scripts/verify-web.sh web build:phone", [step.get("run") for step in lane["build-web"]["steps"]])
 
     def test_web_shard_discovers_twice_and_prepares_phone_once(self):
         self.enable_package_scripts()
@@ -460,6 +548,41 @@ if name == 'playwright' and '--list' in args:
                 received = self.records()[0]["env"]
                 self.assertEqual([key for key in received if key in pane], [])
                 self.assertEqual({key: received[key] for key in inputs}, inputs)
+
+    def test_every_cargo_mode_hands_whisper_cpp_its_processor_baseline(self):
+        # hide-voice's build.rs refuses a packaged build without these
+        # (docs/build/voice.md); a caller's own value never wins.
+        baseline = {"GGML_NATIVE": "OFF", "GGML_SSE42": "ON", "GGML_AVX": "ON", "GGML_AVX2": "ON",
+                    "GGML_BMI2": "ON", "GGML_FMA": "ON", "GGML_F16C": "ON"}
+        for mode in (("test",), ("release",), ("cli",), ("build", "--release", "-p", "hided"),
+                     ("test-scoped", "-p", "hide-voice"), ("nextest", "-p", "hide-voice"),
+                     ("nextest-list", "-p", "hide-voice"), ("check", "--workspace"), ("clippy", "--workspace")):
+            with self.subTest(mode=mode[0]):
+                self.record.unlink(missing_ok=True)
+                self.assertEqual(self.run_entry("verify-cargo.sh", *mode, GGML_NATIVE="ON", GGML_AVX2="OFF").returncode, 0)
+                received = self.records()[-1]["env"]
+                self.assertEqual({key: received.get(key) for key in baseline}, baseline)
+
+    def test_nothing_builds_rust_past_verify_cargo(self):
+        # Every place that runs cargo to build or test goes through the one
+        # entrypoint, which carries whisper.cpp's baseline; a new caller that
+        # runs cargo itself would ship a daemon built for one processor.
+        # A shell line that runs cargo (at a command's start), and a program
+        # that names it as the command of a process it starts.
+        shell = re.compile(r"(^|&&|\|\||;|\||run:)\s*(env\s+(\S+=\S+\s+)*)?cargo\s+(build|test|check|clippy|nextest|run|rustc)\b")
+        program = re.compile(r"""["']cargo["']\s*[,\]]""")
+        places = [*ROOT.glob(".github/workflows/*.yml"), *ROOT.glob(".github/actions/*/action.yml"),
+                  *ROOT.glob("scripts/*.sh"), *ROOT.glob("mobile/scripts/*.sh"),
+                  *ROOT.glob("scripts/*.py"), *ROOT.glob("desktop/scripts/*.mjs"), *ROOT.glob("web/scripts/*.mjs")]
+        found = []
+        for place in places:
+            if place.name == "verify-cargo.sh":
+                continue
+            pattern = shell if place.suffix in (".sh", ".yml") else program
+            for number, line in enumerate(place.read_text().splitlines(), 1):
+                if not line.lstrip().startswith("#") and pattern.search(line):
+                    found.append(f"{place.relative_to(ROOT)}:{number}: {line.strip()}")
+        self.assertEqual(found, [])
 
     def test_a_test_run_reads_none_of_the_account_s_git_settings(self):
         for mode in (("test",), ("test-scoped", "-p", "hide-kit"), ("nextest", "-p", "hide-kit")):

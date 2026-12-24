@@ -28,8 +28,7 @@ const THEMES = ["system", "light", "dark"] as const satisfies readonly ThemeChoi
 export function Section({ title, note, children, ...marker }: { title: string; note?: ReactNode; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <div className="px-xl pt-lg">
-      {/* The note keeps Korean words whole, as the phone's other lines do, and still breaks a long unbroken string. */}
-      <Group title={title} note={note ? <span className="break-keep wrap-anywhere">{note}</span> : undefined} {...marker}>{children}</Group>
+      <Group title={title} note={note} {...marker}>{children}</Group>
     </div>
   );
 }
@@ -41,7 +40,7 @@ export const ROW_INSET = "px-md";
 export function ValueRow({ label, value, onPress, marker }: { label: string; value: ReactNode; onPress?: () => void; marker: string }) {
   const body = (
     <>
-      <span className="min-w-0 flex-1 break-keep text-title text-foreground wrap-anywhere">{label}</span>
+      <span className="min-w-0 flex-1 break-keep text-title text-foreground">{label}</span>
       <span className="flex min-w-0 items-center gap-xs text-subhead text-muted-foreground">{value}{onPress ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0" /> : null}</span>
     </>
   );
@@ -68,7 +67,7 @@ function ChoiceRow({ value, name, children, lang, ...marker }: { value: string; 
   const id = `phone-settings-${name}-${value}`;
   return (
     <label htmlFor={id} className="flex min-h-(--size-touch-target) items-center justify-between gap-md py-sm text-title text-foreground">
-      <span lang={lang} className="min-w-0 break-keep wrap-anywhere">{children}</span>
+      <span lang={lang} className="min-w-0 break-keep">{children}</span>
       <RadioGroupItem id={id} value={value} {...marker} />
     </label>
   );

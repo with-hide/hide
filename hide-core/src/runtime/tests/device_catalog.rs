@@ -472,19 +472,19 @@ fn a_directory_the_helper_has_not_confirmed_is_shown_as_its_workspace_and_says_w
     );
     assert_eq!(
         device_catalog::catalog_state(&raw, &facts).state,
-        "resolving"
+        crate::model::DeviceCatalogState::Resolving
     );
 
     facts.unavailable = Some("The device helper is not allowed".to_owned());
     let state = device_catalog::catalog_state(&raw, &facts);
-    assert_eq!(state.state, "unavailable");
+    assert_eq!(state.state, crate::model::DeviceCatalogState::Unavailable);
 
     facts.unavailable = None;
     facts
         .facts
         .insert(t.other.clone(), Fact::Refused("No such folder".to_owned()));
     let state = device_catalog::catalog_state(&raw, &facts);
-    assert_eq!(state.state, "ready");
+    assert_eq!(state.state, crate::model::DeviceCatalogState::Ready);
     assert_eq!(state.refused.len(), 1);
     assert_eq!(state.refused[0].path, t.other);
 }
@@ -568,7 +568,7 @@ fn a_device_checkout_recorded_before_grouping_is_the_same_record_after_it() {
     }
     device.release();
     wait(&shared, "the helper's facts", |runtime| {
-        runtime.snapshot.status.remote[0].catalog.state == "ready"
+        runtime.snapshot.status.remote[0].catalog.state == crate::model::DeviceCatalogState::Ready
     });
     let mut runtime = shared.lock().unwrap();
     runtime.sync_workspace_view();
@@ -627,12 +627,15 @@ fn a_device_session_is_grouped_when_its_helper_answers() {
     {
         let runtime = shared.lock().unwrap();
         let status = &runtime.snapshot.status.remote[0];
-        assert_eq!(status.catalog.state, "resolving");
+        assert_eq!(
+            status.catalog.state,
+            crate::model::DeviceCatalogState::Resolving
+        );
         assert_eq!(status.session.as_ref().unwrap().workspaces.len(), 2);
     }
     device.release();
     wait(&shared, "the helper's facts", |runtime| {
-        runtime.snapshot.status.remote[0].catalog.state == "ready"
+        runtime.snapshot.status.remote[0].catalog.state == crate::model::DeviceCatalogState::Ready
     });
     let mut runtime = shared.lock().unwrap();
     let grouped = runtime.snapshot.status.remote[0].session.clone().unwrap();
@@ -735,7 +738,7 @@ fn a_reconnected_device_keeps_its_panes_in_their_checkouts_until_its_helper_answ
         ])),
     );
     wait(&shared, "the first connection's facts", |runtime| {
-        runtime.snapshot.status.remote[0].catalog.state == "ready"
+        runtime.snapshot.status.remote[0].catalog.state == crate::model::DeviceCatalogState::Ready
     });
     let worktree = format!("remote:{TARGET}:pane:t3");
     let context = |runtime: &Runtime| {
@@ -783,7 +786,10 @@ fn a_reconnected_device_keeps_its_panes_in_their_checkouts_until_its_helper_answ
     );
     // The new connection's helper has not answered: nothing moved.
     assert_eq!(context(&runtime), Ok(bound.clone()));
-    assert_eq!(runtime.snapshot.status.remote[0].catalog.state, "ready");
+    assert_eq!(
+        runtime.snapshot.status.remote[0].catalog.state,
+        crate::model::DeviceCatalogState::Ready
+    );
     drop(runtime);
 
     device.release();
@@ -845,7 +851,10 @@ fn retrying_a_device_keeps_its_panes_in_their_checkouts() {
         &[("t3", &t.linked)],
     )]);
     runtime.ingest_remote_session(TARGET, Ok(raw.clone()));
-    assert_eq!(runtime.snapshot.status.remote[0].catalog.state, "ready");
+    assert_eq!(
+        runtime.snapshot.status.remote[0].catalog.state,
+        crate::model::DeviceCatalogState::Ready
+    );
     let pane = format!("remote:{TARGET}:pane:t3");
     let context = |runtime: &Runtime| {
         runtime
@@ -1014,7 +1023,7 @@ fn a_device_answering_as_another_machine_forgets_what_the_last_one_said_about_it
     );
     assert_eq!(
         runtime.snapshot.status.remote[0].catalog.state,
-        "unavailable"
+        crate::model::DeviceCatalogState::Unavailable
     );
 }
 
@@ -1022,7 +1031,7 @@ fn a_device_answering_as_another_machine_forgets_what_the_last_one_said_about_it
 /// back in a folder it left is grouped at once; past the cap only the folders
 /// and repositories its session still shows are kept.
 #[test]
-fn a_device_past_its_cap_of_answers_keeps_only_the_folders_its_session_still_shows() {
+fn a_windowless_device_spawn_keeps_only_unlisted_and_still_catalogued_clones_after_pruning() {
     let repo = super::device_worktrees::repo();
     let plain = Path::new(&repo.root).with_file_name("plain");
     std::fs::create_dir(&plain).unwrap();
@@ -1056,6 +1065,31 @@ fn a_device_past_its_cap_of_answers_keeps_only_the_folders_its_session_still_sho
             .insert(gone, Default::default());
     }
 
+    // A spawn has learned the id of a listed clone. An unlisted
+    // folder, requested separately, survives the catalog pruning.
+    use crate::runtime::missions::FolderRead;
+    let read = |runtime: &mut Runtime, root: &str, id: &str| {
+        runtime.read_spawn_folder(
+            TARGET,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        );
+        let request = runtime
+            .github_background_request(Some(TARGET), std::time::Instant::now())
+            .unwrap();
+        runtime.ingest_device_github(
+            TARGET,
+            &request,
+            super::missions::repository_read(root, Some(id)),
+        );
+        assert_eq!(
+            runtime.mission_folder_read(TARGET, root),
+            FolderRead::Id(id.into())
+        );
+    };
+    read(&mut runtime, "/gone/0", "R_3");
+    read(&mut runtime, "/unlisted", "R_3");
+
     // The repository's panes close and a plain folder's open.
     runtime.ingest_remote_session(
         TARGET,
@@ -1074,6 +1108,17 @@ fn a_device_past_its_cap_of_answers_keeps_only_the_folders_its_session_still_sho
         [&plain]
     );
     assert!(runtime.device_worktrees[TARGET].projects.is_empty());
+    // Displace the old project snapshot. Only the unlisted clone is
+    // still known to the mission.
+    read(&mut runtime, "/another", "R_3");
+    assert_eq!(
+        runtime.mission_folder_read(TARGET, "/gone/0"),
+        FolderRead::Unread
+    );
+    assert_eq!(
+        runtime.mission_folder_read(TARGET, "/unlisted"),
+        FolderRead::Id("R_3".into())
+    );
 }
 
 #[test]
@@ -1099,7 +1144,10 @@ fn a_device_whose_helper_is_not_allowed_shows_its_workspaces_unconfirmed() {
         )])),
     );
     let status = &runtime.snapshot.status.remote[0];
-    assert_eq!(status.catalog.state, "unavailable");
+    assert_eq!(
+        status.catalog.state,
+        crate::model::DeviceCatalogState::Unavailable
+    );
     // Why goes to the log; the web words the state alone.
     assert!(
         !serde_json::to_value(&status.catalog)
@@ -1199,6 +1247,7 @@ fn a_device_registration_is_listed_without_panes_pinned_and_removed_on_that_devi
             path: t.other.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         });
     runtime.ingest_remote_session(
         TARGET,
@@ -1225,6 +1274,7 @@ fn a_device_registration_is_listed_without_panes_pinned_and_removed_on_that_devi
         TARGET,
         t.other.as_str(),
         "Other".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: t.other.clone(),
             is_git: false,
@@ -1369,6 +1419,7 @@ fn a_device_folder_hide_opens_is_judged_by_the_device_s_helper() {
             &t.other,
             "1-device",
             crate::project_open::Unheld::Register,
+            None,
         )
         .unwrap();
 
@@ -1489,6 +1540,7 @@ fn a_tab_in_a_device_registration_without_a_workspace_creates_one_there() {
         TARGET,
         t.other.as_str(),
         "Other".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: t.other.clone(),
             is_git: false,
@@ -1596,6 +1648,7 @@ fn register_on_device(runtime: &mut Runtime, root: &str) -> bool {
         TARGET,
         root,
         "Project".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: root.to_owned(),
             is_git: false,
@@ -2119,7 +2172,8 @@ fn send_device_operation(
             // project, resize or move a pane to a new tab.
             PaneControlAction::Project { .. }
             | PaneControlAction::Resize { .. }
-            | PaneControlAction::MoveToNewTab { .. } => {
+            | PaneControlAction::MoveToNewTab { .. }
+            | PaneControlAction::MoveBeside { .. } => {
                 panic!("{} is not sent to a device", action.kind())
             }
         },
@@ -2220,6 +2274,7 @@ fn removing_a_device_forgets_its_projects_tabs_and_folders_and_keeps_this_machin
         path: format!("/repo/{id}"),
         device_id: device.to_owned(),
         pinned: true,
+        temporary: None,
     };
     runtime.snapshot.ui_state.workspace_registrations = vec![
         registration("workspace:here", crate::node::TEST_NODE),
@@ -2331,6 +2386,7 @@ fn a_registration_answer_after_its_device_was_removed_is_dropped() {
         TARGET,
         t.other.as_str(),
         "Other".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: t.other.clone(),
             is_git: false,
@@ -2655,6 +2711,7 @@ fn regrouping_a_device_session_keeps_its_agents_lineage() {
             }],
             agents: Vec::new(),
             held_for_onboarding: false,
+            added_off: Vec::new(),
             legacy_retirement: Default::default(),
             codex_daemon: None,
             codex_daemon_on: None,
@@ -2804,6 +2861,7 @@ fn a_device_agent_pane_is_judged_against_its_own_kit() {
             }],
             agents: Vec::new(),
             held_for_onboarding: false,
+            added_off: Vec::new(),
             legacy_retirement: Default::default(),
             codex_daemon: None,
             codex_daemon_on: None,
@@ -3084,6 +3142,7 @@ fn folds_saved_under_old_device_checkout_ids_carry_over() {
             path: t.other.clone(),
             device_id: TARGET.to_owned(),
             pinned: false,
+            temporary: None,
         });
     let split_hash = format!(
         "{:016x}",

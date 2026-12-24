@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -170,6 +172,23 @@ class EndsWhatItStarted(unittest.TestCase):
         self.assertEqual(lines, [{"stopped": signal.SIGTERM}, {"left": []}])
         self.assert_none_runs([record["node"], record["holder"], record["program"]])
         self.assertFalse(root.exists())
+
+    def test_a_bot_s_room_is_ended_as_a_pane_s_holder_is(self):
+        root = Path(tempfile.mkdtemp(prefix="hot-"))
+        owned = holder_owned.Owned()
+        owned.remove(root)
+        owned.records(root)
+        record = root / "bot-rooms" / "0a1b.json"
+        record.parent.mkdir()
+        # Nothing but its record names it, as a room outlives what started it.
+        room = subprocess.Popen([sys.executable, str(self.tools / "holder.py"), str(record)], start_new_session=True)
+        deadline = time.monotonic() + 30
+        while not record.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        named = json.loads(record.read_text())
+        threading.Thread(target=room.wait, daemon=True).start()
+        self.assertEqual(owned.close(), [])
+        self.assert_none_runs([named["holder"], named["program"]])
 
     def test_one_end_that_fails_does_not_keep_the_others_running(self):
         owned = holder_owned.Owned()

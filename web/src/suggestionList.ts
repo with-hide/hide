@@ -40,7 +40,7 @@ export function suggestionMark(state: SuggestionState): SuggestionMark {
  * result (what its press changes), else the discomfort in a person's words,
  * else the signal and tag the grouping wrote it from.
  */
-export function suggestionTitle(t: TFunction<"translation">, row: Pick<SuggestionRow, "id" | "discomfort" | "basis" | "memory_cards" | "plan">): string {
+export function suggestionTitle(t: TFunction<"translation">, row: Pick<SuggestionRow, "id" | "discomfort" | "basis"> & Partial<Pick<SuggestionRow, "memory_cards" | "plan">>): string {
   if (row.memory_cards && row.memory_cards.length > 0) return t("suggestions.memoryBatch", { count: row.memory_cards.length });
   if (row.plan) return row.plan.title;
   return reasonText(t, row) ?? row.id;

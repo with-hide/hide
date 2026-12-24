@@ -65,11 +65,11 @@ BANNED = [
 # Each entry is the number of machine touches the file has and why.
 STORES = {
     "hide-core/src/persistence.rs": (
-        13,
+        10,
         "the core's UI state file, including durable directory/write receipts "
         "with the durable writer's own access type, the state folder's identity "
-        "that keeps its directory receipt once per folder, explicit "
-        "write-error variants before sleeping-session effects, and the read of "
+        "that keeps its directory receipt once per folder, the write error's "
+        "phase before sleeping-session effects, and the read of "
         "the nodes that dial a core moved before 1.2.0, asked with no core running",
     ),
     "hide-core/src/workspace_views.rs": (6, "the core's saved View layouts"),
@@ -94,9 +94,9 @@ STORES = {
     "hide-core/src/usage_ledger/store.rs": (1, "the core's usage ledger and retained daily totals"),
     "hide-core/src/local_issues.rs": (5, "the core's local issue store"),
     "hide-core/src/mission_events.rs": (
-        4,
-        "the core's per-mission event logs; its folder "
-        "is made, each log written, and an ended mission's log deleted or swept; "
+        2,
+        "the core's per-mission event logs; an ended mission's log is deleted or "
+        "swept, and each log is written through latest_file; "
         "the same writer then asks mission_store to write the mission files "
         "after the logs they go with",
     ),
@@ -110,11 +110,12 @@ STORES = {
         "and committed shelf eviction also deletes its owned history",
     ),
     "hide-core/src/latest_file.rs": (
-        8,
+        10,
         "the write and read of a core store that keeps only its latest value "
         "(the saved GitHub answers, the panes held as a draft, the automations), "
         "the one copy a store keeps of the file a schema conversion read, "
-        "the file a store could not read set aside beside it, "
+        "the file a store could not read set aside beside it after checking that it "
+        "opens and for collisions, "
         "and the file a store of many files removes after what was handed before it",
     ),
     "hide-core/src/desk/thread_store.rs": (
@@ -123,6 +124,11 @@ STORES = {
         "copy of desk.json the move to thread 1 keeps, each thread file written "
         "through the store's one writer, and at start the thread files no index "
         "line names, listed and removed",
+    ),
+    "hide-core/src/desk/thread_store/archive.rs": (
+        1,
+        "Hide Bot's older thread parts and cursor pages (ADR 0066), written "
+        "durably by the existing thread writer and removed under its folder",
     ),
     "hide-core/src/desk/bots.rs": (
         4,
@@ -135,11 +141,11 @@ STORES = {
     ),
     "hide-core/src/diagnostics.rs": (7, "the core's own log file"),
     "hide-core/src/engine/own/store.rs": (
-        8,
+        7,
         "the core's own engine's saved layout beside the core's state file "
-        "(PRD engine-bundle-3-core-owns D-6): read, written with the durable "
+        "(PRD engine-bundle-3-core-owns D-6): written with the durable "
         "writer's own access type, and a file it cannot use moved into its "
-        "backups folder, the newest three kept",
+        "backups folder, the newest three kept (read through latest_file)",
     ),
     "hide-core/src/herdr_import.rs": (
         10,

@@ -40,6 +40,14 @@ impl Runtime {
         caller: &str,
         session_id: &str,
     ) -> Option<GiveScope> {
+        // A Hide Bot seat's open question is the one its thread holds for
+        // the operator, given at each prompt while it stands (ADR 0068); a
+        // main conversation's come with its messages (`desk_with_checks`).
+        if let crate::workspace_control::Caller::Desk { grant } =
+            crate::workspace_control::Caller::parse(caller)
+        {
+            return self.desk_seat_question(grant).map(GiveScope::Thread);
+        }
         if !super::backlog::summaries_on(self.ai_settings.as_ref()) {
             return None;
         }
@@ -71,7 +79,7 @@ impl Runtime {
             .state_path
             .parent()
             .filter(|directory| !directory.as_os_str().is_empty())?;
-        Some(GiveScope {
+        Some(GiveScope::Record {
             store: hide_kit::layout::links_store(directory),
             session,
         })
@@ -116,7 +124,7 @@ impl Runtime {
             }
             if let (Some(ids), Some(agent)) = (
                 receipt_ids(&receipt.text),
-                hide_session::Agent::from_kind(receipt.provider),
+                hide_session::Agent::from_kind(&receipt.provider),
             ) {
                 given
                     .entry(SessionIdentity {

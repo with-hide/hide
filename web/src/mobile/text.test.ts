@@ -1,21 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { GROUP_TITLE, QUICK_KEYS, REFUSAL_NOTICE, inputFailure, noticeText, type Refusal } from "./protocol";
+import { GROUP_TITLE, REFUSAL_NOTICE, inputFailure, noticeText, type Refusal } from "./protocol";
 import { startFailure } from "./start";
+import { keyName } from "./terminalKeys";
 
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 const english = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const japanese = initializeInterfaceI18n("ja").getFixedT(null, "translation");
 
 describe("the phone's key tables", () => {
-  it("names the five groups in the shipped Korean and in English", () => {
-    expect(Object.values(GROUP_TITLE).map(korean)).toEqual(["내 차례", "읽을 것", "다시 볼 것", "작업 중", "확인함"]);
-    expect(Object.values(GROUP_TITLE).map(english)).toEqual(["Needs You", "Unread", "Revisit", "Working", "Seen"]);
+  it("names the five groups with the desktop 태스크 list's words, 쉬는 중 last", () => {
+    expect(Object.values(GROUP_TITLE).map(korean)).toEqual(["내 차례", "읽을 것", "다시 볼 것", "작업 중", "쉬는 중"]);
+    expect(Object.values(GROUP_TITLE).map(english)).toEqual(["Needs You", "Unread", "Revisit", "Working", "Resting"]);
+    expect(Object.values(GROUP_TITLE).every((key) => key.startsWith("taskLens.group."))).toBe(true);
   });
 
   it("names the quick keys by what they press", () => {
-    expect(QUICK_KEYS.map((quick) => korean(quick.name))).toEqual(["Enter", "Escape", "위 화살표", "아래 화살표", "Ctrl-C"]);
-    expect(QUICK_KEYS.map((quick) => english(quick.name))).toEqual(["Enter", "Escape", "Up arrow", "Down arrow", "Ctrl-C"]);
+    const keys = ["enter", "escape", "up", "down", "ctrl_c", "tab", "shift_tab", "left", "right"];
+    expect(keys.map((key) => keyName(key, korean))).toEqual(["Enter", "Escape", "위 화살표", "아래 화살표", "Ctrl-C", "Tab", "Shift+Tab", "왼쪽 화살표", "오른쪽 화살표"]);
+    expect(keys.map((key) => keyName(key, english))).toEqual(["Enter", "Escape", "Up arrow", "Down arrow", "Ctrl-C", "Tab", "Shift+Tab", "Left arrow", "Right arrow"]);
   });
 
   it("carries the reply and start limits as formatted numbers", () => {

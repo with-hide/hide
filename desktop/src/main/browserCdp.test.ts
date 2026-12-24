@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { request } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { BrowserCdpGateway, CdpActionUncertain, parseBrowserControlResult, type CdpAction, type CdpActionResult, type CdpPage, type CdpPurpose, type CdpRetirement, type CdpScope } from "./browserCdp";
+import { BrowserCdpGateway, CdpActionUncertain, MAX_EXTERNAL_READ_BYTES, parseBrowserControlResult, type CdpAction, type CdpActionResult, type CdpPage, type CdpPurpose, type CdpRetirement, type CdpScope } from "./browserCdp";
 
 type Json = Record<string, unknown>;
 // Electron is the platform boundary. HTTP, WS, scope policy and lifecycle
@@ -86,6 +86,7 @@ async function fixture(options: { loseFirstOpenResponse?: boolean; alwaysLoseRes
   const externalOpens: { path: string; page: boolean }[] = [];
   const externalReads: { grant: string; file: string | null; limit: number }[] = [];
   const stills: CdpScope[] = [];
+  const hostCalls: unknown[] = [];
   let sequence = 20;
   let incarnation: number | null = 1;
   const changed = (retirement?: CdpRetirement) => { for (const listener of listeners) listener(retirement); };
@@ -105,6 +106,10 @@ async function fixture(options: { loseFirstOpenResponse?: boolean; alwaysLoseRes
       stills.push(scope);
       return scope.display_id === "d1" ? { jpeg: new Uint8Array([0xff, 0xd8, 0xff]) } : { failure: "not_loaded" };
     },
+    hostCall: (path) =>
+      path === "/echo"
+        ? { maxBodyBytes: 1024, timeoutMs: 1_000, run: async (body) => { hostCalls.push(body); return { echoed: body }; } }
+        : undefined,
     chromeVersion: "144.0.0.0",
     now: () => time,
     log: () => {},
@@ -149,7 +154,7 @@ async function fixture(options: { loseFirstOpenResponse?: boolean; alwaysLoseRes
     shutdown.push(async () => { client.socket.terminate(); });
     return client;
   }
-  return { gateway, address, capability, client, first, second, foreign, pages, changed, attached, leasedFor, opened, actions, externalOpens, externalReads, stills,
+  return { gateway, address, capability, client, first, second, foreign, pages, changed, attached, leasedFor, opened, actions, externalOpens, externalReads, stills, hostCalls,
     authority: (value: boolean) => { incarnation = value ? 1 : null; changed(); },
     incarnate: (value: number) => { incarnation = value; changed(); }, advance: (milliseconds: number) => { time += milliseconds; } };
 }
@@ -855,7 +860,12 @@ describe("scoped desktop CDP public boundary", () => {
     expect((await ask({ grant: "a1".repeat(16), file: null, limit: 3 }, "wrong".repeat(8))).status).toBe(401);
     expect((await ask({ grant: "a1".repeat(16), file: null, limit: 0 })).status).toBe(400);
     expect((await ask({ grant: "a1".repeat(16), file: null, limit: 64 * 1024 * 1024 })).status).toBe(400);
+    expect((await ask({ grant: "a1".repeat(16), file: null, limit: MAX_EXTERNAL_READ_BYTES + 1 })).status).toBe(400);
     expect(externalReads).toEqual([]);
+    // hided asks up to the contract's cap for another computer's screen, and the window takes it.
+    expect(MAX_EXTERNAL_READ_BYTES).toBe(16 * 1024 * 1024);
+    expect((await ask({ grant: "a1".repeat(16), file: null, limit: MAX_EXTERNAL_READ_BYTES })).status).toBe(200);
+    externalReads.length = 0;
     const read = await ask({ grant: "a1".repeat(16), file: "art/logo.png", limit: 3 });
     expect(read.headers.get("content-type")).toBe("application/octet-stream");
     expect(read.headers.get("x-hide-total")).toBe("9");
@@ -879,6 +889,21 @@ describe("scoped desktop CDP public boundary", () => {
     authority(false);
     expect((await ask(scope)).status).toBe(409);
     expect(stills).toEqual([scope, { ...scope, display_id: "d2" }]);
+  });
+
+  it("serves a registered host call only with the control token, within its body bound", async () => {
+    const { address, hostCalls } = await fixture();
+    const auth = { authorization: `Bearer ${address.token}`, "content-type": "application/json" };
+    const body = JSON.stringify({ conversationId: "thread:4", action: { kind: "read" } });
+    expect(await customRequest(`${address.endpoint}/echo`, "POST", { "content-type": "application/json" }, body)).toBe(401);
+    expect(await customRequest(`${address.endpoint}/echo`, "POST", auth, "{bad")).toBe(400);
+    expect(await customRequest(`${address.endpoint}/echo`, "POST", auth, JSON.stringify({ text: "x".repeat(2048) }))).toBe(413);
+    expect(await customRequest(`${address.endpoint}/unregistered`, "POST", auth, body)).toBe(404);
+    expect(hostCalls).toEqual([]);
+    const response = await fetch(`${address.endpoint}/echo`, { method: "POST", headers: auth, body });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ echoed: { conversationId: "thread:4", action: { kind: "read" } } });
+    expect(hostCalls).toEqual([{ conversationId: "thread:4", action: { kind: "read" } }]);
   });
 
   it("revokes everything a node's ended link authorized and stays available for the next", async () => {

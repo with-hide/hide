@@ -298,8 +298,19 @@ pub fn inside_session_root(
 
 /// The local agent session formats supported by Hide, each a file per
 /// session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SessionFormat")]
 pub enum Agent {
     Codex,
     Claude,
@@ -378,6 +389,11 @@ impl Agent {
     /// `[session] background_ends`.
     pub fn reports_background_ends(self) -> bool {
         self.format().reports_background_ends()
+    }
+    /// Whether Hide can know all the work it runs in the background: its
+    /// definition file's `[session] background_known`.
+    pub fn knows_background(self) -> bool {
+        self.format().knows_background()
     }
     pub const fn has_session_file(self) -> bool {
         self.format().has_session_file()
@@ -1427,7 +1443,9 @@ impl Format {
                 link: links::antigravity_line,
                 turns: Turns {
                     parser: Some(antigravity::turn),
-                    wake: None,
+                    wake: agent
+                        .reports_wake_devices()
+                        .then_some(turns::wake::antigravity as turns::wake::Parser),
                     tools: None,
                     human_starts_turn: true,
                     replies: false,
@@ -1596,11 +1614,15 @@ fn parse_claude_line(item: &Value, reply: &dyn Fn() -> CommandReply) -> LineResu
         Err(reason) => return LineResult::Skip(reason),
     };
     if role == "assistant" {
+        let text = strip_codex_citations(&text);
+        if text.trim().is_empty() {
+            return LineResult::Ignore;
+        }
         return LineResult::Event(ConversationEvent::new(
             role,
             EventKind::Assistant,
             timestamp,
-            text,
+            text.into_owned(),
         ));
     }
     let origin_is_human = item.pointer("/origin/kind").and_then(Value::as_str) == Some("human");
@@ -1756,8 +1778,14 @@ fn image_blocks(content: Option<&Value>, kind: &str) -> u32 {
     })
 }
 
+/// Whether a Codex rollout record is its compaction boundary (`compacted`),
+/// one per compaction. The label reader and the thread converter both ask.
+pub(crate) fn codex_compacted(item: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some("compacted")
+}
+
 fn parse_codex_line(item: &Value) -> LineResult {
-    if item.get("type").and_then(Value::as_str) == Some("compacted") {
+    if codex_compacted(item) {
         // A native boundary proves a replacement context, not which Memory
         // bodies survived in retained_context. Never ingest that payload.
         return match timestamp_ms(item.get("timestamp")) {
@@ -1816,11 +1844,15 @@ fn parse_codex_line(item: &Value) -> LineResult {
         Err(reason) => return LineResult::Skip(reason),
     };
     if role == "assistant" {
+        let text = strip_codex_citations(&text);
+        if text.trim().is_empty() {
+            return LineResult::Ignore;
+        }
         return LineResult::Event(ConversationEvent::new(
             role,
             EventKind::Assistant,
             timestamp,
-            text,
+            text.into_owned(),
         ));
     }
     if role == "system" {
@@ -1976,6 +2008,51 @@ fn has_injected_prefix(text: &str) -> bool {
     injected_len(text.trim_start()).is_some()
 }
 
+/// Removes Codex's `<oai-mem-citation>...</oai-mem-citation>` memory citation
+/// blocks from assistant text. Codex appends these XML blocks to its rollout
+/// transcript when memory is active and hides them in its own UI; an unclosed
+/// trailing block (while streaming) is dropped too. Inline mentions wrapped in
+/// backticks are left intact.
+pub(crate) fn strip_codex_citations(text: &str) -> std::borrow::Cow<'_, str> {
+    const OPEN: &str = "<oai-mem-citation>";
+    const CLOSE: &str = "</oai-mem-citation>";
+    if !text.contains(OPEN) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut stripped = false;
+    while let Some(at) = rest.find(OPEN) {
+        let before = &rest[..at];
+        if before.ends_with('`') {
+            out.push_str(&rest[..at + OPEN.len()]);
+            rest = &rest[at + OPEN.len()..];
+            continue;
+        }
+        stripped = true;
+        out.push_str(before.trim_end_matches([' ', '\t']));
+        let after_open = &rest[at + OPEN.len()..];
+        if let Some(end) = after_open.find(CLOSE) {
+            rest = &after_open[end + CLOSE.len()..];
+            if out.ends_with('\n') && rest.starts_with('\n') {
+                rest = &rest[1..];
+            } else if out.is_empty() {
+                rest = rest.trim_start_matches(['\r', '\n']);
+            }
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    if !stripped {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    out.push_str(rest);
+    let trimmed_len = out.trim_end().len();
+    out.truncate(trimmed_len);
+    std::borrow::Cow::Owned(out)
+}
+
 /// `text` without the injected blocks it begins with, and the whitespace
 /// between them (as it is when it begins with none): what is left is the operator's own words, empty when the
 /// whole text was injected.
@@ -2065,8 +2142,16 @@ pub(crate) fn claude_record_injected(item: &Value) -> bool {
         Some("hook" | "system")
     ) || flag("isMeta")
         || item.get("promptSource").and_then(Value::as_str) == Some("system")
-        || flag("isCompactSummary")
+        || claude_compact_summary(item)
         || flag("isVisibleInTranscriptOnly")
+}
+
+/// Whether a Claude Code record is the summary it writes when it compacts its
+/// conversation (`isCompactSummary`), one per compaction, which its own
+/// `compact_boundary` record stands right before. The label reader and the
+/// thread converter both ask.
+pub(crate) fn claude_compact_summary(item: &Value) -> bool {
+    item.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
 }
 
 /// A Grok user chunk's own flag in `_meta` (`hostTurn`, `hideFromScrollback`,
@@ -2894,7 +2979,13 @@ mod tests {
         let busy = claude_dir.join("busy-id.jsonl");
         fs::write(&quiet, b"").unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-        fs::File::open(&quiet).unwrap().set_modified(old).unwrap();
+        // Windows sets a file's time only through a handle opened to write.
+        fs::File::options()
+            .write(true)
+            .open(&quiet)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         fs::write(&busy, b"").unwrap();
         let mut locator = SessionLocator::new(&crate::Accounts::new(home.path()));
         assert_eq!(

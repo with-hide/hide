@@ -6,6 +6,7 @@ import { expect, type Locator, type Page, type WebSocket } from "@playwright/tes
 import path from "node:path";
 import { chord } from "./chords";
 import { dumpOnFailure, keepFailedRequests, pageSide } from "./failure-dump";
+import { failOnPolicyRefusal } from "./page-policy";
 import { animationsFinished } from "./wait";
 
 /** What the English shell names the core's own machine on the system the fixture runs on (`systemMachineKey` in `web/src/screenMachine.ts`). */
@@ -24,6 +25,7 @@ export function countSent(page: Page, last: Map<string, Record<string, unknown>>
   const trace = process.env.HIDE_E2E_TRACE ? (line: string) => console.log(`[${Date.now()}] ${line}`) : null;
   page.on("pageerror", (error) => console.log(`[pageerror] ${error.message}`));
   keepFailedRequests(page);
+  failOnPolicyRefusal(page);
   page.on("websocket", (ws: WebSocket) => {
     ws.on("socketerror", (error) => console.log(`[ws error] ${error}`));
     ws.on("close", () => trace?.("ws closed"));
@@ -66,6 +68,7 @@ export function countSent(page: Page, last: Map<string, Record<string, unknown>>
  * shows a Workspace is left where it is.
  */
 export async function enterWorkspace(page: Page, project?: string): Promise<void> {
+  failOnPolicyRefusal(page);
   const main = page.locator("[data-main-screen]");
   const workspace = page.locator("[data-workspace-screen]");
   await dumpOnFailure("shell start", () => pageSide(page), () => expect(main.or(workspace)).toBeVisible({ timeout: 20_000 }));
@@ -81,15 +84,19 @@ export async function enterWorkspace(page: Page, project?: string): Promise<void
  * Captures the page once the terminals have painted: xterm draws a written
  * buffer on the next animation frame, so a capture taken straight after a
  * probe read the rows can still show the cleared canvas of a resize.
+ * `clip` keeps one stretch of the page, in page pixels.
  */
-export async function screenshot(page: Page, name: string): Promise<unknown> {
+export async function screenshot(page: Page, name: string, clip?: { x: number; y: number; width: number; height: number }): Promise<unknown> {
   const dir = process.env.HIDE_E2E_SCREENSHOT_DIR;
   if (!dir) return;
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  return page.screenshot({ path: path.join(dir, `${name}.png`) });
+  return page.screenshot({ path: path.join(dir, `${name}.png`), clip });
 }
 
-export type LaneTool = "project" | "memory" | "explorer" | "changes";
+export type LaneTool = "project" | "memory" | "changes";
+
+/** The file tree in the viewing column's list column (mission-152), on a Workspace. */
+export const TREE = '[data-lane="tree"]';
 
 /**
  * Shows one tool in the lane's tool column: its rail icon opens the column
@@ -109,11 +116,17 @@ export async function showProjectMemory(page: Page): Promise<void> {
   await showTool(page, "memory");
 }
 
-/** Turns the sidebar to its PR list (PRD lane-two-columns B41). */
-export async function showSidebarPrs(page: Page): Promise<void> {
-  const option = page.locator('[data-sidebar-lens-option="prs"]');
-  if ((await option.getAttribute("aria-pressed")) !== "true") await option.click();
-  await expect(page.locator("[data-sidebar-prs]")).toBeVisible();
+/** Opens the Overview's PR tab (`[data-overview-prs="true"]`). */
+export async function showOverviewPrs(page: Page): Promise<void> {
+  const prs = page.locator('[data-overview-prs="true"]');
+  if (await prs.isVisible().catch(() => false)) return;
+  const tab = page.locator('[data-main-tab="prs"]');
+  if (!(await tab.isVisible().catch(() => false))) {
+    await page.locator('[data-open-overview="true"]').click();
+    await expect(tab).toBeVisible();
+  }
+  await tab.click();
+  await expect(prs).toBeVisible();
 }
 
 /**
@@ -240,10 +253,24 @@ export async function bindChordlessCommand(page: Page, id: string, keys: string)
   await expect.poll(() => before.evaluate((node) => node === document.activeElement)).toBe(true);
 }
 
-/** Shows the Explorer in the tool column, beside the documents or alone (PRD lane-two-columns B4, B5). */
+/**
+ * Shows the file tree in the viewing column's list column with the rail's folder, the desk beside it, its empty place
+ * when nothing is open (mission-152); the tool column is left as it is. A press on the pressed folder would take the
+ * tree away, so a pressed folder is left alone.
+ */
 export async function showExplorer(page: Page): Promise<void> {
-  await showTool(page, "explorer");
-  await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+  const folder = page.locator('[data-lane-tool="explorer"]');
+  if ((await folder.getAttribute("aria-pressed")) !== "true") await folder.click();
+  await expect(folder).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(`${TREE} [data-explorer]`)).toBeVisible();
+}
+
+/** Takes the file tree away with the rail's folder, the list column standing again (mission-152). */
+export async function hideExplorer(page: Page): Promise<void> {
+  const folder = page.locator('[data-lane-tool="explorer"]');
+  if ((await folder.getAttribute("aria-pressed")) === "true") await folder.click();
+  await expect(folder).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(TREE)).toHaveCount(0);
 }
 
 /**

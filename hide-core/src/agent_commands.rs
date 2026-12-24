@@ -86,10 +86,10 @@ fn encode_commands(saved: &SavedCommands) -> Result<Vec<u8>, String> {
     .map_err(|error| format!("could not be encoded: {error}"))
 }
 
-/// The lists in `bytes`, read leniently: an agent this build does not know
-/// or a list that is no list is left out with a diagnostic, an entry that is
-/// no command is skipped, and the rest is kept; a read mark that cannot be
-/// read is dropped, so that agent is read again.
+/// The lists in `bytes`, read leniently: a name that is no kind's or a list
+/// that is no list is left out with a diagnostic, an entry that is no
+/// command is skipped, and the rest is kept; a read mark that cannot be read
+/// is dropped, so that agent is read again.
 fn decode_commands(bytes: &[u8]) -> Result<SavedCommands, String> {
     let file: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
@@ -108,7 +108,10 @@ fn decode_commands(bytes: &[u8]) -> Result<SavedCommands, String> {
         .into_iter()
         .flatten()
     {
-        let (Some(adapter), true) = (AdapterId::parse(name), entries.is_array()) else {
+        // Any kind's list is kept: the agents a definition file adds are
+        // known only after this store is read, and the list of a kind that
+        // is no agent then goes (`Runtime::desk_agents_settled`).
+        let (Some(adapter), true) = (AdapterId::named(name), entries.is_array()) else {
             crate::diagnostic!(serde_json::json!({
                 "component": "agent_commands",
                 "kind": "agent_commands.agent_skipped",
@@ -128,7 +131,7 @@ fn decode_commands(bytes: &[u8]) -> Result<SavedCommands, String> {
         .flatten()
     {
         if let (Some(adapter), Ok(read)) = (
-            AdapterId::parse(name),
+            AdapterId::named(name),
             serde_json::from_value::<ReadMark>(read.clone()),
         ) && read.mark.len() <= 64
         {
@@ -214,9 +217,11 @@ impl AgentCommandsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// A saved command file is read leniently: an agent this build does
-    /// not know, a list that is no list and an entry that is no command are
-    /// left out, the rest kept; a broken file is no lists at all.
+    /// A saved command file is read leniently: a name that is no kind's, a
+    /// list that is no list and an entry that is no command are left out,
+    /// the rest kept, a kind no agent is listed for among it, since the
+    /// agents a definition file adds are known only later; a broken file is
+    /// no lists at all.
     #[test]
     fn a_saved_command_file_keeps_what_it_can_read() {
         let folder = tempfile::tempdir().unwrap();
@@ -227,13 +232,14 @@ mod tests {
             "agents": {
                 "claude": [{"name": "/compact", "description": "c", "input": {"hint": "[focus]"}}, 5, {"name": ""}],
                 "nobody": [{"name": "/x", "description": "x"}],
+                "No Body": [{"name": "/y", "description": "y"}],
                 "pi": "not a list",
             },
         })).unwrap()).unwrap();
         let lists = store.restore().lists;
         assert_eq!(
             lists.keys().copied().collect::<Vec<_>>(),
-            [AdapterId::CLAUDE]
+            [AdapterId::CLAUDE, AdapterId::named("nobody").unwrap()]
         );
         assert_eq!(
             lists[&AdapterId::CLAUDE],

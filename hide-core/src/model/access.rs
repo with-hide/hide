@@ -1,9 +1,4 @@
-//! The `access` snapshot section (PRD hide-external-control B2, B11, B17):
-//! the requests waiting for the operator and the approved bots, each with
-//! its mode, its last use and the agents and missions it started. The core
-//! decides every value; Settings words them and sends the operator's
-//! approve, refuse, mode change and disconnect back as events
-//! (`contracts/hided-ws.schema.json`, `accessSnapshot`).
+//! Bot connections and unclaimed codes for bot overviews.
 
 use serde::Serialize;
 
@@ -15,23 +10,13 @@ pub struct AccessSnapshot {
     pub machine: String,
     /// How many tools may connect (`n / 16`).
     pub limit: usize,
-    /// Requests waiting for the operator, oldest first.
-    pub pending: Vec<AccessPendingSnapshot>,
-    /// Bots the operator made that wait for a program to join with their
-    /// code, oldest first; never the code itself.
+    /// Kept empty for earlier screens.
+    pub pending: [(); 0],
+    /// Connections the operator made that wait for a program to join with
+    /// their code, oldest first; never the code itself.
     pub invites: Vec<AccessInviteSnapshot>,
-    /// Approved tools, in the order they were approved.
+    /// Bot connections, in join order.
     pub connections: Vec<AccessConnectionSnapshot>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct AccessPendingSnapshot {
-    pub id: String,
-    pub name: String,
-    /// The program that asked, as the kernel named it; absent when the
-    /// system did not say.
-    pub program: Option<String>,
-    pub requested_ms: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -51,15 +36,15 @@ pub struct AccessInviteSnapshot {
 pub struct AccessConnectionSnapshot {
     pub id: String,
     pub name: String,
-    /// The whole Hide, or the one workspace it is held in, by the id
-    /// `navigator.workspaces` names it with.
+    /// The bot by its stable id.
     pub mode: Mode,
     pub program: Option<String>,
     pub created_ms: u64,
     /// Moved at most once a minute (B34).
     pub last_used_ms: u64,
-    /// How many live agents this tool started, and how many open missions
-    /// those agents conduct (B11).
+    /// The posts and replies its bot's threads took from it (B1).
+    pub post_count: u64,
+    /// Always zero for a bot connection. Older screens expect both fields.
     pub agent_count: usize,
     pub mission_count: usize,
 }

@@ -4,13 +4,17 @@
 //! belongs to and in what order the tasks stand is `tally/tasks.rs`'s.
 //! Memory and conversation history are separate readers, not session state.
 use crate::model::SidebarAgentSnapshot;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// How long a resolved session stays under Resolved (PRD D-23).
 pub const RESOLVED_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SessionResolveSource"))]
 pub enum ResolveSource {
     Operator,
     Automatic,
@@ -19,6 +23,7 @@ pub enum ResolveSource {
 /// A record written before the 24-hour window also carried its local date;
 /// serde ignores that field on read and the next save drops it.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionResolution"))]
 pub struct Resolution {
     pub at_unix_ms: u64,
     pub source: ResolveSource,
@@ -33,6 +38,7 @@ pub const MAX_STARRED_SESSIONS: usize = 256;
 /// revisit-group D-03, D-05): the ★ and the read ask 다 봤음 put away. Bound
 /// to the session the pane hosted when it was written, like a resolution.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionRevisitMark"))]
 pub struct RevisitMark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starred_at_unix_ms: Option<u64>,
@@ -54,6 +60,7 @@ impl RevisitMark {
 /// operator's ★, an ask the operator read and has not answered, and since
 /// when it waits, the older of the two.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionRevisit"))]
 pub struct Revisit {
     pub starred: bool,
     pub read_ask: bool,
@@ -84,15 +91,14 @@ pub(crate) fn revisit_of(
 }
 
 /// A read, unanswered question, approval or block at rest on a root,
-/// whether or not 치우기 put it away. An external tool's agent asks its tool,
-/// and a Hide Bot thread's session its thread, which answers it, so the
-/// operator reading its pane leaves it no ask of theirs (PRD
-/// hide-external-control B28, PRD Hide Bot 2 D-22). A blocked pane holds
+/// whether or not 치우기 put it away. A Hide Bot thread's session asks its
+/// thread, which answers it, so the operator reading its pane leaves it no
+/// ask of theirs (PRD Hide Bot 2 D-22), and a mission's root a thread
+/// started asks through the thread's line (mission-147). A blocked pane holds
 /// Needs You until it is answered, so it is never one.
 fn read_open_ask(agent: &SidebarAgentSnapshot) -> bool {
     agent.lineage_parent_pane_id.is_none()
-        && !super::axes::tool_keeps(agent)
-        && agent.bot_thread.is_none()
+        && agent.bot_owner.is_none()
         && super::axes::demand_of(agent) != super::axes::AgentDemand::None
         && agent.group != "needs_you"
         && !agent.blocked
@@ -168,7 +174,9 @@ pub(crate) fn auto_resolvable(agent: &SidebarAgentSnapshot, input_after: Option<
 /// The agent's own state names the group, the same names the sidebar uses
 /// (PRD D-16): no PR stage and no tag decides it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SessionGroup"))]
 pub enum Group {
     NeedsYou,
     Working,
@@ -187,6 +195,7 @@ pub const GROUPS: [Group; 5] = [
 ];
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionRowState"))]
 pub struct Row {
     pub group: Group,
     /// What the session is doing or has done (PRD B31); absent rather than

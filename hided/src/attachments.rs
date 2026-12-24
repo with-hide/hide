@@ -26,6 +26,12 @@ pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_BATCH_BYTES: u64 = 40 * 1024 * 1024;
 /// Files one batch may carry, the same cap the core enforces.
 pub const MAX_FILES: usize = 8;
+/// The socket a stage [`Attachments::stage_file`] made belongs to: none,
+/// so no socket's close lets it go before its commit.
+const NO_CONNECTION: u64 = u64::MAX;
+/// A file a connection named that is no regular file, or that could not be
+/// read whole.
+const UNREADABLE: &str = "file_unreadable";
 /// Staged files kept on disk. A pasted token is the staged path, so the bound
 /// is generous; older files are removed only as newer ones arrive.
 const STAGED_KEEP: usize = 512;
@@ -105,19 +111,6 @@ fn safe_component(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// Whether `name` has the shape `begin` gives a stage's file: a UUID the
-/// web made for the stage, `-`, and the rest of one plain component.
-fn sent_name(name: &str) -> bool {
-    name.len() <= 255
-        && name.is_char_boundary(36)
-        && valid_request_id(&name[..36])
-        && name[36..].len() > 1
-        && name.as_bytes()[36] == b'-'
-        && !name
-            .chars()
-            .any(|c| c == '/' || c == '\\' || c.is_control())
-}
-
 /// One staged file a commit hands on with its name (`commit_named`).
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CommittedFile {
@@ -142,6 +135,9 @@ struct Staged {
     /// The connection that opened the stage; its stages are released when it
     /// goes, so a dead upload cannot hold a descriptor or a file.
     connection: u64,
+    /// The file's name as its sender gave it, which is what a person is
+    /// shown; `path` holds it as this system can store it.
+    name: String,
     path: PathBuf,
     bytes: u64,
     /// When the core was told about it; until the grace window passes, the
@@ -330,7 +326,9 @@ impl Attachments {
     }
 
     /// Opens one stage: a file of `size` bytes the client will upload. The
-    /// name is flattened to one component so it can never name another path.
+    /// name is flattened to one component so it can never name another path,
+    /// and stored as this system's disk can hold it, so a file another system
+    /// named `a:b?.png` attaches on Windows too.
     /// A clipboard image takes the path the core reads it from.
     pub fn begin(
         &self,
@@ -366,7 +364,7 @@ impl Attachments {
         let file_name = if clipboard {
             hide_node_link::attachments::clipboard_file_name(&request_id)
         } else {
-            format!("{request_id}-{name}")
+            hide_platform::path::storable_name(&format!("{request_id}-{name}"))
         };
         let path = root.join(&file_name);
         if path.parent() != Some(root.as_path()) || file_name.len() > 255 {
@@ -405,6 +403,7 @@ impl Attachments {
         state.staged.push_back(Staged {
             request_id: request_id.clone(),
             connection,
+            name,
             path: path.clone(),
             bytes: 0,
             committed_at: None,
@@ -420,6 +419,55 @@ impl Attachments {
             },
         );
         Ok(())
+    }
+
+    /// Stages a file of this machine that an outside connection names by its
+    /// path (PRD external-connections D-27, B14), as a window's upload is:
+    /// under the same caps, by its own name, held by no socket. A file that
+    /// is not a regular file, or that cannot be read whole, is refused
+    /// `file_unreadable`. Answers the stage. Blocks on the disk.
+    pub fn stage_file(&self, path: &Path) -> Result<String, &'static str> {
+        let file = hide_platform::fs::open_regular(path).map_err(|_| UNREADABLE)?;
+        let size = file.metadata().map_err(|_| UNREADABLE)?.len();
+        let name = path
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .ok_or(UNREADABLE)?;
+        self.stage_from(name, size, file)
+    }
+
+    /// Stages `bytes` as a file named `name`, as [`Attachments::stage_file`]
+    /// stages a file: a reply's file read from another machine (B15).
+    pub fn stage_bytes(&self, name: &str, bytes: &[u8]) -> Result<String, &'static str> {
+        self.stage_from(name, bytes.len() as u64, bytes)
+    }
+
+    fn stage_from(
+        &self,
+        name: &str,
+        size: u64,
+        mut source: impl std::io::Read,
+    ) -> Result<String, &'static str> {
+        let stage = random_id().ok_or("stage_failed")?;
+        self.begin(NO_CONNECTION, &stage, name, size, false)?;
+        let mut chunk = vec![0; 256 * 1024];
+        loop {
+            let read = match source.read(&mut chunk) {
+                Ok(read) => read,
+                Err(_) => {
+                    self.remove(&stage);
+                    return Err(UNREADABLE);
+                }
+            };
+            match self.write(&stage, &chunk[..read], read == 0) {
+                Ok(true) => return Ok(stage),
+                Ok(false) => {}
+                Err(reason) => {
+                    self.remove(&stage);
+                    return Err(reason);
+                }
+            }
+        }
     }
 
     /// Appends one chunk; `eof` closes the stage. Returns whether it closed.
@@ -558,7 +606,7 @@ impl Attachments {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let files = self.commit_files(stages, MAX_FILES, None)?;
         // The staging folder lets go of them: they are Desk's now.
-        {
+        let moved = {
             let mut state = self
                 .state
                 .lock()
@@ -569,7 +617,8 @@ impl Attachments {
             state.staged = kept;
             let freed: u64 = moved.iter().map(|entry| entry.bytes).sum();
             state.staged_bytes = state.staged_bytes.saturating_sub(freed);
-        }
+            moved
+        };
         recent.retain(|(_, at)| at.elapsed() < COMMIT_GRACE);
         let mut keep: HashSet<PathBuf> = in_use
             .iter()
@@ -603,6 +652,10 @@ impl Attachments {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let name = moved
+                .iter()
+                .find(|entry| entry.request_id == *stage)
+                .map_or_else(|| staged.clone(), |entry| entry.name.clone());
             // A prompt quotes each path in `"`, so the kept name has none
             // (`hide-core/src/runtime/desk.rs`); the bubble keeps the file's name.
             let kept = self.desk_dir.join(staged.replace('"', "'"));
@@ -621,12 +674,6 @@ impl Attachments {
                 }
                 return Err("stage_failed");
             }
-            // `begin` names a stage's file `<stage>-<name>`.
-            let name = staged
-                .strip_prefix(stage.as_str())
-                .and_then(|rest| rest.strip_prefix('-'))
-                .unwrap_or(&staged)
-                .to_owned();
             committed.push(CommittedFile {
                 name,
                 bytes: *bytes,
@@ -924,8 +971,22 @@ impl Attachments {
     /// in those folders, a link there refused as not a file; a file their
     /// bounds removed is not found. Blocks on the disk.
     pub fn open_sent(&self, name: &str) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
+        if !hide_node_link::attachments::picture_name(name) {
+            return Err(crate::boundary::Refusal::OutsideCheckout);
+        }
+        self.open_sent_file(name)
+    }
+
+    /// Any file a window or a phone sent under `name`, as [`Self::open_sent`]
+    /// opens a picture: the phone's viewer reads a sent file that is not a
+    /// picture by it (mission-135 tray-phone), from those folders alone and
+    /// by that shape of name alone. Blocks on the disk.
+    pub fn open_sent_file(
+        &self,
+        name: &str,
+    ) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
         use crate::boundary::Refusal;
-        if !sent_name(name) || !hide_node_link::attachments::picture_name(name) {
+        if !hide_node_link::attachments::sent_name(name) {
             return Err(Refusal::OutsideCheckout);
         }
         for folder in [&self.input_dir, &self.desk_dir, &self.dir] {
@@ -1037,8 +1098,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("화면 a.png", 3), ("log\"1.txt", 1)]
         );
-        // The bubble keeps the file's name; the path a prompt quotes has no `"`.
-        assert!(files[1].path.ends_with("-1-log'1.txt"), "{}", files[1].path);
+        // The bubble keeps the file's name; the path a prompt quotes has no
+        // `"`, which Windows could not store either (with-hide/hide#4377).
+        let kept = if cfg!(windows) {
+            "-1-log＂1.txt"
+        } else {
+            "-1-log'1.txt"
+        };
+        assert!(files[1].path.ends_with(kept), "{}", files[1].path);
         let folder = hide_kit::layout::desk_attachments(dir.path());
         for file in &files {
             assert_eq!(
@@ -1063,6 +1130,39 @@ mod tests {
         drop(service);
         let _ = Attachments::new(dir.path());
         assert_eq!(std::fs::read(&files[1].path).unwrap(), [9]);
+    }
+
+    /// with-hide/hide#4377: names Windows refuses attach under names it can
+    /// store, two that would meet in one stay two files, and the longest
+    /// ordinary name of them keeps the shape a sent file is read back by.
+    #[test]
+    fn names_windows_refuses_attach_without_meeting_or_outgrowing_a_file_name() {
+        let (_dir, service) = attachments();
+        let long = format!("{}{}.png", "가".repeat(20), "?".repeat(32));
+        assert_eq!(long.len(), 96);
+        let names = [
+            "a:b.txt",
+            "a：b.txt",
+            "a:b.txt",
+            "NUL",
+            "end.",
+            long.as_str(),
+        ];
+        let stages: Vec<String> = (0..names.len())
+            .map(|index| format!("0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e6f-{index}"))
+            .collect();
+        for (stage, name) in stages.iter().zip(names) {
+            service.begin(0, stage, name, 1, false).unwrap();
+            let byte = stage.as_bytes()[37];
+            assert_eq!(service.write(stage, &[byte], true), Ok(true));
+        }
+        let files = service.commit_named(&stages, &[]).unwrap();
+        for ((file, stage), name) in files.iter().zip(&stages).zip(names) {
+            assert_eq!(file.name, name);
+            assert_eq!(std::fs::read(&file.path).unwrap(), [stage.as_bytes()[37]]);
+            let stored = Path::new(&file.path).file_name().unwrap().to_str().unwrap();
+            assert!(hide_node_link::attachments::sent_name(stored), "{stored}");
+        }
     }
 
     /// PRD desk-queue D-12, B21: a session input's files held for the
@@ -1243,7 +1343,10 @@ mod tests {
         service.begin(0, "ok-id", "shot.png", 1, false).unwrap();
         assert_eq!(service.write("ok-id", &[1], true), Ok(true));
         let path = service.commit(&["ok-id".to_owned()], false).unwrap();
-        assert!(path[0].contains("/attachments/ok-id-shot.png"), "{path:?}");
+        assert!(
+            Path::new(&path[0]).ends_with("attachments/ok-id-shot.png"),
+            "{path:?}"
+        );
     }
 
     #[test]
@@ -1277,6 +1380,7 @@ mod tests {
         let mut state = State::default();
         state.staged.push_back(Staged {
             request_id: "keep".to_owned(),
+            name: String::new(),
             connection: 0,
             path: PathBuf::from("/nonexistent/keep"),
             bytes: 1,
@@ -1284,6 +1388,7 @@ mod tests {
         });
         state.staged.push_back(Staged {
             request_id: "old".to_owned(),
+            name: String::new(),
             connection: 0,
             path: PathBuf::from("/nonexistent/old"),
             bytes: MAX_STAGED_BYTES,
@@ -1304,6 +1409,7 @@ mod tests {
         for index in 0..2 {
             state.staged.push_back(Staged {
                 request_id: format!("c{index}"),
+                name: String::new(),
                 connection: 0,
                 path: PathBuf::from(format!("/nonexistent/c{index}")),
                 bytes: MAX_STAGED_BYTES,
@@ -1370,6 +1476,7 @@ mod tests {
             for index in 0..(STAGED_KEEP - 1) {
                 state.staged.push_back(Staged {
                     request_id: format!("old{index}"),
+                    name: String::new(),
                     connection: 0,
                     path: PathBuf::from(format!("/nonexistent/old{index}")),
                     bytes: 1,
@@ -1488,6 +1595,7 @@ mod tests {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.staged.push_back(Staged {
                 request_id: "fresh".to_owned(),
+                name: String::new(),
                 connection: 0,
                 path: PathBuf::from("/nonexistent/fresh"),
                 bytes: MAX_STAGED_BYTES,
@@ -1567,5 +1675,81 @@ mod tests {
             service.commit(&["r0".to_owned(), "r1".to_owned(), "r2".to_owned()], false),
             Err("batch_too_large")
         );
+    }
+
+    /// A sent picture is read only as a file directly in Hide's own folders
+    /// of sent files: a folder under a picture's name in any of them is not
+    /// a file, and a file beside them reads (mission-135 phone-files, the
+    /// phone's `still_open` with `sent`).
+    #[test]
+    fn a_sent_picture_is_a_file_directly_in_hides_folders_and_nothing_else() {
+        let (dir, service) = attachments();
+        let state = dir.path();
+        let folders = [
+            hide_kit::layout::screen_attachments(state),
+            hide_kit::layout::desk_attachments(state),
+            hide_kit::layout::input_attachments(state),
+        ];
+        for (index, folder) in folders.iter().enumerate() {
+            let name = format!("{index}2222222-2222-4222-8222-222222222222-dir.png");
+            std::fs::create_dir(folder.join(&name)).unwrap();
+            assert!(
+                matches!(
+                    service.open_sent(&name),
+                    Err(crate::boundary::Refusal::NotAFile)
+                ),
+                "{name}"
+            );
+        }
+        let real = "33333333-3333-4333-8333-333333333333-real.png";
+        std::fs::write(folders[1].join(real), b"PNG").unwrap();
+        assert_eq!(service.open_sent(real).unwrap().2, 3);
+        assert!(matches!(
+            service.open_sent("44444444-4444-4444-8444-444444444444-never.png"),
+            Err(crate::boundary::Refusal::NotFound)
+        ));
+        // A sent file that is not a picture reads through `open_sent_file`
+        // alone, by the same shape of name (mission-135 tray-phone).
+        let notes = "55555555-5555-4555-8555-555555555555-notes.md";
+        std::fs::write(folders[0].join(notes), b"# hi").unwrap();
+        assert!(matches!(
+            service.open_sent(notes),
+            Err(crate::boundary::Refusal::OutsideCheckout)
+        ));
+        assert_eq!(service.open_sent_file(notes).unwrap().2, 4);
+        assert!(matches!(
+            service.open_sent_file("notes.md"),
+            Err(crate::boundary::Refusal::OutsideCheckout)
+        ));
+    }
+
+    /// A link in any of Hide's folders of sent files is refused, never
+    /// followed to the file it names outside them; Windows opens a link as
+    /// itself, which `hide_platform::fs::open_regular`'s contract tests hold.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_among_the_sent_files_is_never_followed() {
+        let (dir, service) = attachments();
+        let state = dir.path();
+        let secret = state.join("secret.png");
+        std::fs::write(&secret, b"SECRET").unwrap();
+        for (index, folder) in [
+            hide_kit::layout::screen_attachments(state),
+            hide_kit::layout::desk_attachments(state),
+            hide_kit::layout::input_attachments(state),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let name = format!("{index}1111111-1111-4111-8111-111111111111-link.png");
+            std::os::unix::fs::symlink(&secret, folder.join(&name)).unwrap();
+            assert!(
+                matches!(
+                    service.open_sent(&name),
+                    Err(crate::boundary::Refusal::NotAFile)
+                ),
+                "{name}"
+            );
+        }
     }
 }

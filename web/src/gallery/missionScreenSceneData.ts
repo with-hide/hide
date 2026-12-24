@@ -4,20 +4,21 @@
 // the three the table shows. Every name, number and time is made up.
 import type { Mission, MissionNode } from "../snapshot";
 import { withCoreWaits } from "./missionWaits";
+import { blankMission, blankMissionNode } from "../blankRows";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 function node(key: string, title: string, extra: Partial<MissionNode> = {}): MissionNode {
-  return { key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 function mission(id: string, title: string, workspace: string, path: string, extra: Partial<Mission>): Mission {
-  return withCoreWaits({ id, title, workspace_id: workspace, project: path, checkout_path: path, device_id: "local", status: "running", scope: "pr", cap: 3, exempt: false, strength: "normal", conductor: { pane_id: "w1:p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 0, started_at_unix_ms: null, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra });
+  return withCoreWaits({ ...blankMission(), id, title, workspace_id: workspace, project: path, checkout_path: path, device_id: "local", status: "running", scope: "pr", cap: 3, exempt: false, strength: "normal", conductor: { pane_id: "w1:p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 0, started_at_unix_ms: null, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra });
 }
 
-const claude = { agent: "claude", model: "Opus", effort: "high" };
-const codex = { agent: "codex", model: "Astra", effort: "xhigh" };
+const claude = { agent: "claude", model: "Opus", effort: "high", effort_auto: false };
+const codex = { agent: "codex", model: "Astra", effort: "xhigh", effort_auto: false };
 
 /** A device's missions over two projects (`workspace` and `other`); `now` anchors their times. */
 export function missionScreenMissions(workspace: string, path: string, other: string, otherPath: string, now: number): Mission[] {

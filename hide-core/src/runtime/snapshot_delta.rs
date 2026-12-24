@@ -198,18 +198,24 @@ impl Runtime {
         // A mission's map follows its workers, its Conductor's pane and its
         // pull requests; the section is sent again only when it moved.
         self.refresh_missions();
-        // The external tools' section counts the missions their agents
-        // conduct, so it follows the book.
         self.refresh_access();
+        // A mission a Hide Bot thread's session conducts asks as that
+        // thread's line, so the threads read what the missions ask first.
+        self.refresh_desk_mission_calls();
         // A mission no row carries is its device's own Needs You item, in
         // the same count as its agents (B14).
         self.publish_mission_asks();
+        // A thread's reply is to read once the run that goes on in it ends.
+        self.refresh_desk_runs();
         // An automation's runs follow their agents' panes; one that stopped
         // for a person is its own Needs You line (PRD automations D-12).
         self.refresh_automations();
         self.publish_automation_asks();
         // A Hide Bot thread that asks is its own Needs You line (D-29).
         self.publish_desk_asks();
+        // A bot's week counts its threads and replies, so it follows Desk's
+        // threads section, not only the ledger's reports.
+        self.refresh_bot_weeks();
         // The open mission's events, sent for that mission only.
         self.refresh_mission_events();
         // A pane's plan follows its session and the plan book.
@@ -224,6 +230,8 @@ impl Runtime {
         self.refresh_pane_floor();
         // Every published row names its machine and its own pane id.
         self.stamp_row_addresses();
+        // The one notice list, from the scopes and sections laid above.
+        self.agent_scope_cache.notices.publish(&mut self.snapshot);
         self.note_snapshot_sent();
         if self.delta.usage_edit != self.usage_edit {
             self.delta.revision += 1;
@@ -240,6 +248,11 @@ impl Runtime {
             self.delta.revision = rest.revision();
             self.delta.rest_revision = self.delta.revision;
             self.delta.last_rest = Some(Arc::new(rest));
+            // A project removed, renamed or registered again rides `rest`
+            // too: a thread row's and a bot's projects say it (`gone`).
+            if self.desk_projects_moved() {
+                self.compose_desk();
+            }
             // Desk's cards read the rows, which ride `rest`: they are
             // followed only when it moved.
             self.refresh_desk_jobs();

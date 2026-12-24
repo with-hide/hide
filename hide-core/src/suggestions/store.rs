@@ -569,6 +569,7 @@ impl SuggestionStore {
                     always: record.fact.always,
                     improvement: record.fact.improvement,
                     said: record.fact.said,
+                    item: record.fact.item,
                     line: on_line.get(&record.id).copied(),
                     fresh,
                 })
@@ -661,6 +662,7 @@ mod tests {
             head: None,
             improvement: None,
             said: None,
+            item: None,
         }
     }
 
@@ -754,6 +756,7 @@ mod tests {
             head: Some(head.into()),
             improvement: None,
             said: None,
+            item: None,
         };
         let first = store.record("p", vec![check("a", NOW)], NOW).unwrap();
         assert_eq!(first.written, [RecordId(1)]);

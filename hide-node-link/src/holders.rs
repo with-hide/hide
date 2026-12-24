@@ -167,9 +167,24 @@ pub type PaneEnded = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HolderRecovery {
     pub owner: u64,
+    /// The highest request number `owner` has issued or admitted when the
+    /// recovery is asked for. A node that outlives its links (a guest's)
+    /// keeps one owner across them, and the numbers up to this one are
+    /// taken, so a link numbers its requests after it. An older node sends
+    /// none.
+    #[serde(default)]
+    pub last_request: u64,
     /// Panes that finished while no node ran: their program exited or a node
     /// ended them, so they close, as a pane whose program exits closes.
     pub closed: Vec<String>,
+    /// Those of `closed` whose program ended with no node asking for it, each
+    /// with the record a restart of it replaces. The pane of an agent is not
+    /// finished by that: with no node there nobody could type `exit`, so
+    /// whatever ended its shell cut the agent. No exit code says it: Windows
+    /// has no signal, only a code a program could have given itself, and some
+    /// Unix shells answer a hangup with one. An older node names none.
+    #[serde(default)]
+    pub exited: Vec<RecoverablePane>,
     /// Panes whose holders ended under them while no node ran (the machine
     /// restarted, the holder was lost or failed, a start never finished),
     /// so a saved layout opens a new shell in their place.
@@ -528,11 +543,21 @@ pub trait PaneHolders: Send + Sync {
         None
     }
     /// Ends the pane, its program and everything it started, then its
-    /// holder.
-    fn terminate(&self, pane: &str) -> Result<(), HolderError>;
+    /// holder. Answers the settled record's incarnation, or `None` when an
+    /// older node settled it without naming the incarnation; `NoPane` when
+    /// no record existed.
+    fn terminate(&self, pane: &str) -> Result<Option<u64>, HolderError>;
     /// The pane's last `lines` rows as text, soft wraps joined, and whether
     /// rows were left out.
     fn read(&self, pane: &str, lines: u16) -> Result<(String, bool), HolderError>;
+    /// Plain recent text and the active styled screen from one holder
+    /// read, by `within`. An older node can return just the plain text.
+    fn read_with_screen(
+        &self,
+        pane: &str,
+        lines: u16,
+        within: std::time::Duration,
+    ) -> Result<PaneRead, HolderError>;
     /// The pane's screen or last rows with their styling, and whether rows
     /// were left out; a holder built before styled reads is refused
     /// [`UNSUPPORTED_HOLDER`].
@@ -620,8 +645,8 @@ pub trait PaneHolders: Send + Sync {
     /// `recovery_unfinished` when it has not finished by then.
     fn recovered(&self, timeout: std::time::Duration) -> Result<HolderRecovery, HolderError>;
     /// Tells `ended`, from now on, the id of each pane whose program exits
-    /// on its own while the node holds its screen, so the engine closes it
-    /// when its program ends, and of each pane the node ended for a close
+    /// on its own, whether or not a screen is attached, so the engine closes
+    /// it when its program ends, and of each pane the node ended for a close
     /// the engine did not ask for (a host's window ending a guest's pane,
     /// `hide_node::terminal::holder::Holders::end_for_host`), told once. A
     /// pane ended by [`PaneHolders::terminate`] is not told.
@@ -670,7 +695,8 @@ pub enum PaneCall {
     /// [`PaneHolders::shell_launch`]; answers an optional
     /// [`crate::protocol::ShellLaunch`].
     ShellLaunch,
-    /// [`PaneHolders::terminate`]; answers nothing.
+    /// [`PaneHolders::terminate`]; answers `Option<u64>` (the settled
+    /// record's incarnation, or `null` from an older node).
     Terminate {
         pane: String,
     },
@@ -678,6 +704,10 @@ pub enum PaneCall {
     Read {
         pane: String,
         lines: u16,
+        /// On a read that also asks for its styled screen, how long the
+        /// node may wait for its holder. Older nodes ignore this field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen_within_ms: Option<u64>,
     },
     /// [`PaneHolders::read_styled`]; answers a [`PaneText`].
     ReadStyled {
@@ -740,6 +770,16 @@ pub enum PaneCall {
 pub struct PaneText {
     pub text: String,
     pub truncated: bool,
+}
+
+/// A read's normal text and, if requested and available, its styled active
+/// screen. An older node sends the same text fields without `screen`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneRead {
+    #[serde(flatten)]
+    pub body: PaneText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 /// What a node answers a [`PaneCall`] with: the request's answer, or the

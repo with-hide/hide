@@ -4,6 +4,7 @@
 //! and it says what the operator can act on; the kit's own words are for the
 //! log (engineering rule 10).
 
+use schemars::JsonSchema;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -34,8 +35,9 @@ pub struct KitRefusal {
     pub detail: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitRefusalCause")]
 pub enum RefusalCause {
     /// `path` is a link, belongs to another account, or another account can
     /// change it or a folder above it, so Hide neither trusts what it reads

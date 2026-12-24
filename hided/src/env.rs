@@ -38,6 +38,11 @@ pub const HIDE_PANE_ID: &str = hide_agent_hooks::pane::HIDE_PANE_ID;
 pub const HIDE_INSTALL: &str = hide_agent_hooks::route::INSTALL_VARIABLE;
 pub const HIDE_INSTALL_CLI: &str = hide_agent_hooks::route::CLI_VARIABLE;
 pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";
+/// Set by Desk on a Hide Bot seat's process (optional): when its
+/// `HIDE_CAP_REF` is gone, the seat ended and the command is refused
+/// `desk_not_running`, never retried as a pane's bootstrap. Absent, a gone
+/// reference falls back to that bootstrap as before.
+pub const HIDE_DESK_SEAT: &str = hide_desk::adapter::SEAT_VARIABLE;
 /// Which bot a `hide` command runs as, when its home keeps several bots'
 /// keys (`access_cli`).
 pub const HIDE_BOT: &str = "HIDE_BOT";
@@ -99,6 +104,13 @@ pub const HIDE_DEV_DEVICE_HOME: &str = hide_node::ssh::DEVICE_HOME_VARIABLE;
 /// Test-only: a file holding the memory pressure this machine's node
 /// answers in place of the system's (`hide_host::memory`).
 pub const HIDE_TEST_MEMORY_PRESSURE_FILE: &str = hide_host::memory::TEST_PRESSURE_FILE;
+/// Test-only: how long this core's minute lasts in ms, which its slow passes
+/// keep (`hide_core::minute`), so an end-to-end test of agent sleep or a wait
+/// on free memory waits for a pass and not for a real minute.
+pub const HIDE_TEST_MINUTE_MS: &str = "HIDE_TEST_MINUTE_MS";
+/// Test-only: a speech model file dictation runs in place of the pinned one
+/// (`voice`).
+pub const HIDE_TEST_VOICE_MODEL: &str = "HIDE_TEST_VOICE_MODEL";
 
 pub const REGISTRY: &[EnvKey] = &[
     EnvKey {
@@ -296,8 +308,20 @@ pub const REGISTRY: &[EnvKey] = &[
     EnvKey {
         key: HIDE_TEST_MEMORY_PRESSURE_FILE,
         required: false,
-        format: "absolute path of a file holding `normal`, `warning` or `critical`, read at each answer; test-only, set by a runtime test or an isolated candidate",
-        absent_behavior: "This machine's node answers the memory pressure its operating system reports (`hide_platform::memory::pressure`), which agent sleep reads to put the longest-idle agent to sleep under pressure",
+        format: "absolute path of a file holding `normal`, `warning` or `critical` (bare or as `level=<word>`), optionally followed by `available_gb=<n>` and `total_gb=<n>`, read at each answer; test-only, set by a runtime test or an isolated candidate",
+        absent_behavior: "This machine's node answers the memory pressure its operating system reports (`hide_platform::memory::pressure`), which agent sleep reads to put the longest-idle agent to sleep under pressure and a wait on free memory reads to be met",
+    },
+    EnvKey {
+        key: HIDE_TEST_MINUTE_MS,
+        required: false,
+        format: "whole milliseconds above 0; read only when HOME is a fixture HOME (in the temporary folder, carrying .hide-e2e-device-home, and not the account's own); test-only, set by an end-to-end test",
+        absent_behavior: "The core's slow passes keep a real minute: agent sleep decides once in it, a machine's memory is read four times in it, and one wait on free memory is let go in it on each machine",
+    },
+    EnvKey {
+        key: HIDE_TEST_VOICE_MODEL,
+        required: false,
+        format: "absolute path of an existing whisper.cpp model file (ggml .bin), used as it is: no download and no checksum; read only when HOME is a fixture HOME (in the temporary folder, carrying .hide-e2e-device-home, and not the account's own); test-only, set by a runtime test or an isolated candidate",
+        absent_behavior: "Dictation uses the pinned large-v3-turbo model in ~/.hide/cache/voice-models, downloaded on a window's first request and checked by its SHA-256 (docs/adr/0069-dictation-on-this-machine.md)",
     },
     EnvKey {
         key: HOME,
@@ -368,6 +392,9 @@ pub struct Env {
     pub search_path: Option<String>,
     /// Names the page proxy answers itself (`HIDE_TEST_SCREEN_NET_HOSTS`).
     pub screen_net_hosts: std::collections::HashMap<String, std::net::IpAddr>,
+    /// The model file dictation runs in place of the pinned one, with its
+    /// size (`HIDE_TEST_VOICE_MODEL`).
+    pub voice_test_model: Option<(PathBuf, u64)>,
 }
 
 /// What [`EnvError`] says when `HIDE_BOT` and `HIDE_ACCESS` name two bots.
@@ -598,6 +625,23 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
             kind: "invalid",
         });
     }
+    // It turns off the model's SHA-256 pin, so, as the build overrides, it
+    // is read only under a fixture HOME (`fixture_home`).
+    let voice_test_model = match read(HIDE_TEST_VOICE_MODEL).filter(|_| fixture_home(&home)) {
+        Some(value) => match std::fs::metadata(&value) {
+            Ok(meta) if Path::new(&value).is_absolute() && meta.is_file() && meta.len() > 0 => {
+                Some((PathBuf::from(value), meta.len()))
+            }
+            _ => {
+                errors.push(EnvError {
+                    key: HIDE_TEST_VOICE_MODEL,
+                    kind: "invalid",
+                });
+                None
+            }
+        },
+        None => None,
+    };
     let host_cli_dir = match read(HIDE_HOST_CLI_DIR) {
         Some(value) if !valid_helper_root(&value) => {
             errors.push(EnvError {
@@ -618,10 +662,15 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         }
         other => other,
     };
-    // A Claude Code background session carries the pane name of whichever
-    // client started its supervisor, not of a pane it runs in
-    // (`hide_agent_hooks::pane::detached`).
-    let pane_id = pane_id.filter(|_| !hide_agent_hooks::pane::detached(&mut read));
+    // A command keeps the pane its environment names, a Claude Code
+    // background session's too (`hide_agent_hooks::pane::detached`, which
+    // only keeps such a session's hook reports from speaking for a pane):
+    // the name is a claim the daemon proves by the caller's process, and a
+    // session whose supervisor runs outside that pane is bound by its folder
+    // instead (`pane_auth::attest_bootstrap`). A process that names a pane
+    // is never an outside program, so it never runs as a bot's key (B19).
+    // Its Workspace commands name the session beside the pane
+    // (`workspace_cli::view_request`), which says whose their Views are.
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {
@@ -730,6 +779,7 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         peer_relay_only,
         search_path,
         screen_net_hosts,
+        voice_test_model,
     };
     (env, errors)
 }
@@ -851,6 +901,26 @@ pub fn fixture_build_overrides() -> BuildOverrides {
     }
 }
 
+/// How long a fixture's core keeps its minute ([`HIDE_TEST_MINUTE_MS`]), read
+/// only under a fixture HOME.
+pub fn fixture_minute_ms() -> Option<u64> {
+    let value = std::env::var(HIDE_TEST_MINUTE_MS).ok()?;
+    let home = hide_platform::host::home_dir().ok()?;
+    minute_of(&home, &value)
+}
+
+fn minute_of(home: &std::path::Path, value: &str) -> Option<u64> {
+    // Only a fixture sets it, and one that misspells it must not test the
+    // real minute it did not mean.
+    fixture_home(home).then(|| {
+        value
+            .parse()
+            .ok()
+            .filter(|ms| *ms > 0)
+            .unwrap_or_else(|| panic!("{HIDE_TEST_MINUTE_MS} is not milliseconds: {value:?}"))
+    })
+}
+
 /// Whether a fixture HOME names `build` as one whose daemon fails at its
 /// start ([`FIXTURE_FAIL_BUILD_FILE`]).
 pub fn fixture_fails_build(build: &str) -> bool {
@@ -892,6 +962,38 @@ pub(crate) fn product_analytics_token() -> Option<String> {
         None
     } else {
         Some(token.to_owned())
+    }
+}
+
+/// The environment a `hide` whose state folder is `directory` runs with.
+#[cfg(test)]
+pub(crate) fn env_at(directory: &std::path::Path) -> Env {
+    Env {
+        home: directory.to_path_buf(),
+        state_dir: directory.to_path_buf(),
+        legacy_state_dir: None,
+        account_state_folder: false,
+        keep_alive: true,
+        vite_origin: None,
+        bind: "127.0.0.1:0".parse().unwrap(),
+        idle_secs: 600,
+        build: None,
+        starter_program: None,
+        open_command: None,
+        host_helper_root: None,
+        host_cli_dir: None,
+        pane_id: None,
+        install: None,
+        access: None,
+        tailscale_bin: Some(directory.join("no-tailscale")),
+        relay_url: "ws://127.0.0.1:9/ws".to_owned(),
+        direct_check_loopback: false,
+        peer_direct: None,
+        peer_relay: None,
+        peer_relay_only: false,
+        search_path: None,
+        screen_net_hosts: std::collections::HashMap::new(),
+        voice_test_model: None,
     }
 }
 
@@ -1008,6 +1110,57 @@ mod tests {
     }
 
     #[test]
+    fn a_test_s_voice_model_is_an_existing_file_named_by_an_absolute_path_under_a_fixture_home() {
+        // A fixture HOME is made in the system's temporary folder: /tmp on
+        // Unix, the account's own on Windows (`hide_kit::layout::fixture_home`).
+        let home = if cfg!(windows) {
+            tempfile::tempdir()
+        } else {
+            tempfile::tempdir_in("/tmp")
+        }
+        .unwrap();
+        std::fs::write(home.path().join(FIXTURE_HOME_MARKER), "").unwrap();
+        let fixture = home.path().to_str().unwrap().to_owned();
+        let model = home.path().join("tiny.bin");
+        std::fs::write(&model, b"ggml").unwrap();
+        let model = model.to_str().unwrap().to_owned();
+        let env = from_map(&[(HOME, &fixture), (HIDE_TEST_VOICE_MODEL, &model)]).unwrap();
+        assert_eq!(env.voice_test_model, Some((PathBuf::from(&model), 4)));
+        let missing = home.path().join("gone.bin");
+        for refused in ["tiny.bin", missing.to_str().unwrap(), &fixture] {
+            let err = from_map(&[(HOME, &fixture), (HIDE_TEST_VOICE_MODEL, refused)]).unwrap_err();
+            assert_eq!(
+                err.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                [format!("{HIDE_TEST_VOICE_MODEL}: invalid")],
+                "{refused}"
+            );
+        }
+        // Under any other HOME it reads as unset, as every test-only key.
+        let env = from_map(&[(HOME, "/Users/example"), (HIDE_TEST_VOICE_MODEL, &model)]).unwrap();
+        assert_eq!(env.voice_test_model, None);
+    }
+
+    #[test]
+    fn a_shorter_minute_is_read_only_under_a_fixture_home() {
+        let home = if cfg!(windows) {
+            tempfile::tempdir()
+        } else {
+            tempfile::tempdir_in("/tmp")
+        }
+        .unwrap();
+        // An operator's HOME, whatever the variable says, keeps the minute.
+        assert_eq!(minute_of(home.path(), "2000"), None);
+        std::fs::write(home.path().join(FIXTURE_HOME_MARKER), "").unwrap();
+        assert_eq!(minute_of(home.path(), "2000"), Some(2_000));
+        for wrong in ["0", "2s", "-1", ""] {
+            assert!(
+                std::panic::catch_unwind(|| minute_of(home.path(), wrong)).is_err(),
+                "{wrong:?} is refused"
+            );
+        }
+    }
+
+    #[test]
     fn a_command_set_names_only_registered_keys() {
         for key in STATE_FOLDER_KEYS.iter().chain(STATUS_KEYS) {
             assert!(
@@ -1038,6 +1191,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture's home is HOME, and Windows' is USERPROFILE"
+    )]
     fn defaults_state_dir_under_home() {
         let env = from_map(&[(HOME, "/Users/example")]).unwrap();
         assert_eq!(env.state_dir, PathBuf::from("/Users/example/.hide/state"));

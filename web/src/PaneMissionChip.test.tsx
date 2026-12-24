@@ -9,9 +9,11 @@ import { revealFirstPlan } from "./missionReveal";
 import { PaneWorkChip } from "./PaneMissionChip";
 import type { AgentRow, Mission, MissionNode, PlanView, SnapshotRest } from "./snapshot";
 import { legacyAgentRow } from "../test/legacyAgentRow";
+import { missionsAsking } from "../test/notices";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
+import { blankMission, blankMissionNode } from "./blankRows";
 
 // The Conductor pane's mission chip and its popover (PRD mission-pane-chip
 // B1-B4, B10, B12-B14, B17; PRD mission-plan-visibility B7-B11, B36): what
@@ -40,7 +42,7 @@ afterEach(() => {
 const SESSION = { device_id: "mac", agent: "claude", session_id: "s-1" };
 
 function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
-  return { key, title: `${key} title`, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title: `${key} title`, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 /** A pull request number and how the card writes it, built so no literal reads as a colour. */
@@ -49,7 +51,7 @@ const PR_TEXT = `#${PR}`;
 const NODES = [node("spec", { status: "done" }), node("api", { status: "working", pr: PR, depends_on: ["spec"] }), node("ui", { depends_on: ["api"] })];
 
 function mission(extra: Partial<Mission> = {}): Mission {
-  return { id: "mission-1", title: "Ship the API", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: SESSION, present: true, takes_answers: true }, nodes: NODES, merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 1, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id: "mission-1", title: "Ship the API", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: SESSION, present: true, takes_answers: true }, nodes: NODES, merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 1, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 function agent(pane: string): AgentRow {
@@ -60,20 +62,21 @@ function plan(): PlanView {
   return { pane_id: "p1", session: SESSION, steps: [], review: "approved", ask: null, progress: { current: null, next: null, done: 0, total: 1, finished: false }, created_at_unix_ms: 1, updated_at_unix_ms: 1 };
 }
 
-function snapshot(missions: Mission[], plans: PlanView[] = []): SnapshotRest {
+/** `asking`: the missions the core lists in 내 차례. */
+function snapshot(missions: Mission[], plans: PlanView[] = [], asking: string[] = []): SnapshotRest {
   return {
-    navigator: { devices: [{ id: "mac", kind: "local" }], workspaces: [{ id: "w", checkouts: [{ id: "c", workspace_id: "w", path: "/repo", tabs: [] }] }] },
+    navigator: { devices: [{ id: "mac", kind: "local" }], notices: missionsAsking(asking), workspaces: [{ id: "w", checkouts: [{ id: "c", workspace_id: "w", path: "/repo", tabs: [] }] }] },
     missions: { items: missions },
     plans: { items: plans },
   } as unknown as SnapshotRest;
 }
 
-async function mount(missions: Mission[], { pane = "p1", plans = [] as PlanView[] } = {}) {
+async function mount(missions: Mission[], { pane = "p1", plans = [] as PlanView[], asking = [] as string[] } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
-  useShellStore.setState({ agents: [agent("p1"), agent("p2")], focusedPaneId: pane, rest: snapshot(missions, plans) });
+  useShellStore.setState({ agents: [agent("p1"), agent("p2")], focusedPaneId: pane, rest: snapshot(missions, plans, asking) });
   useUiStore.setState({ planPane: null });
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });
@@ -103,7 +106,7 @@ it("reads each state in words with a cell per node, in the plan chip's place, an
     [{ status: "cancelled", closed_at_unix_ms: 9 }, "cancelled", "M1 · Cancelled", "done cancelled cancelled"],
   ];
   for (const [extra, state, text, cells] of cases) {
-    const view = await mount([mission(extra)], { plans: [plan()] });
+    const view = await mount([mission(extra)], { plans: [plan()], asking: state === "turn" ? ["mission-1"] : [] });
     try {
       const words = [...view.chip()!.children].map((part) => part.textContent).filter(Boolean).join(" ");
       expect([view.chip()?.dataset.missionChipState, words]).toEqual([state, text]);

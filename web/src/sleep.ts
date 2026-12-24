@@ -8,8 +8,11 @@ import type { Actions } from "./actions";
 import type { AgentSleep, SleepingSession } from "./snapshot";
 import { startReasonText } from "./startReason";
 
+/** What a sleep card draws of an agent's sleep, whichever row says it sleeps. */
+export type DrawnSleep = Pick<AgentSleep, "state" | "since_unix_ms" | "cause"> & { reason?: string | null; progress?: string | null };
+
 /** The pane header's caption beside the moon; a failed wake has no moon. */
-export function sleepCaption(sleep: AgentSleep, nowMs: number, t: TFunction<"translation">): { text: string; moon: boolean } {
+export function sleepCaption(sleep: DrawnSleep, nowMs: number, t: TFunction<"translation">): { text: string; moon: boolean } {
   if (sleep.state === "waking") return { text: t("panes.sleep.captionWaking"), moon: true };
   if (sleep.state === "failed") return { text: t("panes.sleep.captionFailed"), moon: false };
   const age = activityAge(sleep.since_unix_ms, nowMs);
@@ -17,13 +20,13 @@ export function sleepCaption(sleep: AgentSleep, nowMs: number, t: TFunction<"tra
 }
 
 /** The line under Waking…: how old the conversation being resumed is. */
-export function wakingLine(sleep: AgentSleep, nowMs: number, t: TFunction<"translation">): string {
+export function wakingLine(sleep: DrawnSleep, nowMs: number, t: TFunction<"translation">): string {
   const age = activityAge(sleep.since_unix_ms, nowMs);
   return age && age.unit !== "now" ? t("panes.sleep.resumingAge", { age: ageText(age, t) }) : t("panes.sleep.resuming");
 }
 
 /** Why a wake failed, under its heading: the core's reason worded as every start reason is, or null when it gave none. */
-export function wakeFailureReason(sleep: AgentSleep, t: TFunction<"translation">): string | null {
+export function wakeFailureReason(sleep: DrawnSleep, t: TFunction<"translation">): string | null {
   return sleep.reason ? startReasonText(sleep.reason, t) : null;
 }
 
@@ -31,13 +34,13 @@ export function wakeFailureReason(sleep: AgentSleep, t: TFunction<"translation">
 const SESSION_WAKING = new Set<SleepingSession["phase"]>(["saving_wake", "creating", "saving_start", "starting"]);
 
 /** A session whose sleep closed its pane (Grok, Pi, omp), in the words of a pane that sleeps: its phase as a sleep state. */
-export function sessionSleep(session: Pick<SleepingSession, "phase" | "since_unix_ms" | "reason">): AgentSleep {
+export function sessionSleep(session: Pick<SleepingSession, "phase" | "since_unix_ms" | "reason">): DrawnSleep {
   if (session.phase === "failed") return { state: "failed", since_unix_ms: session.since_unix_ms, reason: session.reason };
   return { state: SESSION_WAKING.has(session.phase) ? "waking" : "sleeping", since_unix_ms: session.since_unix_ms };
 }
 
 /** What a sleeping session draws, and what its card's presses do; null for a press its state does not offer. */
-export type SleepView = { sleep: AgentSleep; onWake: (() => void) | null; onFresh: (() => void) | null };
+export type SleepView = { sleep: DrawnSleep; onWake: (() => void) | null; onFresh: (() => void) | null };
 
 /**
  * Whether a session sleeps and what its card offers, decided once for the
@@ -49,7 +52,7 @@ export type SleepView = { sleep: AgentSleep; onWake: (() => void) | null; onFres
  */
 export function conversationSleep(
   paneId: string,
-  from: { row: { sleep?: AgentSleep | null } | null; job?: { activity: string | null } | null; session?: SleepingSession | null },
+  from: { row: { sleep?: DrawnSleep | null } | null; job?: { activity: string | null } | null; session?: SleepingSession | null },
   actions: Pick<Actions, "wakeAgent" | "wakeSleepingSession">,
   onSessionWake?: () => void,
 ): SleepView | null {

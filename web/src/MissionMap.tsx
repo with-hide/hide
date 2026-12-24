@@ -1,12 +1,14 @@
-import { CogIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { CogIcon, SquareTerminalIcon, TriangleAlertIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useOpenSession } from "./deskFront";
 import type { Actions } from "./actions";
 import { formatElapsed, useElapsed, useMinuteClock } from "./components/elapsed";
 import { ConductorRow } from "./components/mission-conductor-row";
 import { MapPage, MapSplit } from "./components/map-page";
-import { MissionEnd } from "./components/mission-end";
+import { MissionMore } from "./components/mission-more";
 import { GatePlanList } from "./components/mission-gate";
 import { DeviceChip } from "./components/device-chip";
+import { EntryPointMenu } from "./components/entry-menu";
 import { MissionNodeHover } from "./components/mission-node-hover";
 import { MissionDestinationTag, MissionOptionsLine } from "./components/mission-options";
 import { PullList, ResultTiles } from "./components/mission-results";
@@ -25,12 +27,14 @@ import { useMapPick } from "./mapPick";
 import { MissionGraph } from "./MissionGraph";
 import { MissionGraphReport } from "./components/mission-graph-card";
 import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, TurnTag, useNodeTimes, type NodeCardFacts } from "./components/mission-node-card";
+import { issueName } from "./components/mission-issues";
 import { MissionMapCanvas } from "./MissionMapCanvas";
 import { MissionNodePanel } from "./MissionNodePanel";
 import { MissionTurn } from "./MissionTurn";
 import { markWord, MissionNumber, useMissionDeviceName, useNodeRun } from "./missionParts";
 import { branchLine, lineNode, resultLine, waitCard } from "./missionLine";
-import { landsInDestination, missionOptions } from "./missionOptions";
+import { missionOptions } from "./missionOptions";
+import { headDestinations, nodeRepoName, repoDestination, repoName, sameRepoNodes } from "./missionRepos";
 import { DEFAULT_CONDUCTOR } from "./conductorSettings";
 import { STATE_PILL } from "./missionList";
 import { planCount } from "./plans";
@@ -57,16 +61,19 @@ import {
   nodeWork,
   nodeWorkWords,
   plannedWait,
+  pullRefs,
   stopCauseWords,
   stoppedSince,
   reportLine,
   stackWaiting,
   warningWords,
+  nodeRepo,
   type NodeLook,
 } from "./missions";
 import { machineName } from "./screenMachine";
 import type { Mission, MissionNode, MissionNodeWork } from "./snapshot";
 import { useShellStore } from "./store";
+import { useUiStore } from "./ui";
 import { ToolMark } from "./components/tool-mark";
 import { pullName } from "./codeHost";
 
@@ -78,28 +85,26 @@ import { pullName } from "./codeHost";
 // node the operator picked, beside the map when the page is wide and under
 // it when narrow (B34). Picking a card keeps it and the cards one edge away
 // lit and dims the rest (B30). Every value is the core's (`MissionView`, its
-// events); this page words and draws it and edits nothing.
+// events); this page words and draws it, and changes only a title a person
+// gives the mission or a node (issue 3465).
 
 
-/**
- * `onNode` hears a node card picked, so a page that holds the map beside a
- * thread can show the node's own (Desk, PRD session-docs-and-assistant B34).
- */
-export function MissionMap({ missionId, actions, onNode }: { missionId: string; actions: Actions; onNode?: (node: MissionNode) => void }) {
+/** A mission's map, a node picked on it opening only its summary beside it (operator decision 2026-12-09, thread #66). */
+export function MissionMap({ missionId, actions }: { missionId: string; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const mission = useShellStore((s) => missionOf(s.rest, missionId));
   const failed = useShellStore((s) => s.rest?.missions?.failed ?? null);
   if (failed) return <MapState text={t("mission.unreadable")} tone="text-destructive" state="unreadable" />;
   if (!mission) return <MapState text={t("mission.gone")} state="gone" />;
   // Another mission is another page: it opens at 맞춤 with nothing picked.
-  return <MissionBody key={mission.id} mission={mission} actions={actions} onNode={onNode} />;
+  return <MissionBody key={mission.id} mission={mission} actions={actions} />;
 }
 
 function MapState({ text, tone, state }: { text: string; tone?: string; state: string }) {
   return <p className={cn("px-md py-md text-body text-muted-foreground", tone)} data-mission-state={state}>{text}</p>;
 }
 
-function MissionBody({ mission, actions, onNode }: { mission: Mission; actions: Actions; onNode?: (node: MissionNode) => void }) {
+function MissionBody({ mission, actions }: { mission: Mission; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const [root, rootRef] = useState<HTMLDivElement | null>(null);
   const [page, pageRef] = useState<HTMLDivElement | null>(null);
@@ -119,9 +124,16 @@ function MissionBody({ mission, actions, onNode }: { mission: Mission; actions: 
   // A pick whose node a replan took away is no pick.
   const { selected, select, panel, onKeyDown, onMapClick } = useMapPick(
     mission.nodes.map((one) => one.key),
-    "[data-mission-node], [data-node-satellites]",
+    "[data-mission-node], [data-node-satellites], [data-node-session]",
   );
   const node = selected ? mission.nodes.find((candidate) => candidate.key === selected)! : null;
+  // A thread's answer line pressed asks for the node its question was about (mission-149): picked once, then spent.
+  const asked = useUiStore((s) => (s.missionPick?.mission === mission.id ? s.missionPick.node : null));
+  useEffect(() => {
+    if (asked === null) return;
+    if (mission.nodes.some((one) => one.key === asked)) select(asked);
+    useUiStore.getState().setMissionPick(null);
+  }, [asked]);
   return (
     <MapPage
       pageRef={rootRef}
@@ -153,14 +165,19 @@ function MissionBody({ mission, actions, onNode }: { mission: Mission; actions: 
                 flow={flow}
                 mission={mission}
                 defects={defectEdges(mission)}
-                drawNode={(item, picked, dimmed, pick) => <NodeCard mission={mission} node={item} end={end} actions={actions} selected={picked} dimmed={dimmed} onSelect={pick} />}
+                drawNode={(item, picked, dimmed, pick) => (
+                  <NodeCard
+                    mission={mission} node={item} end={end} actions={actions} selected={picked} dimmed={dimmed} onSelect={pick}
+                    // The card's 이름 바꾸기… picks it and turns its panel's title into the field (issue 3465).
+                    onRename={() => {
+                      select(item.key);
+                      useUiStore.getState().setMissionRenaming({ mission: mission.id, node: item.key });
+                    }}
+                  />
+                )}
                 report={(dimmed) => <ReportCard mission={mission} dimmed={dimmed} />}
                 selected={selected}
-                onSelect={(key) => {
-                  select(selected === key ? null : key);
-                  const picked = selected === key ? undefined : mission.nodes.find((one) => one.key === key);
-                  if (picked) onNode?.(picked);
-                }}
+                onSelect={(key) => select(selected === key ? null : key)}
               />
             </MissionMapCanvas>
           }
@@ -256,7 +273,7 @@ function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
         </>
       ) : null}
       {/* Where the results go and what the mission applies (PRD mission-destination D-18, D-50): a tag only while a node lands in the destination, the options in grey. */}
-      {mission.destination && landsInDestination(mission.nodes) ? <MissionDestinationTag branch={mission.destination} /> : null}
+      {headDestinations(mission).map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} />)}
       {/* The external tool whose agent conducts it (PRD hide-external-control B30, D-15), wherever the map is drawn: the mission screen, a detail panel, the Desk. */}
       <ToolMark tool={mission.tool} className="max-w-2/5" />
       {/* The head stays one line (B24): the options take what room is left and truncate, moving to a line of their own only when less than their least width is left. */}
@@ -270,7 +287,7 @@ function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
             {t("mission.reopen")}
           </Button>
         ) : null}
-        <MissionEnd mission={mission} actions={actions} />
+        <MissionMore mission={mission} actions={actions} />
       </span>
     </div>
   );
@@ -313,10 +330,12 @@ function ReportLine({ mission }: { mission: Mission }) {
  * at the foot's end, the hover with the rest (`MissionNodeHover`), and the
  * checkers' satellites, each opening its popover. Pressing it picks it (B30).
  */
-function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: { mission: Mission; node: MissionNode; end: number; selected: boolean; dimmed: boolean; onSelect: () => void; actions: Actions }) {
+function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, actions }: { mission: Mission; node: MissionNode; end: number; selected: boolean; dimmed: boolean; onSelect: () => void; onRename: () => void; actions: Actions }) {
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const renameAsked = useRef(false);
   const { t } = useInterfaceTranslation();
   const look = nodeLook(mission, node);
-  const attention = openAttention(mission, node) ? attentionWords(node, t) : null;
+  const attention = openAttention(mission, node) ? attentionWords(node, t, pullRefs(mission.nodes)) : null;
   // A place the plan has the operator look (PRD mission-human-gate D-06): ahead it is a tinted strip, reached it is the operator's turn, looked at it is grey with a check; a start gate once passed is the panel's alone (PRD node-presets D-09).
   const gate = cardGate(node.gate);
   // A merge the core says is the operator's now is the band's too (PRD mission-destination D-53); one ahead or done is the person on the branch line.
@@ -350,9 +369,10 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
   // How the node's work goes is one bar of cells under its title, from the worker's plan once it exists, else the Conductor's steps; its count is in the card's name, never a second number on the card.
   const work = nodeSteps(node);
   // Where its result goes (D-52), or for a node that changes no code what it found (D-54).
-  const branch = useMemo(() => branchLine(lineNode(node, mission.nodes), mission.destination ?? null), [node, mission.nodes, mission.destination]);
+  // Its line names its repository's branch and, once the mission works in several repositories, the repository (PRD mission-multi-repo D-18).
+  const branch = useMemo(() => branchLine(lineNode(node, sameRepoNodes(mission.nodes, node)), repoDestination(mission, nodeRepo(node)), nodeRepoName(mission, node)), [node, mission]);
   // A waiting node says what it waits for and how that stands instead (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait D-15-D-17).
-  const waits = useMemo(() => waitCard(lineNode(node), look, minute), [node, look, minute]);
+  const waits = useMemo(() => waitCard(lineNode(node), look, minute, nodeRepoName(mission, node)), [node, look, minute, mission]);
   const result = branch || waits ? null : resultLine(lineNode(node));
   const failed = failedVerdict(node);
   // The foot's right-end marks, one group: a warning, then the operator's turn or who a raised reason waits on. Short of
@@ -372,8 +392,9 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
       ) : null}
     </span>
   ) : null;
+  const issues = node.issues ?? [];
   const facts: NodeCardFacts = {
-    look, word, yours, pace, failed, gate, mergeDue,
+    look, word, yours, pace, failed, gate, mergeDue, issues,
     run: worker && run ? { agent: worker.agent, model: worker.model, profile: run.profile, mark: run.mark, from: run.from } : null,
     took,
     doing: doingLine ? { text: doingLine, state: doing!.state, stopped: false } : stopLine ? { text: stopLine.why, full: stopLine.full, state: doing!.state, stopped: true } : null,
@@ -386,6 +407,10 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
   const card = (
     <MissionNodeCard
       node={node} facts={facts} selected={selected} dimmed={dimmed} onClick={onSelect}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuAt({ x: event.clientX, y: event.clientY });
+      }}
       accessory={hide ? <HideMark words={hide} /> : null}
       tab={device ? <DeviceChip label={device} variant="remote" className="max-w-full rounded-b-none" /> : null}
       remote={device !== null}
@@ -393,12 +418,13 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
       aria-label={[
         node.title,
         word,
+        ...(issues.length > 0 ? [`${t("mission.issues")} ${issues.map(issueName).join(" ")}`] : []),
         ...(node.kind === "wait" && look !== "external" ? [t("mission.look.external")] : []),
         ...(run ? [run.text] : []),
         ...(device ? [device] : []),
         ...(took ? [took.text] : []),
         ...(work ? [node.plan ? t("plan.chip", { progress: planCount(node.plan) }) : t("mission.steps.planned", { count: work.steps.length })] : []),
-        ...node.prs.map((pr) => t("mission.attention.pr", { pull: pullName(pr) })),
+        ...node.prs.map((pr) => t("mission.attention.pr", { pull: [repoName(mission, pr.repo ?? nodeRepo(node)), pullName(pr)].filter(Boolean).join(" ") })),
         ...footWords({ branch, waits, result }, t),
         ...(attention ? [`${t("mission.attention")} · ${attention.who} · ${attention.why}`] : []),
         ...(gate ? [gateWords(gate, long, t)] : []),
@@ -415,13 +441,61 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, actions }: {
       {card}
     </MissionNodeHover>
   );
+  // The card's right-click: the node's ⋯ menu where the pointer is; the field opens once the menu handed the keyboard back.
+  const menu = (
+    <EntryPointMenu
+      label={t("mission.node.more")}
+      title={node.title}
+      items={[{ id: "rename", label: t("mission.rename.menu"), unavailable: null }]}
+      at={menuAt}
+      onSelect={() => {
+        renameAsked.current = true;
+      }}
+      onClose={() => setMenuAt(null)}
+      onClosed={() => {
+        if (!renameAsked.current) return;
+        renameAsked.current = false;
+        onRename();
+      }}
+      data-node-context-menu={node.key}
+    />
+  );
   return (
     <MissionNodeBox
       nodeKey={node.key}
-      card={hovered}
+      card={node.pane_id ? <CardSession pane={node.pane_id} behind={hide !== null} dimmed={dimmed} actions={actions}>{hovered}</CardSession> : hovered}
+      menu={menu}
       // 노드 상세 opens the node's panel; it never shuts the panel already open, as a second press on the card does.
       satellites={satellites.length > 0 ? <Satellites mission={mission} lines={satellites} dimmed={dimmed} onSelect={() => !selected && onSelect()} actions={actions} /> : null}
     />
+  );
+}
+
+/**
+ * A card with the way straight to its worker (operator decision 2026-12-22):
+ * a terminal icon at the title's end, shown while the pointer is over the card
+ * or the keyboard is on it, beside the card's own press, which picks the node.
+ * It stands before Hide's mark, whose hover says what Hide did.
+ */
+function CardSession({ pane, behind, dimmed, actions, children }: { pane: string; behind: boolean; dimmed: boolean; actions: Actions; children: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const openSession = useOpenSession(actions);
+  const label = t("mission.session.open", { role: t("mission.session.work") });
+  return (
+    <div className="group/card relative flex">
+      {children}
+      <Hint label={label}>
+        <Button
+          variant="secondary" size="icon-sm"
+          className={cn("absolute top-xxs bg-popover opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100", behind ? "right-xl" : "right-xxs", dimmed && "group-hover/card:opacity-(--opacity-dimmed)")}
+          aria-label={label}
+          onClick={() => openSession(pane, { terminal: false })}
+          data-node-session="true"
+        >
+          <SquareTerminalIcon aria-hidden="true" />
+        </Button>
+      </Hint>
+    </div>
   );
 }
 

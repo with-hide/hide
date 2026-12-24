@@ -31,6 +31,7 @@ pub mod current;
 mod device;
 pub mod holders;
 mod hooks;
+pub mod https;
 pub mod layout;
 pub mod legacy;
 mod local;
@@ -47,6 +48,7 @@ pub mod store;
 mod targets;
 mod why;
 
+use schemars::JsonSchema;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -60,9 +62,13 @@ pub use agent_update::AgentUpdate;
 pub use agents::{
     AgentAdapter, AgentReport, Availability, Feature, HookSupport, PieceReport, SkillDir,
 };
+pub use cli::stands_in_for;
 pub use coordination_retirement::preflight as retirement_preflight;
 pub use current::CURRENT;
-pub use device::{device_target, guest_target, kept_elsewhere_target, remove_guest};
+pub use device::{
+    AppPiece, app_folders, app_pieces, device_target, guest_target, kept_elsewhere_target,
+    remove_app, remove_guest,
+};
 pub use legacy::{BuildPlace, build_of, is_build_name};
 pub use local::{STANDALONE_REASON, bundled_kit_dir, holds_package_runtime, local_target};
 pub use record::kit_state_dir;
@@ -91,8 +97,11 @@ pub(crate) use why::Reason;
 pub use why::{PartCause, PartWhy};
 
 /// One part of the kit.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitComponentId")]
 pub enum ComponentId {
     /// The `hide` command, installed in the account's command folder.
     Cli,
@@ -138,8 +147,9 @@ impl ComponentId {
 }
 
 /// What one part is on the machine now.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitComponentState")]
 pub enum ComponentState {
     /// This build's part is in place.
     Installed,
@@ -240,6 +250,12 @@ pub struct KitReport {
     /// record, so it stays true across launches until answered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held_for_onboarding: bool,
+    /// The agents definition files add (ids no adapter has) that the
+    /// machine's record keeps switched off in Settings › Agents
+    /// (mission-164), which Hide Bot neither lists nor starts; empty in a
+    /// report from a build that predates them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_off: Vec<String>,
     /// What an apply took off the machine from older layouts: the folders
     /// `~/.hide` replaced; empty when there was nothing (PRD hide-home-layout
     /// D-13, D-14).
@@ -524,12 +540,27 @@ pub(crate) enum Observed {
     /// Reinstall, read as out of date with the reason saying so.
     Edited(Reason),
     Missing,
+    /// Missing while another Hide installation on the account writes the
+    /// same file (`hide_agent_hooks::install::others_hold`): that Hide may
+    /// have taken it out, which [`kept`] weighs against the record.
+    Taken,
     /// Neither installed nor installable as things stand.
     Blocked(Reason),
     /// Nothing on the machine for the part to attach to.
     Absent(Reason),
     /// A hook that cannot be written on this system or for this version.
     Unsupported(Reason),
+}
+
+/// Whether a piece the record says this installation put down still counts
+/// as put down when `observed` finds it missing, which reads as the
+/// operator's removal (D-26). An entry missing beside another Hide's in the
+/// same file does not count when the record was last written by a build that
+/// did not tell an installation of a takeover (`Record::takeovers_told`):
+/// such a build took entries without a word, so it reads as taken and a pass
+/// puts it back (with-hide/hide#2741).
+pub(crate) fn kept(recorded: bool, observed: &Observed, takeovers_told: bool) -> bool {
+    recorded && (takeovers_told || !matches!(observed, Observed::Taken))
 }
 
 fn observe(id: ComponentId, target: &KitTarget) -> Observed {
@@ -644,11 +675,11 @@ fn report(
         }
         // Gone after Hide applied it: the operator turned it off or undid it
         // by hand, and either way it is theirs now (B36).
-        (None, Observed::Missing) if switched_off => (ComponentState::Off, None),
-        (None, Observed::Missing) if recorded => {
+        (None, Observed::Missing | Observed::Taken) if switched_off => (ComponentState::Off, None),
+        (None, Observed::Missing | Observed::Taken) if recorded => {
             (ComponentState::Removed, Some(Reason::taken_out()))
         }
-        (None, Observed::Missing) => (ComponentState::NotInstalled, None),
+        (None, Observed::Missing | Observed::Taken) => (ComponentState::NotInstalled, None),
         (None, Observed::Blocked(reason)) => (ComponentState::Failed, Some(reason)),
         (None, Observed::Absent(reason) | Observed::Unsupported(reason)) => {
             (ComponentState::Absent, Some(reason))
@@ -745,7 +776,8 @@ pub fn status(target: &KitTarget) -> KitReport {
     // operator chooses; nothing is written for that.
     agent_kit::hold_for_onboarding(&mut record);
     let held = record.awaiting_choice();
-    let recorded = |id| record.contains(id);
+    let recorded =
+        |id, observed: &Observed| kept(record.contains(id), observed, record.takeovers_told());
     let switched_off = |id| agent_kit::part_is_off(&record, id);
     let components: Vec<ComponentReport> = ComponentId::ALL
         .into_iter()
@@ -759,7 +791,8 @@ pub fn status(target: &KitTarget) -> KitReport {
                 && !switched_off(id))
             .then(|| codex_trust::remembered(target))
             .flatten();
-            let mut part = report(id, target, observed, recorded(id), switched_off(id), None);
+            let recorded = recorded(id, &observed);
+            let mut part = report(id, target, observed, recorded, switched_off(id), None);
             if let Some(reason) = untrusted {
                 mark_untrusted(&mut part, reason);
             }
@@ -787,6 +820,7 @@ pub fn status(target: &KitTarget) -> KitReport {
         codex_capability_unread: daemon.unread,
         codex_daemon_off: None,
         held_for_onboarding: held,
+        added_off: record.added_off(),
         legacy_retirement: Retirement::default(),
         profiles,
         store,
@@ -823,6 +857,7 @@ fn kept_elsewhere(target: &KitTarget) -> KitReport {
         codex_capability_unread: daemon.unread,
         codex_daemon_off: None,
         held_for_onboarding: false,
+        added_off: record.added_off(),
         legacy_retirement: Retirement::default(),
         profiles: targets::status(
             target,
@@ -878,7 +913,7 @@ pub enum CodexDaemonOff {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CodexDaemonOffFailure {
     /// No Codex program was found on the machine.
@@ -1005,6 +1040,10 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
     let mut legacy_retirement = Retirement::default();
     let mut changed = agent_kit::hold_for_onboarding(&mut record);
     changed |= record.remember_state_route(layout::state_dir_from_process(&target.home));
+    // A record an earlier build wrote is written once by this one, which
+    // tells every takeover, so a removal by hand after this pass is the
+    // operator's again (`kept`).
+    changed |= !record.takeovers_told();
     let mut components = Vec::with_capacity(ComponentId::ALL.len());
     let mut trust_codex = false;
     for id in ComponentId::ALL {
@@ -1029,7 +1068,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
             ));
             continue;
         }
-        let recorded = record.contains(id);
+        let recorded = kept(record.contains(id), &observed, record.takeovers_told());
         // An agent's switch governs the hook part that is its hook: off, the
         // part is never installed or replaced; switched off now, it comes
         // out; switched on now, it is Reinstall's (issue #517).
@@ -1042,7 +1081,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
             && match &observed {
                 Observed::Stale(_) => true,
                 Observed::Edited(_) => restoring,
-                Observed::Missing => restoring || !recorded,
+                Observed::Missing | Observed::Taken => restoring || !recorded,
                 Observed::Current
                 | Observed::Blocked(_)
                 | Observed::Absent(_)
@@ -1083,7 +1122,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
         // A part the operator turned off is recorded too, so the next pass
         // reads it as theirs rather than as never installed.
         let applied = matches!(after, Observed::Current)
-            || (turning_off && matches!(after, Observed::Missing));
+            || (turning_off && matches!(after, Observed::Missing | Observed::Taken));
         if applied && !record.contains(id) {
             record.insert(id);
             changed = true;
@@ -1091,7 +1130,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
         if matches!(after, Observed::Current) && id == ComponentId::Cli {
             changed |= record.remember_cli(cli::wanted(target));
         }
-        let recorded_now = record.contains(id);
+        let recorded_now = kept(record.contains(id), &after, record.takeovers_told());
         let off = agent_off || agent_kit::part_is_off(&record, id);
         components.push(report(id, target, after, recorded_now, off, failure));
     }
@@ -1184,6 +1223,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
         codex_capability_unread: daemon.unread,
         codex_daemon_off: None,
         held_for_onboarding,
+        added_off: record.added_off(),
         legacy_retirement,
         profiles,
         store,

@@ -34,12 +34,17 @@ function expected(room: number, count: number): { selected: [number, Fit]; other
 /**
  * The View strip's curve: the same stages, and the selected tab growing to
  * `need`, its whole name's width, up to `--size-tab-selected-max` and what
- * the others' marks leave, the others splitting the rest (PRD
+ * the others' marks leave (a lone tab to the room), the others splitting the rest (PRD
  * lane-desk-pair-view D-30).
  */
 function expectedView(room: number, count: number, need: number | null): { selected: [number, Fit]; others: [number, Fit] } {
   const base = expected(room, count);
-  if (need === null || count < 2 || base.selected[0] >= need) return base;
+  if (need === null || base.selected[0] >= need) return base;
+  if (count < 2) {
+    // A lone tab reads its whole name too, up to the selected maximum and the room.
+    const width = Math.min(need, SELECTED_MAX, room);
+    return width > base.selected[0] ? { selected: [width, "titled"], others: base.others } : base;
+  }
   const width = Math.max(base.selected[0], Math.min(need, SELECTED_MAX, room - (count - 1) * ICON));
   if (width < TITLE_MIN) return base;
   const rest = (room - width) / (count - 1);
@@ -233,8 +238,9 @@ test("File View tabs use the same shrinking strip and transfer the longest title
     const tabs = page.locator("[data-view-tab-bar] [role=tab]");
     for (const name of names) await page.locator(`[data-explorer-row="${toPage(root)}/${name}"]`).dblclick();
     await expect(tabs).toHaveCount(names.length);
-    // The lane has a divider at its edge that widens the column there (PRD lane-two-columns B17; lane-desk-pair-view D-50).
-    await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "overlay");
+    // The lane has a divider at its edge that widens the column there; the tree stands the desk (PRD lane-two-columns
+    // B17; lane-desk-pair-view D-50; mission-152).
+    await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "docked");
     const handle = page.locator('[data-lane-divider="lane"]');
     const divider = await handle.boundingBox();
     const body = await page.locator("[data-lane-row]").boundingBox();

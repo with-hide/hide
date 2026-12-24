@@ -1,7 +1,7 @@
 import { BookMarkedIcon, BrainIcon, ChevronRightIcon, LightbulbIcon, SettingsIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { servesSuggestions, useProjectHost } from "./codeHost";
 import { useState, type ReactNode } from "react";
-import type { Actions } from "./actions";
+import type { Actions, SuggestionSignalGroup } from "./actions";
 import { AgentLogo } from "./components/agent-logo";
 import {
   AlertDialog,
@@ -21,7 +21,7 @@ import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import type { MessageKey } from "./i18n/catalogs";
 import { cn } from "./lib/utils";
-import { catalogWorkspaces, type ProjectSuggestions, type SuggestionApplyMode, type SuggestionQuantity, type SuggestionSignal, type SuggestionSignalGroup } from "./snapshot";
+import { catalogWorkspaces, type ProjectSuggestions, type SuggestionApplyMode, type SuggestionQuantity, type SuggestionSignal } from "./snapshot";
 import { useShellStore } from "./store";
 import { suggestionTitle } from "./suggestionList";
 
@@ -106,7 +106,7 @@ function Provider({ project, actions, onLeave }: { project: ProjectSuggestions; 
       <div className="flex min-w-0 items-center gap-sm">
         <span className="min-w-0 flex-1 text-caption font-medium text-foreground">{t("suggestions.settings.ai")}</span>
         <Button size="sm" variant="outline" className="min-w-0" onClick={() => { onLeave(); actions.openSettings("hideAi"); }} data-hide-ai-provider-chip={provider?.agent ?? "none"}>
-          {provider ? <AgentLogo agent={provider.agent} label={provider.label} /> : null}
+          {provider ? <AgentLogo agent={provider.agent} /> : null}
           <span className="truncate">{provider ? provider.label : t("suggestions.settings.aiNone")}</span>
           <ChevronRightIcon aria-hidden="true" />
         </Button>

@@ -7,14 +7,19 @@ import { chord, commandLabel, mod } from "./chords";
 import { chooseLane, enterWorkspace, screenshot, showExplorer } from "./wire";
 
 // A lane closed whole keeps its columns for the next ⌘E, a tool pressed into
-// it opens alone, a lane whose last column closed comes back on the
-// Explorer, ⇧⌘L opens the Memory tool, ⇧⌘R the sidebar's PR list and ⇧⌘G
-// Changes (PRD lane-two-columns B14, B15, B24, B25). Each test starts one
+// it opens alone, a lane whose last column closed comes back on the file tree
+// beside the empty desk (mission-152), ⇧⌘L opens the Memory tool, ⇧⌘R Overview's PR tab and ⇧⌘G
+// Changes (PRD lane-two-columns B14, B15, B24, B25; mission-170). Each test starts one
 // stack and asserts one contract.
 
 const screen = (page: Page) => page.locator("[data-workspace-screen]");
 const closed = (page: Page) => expect(screen(page)).toHaveAttribute("data-lane-mode", "closed");
 const shows = (page: Page, tool: string) => expect(screen(page)).toHaveAttribute("data-lane-shows", tool);
+/** The file tree in the viewing column's list column, no tool in the tool column (mission-152). */
+const treeShows = async (page: Page) => {
+  await expect(screen(page)).toHaveAttribute("data-lane-tree", "true");
+  await shows(page, "none");
+};
 
 async function open(page: Page, daemon: Daemon): Promise<void> {
   await page.goto("about:blank");
@@ -22,7 +27,7 @@ async function open(page: Page, daemon: Daemon): Promise<void> {
   await enterWorkspace(page, "fixture");
 }
 
-test("⌘E reopens the tool a whole-lane close kept, and the Explorer for a lane with no column to bring back", async ({ page }) => {
+test("⌘E reopens the tool a whole-lane close kept, and the file tree for a lane with no column to bring back", async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   const engine = await startFixture({ agents: false });
@@ -32,7 +37,7 @@ test("⌘E reopens the tool a whole-lane close kept, and the Explorer for a lane
     await open(page, daemon);
     await closed(page);
     await page.keyboard.press(chord("toggle_lane"));
-    await shows(page, "explorer");
+    await treeShows(page);
     await page.keyboard.press(chord("toggle_lane"));
     await closed(page);
 
@@ -61,17 +66,18 @@ test("⌘E reopens the tool a whole-lane close kept, and the Explorer for a lane
     await chooseLane(page);
     await shows(page, "project");
 
-    // The icon, and the column's own ✕, close the tool column; with no column
-    // left the lane closes, and the next ⌘E has nothing to bring back, so it
-    // opens the Explorer (B14, B15).
+    // The icon closes the tool column; with no column left the lane closes,
+    // and the next ⌘E has nothing to bring back, so it opens the file tree;
+    // the tree's head turns it away, and with nothing else the lane closes
+    // (B14, B15; mission-152).
     await page.locator('[data-lane-tool="project"]').click();
     await closed(page);
     await page.keyboard.press(chord("toggle_lane"));
-    await shows(page, "explorer");
-    await page.locator('[data-lane-tool-close="explorer"]').click();
+    await treeShows(page);
+    await page.locator("[data-pane-list-files]").click();
     await closed(page);
     await page.keyboard.press(chord("toggle_lane"));
-    await shows(page, "explorer");
+    await treeShows(page);
   } finally {
     daemon?.stop();
     engine.stop();
@@ -90,7 +96,7 @@ test("a tool pressed into a lane ⌘E or Escape closed opens alone, and the docu
     await showExplorer(page);
     await page.locator('[data-explorer-row$="/notes.md"]').click();
     await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
-    await shows(page, "explorer");
+    await treeShows(page);
 
     // ⌘E closes both columns; the Memory icon then opens Memory alone.
     await page.keyboard.press(chord("toggle_lane"));
@@ -172,7 +178,7 @@ test("⌘E bringing the documents back hands the keyboard to the shown document"
   }
 });
 
-test("⇧⌘L opens the Project's Memory tool, ⇧⌘R the sidebar's PR list, ⇧⌘G Changes and closes it showing, ⌥⌘1-4 do nothing, and the last tool survives a restart (B24, B25)", async ({ page }) => {
+test("⇧⌘L opens the Project's Memory tool, ⇧⌘R Overview's PR tab, ⇧⌘G Changes and closes it showing, ⌥⌘1-4 do nothing, and the last tool survives a restart (B24, B25)", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   const engine = await startFixture({ agents: false });
@@ -188,19 +194,21 @@ test("⇧⌘L opens the Project's Memory tool, ⇧⌘R the sidebar's PR list, �
     await shows(page, "memory");
     expect(commandLabel("open_sidebar_prs")).toMatch(/R$/);
     await page.keyboard.press(chord("open_sidebar_prs"));
-    await expect(page.locator('[data-sidebar-lens-option="prs"]')).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator("[data-sidebar-prs]")).toBeVisible();
+    await expect(page.locator('[data-main-tab="prs"]')).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('[data-overview-prs="true"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator('[data-overview-prs="true"]')).toHaveCount(0);
     await shows(page, "memory");
     expect(commandLabel("toggle_lane_changes")).toMatch(/G$/);
     await page.keyboard.press(chord("toggle_lane_changes"));
     await shows(page, "changes");
     await expect(page.locator('[data-lane-tool="changes"]')).toHaveAttribute("aria-pressed", "true");
     // The loop ended on Changes, so its chord closes the tool column, and
-    // with it the lane; ⌘E then opens the Explorer, and ⇧⌘G brings Changes.
+    // with it the lane; ⌘E then opens the file tree, and ⇧⌘G brings Changes beside it.
     await page.keyboard.press(chord("toggle_lane_changes"));
     await closed(page);
     await page.keyboard.press(chord("toggle_lane"));
-    await shows(page, "explorer");
+    await treeShows(page);
     await page.keyboard.press(chord("toggle_lane_changes"));
     await shows(page, "changes");
     await page.keyboard.press(chord("toggle_lane"));

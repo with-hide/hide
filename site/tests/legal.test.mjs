@@ -116,7 +116,7 @@ test("the usage-statistics table has one row per event hide-core sends, in each 
 
 test("the docs that own the events and the relay logs name the page that states them", () => {
   assert.match(repoFile("docs/adr/0062-product-usage-statistics.md"), /site\/public\/privacy\.html/);
-  assert.match(repoFile("docs/RELAY_PROTOCOL.md"), /site\/public\/privacy\.html/);
+  assert.match(repoFile("docs/relay-protocol/routing.md"), /site\/public\/privacy\.html/);
 });
 
 test("the policy's relay journal retention is not shorter than what the deploy keeps", () => {
@@ -138,8 +138,9 @@ test("the device relay section states what the deploy bundle runs, in each langu
   const cap = repoFile("deploy/relay/iroh-relay-meter.py").match(/^CAP_BYTES = (\d+) \* 10\*\*9$/m);
   assert.ok(cap, "the meter's cap is written in GB");
   const alerts = repoFile("deploy/relay/fluent-bit.conf").match(/Regex event \^\((.*)\)\$/)[1].split("|");
-  assert.equal(alerts.length, 6, "the page counts six forwarded alerts");
-  for (const [id, gb, six] of [["en", `${cap[1]} GB`, "Six kinds of alert only"], ["ko", `${cap[1]} GB`, "여섯 가지뿐"]]) {
+  assert.equal(alerts.filter((event) => event !== "forwarded_bytes").length, 6, "the page counts six forwarded alerts");
+  assert.ok(alerts.includes("forwarded_bytes"), "and the hourly count beside them");
+  for (const [id, gb, six] of [["en", `${cap[1]} GB`, "Six kinds of alert and one hourly count only"], ["ko", `${cap[1]} GB`, "알림 여섯 가지와 시간당 한 줄의 합계뿐"]]) {
     const body = section(privacy, id);
     assert.match(body, /<h4>3\.4 [^<]+<\/h4>/, `${id}: section 3.4 describes the device relay`);
     assert.ok(body.includes("<code>device-relay.withhide.dev</code>"), `${id}: names the device relay's host`);

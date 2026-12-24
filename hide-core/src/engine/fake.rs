@@ -26,6 +26,7 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -613,6 +614,10 @@ impl<'g> Engine for FakeEngine<'g> {
         self.ask("close_pane", json!({"pane": pane}))
     }
 
+    fn retry_failed_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
+        self.ask("retry_failed_pane", json!({"pane": pane}))
+    }
+
     fn focus_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
         self.ask("focus_pane", json!({"pane": pane}))
     }
@@ -738,6 +743,15 @@ impl<'g> Engine for FakeEngine<'g> {
         )
     }
 
+    fn read_pane_with_screen(
+        &self,
+        _by: Instant,
+        pane: &str,
+        lines: u32,
+    ) -> Answer<(PaneText, Option<String>)> {
+        self.ask("read_pane_with_screen", json!({"pane":pane,"lines":lines}))
+    }
+
     fn read_screen(&self, _wait: Wait, pane: &str) -> Answer<PaneText> {
         self.ask("read_screen", json!({"pane": pane}))
     }
@@ -775,6 +789,20 @@ impl<'g> Engine for FakeEngine<'g> {
 
     fn paste_text(&self, _wait: Wait, pane: &str, text: &str) -> Answer<()> {
         self.ask("paste_text", json!({"pane": pane, "text": text}))
+    }
+
+    fn send_text_then_keys(
+        &self,
+        _wait: Wait,
+        pane: &str,
+        text: &str,
+        paste: bool,
+        keys: &[keys::PaneKey],
+    ) -> Answer<()> {
+        self.ask(
+            "send_text_then_keys",
+            json!({"pane": pane, "text": text, "paste": paste, "keys": keys}),
+        )
     }
 
     fn pane_processes(&self, _wait: Wait, pane: &str) -> Answer<PaneProcessGroup> {

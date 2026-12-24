@@ -60,7 +60,7 @@ test("a status page file that will not load still shows the failure, and Retry s
 });
 
 test("a window opened again after it was closed draws the failure again", async () => {
-  test.skip(process.platform !== "darwin", "elsewhere the app ends with its last window");
+  test.skip(process.platform !== "darwin", "elsewhere, with Ask with a hotkey off, the app ends with its last window");
   ({ app } = await launch(run.env));
   let page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Copy diagnostics" })).toBeVisible({ timeout: 20_000 });

@@ -1,7 +1,7 @@
 // The sidebar's width (PRD sidebar-typography B10-B12) on an isolated
 // engine and hided: the right edge drags between 220 and 440 and stops there,
-// the nav alone follows the pointer while the center and its terminal stay
-// put, one ui_state_update lands the width on release, a reload keeps it, and
+// the sidebar and the center beside it follow the pointer live while the
+// terminal's grid waits for the release, one ui_state_update lands the width on release, a reload keeps it, and
 // a double-click returns it to 292. Captures land in HIDE_E2E_SCREENSHOT_DIR.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -63,22 +63,26 @@ test("the sidebar's edge drags between its bounds, lands once, survives a reload
     await expect(line).toHaveCSS("opacity", "1");
     await expect(edge).toHaveCSS("cursor", "col-resize");
 
-    // B10, B12: dragged far past the maximum, the nav follows and stops at
-    // 440 while the center and its terminal have not moved.
-    const mainBefore = await main.boundingBox();
+    // B10, B12: dragged far past the maximum, the sidebar follows the pointer
+    // and stops at 440, the center beside it following live, holding the
+    // shell's drag mark; nothing is stored and the terminal's grid waits
+    // (operator decision 2026-12-12, mission-148, Hide Bot thread 105).
+    const mainBefore = (await main.boundingBox())!;
     const before = new Map(sent);
     const release = await dragEdge(page, edge, 400);
+    await expect(page.locator("html")).toHaveAttribute("data-view-drag", "col-resize");
     expect(await width(nav)).toBe(440 + RAIL);
-    expect(await width(box)).toBe(292 + RAIL);
-    expect(await main.boundingBox()).toEqual(mainBefore);
+    expect(await width(box)).toBe(440 + RAIL);
+    expect((await main.boundingBox())!.x, "the center moved with it").toBe(mainBefore.x + 440 - 292);
     expect((sent.get("ui_state_update") ?? 0) - (before.get("ui_state_update") ?? 0)).toBe(0);
-    expect((sent.get("terminal_resize") ?? 0) - (before.get("terminal_resize") ?? 0)).toBe(0);
+    expect((sent.get("terminal_resize") ?? 0) - (before.get("terminal_resize") ?? 0), "the grid waits for the release").toBe(0);
     await screenshot(page, "sidebar-width-dragging");
     await release();
-    // One event lands it, and the center takes the width once the core carries it.
+    // One event stores it, and the terminal's grid goes out once.
     await expect.poll(() => (sent.get("ui_state_update") ?? 0) - (before.get("ui_state_update") ?? 0)).toBe(1);
     expect(last.get("ui_state_update")?.sidebar_width).toBe(440);
-    await expect.poll(() => width(box)).toBe(440 + RAIL);
+    await expect.poll(() => (sent.get("terminal_resize") ?? 0) - (before.get("terminal_resize") ?? 0)).toBe(1);
+    expect(await width(box)).toBe(440 + RAIL);
     expect(await width(nav)).toBe(440 + RAIL);
     await rest(page);
     await screenshot(page, "sidebar-width-440");

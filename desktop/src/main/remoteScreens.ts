@@ -6,7 +6,8 @@
 // over the connection to that machine, and its one socket is opened here,
 // with this computer's token, only while the shell shows that screen: a
 // hidden screen's socket closes and the host keeps nothing of it. The page
-// may go nowhere, ask for no permission and reach no network; what it writes
+// may go nowhere, ask for no permission but the microphone for dictation
+// (`pagePermissions.ts`) and reach no network; what it writes
 // to the clipboard and the app menu's commands come through the bridge.
 
 import path from "node:path";
@@ -17,7 +18,9 @@ import { sameDisplayPreferences, type DisplayPreferences } from "../../../web/sr
 import type { InterfaceLanguage } from "../../../web/src/i18n/locale";
 import { HAND_WITHIN_MS, type RemoteWorkResult } from "../../../web/src/remoteView";
 import { matchHost, type Command } from "../../../web/src/shortcuts";
-import { COMMAND_CHANNEL, REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { COMMAND_CHANNEL, REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_LIVE_SPEECH_CHANNELS, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { bindLiveSpeechChannels, type LiveSpeechHost } from "./liveSpeech";
+import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { PRESS_WITHIN_MS, toBounds } from "./browserSync";
 import type { BrowserRect } from "../../../web/src/host";
 import { isLocalNetworkHost } from "../../../web/src/loopbackHost";
@@ -70,6 +73,12 @@ type Screen = {
   /** When the operator last pressed in its view, and when it last handed an address to this computer's browser. */
   pressedAt: number;
   openedAt: number;
+  /**
+   * Until when its page may write the clipboard once without holding the
+   * keyboard: Help's Copy diagnostics, asked in this window's shell, whose
+   * menu keeps the keyboard there (issue 3786); 0 for none.
+   */
+  copyUntil: number;
 };
 
 export type RemoteScreensDeps = {
@@ -95,7 +104,12 @@ export type RemoteScreensDeps = {
   storage?: RemoteStorage;
   /** Hands a web address to this computer's default browser. */
   openExternal?: (url: string) => void;
+  /** Shared on-device live-speech helper controller for dictation inside another machine's screen. */
+  liveSpeech?: LiveSpeechHost;
 };
+
+/** How long a command the shell's menu held for a screen waits for that screen to show again. */
+export const HELD_COMMAND_MS = 5_000;
 
 export class RemoteScreens {
   private readonly screens = new Map<string, Screen>();
@@ -111,6 +125,13 @@ export class RemoteScreens {
   private readonly shows = new Map<string, string>();
   private readonly sessions = new Set<string>();
   private front: string | null = null;
+  /**
+   * A command the shell's `?` Help, standing over a screen, asked of it
+   * (issue 3786): handed when that screen shows again, within
+   * `HELD_COMMAND_MS`, and dropped otherwise, so it never reaches a page
+   * the operator went away from.
+   */
+  private held: { device: string; id: string; until: number } | null = null;
   /** The windows whose shell this host watches for a new document (`watchShell`). */
   private readonly watched = new WeakSet<BrowserWindow>();
   private clock = 0;
@@ -180,11 +201,18 @@ export class RemoteScreens {
     });
     ipcMain.handle(REMOTE_CLIPBOARD_CHANNEL, (event: IpcMainInvokeEvent, text: unknown) => {
       const screen = this.screenOf(event);
-      // A screen writes the clipboard only while it shows and holds the keyboard, as a page in front would.
-      if (!screen || !screen.visible || !screen.view.webContents.isFocused() || typeof text !== "string" || text.length > MAX_SEND_BYTES) return false;
+      // A screen writes the clipboard only while it shows and holds the keyboard, as a page in front would,
+      // or once for a copy the operator asked of it from this window's shell.
+      if (!screen || !screen.visible || typeof text !== "string" || text.length > MAX_SEND_BYTES) return false;
+      const asked = screen.copyUntil >= (this.deps.now?.() ?? Date.now());
+      if (!screen.view.webContents.isFocused() && !asked) return false;
+      screen.copyUntil = 0;
       clipboard.writeText(text);
       return true;
     });
+    if (this.deps.liveSpeech) {
+      bindLiveSpeechChannels(REMOTE_LIVE_SPEECH_CHANNELS, (event) => (this.screenOf(event) ? event.sender : null), this.deps.liveSpeech);
+    }
   }
 
   /** The shell's ask: one machine's screen over `rect`, every other hidden; or none. */
@@ -234,6 +262,7 @@ export class RemoteScreens {
       if (window.isFocused()) screen.view.webContents.focus();
     }
     this.front = screen.device;
+    this.handHeld(screen);
     this.trim(window);
     // Its pages follow the tile, from its page's last sync.
     if (screen.state === "shown") this.deps.browsers?.()?.remoteShown(screen.source);
@@ -262,7 +291,7 @@ export class RemoteScreens {
     this.deps.log.event("remote.work_handed", { device: screen.device, op: work.op });
     if (work.op === "show") {
       if (work.request !== undefined) this.shows.set(screen.device, work.request);
-    } else {
+    } else if (work.op === "start") {
       this.owed.set(work.request, screen.device);
       for (const [request, device] of this.owed) {
         if (this.owed.size <= OWED) break;
@@ -292,9 +321,9 @@ export class RemoteScreens {
     this.answer(device, waiting.work, "not_shown");
   }
 
-  /** Tells the shell a start of its, or a show it asked an answer of, did not reach `device`'s page; nothing for a show without one. */
+  /** Tells the shell a start of its, or a show it asked an answer of, did not reach `device`'s page; nothing for a show without one or an open. */
   private answer(device: string, work: GoRequest["work"], outcome: "not_shown"): void {
-    if (work.request !== undefined) this.toShell(device, { request: work.request, outcome });
+    if (work.op !== "open" && work.request !== undefined) this.toShell(device, { request: work.request, outcome });
   }
 
   /** The starts `device`'s page was following go with the page: each is answered `unconfirmed` (see `OWED`). */
@@ -356,6 +385,33 @@ export class RemoteScreens {
     screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons, bindings: this.deps.bindings() });
   }
 
+  /**
+   * `id` for `device`'s screen, which a menu of the shell stands over now:
+   * handed at once while it shows, else once it shows again (`handHeld`).
+   */
+  commandWhenShown(device: string, id: string): void {
+    const screen = this.screens.get(device);
+    if (screen?.visible && screen.state === "shown") {
+      this.handCommand(screen, id);
+      return;
+    }
+    this.held = { device, id, until: (this.deps.now?.() ?? Date.now()) + HELD_COMMAND_MS };
+  }
+
+  private handHeld(screen: Screen): void {
+    const held = this.held;
+    if (!held || held.device !== screen.device || screen.state !== "shown") return;
+    this.held = null;
+    if ((this.deps.now?.() ?? Date.now()) > held.until || screen.view.webContents.isDestroyed()) return;
+    this.handCommand(screen, held.id);
+  }
+
+  /** Hands the shell's command to the page; a copy it asked may write the clipboard once within `HELD_COMMAND_MS`. */
+  private handCommand(screen: Screen, id: string): void {
+    if (id === "copy_diagnostics") screen.copyUntil = (this.deps.now?.() ?? Date.now()) + HELD_COMMAND_MS;
+    screen.view.webContents.send(REMOTE_MENU_CHANNEL, id);
+  }
+
   /** An app-menu command while a screen shows goes to that screen (B20); true when one took it. */
   sendCommand(id: string): boolean {
     const screen = this.front === null ? null : this.screens.get(this.front);
@@ -403,7 +459,7 @@ export class RemoteScreens {
     // The window's own color until the page paints, so a screen never flashes white.
     view.setBackgroundColor(this.deps.background);
     view.setVisible(false);
-    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, buttons: 0, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0 };
+    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, buttons: 0, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0, copyUntil: 0 };
     screen.source = this.sourceFor(screen);
     this.guard(screen);
     this.watchShell(window);
@@ -569,11 +625,15 @@ export class RemoteScreens {
     if (this.sessions.has(partition)) return pageSession;
     this.sessions.add(partition);
     pageSession.protocol.handle(REMOTE_SCHEME, (request) => this.fetchPage(request.url, device, key));
-    pageSession.setPermissionRequestHandler((_contents, permission, callback) => {
-      this.deps.log.event("remote.permission_refused", { device, permission });
-      callback(false);
+    // Another machine's screen is Hide's own page too, so it may dictate: its sound goes to this computer's daemon,
+    // which transcribes it here (`hided/src/voice.rs`). Nothing else is granted, and nothing to any other page.
+    const ownPage = (url: string) => url.startsWith(`${REMOTE_SCHEME}:`);
+    pageSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+      const allowed = ownPage(details.requestingUrl) && permission === "media" && shellRequestAllowed(permission, details);
+      if (!allowed) this.deps.log.event("remote.permission_refused", { device, permission });
+      callback(allowed);
     });
-    pageSession.setPermissionCheckHandler(() => false);
+    pageSession.setPermissionCheckHandler((_contents, permission, origin, details) => ownPage(origin) && permission === "media" && shellCheckAllowed(permission, details));
     pageSession.webRequest.onBeforeRequest((details, callback) => {
       const allowed = requestAllowed(details.url, device);
       if (!allowed) this.deps.log.event("remote.request_refused", { device, scheme: details.url.split(":", 1)[0] ?? "" });
@@ -599,7 +659,13 @@ export class RemoteScreens {
         const reason = await answer.json().then((body: { reason?: unknown }) => (typeof body.reason === "string" ? body.reason : "not_connected"), () => "not_connected");
         this.failed(device, key, reason);
       }
-      return new Response(answer.body, { status: answer.status, headers: { "content-type": answer.headers.get("content-type") ?? "application/octet-stream" } });
+      // The page keeps the policy its own build wrote for it (`PAGE_HEADERS`, hided/src/remote_screen.rs).
+      const headers = new Headers({ "content-type": "application/octet-stream" });
+      for (const name of ["content-type", "content-security-policy", "x-content-type-options"]) {
+        const value = answer.headers.get(name);
+        if (value !== null) headers.set(name, value);
+      }
+      return new Response(answer.body, { status: answer.status, headers });
     } catch {
       if (page) this.failed(device, key, "not_connected");
       return new Response("", { status: 503 });

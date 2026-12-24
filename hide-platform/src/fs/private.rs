@@ -554,6 +554,11 @@ pub fn open_or_create_file(path: &Path) -> io::Result<fs::File> {
     sys::open_file(path, false)
 }
 
+/// How many times [`open_own_file`] opens a name again whose file was
+/// replaced as it was opened. Each takes another replacement in that moment,
+/// so the bound is for a filesystem that names no link of any file.
+const REPLACED_TURNS: u32 = 8;
+
 /// Opens the account's own file `path` for reading, and for writing too when
 /// `create` asks for it to be made, private, if it is not there. The name
 /// itself is opened, never what a symbolic link at it leads to, and only a
@@ -561,18 +566,38 @@ pub fn open_or_create_file(path: &Path) -> io::Result<fs::File> {
 /// accepted (`PermissionDenied` otherwise): the file may sit in a folder
 /// other accounts write, where a planted link would have its target written
 /// or read, or a planted pipe would block.
+///
+/// A file that lost its name between the open and the look at it was
+/// replaced by a whole-file write ([`super::atomic`]) or removed: what is at
+/// `path` now is opened instead (with-hide/hide#3542), up to
+/// [`REPLACED_TURNS`] times.
 pub fn open_own_file(path: &Path, create: bool) -> io::Result<fs::File> {
-    let file = sys::open_own(path, create)?;
+    own_file(|| sys::open_own(path, create))
+}
+
+/// [`open_own_file`]'s rule over `open`, which opens what is at the name
+/// each time it is asked: only the last file opened is judged, by all of it.
+fn own_file(mut open: impl FnMut() -> io::Result<fs::File>) -> io::Result<fs::File> {
+    let mut file = open()?;
+    let mut names = super::identity::link_count(&file)?;
+    for _ in 0..REPLACED_TURNS {
+        if names > 0 {
+            break;
+        }
+        file = open()?;
+        names = super::identity::link_count(&file)?;
+    }
     // A second name would be another account's hard link to one of this
     // account's files, planted where the caller looks.
-    if !file.metadata()?.is_file()
-        || !handle_owned_by_current_user(&file)?
-        || super::identity::link_count(&file)? != 1
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "the file is not the account's own regular file with one name",
-        ));
+    if !file.metadata()?.is_file() || !handle_owned_by_current_user(&file)? || names != 1 {
+        let why = if sys::owned_by_administrators(&file)? {
+            // Only a token that is not elevated refuses what its account's
+            // elevated processes made, which the Administrators group owns.
+            "a process running as administrator made the file, and this one does not run as administrator"
+        } else {
+            "the file is not the account's own regular file with one name"
+        };
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
     }
     Ok(file)
 }
@@ -745,6 +770,11 @@ mod sys {
     pub(super) fn handle_owned_by_current_user(handle: &impl Handle) -> io::Result<bool> {
         let metadata = crate::fs::duplicate(handle)?.metadata()?;
         Ok(metadata.uid() == current_user())
+    }
+
+    /// Unix has no group that owns what an elevated process makes.
+    pub(super) fn owned_by_administrators(_: &impl Handle) -> io::Result<bool> {
+        Ok(false)
     }
 
     pub(super) fn inspect_directory_entry(path: &Path) -> io::Result<InspectionDirectory> {
@@ -1548,6 +1578,13 @@ mod sys {
         owned(&security_of_handle(handle)?)
     }
 
+    /// Whether the Administrators group owns the open file, as it owns what
+    /// an elevated process makes by default.
+    pub(super) fn owned_by_administrators(handle: &impl Handle) -> io::Result<bool> {
+        let security = security_of_handle(handle)?;
+        Ok(Sid::well_known(WinBuiltinAdministratorsSid)?.same_as(security.owner))
+    }
+
     pub(super) fn inspect_directory_entry(path: &Path) -> io::Result<InspectionDirectory> {
         use std::os::windows::fs::MetadataExt;
         use std::os::windows::fs::OpenOptionsExt;
@@ -1685,5 +1722,87 @@ mod sys {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// Opens `path` and then runs `after` with how many opens came before:
+    /// what another program does between an open and the look at its file.
+    fn opened(path: &Path, mut after: impl FnMut(usize)) -> (io::Result<fs::File>, usize) {
+        let mut opens = 0;
+        let file = own_file(|| {
+            let file = sys::open_own(path, false)?;
+            after(opens);
+            opens += 1;
+            Ok(file)
+        });
+        (file, opens)
+    }
+
+    fn record() -> (tempfile::TempDir, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("record");
+        fs::write(&path, "first").unwrap();
+        (folder, path)
+    }
+
+    /// with-hide/hide#3542: a whole-file write gives the name another file,
+    /// and one opened just before has no name left; that is not a file of
+    /// another account's to refuse. A name replaced at every open is.
+    #[test]
+    fn a_file_replaced_as_it_is_opened_is_opened_as_the_one_now_there() {
+        use std::io::Read;
+        let (_folder, path) = record();
+        let replace = || {
+            crate::fs::atomic::write_file(&path, b"second", crate::fs::Access::Private).unwrap();
+        };
+        let (file, opens) = opened(&path, |before| {
+            if before == 0 {
+                replace();
+            }
+        });
+        let mut held = String::new();
+        file.unwrap().read_to_string(&mut held).unwrap();
+        assert_eq!((held.as_str(), opens), ("second", 2));
+
+        let (file, opens) = opened(&path, |_| replace());
+        assert_eq!(file.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(opens, REPLACED_TURNS as usize + 1);
+    }
+
+    /// The file opened again is held to the whole rule: a second name, a
+    /// link, or nothing at the name is answered as it is on a first open.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_opened_again_is_refused_for_what_a_first_one_is() {
+        let (folder, path) = record();
+        let next = folder.path().join("next");
+        let target = folder.path().join("operator.json");
+        fs::write(&target, "kept").unwrap();
+        let becomes = |put: &dyn Fn()| {
+            fs::write(&next, "own").unwrap();
+            fs::rename(&next, &path).unwrap();
+            let (file, opens) = opened(&path, |before| {
+                if before == 0 {
+                    fs::remove_file(&path).unwrap();
+                    put();
+                }
+            });
+            (file.map(drop).map_err(|error| error.kind()), opens)
+        };
+        let denied = Err(io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            becomes(&|| fs::hard_link(&target, &path).unwrap()),
+            (denied, 2)
+        );
+        let (linked, _) = becomes(&|| std::os::unix::fs::symlink(&target, &path).unwrap());
+        assert!(linked.is_err());
+        let (gone, _) = becomes(&|| {});
+        assert_eq!(gone, Err(io::ErrorKind::NotFound));
     }
 }

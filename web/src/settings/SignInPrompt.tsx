@@ -4,7 +4,8 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Note, Status } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
-import type { DeviceSignIn as Wait, SignInReply } from "../snapshot";
+import type { SignInReply } from "../actions";
+import type { DeviceSignIn as Wait } from "../snapshot";
 import { FixCommand } from "./FixCommand";
 
 /**

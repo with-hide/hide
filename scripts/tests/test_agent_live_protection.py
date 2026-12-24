@@ -29,7 +29,7 @@ from agent_live_check.process_table import (BsdInfo, Process, ProcessState, Proc
                                            marked_descendants, owned_group_member_state, procargs_owned, require_complete, retain_owned, snapshot,
                                            validate_linux_procfs)
 from agent_live_check.processes import (Limits, OwnedProcesses, ProcessError, ProcessSafetyError, RssSamples, guard,
-                                       control_plane, largest, linux_children_remain, reap_adopted,
+                                       control_plane, largest, linux_children_remain, owner_registry, reap_adopted,
                                        signal_reserved_group)
 from agent_live_check.protection import ConfigGuard, ProtectionError, stamp, validate_isolation
 from agent_live_check.sandbox import WriteSandbox
@@ -476,6 +476,22 @@ raise SystemExit('FIFO was accepted as configuration')
 @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"),
                      "process guardian supports macOS and Linux")
 class ProcessProtection(unittest.TestCase):
+    def test_a_run_waits_for_another_that_is_taking_its_place_in_the_registry(self):
+        import fcntl
+        asked = threading.Event()
+        with open(owner_registry() / ".lock", "a") as other, OwnedProcesses() as owner:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            sleep = time.sleep
+
+            def let_go(seconds):
+                # The other run lets go only once this one has found it there.
+                asked.set()
+                fcntl.flock(other, fcntl.LOCK_UN)
+                sleep(seconds)
+
+            with patch("agent_live_check.processes.time.sleep", side_effect=let_go):
+                self.assertEqual(owner.run([sys.executable, "-c", "print(7)"], env=dict(os.environ)), (0, "7\n", ""))
+        self.assertTrue(asked.is_set())
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin unreaped getpgid boundary")
     def test_fast_completed_child_keeps_cleanup_and_successful_exit(self):
@@ -684,6 +700,34 @@ class ProcessProtection(unittest.TestCase):
                         self.assertEqual(table[pid].group, pid if outcome == "replacement_owned" else pid + 1)
                         old = Process(pid, 2, pid, 100_000_002, 0, False, os.getuid())
                         self.assertNotIn(pid, descendants(table, pid + 100, known={pid: old}))
+
+    def test_a_memory_cap_ends_the_process_holding_the_most_and_the_child_only_for_its_own(self):
+        # The journey's daemon starts each agent in a session of its own, as
+        # a pane holder does: an agent past the cap ends alone and the daemon
+        # the next agents are measured on goes on (with-hide/hide#3514).
+        cap = 256 * 1024 * 1024
+        agent = f"held = b'x' * {2 * cap}; import time; time.sleep(30)"
+        daemon = ("import subprocess, sys, time\n"
+                  f"agent = subprocess.Popen([sys.executable, '-c', {agent!r}], start_new_session=True)\n"
+                  "end = time.monotonic() + 8\n"
+                  "while agent.poll() is None and time.monotonic() < end:\n"
+                  "    time.sleep(0.05)\n"
+                  "print(agent.returncode)\n")
+        with OwnedProcesses(limits=Limits(rss_bytes=cap)) as owner:
+            code, output, stderr = owner.run([sys.executable, "-c", daemon], env=dict(os.environ), check=False,
+                                             seconds=12)
+        self.assertEqual((code, output.strip()), (0, str(-signal.SIGKILL)), stderr)
+        reason = next(line for line in stderr.splitlines() if line.startswith("guardian_ended:"))
+        measured = json.loads(reason.split(":", 2)[2])
+        self.assertEqual(reason.split(":", 2)[1], "owned_processes_over_budget")
+        # The tree passed the cap; the process holding the most ended, which
+        # may be while it still allocates, before it holds the cap alone.
+        self.assertGreater(measured["rss_bytes"], cap)
+        self.assertEqual(measured["ended"], measured["largest"][0])
+        # Its own memory is the child's, and ends it as before.
+        with OwnedProcesses(limits=Limits(rss_bytes=cap)) as owner:
+            with self.assertRaisesRegex(ProcessError, r'owned_processes_over_budget:\{"descendants":1,'):
+                owner.run([sys.executable, "-c", agent], env=dict(os.environ), check=False, seconds=12)
 
     def test_an_owners_own_limits_reach_its_guardian(self):
         # A build owner allows more than an agent's; the guardian of each
@@ -1536,7 +1580,10 @@ class NativeWriteProtection(unittest.TestCase):
                            "\nexcept PermissionError: pass"
                            "\nelse: raise SystemExit(33)"
                            f"\nassert Path({str(reference)!r}).read_text() == 'fixture-reference'"
-                           f"\nPath({str(reference.with_suffix('.claimed'))!r}).write_text('claim')"
+                           # The daemon keeps a reference's claim; nothing is written beside it.
+                           f"\ntry: Path({str(reference.with_suffix('.claimed'))!r}).write_text('claim')"
+                           "\nexcept PermissionError: pass"
+                           "\nelse: raise SystemExit(35)"
                            f"\ntry: Path({str(mailbox)!r}).read_text()"
                            "\nexcept PermissionError: pass"
                            "\nelse: raise SystemExit(31)"

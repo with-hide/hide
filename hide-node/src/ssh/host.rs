@@ -118,6 +118,9 @@ pub const MAX_BACKGROUND_RUNNING: usize = hide_host::serve::BACKGROUND_CONCURREN
 /// The core's engine asking the node's pane holders ([`Call::is_pane`])
 /// running at once, on a lane of their own at both ends.
 pub const MAX_PANE_RUNNING: usize = hide_host::serve::PANE_CONCURRENCY;
+/// Runs of a command line a wait names ([`Call::is_run`]) running at once,
+/// on a lane of their own at both ends.
+pub const MAX_RUN_RUNNING: usize = hide_host::serve::RUN_CONCURRENCY;
 pub const MAX_QUEUED: usize = 32;
 
 /// This program, which a device runs in its node role (`hided node serve`,
@@ -413,8 +416,9 @@ impl fmt::Debug for RemoteHost {
 /// admits nothing new, and a request still waiting is refused rather than
 /// sent, because nothing went out for it (B52). A link has three: one for
 /// machine calls, one for link control (`Call::is_control`), one for
-/// background Git work (`Call::is_background`) and one for the core's engine
-/// asking the node's pane holders (`Call::is_pane`).
+/// background Git work (`Call::is_background`), one for the core's engine
+/// asking the node's pane holders (`Call::is_pane`) and one for the runs a
+/// wait names (`Call::is_run`).
 struct Gate {
     state: Mutex<Admission>,
     changed: Condvar,
@@ -548,6 +552,9 @@ struct Inner {
     /// Admission for the pane holders' requests, which never wait behind
     /// machine calls nor take their place.
     pane_gate: Gate,
+    /// Admission for the runs a wait names, which may last an hour and never
+    /// take a machine call's place.
+    run_gate: Gate,
     next_id: AtomicU64,
     /// Checkout roots this connection has opened, pinned to the directory
     /// they named then.
@@ -614,6 +621,8 @@ impl Inner {
             &self.background_gate
         } else if call.is_pane() {
             &self.pane_gate
+        } else if call.is_run() {
+            &self.run_gate
         } else {
             &self.gate
         }
@@ -625,6 +634,7 @@ impl Inner {
         self.control_gate.stop(reason);
         self.background_gate.stop(reason);
         self.pane_gate.stop(reason);
+        self.run_gate.stop(reason);
     }
 }
 
@@ -671,6 +681,7 @@ impl RemoteHost {
                 control_gate: Gate::new(MAX_CONTROL_RUNNING),
                 background_gate: Gate::new(MAX_BACKGROUND_RUNNING),
                 pane_gate: Gate::new(MAX_PANE_RUNNING),
+                run_gate: Gate::new(MAX_RUN_RUNNING),
                 next_id: AtomicU64::new(1),
                 roots: Mutex::new(HashMap::new()),
                 terminals: std::sync::OnceLock::new(),
@@ -1115,6 +1126,7 @@ impl NodeLink for RemoteHost {
                 host.inner.control_gate.wait_idle(deadline);
                 host.inner.background_gate.wait_idle(deadline);
                 host.inner.pane_gate.wait_idle(deadline);
+                host.inner.run_gate.wait_idle(deadline);
                 host.close(&drained);
             });
         if let Err(error) = spawned {
@@ -2566,6 +2578,7 @@ fn start_reader(
         control_gate: Gate::new(MAX_CONTROL_RUNNING),
         background_gate: Gate::new(MAX_BACKGROUND_RUNNING),
         pane_gate: Gate::new(MAX_PANE_RUNNING),
+        run_gate: Gate::new(MAX_RUN_RUNNING),
         next_id: AtomicU64::new(1),
         roots: Mutex::new(HashMap::new()),
         terminals: std::sync::OnceLock::new(),
@@ -3234,6 +3247,73 @@ mod tests {
         assert_eq!(heard.len(), 1);
         assert_eq!(heard[0].0, "node-a");
         assert!(matches!(&heard[0].1, NodeEvent::Revoke { token } if token == "t"));
+    }
+
+    #[test]
+    fn a_delayed_styled_read_leaves_the_device_link_free_for_plain_text() {
+        use hide_node_link::holders::{PaneCall, PaneHolders};
+        use hide_node_link::link_panes::LinkPanes;
+        use std::io::{BufRead, Write};
+
+        const WAIT: Duration = Duration::from_millis(750);
+        let (link, mut writer, mut reader, _ended) = silent_node_link();
+        let panes = LinkPanes::new(Arc::new(link), Arc::new(drop));
+        let node = std::thread::spawn(move || {
+            let mut request = || loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line.as_bytes() != PING_LINE {
+                    break serde_json::from_str::<Request>(&line).unwrap();
+                }
+            };
+            let styled = request();
+            assert!(matches!(
+                styled.call,
+                Call::Pane {
+                    call: PaneCall::Read {
+                        screen_within_ms: Some(750),
+                        ..
+                    }
+                }
+            ));
+            // The device has plain text immediately and doesn't answer the
+            // styled read until the plain request has arrived.
+            let plain = request();
+            assert!(matches!(
+                plain.call,
+                Call::Pane {
+                    call: PaneCall::Read {
+                        screen_within_ms: None,
+                        ..
+                    }
+                }
+            ));
+            for (id, body) in [
+                (
+                    styled.id,
+                    json!({"text": "late", "truncated": false, "screen": "late"}),
+                ),
+                (plain.id, json!({"text": "device body", "truncated": true})),
+            ] {
+                writeln!(writer, "{}", json!({"id": id, "ok": {"Ok": body}})).unwrap();
+            }
+        });
+        let start = Instant::now();
+        let error = panes.read_with_screen("p1", 10, WAIT).unwrap_err();
+        assert!(
+            error.to_string().contains("did not answer in time"),
+            "{error:?}"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the styled read took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(
+            panes.read("p1", 10).unwrap(),
+            ("device body".to_owned(), true)
+        );
+        node.join().unwrap();
     }
 
     /// A link over a local stream whose node end the test holds, with the

@@ -1,4 +1,6 @@
 import type { StoredBuffer } from "./buffers";
+import { setAgentCopies } from "./agentAdapters";
+import { setAddedLogos } from "./agentLogos";
 import type { PhoneAsk } from "./mobile/protocol";
 import type { TerminalFrame, UsageSnapshot } from "./generated/hided-ws";
 import { create } from "zustand";
@@ -7,6 +9,7 @@ import type { CoreLink, CoreLinkLive, SplitFailure } from "./coreLink";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { appliedAfter } from "./operatorFocus";
 import { remoteContext, remoteView } from "./remote";
+import { patchedRest } from "./restPatch";
 import { share } from "./share";
 import {
   type AgentRow,
@@ -128,6 +131,7 @@ export type Frame = {
     terminal_epoch?: string;
     rest?: SnapshotRest;
     rest_format?: "semantic-rest-v1";
+    rest_patch?: import("./generated/hided-ws").RestPatch;
     usage?: UsageSnapshot;
     editor?: EditorSnapshot | null;
     changes?: ChangesSnapshot | null;
@@ -167,6 +171,8 @@ export type DaemonInfo = {
   /** The machine the daemon runs on, which owns every value it stores (S5.5 B35); null when the system gives none. */
   host_name: string | null;
   schema_version: number;
+  /** The run of the core behind it, which numbers its own revisions; absent from an older one. */
+  core_instance?: string;
   pid: number;
   started_at_unix: string;
   state_dir: string;
@@ -837,7 +843,7 @@ export const useShellStore = create<Store>((set, get) => ({
       terminalEpoch: frame.type === "snapshot" ? null : get().terminalEpoch,
       find: payload.find ? share(get().find, payload.find) : get().find,
     };
-    if (frame.type === "snapshot" || payload.rest) {
+    if (frame.type === "snapshot" || payload.rest || payload.rest_patch) {
       const previous = get().rest;
       // Negotiated semantic frames retain omitted nested fields. Legacy
       // schema-2 frames carry complete nested sections and omitted Workspace
@@ -854,7 +860,11 @@ export const useShellStore = create<Store>((set, get) => ({
                 ...(payload.rest?.status ? { status: { ...previous?.status, ...payload.rest.status } } : {}),
               }
             : { ...previous, ...payload.rest, workspace_view: payload.rest?.workspace_view, desk_view: payload.rest?.desk_view };
-      const rest = share(previous, incoming);
+      const whole = share(previous, incoming);
+      const rest = payload.rest_patch ? patchedRest(whole, get().revision, payload.rest_patch) : whole;
+      // Before any row is drawn: product names are read from it.
+      setAgentCopies(rest.status?.agent_definitions?.copies);
+      setAddedLogos(rest.status?.agent_definitions?.logos);
       const diagnostics: string[] = [];
       const agents =
         rest.navigator?.agents === previous?.navigator?.agents
@@ -864,11 +874,11 @@ export const useShellStore = create<Store>((set, get) => ({
               // vouch for: no mark, dimmed, `상태 모름` (status-marks B16).
               if (agent.group && !KNOWN_GROUPS.has(agent.group)) {
                 diagnostics.push(`unknown enum group=${agent.group}`);
-                return { ...agent, group: "unknown", unknown: true, mark: "unknown" as const, status_code: "unknown" as const };
+                return { ...agent, group: "unknown", mark: "unknown" as const, status_code: "unknown" as const };
               }
               if (!KNOWN_MARKS.has(agent.mark)) {
                 diagnostics.push(`unknown enum mark=${String(agent.mark)}`);
-                return { ...agent, unknown: true, mark: "unknown" as const, status_code: "unknown" as const };
+                return { ...agent, mark: "unknown" as const, status_code: "unknown" as const };
               }
               return agent;
             });

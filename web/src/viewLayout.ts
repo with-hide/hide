@@ -7,7 +7,7 @@
 // values, so every rule is testable without a page; nothing here dispatches.
 
 import { filePageOf } from "./address";
-import { outsidePageRouted, useExternalStore } from "./externalFiles";
+import { outsideFromScreen, useExternalStore } from "./externalFiles";
 import type { TFunction } from "i18next";
 import { sameDetailItem, type DetailItem, type ViewDisplaySnapshot, type ViewLayoutSnapshot, type ViewNode } from "./snapshot";
 import { revealExternalEntry, type RevealHost } from "./revealExternal";
@@ -69,6 +69,10 @@ import {
   type LocatedItem, type Edge, type LayoutSizes,
   type Geometry, type DropTarget, type Eligibility,
 } from "./areaLayout";
+import type { BrowserOpenReceipt } from "./generated/snapshot";
+
+export type { BrowserOpenReceipt } from "./generated/snapshot";
+
 export {
   areasOf, findArea, locateDisplay, activeDisplay, parentSplit, neighbourArea,
   shownDisplays, areaDepth, adjacentInOrder, minimumSize, areaGeometry as viewGeometry,
@@ -125,7 +129,8 @@ export type ViewMenuId =
   | "copy_path"
   | "select_in_tree"
   | "reveal_external"
-  | "close_view";
+  | "close_view"
+  | "close_all_views";
 
 export type ViewMenuEntry = MenuEntry<ViewMenuId>;
 
@@ -138,6 +143,21 @@ export function isFixedDisplay(display: Pick<ViewDisplaySnapshot, "card">): bool
   return display.card?.kind === "automation_run";
 }
 
+/** What Close all views takes of one strip (with-hide/hide issue 3988): the tabs to close, or why none of them can. */
+export type ClosableViews = { ids: string[]; unavailable: string | null };
+
+/**
+ * The tabs of a strip that Close all views closes: every one it draws but a
+ * fixed display and a document with unsaved changes, which stays open: only
+ * its own close carries the save it needs.
+ */
+export function closableViews(strip: readonly ViewDisplaySnapshot[], unsaved: (display: ViewDisplaySnapshot) => boolean): ClosableViews {
+  const loose = strip.filter((display) => !isFixedDisplay(display));
+  const ids = loose.filter((display) => !unsaved(display)).map((display) => display.id);
+  if (ids.length > 0) return { ids, unavailable: null };
+  return { ids, unavailable: translate(loose.length > 0 ? "documents.view.allUnsaved" : "documents.view.allFixed") };
+}
+
 /** The menu's items in docs/UI_BEHAVIOR.md's order, with its fixed labels. */
 const MENU_ITEMS: readonly { id: ViewMenuId; label: () => string }[] = [
   { id: "keep_open", label: () => translate("documents.view.keepOpen") },
@@ -148,6 +168,7 @@ const MENU_ITEMS: readonly { id: ViewMenuId; label: () => string }[] = [
   // Labelled by the host's OS (`revealLabel`).
   { id: "reveal_external", label: () => "" },
   { id: "close_view", label: () => translate("documents.view.closeView") },
+  { id: "close_all_views", label: () => translate("documents.view.closeAllViews") },
 ];
 
 const NO_AREA = {
@@ -170,6 +191,7 @@ function displayCommands(
   drawn: { geometry: Geometry; sizes: LayoutSizes } | null,
   located: LocatedDisplay,
   external: ExternalReveal,
+  closable: ClosableViews,
 ): (ViewMenuEntry & { hidden: boolean })[] {
   const { area, display } = located;
   return MENU_ITEMS.map(({ id, label: labelOf }) => {
@@ -202,6 +224,8 @@ function displayCommands(
     } else if (id === "copy_path" && display.kind === "external") {
       // Only the window holding the grant knows the path.
       hidden = !display.external || !useExternalStore.getState().described[display.external.grant];
+    } else if (id === "close_all_views") {
+      unavailable = closable.unavailable;
     }
     // A fixed display offers nothing that closes it, moves it or keeps it open.
     if (isFixedDisplay(display) && (id === "keep_open" || id === "close_view" || edge)) hidden = true;
@@ -215,12 +239,13 @@ function displayCommands(
  * nothing else (B11, D-07): Keep open while it is a preview, a split in each
  * direction (disabled with the reason when it cannot land), a move toward
  * each direction that has an area, the path, Select in File Tree, the OS file
- * manager's reveal, and Close view. There is no file deletion here.
+ * manager's reveal, Close view, and Close all views, which acts on the whole
+ * strip (`closable`). There is no file deletion here.
  */
-export function displayMenu(layout: ViewLayoutSnapshot, geometry: Geometry, sizes: LayoutSizes, displayId: string, external: ExternalReveal): ViewMenuEntry[] {
+export function displayMenu(layout: ViewLayoutSnapshot, geometry: Geometry, sizes: LayoutSizes, displayId: string, external: ExternalReveal, closable: ClosableViews): ViewMenuEntry[] {
   const located = locateDisplay(layout.root, displayId);
   if (!located) return [];
-  return displayCommands(layout, { geometry, sizes }, located, external)
+  return displayCommands(layout, { geometry, sizes }, located, external, closable)
     .filter((entry) => !entry.hidden)
     .map(({ id, label, unavailable, separated }): ViewMenuEntry => {
       const entry = { id, label, unavailable, ...(separated ? { separated } : {}) };
@@ -261,7 +286,7 @@ export function displayName(display: Pick<ViewDisplaySnapshot, "label" | "pasted
 
 export function displayIdentity(display: ViewDisplaySnapshot, t: TFunction<"translation">): string {
   if (display.kind === "external") {
-    if (outsidePageRouted(display.external?.kind)) return display.label;
+    if (outsideFromScreen(display.external)) return display.label;
     const held = display.external ? useExternalStore.getState().described[display.external.grant] : null;
     return held ? t("documents.external.identity", { path: held.path }) : `${display.label} · ${t("documents.external.elsewhereTab")}`;
   }
@@ -321,9 +346,6 @@ export type ViewFocusRequest =
   | { workspace: string; opened: { path: string; kind: "file" | "diff"; committed: boolean | null } }
   | { workspace: string; browserOpen: string }
   | { card: DetailItem };
-
-/** The core's answer to a `browser_open` that named itself (`status.browser_opens`). */
-export type BrowserOpenReceipt = { request_id: string; ok: boolean; display_id: string | null };
 
 /**
  * Whether the core now shows what a focus request asked for, so the keyboard

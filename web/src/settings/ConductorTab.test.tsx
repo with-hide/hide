@@ -112,7 +112,7 @@ it("puts the merged-worktree cleanup switch right under the cap and the scope, o
 });
 
 it("lists no candidate table beside the cap and the scope, only a link that opens Settings › Models by purpose with how many entries the list has", async () => {
-  const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", purpose: "" }, { agent: "codex", purpose: "" }] });
+  const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "claude", purpose: "", model: null, effort: null }, { agent: "codex", purpose: "", model: null, effort: null }] });
   try {
     expect(document.querySelector("[data-conductor-candidate]")).toBeNull();
     const row = document.querySelector<HTMLElement>("[data-conductor-models]")!;

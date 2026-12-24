@@ -119,16 +119,16 @@ fn unnamed_process() {
 fn requests() -> Value {
     let base = json!({"nonce": "12345678901234567890123456789012", "pane_id": ""});
     let asks = [
-        (
-            "access",
-            json!({"ask":"request", "name":"guest-probe", "key":"a".repeat(64)}),
-        ),
+        ("access", json!({"ask":"local", "folder":null})),
         ("device", json!({"verb":"share", "held":false})),
         ("phone", json!({"verb":"pair"})),
         ("device", json!({"verb":"carry"})),
     ];
     json!(asks.map(|(field, ask)| {
         let mut request = base.clone();
+        if field == "access" {
+            request["one_shot"] = json!(true);
+        }
         request[field] = ask;
         request
     }))
@@ -230,31 +230,28 @@ async fn a_guest_holder_child_cannot_become_the_host_operator_without_hints() {
             assert_eq!(answer["reason"], "caller_origin_unavailable", "{answer}");
         }
     }
-    // A genuine outside terminal is still allowed to request a bot. Its
-    // process is not descended from either of this host's holder roots.
+    // An outside terminal can run directly. Its process is not
+    // descended from either of this host's holder roots.
     let mut config = configuration_at(&work);
     config["requests"] = json!([requests()[0].clone()]);
     std::fs::write(work.join("probe.json"), config.to_string()).unwrap();
     let outside = run(command(&probe, PROBE, &work));
     assert_eq!(outside[0]["ok"], true, "{outside:?}");
-    assert_eq!(outside[0]["access"]["state"], "pending", "{outside:?}");
+    assert!(outside[0]["reference"].is_string(), "{outside:?}");
     // A command that arrives over SSH descends from the process a root sshd
     // keeps for its login, which is this account's and whose image Linux
     // names to no process of the account. It is no holder, so the terminal
     // above it is still an outside one; under a holder it is still a pane's.
     #[cfg(target_os = "linux")]
     {
-        let mut login = requests()[0].clone();
-        login["access"]["name"] = json!("login-probe");
-        login["access"]["key"] = json!("b".repeat(64));
         let mut config = configuration_at(&work);
-        config["requests"] = json!([login]);
+        config["requests"] = json!([requests()[0].clone()]);
         // The holder below keeps its image, unlike the one above.
         config["delete_image"] = json!(false);
         std::fs::write(work.join("probe.json"), config.to_string()).unwrap();
         let outside = run(command(&probe, UNNAMED, &work));
         assert_eq!(outside[0]["ok"], true, "{outside:?}");
-        assert_eq!(outside[0]["access"]["state"], "pending", "{outside:?}");
+        assert!(outside[0]["reference"].is_string(), "{outside:?}");
         config["child"] = json!(UNNAMED);
         std::fs::write(work.join("probe.json"), config.to_string()).unwrap();
         let holder = helper.join("v1-fixture/alias");

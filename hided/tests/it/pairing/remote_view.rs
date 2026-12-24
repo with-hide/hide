@@ -25,6 +25,16 @@ pub(super) fn daemon_of(terminal: &Terminal) -> (u16, String) {
 
 /// A GET on the guest daemon, with its token or none.
 async fn get(port: u16, path: &str, token: Option<&str>) -> (u16, String) {
+    let (answer, body) = answer(port, path, token).await;
+    (answer.status.as_u16(), body)
+}
+
+/// The daemon's whole answer to one GET.
+async fn answer(
+    port: u16,
+    path: &str,
+    token: Option<&str>,
+) -> (hyper::http::response::Parts, String) {
     use http_body_util::{BodyExt, Empty};
     use hyper_util::client::legacy::Client;
     use hyper_util::rt::TokioExecutor;
@@ -37,9 +47,9 @@ async fn get(port: u16, path: &str, token: Option<&str>) -> (u16, String) {
         .request(request.body(Empty::new()).unwrap())
         .await
         .unwrap();
-    let status = response.status().as_u16();
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8_lossy(&body).into_owned())
+    let (parts, body) = response.into_parts();
+    let body = body.collect().await.unwrap().to_bytes();
+    (parts, String::from_utf8_lossy(&body).into_owned())
 }
 
 /// The key the guest lists its one paired machine under.
@@ -213,8 +223,15 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
     // The host's page comes through the guest's daemon, for its token only;
     // the host answers nothing but its page, its assets and its socket.
     let page_path = format!("/peer-screen/{host_id}/?key={key}");
-    let (status, page) = get(port, &page_path, Some(&token)).await;
-    assert_eq!(status, 200, "{page}");
+    // The page keeps the policy the host's own build wrote for it.
+    let (answered, page) = answer(port, &page_path, Some(&token)).await;
+    assert_eq!(answered.status, 200, "{page}");
+    assert_eq!(answered.headers["content-type"], "text/html; charset=utf-8");
+    assert_eq!(answered.headers["x-content-type-options"], "nosniff");
+    let policy = answered.headers["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
     let (status, _) = get(port, &page_path, None).await;
     assert_eq!(status, 401);
     let (status, _) = get(
@@ -261,7 +278,7 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
 
     // D-53, B52: what lets a machine or a tool in, and a kind no one
     // classified, is refused on the view's socket alone.
-    for kind in ["pairing_share", "access_approve", "s3_unclassified_probe"] {
+    for kind in ["pairing_share", "access_revoke", "s3_unclassified_probe"] {
         send(&mut view, kind, json!({"request_id": "v1"})).await;
         let seen = until(&mut view, "the refusal", |frame| frame["type"] == "refused").await;
         let refused = seen.last().unwrap();
@@ -817,8 +834,9 @@ async fn a_screen_page_request_comes_from_a_port_the_host_dialed() {
 
     let paused = host.run(&["device", "pause", GUEST, "--incoming"]);
     assert!(paused.ok, "{}", paused.text());
-    let (_, during) = post(port, &net, &token).await;
-    assert_eq!(during["state"], "paused_there", "{during}");
+    // The pause is answered once the host keeps it; the guest's listener
+    // reads it when the grant's change reaches it.
+    let during = net_becomes(port, &net, &token, "paused_there").await;
     assert_eq!(
         during["port"], listener["port"],
         "a pause keeps the listener"
@@ -843,19 +861,11 @@ async fn a_screen_page_request_comes_from_a_port_the_host_dialed() {
 
     let resumed = host.run(&["device", "resume", GUEST, "--incoming"]);
     assert!(resumed.ok, "{}", resumed.text());
-    let deadline = Instant::now() + WITHIN;
-    loop {
-        let (_, now) = post(port, &net, &token).await;
-        if now["state"] == "ready" {
-            assert_eq!(
-                (now["port"].clone(), now["secret"].clone()),
-                (listener["port"].clone(), listener["secret"].clone())
-            );
-            break;
-        }
-        assert!(Instant::now() < deadline, "the grant came back: {now}");
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the guest's listener reads ready once the resumed grant reaches it
-    }
+    let now = net_becomes(port, &net, &token, "ready").await;
+    assert_eq!(
+        (now["port"].clone(), now["secret"].clone()),
+        (listener["port"].clone(), listener["secret"].clone())
+    );
     let mut again = tokio::net::TcpStream::connect(("127.0.0.1", listen))
         .await
         .unwrap();
@@ -864,6 +874,20 @@ async fn a_screen_page_request_comes_from_a_port_the_host_dialed() {
         "HTTP/1.1 200 OK"
     );
     drop(running);
+}
+
+/// The guest's listener once its state is `state`, asked until a change of
+/// the host's grant has reached it.
+async fn net_becomes(port: u16, net: &str, token: &str, state: &str) -> Value {
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        let (_, now) = post(port, net, token).await;
+        if now["state"] == state {
+            return now;
+        }
+        assert!(Instant::now() < deadline, "never read {state}: {now}");
+        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the guest's listener reads the state the host's grant was changed to
+    }
 }
 
 /// A POST of `body` on the guest daemon, with its token.
@@ -1217,6 +1241,34 @@ async fn this_machine_s_core_hears_whether_a_window_shows_its_own_screen() {
         .await;
     let told = ends_with(&state, screens_told, &"own".to_owned()).await;
     assert_eq!(told, ["computer", "own", "computer", "own"]);
+}
+
+/// The thread a window shows reaches the core on the wire, and goes with the
+/// window's connection, so a reply that lands after the window closed is news.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn this_machine_s_core_hears_the_thread_a_window_shows_until_it_goes() {
+    let root = crate::fixtures::fixture_root("wt");
+    let running = hided::start_daemon(host_env(root.path())).await.unwrap();
+    let state = root.path().join("host-state");
+    let told = |state: &std::path::Path| -> Vec<Value> {
+        logged(state, "look.window_thread")
+            .iter()
+            .map(|record| record["threads"].clone())
+            .collect()
+    };
+
+    let mut desktop = Window::open(&running, "desktop").await;
+    desktop
+        .frame("the desktop's snapshot", |frame| {
+            frame["type"] == "snapshot"
+        })
+        .await;
+    desktop.send("window_thread", json!({"thread": 3})).await;
+    ends_with(&state, told, &json!([3])).await;
+
+    drop(desktop);
+    let heard = ends_with(&state, told, &json!([])).await;
+    assert_eq!(heard, [json!([3]), json!([])]);
 }
 
 /// What the host's core was told of each view's keyboard with the views, in
@@ -1631,22 +1683,10 @@ fn refusal(ran: &super::Ran) -> Option<String> {
     })
 }
 
-/// A machine with no window of its own, which a paired computer opens
-/// (`docs/BROWSER_DISPLAYS.md`, A machine with no window of its own): its
-/// screen can be seen while that computer is connected, though the computer
-/// keeps its screen's socket closed until its operator turns to its tile, so
-/// an agent there opens Views, which the screen shows once it opens; nobody
-/// can see it before the computer connects and after it leaves, and the
-/// Views are refused then as before. A file outside every checkout still
-/// needs this machine's own desktop window, which grants it, and the
-/// connection alone turns no screen-only read on.
-// The checkout binds its caller by the working directory, which Windows
-// does not let a process read (`docs/ARCHITECTURE.md`, `cwd_of`).
+/// A registered project of the machine of `env`, holding a page and a note
+/// that is committed and then edited, so there is a change to show.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_connected() {
-    let root = crate::fixtures::fixture_root("sg");
-    let env = host_env(root.path());
+fn changed_project(env: &hided::env::Env) -> std::path::PathBuf {
     let project = hide_platform::fs::identity::canonical(&env.home)
         .unwrap()
         .join("projects")
@@ -1692,6 +1732,143 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
         assert!(status.success(), "git {args:?}");
     }
     std::fs::write(project.join("notes.md"), "# notes\nchanged\n").unwrap();
+    project
+}
+
+/// A phone that is still let in is someone to see what an agent opens,
+/// connected or not (`docs/browser-displays/other-computer.md`, A machine with
+/// no window of its own): with no window open a file, a page and a change of
+/// the project open, and a file outside it by hided's own grant, one grant
+/// for the same file. A window that registers is handed that grant with its
+/// place, and one whose app does not know it closes no tab by naming its own
+/// files. What needs a drawn page still asks for the window, and once the
+/// phone is let go nobody can see the screen again.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_phone_is_someone_to_see_what_opens_with_no_window() {
+    let root = crate::fixtures::fixture_root("sp");
+    let env = host_env(root.path());
+    let project = changed_project(&env);
+    std::fs::write(
+        env.state_dir.join("phones.json"),
+        json!({"phones": [{"id": "phone", "name": "iPhone",
+            "credential_sha256": hided::mobile::phones::credential_hash("credential"),
+            "paired_at_ms": 0, "last_seen_ms": hided::mobile::now_ms(), "origin": "relay"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let outside = root.path().join("mockup.html");
+    std::fs::write(&outside, "<p>mockup</p>\n").unwrap();
+    let running = hided::start_daemon(env).await.unwrap();
+    let host = Terminal::new(
+        root.path().join("host-home"),
+        root.path().join("host-state"),
+        None,
+    );
+
+    let info = in_checkout(&host, &project, &["checkout", "show"]);
+    assert!(info.ok, "{}", info.text());
+    let outside_path = outside.to_str().unwrap();
+    let opened = |args: &[&str]| {
+        let ran = in_checkout(&host, &project, args);
+        assert!(ran.ok, "{args:?}: {}", ran.text());
+        ran.json()["value"]["view_id"].as_str().unwrap().to_owned()
+    };
+    opened(&["file", "open", "notes.md"]);
+    let page = opened(&["browser", "open", "page.html"]);
+    opened(&["diff", "open", "notes.md"]);
+    let mockup = opened(&["browser", "open", outside_path]);
+    assert_eq!(opened(&["browser", "open", outside_path]), mockup);
+    let missing = in_checkout(&host, &project, &["file", "open", "/no/such/file.txt"]);
+    assert_eq!(refusal(&missing).as_deref(), Some("file_missing"));
+    for drawn in [
+        &["browser", "connect", "--display", &page][..],
+        &["browser", "screenshot", &page, "page.png"],
+        &["browser", "snapshot", &page],
+    ] {
+        let ran = in_checkout(&host, &project, drawn);
+        assert_eq!(
+            refusal(&ran).as_deref(),
+            Some("browser_unsupported"),
+            "{drawn:?}: {}",
+            ran.text()
+        );
+    }
+
+    // The desktop app registers, and is told of the file it did not grant.
+    let registered = ureq::post(format!("http://127.0.0.1:{}/browser-control", running.port))
+        .header("Authorization", format!("Bearer {}", running.token))
+        .header("Content-Type", "application/json")
+        .send(
+            json!({"owner_pid": std::process::id(), "endpoint": "http://127.0.0.1:9322",
+                "token": "0123456789abcdef0123456789abcdef"})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap()
+        .into_body()
+        .read_to_string()
+        .unwrap();
+    let handed: Value = serde_json::from_str(&registered).unwrap();
+    let files = handed["outside_files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{handed}");
+    let real = hide_platform::fs::identity::canonical(&outside).unwrap();
+    assert_eq!(
+        (&files[0]["path"], &files[0]["kind"]),
+        (&json!(real.to_str().unwrap()), &json!("html"))
+    );
+    assert_eq!(files[0]["id"].as_str().unwrap().len(), 32);
+
+    // An app that takes nothing over names the files it holds: none.
+    let mut window = Window::open(&running, "desktop").await;
+    window.send("external_grants", json!({"live": []})).await;
+    window.read_through().await;
+    let listed = in_checkout(&host, &project, &["view", "list"]);
+    assert!(
+        listed.json()["value"]["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|view| view["view_id"] == mockup.as_str()),
+        "{}",
+        listed.text()
+    );
+    drop(window);
+    counted_becomes(&running, "renderers", 0).await;
+
+    running.mobile.revoke("phone", "operator");
+    for args in [
+        &["file", "open", "notes.md"][..],
+        &["file", "open", outside_path],
+    ] {
+        let gone = in_checkout(&host, &project, args);
+        assert_eq!(
+            refusal(&gone).as_deref(),
+            Some("renderer_unavailable"),
+            "{args:?}: {}",
+            gone.text()
+        );
+    }
+    running.stop();
+}
+
+/// A machine with no window of its own, which a paired computer opens
+/// (`docs/BROWSER_DISPLAYS.md`, A machine with no window of its own): its
+/// screen can be seen while that computer is connected, though the computer
+/// keeps its screen's socket closed until its operator turns to its tile, so
+/// an agent there opens Views, which the screen shows once it opens; nobody
+/// can see it before the computer connects and after it leaves, and the
+/// Views are refused then as before. A file outside every checkout still
+/// needs this machine's own desktop window, which grants it, and the
+/// connection alone turns no screen-only read on.
+// The checkout binds its caller by the working directory, which Windows
+// does not let a process read (`docs/ARCHITECTURE.md`, `cwd_of`).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_connected() {
+    let root = crate::fixtures::fixture_root("sg");
+    let env = host_env(root.path());
+    let project = changed_project(&env);
     let outside = root.path().join("outside.txt");
     std::fs::write(&outside, "outside\n").unwrap();
     let running = hided::start_daemon(env).await.unwrap();
@@ -1867,7 +2044,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
             .as_bytes(),
         )
         .unwrap();
-    assert_eq!(registered.status().as_u16(), 204);
+    assert_eq!(registered.status().as_u16(), 200);
     let url = "http://127.0.0.1:9/race";
     let opening = host
         .command(&["browser", "open", url])

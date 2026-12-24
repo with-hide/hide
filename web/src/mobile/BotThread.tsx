@@ -1,378 +1,213 @@
-// A Hide Bot thread on the phone (PRD Hide Bot 2 B36, B37, B40, B46, B49;
-// Doop P3): its first post, the replies with the sessions and missions they
-// name, the letters and answers its sessions traded, the bot's question card
-// with its choices and `직접 답하기`, and a box to reply. It is only the thread
-// (D-45): no chip strip, no session tab and no `세션으로 가기`; a session is
-// its name and mark, and a mission a reply names opens the phone's mission
-// page. Read with `bot_thread` when it opens and again when its row moves;
-// opening it reads its replies here and on the desktop.
+// A thread of a bot as a page over its conversation (contract B5; drawings 14-3 and 14-4; PRD Hide Bot 2 B36, B37, B40, B46, B49):
+// the message it started from as a quote, who opened it, its messages and a box to reply (`BotTalk`). Back returns where it was
+// opened from, the conversation where it was read. Its head's second line draws what its sessions made as the core decided it on
+// its row (`made`): `뷰 N`, which opens the thread's 볼 것 as an agent's detail lists and opens its own (`LooksList`, `LookScreen`),
+// the missions and the pull requests, which open their phone pages; `작업공간 ↗` and `파일` stay off, as a session opens nothing
+// on the phone (B40). A new thread not sent yet (`BotStart`) is the same page with its quote and its box alone.
 
-import { CornerDownRightIcon, MailIcon, PlusIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AgentMark } from "../AgentMark";
-import { agentProductName } from "../agentAdapters";
-import { SessionEndLine } from "../components/conversation/session-end-line";
-import { StatusMark } from "../components/status-mark";
+import { ViewsChipFace } from "../components/desk/output-shelf";
+import { OpeningWords, OriginQuote } from "../components/desk/origin-quote";
+import { MadeParts } from "../components/made-parts";
+import { MissionChipOf } from "../components/mission-chip";
+import { AgentPrMark } from "../components/pr-mark";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
-import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { answeredLine, DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
-import { formatDateTime } from "../i18n/format";
-import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { cn } from "../lib/utils";
-import { BOT_ASK_FRAME, BotAskFold } from "../components/desk/bot-ask-card";
-import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
-import { chipWords, missionStalled, missionToneOf } from "../missions";
-import { BotBoxComposer, botRefusalText } from "./BotBox";
-import { missionEntries } from "./missionModel";
-import { PhoneChip } from "./parts";
-import { BotFace } from "./BotFace";
-import { boxKey, openThreadPage, pageItems, readThread, sendBot, seeThread } from "./botThreads";
-import { renderMarkdown, type InlinePart } from "./markdown";
-import { OPERATOR_BUBBLE } from "./messages";
-import { ConnectionLine } from "./OfflineText";
+import { missionListed } from "../notices";
+import type { SessionPull } from "../snapshot";
+import { threadTabName } from "../threadTabs";
+import { BotTalk, useBotPage } from "./BotTalk";
+import { deskItemsOf, deskRowOf, firstPostOf, newerRow, startFrom, startOf } from "./botDesk";
+import { openThreadPage, pageItems } from "./botThreads";
+import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
+import { FindButton } from "./FindBar";
 import { PageHead } from "./layout";
-import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage, PhoneThreadRow } from "./protocol";
-import { closeThread, openMission, setBotDraft, usePhone } from "./store";
+import { LooksList, LookScreen } from "./Looks";
+import { PhoneChip } from "./parts";
+import type { PhoneBot, PhoneThreadMade } from "./protocol";
+import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePhone } from "./store";
+import { automationOfThread } from "../autoCard";
+import { AutomationThreadBand } from "../components/desk/auto-card";
+import { ThreadAutoMark } from "../components/desk/thread-face";
+import { TalkFace, useTalkNames } from "../components/desk/bot-talk";
+import { asksIn, boxWords, headFaceBot, headWords, seatBot } from "../botTalk";
+import { deviceLine, seatAway } from "../deviceBots";
 
-type T = ReturnType<typeof useInterfaceTranslation>["t"];
-
-/** How near the end, in pixels, still counts as reading the newest line. */
-const AT_END_SLACK = 48;
-
-/** The row a thread's head reads: the frame's while it lists it, else the room's older one, else the page's own. */
-function useThreadRow(thread: number): PhoneThreadRow | null {
-  const frame = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
-  const older = usePhone((s) => s.botRoomOlder?.rows.find((row) => row.number === thread) ?? null);
-  const page = usePhone((s) => (s.botPage?.thread === thread ? (s.botPage.page?.row ?? null) : null));
-  return frame ?? older ?? page;
-}
+const NO_NOTICES = { items: [] };
 
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
-  const { t } = useInterfaceTranslation();
-  const row = useThreadRow(thread);
-  const page = usePhone((s) => (s.botPage?.thread === thread ? s.botPage : null));
+  const { t, i18n } = useInterfaceTranslation();
+  const listed = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
+  const read = usePhone((s) => heldRow(s, thread));
+  const asked = usePhone((s) => s.bots?.asks?.some((ask) => asksIn(ask, thread)) ?? false);
+  const host = usePhone((s) => s.room);
   const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  const dim = unreachable && !connected;
-  const rev = row?.rev ?? null;
-  // Opened, back in reach, or its row moved: read the page again.
+  const held = usePhone((s) => (s.botPage?.thread === thread ? s.botPage.page : null));
+  // The newer of the frame's and the page's copy: a talk's count and question move on both, each at its own time.
+  const row = newerRow(listed, held?.row) ?? read;
+  // A page outside the frame follows the bot's revision, even when its ask has left the list.
+  const page = useBotPage(thread, listed?.rev ?? null, listed ? null : (bot.rows_rev ?? Number(asked)), row?.unread === true);
+  const title = row?.title ?? "";
+  // Who an `@`-less message goes to, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
+  const names = useTalkNames(row);
+  const placed = useTalkNames(row, true);
+  const talkRow = row ? deskRowOf(row) : null;
+  const away = talkRow ? seatAway(talkRow, seatBot(talkRow)) : null;
+  const talkTo = away !== null ? deviceLine("box", away, t, i18n.language) : talkRow ? boxWords(talkRow, names, t) : null;
+  const headFace = talkRow ? headFaceBot(talkRow) : null;
+  const headSays = talkRow ? headWords(talkRow, placed, t, i18n.language) : null;
+  // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
+  // opened by its address outside the latest rows), else the room's older rows.
+  const made = row?.made;
+  const looksUp = usePhone((s) => s.threadLooks?.thread === thread);
+  // While its 볼 것 is up, a View its sessions opened, closed or looked at moves the row, and a connection that came back
+  // may have missed it: the list is read again then, and only then, as `뷰 N` asked for the first read.
+  const viewsKey = `${connected}|${(made?.outputs ?? []).map((output) => `${output.id}:${Number(output.seen)}`).join(" ")}`;
+  const askedKey = useRef<string | null>(null);
   useEffect(() => {
-    if (connected) openThreadPage(thread, rev);
-  }, [connected, thread, rev]);
-  const items = page ? pageItems(page) : [];
-  const through = page?.page ? Math.max(page.page.head.item, ...items.map((item) => item.id)) : null;
-  // Shown here, its replies are read on the desktop too.
-  useEffect(() => {
-    if (connected && through !== null && row?.unread) seeThread(thread, through);
-  }, [connected, thread, through, row?.unread]);
-  const scroller = useRef<HTMLDivElement>(null);
-  const placed = useRef(false);
-  // Whether the reader is at the newest line, so a reply that comes in follows into sight (as the desktop's thread does).
-  const atEnd = useRef(true);
-  const newest = items.at(-1)?.id ?? null;
-  useEffect(() => {
-    const box = scroller.current;
-    if (box && placed.current && atEnd.current) box.scrollTop = box.scrollHeight;
-  }, [newest, page?.page?.queued.length]);
-  // The first page opens at its waiting card, else at its newest line (B37).
-  useEffect(() => {
-    const box = scroller.current;
-    if (!box || placed.current || !page?.page) return;
-    placed.current = true;
-    const card = box.querySelector<HTMLElement>("[data-phone-bot-card=waiting]");
-    if (card) card.scrollIntoView({ block: "center" });
-    else box.scrollTop = box.scrollHeight;
-  }, [page?.page]);
-  const title = row?.title ?? page?.page?.row.title ?? "";
+    if (!looksUp) {
+      askedKey.current = null;
+      return;
+    }
+    if (askedKey.current === viewsKey) return;
+    const first = askedKey.current === null;
+    askedKey.current = viewsKey;
+    if (!first && connected) openThreadLooks(thread);
+  }, [connected, looksUp, thread, viewsKey]);
+  const box = useMemo(() => ({ kind: "reply" as const, thread }), [thread]);
+  const finds = usePhone((s) => s.finds);
+  const [finding, setFinding] = useState(false);
+  const back = { label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "thread" };
+  if (page?.state === "gone") {
+    return (
+      <main data-phone-bot-thread={thread}>
+        <PageHead back={back} title={<span className="break-keep whitespace-normal" data-phone-bot-page="gone">{t("desk.panel.gone")}</span>} />
+      </main>
+    );
+  }
+  if (looksUp) return <ThreadLooksPage thread={thread} back={threadTabName(thread, title)} />;
+  const origin = row?.origin ?? null;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
       <PageHead
-        back={{ label: t("common.back"), onClick: closeThread, tag: "bot" }}
-        lead={<>{row?.state === "asking" ? <StatusMark mark="turn" /> : null}<BotFace bot={bot} size="line" /></>}
-        // One line, as every page's head: the whole first post is the page's first line below.
-        title={<span className="block truncate" data-phone-bot-thread-title="true">{title}</span>}
-        line={bot.name}
+        back={back}
+        // The bot taking its messages, and who answers, called or joined, while more than its room's bot takes part (PRD bot-to-bot-talk 3).
+        lead={headFace !== null ? <TalkFace bot={headFace} row={talkRow} size="line" /> : undefined}
+        title={<span data-phone-thread-title={thread}><span className="text-muted-foreground">#{thread}</span> <ThreadAutoMark thread={thread} className="mr-xxs inline align-[-0.125em]" />{title}</span>}
+        action={finds ? <FindButton open={finding} onPress={() => setFinding(!finding)} /> : undefined}
+        line={made || headSays ? <>{headSays ? <span className="min-w-0 truncate text-body text-muted-foreground" data-desk-thread-with="true">{headSays}</span> : null}{made ? <ThreadMadeChips thread={thread} made={made} /> : null}</> : null}
       />
-      <ConnectionLine dim={dim} waiting={false} />
-      <div
-        ref={scroller}
-        onScroll={(event) => {
-          const box = event.currentTarget;
-          atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < AT_END_SLACK;
-        }}
-        className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg py-md", dim && "opacity-(--opacity-dimmed)")}
-        aria-busy={dim}
-      >
-        {!page || page.state === "reading" ? (
-          <p role="status" className="py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
-        ) : page.state === "gone" ? (
-          <p className="py-lg text-body text-muted-foreground" data-phone-bot-page="gone">{t("desk.panel.gone")}</p>
-        ) : page.state === "failed" || !page.page ? (
-          <ReadFailed text={t("desk.panel.readFailed")} tag="failed" thread={thread} />
-        ) : (
+      <ThreadAutomationBand thread={thread} />
+      <BotTalk
+        onFindClose={finds && finding ? () => setFinding(false) : null}
+        bot={bot} thread={thread} row={row} page={page} box={box} scrollKey={`phone:${host ?? ""}:thread:${thread}`}
+        lead={origin && page?.page ? (
           <>
-            {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
-            <ThreadBody bot={bot} page={page.page} items={items} olderMore={page.olderMore ?? page.page.more} olderReading={page.olderReading} olderFailed={page.olderFailed} thread={thread} />
+            <OriginQuote size="phone" message={startOf(page.page)} opened={origin.opened_by} bot={bot.name} onShow={() => showInTalk(bot.id, origin.conversation, origin.item)} />
+            {page.page.head.author?.kind === "bot" && page.page.head.text && !row?.talk ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
           </>
-        )}
-      </div>
-      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} />
+        ) : null}
+        placeholder={talkTo ?? (title ? t("desk.talk.toThreadTitle", { title }) : t("desk.panel.reply"))} label={t("desk.panel.replyLabel", { number: thread })}
+      />
     </main>
   );
 }
 
-/**
- * A read of the open thread that failed, with a press to read it again: in place of the page when none was shown, else above
- * the page it left as it was.
- */
-function ReadFailed({ text, tag, thread }: { text: string; tag: "failed" | "stale"; thread: number }) {
-  const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
-  return (
-    <div className={cn("flex items-center justify-between gap-md", tag === "failed" ? "py-lg" : "pb-md")} data-phone-bot-page-failed={tag}>
-      <p className="min-w-0 text-body text-warning">{text}</p>
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) shrink-0 rounded-full" disabled={!connected} data-phone-bot-read-again="true" onClick={() => readThread(thread)}>
-        {t("mobile.bots.readAgain")}
-      </Button>
-    </div>
-  );
-}
-
-function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, thread }: { bot: PhoneBot; page: PhoneThreadPage; items: PhoneItem[]; olderMore: boolean; olderReading: boolean; olderFailed: boolean; thread: number }) {
-  const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
-  return (
-    <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
-      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} />
-      {olderMore && items.length > 0 ? (
-        <div className="flex flex-col items-center gap-xs">
-          <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
-            {t("desk.panel.earlier")}
-          </Button>
-          {olderFailed ? <p className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</p> : null}
-        </div>
-      ) : null}
-      {items.map((item) => <Item key={item.id} item={item} bot={bot} thread={thread} />)}
-      {page.queued.map((queued) => (
-        <div key={`queued-${queued.id}`} className="flex flex-col items-end gap-xxs opacity-(--opacity-secondary)" data-phone-bot-queued={queued.id}>
-          <p className={OPERATOR_BUBBLE}>{queued.text}</p>
-          <span className="text-caption text-muted-foreground">{t("desk.panel.queuedBubble")}</span>
-        </div>
-      ))}
-      {page.queued_cut ? <p className="self-end text-caption text-muted-foreground" data-phone-bot-queued-cut={page.queued_cut}>{t("mobile.bots.queuedCut", { count: page.queued_cut })}</p> : null}
-    </div>
-  );
-}
-
-/** The operator's words: a bubble at the right, its files by name, its time under it. */
-/** `truncated`: the words were cut on the computer to fit the phone, as the agent conversation cuts a long message. */
-function Mine({ text, truncated = false, files, at }: { text: string; truncated?: boolean; files: string[]; at: number }) {
-  const { t, i18n } = useInterfaceTranslation();
-  return (
-    <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
-      <p className={OPERATOR_BUBBLE}>{text}</p>
-      {truncated ? <p className="text-caption text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
-      {files.length > 0 ? <p className="max-w-5/6 truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
-      <span className="text-caption text-muted-foreground">{clock(i18n.language, at)}</span>
-    </div>
-  );
-}
-
-function clock(language: string, at: number): string {
-  return formatDateTime(requireInterfaceLanguage(language), at, { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-/** A session a line names: its mark, its agent and its name, which opens nothing on the phone (B40). */
-function SessionName({ name, agent = null, mark = null }: { name: string; agent?: string | null; mark?: PhoneSession["mark"] }) {
-  return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-xxs align-middle text-primary" data-phone-bot-session={name}>
-      {mark ? <StatusMark mark={mark} /> : null}
-      {agent ? <AgentMark kind={agent} className="size-(--size-icon)" /> : null}
-      <span className="min-w-0 truncate">{name}</span>
-    </span>
-  );
+/** The band under an automation's thread's head, to its automation's page, as the desktop's (round-3, automation and thread both ways). */
+function ThreadAutomationBand({ thread }: { thread: number }) {
+  const items = usePhone((s) => s.automations);
+  const zone = usePhone((s) => s.automationsZone);
+  const automation = useMemo(() => (items ? automationOfThread(thread, items) : null), [items, thread]);
+  return automation ? <AutomationThreadBand automation={automation} zone={zone} size="phone" onOpen={() => openAutomation(automation.id)} /> : null;
 }
 
 /**
- * A mission a reply names (B49): the phone's mission chip with its title, as the desktop's reply draws it, which opens the
- * phone's page of it while this phone holds it; else its title alone.
+ * A new thread from message `item` of the bot's conversation, not sent yet (contract B6; drawing 14-3): that message, what the
+ * thread will start knowing, and its box, whose words stay under the message as its dashed line until they are sent or cleared.
  */
-function MissionName({ id, title }: { id: string; title: string }) {
+export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversation: number; item: number }) {
   const { t } = useInterfaceTranslation();
-  const mission = usePhone((s) => s.missions?.find((one) => one.id === id) ?? null);
-  if (!mission) return <span className="font-medium" data-phone-bot-mission={id}>{title}</span>;
-  const turn = (missionEntries([mission])[0]?.turn.length ?? 0) > 0;
+  const talk = usePhone((s) => (s.botTalk?.thread === conversation ? s.botTalk : null));
+  const connected = usePhone((s) => s.connected);
+  // The conversation it was opened from holds the message; opened again by the back record, its page is read first.
+  useEffect(() => {
+    if (connected && !talk) openThreadPage(conversation, bot.conversation?.rev ?? null, false, true);
+  }, [connected, talk === null, conversation]);
+  const message = useMemo(() => {
+    if (!talk?.page) return null;
+    return startFrom(deskItemsOf(pageItems(talk)).items, firstPostOf(talk.page, talk.olderMore ?? talk.page.more, true), item, bot);
+  }, [talk, item, bot]);
+  const box = useMemo(() => ({ kind: "start" as const, bot: bot.id, start: { conversation, item } }), [bot.id, conversation, item]);
   return (
-    <Button variant="ghost" className="-my-sm inline-flex h-auto min-h-(--size-touch-target) max-w-full px-none py-none align-middle font-normal hover:bg-transparent" aria-label={t("mobile.bots.mission", { title })} data-phone-bot-mission={id} onClick={() => openMission(id)}>
-      <PhoneChip className={TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))]}>
-        <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
-        <span className="min-w-0 truncate text-foreground">{title}</span>
-      </PhoneChip>
-    </Button>
+    <main className="flex h-full flex-col" data-phone-bot-start={item}>
+      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "start" }} title={t("desk.talk.new")} />
+      <BotTalk
+        bot={bot} thread={null} row={null} page={null} box={box} scrollKey={`phone:start:${bot.id}:${item}`}
+        empty={<OriginQuote size="phone" message={message} opened={null} bot={bot.name} onShow={() => showInTalk(bot.id, conversation, item)} />}
+        placeholder={t("desk.talk.toNew")} label={t("desk.talk.toNew")}
+      />
+    </main>
   );
 }
 
-function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: number }) {
-  const { t, i18n } = useInterfaceTranslation();
-  switch (item.kind) {
-    case "user":
-      return <Mine text={item.text} truncated={item.truncated === true} files={item.files} at={item.at_ms} />;
-    case "reply":
-      return <Reply item={item} language={i18n.language} t={t} />;
-    case "letter":
-    case "handed":
-      return (
-        <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item={item.kind}>
-          <MailIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-          <SessionName name={item.name} agent={item.agent_kind} />
-          <span aria-hidden="true">·</span>
-          <span className="min-w-0 truncate text-foreground">{item.line}</span>
-        </p>
-      );
-    case "answered": {
-      const line = answeredLine(item);
-      if (!line) return null;
-      return (
-        <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item="answered">
-          <CornerDownRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-          <SessionName name={item.name} />
-          <span className="shrink-0">{t("desk.botAnswered")}</span>
-          <span aria-hidden="true">·</span>
-          <span className="min-w-0 truncate text-foreground">{"words" in line ? line.words : t(`desk.answered.${line.answer}`)}</span>
-        </p>
-      );
-    }
-    case "session_end":
-      return (
-        <div data-phone-bot-item="session_end">
-          <SessionEndLine end={sessionEnd({ name: item.name, mark: null, agent_kind: null }, item.end, item.at_ms)} />
-        </div>
-      );
-    case "job":
-      return item.title ? (
-        <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item="job">
-          <PlusIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-          <span className="shrink-0">{t("desk.part.spawned")}</span>
-          <SessionName name={item.title} agent={item.agent_kind} mark={item.mark} />
-        </p>
-      ) : null;
-    case "ask":
-      return <AskCard item={item} bot={bot} thread={thread} />;
-    case "approval":
-      // The bot's own agent asks to run something: answered at the desktop's card, which shows what it runs whole.
-      return item.state === "waiting" ? (
-        <p className="rounded-lg border border-warning/50 px-md py-sm text-body text-foreground" data-phone-bot-item="approval">
-          {t("mobile.bots.approval", { card: t(`desk.approval.card.${item.card}`) })}
-        </p>
-      ) : null;
-    case "notice":
-      return NOTICES.has(item.notice) ? (
-        <p className="text-body text-muted-foreground" data-phone-bot-item="notice" data-phone-bot-notice={item.notice}>
-          {t(`desk.notice.${item.notice}`, { agent: item.agent ? agentProductName(item.agent) : "" })}
-        </p>
-      ) : null;
-    default:
-      // A kind a later computer adds is passed by.
-      return null;
-  }
-}
-
-/** The notices the phone words; another stays on the desktop. */
-const NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out"]);
-
-function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply" }>; language: string; t: T }) {
-  const parts = useMemo<InlinePart[]>(() => [
-    ...item.sessions.map((session) => ({ token: `@session(${session.pane_id} ${session.name})`, node: <SessionName name={session.name} agent={session.agent_kind} mark={session.mark} /> })),
-    ...item.missions.map((mission) => ({ token: markedMission(mission), node: <MissionName id={mission.id} title={mission.title} /> })),
-  ], [item.sessions, item.missions]);
-  return (
-    <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
-      {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
-      {item.truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
-      <span className="text-caption text-muted-foreground">
-        {clock(language, item.at_ms)}
-        {item.state === "stopped" ? ` · ${t("desk.reply.stopped")}` : null}
-      </span>
-    </div>
-  );
-}
+/** `뷰 N` sits inside a press area of a touch target's height, as an agent's detail's chips do, so the row stays light. */
+const VIEWS_PRESS = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
 
 /**
- * The bot's question (Doop P3, B18, B46): who asks, the question, its choices with `답하기`, and `직접 답하기`, whose words go
- * through the bot as a choice does. Answered or replaced, it folds to one line. The answer is the thread's reply naming the card,
- * so one answered on the desktop answers nothing here; a refusal is said under it and it can be answered again.
+ * What the thread's sessions made, as the core decided it, under the head's title in the pane head's order (`MadeParts`): `뷰 N`
+ * with the 볼 것 mark, the desktop's face in the phone's chip, opening the thread's 볼 것; each mission the phone holds as the
+ * desktop's chip (`MissionChipOf`) and the pull requests its PR list holds as the desktop's PR mark (`AgentPrMark`), at the phone's
+ * size as the replies draw them, opening their pages. What the phone does not hold is not drawn, as it opens nothing.
  */
-function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask" }>; bot: PhoneBot; thread: number }) {
+function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMade }) {
   const { t } = useInterfaceTranslation();
-  const [picked, setPicked] = useState<string | null>(null);
-  const [own, setOwn] = useState<boolean>(item.choices.length === 0);
-  // Opened by its press, the field takes the focus the vanished press had; a card with no choices opens it without taking it.
-  const [pressed, setPressed] = useState(false);
-  const connected = usePhone((s) => s.connected);
-  const choiceBox = boxKey({ kind: "answer", thread, ask: item.id, way: "choice" });
-  const sending = usePhone((s) => s.botSending?.box === choiceBox);
-  const busy = usePhone((s) => s.botSending !== null);
-  const refusal = usePhone((s) => (s.botRefusal?.box === choiceBox ? s.botRefusal.code : null));
-  const ownWords = usePhone((s) => s.botDrafts[choiceBox] ?? "");
-  // The desktop's fold: the question, since the answer is the post right after it.
-  if (item.answer || item.replaced) return <BotAskFold answered={Boolean(item.answer)} question={item.question} size="touch" data-phone-bot-card={item.answer ? "answered" : "replaced"} />;
-  const answer = (text: string, way: "choice" | "direct") => {
-    const words = text.trim();
-    if (!words) return;
-    // Both ways leave from one box, so a refusal of either shows under the card; the words typed stay until the core took them.
-    if (way === "direct") setBotDraft(choiceBox, text);
-    sendBot({ kind: "answer", thread, ask: item.id, way }, way === "direct" ? text : words);
+  const missions = usePhone((s) => s.missions);
+  const notices = usePhone((s) => s.notices ?? NO_NOTICES);
+  const prs = usePhone((s) => s.prs?.items ?? null);
+  const views = made.outputs ?? [];
+  const unseen = views.some((output) => !output.seen);
+  const held = useMemo(() => (made.missions ?? []).flatMap((id) => missions?.find((one) => one.id === id) ?? []), [made.missions, missions]);
+  const pulls = useMemo(() => (made.pulls ?? []).filter((pull) => prs?.some((pr) => pr.url === pull.url)), [made.pulls, prs]);
+  const openPull = (pull: SessionPull) => {
+    const pr = prs?.find((one) => one.url === pull.url);
+    if (!pr) throw new Error(`pull request ${pull.url} is not one the phone holds`);
+    openPrPage(pr.key);
   };
-  const disabled = !connected || busy;
-  // Headed with the asking bot's name, as the desktop's card is; the session it asks about follows it.
-  const title = t("desk.botAsk.titleBy", { name: bot.name });
   return (
-    <section className={cn(BOT_ASK_FRAME, "gap-sm rounded-xl bg-card px-lg py-md")} aria-label={title} data-phone-bot-card="waiting" data-phone-bot-card-id={item.id}>
-      <p className="flex min-w-0 flex-wrap items-baseline gap-x-sm text-body">
-        <span className="font-semibold text-warning">{t("desk.botAsk.kind")}</span>
-        <span className="min-w-0 font-medium text-foreground" data-phone-bot-card-title="true">{title}</span>
-        {item.session ? <span className="min-w-0 truncate text-muted-foreground" data-phone-bot-card-session="true">{item.session}</span> : null}
-      </p>
-      <p className="whitespace-pre-wrap break-keep text-headline font-semibold wrap-anywhere" data-phone-bot-question="true">{item.question}</p>
-      {item.choices.length > 0 ? (
-        <>
-          <RadioGroup value={picked ?? ""} onValueChange={setPicked} disabled={disabled} className="gap-xs" aria-label={item.question}>
-            {item.choices.map((choice, at) => (
-              <label key={at} className={cn("flex min-h-(--size-touch-target) min-w-0 cursor-pointer items-center gap-sm rounded-md border px-md py-sm text-body", picked === String(at) ? "border-primary bg-accent" : "border-border")}>
-                <RadioGroupItem value={String(at)} className="shrink-0" data-phone-bot-choice={at} />
-                <span className="min-w-0 flex-1 break-keep wrap-anywhere">{choice}</span>
-              </label>
-            ))}
-          </RadioGroup>
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-sm">
-            {!own ? <Button variant="text" className="min-h-(--size-touch-target)" disabled={disabled} data-phone-bot-own-open="true" onClick={() => { setPressed(true); setOwn(true); }}>{t("desk.botAsk.own")}</Button> : null}
-            <Button className="min-h-(--size-touch-target)" disabled={disabled || picked === null} data-phone-bot-answer={sending ? "sending" : "true"} onClick={() => picked !== null && answer(item.choices[Number(picked)]!, "choice")}>
-              {t("desk.job.answer")}
-            </Button>
-          </div>
-        </>
+    <MadeParts
+      views={views.length > 0 ? (
+        <Button variant="ghost" className={VIEWS_PRESS} aria-label={unseen ? `${t("desk.views.chip", { count: views.length })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count: views.length })} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} onClick={() => openThreadLooks(thread)}>
+          <PhoneChip className="text-subtle-foreground">
+            <ViewsChipFace count={views.length} unseen={unseen} icon="size-(--size-icon) shrink-0" />
+          </PhoneChip>
+        </Button>
       ) : null}
-      {own ? (
-        <form className="flex min-w-0 items-center gap-xs" onSubmit={(event) => { event.preventDefault(); answer(ownWords, "direct"); }}>
-          <Input
-            autoFocus={pressed}
-            value={ownWords}
-            maxLength={DESK_ANSWER_MAX}
-            disabled={!connected}
-            placeholder={t("desk.botAsk.ownPlaceholder")}
-            aria-label={t("desk.botAsk.ownLabel")}
-            data-phone-bot-own="true"
-            enterKeyHint="send"
-            className="h-(--size-touch-target) min-w-0 flex-1 text-title"
-            onChange={(event) => setBotDraft(choiceBox, event.target.value)}
-          />
-          <Button type="submit" variant="secondary" className="min-h-(--size-touch-target)" disabled={disabled || !ownWords.trim()} data-phone-bot-own-send="true">{t("desk.botAsk.send")}</Button>
-        </form>
-      ) : null}
-      {sending ? <p role="status" className="text-body text-muted-foreground">{t("mobile.bots.answering")}</p> : null}
-      {refusal ? <p role="alert" className="text-body text-destructive" data-phone-bot-card-refusal={refusal}>{botRefusalText(refusal, null, t)}</p> : null}
-    </section>
+      work={held.map((mission) => <MissionChipOf key={mission.id} mission={mission} listed={missionListed(notices, mission.id)} lines={1} size="phone" onOpen={openMission} />)}
+      pr={pulls.length > 0 ? <AgentPrMark agent={null} pulls={pulls} size="phone" onOpen={openPull} /> : null}
+    />
+  );
+}
+
+/**
+ * A conversation's 볼 것 (mission-135): the Views of what its sessions and its bot made, listed as an agent's detail lists its own
+ * (`LooksList`), its back to the conversation (`back`, its name); a press opens one full screen (`LookScreen`), whose back is to the
+ * list, or to the conversation when it was pressed there. Hided reads none while Hide Bot is off or for a thread it does not hold, which the page says.
+ */
+export function ThreadLooksPage({ thread, back }: { thread: number; back: string }) {
+  const { t } = useInterfaceTranslation();
+  const shown = usePhone((s) => (s.threadLooks?.thread === thread ? s.threadLooks : null));
+  if (!shown) return null;
+  if (shown.look) {
+    return (
+      <main className="flex h-full flex-col" data-phone-thread-looks={thread}>
+        <LookScreen look={shown.look} rows={shown.looks?.rows ?? []} back={shown.direct ? { label: back, tag: "thread" } : { label: t("mobile.tab.looks"), tag: "looks" }} />
+      </main>
+    );
+  }
+  return (
+    <main className="flex h-full flex-col" data-phone-thread-looks={thread}>
+      <PageHead back={{ label: back, onClick: closeThreadLooks, tag: "thread" }} title={t("mobile.tab.looks")} data-phone-thread-looks-head={thread} />
+      {shown.refused ? <p className="px-lg pt-md text-body text-muted-foreground" data-phone-thread-looks-refused="true">{t("mobile.look.refused")}</p> : <LooksList looks={shown.looks} scrollKey={`thread:${thread}`} />}
+    </main>
   );
 }

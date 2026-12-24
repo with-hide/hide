@@ -8,7 +8,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use serde_json::Value;
 
@@ -45,6 +45,12 @@ pub const BACKGROUND_CONCURRENCY: usize = 3;
 /// as the engine runs), on workers of their own, so they never take a
 /// machine call's worker nor wait behind one; the core admits as many.
 pub const PANE_CONCURRENCY: usize = hide_node_link::holders::PANE_LANE;
+
+/// Runs of a command line a wait names (`Call::is_run`), which may each last
+/// up to an hour, on workers of their own, so they never take a machine
+/// call's worker nor wait behind one; the core starts at most as many per
+/// machine (`hide_node_link::run::RUN_LANE`).
+pub const RUN_CONCURRENCY: usize = hide_node_link::run::RUN_LANE;
 
 /// How long a link's end waits for the attachment writes it found under way
 /// (at most one 20 MiB file each, a write of milliseconds) before the node
@@ -267,6 +273,7 @@ fn serve_in(
         install,
         stop: Arc::default(),
         ai: Arc::default(),
+        runs: Arc::default(),
         ..env
     };
     // A start's prompt file left by a line that never ran, from before this
@@ -318,6 +325,7 @@ fn serve_in(
     let (control_sender, control_receiver) = mpsc::sync_channel::<Request>(QUEUED);
     let (background_sender, background_receiver) = mpsc::sync_channel::<Request>(QUEUED);
     let (pane_sender, pane_receiver) = mpsc::sync_channel::<Request>(QUEUED);
+    let (run_sender, run_receiver) = mpsc::sync_channel::<Request>(QUEUED);
     // Only the workers hold the receivers. A worker stops when its answer
     // cannot be written, which means the SSH channel is gone; once the last
     // one of a lane has stopped, the next request's send fails and the
@@ -326,6 +334,7 @@ fn serve_in(
     let control_receiver = Arc::new(Mutex::new(control_receiver));
     let background_receiver = Arc::new(Mutex::new(background_receiver));
     let pane_receiver = Arc::new(Mutex::new(pane_receiver));
+    let run_receiver = Arc::new(Mutex::new(run_receiver));
     // The link's end steps, run once, by whichever finds the end first: the
     // request loop once its input ended, or the watch of a node whose
     // process is its link, which exits after them.
@@ -345,6 +354,7 @@ fn serve_in(
             // helper alive after it, and the pane service ends its listener
             // and streams so the scope can close.
             env.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            env.runs.close();
             // A resident node's ownership of its panes is the node's, not
             // this link's.
             if !resident_panes {
@@ -387,7 +397,8 @@ fn serve_in(
                         &background_receiver,
                         BACKGROUND_CONCURRENCY,
                     ))
-                    .chain(std::iter::repeat_n(&pane_receiver, PANE_CONCURRENCY));
+                    .chain(std::iter::repeat_n(&pane_receiver, PANE_CONCURRENCY))
+                    .chain(std::iter::repeat_n(&run_receiver, RUN_CONCURRENCY));
                 for receiver in lanes {
                     let receiver = Arc::clone(receiver);
                     let panes = &panes;
@@ -397,9 +408,9 @@ fn serve_in(
                     let staging = &staging;
                     scope.spawn(move || {
                 loop {
-                    let request = match receiver.lock().map(|receiver| receiver.recv()) {
-                        Ok(Ok(request)) => request,
-                        _ => return,
+                    let next = receiver.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Ok(request) = next else {
+                        return;
                     };
                     let id = request.id;
                     let outcome = match request.call {
@@ -498,12 +509,20 @@ fn serve_in(
                 drop(control_receiver);
                 drop(background_receiver);
                 drop(pane_receiver);
+                drop(run_receiver);
                 let result = read_requests(
                     &mut input,
-                    [&sender, &control_sender, &background_sender, &pane_sender],
+                    [
+                        &sender,
+                        &control_sender,
+                        &background_sender,
+                        &pane_sender,
+                        &run_sender,
+                    ],
                     output,
                     &running,
                     terminals,
+                    &env.runs,
                 );
                 // A link its watch ended says why.
                 let result = match liveness.gone() {
@@ -514,6 +533,7 @@ fn serve_in(
                 drop(control_sender);
                 drop(background_sender);
                 drop(pane_sender);
+                drop(run_sender);
                 stop_link();
                 // What the core asked before its input ended is answered while the
                 // link carries it, and written before this returns, since a node
@@ -714,13 +734,20 @@ fn read_line(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// Reads requests and hands each to its lane: `[machine, control,
-/// background, pane]`.
+/// background, pane, run]`.
 fn read_requests(
     input: &mut impl BufRead,
-    [sender, control_sender, background_sender, pane_sender]: [&mpsc::SyncSender<Request>; 4],
+    [
+        sender,
+        control_sender,
+        background_sender,
+        pane_sender,
+        run_sender,
+    ]: [&mpsc::SyncSender<Request>; 5],
     output: &Mutex<impl Write>,
     running: &Mutex<HashMap<u64, bool>>,
     terminals: Option<&dyn Terminals>,
+    runs: &crate::run::Runs,
 ) -> io::Result<()> {
     loop {
         let Some(line) = read_line(input)? else {
@@ -796,12 +823,27 @@ fn read_requests(
             background_sender
         } else if request.call.is_pane() {
             pane_sender
+        } else if request.call.is_run() {
+            run_sender
         } else {
             sender
+        };
+        // A run read off the link waits for a worker as queued, so that its
+        // stop, which overtakes it on the control lane, keeps it from
+        // starting (`Call::RunStop`).
+        let queued = match &request.call {
+            Call::RunLine { run, .. } => {
+                runs.queue(run);
+                Some(run.clone())
+            }
+            _ => None,
         };
         match lane.try_send(request) {
             Ok(()) => {}
             Err(mpsc::TrySendError::Full(_)) => {
+                if let Some(run) = &queued {
+                    runs.unqueue(run);
+                }
                 lock(running).remove(&id);
                 write_line(
                     output,
@@ -828,17 +870,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn write_line(output: &Mutex<impl Write>, line: &impl serde::Serialize) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(line).map_err(io::Error::other)?;
     bytes.push(b'\n');
-    let mut output = output
-        .lock()
-        .map_err(|_| io::Error::other("helper output lock poisoned"))?;
+    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
     output.write_all(&bytes)?;
     output.flush()
 }
 
 fn write_raw(output: &Mutex<impl Write>, line: &[u8]) -> io::Result<()> {
-    let mut output = output
-        .lock()
-        .map_err(|_| io::Error::other("helper output lock poisoned"))?;
+    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
     output.write_all(line)?;
     output.flush()
 }
@@ -1051,6 +1089,9 @@ pub struct Env {
     /// The label generator locks this node's core took, released when the
     /// last copy of the environment is dropped: with the link it served.
     pub label_locks: Arc<crate::label_lock::LabelLocks>,
+    /// The runs of command lines this node's core's waits have going
+    /// (`Call::RunLine`), each ended by `Call::RunStop` or with the node.
+    pub runs: Arc<crate::run::Runs>,
     /// What this node last measured of each repository's worktrees, which a
     /// read of the same repository reuses for a worktree whose inputs did
     /// not move.
@@ -1090,7 +1131,8 @@ pub enum KitPlace {
     /// A device's helper Hide installed under a helper root: the root and
     /// build the running executable sits in ([`KitPlace::installed`]). Each
     /// connection's pass points `current` at its build and removes the
-    /// others, since the connection placed them.
+    /// others no process runs, since the connection placed them
+    /// (`kit::remove_builds`).
     Installed { root: PathBuf, version: String },
     /// A build Hide placed in one of the account's install roots that runs
     /// as a core or a node, as a login item's core runs it
@@ -1226,6 +1268,7 @@ impl Env {
             stop: Arc::default(),
             ai: process_ai(),
             label_locks: Arc::default(),
+            runs: Arc::default(),
             worktrees: Arc::default(),
             panes: Default::default(),
             program: std::env::current_exe().ok(),
@@ -1243,6 +1286,7 @@ impl Env {
             stop: Arc::default(),
             ai: Arc::default(),
             label_locks: Arc::default(),
+            runs: Arc::default(),
             worktrees: Arc::default(),
             state: None,
             panes: Default::default(),
@@ -1379,13 +1423,18 @@ pub fn handle_with_progress(
             base_override,
             remote_default,
             reuse_unchanged,
+            remeasure,
         } => to_value(worktrees::read(
             &absolute(&path)?,
             &bases,
             base_override.as_deref(),
             remote_default.as_deref(),
             &env.worktrees,
-            reuse_unchanged,
+            if reuse_unchanged {
+                worktrees::Remeasure::Moved { named: &remeasure }
+            } else {
+                worktrees::Remeasure::Every
+            },
         )),
         Call::BranchCheck { path, branch } => {
             worktrees::check_new_branch(&absolute(&path)?, &branch)?;
@@ -1899,6 +1948,21 @@ pub fn handle_with_progress(
         }
         Call::ListeningPorts => to_value(crate::ports::read()),
         Call::MemoryPressure => to_value(crate::memory::pressure()?),
+        Call::RunLine {
+            line,
+            folder,
+            timeout_ms,
+            subject,
+            run,
+        } => to_value(crate::run::run(
+            &line,
+            &absolute(&folder)?,
+            timeout_ms,
+            &subject,
+            &run,
+            &env.runs,
+        )?),
+        Call::RunStop { run } => to_value(env.runs.stop(&run)),
         Call::VolumeFree { path } => to_value(crate::disk::volume_free_bytes(&absolute(&path)?)),
         Call::HookDiagnosis => {
             let home = env.home("HOME is not set, so the agent hooks have no account to read")?;
@@ -2911,11 +2975,23 @@ mod tests {
         fn recovered(&self, _: Duration) -> Result<HolderRecovery, HolderError> {
             Ok(HolderRecovery::default())
         }
-        fn terminate(&self, _: &str) -> Result<(), HolderError> {
+        fn terminate(&self, _: &str) -> Result<Option<u64>, HolderError> {
             unreachable!()
         }
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
             unreachable!()
+        }
+        fn read_with_screen(
+            &self,
+            pane: &str,
+            lines: u16,
+            _: std::time::Duration,
+        ) -> Result<hide_node_link::holders::PaneRead, HolderError> {
+            let (text, truncated) = self.read(pane, lines)?;
+            Ok(hide_node_link::holders::PaneRead {
+                body: hide_node_link::holders::PaneText { text, truncated },
+                screen: None,
+            })
         }
         fn read_styled(&self, _: &str, _: StyledRead) -> Result<(String, bool), HolderError> {
             unreachable!()

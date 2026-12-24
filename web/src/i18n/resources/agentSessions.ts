@@ -1,7 +1,6 @@
 import type { Catalog, Catalogs } from "../schema";
 
 export const agentSessionsEnglish = {
-  "agentSessions.allCheckouts": "All checkouts",
   "agentSessions.tag.blocked": "Blocked",
   "agentSessions.resolve": "Resolve",
   "agentSessions.shell": "Shell",
@@ -19,6 +18,8 @@ export const agentSessionsEnglish = {
   "agentSessions.ask.draft": "My draft keeps the question from going through",
   "agentSessions.unreceived": "{{name}} has not received it for {{minutes}} min",
   "agentSessions.moreAsks": "+{{count}} more",
+  "agentSessions.ask.childUnanswered": "Stopped without answering · {{child}}'s question · open it to have it answer",
+  "agentSessions.ask.childUnansweredHere": "Stopped without answering · {{child}}'s question · open it to answer",
   "agentSessions.waited": "{{verb}} waiting {{minutes}} min",
   "agentSessions.pr.count": "PR {{count}}",
   "agentSessions.pr.failed": "CI failed",
@@ -41,7 +42,6 @@ export const agentSessionsEnglish = {
 type Messages = Catalog<typeof agentSessionsEnglish>;
 
 const ko: Messages = {
-  "agentSessions.allCheckouts": "모든 체크아웃",
   "agentSessions.tag.blocked": "막힘",
   "agentSessions.resolve": "해결",
   "agentSessions.shell": "셸",
@@ -59,6 +59,8 @@ const ko: Messages = {
   "agentSessions.ask.draft": "내 입력 초안 때문에 질문이 전달되지 않음",
   "agentSessions.unreceived": "{{name}}에게 {{minutes}}분째 전달되지 않음",
   "agentSessions.moreAsks": "외 {{count}}건",
+  "agentSessions.ask.childUnanswered": "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하게 하기",
+  "agentSessions.ask.childUnansweredHere": "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하기",
   "agentSessions.waited": "{{minutes}}분째 {{verb}} 대기",
   "agentSessions.pr.count": "PR {{count}}",
   "agentSessions.pr.failed": "CI 실패",
@@ -79,7 +81,6 @@ const ko: Messages = {
 };
 
 const zh: Messages = {
-  "agentSessions.allCheckouts": "所有检出目录",
   "agentSessions.tag.blocked": "受阻",
   "agentSessions.resolve": "解决",
   "agentSessions.shell": "Shell",
@@ -97,6 +98,8 @@ const zh: Messages = {
   "agentSessions.ask.draft": "我的输入草稿让问题无法送达",
   "agentSessions.unreceived": "{{name}} 已 {{minutes}} 分钟未收到",
   "agentSessions.moreAsks": "另 {{count}} 项",
+  "agentSessions.ask.childUnanswered": "未回答就停下 · {{child}}的提问 · 打开后让它回答",
+  "agentSessions.ask.childUnansweredHere": "未回答就停下 · {{child}}的提问 · 打开后回答",
   "agentSessions.waited": "{{verb}} 已等待 {{minutes}} 分钟",
   "agentSessions.pr.count": "PR {{count}}",
   "agentSessions.pr.failed": "CI 失败",
@@ -117,7 +120,6 @@ const zh: Messages = {
 };
 
 const ja: Messages = {
-  "agentSessions.allCheckouts": "すべてのチェックアウト",
   "agentSessions.tag.blocked": "ブロック中",
   "agentSessions.resolve": "解決",
   "agentSessions.shell": "シェル",
@@ -135,6 +137,8 @@ const ja: Messages = {
   "agentSessions.ask.draft": "入力中の下書きで質問が届かない",
   "agentSessions.unreceived": "{{name}} が {{minutes}} 分間受け取っていない",
   "agentSessions.moreAsks": "他 {{count}} 件",
+  "agentSessions.ask.childUnanswered": "回答せず停止 · {{child}}の質問 · 開いて答えさせる",
+  "agentSessions.ask.childUnansweredHere": "回答せず停止 · {{child}}の質問 · 開いて答える",
   "agentSessions.waited": "{{verb}} {{minutes}} 分待機",
   "agentSessions.pr.count": "PR {{count}}",
   "agentSessions.pr.failed": "CI 失敗",

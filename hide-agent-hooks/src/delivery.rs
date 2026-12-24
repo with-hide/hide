@@ -15,10 +15,11 @@ use serde::{Deserialize, Serialize};
 use crate::hook_request::{Caller, HookCommand, PullPoint, Timing};
 
 const CONTEXT_LIMIT: usize = 8 * 1024;
-const CONFIRM_RESERVE: Duration = Duration::from_millis(400);
+pub const CONFIRM_RESERVE: Duration = Duration::from_millis(400);
 /// How long a hook keeps a confirmation it owes the core ([`crate::owed`])
-/// before it drops it: a letter whose confirmation was dropped stays its
-/// recipient's until its agent ends, which ends it delivered.
+/// before it drops it: if the record expires before the core reads it, the
+/// letter stays unconfirmed so the core rings again or ends it `NoRecipient`
+/// once its recipient exits.
 pub const OWED_KEPT_MS: u64 = 60 * 60 * 1_000;
 
 #[derive(Deserialize)]
@@ -110,11 +111,10 @@ pub fn input_text(text: &str) -> Cow<'_, str> {
 /// line breaks (CR, LF, U+2028 and U+2029) and characters above U+FFFF are
 /// removed, and a tab reads as four spaces, before trimming. A terminal paste
 /// sends each line break as CR, an agent records LF, and Grok on Windows
-/// takes the paste without them; a start's prompt argument carries its line
-/// breaks as U+2028 and its tabs as four spaces
-/// (`worktree_control::prompt_argument`), which Codex and agy record as
-/// given and Claude Code with LF; some console readers drop characters
-/// above U+FFFF, including the leading owl.
+/// takes the paste without them; a start's prompt argument carries its tabs
+/// as four spaces (`start_prompt::prompt_argument`), which an agent records
+/// as given; some console readers drop characters above U+FFFF, including
+/// the leading owl.
 pub fn canonical_prompt(prompt: &str) -> String {
     let mut canonical = String::with_capacity(prompt.len());
     let typed = hide_session::pasted::typed_text(prompt);
@@ -218,16 +218,19 @@ impl Failure {
     /// Whether the core was not reached in time, so the same request may
     /// still be taken later: the deadline passed, the hook could not form its
     /// request (`cli`), no daemon or connection answered whole
-    /// ([`refusal_cause`]'s steps), or its store was not available. The
-    /// core's own refusal (`refused`, `capacity`, `identity`), an answer that
-    /// could not be read (`format`) and one that confirmed other letters
-    /// (`confirm`) would be the same again.
+    /// ([`refusal_cause`]'s steps), its store was not available, or the
+    /// delivery worker's queue was momentarily full (`capacity`; a
+    /// `LetterConfirm` has no permanent capacity limit). The core's own
+    /// refusal (`refused`, `identity`), an answer that could not be read
+    /// (`format`) and one that confirmed other letters (`confirm`) would be
+    /// the same again.
     pub fn transient(&self) -> bool {
         matches!(
             self.code,
             "deadline"
                 | "cli"
                 | "ledger"
+                | "capacity"
                 | "unavailable"
                 | "record"
                 | "connect"
@@ -242,16 +245,18 @@ impl Failure {
 /// the core recognizes the prompt as the line its doorbell typed, otherwise
 /// at most a count.
 pub fn pull(deadline: Instant, prompt: &Prompt) -> Result<Option<Intake>, Failure> {
-    let pull_deadline = deadline.checked_sub(CONFIRM_RESERVE).ok_or("deadline")?;
-    let answer = ask(
+    let Some(answer) = pull_answer(
         HookCommand::LetterPull {
             prompt_digest: prompt.digest.clone(),
             session: prompt.session.clone(),
             point: PullPoint::Prompt,
             bundle: true,
         },
-        pull_deadline,
-    )?;
+        deadline,
+    )?
+    else {
+        return Ok(None);
+    };
     let intake = intake(answer, prompt.session.as_deref())?;
     Ok(intake.and_then(|intake| keep_plan(intake, prompt.session.as_deref())))
 }
@@ -307,17 +312,31 @@ fn pull_at_gap(
     session: &str,
     point: PullPoint,
 ) -> Result<Option<Intake>, Failure> {
-    let pull_deadline = deadline.checked_sub(CONFIRM_RESERVE).ok_or("deadline")?;
-    let answer = ask(
+    let Some(answer) = pull_answer(
         HookCommand::LetterPull {
             prompt_digest: None,
             session: Some(session.to_owned()),
             point,
             bundle: true,
         },
-        pull_deadline,
-    )?;
+        deadline,
+    )?
+    else {
+        return Ok(None);
+    };
     intake(answer, Some(session))
+}
+
+/// The daemon's answer to one letter pull, leaving room to confirm what it
+/// hands over. A Hide Bot seat asks for none: its letters come with its
+/// thread's next turn, which the core hands it (ADR 0068), so every hook,
+/// plugin and extension of every agent leaves them where they are.
+fn pull_answer(pull: HookCommand, deadline: Instant) -> Result<Option<serde_json::Value>, Failure> {
+    if crate::pane::in_seat() {
+        return Ok(None);
+    }
+    let pull_deadline = deadline.checked_sub(CONFIRM_RESERVE).ok_or("deadline")?;
+    ask(pull, pull_deadline).map(Some)
 }
 
 fn intake(answer: serde_json::Value, session: Option<&str>) -> Result<Option<Intake>, Failure> {
@@ -353,33 +372,44 @@ pub fn valid_letter_ids(ids: &[String]) -> bool {
 }
 
 /// Confirms the letters `ids`, which reached the agent of `session`, by
-/// `deadline`. One
-/// that did not reach the core in time ([`Failure::transient`]) is recorded
-/// and kept on this machine for the pane ([`crate::owed`]), which its node
-/// hands to the core once the pane rests; the core confirms it then. One
-/// the core refused would be refused again and is only recorded as a
-/// failure.
+/// `deadline`.
+///
+/// The owed record ([`crate::owed`]) is written right after the caller
+/// flushed stdout and *before* sending `LetterConfirm`, then cleared only
+/// when `LetterConfirm` answers `Ok(())`. Keeping it first closes the window
+/// where a loaded machine or an outer hook deadline ends the process after
+/// stdout was flushed while `LetterConfirm` is still in flight; keeping it on
+/// any failed confirmation (even `identity` or `refused`) avoids a second bell
+/// for a letter that was already printed, and is safe because the core checks
+/// session and recipient identity and drops expired records after an hour.
 pub fn confirm_or_owe(
     home: &Path,
     ids: &[String],
     session: Option<&str>,
     deadline: Instant,
 ) -> Result<(), Failure> {
-    let Err(failure) = confirm(ids, deadline) else {
-        return Ok(());
-    };
-    diagnose_failure(home, &failure);
-    if !failure.transient() {
-        return Err(failure);
+    let target = crate::pane::from_env().zip(session);
+    let kept = target.as_ref().is_some_and(|(pane, session)| {
+        match crate::owed::owe(home, pane, session, ids, crate::hook_log::now_ms()) {
+            Ok(()) => true,
+            Err(cause) => {
+                diagnose(home, cause);
+                false
+            }
+        }
+    });
+    match confirm(ids, deadline) {
+        Ok(()) => {
+            if kept && let Some((pane, session)) = target {
+                crate::owed::clear(home, &pane, session, ids);
+            }
+            Ok(())
+        }
+        Err(failure) => {
+            diagnose_failure(home, &failure);
+            Err(failure)
+        }
     }
-    let (Some(pane), Some(session)) = (crate::pane::from_env(), session) else {
-        return Err(failure);
-    };
-    let owed = crate::owed::owe(home, &pane, session, ids, crate::hook_log::now_ms());
-    if let Err(cause) = owed {
-        diagnose(home, cause);
-    }
-    Err(failure)
 }
 
 /// Tells the daemon the letters `ids` name reached the agent, in as many
@@ -530,16 +560,16 @@ const CAP_REF_VARIABLE: &str = "HIDE_CAP_REF";
 /// form.
 pub fn refusal_cause(reason: Option<&str>) -> &'static str {
     match reason {
-        Some("ledger_unavailable") => "ledger",
+        Some("ledger_unavailable" | "delivery_unavailable") => "ledger",
         Some("capacity") => "capacity",
         Some("agent_pane_required" | "caller_identity_conflict" | "caller_context_changed") => {
             "identity"
         }
-        Some("hide_unavailable") => "unavailable",
+        Some("hide_unavailable" | "bridge_unavailable" | "remote_unavailable") => "unavailable",
         Some("invalid_bootstrap_socket_record") => "record",
         Some("hide_unreachable") => "connect",
         Some("request_unsent") => "unsent",
-        Some("request_timeout") => "timeout",
+        Some("request_timeout" | "delivery_timeout") => "timeout",
         Some("invalid_response") => "answer",
         Some(crate::hook_request::install::INSTALL_UNCONFIRMED) => "unconfirmed",
         Some(crate::hook_request::install::OTHER_INSTALL) => "other_install",
@@ -817,17 +847,16 @@ mod tests {
         }
     }
 
-    /// A start's prompt argument carries line breaks as U+2028 and a tab as
-    /// four spaces; Codex records it as given and Claude Code with LF, and
-    /// each record is the brief Hide launched.
+    /// A start's prompt argument carries a tab as four spaces; an agent
+    /// records it as given, with LF or CRLF line breaks, and each record is
+    /// the brief Hide launched.
     #[test]
     fn a_launched_brief_with_a_tab_is_recognized_in_each_agents_record() {
         let brief = "# Brief\n\tstep one\nReport by letter.";
-        // What the start carried, as `worktree_control::prompt_argument`
-        // writes it.
-        let argument = "# Brief\u{2028}    step one\u{2028}Report by letter.";
-        let claude = "# Brief\n    step one\nReport by letter.";
-        for record in [argument, claude] {
+        // What the start carried, as `start_prompt::prompt_argument` writes it.
+        let argument = "# Brief\n    step one\nReport by letter.";
+        let crlf = "# Brief\r\n    step one\r\nReport by letter.";
+        for record in [argument, crlf] {
             assert!(
                 matches_prompt_digest(brief, &prompt_digest(record)),
                 "{record:?}"
@@ -995,12 +1024,32 @@ mod tests {
         }
         for (reason, cause) in [
             (Some("ledger_unavailable"), "ledger"),
+            (Some("delivery_unavailable"), "ledger"),
+            (Some("delivery_timeout"), "timeout"),
+            (Some("bridge_unavailable"), "unavailable"),
+            (Some("remote_unavailable"), "unavailable"),
             (Some("capacity"), "capacity"),
             (Some("caller_identity_conflict"), "identity"),
             (Some("pane_unavailable"), "refused"),
             (None, "format"),
         ] {
             assert_eq!(refusal_cause(reason), cause, "{reason:?}");
+        }
+        for transient in [
+            "ledger_unavailable",
+            "delivery_unavailable",
+            "delivery_timeout",
+            "capacity",
+            "bridge_unavailable",
+            "remote_unavailable",
+            "hide_unavailable",
+            "request_timeout",
+            "invalid_response",
+        ] {
+            assert!(
+                Failure::from(refusal_cause(Some(transient))).transient(),
+                "{transient} must be transient so confirm_or_owe keeps the confirmation"
+            );
         }
         let home = tempfile::tempdir().unwrap();
         for (reason, _) in steps {

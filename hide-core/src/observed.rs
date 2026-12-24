@@ -6,10 +6,14 @@
 //! list carries the same facts in `GithubStatusSnapshot`
 //! (`last_success_at_unix_ms`, `stale`).
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "ObservedFreshness"))]
 pub(crate) enum Freshness {
     /// Read within its reader's interval.
     Fresh,
@@ -20,6 +24,7 @@ pub(crate) enum Freshness {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub(crate) struct Observation {
     pub freshness: Freshness,
     /// When the value was last read successfully; absent when it never was.

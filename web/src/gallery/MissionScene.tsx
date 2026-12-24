@@ -13,7 +13,11 @@
 // the engine confirming it), stack (the merge order), no-conductor, stale, failed
 // (the record unreadable), wide (a row wider than the slot, shrunk to fit),
 // human-turn (running, its screen worker waiting on a step only a person can take, in 내 차례 with Done),
-// done, cancelled, no-pr (a finished mission with no pull request), exempt
+// done, stills (done with the kept page pictures of mission-136's cases on its
+// done nodes: one page on the screen node, the same name three times then a
+// comparison on the API node, six pages and a document on the 1487 fix, a page
+// closed before it drew and one whose picture is gone on the check; `pick=<key>`
+// opens its panel, `hint=node:<key>` its hover), cancelled, no-pr (a finished mission with no pull request), exempt
 // (a finished mission from before finish lines, its old sentence on each
 // card beside the worker), settings.
 // Every map state draws its Conductor row (asleep once the mission closed,
@@ -34,14 +38,18 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { MissionScreen } from "../MissionScreen";
+import { MissionTurn } from "../MissionTurn";
 import { PaneWorkChip } from "../PaneMissionChip";
 import { ConductorTab } from "../settings/ConductorTab";
-import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
+import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionIssue, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
 import { decisionAnswered } from "../missions";
 import { useShellStore } from "../store";
 import { MISSION_ENTRY, useUiStore } from "../ui";
 import { withCoreWaits } from "./missionWaits";
+import { StillReaderContext } from "../pageStills";
+import { GALLERY_STILLS, withStills } from "./missionStills";
+import { blankMission, blankMissionNode } from "../blankRows";
 
 /** The Conductor's pane, as its agent row and the mission name it. */
 const CONDUCTOR_PANE = "w1:p1";
@@ -57,7 +65,7 @@ const MINUTE = 60_000;
 const no = (n: number) => `#${n}`;
 
 function node(key: string, title: string, extra: Partial<MissionNode>): MissionNode {
-  return { key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 /** Where a node is on its way to main, as the core would publish it (`hide-core/src/runtime/mission_landing.rs`). */
@@ -116,12 +124,14 @@ function plan(state: string, now: number): MissionNode[] {
     ];
   }
   if (state === "no-pr") {
-    // A release with no pull request: research, two direct changes on main and a check (PRD mission-plan-visibility B22, B23).
+    // A release with no pull request: research, two direct changes on main and two checks, one failed (PRD mission-plan-visibility B22, B23).
     return [
       node("rules", "열린 PR 정리 기준 정하기", { kind: "general", preset: "research", delivery: null, worker: opus("high"), ...done(180, 30), line: "19개 중 12개 닫기" }),
       node("bump", "1.0.0 버전 커밋", { delivery: "direct", depends_on: ["rules"], worker: astra("medium"), ...done(150, 20), branch: "release/1.0.0", stage: 4, commit: "c216793eb4a1" }),
       node("notes", "릴리스 노트", { delivery: "direct", depends_on: ["rules"], worker: sonnet, ...done(150, 40), branch: "release/notes", stage: 4, landing: inMain("8d1b0c4e92f7") }),
       node("agents", "Mac 에이전트 확인", { kind: "general", preset: "verify", delivery: null, depends_on: ["bump"], worker: astra("medium"), ...done(110, 50), line: "7개 항목 통과", verdict: "pass", checks: { passed: 7, total: 7 } }),
+      // A check that ended on a failed verdict: its card's faint failed surface beside done's faint green (operator decision 2026-12-04).
+      node("windows", "Windows 에이전트 확인", { kind: "general", preset: "verify", delivery: null, depends_on: ["bump"], worker: astra("medium"), ...done(105, 45), line: "2개 항목 실패", verdict: "fail", checks: { passed: 5, total: 7 } }),
       node("order", "배포 순서 확인", { kind: "general", preset: "research", delivery: null, depends_on: ["notes"], worker: opus("medium"), ...done(100, 20), line: "private 먼저, site 뒤" }),
     ];
   }
@@ -167,12 +177,12 @@ function plan(state: string, now: number): MissionNode[] {
     node("fix-1481", `이슈 ${no(1481)} 수정`, { worker: astra("high"), agent_id: "agent-1481", plan: workerPlan("worker-1481", ["빈 목록 재현", "필터 상태 보존", "구현 PR"], 3), launched: { agent_id: "agent-1481", agent: "codex", model: "Astra 2", effort: "high" }, ...done(40, 14), pr: 1501, pr_state: "mergeable", landing: MERGE_LEFT, stage: 3, hide: { action: "done", at_unix_ms: ago(26) }, ...finish(own(1, "빈 목록에서도 필터가 남는다"), line("check", "check", "pass"), ci("pass")) }),
     node("fix-1490", `이슈 ${no(1490)} 수정`, {
       worker: astra("medium"), pr: 1505, pr_url: "https://github.com/with-hide/hide/pull/1505", stage: 3, change: `${no(1483)}은 ${no(1490)}과 같은 원인이라 합침`,
-      ...(stack ? { ...done(40, 9), pr_state: "mergeable" as const, landing: MERGE_LEFT } : decision ? { status: "working" as const, started_at_unix_ms: ago(30), pr_state: "failed" as const, attempts: 2, line: "CI 실패 · 시도 2/2", hide: { action: "woke" as const, pr: 1505, why: "ci_failed" as const, at_unix_ms: ago(3) }, agent_runtime: "ended" as const, attention: { reason: "worker_ended" as const, pr: null, to: "conductor" as const, since_unix_ms: ago(2), choices: ["leave" as const, "drop" as const] } } : { ...review(30), pr_state: "pending" as const }),
+      ...(stack ? { ...done(40, 9), pr_state: "mergeable" as const, landing: MERGE_LEFT } : decision ? { status: "working" as const, started_at_unix_ms: ago(30), pr_state: "failed" as const, attempts: 2, line: "CI 실패 · 시도 2/2", hide: { action: "woke" as const, pr: 1505, why: "ci_failed" as const, at_unix_ms: ago(3) }, agent_runtime: "ended" as const, attention: { reason: "worker_ended" as const, pr: null, to: "conductor" as const, since_unix_ms: ago(2), unmet_nodes: 0, choices: ["leave" as const, "drop" as const] } } : { ...review(30), pr_state: "pending" as const }),
       ...finish(own(1, "검색어를 지우면 처음 목록으로 돌아간다"), line("check", "check", "pass"), line("review", "review", stack ? "pass" : "open", { rule: "all", tally: { passed: stack ? 2 : 1, total: 2 }, checkers: [checker(opus("high"), "pass", "agent-21"), { ...checker(sonnet, stack ? "pass" : "open", stack || decision ? undefined : "agent-22"), ...(stack || decision ? {} : { pane_id: REVIEW_PANE }) }] }), ci(decision ? "fail" : "pass")),
     }),
     node("api", "API 추가", { worker: astra("high"), ...done(40, 17), pr: 1503, pr_state: state === "no-conductor" ? "merged" : stack ? "mergeable" : "merged", landing: stack && state !== "no-conductor" ? MERGE_LEFT : MERGED, stage: 4, ...finish(own(1, "목록 API가 페이지를 나눠 준다"), ci("pass")),
       // Merged with a line left unrecorded and no Conductor to ask: it waits on the operator (PRD mission-node-simple B13, B14).
-      ...(state === "no-conductor" ? { status: "working" as const, finished_at_unix_ms: null, landing: null, criteria_met: 0, criteria: [own(1, "목록 API가 페이지를 나눠 준다", "open"), ci("pass")], attention: { reason: "merged_unproven" as const, pr: 1503, to: "conductor" as const, since_unix_ms: ago(6), choices: ["done" as const] } } : {}) }),
+      ...(state === "no-conductor" ? { status: "working" as const, finished_at_unix_ms: null, landing: null, criteria_met: 0, criteria: [own(1, "목록 API가 페이지를 나눠 준다", "open"), ci("pass")], attention: { reason: "merged_unproven" as const, pr: 1503, to: "conductor" as const, since_unix_ms: ago(6), unmet_nodes: 0, choices: ["done" as const] } } : {}) }),
     node("fix-1487", `${no(1487)} 수정`, {
       depends_on: ["cause"], worker: astra("medium"), pane_id: FIX_PANE, pr: 1506, pr_url: "https://github.com/with-hide/hide/pull/1506", stage: 3, reopened: stack ? 0 : 1, branch: "fix/1487-reopen-cells",
       plan: workerPlan("worker-1487", ["reopen 재현 테스트", "셀 초기화 순서 고치기", "실제 세션 replay", "전체 검사", "구현 PR"], stack ? 5 : 2),
@@ -180,10 +190,10 @@ function plan(state: string, now: number): MissionNode[] {
       ...finish(own(1, "reopen 뒤에도 셀이 남는다"), own(2, "실제 세션 50개 replay", "skipped", { skip: { reason: "기록된 세션이 31개뿐" } }), ...(stack ? [] : [line("d1", "defect", "open", { text: "다시 열면 첫 셀만 비어 있다", found_by: "check-1487" })]), ci(stack ? "pass" : "open")),
     }),
     node("check-1487", `${no(1487)} 실제 앱 확인`, { kind: "general", preset: "verify", delivery: null, depends_on: ["fix-1487"], worker: sonnet, ...(stack ? done(16, 6) : {}), line: stack ? "5개 항목 통과" : null, ...finish(line("verify", "verify", stack ? "pass" : "open", { rule: "all", checkers: [checker(sonnet, stack ? "pass" : "open")] })) }),
-    node("outside", "바깥: isolated 앱 실행기 정리", { kind: "wait", delivery: null, external: { pr: 1232 }, outside: { base: "main", state: decision ? "closed" : stack ? "merged" : "pending" }, status: decision ? "working" : stack ? "done" : "planned", pr: 1232, landing: stack ? OUTSIDE_LANDED : null, attention: decision ? { reason: "pr_closed", pr: 1232, to: "conductor", since_unix_ms: ago(4), choices: ["leave" as const, "drop" as const] } : null }),
+    node("outside", "바깥: isolated 앱 실행기 정리", { kind: "wait", delivery: null, external: { pr: 1232 }, outside: { base: "main", state: decision ? "closed" : stack ? "merged" : "pending" }, status: decision ? "working" : stack ? "done" : "planned", pr: 1232, landing: stack ? OUTSIDE_LANDED : null, attention: decision ? { reason: "pr_closed", pr: 1232, to: "conductor", since_unix_ms: ago(4), choices: ["leave" as const, "drop" as const], unmet_nodes: 0 } : null }),
     decision
       ? node("screen", "API 쓰는 화면", { depends_on: ["api:c1", "outside"], worker: astra("high"), status: "working", started_at_unix_ms: ago(21), pr: 1504, base_pr: 1503, pr_state: "pending", stage: 3, review: "리뷰 전 · CI 통과 뒤 시작", ...finish(own(1, "새 API로 목록을 그린다", "open"), ci("open")) })
-      : node("screen", "API 쓰는 화면", { depends_on: ["api:c1", "outside"], worker: astra("high"), agent_id: "agent-screen", launched: { agent_id: "agent-screen", agent: "codex", model: "Sol", effort: null }, pane_id: stack ? null : SCREEN_PANE, ...(stack ? done(33, 33) : working(12)), status: stack ? "done" : "working", pr: 1504, base_pr: 1503, pr_state: state === "no-conductor" ? "pending" : stack ? "mergeable" : "pending", stage: state === "no-conductor" ? 2 : 3, landing: stack ? MERGE_LEFT : null, line: state === "no-conductor" ? "옮기기 필요" : null, ...finish(own(1, "새 API로 목록을 그린다", stack ? "pass" : "open"), ci(stack ? "pass" : "open")) }),
+      : node("screen", "API 쓰는 화면", { depends_on: ["api:c1", "outside"], worker: astra("high"), agent_id: "agent-screen", launched: { agent_id: "agent-screen", agent: "codex", model: "Sol", effort: undefined }, pane_id: stack ? null : SCREEN_PANE, ...(stack ? done(33, 33) : working(12)), status: stack ? "done" : "working", pr: 1504, base_pr: 1503, pr_state: state === "no-conductor" ? "pending" : stack ? "mergeable" : "pending", stage: state === "no-conductor" ? 2 : 3, landing: stack ? MERGE_LEFT : null, line: state === "no-conductor" ? "옮기기 필요" : null, ...finish(own(1, "새 API로 목록을 그린다", stack ? "pass" : "open"), ci(stack ? "pass" : "open")) }),
     node("together", "함께 확인", { kind: "general", preset: "verify", delivery: null, depends_on: ["screen", "fix-1487"], worker: sonnet, ...(stack ? done(8, 4) : {}), line: stack ? "합친 변경 ✓" : null, ...finish(line("verify", "verify", stack ? "pass" : "open", { rule: "majority", tally: { passed: stack ? 3 : 0, total: 3 }, checkers: [checker(sonnet, stack ? "pass" : "open"), checker(astra("medium"), stack ? "pass" : "open"), checker(opus("high"), stack ? "pass" : "open")] })) }),
   ];
 }
@@ -193,10 +203,12 @@ function plan(state: string, now: number): MissionNode[] {
  * pull request 2848; PRD core-wait D-15-D-17): beside the running mission's
  * outside node, a waiting node for each target in each state its card draws:
  * waiting, under a day, met and failed, then a read that could not say and a
- * deadline that passed.
+ * deadline that passed, a wait on free memory, plain and with a size,
+ * waiting, unread and met, and a wait on a command, before its first run,
+ * after an exit 1, after a timeout and met (mission-151).
  */
 function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
-  const raise = (reason: "ci_failed" | "mission_cancelled" | "node_dropped" | "wait_expired" | "pr_closed") => ({ reason, pr: null, to: "conductor" as const, since_unix_ms: now - 4 * MINUTE, choices: ["leave" as const, "drop" as const] });
+  const raise = (reason: "ci_failed" | "mission_cancelled" | "node_dropped" | "wait_expired" | "pr_closed") => ({ reason, pr: null, to: "conductor" as const, since_unix_ms: now - 4 * MINUTE, unmet_nodes: 0, choices: ["leave" as const, "drop" as const] });
   const waiting = (key: string, title: string, extra: Partial<MissionNode>) => node(key, title, { kind: "wait", delivery: null, status: "working", started_at_unix_ms: now - 50 * MINUTE, wait_until_unix_ms: now + 6 * 24 * 60 * MINUTE, ...extra });
   const met = { status: "done" as const, finished_at_unix_ms: now - 12 * MINUTE };
   const soon = { wait_until_unix_ms: now + 5 * 60 * MINUTE - MINUTE };
@@ -205,6 +217,9 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
   const branch = { wait_target: { branch: "release/1.3" }, external: { branch: "release/1.3" }, outside: { base: "main" } };
   const mission = { wait_target: { mission: "mission-91" }, wait_progress: { done: 2, total: 7 } };
   const gitlab = { wait_target: { node: { mission: "mission-91", node: "gitlab-write" } } };
+  const memory = { wait_target: { memory: true as const } };
+  const sized = { wait_target: { memory: "4GB" } };
+  const run = { wait_target: { run: { command: "pnpm --dir web exec vitest run src/missionLine.test.ts && test -f build/release/done", every_secs: 60, timeout_secs: 300 } } };
   fixture.mission.nodes.push(
     waiting("vendor-sdk", "SDK 업데이트 들어오면", pr(2528, "pending")),
     waiting("vendor-merged", "SDK 업데이트 들어오면", { ...pr(2528, "merged"), ...met }),
@@ -222,6 +237,16 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
     waiting("gitlab-done", "GitLab 쓰기 들어오면", { ...gitlab, ...met }),
     waiting("gitlab-dropped", "GitLab 쓰기 들어오면", { ...gitlab, wait_outcome: "node_dropped", attention: raise("node_dropped") }),
     waiting("release-ci-unread", "릴리스 후보 CI 확인", { ...ci(1232), unread: true }),
+    waiting("memory", "메모리 여유 기다림", memory),
+    waiting("memory-unread", "메모리 여유 기다림", { ...memory, unread: true, wait_unread: "level" }),
+    waiting("memory-free", "메모리 여유 기다림", { ...memory, ...met }),
+    waiting("memory-sized", "빌드 전 메모리", sized),
+    waiting("memory-sized-unread", "빌드 전 메모리", { ...sized, unread: true, wait_unread: "available" }),
+    waiting("memory-sized-met", "빌드 전 메모리", { ...sized, ...met }),
+    waiting("run", "다른 브랜치 테스트 끝남", run),
+    waiting("run-exit", "다른 브랜치 테스트 끝남", { ...run, wait_last_run: { at_unix_ms: now - 2 * MINUTE, ended: "exited", code: 1 } }),
+    waiting("run-timeout", "다른 브랜치 테스트 끝남", { ...run, wait_last_run: { at_unix_ms: now - 4 * MINUTE, ended: "timed_out" } }),
+    waiting("run-met", "다른 브랜치 테스트 끝남", { ...run, ...met, wait_last_run: { at_unix_ms: now - 12 * MINUTE, ended: "exited", code: 0 } }),
     waiting("vendor-expired", "SDK 업데이트 들어오면", { ...pr(2528, "pending"), wait_until_unix_ms: now - MINUTE, wait_outcome: "expired", attention: raise("wait_expired") }),
   );
   return fixture;
@@ -379,7 +404,7 @@ function history(mission: Mission, now: number): MissionEvent[] {
  * (`pin`) where the core would put it on the node's steps bar.
  */
 function gated(one: MissionNode, state: MissionGateState, look: string, extra: Partial<MissionGate> = {}): void {
-  const gate: MissionGate = { state, look, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: null, said: null, ...extra };
+  const gate: MissionGate = { state, look, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: null, said: null, when: "end", ...extra };
   const line: MissionCriterion = { key: "human", kind: "human", text: look, state: state === "passed" ? "pass" : "open", ...(gate.via ? { via: gate.via, evidence: gate.said ?? undefined } : {}), ...(gate.ask != null ? { asked: gate.ask } : {}) };
   one.criteria = [...one.criteria.filter((criterion) => criterion.kind !== "human"), line];
   one.criteria_met = one.criteria.filter((criterion) => criterion.state === "pass" || criterion.state === "skipped").length;
@@ -401,7 +426,8 @@ function withMerges(mission: Mission, why: Readonly<Record<string, string>> = {}
     const reason = why[one.key];
     const merged = one.pr_state === "merged";
     const due = reason != null && one.pr_state === "mergeable" && one.status === "done" && open;
-    one.merge = { by: mission.scope === "pr" || reason != null ? "operator" : "conductor", state: merged ? "merged" : due ? "due" : "ahead", prs: one.prs.filter((pr) => pr.state !== "merged" && pr.state !== "closed").map((pr) => pr.number), ...(reason != null ? { why: reason } : {}) };
+    const left = one.prs.filter((pr) => pr.state !== "merged" && pr.state !== "closed");
+    one.merge = { by: mission.scope === "pr" || reason != null ? "operator" : "conductor", state: merged ? "merged" : due ? "due" : "ahead", prs: left.map((pr) => pr.number), pulls: left.map((pr) => ({ repo: pr.repo, number: pr.number })), ...(reason != null ? { why: reason } : {}) };
   }
   return mission;
 }
@@ -446,6 +472,47 @@ function destinationFixture(shown: string, now: number): { mission: Mission; res
   return null;
 }
 
+/**
+ * A mission whose nodes work in their own repositories (PRD mission-multi-repo D-18, B-27), `repos`: it lives in a plain folder,
+ * `shop`, whose repositories `be-a` and `fe-a` go to `main` and `be-b` to `develop`; the API node's `be-a #12` waits for its merge,
+ * the login screen's `fe-a #12` is merged, the token node's `be-a #13` stacks on `be-a #12` and takes its state, the payment API
+ * works towards `develop` before a pull request, and the payment screen is planned in `fe-a`. Each card's line, the head's
+ * destinations and every pull request name their repository. Every other state is a mission in one repository, which names none.
+ */
+function reposFixture(now: number): { mission: Mission; rest: SnapshotRest } {
+  const fixture = missionFixture("running", now);
+  const at = (repo: string, extra: Partial<MissionNode>): Partial<MissionNode> => ({
+    ...extra,
+    repos: [{ key: repo, destination: repo === "be-b" ? "develop" : "main", landing: extra.landing ?? undefined }],
+    prs: extra.pr != null ? [{ number: extra.pr, repo, state: extra.pr_state ?? null, url: `https://github.com/acme/${repo}/pull/${extra.pr}`, base: extra.base_pr != null ? "m160/api" : repo === "be-b" ? "develop" : "main", reference: null }] : [],
+    pr_url: extra.pr != null ? `https://github.com/acme/${repo}/pull/${extra.pr}` : null,
+  });
+  fixture.mission.title = "로그인 개편";
+  fixture.mission.project = "/work/shop";
+  fixture.mission.checkout_path = "/work/shop";
+  fixture.mission.repos = [
+    { key: "shop", label: "shop", root: "/work/shop", git: false, worked: false },
+    { key: "be-a", label: "be-a", root: "/work/shop/be-a", git: true, destination: "main", worked: true },
+    { key: "fe-a", label: "fe-a", root: "/work/shop/fe-a", git: true, destination: "main", worked: true },
+    { key: "be-b", label: "be-b", root: "/work/shop/be-b", git: true, destination: "develop", worked: true },
+  ];
+  fixture.mission.merge_order = ["api", "token"];
+  fixture.mission.landing_order = ["api"];
+  fixture.mission.stack_waiting = 1;
+  fixture.mission.decision = null;
+  fixture.mission.question = null;
+  fixture.mission.nodes = [
+    node("api", "API 추가 · 로그인 토큰 발급", at("be-a", { worker: astra("high"), branch: "m160/api", status: "done", started_at_unix_ms: now - 90 * MINUTE, finished_at_unix_ms: now - 20 * MINUTE, pr: 12, pr_state: "mergeable", landing: MERGE_LEFT, stage: 3 })),
+    node("login", "로그인 화면 · 새 토큰으로 로그인", at("fe-a", { depends_on: ["api:c1"], worker: opus("high"), branch: "m160/login", status: "done", started_at_unix_ms: now - 60 * MINUTE, finished_at_unix_ms: now - 10 * MINUTE, pr: 12, pr_state: "merged", landing: MERGED, stage: 4 })),
+    node("token", "토큰 갱신", at("be-a", { depends_on: ["api"], worker: sonnet, branch: "m160/token", status: "working", started_at_unix_ms: now - 15 * MINUTE, pr: 13, pr_state: "pending", base_pr: 12, stage: 2 })),
+    node("pay", "결제 연동 · API", at("be-b", { worker: astra("medium"), branch: "m160/pay-api", status: "working", started_at_unix_ms: now - 30 * MINUTE, stage: 1 })),
+    node("pay-screen", "결제 연동 · 화면", at("fe-a", { depends_on: ["pay:c1"] })),
+  ];
+  withMerges(fixture.mission);
+  fixture.rest = { ...fixture.rest, missions: { items: [fixture.mission] }, mission_events: { mission: fixture.mission.id, events: history(fixture.mission, now), dropped: 0 } };
+  return fixture;
+}
+
 /** A gallery mission with what the core would ask of the operator for it laid on (`fixtureAsks`), in the published missions too. */
 export function missionFixture(shown: string, now: number): { mission: Mission; rest: SnapshotRest } {
   const fixture = fixtureOf(shown, now);
@@ -478,24 +545,38 @@ export function fixtureAsks(mission: Mission): NonNullable<Mission["asks"]> {
 }
 
 function fixtureOf(shown: string, now: number): { mission: Mission; rest: SnapshotRest } {
+  if (shown === "put-away-net") return handBackNet(missionFixture("running", now), now, "net-hand-back");
+  // Approved put-away placement: one boxed question, or that question plus held letters.
+  if (shown === "put-away-one" || shown === "put-away-two") {
+    const fixture = missionFixture("running", now);
+    const screen = fixture.mission.nodes.find((one) => one.key === "screen")!;
+    fixture.mission.nodes = [{ ...screen, title: "새 화면 시안", attention: null, merge: undefined, landing: null }];
+    fixture.mission.landing_order = [];
+    fixture.mission.decision = "시안이 괜찮은지 봐 주세요";
+    fixture.mission.question = { key: 2, why: null, options: ["계속 진행", "고칠 점 있음"], recommend: null, node: screen.key, asked_at_unix_ms: now - 6 * MINUTE };
+    fixture.mission.conductor_letters = shown === "put-away-two" ? { count: 2, reason: "draft", since_unix_ms: now - 3 * MINUTE } : null;
+    return fixture;
+  }
   const destination = destinationFixture(shown, now);
   if (destination) return destination;
+  if (shown === "repos") return reposFixture(now);
   // A still-open PR remains the merge target after the most recently held PR merged.
   if (shown === "operator-merge" || shown === "pr-ready") {
     const fixture = missionFixture("running", now);
     fixture.mission.scope = shown === "operator-merge" ? "merge" : "pr";
     withMerges(fixture.mission);
     const one = fixture.mission.nodes.find((node) => node.key === "api")!;
-    one.prs = [{ number: 1503, state: "mergeable", url: null }, { number: 1505, state: "merged", url: null }];
+    one.prs = [{ number: 1503, state: "mergeable", url: null, repo: "", reference: null }, { number: 1505, state: "merged", url: null, repo: "", reference: null }];
     one.pr = 1505;
     one.pr_state = "merged";
     one.landing = MERGE_LEFT;
-    one.merge = { by: "operator", state: shown === "operator-merge" ? "due" : "ahead", prs: [1503], ...(shown === "operator-merge" ? { why: "DB 변경은 직접 확인" } : {}) };
+    one.merge = { by: "operator", state: shown === "operator-merge" ? "due" : "ahead", prs: [1503], pulls: [{ repo: "", number: 1503 }], ...(shown === "operator-merge" ? { why: "DB 변경은 직접 확인" } : {}) };
     fixture.mission.landing_order = [one.key];
     return fixture;
   }
   // `close-refused`: the no-Conductor mission with every node's work finished, whose close Hide could not make because three nodes' check lines are empty.
   if (shown === "close-refused") return closeRefused(missionFixture("no-conductor", now), now);
+  if (shown === "stills") return withStills(missionFixture("done", now));
   // `all-stopped`: the stopped state with its last working node stopped too, so no one moves the mission.
   if (shown === "all-stopped") {
     const fixture = missionFixture("stopped", now);
@@ -513,6 +594,17 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
     if (fixture.mission.safety_net) fixture.mission.safety_net.notice_held = "draft";
     return fixture;
   }
+  // mission-144: the card with the core's one-press choices. `net-hand-back`: one stopped step 22 minutes, `Conductor에게 다시 맡기기`
+  // and the row's `⋯`; `net-parent`: the same 43 minutes after Hide Bot thread #86 got it first; `net-parent-agent`: an agent did;
+  // `net-choices`: the five-node card with every row's choices, one offering `다시 진행` alone. `stall` and `net` stay an older core's.
+  if (shown === "net-hand-back" || shown === "net-parent" || shown === "net-parent-agent") return handBackNet(missionFixture("running", now), now, shown);
+  if (shown === "net-choices") {
+    const fixture = decidedOrNet(missionFixture("running", now), now, "net");
+    const net = fixture.mission.safety_net!;
+    net.choices = ["hand_back"];
+    net.nodes = net.nodes.map((held, index) => ({ ...held, choices: index === 3 ? ["resume"] : ["resume", "drop"] }));
+    return fixture;
+  }
   // `notice-held`: Hide's notice to the Conductor held two minutes behind its input's text, 내 차례's letters row counting it (B2).
   if (shown === "notice-held") {
     const fixture = missionFixture("running", now);
@@ -523,6 +615,10 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
   }
   // `waits`: the running mission with a waiting node for each target the core waits on in each state its card draws (PRD core-wait D-15-D-17, option A).
   if (shown === "waits") return waits(missionFixture("running", now), now);
+  // `issues`: the running mission whose nodes name their issues rather than carry them in their titles (issue 3466), one of
+  // the project's, three and two more, another repository's beside one of a gitlab.com project, and a title the operator gave the
+  // mission and one node (issue 3465); `rename=mission` or `rename=<key>` with `pick=<key>` opens the field.
+  if (shown === "issues") return withIssues(missionFixture("running", now));
   // `human-turn`: the running mission whose screen worker declared a step only a person can take; the scene gives its row.
   if (shown === "human-turn") return missionFixture("running", now);
   // An answer sent from the banner draws the decision with that answer on it.
@@ -558,7 +654,7 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
     // No Conductor holds the mission and the node's worker has no row: the reached gate is the mission's own Needs You item.
     const since = now - 30 * 60 * MINUTE;
     const screen = at("screen");
-    Object.assign(screen, { status: "working" as const, line: "시안 2장 완성", pr_state: "mergeable" as const, attention: { reason: "human_gate" as const, pr: null, to: "operator" as const, since_unix_ms: since, choices: [] } });
+    Object.assign(screen, { status: "working" as const, line: "시안 2장 완성", pr_state: "mergeable" as const, attention: { reason: "human_gate" as const, pr: null, to: "operator" as const, since_unix_ms: since, unmet_nodes: 0, choices: [] } });
     screen.criteria = screen.criteria.map((criterion) => ({ ...criterion, state: "pass" as const }));
     gated(screen, "open", "화면 시안 2장", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * 60 * MINUTE, pin: 2 });
     gated(at("cause"), "passed", "원인 결론", { via: "card", said: "계속 진행", pin: 3 });
@@ -573,7 +669,7 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
       }
     }
   }
-  const mission: Mission = withMerges(withCoreWaits({
+  const mission: Mission = withMerges(withCoreWaits({ ...blankMission(),
     id: "mission-1", title: "이슈 정리", workspace_id: "hide", project: "/projects/herdr-ide", checkout_path: "/projects/herdr-ide", device_id: "local",
     status: state === "plan" ? "planning" : state === "stack" ? "merge_wait" : state === "done" || state === "no-pr" ? "done" : state === "cancelled" ? "cancelled" : "running",
     scope: "pr", cap: 4, exempt: shown === "exempt", strength: "normal", destination: "main",
@@ -673,8 +769,29 @@ function stalledOrHeld({ mission, rest }: { mission: Mission; rest: SnapshotRest
     return { mission, rest };
   }
   // The raise is the Conductor's; standing 31 minutes unsettled, it is the mission's safety net.
-  node.attention = { reason: "not_started", pr: null, to: "conductor", since_unix_ms: now - 31 * MINUTE, choices: ["leave", "drop"] };
+  node.attention = { reason: "not_started", pr: null, to: "conductor", since_unix_ms: now - 31 * MINUTE, choices: ["leave", "drop"], unmet_nodes: 0 };
   mission.safety_net = { conductor_present: true, since_unix_ms: now - 31 * MINUTE, nodes: [{ key: node.key, title: node.title, reason: "not_started", pr: null, since_unix_ms: now - 31 * MINUTE }] };
+  return { mission, rest };
+}
+
+/**
+ * The mission-144 card for one step whose worker stopped after its warning: 22 minutes with the Conductor's own card, or 43 once
+ * the Conductor's parent was told first (`net-parent`, Hide Bot thread #86; `net-parent-agent`, an agent), with the core's choices.
+ */
+function handBackNet({ mission, rest }: { mission: Mission; rest: SnapshotRest }, now: number, shown: "net-hand-back" | "net-parent" | "net-parent-agent"): { mission: Mission; rest: SnapshotRest } {
+  mission.decision = null;
+  mission.question = null;
+  const node = mission.nodes.find((one) => one.key === "screen") ?? mission.nodes.find((one) => one.status === "working")!;
+  const since = now - (shown === "net-hand-back" ? 22 : 43) * MINUTE;
+  const told = now - 23 * MINUTE;
+  mission.safety_net = {
+    conductor_present: true,
+    since_unix_ms: since,
+    nodes: [{ key: node.key, title: node.title, reason: "warning_stopped", pr: null, since_unix_ms: since, choices: ["resume", "drop"] }],
+    choices: ["hand_back"],
+    ...(shown === "net-parent" ? { parent_told: { agent_id: "agent-thread-86", name: "#86", thread: 86, told_at_unix_ms: told } } : {}),
+    ...(shown === "net-parent-agent" ? { parent_told: { agent_id: "agent-lead", name: "release-lead", told_at_unix_ms: told } } : {}),
+  };
   return { mission, rest };
 }
 
@@ -710,7 +827,7 @@ function decidedOrNet({ mission, rest }: { mission: Mission; rest: SnapshotRest 
     const cell = { reason: at.reason, pr: at.pr ? one.pr : null };
     // A raise stands on its node; any other standing cell is the Conductor's alone.
     if (MISSION_ATTENTION_REASONS.some((reason) => reason === cell.reason)) {
-      one.attention = { reason: cell.reason as MissionAttentionReason, pr: cell.pr, to: "conductor", since_unix_ms: since, choices: ["leave", "drop"] };
+      one.attention = { reason: cell.reason as MissionAttentionReason, pr: cell.pr, to: "conductor", since_unix_ms: since, choices: ["leave", "drop"], unmet_nodes: 0 };
     }
     return { key: one.key, title: one.title, reason: cell.reason, pr: cell.pr, since_unix_ms: since };
   });
@@ -747,7 +864,8 @@ export function withMissionAsk(rest: SnapshotRest, deviceId: string, now: number
   mission.asks = fixtureAsks(mission);
   const devices = rest.navigator?.devices?.map((device) => device.id !== deviceId ? device : {
     ...device,
-    agent_scope: { ...device.agent_scope, mission_asks: [mission.id], overview_needs_you: device.agent_scope.overview_needs_you + 1, groups: { ...device.agent_scope.groups, needs_you: device.agent_scope.groups.needs_you + 1 } },
+    // The core files a mission's own row in Needs You (`own_groups`); a scope without it lists no mission row.
+    agent_scope: { ...device.agent_scope, own_groups: { ...(device.agent_scope.own_groups ?? { automation_asks: "needs_you" as const, automation_looks: "done" as const, desk_asks: "needs_you" as const }), mission_asks: "needs_you" as const }, mission_asks: [mission.id], overview_needs_you: device.agent_scope.overview_needs_you + 1, groups: { ...device.agent_scope.groups, needs_you: device.agent_scope.groups.needs_you + 1 } },
   });
   return { ...rest, missions: fixture.missions, navigator: { ...rest.navigator!, devices: devices ?? [] } };
 }
@@ -776,13 +894,14 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
   }), []);
   const flow = params.get("flow") === "across" ? "across" : "down";
   const pick = params.get("pick");
+  const rename = params.get("rename");
   useLayoutEffect(() => {
     // The decision state's fix worker is one the core raised: its own line says why it stopped.
     const raised = { pane_id: FIX_PANE, device_id: "local", escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: Date.now() - 3 * MINUTE, human_notice: true }, request: { verb: "blocked", verb_since_unix_ms: Date.now() - 3 * MINUTE, line: "로그인이 만료되어 테스트를 못 돌림", end: "blocked", request: null, later_by: null, pull_requests: [] } };
     // The human-turn state's screen worker declared a step only a person can take (`hide agent ask-human permission`).
     const declared = { pane_id: SCREEN_PANE, device_id: "local", escalation: { cause: "human_turn", letter_id: null, since_unix_ms: Date.now() - 4 * MINUTE, human_notice: true }, human_turn: { id: "agent-screen.1", kind: "permission", place: "https://console.firebase.google.com/project/hide-app/settings/terms", pane_id: SCREEN_PANE, title: "API 쓰는 화면", since_unix_ms: Date.now() - 4 * MINUTE, own: true } };
     // The Conductor's own row: at work while its mission runs, asleep once it closed, none when no Conductor holds it.
-    const closed = ["done", "cancelled", "no-pr", "exempt"].includes(state);
+    const closed = ["done", "stills", "cancelled", "no-pr", "exempt"].includes(state);
     const conductor = { pane_id: CONDUCTOR_PANE, device_id: "local", mark: closed ? "asleep" : state === "decision" ? "quiet" : "going" };
     const agents = (pane ? [{ pane_id: CONDUCTOR_PANE, device_id: "local" }] : state === "no-conductor" || state === "failed" ? [] : state === "decision" ? [conductor, raised] : state === "human-turn" ? [conductor, declared] : [conductor]) as unknown as AgentRow[];
     // The mission screen shows the mission, so its head wears the kind mark and the `?` as the app's does.
@@ -790,11 +909,11 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({ rest, agents, connection: "live" });
     // The popover pinned, as a press, the Show task steps chord or a first plan watched leaves it.
     const device = rest.missions?.items.find((row) => row.id === "mission-1")?.device_id ?? null;
-    useUiStore.setState({ planPane: pane ? CONDUCTOR_PANE : null, screen: { kind: "missions" }, missions: { ...MISSION_ENTRY, deviceId: device, selected: "mission-1" } });
+    useUiStore.setState({ planPane: pane ? CONDUCTOR_PANE : null, screen: { kind: "missions" }, missions: { ...MISSION_ENTRY, deviceId: device, selected: "mission-1" }, missionRenaming: rename ? { mission: "mission-1", node: rename === "mission" ? null : rename } : null });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
-  }, [fixture, pane, state, theme, params, flow]);
+  }, [fixture, pane, state, theme, params, flow, rename]);
   // A picked node is a press on its card, as the operator makes it, once the layout drew the card.
   useEffect(() => {
     if (!pick) return;
@@ -808,6 +927,31 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
     frame = requestAnimationFrame(press);
     return () => cancelAnimationFrame(frame);
   }, [pick, fixture]);
+  // `menu=<key>`: the held row's `⋯` opened, as a press opens it; `menu=<key>:confirm` then presses `이 단계 빼기` once, which turns it into `빼기 확인`.
+  const menu = params.get("menu");
+  useEffect(() => {
+    if (!menu) return;
+    const [key, step] = menu.split(":");
+    let frame = 0;
+    let left = 120;
+    const press = () => {
+      const more = document.querySelector<HTMLElement>(`[data-mission-held-more="${key}"]`);
+      if (!more) {
+        if ((left -= 1) > 0) frame = requestAnimationFrame(press);
+        return;
+      }
+      more.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+      if (step !== "confirm") return;
+      const drop = () => {
+        const item = document.querySelector<HTMLElement>('[data-menu-item="drop"]');
+        if (item) item.click();
+        else frame = requestAnimationFrame(drop);
+      };
+      frame = requestAnimationFrame(drop);
+    };
+    frame = requestAnimationFrame(press);
+    return () => cancelAnimationFrame(frame);
+  }, [menu, fixture]);
   // `hint=role`: the first checker beside a card takes focus, which opens its hover, the role's name under the agent and its state;
   // `hint=options` the head's options line, `hint=node:<key>` that node's card, each opening its hover the same way.
   const hint = params.get("hint");
@@ -825,7 +969,9 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
   return (
     <TooltipProvider>
       <div style={{ width }} className="flex h-full min-w-0 flex-col bg-background text-foreground" data-gallery-scene="mission" data-mission-scene={state}>
-        {state === "settings" ? (
+        {state === "put-away-one" || state === "put-away-two" || state === "put-away-net" ? (
+          <MissionTurn mission={fixture.mission} device={null} actions={actions} onSelect={() => {}} />
+        ) : state === "settings" ? (
           <div className="p-xl"><SettingsPageTitle /><ConductorTab actions={actions} /></div>
         ) : pane ? (
           // The pane's container, so `width` below 440 draws the narrow pane head.
@@ -837,11 +983,32 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
             </div>
           </div>
         ) : (
-          <MissionScreen actions={actions} />
+          <StillReaderContext.Provider value={GALLERY_STILLS}>
+            <MissionScreen actions={actions} />
+          </StillReaderContext.Provider>
         )}
       </div>
     </TooltipProvider>
   );
+}
+
+function withIssues(fixture: { mission: Mission; rest: SnapshotRest }): { mission: Mission; rest: SnapshotRest } {
+  const own = (number: number): MissionIssue => ({ label: `#${number}`, url: `https://github.com/with-hide/hide/issues/${number}` });
+  const issues: Record<string, { title: string; issues: MissionIssue[] }> = {
+    cause: { title: "필터가 사라지는 원인", issues: [own(1487)] },
+    "fix-1481": { title: "빈 목록 고치기", issues: [own(1481)] },
+    "fix-1490": { title: "정렬 유지", issues: [own(1490), own(1491), own(1492), own(1493), own(1494)] },
+    "fix-1487": { title: "렌즈 필터 유지", issues: [own(1487), { label: "#12", repository: "with-hide/ui", url: "https://github.com/with-hide/ui/issues/12" }, { label: "#7", repository: "acme/billing", url: "https://gitlab.com/acme/billing/-/issues/7" }] },
+    "check-1487": { title: "실제 앱 확인", issues: [own(1487)] },
+  };
+  for (const node of fixture.mission.nodes) {
+    const named = issues[node.key];
+    if (named) Object.assign(node, named);
+  }
+  const fix = fixture.mission.nodes.find((node) => node.key === "fix-1487");
+  if (fix) Object.assign(fix, { planned_title: fix.title, title: "AUTH-12 필터 유지" });
+  Object.assign(fixture.mission, { planned_title: fixture.mission.title, title: "렌즈 필터 · 새로고침 뒤 유지" });
+  return fixture;
 }
 
 function withMapFlow(rest: SnapshotRest, flow: MissionMapFlow): SnapshotRest {

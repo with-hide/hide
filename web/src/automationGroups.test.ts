@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { automationGroups, doneLast } from "./automationGroups";
+import { automationGroups } from "./automationGroups";
 import type { AutomationSchedule } from "./snapshot";
 
 // mission-104 S-1, S-5: the screen draws the repeating automations in the
@@ -28,10 +28,5 @@ describe("the automation screen's groups", () => {
 
   it("leaves a group empty when nothing is in it, so the screen draws none", () => {
     expect(automationGroups([item("daily", { kind: "daily", time: "09:00" })])).toEqual({ repeating: [item("daily", { kind: "daily", time: "09:00" })], waiting: [], done: [] });
-  });
-
-  it("puts the phone's done ones after the rest in the core's order", () => {
-    const items = [item("a", once("2026-11-01", "09:00"), true), item("b", { kind: "daily", time: "09:00" }), item("c", once("2026-12-02", "09:00"))];
-    expect(doneLast(items).map((a) => a.id)).toEqual(["b", "c", "a"]);
   });
 });

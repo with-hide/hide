@@ -43,7 +43,7 @@ afterEach(async () => {
 
 const section: SessionThreadSection = {
   generation: 1, state: "ready", pane_id: "w1:p2", machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", input: null, queue: null, choice: {},
-  tail: { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "그 e2e도 봐 줘" } }, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "상태를 기다리게 바꾸는 중이에요" } }], parts: {}, sessions: {} },
+  tail: { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "그 e2e도 봐 줘" } }, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "상태를 기다리게 바꾸는 중이에요" } }], parts: {}, sessions: {} }, newer: "loading", leftover: null,
 };
 const row = (sleep: AgentSleep | null) => ({ id: "row", pane_id: "w1:p2", device_id: "mac", agent_kind: "codex", sleep, state: { working: false, asking: false } }) as unknown as AgentRow;
 
@@ -53,7 +53,7 @@ it("draws a sleeping agent's conversation dimmed with Wake agent in its middle a
     events.push({ kind: event.kind, payload: event.payload });
     return true;
   });
-  useShellStore.setState({ connection: "live", agents: [row({ state: "sleeping", since_unix_ms: 0, progress: "e2e 기다리는 방식 바꾸는 중" })], sessionThread: section, sessionThreadHistory: { generation: 1, pages: [] } });
+  useShellStore.setState({ connection: "live", agents: [row({ state: "sleeping", since_unix_ms: 0, progress: "e2e 기다리는 방식 바꾸는 중", reason: null })], sessionThread: section, sessionThreadHistory: { generation: 1, pages: [] } });
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -81,11 +81,11 @@ it("shows the card of a session a letter names on a dwell in a tab's conversatio
   const card: DeskJob = {
     id: "pane:w1:p3", agent_id: null, pane_id: "w1:p3", title: "notes-helper", agent_kind: "codex", project: { workspace_id: "w", label: "herdr-ide" }, location: { kind: "worktree", label: "notes" },
     state: "open", activity: "working", queue_position: null, now: "노트 정리하는 중", plan: null, question: null, summary: null, pull_requests: [], outputs: [],
-    joined: false, reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
+    joined: false, reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], outputs_more: false, thread: null, bot: null,
   };
   const helper = { ...row(null), id: "helper", pane_id: "w1:p3", identity_label: "notes-helper" } as AgentRow;
   const letter = { sessionUpdate: "tool_call", toolCallId: "l1", kind: "execute", title: "hide letter send agent-7 --kind request", status: "completed", rawInput: { command: "hide letter send agent-7 --kind request" } };
-  const thread: SessionThreadSection = { ...section, tail: { ...section.tail!, updates: [...section.tail!.updates, letter], parts: { l1: { kind: "letter", to: "agent-7", body: "노트 정리해 줘" } }, sessions: { "agent-7": { pane_id: "w1:p3", machine: "mac" } } } };
+  const thread: SessionThreadSection = { ...section, tail: { ...section.tail!, updates: [...section.tail!.updates, letter], parts: { l1: { kind: "letter", to: "agent-7", body: "노트 정리해 줘", letter_kind: null, reply_to: null } }, sessions: { "agent-7": { pane_id: "w1:p3", machine: "mac" } } } };
   useShellStore.setState({ connection: "live", agents: [row(null), helper], deskJobs: null, sessionCards: { cards: [card] }, sessionThread: thread, sessionThreadHistory: { generation: 1, pages: [] } });
   const container = document.createElement("div");
   document.body.append(container);
@@ -93,9 +93,18 @@ it("shows the card of a session a letter names on a dwell in a tab's conversatio
   mounted.push(root);
   await act(async () => root.render(<TooltipProvider><PaneConversation paneId="w1:p2" actions={createActions(() => true)} /></TooltipProvider>));
   await laidOut();
+  // The finished turn's steps stand folded in one line over its answer (frame dqk_SRhC8M ③); opened, the letter is one.
+  await act(async () => container.querySelector<HTMLElement>('[data-conversation-turn-trail="folded"] button')!.click());
+  await laidOut();
 
   const name = container.querySelector<HTMLElement>('[data-desk-session-chip="notes-helper"]');
   expect(name).not.toBeNull();
+  // The pane's conversation draws its letter with the shared rail letter (operator 2026-12-05), the same part as beside Desk
+  // and in a bot's thread: the name bright, no arrow, a step apart.
+  const node = name!.closest<HTMLElement>("[data-conversation-letter]")!;
+  expect(node.dataset.railApart).toBe("true");
+  expect(node.querySelector("[data-letter-peer]")?.className).toContain("text-subtle-foreground");
+  expect(node.textContent).toBe("notes-helper·Letter노트 정리해 줘");
   await act(async () => name!.focus());
   expect(document.querySelector('[data-desk-session-card="w1:p3"]')?.textContent).toContain("노트 정리하는 중");
 });

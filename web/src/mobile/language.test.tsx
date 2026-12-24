@@ -54,27 +54,27 @@ describe("the phone's language", () => {
     browserLanguage = "ja-JP";
     await choose("ko");
     await mount();
-    expect(translate("mobile.group.done")).toBe("읽을 것");
+    expect(translate("taskLens.group.done")).toBe("읽을 것");
     expect(document.documentElement.lang).toBe("ko");
   });
 
   it("follows the phone's language while no choice exists, and again when it changes", async () => {
     browserLanguage = "ja-JP";
     await mount();
-    expect(translate("mobile.group.done")).toBe("未読");
+    expect(translate("taskLens.group.done")).toBe("未読");
     browserLanguage = "zh-Hans-CN";
     await act(async () => window.dispatchEvent(new Event("languagechange")));
-    expect(translate("mobile.group.done")).toBe("待读");
+    expect(translate("taskLens.group.done")).toBe("待读");
     expect(document.documentElement.lang).toBe("zh-CN");
   });
 
   it("shows English for an unsupported phone language and for an unknown stored choice", async () => {
     browserLanguage = "fr-FR";
     await mount();
-    expect(translate("mobile.group.done")).toBe("Unread");
+    expect(translate("taskLens.group.done")).toBe("Unread");
     browserLanguage = "ko-KR";
     await choose("fr");
-    expect(translate("mobile.group.done")).toBe("Unread");
+    expect(translate("taskLens.group.done")).toBe("Unread");
   });
 
   it("keeps the language and color theme the last agents frame carried", () => {
@@ -90,7 +90,7 @@ describe("the phone's language", () => {
   it("gives the service worker the notification words on load and on each language change", async () => {
     await choose("ko");
     await mount();
-    await vi.waitFor(() => expect(postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ type: "words", words: { needs_you: "내 차례", done: "읽을 것", observer_unconfirmed: "관찰자가 경고를 확인하지 않았어요", letter_undelivered: "편지가 전달되지 않았어요", status_question: "확인할 것", status_approval: "승인", status_error: "막힘", status_done: "끝남", subject_plan_review: "작업 단계 검토 · {{count}}단계" } }));
+    await vi.waitFor(() => expect(postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ type: "words", words: { needs_you: "내 차례", done: "읽을 것", notice_batch_title: "내 차례 {{count}}건", notice_batch_body: "{{first}} 외 {{rest}}건", observer_unconfirmed: "관찰자가 경고를 확인하지 않았어요", letter_undelivered: "편지가 전달되지 않았어요", status_question: "확인할 것", status_approval: "승인", status_error: "막힘", status_done: "끝남", subject_plan_review: "작업 단계 검토 · {{count}}단계" } }));
     await choose("ja");
     await vi.waitFor(() => expect(postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ type: "words", words: { needs_you: "自分の番", done: "未読", observer_unconfirmed: "オブザーバーが警告を確認していません", letter_undelivered: "レターが届いていません", status_question: "確認すること", status_approval: "承認", status_error: "ブロック", status_done: "完了", subject_plan_review: "作業ステップのレビュー · {{count}}ステップ" } }));
     await choose(null);

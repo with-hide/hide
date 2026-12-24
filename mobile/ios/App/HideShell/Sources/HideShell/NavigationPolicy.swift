@@ -17,9 +17,11 @@ public final class NavigationPolicy: NSObject, WKNavigationDelegate, WKUIDelegat
         self.origin = origin
     }
 
-    /// True when `url` may be opened outside the app, which only `https` may.
-    public func opensOutside(_ url: URL?) -> Bool {
-        url?.scheme?.lowercased() == "https"
+    /// True when `url` may be opened outside the app's page, in the phone's browser or in `HideApp.openWeb`'s view:
+    /// only an `https` address that names a host may.
+    public static func opensOutside(_ url: URL?) -> Bool {
+        guard let url, let host = url.host, !host.isEmpty else { return false }
+        return url.scheme?.lowercased() == "https"
     }
 
     /// True when a navigation to `url` may go on to Capacitor's own delegate.
@@ -28,7 +30,7 @@ public final class NavigationPolicy: NSObject, WKNavigationDelegate, WKUIDelegat
         if scheme == origin.scheme { return url.host == origin.host }
         // `about:blank` and `blob:` frames the page makes of itself stay inside it.
         if scheme == "about" || scheme == "blob" { return true }
-        return opensOutside(url)
+        return Self.opensOutside(url)
     }
 
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -45,7 +47,7 @@ public final class NavigationPolicy: NSObject, WKNavigationDelegate, WKUIDelegat
 
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard opensOutside(navigationAction.request.url) else { return nil }
+        guard Self.opensOutside(navigationAction.request.url) else { return nil }
         return inner.webView?(webView, createWebViewWith: configuration, for: navigationAction, windowFeatures: windowFeatures) ?? nil
     }
 

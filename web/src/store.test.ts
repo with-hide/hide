@@ -1,8 +1,8 @@
-import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { EditorDocumentSnapshot } from "./snapshot";
 import { DIAGNOSTIC_CAP, LISTING_CAP, useShellStore } from "./store";
+import { blankWorkspace } from "./blankRows";
 
 describe("snapshot merge", () => {
   beforeEach(() => {
@@ -29,7 +29,7 @@ describe("snapshot merge", () => {
   it("keeps a thread's kept pages while only its live page moves", () => {
     const store = useShellStore.getState();
     const page = (text: string) => ({ record: "r1", start: 0, updates: [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }], parts: {}, sessions: {} });
-    const thread = (tail: string) => ({ generation: 1, state: "ready" as const, pane_id: "w1:p1", machine: "mac", failure: null, pane: "same" as const, connected: true, has_older: false, older: "idle" as const, tail: page(tail), input: null, queue: null, choice: {} });
+    const thread = (tail: string) => ({ generation: 1, state: "ready" as const, pane_id: "w1:p1", machine: "mac", failure: null, pane: "same" as const, connected: true, has_older: false, older: "idle" as const, newer: "idle" as const, detached: false, tail: page(tail), input: null, queue: null, leftover: null, choice: {} });
     store.applyFrame({ type: "snapshot", payload: { revision: 1, rest: {}, session_thread: thread("하나"), session_thread_history: { generation: 1, pages: [page("처음")] } } });
     const kept = useShellStore.getState().sessionThreadHistory;
     store.applyFrame({ type: "delta", payload: { revision: 2, session_thread: thread("둘") } });
@@ -77,7 +77,7 @@ describe("snapshot merge", () => {
     const store = useShellStore.getState();
     store.applyFrame({ type: "snapshot", payload: { revision: 1, rest: {} } });
     store.applyFrame({ type: "delta", payload: { revision: 2 } });
-    store.applyFrame({ type: "delta", payload: { revision: 3, rest: { focused: { pane_id: "p2" } } } });
+    store.applyFrame({ type: "delta", payload: { revision: 3, rest: { focused: { pane_id: "p2", surface: "terminal" } } } });
     expect(useShellStore.getState().viewGeneration).toBe(1);
     store.applyFrame({ type: "snapshot", payload: { revision: 4, rest: {} } });
     expect(useShellStore.getState().viewGeneration).toBe(2);
@@ -85,10 +85,10 @@ describe("snapshot merge", () => {
 
   it("drops the front Workspace's view when a delta no longer carries one", () => {
     const store = useShellStore.getState();
-    const view = { device_id: "local", path: "/h/hide", open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: "explorer", document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
+    const view = { device_id: "local", path: "/h/hide", open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: "changes", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
     store.applyFrame({ type: "snapshot", payload: { revision: 1, rest: { workspace_view: view } as never } });
     expect(useShellStore.getState().rest?.workspace_view?.path).toBe("/h/hide");
-    store.applyFrame({ type: "delta", payload: { revision: 2, rest: { focused: { pane_id: "p2" } } } });
+    store.applyFrame({ type: "delta", payload: { revision: 2, rest: { focused: { pane_id: "p2", surface: "terminal" } } } });
     expect(useShellStore.getState().rest?.workspace_view).toBeUndefined();
   });
 
@@ -153,8 +153,8 @@ describe("snapshot merge", () => {
               }),
             ],
           },
-          focused: { pane_id: "p1" },
-          status: { engine: { state: "unconfigured" } },
+          focused: { pane_id: "p1", surface: "terminal" },
+          status: { engine: { state: "unconfigured", message: null } },
         },
       },
     });
@@ -189,7 +189,6 @@ describe("snapshot merge", () => {
       },
     });
     const state = useShellStore.getState();
-    expect(state.agents[0]?.unknown).toBe(true);
     // A state Hide cannot read draws no mark rather than a turn mark (status-marks B16).
     expect(state.agents[0]?.mark).toBe("unknown");
     expect(state.diagnostics[0]).toContain("brand_new");
@@ -240,7 +239,7 @@ describe("snapshot merge", () => {
   });
 
   it("keeps untouched workspace rows by reference across a delta", () => {
-    const workspace = { agent_scope: emptyScope(),
+    const workspace = { ...blankWorkspace(),
       id: "w1",
       label: "hide",
       path: "/h/hide",
@@ -263,7 +262,7 @@ describe("snapshot merge", () => {
         revision: 2,
         rest: {
           navigator: {
-            workspaces: [{ ...workspace }],
+            workspaces: [{ ...blankWorkspace(), ...workspace }],
             agents: [
               legacyAgentRow({
                 id: "a",
@@ -412,7 +411,7 @@ describe("the documents section", () => {
     const store = useShellStore.getState();
     store.applyFrame({ type: "snapshot", payload: { rest: {}, documents: { visible: ["a"], changed: [{ tab_id: "a", document: doc("/a", "1") }] } } });
     const before = useShellStore.getState().documents;
-    store.applyFrame({ type: "delta", payload: { revision: 2, changes: null, rest: { focused: { pane_id: "p2" } } } });
+    store.applyFrame({ type: "delta", payload: { revision: 2, changes: null, rest: { focused: { pane_id: "p2", surface: "terminal" } } } });
     expect(useShellStore.getState().documents).toBe(before);
     store.applyFrame({ type: "delta", payload: { documents: { visible: ["a"], changed: [] } } });
     expect(useShellStore.getState().documents).toBe(before);

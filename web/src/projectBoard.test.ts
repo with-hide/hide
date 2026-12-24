@@ -6,15 +6,16 @@ import { emptyScope } from "../test/legacyAgentScope";
 import { describe, expect, it } from "vitest";
 import { checkoutAgentRows, issueDate, layerDependencies, stageOf } from "./projectBoard";
 import type { AgentRow, Checkout, PrState, PullRequest, Workspace } from "./snapshot";
+import { blankCheckout } from "./blankRows";
 
 function pr(badge: PullRequest["badge"], checks: PullRequest["checks"] = "unknown", draft = false, state: PrState = "pending"): PullRequest {
-  return { number: 7, title: "PR", url: "https://github.com/acme/project/pull/7", badge, review: null, is_draft: draft, checks, state: badge === "merged" || badge === "closed" ? badge : state };
+  return { number: 7, title: "PR", url: "https://github.com/acme/project/pull/7", badge, review: null, is_draft: draft, checks, state: badge === "merged" || badge === "closed" ? badge : state, closing_issues: [], head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null };
 }
 
 /** `merged` is work that landed (Git and the link record agree); `inBase` is only Git finding HEAD in the base, as a checkout with no commits of its own does. */
 function checkout(id: string, options: { changed?: number; ahead?: number; pr?: PullRequest; worktree?: boolean; panes?: string[]; merged?: boolean; inBase?: boolean; task?: string; closes?: string[]; behind?: number } = {}): Checkout {
   const worktree = options.worktree ?? true;
-  return { agent_scope: emptyScope(),
+  return { ...blankCheckout(), agent_scope: emptyScope(),
     id,
     workspace_id: "project",
     label: id,
@@ -32,7 +33,7 @@ function checkout(id: string, options: { changed?: number; ahead?: number; pr?: 
     closes_task_keys: options.closes ?? [],
     changed_file_count: options.changed ?? 0,
     ahead: options.ahead ?? 0,
-    tabs: [{ id: `${id}:tab`, workspace_id: "project", checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: (options.panes ?? []).map((pane) => ({ id: pane })) as never }],
+    tabs: [{ id: `${id}:tab`, workspace_id: "project", checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: (options.panes ?? []).map((pane) => ({ id: pane })) as never, sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null }],
     active_tab_id: `${id}:tab`,
     strip: [],
     next_tab_label: "Tab 2",

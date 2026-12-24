@@ -206,6 +206,9 @@ impl StateFacts {
             pending,
         } = self;
         let resting = matches!(life, Some(Life::Asleep | Life::Closed | Life::Ended));
+        // The conversation runs on in the agent's background session, which
+        // Hide does not read: the pane's row is what the pane shows, not it.
+        let unknown = unknown || life == Some(Life::Background);
         let activity = match &row {
             _ if resting => Activity::Stopped,
             Some(row) if !unknown => match row.turn.phase {
@@ -318,7 +321,7 @@ fn waiting(
         );
         return Some(waiting);
     }
-    if let Some(subject) = &row.ask_subject {
+    if let Some(subject) = row.ask_subject.as_ref().filter(|subject| subject.is_laid()) {
         let mut waiting = match subject {
             AskSubject::PlanReview { .. } => Waiting::on(WaitCause::PlanReview, None, None),
             AskSubject::MissionDecision { line, .. } => {
@@ -349,6 +352,15 @@ fn waiting(
                 waiting.text = Some(line.chars().take(TEXT_CHARS).collect());
                 waiting
             }
+            // A screen only a person ends: the demand it holds, owned as
+            // the row's own ask is, worded by what stopped it.
+            AskSubject::Screen { asks } => {
+                let cause = demand().unwrap_or(WaitCause::Approval);
+                let on = parent.filter(|_| row.delegated).unwrap_or(OPERATOR);
+                let mut waiting = Waiting::on(cause, Some(on), row.changed_at_unix_ms);
+                waiting.text = Some(asks.name().to_owned());
+                return Some(waiting);
+            }
             AskSubject::HumanTurn { place, kind, .. } => {
                 let mut waiting = Waiting::on(WaitCause::HumanTurn, None, None);
                 waiting.text = Some(
@@ -359,6 +371,9 @@ fn waiting(
                 );
                 waiting
             }
+            // Not laid (the filter above), so the row's own question below
+            // is its wait; the arm keeps the match whole.
+            AskSubject::ChildUnanswered { .. } => Waiting::on(WaitCause::Question, None, None),
         };
         waiting.on = Some(OPERATOR.to_owned());
         waiting.since_unix_ms = row.laid_since_unix_ms;
@@ -569,7 +584,6 @@ mod tests {
             cause: crate::agent_state::escalation::Cause::Draft,
             letter_id: Some("letter-9".into()),
             since_unix_ms: Some(3),
-            human_notice: false,
         });
         let raised = waiting(raised).unwrap();
         assert_eq!(

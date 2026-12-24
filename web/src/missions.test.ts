@@ -1,63 +1,70 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, heldNodes, safetyNetLine, safetyNetUnsettledText, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
+import { heldLettersText, heldReasonText, missionPullCard, namesRepositories, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionRepo, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
-import { kindWord } from "./missionLine";
-import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark, turnCount } from "./missionList";
-import { missionEntries } from "./mobile/missionModel";
-import type { PhoneMission } from "./mobile/protocol";
+import { kindWord, lineNode } from "./missionLine";
+import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark } from "./missionList";
+import { missionEntries, phoneLineNode, phoneSteps } from "./mobile/missionModel";
+import type { Notices } from "./notices";
+import { notice } from "../test/notices";
+import type { PhoneMission, PhoneMissionNode } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
-import { MISSION_ATTENTION_REASONS, type AgentRow, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
+import { MISSION_ATTENTION_REASONS, type AgentRow, type MissionNodePr, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
+import type { MissionBlocked, MissionEventKind, MissionFixReason, MissionHideAction, MissionLandingAction, MissionLettersHeldFor, MissionMergeBy, MissionMergeStep, MissionNodeKind, MissionNodeStatus, MissionOperatorAction, MissionScope, MissionStatus, MissionStrength, MissionWarningKind } from "./snapshot";
+import { wireWords } from "../test/wireWords";
+import { blankMission, blankMissionNode } from "./blankRows";
+
+/** The core's notice list holding the missions `ids` ask of the operator: whether a mission stands in 내 차례 is the list's (mission-135). */
+function held(...ids: string[]): Pick<Notices, "items"> {
+  return { items: ids.map((id) => notice("mission_ask", { kind: "mission", device: "local", id }, "needs_you")) };
+}
 
 // What the map and the Conductor row read from a mission (PRD
 // software-factory-conductor B14-B21, B44, B46): the core decides every value,
 // so these pin how it is found, counted and worded.
 
 const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
-const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8"));
 
 function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
-  return { key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 function mission(id: string, extra: Partial<Mission> = {}): Mission {
-  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 const rest = (items: Mission[]) => ({ missions: { items } }) as unknown as SnapshotRest;
 
 describe("the wire values", () => {
   it("words every node status, kind, block, scope and verification strength the core sends", () => {
-    for (const status of contract.mission_node_status) expect(english).toHaveProperty(`mission.status.${status}`);
-    for (const kind of contract.mission_node_kind) expect(english).toHaveProperty(kindWord(kind));
-    for (const blocked of contract.mission_blocked) expect(nodeLine(node("n", { blocked }), t)).toMatch(/^Waiting · earlier node/);
-    for (const scope of contract.mission_scope) expect(english).toHaveProperty(`mission.scope.${scope}`);
-    expect(STRENGTHS).toEqual(contract.mission_strength);
-    for (const strength of contract.mission_strength) expect(english).toHaveProperty(`mission.strength.${strength}`);
-    for (const status of contract.mission_status) expect(chipWords(mission("m", { status })).key).toMatch(/^mission\.chip/);
-    for (const kind of contract.mission_warning_kind) expect(english).toHaveProperty(`mission.warning.${kind}.short`);
+    for (const status of wireWords<MissionNodeStatus>("MissionNodeStatus")) expect(english).toHaveProperty(`mission.status.${status}`);
+    for (const kind of wireWords<MissionNodeKind>("MissionNodeKind")) expect(english).toHaveProperty(kindWord(kind));
+    for (const blocked of wireWords<MissionBlocked>("MissionBlocked")) expect(nodeLine(node("n", { blocked }), t)).toMatch(/^Waiting · earlier node/);
+    for (const scope of wireWords<MissionScope>("MissionScope")) expect(english).toHaveProperty(`mission.scope.${scope}`);
+    expect([...STRENGTHS].sort()).toEqual(wireWords("MissionStrength").sort());
+    for (const strength of wireWords<MissionStrength>("MissionStrength")) expect(english).toHaveProperty(`mission.strength.${strength}`);
+    for (const status of wireWords<MissionStatus>("MissionStatus")) expect(chipWords(mission("m", { status })).key).toMatch(/^mission\.chip/);
+    for (const kind of wireWords<MissionWarningKind>("MissionWarningKind")) expect(english).toHaveProperty(`mission.warning.${kind}.short`);
     // Who merges and where that stands (PRD mission-destination D-45): only `due` is the operator's turn.
-    for (const by of contract.mission_merge_by) expect(["operator", "conductor"]).toContain(by);
-    for (const state of contract.mission_merge_step) {
-      const n = node("n", { status: "done", pr: 1, landing: { state: "left", action: "merge" }, merge: { by: "operator", why: "w", state } });
+    for (const by of wireWords<MissionMergeBy>("MissionMergeBy")) expect(["operator", "conductor"]).toContain(by);
+    for (const state of wireWords<MissionMergeStep>("MissionMergeStep")) {
+      const n = node("n", { status: "done", pr: 1, landing: { state: "left", action: "merge" }, merge: { by: "operator", why: "w", state, prs: [], pulls: [] } });
       expect(turnItems(mission("m", { nodes: [n], landing_order: ["n"] }), () => null).length).toBe(state === "due" ? 1 : 0);
     }
-    for (const action of contract.mission_landing_action) {
+    for (const action of wireWords<MissionLandingAction>("MissionLandingAction")) {
       expect(english).toHaveProperty(`mission.landing.${action}`);
       expect(landingLeft(node("n", { status: "done", landing: { state: "left", action } }))).toBe(action);
     }
     // Every landing state and proof the core writes reads as what it says: only `left` tags the card, only `landed` is in main.
-    for (const state of contract.mission_landing_state as MissionLanding["state"][]) {
+    for (const state of wireWords<MissionLanding["state"]>("MissionLanding", "state")) {
       const landing: MissionLanding = state === "landed" ? { state, proof: { by: "merged" } } : { state, action: "merge" };
       const n = node("n", { status: "done", pr: 1, landing });
       expect([nodeLanded(n), landingLeft(n)]).toEqual([state === "landed", state === "left" ? "merge" : null]);
     }
     const proofs: Record<string, { by: "merged" } | { by: "in_main"; commit: string } | { by: "outside" }> = { merged: { by: "merged" }, in_main: { by: "in_main", commit: "abc1234def" }, outside: { by: "outside" } };
-    for (const by of contract.mission_landing_proof as string[]) {
+    for (const by of wireWords("LandingProof", "by")) {
       const proof = proofs[by];
       expect(proof).toBeDefined();
       const n = node("n", { status: "done", kind: by === "outside" ? "wait" : "change", commit: "recorded1", landing: { state: "landed", proof: proof! } });
@@ -110,8 +117,8 @@ describe("the numbers and words", () => {
     const launch = (launch_model: string | null, launch_effort: string | null) => ({ device_id: "mac", pane_id: "p9", session_digest: "d", launch_model, launch_effort });
     // Before Hide recorded a launch: the plan's words, marked planned; `auto` for an effort the Conductor chooses; never the agent.
     expect(runWords(null, plan, words)).toEqual({ words: "gpt-6-astra·high", planned: true, profile: null });
-    expect(runWords(null, { model: "opus", effort_auto: true }, words)).toEqual({ words: "opus·auto", planned: true, profile: null });
-    expect(runWords(null, {}, words)).toBeNull();
+    expect(runWords(null, { model: "opus", effort_auto: true, effort: null }, words)).toEqual({ words: "opus·auto", planned: true, profile: null });
+    expect(runWords(null, { model: null, effort: null, effort_auto: false }, words)).toBeNull();
     expect(runWords(null, null, words)).toBeNull();
     // A launch speaks alone: its effort over a different planned one, its model over the plan's.
     expect(runWords(launch("gpt-6-sol", "low"), plan, words)).toEqual({ words: "gpt-6-sol·low", planned: false, profile: null });
@@ -126,11 +133,11 @@ describe("the numbers and words", () => {
     const words = { auto: "auto", defaultModel: "default model" };
     const launch = (profile: string | null, launch_model: string | null) => ({ launch_model, launch_effort: null, profile });
     expect(runWords(launch("work", "opus"), null, words)).toEqual({ words: "work · opus", planned: false, profile: "work" });
-    expect(runWords(launch("work", null), { model: "opus" }, words)).toEqual({ words: "work · default model", planned: false, profile: "work" });
+    expect(runWords(launch("work", null), { model: "opus", effort: null, effort_auto: false }, words)).toEqual({ words: "work · default model", planned: false, profile: "work" });
     expect(runWords(launch(null, "opus"), null, words)).toEqual({ words: "opus", planned: false, profile: null });
     // A planned item reads as a launched one does, marked planned.
-    expect(runWords(null, { model: "deepseek-v4", effort: "high", profileName: "gateway" }, words)).toEqual({ words: "gateway · deepseek-v4·high", planned: true, profile: "gateway" });
-    expect(runWords(null, { profileName: "gateway" }, words)).toEqual({ words: "gateway", planned: true, profile: "gateway" });
+    expect(runWords(null, { model: "deepseek-v4", effort: "high", profileName: "gateway", effort_auto: false }, words)).toEqual({ words: "gateway · deepseek-v4·high", planned: true, profile: "gateway" });
+    expect(runWords(null, { profileName: "gateway", model: null, effort: null, effort_auto: false }, words)).toEqual({ words: "gateway", planned: true, profile: "gateway" });
   });
 
   it("reads an item's profile by its name now and its models by the names its own list shows, else as passed (agent-profiles-phase2 B12, B23)", () => {
@@ -183,7 +190,7 @@ describe("a takeover", () => {
 describe("the Conductor pane's chip (PRD mission-pane-chip B2, B10)", () => {
   const planned = [node("a", { status: "done" }), node("b", { status: "working" }), node("c", { status: "dropped" })];
   it("reads 계획 중 before the first plan, 미션 n/m once planned or running, keeps its progress while a decision waits, and each end in its word", () => {
-    const words = (extra: Partial<Mission>) => { const w = paneChipWords(mission("m", extra)); return [w.state, t(w.key), w.counts]; };
+    const words = (extra: Partial<Mission>) => { const w = paneChipWords(mission("m", extra), true); return [w.state, t(w.key), w.counts]; };
     expect(words({ status: "planning" })).toEqual(["planning", "Planning", null]);
     expect(words({ status: "planning", nodes: planned })).toEqual(["running", "Mission", "1/2"]);
     expect(words({ status: "running", nodes: planned })).toEqual(["running", "Mission", "1/2"]);
@@ -214,7 +221,7 @@ describe("the Conductor pane's chip (PRD mission-pane-chip B2, B10)", () => {
   });
 });
 
-const raised = (to: "conductor" | "operator", reason: MissionAttention["reason"] = "worker_ended", pr: number | null = null): MissionAttention => ({ reason, pr, to, since_unix_ms: 10, choices: ["leave", "drop"] });
+const raised = (to: "conductor" | "operator", reason: MissionAttention["reason"] = "worker_ended", pr: number | null = null): MissionAttention => ({ reason, pr, to, since_unix_ms: 10, choices: ["leave", "drop"], unmet_nodes: 0 });
 
 describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () => {
   it("reads each status as waiting, in progress or done, a node raised to the operator in the decision colour and one raised to the Conductor in grey, a blocked node waiting and a cancelled mission's unfinished node cancelled", () => {
@@ -234,6 +241,16 @@ describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () =>
     expect(missionCells(m)).toEqual(["working", "done", "hold", "waiting"]);
   });
 
+  it("draws a wait node still waiting as a grey cell, as the mission page's head does, and a met one green, the count unchanged (operator decision 2026-12-04, option 가)", () => {
+    const m = mission("m", { status: "running", nodes: [node("ours", { status: "done" }), node("met", { kind: "wait", status: "done", depends_on: ["ours"] }), node("m128", { kind: "wait", status: "working" }), node("next", { depends_on: ["m128"] })] });
+    expect(missionCells(m)).toEqual(["done", "waiting", "done", "waiting"]);
+    expect(missionHeadCells(m)).toEqual(["done", "external", "done", "waiting"]);
+    expect(TONE_FILL.waiting).toBe(HEAD_FILL.external);
+    expect(missionCounts(m)).toEqual({ done: 2, total: 4, dropped: 0 });
+    // With only waits open no one works the mission: nothing reads as worked, and nothing reads as stopped either.
+    expect([missionStalled(m), missionTone(m, true)]).toEqual([false, "working"]);
+  });
+
   it("draws the mission page's head cells as its cards: finished work one green whether or not it reached main, an outside node waiting (PRD mission-map-git-criteria B26)", () => {
     const m = mission("m", { nodes: [node("spec", { status: "done", kind: "general", preset: "research", delivery: null }), node("api", { status: "done", pr: 3, pr_state: "merged" }), node("ui", { status: "done", pr: 4, pr_state: "mergeable", depends_on: ["api"] }), node("out", { kind: "wait", delivery: null, external: { pr: 9 } }), node("old", { status: "dropped" })] });
     expect(missionHeadCells(m)).toEqual(["done", "done", "external", "done"]);
@@ -244,9 +261,9 @@ describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () =>
   });
 
   it("colours a mission's own chip by its decision, else its state", () => {
-    expect(missionTone(mission("m", { decision: "Which base?" }))).toBe("hold");
-    expect(missionTone(mission("m", { status: "done", decision: "stale ask" }))).toBe("done");
-    expect([missionTone(mission("m", { status: "planning" })), missionTone(mission("m", { status: "merge_wait" })), missionTone(mission("m", { status: "cancelled" }))]).toEqual(["waiting", "review", "cancelled"]);
+    expect(missionTone(mission("m", { decision: "Which base?" }), true)).toBe("hold");
+    expect(missionTone(mission("m", { status: "done", decision: "stale ask" }), true)).toBe("done");
+    expect([missionTone(mission("m", { status: "planning" }), true), missionTone(mission("m", { status: "merge_wait" }), true), missionTone(mission("m", { status: "cancelled" }), true)]).toEqual(["waiting", "review", "cancelled"]);
   });
 
   it("turns a running mission's chip to the stopped colour once a node stopped and none works, and keeps it working while one still moves (operator decision 2026-11-20)", () => {
@@ -257,7 +274,7 @@ describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () =>
       // A node resting on a review still moves; nothing stopped is not a stall.
       [node("a", { status: "working", work: { state: "waiting", on: { kind: "review" } } }), node("b", stopped)],
       [node("a", { status: "done" }), node("b")],
-    ].map((nodes) => missionTone(mission("m", { nodes })));
+    ].map((nodes) => missionTone(mission("m", { nodes }), true));
     expect(tones).toEqual(["working", "stopped", "working", "working"]);
   });
 });
@@ -322,7 +339,7 @@ describe("a first plan landing (PRD mission-pane-chip D-06, B12-B14)", () => {
 });
 
 const line = (key: string, kind: MissionCriterion["kind"], extra: Partial<MissionCriterion> = {}): MissionCriterion => ({ key, kind, state: "open", ...extra });
-const checker = (agent: string, state: MissionCriterion["state"] = "open", agent_id?: string) => ({ worker: { agent, model: null, effort: "high" }, state, ...(agent_id ? { agent_id } : {}) });
+const checker = (agent: string, state: MissionCriterion["state"] = "open", agent_id?: string) => ({ worker: { agent, model: null, effort: "high", effort_auto: false }, state, ...(agent_id ? { agent_id } : {}) });
 
 describe("a card's look (PRD mission-node-simple D-01, B1)", () => {
   it("draws each status as one of three shapes, finished work one look whether or not it reached main, and an outside node watching until main", () => {
@@ -505,9 +522,9 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
       node("conductor", { status: "working", attention: raised("conductor") }),
     ];
     const rows: Record<string, Partial<AgentRow>> = {
-      p2: { escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: 1, human_notice: true }, request: { verb: "blocked", verb_since_unix_ms: 1, line: "Login expired", end: "blocked", request: null, later_by: null, pull_requests: [] } },
+      p2: { escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: 1 }, request: { verb: "blocked", verb_since_unix_ms: 1, line: "Login expired", end: "blocked", request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [] } },
       // A blocked label its Conductor can handle stays on the card.
-      p3: { request: { verb: "blocked", verb_since_unix_ms: 1, line: "Needs a token", end: "blocked", request: null, later_by: null, pull_requests: [] } },
+      p3: { request: { verb: "blocked", verb_since_unix_ms: 1, line: "Needs a token", end: "blocked", request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [] } },
     };
     const row = (n: MissionNode) => workerEscalation(n.pane_id ? (rows[n.pane_id] as AgentRow | undefined) : null);
     const items = turnItems(mission("m", { decision: "Rail or slot?", nodes }), row);
@@ -527,7 +544,7 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
     const items = turnItems(mission("m", { nodes: [working] }), () => escalation);
     expect(items).toEqual([{ kind: "human_turn", node: working, human: { kind: "auth", place: "github.com/login" } }]);
     // The list stands the mission in its 내 차례 and words the row as the step does.
-    const entry = missionEntry(mission("m", { nodes: [working] }), () => escalation);
+    const entry = missionEntry(mission("m", { nodes: [working] }), () => escalation, held("m"));
     expect(entry.group).toBe("turn");
     expect(rowLineText(rowLine(entry.mission, entry.turn[0]!)!, ko)).toBe("API · 인증 · github.com/login");
     expect(holdReason(mission("m", { nodes: [working] }), working, () => escalation)).toEqual({ kind: "worker", escalation });
@@ -588,7 +605,7 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
 
 describe("a finished mission's results and the map's summary (PRD mission-tool B12, B19-B21)", () => {
   const pass = (key: string): MissionCriterion => ({ key, kind: "own", state: "pass" });
-  const checked = (state: MissionCriterion["state"], agent_id?: string): MissionCriterion => ({ key: "review", kind: "review", state, checkers: [{ worker: { agent: "codex" }, state, ...(agent_id ? { agent_id } : {}) }] });
+  const checked = (state: MissionCriterion["state"], agent_id?: string): MissionCriterion => ({ key: "review", kind: "review", state, checkers: [{ worker: { agent: "codex", model: null, effort: null, effort_auto: false }, state, ...(agent_id ? { agent_id } : {}) }] });
 
   it("counts each tile from the record, and leaves out a tile the record holds nothing for", () => {
     const done = mission("m", {
@@ -639,39 +656,128 @@ describe("a finished mission's results and the map's summary (PRD mission-tool B
 
 describe("a node that waits on someone, and what Hide did (PRD mission-node-simple B2-B5, B15-B20)", () => {
   it("words every raise, Hide action, operator choice and event the core sends", () => {
-    for (const reason of contract.mission_attention_reason as MissionAttention["reason"][]) {
+    for (const reason of wireWords<MissionAttentionReason>("MissionAttentionReason")) {
       const words = attentionWords(node("n", { attention: raised("operator", reason, 12) }), t);
       expect(words?.who).toBe("You");
       expect(words?.why).not.toMatch(/mission\.|\{\{/);
     }
-    for (const action of contract.mission_operator_action) expect(english).toHaveProperty(`mission.operator.${action}`);
-    for (const action of contract.mission_hide_action) expect(english).toHaveProperty(`mission.hide.${action}`);
-    for (const why of contract.mission_fix_reason) expect(english).toHaveProperty(`mission.fix.${why}`);
-    for (const kind of contract.mission_event_kind as MissionEvent["kind"][]) expect(eventWords({ at_unix_ms: 1, kind, node: "n" }, t).what).not.toBe("");
+    for (const action of wireWords<MissionOperatorAction>("MissionOperatorAction")) expect(english).toHaveProperty(`mission.operator.${action}`);
+    for (const action of wireWords<MissionHideAction>("MissionHideAction")) expect(english).toHaveProperty(`mission.hide.${action}`);
+    for (const why of wireWords<MissionFixReason>("MissionFixReason")) expect(english).toHaveProperty(`mission.fix.${why}`);
+    for (const kind of wireWords<MissionEventKind>("MissionEventKind")) expect(eventWords({ at_unix_ms: 1, kind, node: "n" }, t).what).not.toBe("");
+    // A thread Conductor's clear is kept as `answered` with no source, which an older build keeps: the map says withdrawn, never answered (PRD bot-thread-conductor D-09).
+    expect(eventWords({ at_unix_ms: 1, kind: "answered", node: "n", line: "main" }, t)).toEqual({ what: "Withdrawn", line: null });
+    expect(eventWords({ at_unix_ms: 1, kind: "answered", node: "n", source: "conversation" }, t).what).not.toBe("Withdrawn");
     expect(attentionWords(node("n", { attention: raised("conductor", "pr_closed", 12) }), t)).toEqual({ who: "Conductor's turn", why: "PR #12 closed without a merge" });
     expect(attentionWords(node("n"), t)).toBeNull();
+  });
+
+  it("keeps two repositories' pull requests of one number apart: their references, the merge turn and a raise each read their own repository's (PRD mission-multi-repo D-7, B-27)", () => {
+    const ref = (path: string, number: number) => ({ repository: { host: "github", authority: "github.com", path }, number, key: `github.com/${path}#${number}`, label: `#${number}`, url: `https://github.com/${path}/pull/${number}`, checks_url: "", files_url: "" });
+    const api = node("api", { status: "done", pr: 12, pr_state: "merged", pr_reference: ref("acme/be-a", 12), repos: [{ key: "be-a" }], prs: [{ number: 12, repo: "be-a", state: "merged", url: null, reference: ref("acme/be-a", 12) }], merge: { by: "operator", state: "merged", prs: [], pulls: [] } });
+    const login = node("login", { status: "done", pr: 12, pr_state: "mergeable", pr_reference: ref("acme/fe-a", 12), repos: [{ key: "fe-a" }], prs: [{ number: 12, repo: "fe-a", state: "mergeable", url: null, reference: ref("acme/fe-a", 12) }], merge: { by: "operator", why: "release", state: "due", prs: [12], pulls: [{ repo: "fe-a", number: 12 }] }, attention: { ...raised("conductor", "pr_closed", 12), repo: "fe-a" } });
+    const pulls = pullRefs([api, login]);
+    expect(missionPull(12, pulls, "be-a").reference?.repository.path).toBe("acme/be-a");
+    expect(missionPull(12, pulls, "fe-a").reference?.repository.path).toBe("acme/fe-a");
+    // The operator's merge turn names fe-a's #12 alone, with its state; be-a's merged one is not in it.
+    expect(mergePull(login)).toEqual({ number: 12, repo: "fe-a", state: "mergeable", reference: ref("acme/fe-a", 12), more: 0 });
+    expect(mergePull(api)).toMatchObject({ number: null, more: 0 });
+    // A raise reads its pull request in its own repository's reference.
+    expect(attentionPr(login, login.attention!, null)).toEqual({ number: 12, repo: "fe-a", state: "mergeable", reference: ref("acme/fe-a", 12) });
+    // A raise naming no pull request of its own is about its node's, in its node's repository.
+    expect([attentionRepo(login, login.attention!), attentionRepo(login, { pr: null, repo: "be-a" })]).toEqual(["fe-a", "fe-a"]);
+    // An event names its node's repository's pull request.
+    expect(eventWords({ at_unix_ms: 1, kind: "pr_merged", node: "api", pr: 12 }, t, pulls).what).toContain("#12");
+    // A card opens in the project of its repository, and none for a repository no project row holds; an older core's in the home's.
+    const both = mission("m", { repos: [{ key: "shop", label: "shop", root: "/shop", git: false, worked: false }, { key: "be-a", label: "be-a", root: "/shop/be-a", git: true, workspace_id: "w-be", worked: true }, { key: "fe-a", label: "fe-a", root: "/shop/fe-a", git: true, worked: true }] });
+    expect([repoWorkspace(both, "be-a"), repoWorkspace(both, "fe-a"), repoWorkspace(mission("old"), "")]).toEqual(["w-be", null, "w"]);
+    // A core before repositories names none: one mission repository, keyed by number as before.
+    const old = node("n", { pr: 7, pr_reference: ref("acme/app", 7) });
+    expect(missionPull(7, pullRefs([old]), nodeRepo(old)).reference?.number).toBe(7);
+    expect(mergePull(node("n", { pr: 7, merge: { by: "operator", state: "due", prs: [7], pulls: [{ repo: "", number: 7 }] } }))).toMatchObject({ number: 7, repo: "" });
+  });
+
+  it("names each pull request's repository in a mission's event and raise texts once its nodes work in two repositories, and reads as before in one (PRD mission-multi-repo B-7)", () => {
+    const ref = (path: string, number: number) => ({ repository: { host: "github", authority: "github.com", path }, number, key: `github.com/${path}#${number}`, label: `#${number}`, url: "", checks_url: "", files_url: "" });
+    const api = node("api", { pr: 12, pr_reference: ref("acme/be-a", 12), repos: [{ key: "be-a" }] });
+    const login = node("login", { pr: 12, pr_reference: ref("acme/fe-a", 12), repos: [{ key: "fe-a" }], attention: { ...raised("conductor", "pr_closed", 12), repo: "fe-a" } });
+    const two = pullRefs([api, login]);
+    expect(namesRepositories([api, login])).toBe(true);
+    expect(eventWords({ at_unix_ms: 1, kind: "pr_opened", node: "api", pr: 12 }, t, two).what).toBe("be-a #12 opened");
+    expect(eventWords({ at_unix_ms: 1, kind: "pr_merged", node: "login", pr: 12, repo: "fe-a" }, t, two).what).toBe("fe-a #12 merged");
+    expect(attentionWords(login, t, two)?.why).toBe("fe-a #12 closed without a merge");
+    // A node alone does not know its mission: the caller hands the mission's rule.
+    expect(attentionWords(login, t)?.why).toBe("PR #12 closed without a merge");
+    // One repository, and an older core that names none: the words of before.
+    const one = node("docs", { pr: 3, pr_reference: ref("acme/be-a", 3), repos: [{ key: "be-a" }] });
+    expect(namesRepositories([api, one])).toBe(false);
+    expect(eventWords({ at_unix_ms: 1, kind: "pr_opened", node: "api", pr: 12 }, t, pullRefs([api, one])).what).toBe("PR #12 opened");
+    expect(namesRepositories([node("a"), node("b")])).toBe(false);
+  });
+
+  it("opens each of two repositories' #12 in its own repository's project by its own address (review S2)", () => {
+    const both = mission("m", { repos: [{ key: "shop", label: "shop", root: "/shop", git: false, worked: false }, { key: "be-a", label: "be-a", root: "/shop/be-a", git: true, workspace_id: "w-be", worked: true }, { key: "fe-a", label: "fe-a", root: "/shop/fe-a", git: true, worked: true }] });
+    const be = { number: 12, repo: "be-a", url: "https://github.com/acme/be-a/pull/12", reference: null };
+    const fe = { number: 12, repo: "fe-a", url: "https://github.com/acme/fe-a/pull/12", reference: null };
+    expect(missionPullCard(both, {}, be)).toEqual({ url: { workspace_id: "w-be", url: be.url, number: 12, reference: null } });
+    expect(missionPullCard(both, {}, fe)).toEqual({ url: { workspace_id: null, url: fe.url, number: 12, reference: null } });
+    // A pull request the core carries no repository for is its node's.
+    expect(missionPullCard(both, { repos: [{ key: "be-a" }] }, { ...fe, repo: undefined })).toMatchObject({ url: { workspace_id: "w-be" } });
+    // Out of the list, its reference's address still opens it in its repository.
+    const reference = { repository: { host: "github", authority: "github.com", path: "acme/fe-a" }, number: 12, key: "github.com/acme/fe-a#12", label: "#12", url: fe.url, checks_url: "", files_url: "" };
+    expect(missionPullCard(both, {}, { ...fe, url: null, reference })).toMatchObject({ url: { url: fe.url, workspace_id: null } });
+    // With no address, a number opens only in its own repository's project row: be-a's #12 in be-a's, fe-a's (no row) nowhere,
+    // never the home's #12 in its place; an older core's numbers are the home's.
+    expect(missionPullCard(both, {}, { ...be, url: null })).toEqual({ number: { workspace_id: "w-be", number: 12 } });
+    expect(missionPullCard(both, {}, { ...fe, url: null })).toBeNull();
+    expect(missionPullCard(mission("old"), {}, { number: 12, url: null, reference: null })).toEqual({ number: { workspace_id: "w", number: 12 } });
+  });
+
+  it("reads the state of the pull request a node is stacked on in its own repository, whichever node comes first, on the desktop and the phone (PRD mission-multi-repo S1, D-8)", () => {
+    const pr = (repo: string, number: number, state: MissionNodePr["state"]) => ({ number, repo, state, url: null, reference: null });
+    const beA = node("api", { pr: 12, pr_state: "merged", repos: [{ key: "be-a" }], prs: [pr("be-a", 12, "merged")] });
+    const feA = node("login", { pr: 12, pr_state: "mergeable", repos: [{ key: "fe-a" }], prs: [pr("fe-a", 12, "mergeable")] });
+    const above = node("form", { pr: 13, base_pr: 12, repos: [{ key: "fe-a" }], prs: [pr("fe-a", 13, "mergeable")] });
+    for (const nodes of [[beA, feA, above], [feA, beA, above]]) {
+      expect(lineNode(above, nodes).base_state).toBe("mergeable");
+      const phone = nodes.map((one) => ({ ...one, repos: [nodeRepo(one)] })) as unknown as PhoneMissionNode[];
+      expect(phoneLineNode(phone[2]!, phone).base_state).toBe("mergeable");
+    }
+  });
+
+  it("names a held node's pull request by its node's repository, and never counts the held cell as a repository of its own, on the desktop and the phone (PRD mission-multi-repo B-7)", () => {
+    const ref = (path: string, number: number) => ({ repository: { host: "github", authority: "github.com", path }, number, key: `github.com/${path}#${number}`, label: `#${number}`, url: "", checks_url: "", files_url: "" });
+    const held = { key: "fix", title: "Fix", reason: "pr_closed" as const, pr: 12, reference: ref("acme/shop", 12), since_unix_ms: 1 };
+    // One repository: the reason reads as before, on the desktop's nodes and on the phone's steps.
+    const shop = [node("fix", { pr: 12, pr_reference: ref("acme/shop", 12), repos: [{ key: "shop" }] }), node("docs", { repos: [{ key: "shop" }] })];
+    expect(heldReasonText(held, shop, t)).toBe("PR #12 closed without a merge");
+    const phone = { nodes: shop.map((one) => ({ ...one, repos: ["shop"], worker_agent: null, agent: null, escalation: null })) } as unknown as PhoneMission;
+    expect(heldReasonText(held, phoneSteps(phone), t)).toBe("PR #12 closed without a merge");
+    // Two: the held node's own repository names it.
+    const two = [node("api", { repos: [{ key: "be-a" }] }), node("fix", { pr: 12, pr_reference: ref("acme/fe-a", 12), repos: [{ key: "fe-a" }] })];
+    expect(heldReasonText({ ...held, reference: ref("acme/fe-a", 12) }, two, t)).toBe("fe-a #12 closed without a merge");
   });
 
   it("names a waited-on or stacked-on merge request of a gitlab.com project `MR !n` from the reference the core carries beside its number (D1)", () => {
     const ref = (number: number) => ({ repository: { host: "gitlab", authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: "", checks_url: "", files_url: "" });
     const outside = node("n", { kind: "wait", delivery: null, wait_target: { pr: 44 }, external: { pr: 44 }, outside: { reference: ref(44) }, attention: raised("conductor", "pr_closed", 44) });
     expect(attentionWords(outside, t)?.why).toBe("MR !44 closed without a merge");
-    expect(attentionPr(outside, outside.attention!, null)).toEqual({ number: 44, state: null, reference: ref(44) });
+    expect(attentionPr(outside, outside.attention!, null)).toEqual({ number: 44, repo: "", state: null, reference: ref(44) });
     // A failed CI wait names the merge request whose CI it waited on (PRD core-wait D-17).
     const checks = node("n", { kind: "wait", delivery: null, wait_target: { ci: 46 }, outside: { reference: ref(46) }, attention: raised("conductor", "ci_failed", 46) });
     expect(attentionWords(checks, t)?.why).toBe("CI failed on MR !46");
     const stacked = node("n", { pr: 45, base_pr: 40, base_reference: ref(40), attention: raised("conductor", "pr_closed", 40) });
     expect(attentionWords(stacked, t)?.why).toBe("MR !40 closed without a merge");
     // A raise in the node's record names it the same way.
-    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullsByNumber([outside])).line).toBe("MR !44 closed without a merge");
+    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullRefs([outside])).line).toBe("MR !44 closed without a merge");
     // An unplanned one no node holds: the raise and the held cell carry its reference.
     const unplanned = node("n", { pr: 45, attention: { ...raised("operator", "unplanned_pr", 50), reference: ref(50) } });
     expect(attentionWords(unplanned, t)?.why).toBe("Unplanned MR !50");
-    expect(attentionReasonText("unplanned_pr", 50, t, 0, pullsByNumber([{ attention: { pr: 50, reference: ref(50) } }]))).toBe("Unplanned MR !50");
+    expect(attentionReasonText("unplanned_pr", 50, t, 0, pullRefs([{ attention: { pr: 50, reference: ref(50) } }]))).toBe("Unplanned MR !50");
     // A core that sent no reference beside the number: GitHub's words, as before.
     expect(attentionWords(node("n", { kind: "wait", delivery: null, wait_target: { pr: 44 }, external: { pr: 44 }, attention: raised("conductor", "pr_closed", 44) }), t)?.why).toBe("PR #44 closed without a merge");
     expect(attentionWords(node("n", { attention: raised("operator", "unplanned_pr", 50) }), t)?.why).toBe("Unplanned PR #50");
-    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullsByNumber([])).line).toBe("PR #44 closed without a merge");
+    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullRefs([])).line).toBe("PR #44 closed without a merge");
   });
 
   it("draws the missions the device scope names as their one Needs You row, in its order, each leading with what the core says was asked first and naming the next after the count (mission-126 A1)", () => {
@@ -700,6 +806,35 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(safetyNetLine(untold, ko)).toBe("걸린 일 1건 · Conductor가 아직 이 소식을 못 받았어요 · 입력창에 보내지 않은 글");
   });
 
+  // mission-144 E1, E5, E6: the one derivation every surface draws the card from.
+  it("derives the safety net card's way out, each row's choices and the parent told first from what the core lists", () => {
+    const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+    const held = { key: "n", title: "n", reason: "warning_stopped" as const, pr: null, since_unix_ms: 10 };
+    const net = { conductor_present: true, since_unix_ms: 10, nodes: [held] };
+    // An older core lists no choice: the card keeps the Conductor's terminal and no row has one.
+    expect(safetyNetWayOut(net)).toBe("terminal");
+    expect(safetyNetWayOut({ ...net, choices: [] })).toBe("terminal");
+    expect(heldRowChoices(held)).toEqual([]);
+    expect(safetyNetWayOut({ ...net, choices: ["hand_back"] })).toBe("hand_back");
+    // With no Conductor the card takes it over, whatever is listed.
+    expect(safetyNetWayOut({ ...net, conductor_present: false, choices: ["hand_back"] })).toBe("takeover");
+    // A row offers only what the core lists, 다시 진행 first.
+    expect(heldRowChoices({ ...held, choices: ["drop", "resume"] })).toEqual(["resume", "drop"]);
+    expect(heldRowChoices({ ...held, choices: ["resume"] })).toEqual(["resume"]);
+    expect(heldRowChoices({ ...held, choices: ["leave", "drop"] })).toEqual(["drop"]);
+    // The parent told first names the lower line: a thread by its number, an agent by its name, each with no particle after it.
+    const thread = { ...net, parent_told: { agent_id: "x", name: "#86", thread: 86, told_at_unix_ms: 1 } };
+    expect(safetyNetUnsettledText(thread, ko)).toBe("봇 스레드 #86에서 먼저 받았지만 풀리지 않았어요");
+    expect(safetyNetUnsettledText({ ...net, parent_told: { agent_id: "y", name: "release-lead", told_at_unix_ms: 1 } }, ko)).toBe("release-lead 에이전트가 먼저 받았지만 풀리지 않았어요");
+    expect(safetyNetLine(thread, ko)).toBe("걸린 일 1건 · 봇 스레드 #86에서 먼저 받았지만 풀리지 않았어요");
+    // A notice held on the operator says why the Conductor has not heard; it comes before the parent, since the operator lifts it.
+    expect(safetyNetUnsettledText({ ...thread, notice_held: "draft" }, ko)).toBe("Conductor가 아직 이 소식을 못 받았어요 · 입력창에 보내지 않은 글");
+    // A new card from the core is a new key: a new row or a new since, never the same card again.
+    expect(safetyNetKey(net)).toBe(safetyNetKey({ ...net, choices: ["hand_back"] }));
+    expect(safetyNetKey({ ...net, since_unix_ms: 11 })).not.toBe(safetyNetKey(net));
+    expect(safetyNetKey({ ...net, nodes: [{ ...held, since_unix_ms: 12 }] })).not.toBe(safetyNetKey(net));
+  });
+
   it("reads the map's and the list's 내 차례 from the core's asks, in its order, with an answered decision kept for its banner and what a merge wait leaves (mission-126 A1)", () => {
     const none = () => null;
     const raisedNode = node("f", { status: "working", attention: { ...raised("operator", "conductor_failed"), since_unix_ms: 300 } });
@@ -709,34 +844,34 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     // The core's order, not the kinds' order, and the worker's escalation as the core read it, never the row's.
     expect(turnItems(asked, () => ({ cause: "child_blocked", line: "row", human: null })).map((item) => item.kind)).toEqual(["worker_blocked", "letters", "attention"]);
     expect(turnItems(asked, none)[0]).toMatchObject({ kind: "worker_blocked", cause: "draft", line: null });
-    expect(missionEntry(asked, none).lead?.kind).toBe("worker_blocked");
+    expect(missionEntry(asked, none, held("m")).lead?.kind).toBe("worker_blocked");
     // Answered, the decision is no ask; it leads the list's grey line and the map's banner.
     const answered = mission("m", { decision: "Ship?", question: { key: 2, asked_at_unix_ms: 1 } as Mission["question"], answer: { key: 2, text: "yes", option: null, state: "waiting" }, asks: [] });
     expect(turnItems(answered, none)).toEqual([{ kind: "decision", answered: true }]);
-    expect(missionEntry(answered, none).group).toBe("running");
-    // A closed mission has nothing here.
-    expect(turnItems(mission("m", { status: "done", asks: [{ kind: "attention", node: "f", since_unix_ms: 1 }], nodes: [raisedNode] }), none)).toEqual([]);
+    expect(missionEntry(answered, none, held()).group).toBe("running");
+    // A finished mission still has what the core asks of it (a raise it kept after the close), which the map draws as an open one's (notice map hole 2).
+    expect(turnItems(mission("m", { status: "done", asks: [{ kind: "attention", node: "f", since_unix_ms: 1 }], nodes: [raisedNode] }), none).map((item) => item.kind)).toEqual(["attention"]);
   });
 
   it("raises a ready pull request the plan left to the operator as one turn and one Needs You item while the mission runs, and never one of a scope pr mission (PRD mission-destination B20, B21, D-35)", () => {
     const none = () => null;
     const left = { state: "left", action: "merge" } as const;
-    const mine = (state: "ahead" | "due" | "merged") => ({ by: "operator" as const, why: "DB는 직접", state });
+    const mine = (state: "ahead" | "due" | "merged") => ({ by: "operator" as const, why: "DB는 직접", state, prs: [33], pulls: [{ repo: "", number: 33 }] });
     const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
     const db = (state: "ahead" | "due" | "merged", extra: Partial<MissionNode> = {}) => node("db", { status: "done", pr: 33, landing: left, finished_at_unix_ms: 50, merge: mine(state), ...extra });
     const api = node("api", { status: "working", pr: 31 });
     // Ahead of its turn: nothing asks, on any surface the one rule feeds.
     const ahead = mission("m", { scope: "merge", nodes: [db("ahead", { status: "working", landing: null }), api], landing_order: [] });
     expect(turnItems(ahead, none)).toEqual([]);
-    expect(missionTurn(ahead)).toBeNull();
-    expect(missionEntry(ahead, none).group).toBe("running");
+    expect(missionTurn(ahead, true)).toBeNull();
+    expect(missionEntry(ahead, none, held()).group).toBe("running");
     expect(missionAsks([ahead], ["m"])).toEqual([]);
     // Due: 내 차례 says 머지할 차례 with the node, the list stands it in 내 차례 with 머지하기, and the mission is its Needs You item.
     const due = mission("m", { scope: "merge", nodes: [db("due"), api], landing_order: ["db"], asks: [{ kind: "merge", nodes: ["db"], since_unix_ms: 50 }] });
     const [item] = turnItems(due, none);
     expect(item).toMatchObject({ kind: "landing", git: false, due: true });
     expect(item!.kind === "landing" && item!.nodes.map((n) => n.key)).toEqual(["db"]);
-    expect(missionEntry(due, none).group).toBe("turn");
+    expect(missionEntry(due, none, held("m")).group).toBe("turn");
     const [ask] = missionAsks([due], ["m"]);
     expect(ask && ask.lead.kind === "landing" ? [ask.lead.nodes.map((n) => n.key), ask.since_unix_ms, ask.more] : ask).toEqual([["db"], 50, 0]);
     expect(ko("mission.merge.due", { pull: "PR #33" })).toBe("머지할 차례 PR #33");
@@ -745,16 +880,16 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(turnItems(merged, none)).toEqual([]);
     expect(missionAsks([merged], ["m"])).toEqual([]);
     // A scope pr mission's ready pull request is the operator's, never due: no turn while it runs.
-    const scopePr = mission("m", { scope: "pr", nodes: [db("ahead", { merge: { by: "operator", state: "ahead" } }), api], landing_order: ["db"] });
+    const scopePr = mission("m", { scope: "pr", nodes: [db("ahead", { merge: { by: "operator", state: "ahead", prs: [], pulls: [] } }), api], landing_order: ["db"] });
     expect(turnItems(scopePr, none)).toEqual([]);
     expect(missionAsks([scopePr], ["m"])).toEqual([]);
     // Once it waits on the merges, the landing turn is as before, for both.
-    for (const nodes of [[db("due")], [db("ahead", { merge: { by: "operator", state: "ahead" } })]]) {
+    for (const nodes of [[db("due")], [db("ahead", { merge: { by: "operator", state: "ahead", prs: [], pulls: [] } })]]) {
       expect(turnItems(mission("m", { status: "merge_wait", nodes, landing_order: ["db"] }), none)[0]).toMatchObject({ kind: "landing", git: false, due: false });
     }
     // The phone reads the same rule from the merge its core sends.
     const phone = { ...due, nodes: due.nodes.map((n) => ({ ...n, worker_agent: null, agent: null, escalation: null })) } as unknown as PhoneMission;
-    expect(missionEntries([phone])[0]!.group).toBe("turn");
+    expect(missionEntries([phone], held("m"))[0]!.group).toBe("turn");
   });
 
   it("names the pull request a raise is about, with the state the project's list reads", () => {
@@ -762,18 +897,18 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     const ended = raised("operator", "worker_ended");
     const at = node("n", { pr: 7, pr_state: "pending" });
     expect(attentionPr(node("n"), ended, [])).toBeNull();
-    expect(attentionPr(at, ended, [pull(7, "failed")])).toEqual({ number: 7, state: "failed", reference: null });
-    expect(attentionPr(at, ended, null)).toEqual({ number: 7, state: "pending", reference: null });
+    expect(attentionPr(at, ended, [pull(7, "failed")])).toEqual({ number: 7, repo: "", state: "failed", reference: null });
+    expect(attentionPr(at, ended, null)).toEqual({ number: 7, repo: "", state: "pending", reference: null });
     // A raise about another pull request names it, with no state the node's would lend it.
-    expect(attentionPr(at, raised("operator", "unplanned_pr", 12), null)).toEqual({ number: 12, state: null, reference: null });
+    expect(attentionPr(at, raised("operator", "unplanned_pr", 12), null)).toEqual({ number: 12, repo: "", state: null, reference: null });
     expect(attentionPr(node("o", { kind: "wait", external: { pr: 1232 } }), ended, null)?.number).toBe(1232);
   });
 
   it("says what Hide did last and why", () => {
     const lines = { criteria: [line("c1", "own", { state: "pass" }), line("c2", "own", { state: "pass" }), line("ci", "ci", { state: "skipped" })], criteria_met: 3, criteria_skipped: 1 };
-    const merged = node("n", { status: "done", ...lines, prs: [{ number: 11, state: "merged", url: null }, { number: 12, state: "merged", url: null }], hide: { action: "done", at_unix_ms: 5 } });
+    const merged = node("n", { status: "done", ...lines, prs: [{ number: 11, state: "merged", url: null, repo: "", reference: null }, { number: 12, state: "merged", url: null, repo: "", reference: null }], hide: { action: "done", at_unix_ms: 5 } });
     expect(hideWords(mission("m"), merged, t)).toBe("Marked done · merged + criteria 3/3");
-    expect(hideWords(mission("m"), { ...merged, prs: [{ number: 11, state: "mergeable", url: null }] }, t)).toBe("Marked done · PR ready + criteria 3/3");
+    expect(hideWords(mission("m"), { ...merged, prs: [{ number: 11, state: "mergeable", url: null, repo: "", reference: null }] }, t)).toBe("Marked done · PR ready + criteria 3/3");
     expect(hideWords(mission("m"), node("n", { hide: { action: "woke", pr: 12, why: "ci_failed", at_unix_ms: 5 } }), t)).toBe("Woke the worker · PR #12 CI failed");
     expect(hideWords(mission("m"), node("n", { hide: { action: "attached", pr: 13, at_unix_ms: 5 } }), t)).toBe("Attached PR #13");
     expect(hideWords(mission("m"), node("n"), t)).toBeNull();
@@ -855,7 +990,7 @@ describe("a node's warnings", () => {
   });
 
   it("leaves out an older core's review warning, which carries no rounds", () => {
-    expect(warningWords(mission("m"), { ...warned, review_rounds: undefined }, t)).toEqual({ short: "Stopped", full: ["Warned the Conductor: worker stopped for 6 minutes · API error · API Error: 500"] });
+    expect(warningWords(mission("m"), { ...warned, review_rounds: null }, t)).toEqual({ short: "Stopped", full: ["Warned the Conductor: worker stopped for 6 minutes · API error · API Error: 500"] });
     expect(warningWords(mission("m"), { ...warned, review_rounds: null, warnings: [warned.warnings![0]!] }, t)).toBeNull();
   });
 
@@ -868,7 +1003,7 @@ describe("a node's warnings", () => {
   });
 
   it("says a warning told only once its letter was queued", () => {
-    const untold = { ...warned, warnings: [{ ...warned.warnings![1]!, told_unix_ms: null }] };
+    const untold = { ...warned, warnings: [{ ...warned.warnings![1]!, told_unix_ms: undefined }] };
     expect(warningWords(mission("m"), untold, t)?.full).toEqual(["Conductor to be told: worker stopped for 6 minutes · API error · API Error: 500"]);
   });
 
@@ -883,14 +1018,14 @@ describe("missionTurn", () => {
   // Every mission chip marks the operator's turn: a decision first, else a
   // node whose raise reached the operator; one waiting on the Conductor is not
   // theirs, and a mission that ended marks nothing.
-  const raised = (to: "operator" | "conductor") => node("n", { attention: { reason: "not_started", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"] } });
+  const raised = (to: "operator" | "conductor") => node("n", { attention: { reason: "not_started", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"], unmet_nodes: 0 } });
 
   it("is the decision, else a node raised to the operator", () => {
-    expect(missionTurn(mission("m", { decision: "Which?", nodes: [raised("operator")] }))).toBe("decision");
-    expect(missionTurn(mission("m", { nodes: [raised("operator")] }))).toBe("attention");
-    expect(missionTone(mission("m", { nodes: [raised("operator")] }))).toBe("hold");
-    expect(missionTurn(mission("m", { nodes: [raised("conductor")] }))).toBeNull();
-    expect(missionTurn(mission("m", { status: "cancelled", nodes: [raised("operator")] }))).toBeNull();
+    expect(missionTurn(mission("m", { decision: "Which?", nodes: [raised("operator")] }), true)).toBe("decision");
+    expect(missionTurn(mission("m", { nodes: [raised("operator")] }), true)).toBe("attention");
+    expect(missionTone(mission("m", { nodes: [raised("operator")] }), true)).toBe("hold");
+    expect(missionTurn(mission("m", { nodes: [raised("conductor")] }), true)).toBeNull();
+    expect(missionTurn(mission("m", { status: "cancelled", nodes: [raised("operator")] }), true)).toBeNull();
   });
 
   it("gives chips, the map and desktop/phone lists the same turn reason", () => {
@@ -903,11 +1038,11 @@ describe("missionTurn", () => {
     ] satisfies { name: string; extra: Partial<Mission>; kind: string; turn: string }[];
     for (const row of cases) {
       const one = mission("m", row.extra);
-      expect(missionTurn(one), row.name).toBe(row.turn);
-      expect(paneChipWords(one).turn, row.name).toBe(row.turn);
-      expect(missionTone(one), row.name).toBe("hold");
+      expect(missionTurn(one, true), row.name).toBe(row.turn);
+      expect(paneChipWords(one, true).turn, row.name).toBe(row.turn);
+      expect(missionTone(one, true), row.name).toBe("hold");
       expect(turnItems(one, () => null).map((item) => item.kind), row.name).toEqual([row.kind]);
-      const entry = missionEntry(one, () => null);
+      const entry = missionEntry(one, () => null, held("m"));
       expect(entry.group, row.name).toBe("turn");
       expect(entry.turn.map((item) => item.kind), row.name).toEqual([row.kind]);
       const phone: PhoneMission = {
@@ -915,13 +1050,13 @@ describe("missionTurn", () => {
         conductor: { ...one.conductor, agent: null },
         nodes: one.nodes.map((node) => ({ ...node, agent_runtime: null, worker_agent: null, agent: null, escalation: null })),
       };
-      const [phoneEntry] = missionEntries([phone]);
+      const [phoneEntry] = missionEntries([phone], held("m"));
       expect(phoneEntry?.group, row.name).toBe("turn");
       expect(phoneEntry?.turn.map((item) => item.kind), row.name).toEqual([row.kind]);
       const closed = { ...one, status: "done" as const };
-      expect(missionTurn(closed), row.name).toBeNull();
+      expect(missionTurn(closed, true), row.name).toBeNull();
       expect(turnItems(closed, () => null), row.name).toEqual([]);
-      expect(missionEntry(closed, () => null).group, row.name).toBe("closed");
+      expect(missionEntry(closed, () => null, held()).group, row.name).toBe("closed");
     }
   });
 
@@ -931,38 +1066,38 @@ describe("missionTurn", () => {
     const answered = (state: "sending" | "waiting" | "unconfirmed", extra: Partial<Mission> = {}) => mission("m", { decision: "Which base?", question, answer: { key: 2, text: "main", option: 0, state }, ...extra });
     const phoneOf = (one: Mission): PhoneMission => ({ ...one, device_label: null, conductor: { ...one.conductor, agent: null }, nodes: [] });
     // Asked and not answered: the operator's turn everywhere.
-    expect(missionTurn(asked)).toBe("decision");
-    expect(missionEntry(asked, () => null)).toMatchObject({ group: "turn", lead: { kind: "decision", answered: false } });
-    expect(missionPillKey(asked, missionEntry(asked, () => null).lead)).toBe("missionScreen.pill.answer");
+    expect(missionTurn(asked, true)).toBe("decision");
+    expect(missionEntry(asked, () => null, held("m"))).toMatchObject({ group: "turn", lead: { kind: "decision", answered: false } });
+    expect(missionPillKey(asked, missionEntry(asked, () => null, held("m")).lead)).toBe("missionScreen.pill.answer");
     for (const state of ["sending", "waiting"] as const) {
       const sent = answered(state);
       // The map's 내 차례 keeps the decision, so its banner shows the answer.
       expect(turnItems(sent, () => null), state).toEqual([{ kind: "decision", answered: true }]);
       // The chip has no `!` and no decision colour, the list no 답하기, and the phone's tab counts nothing.
-      expect(missionTurn(sent), state).toBeNull();
-      expect(missionTone(sent), state).toBe("working");
-      expect(paneChipWords(sent).turn, state).toBeNull();
+      expect(missionTurn(sent, true), state).toBeNull();
+      expect(missionTone(sent, true), state).toBe("working");
+      expect(paneChipWords(sent, true).turn, state).toBeNull();
       expect(missionWorkLine(sent, t), state).toEqual({ decision: false, text: "Which base?" });
-      const entry = missionEntry(sent, () => null);
+      const entry = missionEntry(sent, () => null, held());
       expect(entry, state).toMatchObject({ group: "running", turn: [], lead: { kind: "decision", answered: true } });
       // Its row offers nothing to press, says the answer is on its way in grey words and holds a still grey dot (list-tidy option 가).
       expect(rowActionKey(sent, entry.lead), state).toBeNull();
       expect(rowMark(entry), state).toBe("waiting");
       const line = rowLine(sent, entry.lead);
       expect([line?.kind, line && rowLineText(line, t)], state).toEqual(["sent", "Answer sent · waiting to deliver"]);
-      const phone = missionEntries([phoneOf(sent)]);
+      const phone = missionEntries([phoneOf(sent)], held());
       expect(phone[0]?.group, state).toBe("running");
-      expect(turnCount(phone), state).toBe(0);
+      expect(phone.filter((entry) => entry.group === "turn"), state).toHaveLength(0);
     }
     // An answer that reads unconfirmed or a failed delivery is the operator's again: 답하기 comes back.
     for (const failed of [answered("unconfirmed"), answered("waiting", { answer_failed: "send_failed" }), mission("m", { decision: "Which base?", question, answer_failed: "conductor_gone" })]) {
-      expect(missionTurn(failed)).toBe("decision");
-      const entry = missionEntry(failed, () => null);
+      expect(missionTurn(failed, true)).toBe("decision");
+      const entry = missionEntry(failed, () => null, held("m"));
       expect(entry.group).toBe("turn");
       expect(missionPillKey(failed, entry.lead)).toBe("missionScreen.pill.answer");
       expect(rowActionKey(failed, entry.lead)).toBe("missionScreen.pill.answer");
       expect(rowMark(entry)).toBe("turn");
-      expect(turnCount(missionEntries([phoneOf(failed)]))).toBe(1);
+      expect(missionEntries([phoneOf(failed)], held("m")).filter((entry) => entry.group === "turn")).toHaveLength(1);
     }
     // Answering takes away only the decision's demand: raises the Conductor left unsettled, or a mission no Conductor holds, stay the operator's beside the banner.
     const net = { conductor_present: true, since_unix_ms: 1, nodes: [{ key: "a", title: "A", reason: "worker_ended" as const, pr: null, since_unix_ms: 1 }] };
@@ -970,22 +1105,22 @@ describe("missionTurn", () => {
     const gone = answered("waiting", { conductor: { ...asked.conductor, present: false } });
     for (const [name, one, kind] of [["safety net", withNet, "safety_net"], ["no Conductor", gone, "takeover"]] as const) {
       expect(turnItems(one, () => null).map((item) => item.kind), name).toEqual(["decision", kind]);
-      expect(missionTurn(one), name).toBe("attention");
-      expect(missionTone(one), name).toBe("hold");
-      const entry = missionEntry(one, () => null);
+      expect(missionTurn(one, true), name).toBe("attention");
+      expect(missionTone(one, true), name).toBe("hold");
+      const entry = missionEntry(one, () => null, held("m"));
       expect([entry.group, entry.turn.map((item) => item.kind), entry.lead?.kind], name).toEqual(["turn", [kind], kind]);
       expect(rowActionKey(one, entry.lead), name).not.toBeNull();
       expect(rowMark(entry), name).toBe("turn");
-      expect(turnCount(missionEntries([phoneOf(one)])), name).toBe(1);
+      expect(missionEntries([phoneOf(one)], held("m")).filter((entry) => entry.group === "turn"), name).toHaveLength(1);
     }
     // Unanswered, the decision still stands alone, as before.
     expect(turnItems(mission("m", { decision: "Which base?", question, safety_net: net }), () => null).map((item) => item.kind)).toEqual(["decision"]);
     // A mission with a worker at work breathes; one whose nodes all wait or stopped holds a still dot; a merge wait too.
-    expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "working" })] }), () => null))).toBe("going");
-    expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "planned" })] }), () => null))).toBe("waiting");
-    expect(rowMark(missionEntry(mission("m", { status: "done" }), () => null))).toBeNull();
+    expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "working" })] }), () => null, held()))).toBe("going");
+    expect(rowMark(missionEntry(mission("m", { nodes: [node("a", { status: "planned" })] }), () => null, held()))).toBe("waiting");
+    expect(rowMark(missionEntry(mission("m", { status: "done" }), () => null, held()))).toBeNull();
     // An answer kept for an earlier question answers nothing of the one asked now.
-    expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }))).toBe("decision");
+    expect(missionTurn(mission("m", { decision: "Which base?", question, answer: { key: 1, text: "old", option: null, state: "waiting" } }), true)).toBe("decision");
   });
 
   it("names a delay only while the mission is open", () => {
@@ -1068,9 +1203,8 @@ describe("how a node in progress moves (operator decision 2026-11-13)", () => {
 
 describe("what a stalled mission shows (hide-private issues 678, 680)", () => {
   it("words every reason the core holds a Conductor's letters for and every state of a node's work", () => {
-    for (const reason of contract.mission_letters_held_for) expect(english).toHaveProperty(`mission.letters.reason.${reason}`);
-    const states = contract.mission_node_work as string[];
-    expect(states).toEqual(["working", "waiting", "asleep", "stopped", "no_worker"]);
+    for (const reason of wireWords<MissionLettersHeldFor>("MissionLettersHeldFor")) expect(english).toHaveProperty(`mission.letters.reason.${reason}`);
+    expect(wireWords("MissionNodeWork", "state").sort()).toEqual(["asleep", "no_worker", "stopped", "waiting", "working"]);
     expect(nodeWorkWords({ state: "working" }, t)).toBe("Working");
     // A worker Hide put to sleep is said asleep, never a wait on it (letters-missions-simplify B23).
     expect(nodeWorkWords({ state: "asleep" }, t)).toBe("Worker asleep");

@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
@@ -14,9 +12,8 @@ const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
 describe("the PR look", () => {
-  it("has a look for every state the core sends, in the core's order", () => {
-    const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8"));
-    expect(Object.keys(PR_LOOK)).toEqual(contract.pr_state);
+  it("lists the states worst first, as the core orders them (`PrState`)", () => {
+    expect(Object.keys(PR_LOOK)).toEqual(["failed", "pending", "mergeable", "draft", "merged", "closed"]);
   });
 
   it("draws failed red, pending amber, mergeable green, merged purple, draft grey and closed dim, each in its own token", () => {
@@ -46,11 +43,11 @@ describe("the card words", () => {
 
   it("names checks in the colour of the state they lead to, and says nothing until GitHub read them", () => {
     expect([checksWord("passing")?.tone, checksWord("failed")?.tone, checksWord("pending")?.tone]).toEqual(["text-pr-mergeable", "text-pr-failed", "text-pr-pending"]);
-    expect([checksWord("none"), checksWord("unknown"), checksWord(undefined)]).toEqual([null, null, null]);
+    expect([checksWord("none"), checksWord("unknown")]).toEqual([null, null]);
   });
 
   it("names the lifecycle on the badge, or the review decision under review with Draft beside a draft, in the interface language", () => {
-    const base: PullRequest = { number: 1, title: "", url: "", badge: "open", review: null, is_draft: false, state: "pending" };
+    const base: PullRequest = { number: 1, title: "", url: "", badge: "open", review: null, is_draft: false, state: "pending", closing_issues: [], checks: "unknown", head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null };
     expect(badgeWord({ ...base, badge: "merged" }, t)).toEqual({ label: "Merged", draft: false });
     expect(badgeWord({ ...base, badge: "closed" }, t)).toEqual({ label: "Closed", draft: false });
     expect(badgeWord(base, t)).toEqual({ label: "Open", draft: false });
@@ -64,7 +61,7 @@ describe("the card words", () => {
 describe("staleness", () => {
   it("dims only once GitHub could not be read again, and says when it last was", () => {
     expect(staleness(null)).toBeUndefined();
-    const read = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1_800_000_000_000, unavailable_reason: null };
+    const read = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1_800_000_000_000, unavailable_reason: null, unread_queries: [], host: null };
     expect(staleness(read)).toEqual({ stale: false, lastRead: 1_800_000_000_000, host: "GitHub" });
     expect(staleLabel(staleness(read), t, "en")).toBeNull();
     expect(staleLabel(staleness({ ...read, stale: true }), t, "en")).toMatch(/^GitHub last read .+ · cannot read now$/);

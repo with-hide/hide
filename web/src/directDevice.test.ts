@@ -13,7 +13,7 @@ describe("the words of a device reached over SSH or WSL alone", () => {
 
   it("says why each row is off and where its missions and usage are", () => {
     expect(directWords(devices({}), "box", korean)).toEqual({
-      desk: ["SSH 연결 기기에서는 Hide Bot을 쓸 수 없어요", "서버로 연결하면 build-box에서 쓸 수 있어요"],
+      desk: ["SSH 연결 기기에서는 봇을 쓸 수 없어요", "서버로 연결하면 build-box에서 쓸 수 있어요"],
       automations: ["SSH 연결 기기에서는 자동화를 쓸 수 없어요", "서버로 연결하면 build-box에서 쓸 수 있어요"],
       missions: ["SSH 연결 기기에서는 미션 화면을 쓸 수 없어요", "build-box의 미션은 이 Mac의 미션 화면에 있어요"],
       usage: ["이 Mac 계정의 사용량이에요", "이 Mac 타일에서 볼 수 있어요"],

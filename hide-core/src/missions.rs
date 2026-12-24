@@ -23,6 +23,8 @@
 //! looks before it is done (PRD mission-human-gate D-02); a schema 3 book
 //! has none and reads as it was.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -32,6 +34,15 @@ use crate::mission_criteria::{CheckInput, Criterion};
 use crate::model::InterfaceLanguage;
 
 pub(crate) const SCHEMA_VERSION: u32 = 5;
+/// The schema a mission's file is written in once its plan names a
+/// repository besides its home (PRD mission-multi-repo D-14): the same
+/// spelling as [`SCHEMA_VERSION`], which a build before it would read as a
+/// one-repository mission, taking another repository's pull requests for
+/// its home's and dropping the table when it saved. A schema names the
+/// oldest build that reads the file, so such a build leaves it on the shelf
+/// unwritten (`missions.file_unreadable`), and a mission in its home alone
+/// stays at [`SCHEMA_VERSION`] with the same bytes.
+pub(crate) const SCHEMA_MULTI_REPO: u32 = 6;
 /// The schema before node criteria, read and converted (D-19).
 pub(crate) const SCHEMA_BEFORE_CRITERIA: u32 = 1;
 /// The schema before a node's three states and its pull request list (PRD
@@ -50,6 +61,9 @@ const SCHEMA_BEFORE_WAIT: u32 = 4;
 /// Answered decisions a mission keeps for a skip of a protected line; past
 /// this the oldest goes and is logged.
 pub const DECIDED_LIMIT: usize = 32;
+
+/// Pending turn inputs across all missions of one thread.
+pub(crate) const THREAD_ANSWER_LIMIT: usize = 32;
 /// Nodes in one mission's plan, the cap every dependency graph shares.
 pub use crate::dag::NODE_LIMIT;
 /// The highest concurrency cap a mission or the settings may name.
@@ -106,6 +120,7 @@ const WRITE_BUDGET: usize = 7 * 1024 * 1024;
 /// reopens (D-51); a done one reopens on a further instruction or a change
 /// to one of its pull requests (D-12, D-39).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MissionStatus {
     Planning,
@@ -118,6 +133,17 @@ pub enum MissionStatus {
 }
 
 impl MissionStatus {
+    /// Its stored spelling, which a refusal that names a mission says it in.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Planning => "planning",
+            Self::Running => "running",
+            Self::MergeWait => "merge_wait",
+            Self::Done => "done",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     /// Whether the mission still runs work, which is when its cap applies.
     pub fn open(self) -> bool {
         matches!(self, Self::Planning | Self::Running | Self::MergeWait)
@@ -134,6 +160,7 @@ impl MissionStatus {
 /// How far the mission goes (D-04, D-05): up to ready pull requests or
 /// branches, or through the merge into main.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MissionScope {
     #[default]
@@ -153,7 +180,9 @@ pub enum MissionScope {
 /// `verify` here: a book is read as a general node with that preset
 /// (`convert_old_kinds`), a plan as `PlanKind` names it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionNodeKind"))]
 pub enum NodeKind {
     Change,
     General,
@@ -163,7 +192,9 @@ pub enum NodeKind {
 /// What a general node's work is (PRD node-presets D-02), the defaults it
 /// starts with read from its row of `PRESETS`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionNodePreset"))]
 pub enum Preset {
     Research,
     Verify,
@@ -176,7 +207,9 @@ pub enum Preset {
 /// operator decided 2026-11-14), or before its work starts, once every node
 /// it depends on is done (`start`).
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionGateWhen"))]
 pub enum GateWhen {
     Start,
     #[default]
@@ -317,7 +350,9 @@ impl From<NodeKind> for PlanKind {
 
 /// How a change node reaches main (D-16).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionDelivery"))]
 pub enum Delivery {
     Pr,
     Direct,
@@ -328,7 +363,9 @@ pub enum Delivery {
 /// the merge wait alike), done; and left out by a replan. What waits on
 /// someone is the node's `attention`, never a state of its own.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionNodeStatus"))]
 pub enum NodeStatus {
     Planned,
     Working,
@@ -340,6 +377,17 @@ pub enum NodeStatus {
 impl NodeStatus {
     pub(crate) fn finished(self) -> bool {
         matches!(self, Self::Done | Self::Dropped)
+    }
+
+    /// Whether what its worker's row raises is its mission's ask, on the
+    /// mission's one 내 차례 row, and so never lifted onto the Conductor's
+    /// row: only while the node is in progress. The worker of any other
+    /// node is an ordinary delegated child, whose raise reaches the
+    /// Conductor's row as any child's does, since no mission ask holds it
+    /// (`runtime::mission_asks::asks_of`, `escalation::lift`,
+    /// docs/status-model/ownership.md, A mission adds no status).
+    pub(crate) fn asks_for_its_worker(self) -> bool {
+        self == Self::Working
     }
 
     /// The statuses a Conductor's `hide mission node --status` sets (D-16):
@@ -358,14 +406,18 @@ impl NodeStatus {
 
 /// Why a node cannot start, derived from its dependencies (D-46, B51).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionBlocked"))]
 pub enum Blocked {
     UpstreamDropped,
 }
 
 /// Who a node waits on (D-02, D-05).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionAttentionTo"))]
 pub enum AttentionTo {
     Conductor,
     Operator,
@@ -375,7 +427,9 @@ pub enum AttentionTo {
 /// mission's view (`runtime::missions`) so `hide mission show`'s list, its
 /// node and the map's card read the same answer.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionWaitingOn"))]
 pub enum WaitingOn {
     /// Its raise, on whom it reached and why.
     Attention {
@@ -419,7 +473,9 @@ pub enum WaitingOn {
 /// one `!` its card carries, and the line its hover and the operator's
 /// item say.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionAttentionReason"))]
 pub enum AttentionReason {
     /// Every pull request is merged but a finish line is missing or failed
     /// (B6, B13).
@@ -551,15 +607,20 @@ pub struct Attention {
     pub reason: AttentionReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<u32>,
+    /// The repository of `pr` by key, when it is not its node's first; none
+    /// for the first, as every record holds it (`mission_record`, PRD
+    /// mission-multi-repo D-7, D-14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// The worker registration it is about, for a worker that ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The mission's count of raises, which names this one in its letters.
     pub key: u64,
     pub since_unix_ms: u64,
-    /// The operator was told outside Needs You, because no row stood to lay
-    /// it on, or the safety net it holds up was: once per cause, kept
-    /// across a restart.
+    /// Set by a build that told the operator of it with a notice of its own;
+    /// a mission's one 내 차례 row is its notice now, and this is only read
+    /// past, so a book that carries it still loads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notified: bool,
 }
@@ -568,14 +629,41 @@ impl Attention {
     /// The cause it was raised for: the same cause is raised once (B14,
     /// B27), whoever settles it.
     pub fn cause(&self) -> String {
-        cause_key(self.reason, self.pr, self.agent.as_deref())
+        cause_key_in(
+            self.reason,
+            self.repo.as_deref(),
+            self.pr,
+            self.agent.as_deref(),
+        )
+    }
+}
+
+/// A node's pull request as a key of Hide's acts names it (`handled`,
+/// wake and event keys): its number for the node's first repository, as
+/// every key before repositories did, else `<repo>#<number>`, so the same
+/// fact keys the same act after an upgrade (PRD mission-multi-repo D-14).
+pub(crate) fn pr_key(repo: Option<&str>, pr: u32) -> String {
+    match repo {
+        Some(repo) => format!("{repo}#{pr}"),
+        None => pr.to_string(),
     }
 }
 
 pub(crate) fn cause_key(reason: AttentionReason, pr: Option<u32>, agent: Option<&str>) -> String {
+    cause_key_in(reason, None, pr, agent)
+}
+
+/// `cause_key` of a pull request in `repo`, which is none for its node's
+/// first repository (`pr_key`).
+pub(crate) fn cause_key_in(
+    reason: AttentionReason,
+    repo: Option<&str>,
+    pr: Option<u32>,
+    agent: Option<&str>,
+) -> String {
     let mut key = reason.as_str().to_owned();
     if let Some(pr) = pr {
-        key.push_str(&format!(":{pr}"));
+        key.push_str(&format!(":{}", pr_key(repo, pr)));
     }
     if let Some(agent) = agent {
         key.push(':');
@@ -586,7 +674,9 @@ pub(crate) fn cause_key(reason: AttentionReason, pr: Option<u32>, agent: Option<
 
 /// Why Hide woke a sleeping worker (D-13).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionFixReason"))]
 pub enum FixReason {
     CiFailed,
     Conflict,
@@ -608,6 +698,9 @@ impl FixReason {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Woken {
     pub pr: u32,
+    /// The repository of `pr`, as `Attention::repo` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     pub why: FixReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
@@ -618,7 +711,9 @@ pub struct Woken {
 /// to a fresh worker. A warning goes to the Conductor alone, never to the
 /// operator, and is no attention: it waits on no one's choice.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionWarningKind"))]
 pub enum WarningKind {
     /// The review or verification round at the strength's limit failed
     /// (`NodeState::round_hold`): no round opens until the Conductor
@@ -657,7 +752,9 @@ impl WarningKind {
 /// for it, a limit's reset time included when the agent gave one. A stop
 /// with no cause has none of these.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionStopCause"))]
 pub enum StopCause {
     Limit { line: String },
     Error { line: String },
@@ -677,6 +774,7 @@ impl StopCause {
 /// Conductor, and gone when its fact goes (the review passes, the worker
 /// moves, the node finishes or waits, `Mission::wait_of`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNodeWarning"))]
 pub struct NodeWarning {
     pub kind: WarningKind,
     /// The fact it stands on, which keys its letter: for failed reviews when
@@ -698,7 +796,9 @@ pub struct NodeWarning {
 /// What Hide itself did to a node last (D-07, D-15): the card's small Hide
 /// mark and the panel's line.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionHideAction"))]
 pub enum HideAction {
     /// Finished the node: its pull requests and lines met.
     Done,
@@ -709,6 +809,7 @@ pub enum HideAction {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionHideMark"))]
 pub struct HideMark {
     pub action: HideAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -720,7 +821,9 @@ pub struct HideMark {
 
 /// What the operator chose for a node that waits on them (B15, B16).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionOperatorAction"))]
 pub enum OperatorAction {
     /// 끝으로: past the lines left open, as the operator's decision; for a
     /// refused close, 완료로 닫기, which does it for every finished node and
@@ -733,8 +836,13 @@ pub enum OperatorAction {
     /// Conductor에게 맡기기, or 그대로 두기 with no Conductor: settles the
     /// raise and leaves the rest to the Conductor.
     Leave,
-    /// 다시 진행: the node works again.
+    /// 다시 진행: the node works again; on a node the safety net holds by a
+    /// cell, the cell is lifted (`Runtime::mission_attention_act`).
     Resume,
+    /// Conductor에게 다시 맡기기, on the safety net's card as a whole
+    /// (mission-144 D4): every raise stays, the Conductor is told the held
+    /// nodes are its own again, and the net's 20 minutes start again.
+    HandBack,
 }
 
 impl OperatorAction {
@@ -745,6 +853,7 @@ impl OperatorAction {
             Self::Attach => "attach",
             Self::Leave => "leave",
             Self::Resume => "resume",
+            Self::HandBack => "hand_back",
         }
     }
 }
@@ -752,7 +861,9 @@ impl OperatorAction {
 /// The agent item the plan assigns to a node or to one of its checkers
 /// (D-08, D-34): the agent, its profile, its model and its effort.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "MissionWorker"))]
 pub struct Worker {
     pub agent: String,
     /// The profile, by its id on the mission's machine, as a candidate names
@@ -876,6 +987,9 @@ pub struct PendingWake {
     pub node: String,
     /// The pull request the news is about; none for an outside branch.
     pub pr: Option<u32>,
+    /// The repository of `pr`, as `Attention::repo` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     pub event: WakeEvent,
     #[serde(default)]
     pub head: Option<String>,
@@ -915,8 +1029,9 @@ pub struct PendingWake {
     /// news, and for a book from before cells until its load sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_unix_ms: Option<u64>,
-    /// The operator was told of this standing cell by the safety net's
-    /// notice, as a raise's `Attention::notified` says for a raise.
+    /// Set by a build that told the operator of this standing cell with the
+    /// safety net's own notice, as `Attention::notified` says; only read
+    /// past, so a book that carries it still loads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notified: bool,
     /// The `seq` of the first wake of the node's cell for this recipient
@@ -932,6 +1047,21 @@ pub struct PendingWake {
     /// What a person still owes on the node a `ready` round is about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed: Vec<Owed>,
+    /// What a `resolved` wake of the operator's `hand_back` hands the
+    /// Conductor (mission-144 D4): every node the net held, and the parent
+    /// told first. A build before it cannot read the wake's `hand_back`
+    /// action, so it cannot read a book that holds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_back: Option<HandedBack>,
+}
+
+/// The nodes the operator handed back to the Conductor from the safety
+/// net's card, and the parent Hide told first in that episode, by name.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct HandedBack {
+    pub nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 impl PendingWake {
@@ -1060,6 +1190,17 @@ pub enum RoundWake {
 }
 
 impl RoundWake {
+    /// Whether the node's next move is the Conductor's once this is told: a
+    /// merge to make, a checker to bind. Such news rings a Conductor that
+    /// already saw an earlier cell of the node (`runtime::missions::push_wake`);
+    /// a checker's or a worker's move and a suggestion do not.
+    pub(crate) fn hands_the_conductor_a_move(self) -> bool {
+        match self {
+            Self::Ready | Self::CheckerNeeded => true,
+            Self::CheckAsked | Self::Checked | Self::WholeNodeWait | Self::Unknown => false,
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::CheckAsked => "check_asked",
@@ -1099,7 +1240,9 @@ impl WakeEvent {
 
 /// A verify node's result (PRD mission-plan-visibility B33).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionVerdict"))]
 pub enum Verdict {
     Pass,
     Fail,
@@ -1107,7 +1250,9 @@ pub enum Verdict {
 
 /// How many of a verify node's checks passed.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "MissionChecks"))]
 pub struct Checks {
     pub passed: u32,
     pub total: u32,
@@ -1117,6 +1262,7 @@ pub struct Checks {
 /// mission-plan-visibility D-13, B25, B32). `key` names this question, so an
 /// answer to one the Conductor has since changed is refused (B26).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionQuestion"))]
 pub struct Question {
     pub key: u64,
     #[serde(default)]
@@ -1166,6 +1312,7 @@ pub(crate) const SHOW_LIMIT: usize = 4096;
 /// holds it: a link is a fact recorded when the View was opened or named,
 /// never a guess from its name or its time.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewLink {
     pub device_id: String,
     pub checkout_path: String,
@@ -1190,6 +1337,21 @@ pub struct ViewLink {
     /// a View no address can open again (an outside file's grant).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<crate::view_layout::KeptView>,
+    /// The kept picture of a node's page as it last drew (mission-136,
+    /// `runtime/mission_stills.rs`): only on a node's link, never on a
+    /// question's, and gone when its node's or the total cap drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still: Option<PageStill>,
+}
+
+/// A picture of a page, kept in the page stills folder under `name`
+/// (`hide_kit::layout::page_stills_dir`), which says no path.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct PageStill {
+    pub name: String,
+    /// When it was taken, which orders the oldest out at a cap.
+    pub at_unix_ms: u64,
 }
 
 impl ViewLink {
@@ -1219,6 +1381,14 @@ pub fn push_view_link(links: &mut Vec<ViewLink>, link: ViewLink) -> bool {
         .is_some_and(|last| last.same_view(&link) && last.attempt == link.attempt)
     {
         return false;
+    }
+    let mut link = link;
+    if let Some(known) = links
+        .iter_mut()
+        .find(|known| known.same_view(&link) && known.attempt == link.attempt)
+    {
+        // The same page opened again keeps its picture until a newer one.
+        link.still = link.still.or_else(|| known.still.take());
     }
     links.retain(|known| !known.same_view(&link));
     links.push(link);
@@ -1251,15 +1421,29 @@ pub struct Answer {
     pub unconfirmed: bool,
 }
 
+/// An answer still owed to a turn after its question left the map.
+/// A gate already recorded the operator's decision at the gate itself.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct TurnAnswer {
+    pub question: String,
+    pub node: Option<String>,
+    pub answer: Answer,
+    pub gate: bool,
+}
+
 /// Why the operator's last answer from the banner did not reach the
 /// Conductor (B28, B39).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionAnswerFailure"))]
 pub enum AnswerFailure {
     /// No Conductor runs the mission to read it.
     ConductorGone,
     /// The device the mission's project is on does not answer.
     DeviceDisconnected,
+    /// The thread must finish a turn before taking another answer.
+    AnswersPending,
     /// Typing it into the conversation failed.
     SendFailed,
     /// The answer waits on the Conductor's session, which Hide cannot read,
@@ -1407,6 +1591,21 @@ pub struct NodeState {
     /// --for`). No stall is raised on it, it cannot start, and it ends by
     /// itself (`Runtime::stall_missions`).
     pub hold: Option<NodeHold>,
+    /// The title a person gave the node from the map or `hide mission
+    /// rename` (with-hide/hide#3465), which every screen and Hide's own
+    /// texts show instead of the plan's until a plan gives the node another
+    /// title than the one before (`apply_plan`).
+    pub given_title: Option<String>,
+    /// Its work in each repository after its first, by key, in the order
+    /// it began there (PRD mission-multi-repo D-14, D-22): the first
+    /// repository's is the fields above. A node works in one repository in
+    /// this build, so this is empty but for a record a later build wrote,
+    /// which it keeps.
+    pub more: Vec<crate::mission_repos::RepoWork>,
+    /// The folder holding a node's worktrees when it has more than one
+    /// (D-15): none in this build but for a record a later build wrote,
+    /// which it keeps.
+    pub work_folder: Option<String>,
 }
 
 /// One node of a mission, its plan and its run read together. It reads as
@@ -1431,6 +1630,15 @@ impl<'a> Node<'a> {
     /// on the mission's.
     pub fn runs_elsewhere(self) -> bool {
         self.plan.kind == NodeKind::Change && self.plan.delivery == Some(Delivery::Pr)
+    }
+
+    /// The title every screen shows: the one a person gave it, else the
+    /// plan's.
+    pub fn title(self) -> &'a str {
+        self.state
+            .given_title
+            .as_deref()
+            .unwrap_or(&self.plan.title)
     }
 }
 
@@ -1457,6 +1665,7 @@ pub struct NodeHold {
 /// when, and whether it is the mission's delay rather than the node's own
 /// hold.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNodeWait"))]
 pub struct NodeWait {
     pub why: String,
     pub until_unix_ms: u64,
@@ -1475,6 +1684,7 @@ pub struct HoldInput {
 /// proven for one registration: its pane's launch record named the
 /// registration's own conversation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNodeLaunch"))]
 pub struct NodeLaunch {
     /// The worker's registration the launch was proven for.
     pub agent_id: String,
@@ -1496,6 +1706,7 @@ pub struct NodeLaunch {
 /// the map shows once the profile is gone (B23) and `hide mission show`
 /// prints. Never its account.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct NodeProfile {
     pub id: hide_agent_adapter::ProfileId,
     pub name: String,
@@ -1510,7 +1721,7 @@ pub const WOKEN_LIMIT: usize = 32;
 
 impl NodeState {
     /// A node a plan adds, planned and with nothing recorded yet.
-    fn planned(key: &str) -> Self {
+    pub(crate) fn planned(key: &str) -> Self {
         Self {
             key: key.to_owned(),
             status: NodeStatus::Planned,
@@ -1552,12 +1763,34 @@ impl NodeState {
             own_met_at_unix_ms: None,
             warnings: Vec::new(),
             hold: None,
+            given_title: None,
+            more: Vec::new(),
+            work_folder: None,
         }
+    }
+
+    /// This node's evidence is settled history. A done node still in
+    /// merge wait can have its checks reopened by a new head.
+    pub(crate) fn finished_in(&self, mission: MissionStatus) -> bool {
+        mission == MissionStatus::Done && self.status == NodeStatus::Done
     }
 
     /// The node's current pull request: the last one it holds.
     pub fn current_pr(&self) -> Option<u32> {
         self.prs.last().copied()
+    }
+
+    /// Whether the node holds work in its first repository (PRD
+    /// mission-multi-repo D-22): a pull request, check evidence, a commit or
+    /// its landing there.
+    pub(crate) fn holds_work(&self) -> bool {
+        !self.prs.is_empty()
+            || self.base_pr.is_some()
+            || self.folder.is_some()
+            || self.remote_folder.is_some()
+            || self.commit.is_some()
+            || self.in_main.is_some()
+            || self.done_head.is_some()
     }
 
     /// Whether the node was started: past planned, or a planned node that
@@ -1911,6 +2144,11 @@ pub struct Decided {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct FolderLine {
     pub text: String,
+    /// The key of the repository whose checkout it is about, for one
+    /// besides the home's (`Mission::folder_lines`, PRD mission-multi-repo
+    /// D-12); none for the home's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// The checkout held the destination when the line was written: the
     /// pull brought it there or found it there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1929,6 +2167,45 @@ pub enum OriginReport {
     /// Kept as letter `letter`, which the ledger carries from there.
     Sent { letter: String },
     /// No letter was written for it, and why; its Conductor was told.
+    Refused { reason: String },
+}
+
+/// The Conductor's parent Hide told that the mission's safety net stands
+/// (`runtime/mission_net.rs`, mission-144 D1-D3): who, when, and what became
+/// of the letter. The letter's intent names `told_at_unix_ms`, so the same
+/// notice sent again after a restart is the same letter.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNetParent"))]
+pub struct NetParent {
+    /// The registration told: a pane agent's, or a Hide Bot thread's.
+    pub agent_id: String,
+    /// The name the card says it by, taken when the notice was owed: a pane
+    /// agent's row title, else its registration name; a thread's `#<n>`.
+    pub name: String,
+    /// The Hide Bot thread it is, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    pub told_at_unix_ms: u64,
+    /// The letter's words as they were written when the notice was owed,
+    /// sent as they are, so a resend converges on the first letter.
+    pub body: String,
+    pub letter: NetLetter,
+}
+
+/// What became of the letter that tells a Conductor's parent of the safety
+/// net.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum NetLetter {
+    /// Not kept yet: it is sent, or sent again after a restart. It never
+    /// counts as told; one still owed 20 minutes after it was owed counts
+    /// as refused.
+    Owed,
+    /// Kept as letter `letter` at `at_unix_ms`, which the operator's 20
+    /// minutes count from.
+    Sent { letter: String, at_unix_ms: u64 },
+    /// No letter was kept, and why: the operator is asked at once.
     Refused { reason: String },
 }
 
@@ -1953,6 +2230,9 @@ pub struct Mission {
     /// general nodes only (`mission_needs_git`). A build before it drops the
     /// field and takes the mission as a Git project's.
     pub plain_folder: bool,
+    /// The owner of an unregistered seat folder. Keep it through a
+    /// restart or a deleted thread, even with no worker in the catalog.
+    pub bot_folder: Option<String>,
     pub device_id: String,
     pub conductor: Conductor,
     pub status: MissionStatus,
@@ -1982,6 +2262,10 @@ pub struct Mission {
     pub conductor_views: Vec<ViewLink>,
     /// The operator's answer from the banner to the current question.
     pub answer: Option<Answer>,
+    /// Answers whose questions changed before their turn finished.
+    /// Together with all current answers to the same thread, bounded by
+    /// THREAD_ANSWER_LIMIT. A gate notice has already been settled.
+    pub(crate) turn_answers: Vec<TurnAnswer>,
     /// Why the last answer from the banner did not reach the Conductor,
     /// shown once beside the question until the next answer (B28).
     pub answer_failed: Option<AnswerFailure>,
@@ -2004,10 +2288,21 @@ pub struct Mission {
     /// mission-destination D-28), so a later close replaces it rather than
     /// adding a second. A build from before it ignores and drops it.
     pub folder_line: Option<FolderLine>,
+    /// The same line for each repository besides the home a change landed
+    /// in, in the table's order (PRD mission-multi-repo D-12): the report
+    /// ends with the home's line, then these. A build from before it
+    /// ignores and drops them.
+    pub folder_lines: Vec<FolderLine>,
     /// What became of the report its last close owes the agent of another
     /// machine that asked for the mission; none for a mission that owes
     /// none. A build from before it ignores and drops it.
     pub origin_report: Option<OriginReport>,
+    /// The Conductor's parent Hide told of the safety net in its episode
+    /// now (`runtime/mission_net.rs`, mission-144 D1-D3): kept until no
+    /// node is held, so the parent is told once per episode, across a
+    /// restart too, and the operator's card counts its 20 minutes from it.
+    /// A build from before it ignores and drops it.
+    pub net_parent: Option<NetParent>,
     pub created_at_unix_ms: u64,
     pub updated_at_unix_ms: u64,
     pub started_at_unix_ms: Option<u64>,
@@ -2033,6 +2328,10 @@ pub struct Mission {
     /// it was made for, while the Conductor it was made on holds the
     /// mission.
     pub handover: Option<Handover>,
+    /// The title a person gave the mission (with-hide/hide#3465), shown
+    /// instead of the plan's until a plan gives the mission another title
+    /// than the one before (`apply_plan`).
+    pub given_title: Option<String>,
 }
 
 /// How long the operator's handover waits for the session it started.
@@ -2082,6 +2381,99 @@ impl Mission {
             .map(|checker| (checker, &self.conductor.actor))
     }
 
+    /// The key of the mission's home among its repositories (PRD
+    /// mission-multi-repo D-2): Hide's own, made from its folder's name.
+    pub fn home_key(&self) -> String {
+        crate::mission_repos::auto_key(hide_platform::path::wire_name(&self.project), [])
+    }
+
+    /// The mission's repositories with `table`, `destination` and `check`
+    /// as a plan would leave them: its home first, a plain folder marked as
+    /// no repository, then each of the table (D-1). No reader asks whether
+    /// a mission has one repository or several: a node works in the ones it
+    /// names (`node_repository`).
+    pub(crate) fn repositories_with(
+        &self,
+        table: &[crate::mission_repos::RepoPlan],
+        destination: Option<&String>,
+        check: Option<&String>,
+    ) -> Vec<crate::mission_repos::Repository> {
+        let mut out = Vec::with_capacity(table.len() + 1);
+        out.push(crate::mission_repos::Repository {
+            key: self.home_key(),
+            root: self.project.clone(),
+            git: !self.plain_folder,
+            home: true,
+            destination: destination.cloned(),
+            check: check.cloned(),
+        });
+        out.extend(table.iter().map(|repo| crate::mission_repos::Repository {
+            key: repo.key.clone(),
+            root: repo.root.clone(),
+            git: true,
+            home: false,
+            destination: repo.destination.clone(),
+            check: repo.check.clone().or_else(|| check.cloned()),
+        }));
+        out
+    }
+
+    /// The mission's repositories (`repositories_with` its own plan).
+    pub fn repositories(&self) -> Vec<crate::mission_repos::Repository> {
+        self.repositories_with(
+            &self.blueprint.repos,
+            self.blueprint.destination.as_ref(),
+            self.blueprint.check.as_ref(),
+        )
+    }
+
+    /// The repository `node` works in, its first one (D-4, D-19): the one
+    /// its plan names first, else the home. None for a key its table no
+    /// longer holds, which only a damaged record names.
+    pub fn node_repository(&self, node: Node<'_>) -> Option<crate::mission_repos::Repository> {
+        crate::workflow::node_repository(&self.repositories(), &node.plan.repos).cloned()
+    }
+
+    /// Whether `node` holds a pull request in a plain-folder mission with no
+    /// Git repository recorded for it: a node a build before repositories
+    /// kept, whose worker's repository Hide records once the ledger reads its
+    /// folder (`Runtime::bind_worker_repository`, PRD mission-multi-repo
+    /// D-19); `hide mission show <node>` and its Conductor's cell say how to
+    /// name it meanwhile (review S8).
+    pub(crate) fn repo_undecided(&self, node: Node<'_>) -> bool {
+        self.plain_folder
+            && !node.state.prs.is_empty()
+            && !self
+                .node_repository(node)
+                .is_some_and(|repository| repository.git)
+    }
+
+    /// The Git repositories the mission's nodes work in, by main worktree,
+    /// each once: where its code-host reads and outside reads are asked
+    /// (PRD mission-multi-repo D-9).
+    pub(crate) fn worked_roots(&self) -> BTreeSet<String> {
+        let repositories = self.repositories();
+        self.nodes()
+            .filter_map(|node| crate::workflow::node_repository(&repositories, &node.plan.repos))
+            .filter(|repository| repository.git)
+            .map(|repository| repository.root.clone())
+            .collect()
+    }
+
+    /// Whether Hide's texts name a node's repository beside its pull
+    /// requests and branches (PRD mission-multi-repo D-18): once the
+    /// mission's nodes work in more than one, where a number alone no
+    /// longer says which. The map's `namesRepositories` reads the same rule.
+    pub(crate) fn names_repositories(&self) -> bool {
+        let repositories = self.repositories();
+        self.nodes()
+            .filter_map(|node| crate::workflow::node_repository(&repositories, &node.plan.repos))
+            .map(|repository| repository.root.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+            > 1
+    }
+
     /// Each node's key, status and pull requests, which a reopen keeps so
     /// the mission is not closed again until one of them moves.
     pub(crate) fn node_marks(&self) -> String {
@@ -2093,6 +2485,12 @@ impl Mission {
             })
             .collect::<Vec<_>>()
             .join(";")
+    }
+
+    /// The title every screen and Hide's own texts show: the one a person
+    /// gave it, else the plan's.
+    pub fn title(&self) -> &str {
+        self.given_title.as_deref().unwrap_or(&self.blueprint.title)
     }
 
     /// Each node, its plan and its run together, in plan order.
@@ -2213,6 +2611,18 @@ impl Mission {
     /// (`mission_dependency_stack_split`); none when it names none, or when
     /// either node opens no pull request.
     pub(crate) fn stacks_on(&self, node: Node<'_>) -> Option<Node<'_>> {
+        let root = |node: Node<'_>| self.node_repository(node).map(|repository| repository.root);
+        self.merges_after(node)
+            .filter(|lower| root(*lower) == root(node))
+    }
+
+    /// The pull-request change `node`, itself one, merges after: the one it
+    /// names by a finish line (`<node>:<line>`), in any repository (PRD
+    /// mission-multi-repo D-8). It stacks on that node only in the same
+    /// repository (`stacks_on`), since a host takes no branch of another
+    /// repository as a base; in another it starts from its own repository's
+    /// destination and still merges after it.
+    pub(crate) fn merges_after(&self, node: Node<'_>) -> Option<Node<'_>> {
         if !pull_change(node) {
             return None;
         }
@@ -2274,11 +2684,19 @@ impl Mission {
     /// The node a spawn's intent names as its worker's,
     /// `<mission id>:<node key>` (`hide mission help`); none for another
     /// intent, such as a checker's.
+    ///
+    /// A fresh worker's intent, `<mission>:<node>:<n>` (the guide's hand-over
+    /// to a new attempt in the same place), names the same node, so its
+    /// admission, start refusal, profile and place read it as the first
+    /// worker's do (PRD mission-multi-repo P-27, review S6).
     pub(crate) fn intent_node(&self, intent: &str) -> Option<Node<'_>> {
-        intent
-            .strip_prefix(&self.id)
-            .and_then(|rest| rest.strip_prefix(':'))
-            .and_then(|key| self.node(key))
+        let key = intent.strip_prefix(&self.id)?.strip_prefix(':')?;
+        self.node(key).or_else(|| {
+            let (key, attempt) = key.rsplit_once(':')?;
+            (!attempt.is_empty() && attempt.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| self.node(key))
+                .flatten()
+        })
     }
 
     /// Why each node cannot start, from a dropped node anywhere upstream of
@@ -2343,7 +2761,9 @@ pub(crate) struct LinesNow {
 /// (`Mission::dependency_met`). A node key has no `:`, so each text reads one
 /// way, and a plan of plain keys reads and writes as it did.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(from = "String", into = "String")]
+#[cfg_attr(test, schemars(rename = "MissionDependency"))]
 pub struct Dependency {
     pub node: String,
     pub line: Option<String>,
@@ -2390,6 +2810,7 @@ impl std::fmt::Display for Dependency {
 /// the cleanup of merged worktrees and the way every mission's map is drawn
 /// apply to every mission at once.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConductorSettings {
     #[serde(default = "default_cap")]
@@ -2417,7 +2838,9 @@ pub struct ConductorSettings {
 /// (`down`), or to its left (`across`), for a mission whose many
 /// independent nodes would draw one row too wide to read.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionMapFlow"))]
 pub enum MapFlow {
     #[default]
     Down,
@@ -2449,7 +2872,9 @@ impl Default for ConductorSettings {
 /// (`Strength::review_rounds`), which Hide counts. A mission from before it
 /// counts as `Normal`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionStrength"))]
 pub enum Strength {
     Fast,
     #[default]
@@ -2472,7 +2897,7 @@ impl Strength {
     /// round at the limit fails, its Conductor is told once to move the
     /// ordinary and minor findings to follow-up issues and skip the line
     /// (`mission_health::warn_acts`). The one place these numbers live;
-    /// `hide mission help` (Verification strength) says the same.
+    /// `hide mission help review` (Verification strength) says the same.
     pub fn review_rounds(self) -> u32 {
         match self {
             Self::Fast => 1,
@@ -2495,7 +2920,9 @@ fn default_cap() -> u8 {
 /// its model or the CLI's default, a fixed effort or none for the Conductor
 /// to choose, and what it is for.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "ConductorCandidate"))]
 pub struct Candidate {
     pub agent: String,
     /// The profile, by its id on the core's machine, where Settings ›
@@ -2610,22 +3037,9 @@ impl ConductorSettings {
 
 /// Whether `agent` takes a model at its start, by its own declaration.
 pub(crate) fn takes_model(agent: &str) -> bool {
-    hide_agent_adapter::adapter(agent)
+    hide_agent_adapter::builtin_adapter(agent)
         .and_then(|row| row.start)
         .is_some_and(|dialect| !dialect.options().model.is_empty())
-}
-
-/// The model `agent` runs with when a start names none, as Hide AI measured
-/// it, which `hide agent catalog` offers as `cli_default_model` so a plan
-/// can name one while the list is unread; none for an agent that takes no
-/// model or whose own CLI keeps that default.
-pub(crate) fn cli_default_model(agent: &str) -> Option<&'static str> {
-    let adapter = hide_agent_adapter::adapter(agent)?;
-    takes_model(agent)
-        .then(|| hide_ai::ProviderId::for_agent(adapter.id))
-        .flatten()
-        .map(hide_ai::ProviderId::default_model)
-        .filter(|model| !model.is_empty())
 }
 
 /// Whether `agent` is an agent Hide starts, and `model` and `effort` are
@@ -2635,7 +3049,7 @@ pub(crate) fn check_worker(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<(), String> {
-    let Some(dialect) = hide_agent_adapter::adapter(agent).and_then(|row| row.start) else {
+    let Some(dialect) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
         return Err("agent_unknown".into());
     };
     let options = dialect.options();
@@ -2685,13 +3099,20 @@ pub struct MissionLine {
     /// loaded, so what it asks keeps reaching the operator.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
+    /// The main worktrees of the repositories its plan names besides its
+    /// home (PRD mission-multi-repo D-14), so `hide mission list` finds a
+    /// shelved mission from each of them too. A build before it drops them
+    /// when it writes the index, and the mission is then listed from its
+    /// home alone until it is reopened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
 }
 
 impl MissionLine {
     pub(crate) fn of(mission: &Mission) -> Self {
         Self {
             id: mission.id.clone(),
-            title: mission.blueprint.title.clone(),
+            title: mission.title().to_owned(),
             project: mission.project.clone(),
             device_id: mission.device_id.clone(),
             conductor: mission.conductor.clone(),
@@ -2700,7 +3121,20 @@ impl MissionLine {
             asks: mission.status == MissionStatus::Done
                 && (mission.decision.is_some()
                     || mission.nodes().any(|node| node.attention.is_some())),
+            repos: mission
+                .blueprint
+                .repos
+                .iter()
+                .map(|repo| repo.root.clone())
+                .collect(),
         }
+    }
+
+    /// Whether the mission lives in or works in `project` on `device`: its
+    /// home, or a repository its plan names (B-25, B-31).
+    pub(crate) fn in_project(&self, device: &str, project: &str) -> bool {
+        self.device_id == device
+            && (self.project == project || self.repos.iter().any(|root| root == project))
     }
 
     /// Finished and asking no one: what may be shelved (engineering #15).
@@ -2726,13 +3160,70 @@ pub(crate) fn mission_number(id: &str) -> u64 {
         .unwrap_or(0)
 }
 
+impl Mission {
+    /// Every picture this mission's node links keep, by name
+    /// (`runtime/mission_stills.rs`).
+    pub(crate) fn still_names(&self) -> std::collections::BTreeSet<String> {
+        self.nodes
+            .iter()
+            .flat_map(|node| &node.views)
+            .filter_map(|link| link.still.as_ref().map(|still| still.name.clone()))
+            .collect()
+    }
+}
+
 impl MissionBook {
+    /// Every picture a node link of the loaded missions keeps, by name
+    /// (`runtime/mission_stills.rs`).
+    pub(crate) fn still_names(&self) -> std::collections::BTreeSet<String> {
+        self.missions
+            .iter()
+            .flat_map(Mission::still_names)
+            .collect()
+    }
+
     /// Whether the registration `agent` conducts a mission still open: the
     /// one question every sleep asks of a Conductor (`agent_sleep::Awake`).
     pub(crate) fn conducts_open(&self, agent: &str) -> bool {
         self.missions.iter().any(|mission| {
             mission.status.open() && mission.conductor.agent_id.as_deref() == Some(agent)
         })
+    }
+
+    /// Whether registration `agent` works or checks a node of an open mission
+    /// (`hide agent adopt`: those belong to `hide mission take`, not to
+    /// orphan adoption). Follows successors in `ledger` so a role whose
+    /// `follow_successors` pass has not landed yet still counts.
+    pub(crate) fn open_node_role_in(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+        agent: &str,
+    ) -> bool {
+        self.open_node_conductor(ledger, agent).is_some()
+    }
+
+    /// The Conductor of the open mission whose node registration `agent`
+    /// works or checks, followed through successors in `ledger` as
+    /// [`MissionBook::open_node_role_in`] is.
+    pub(crate) fn open_node_conductor(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+        agent: &str,
+    ) -> Option<&Conductor> {
+        self.missions
+            .iter()
+            .filter(|mission| mission.status.open())
+            .find(|mission| {
+                mission.nodes().any(|node| {
+                    node.state.bound_agents().any(|bound| {
+                        bound == agent
+                            || crate::coordination::live_successor(ledger, bound)
+                                .and_then(Result::ok)
+                                .is_some_and(|live| live.id == agent)
+                    })
+                })
+            })
+            .map(|mission| &mission.conductor)
     }
 
     /// The worker registered as `worker` sent its `report` letter `body`
@@ -3002,6 +3493,20 @@ pub enum MissionCommand {
         #[serde(default)]
         handover: Option<String>,
     },
+    /// A person names the mission, or with `node` that node (`hide mission
+    /// rename`, the map's 이름 바꾸기, with-hide/hide#3465): `title` shows
+    /// instead of the plan's until a plan gives another title, and `None`
+    /// (`--clear`) goes back to the plan's.
+    Rename {
+        #[serde(default)]
+        mission: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
+        /// Named every time: `null` goes back to the plan's title, so a
+        /// request that leaves it out is refused rather than read as one.
+        #[serde(deserialize_with = "present")]
+        title: Option<String>,
+    },
     /// The mission's view, or with `node` that node's with its worker's
     /// newest letters (with-hide/hide-private#552).
     Show {
@@ -3053,6 +3558,18 @@ impl MissionCommand {
                 id_ok(mission)
             }
             Self::Show { mission, node } => id_ok(mission) && id_ok(node),
+            // A title's words are `rename`'s to judge, with its way on.
+            Self::Rename {
+                mission,
+                node,
+                title,
+            } => {
+                id_ok(mission)
+                    && id_ok(node)
+                    && title
+                        .as_deref()
+                        .is_none_or(|title| title.len() <= GIVEN_TITLE_CHARS * 4)
+            }
             Self::Node { mission, node, .. } => id_ok(mission) && valid_key(node),
             // The evidence is `evidence_text`'s to judge, with its way on.
             Self::Record {
@@ -3065,7 +3582,9 @@ impl MissionCommand {
                 id_ok(mission)
                     && valid_key(node)
                     && valid_key(line)
-                    && commit.as_deref().is_none_or(valid_commit)
+                    && commit
+                        .as_deref()
+                        .is_none_or(|commit| crate::mission_repos::written_commit(commit).is_some())
             }
             Self::Skip {
                 mission,
@@ -3176,6 +3695,15 @@ impl MissionCommand {
                     && wait.mission.as_deref().is_none_or(valid_key)
                     && wait.node.as_deref().is_none_or(valid_key)
                     && wait.for_span.as_deref().is_none_or(|span| span.len() <= 16)
+                    && wait.every.as_deref().is_none_or(|span| span.len() <= 16)
+                    && wait.timeout.as_deref().is_none_or(|span| span.len() <= 16)
+                    // A bound on the text alone: a command's own form, up to
+                    // 4 KiB, is the core's to refuse with the form it takes
+                    // (`wait_run_invalid`).
+                    && wait
+                        .run
+                        .as_deref()
+                        .is_none_or(|line| line.len() <= 4 * crate::waits::run::RUN_LINE_MAX_BYTES)
             }
             Self::WaitCancel { id } => valid_key(id),
         }
@@ -3218,6 +3746,12 @@ pub struct PlanInput {
     pub strength_why: Option<String>,
     #[serde(default)]
     pub merge_order: Vec<String>,
+    /// The repositories besides the home its nodes name, by key, where one
+    /// is not the folder of its key below the home or takes a destination
+    /// or check command of its own (PRD mission-multi-repo D-2). Left out,
+    /// a repository keeps what the mission holds of it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub repos: BTreeMap<String, crate::mission_repos::RepoInput>,
     pub nodes: Vec<NodeInput>,
 }
 
@@ -3239,6 +3773,13 @@ pub struct NodeInput {
     pub delivery: Option<Delivery>,
     #[serde(default)]
     pub worker: Option<Worker>,
+    /// The repositories the node works in by key, its first one first: the
+    /// home's key or an empty list for the home, else a folder of that name
+    /// below the home or a key of the plan's `repos` (PRD mission-multi-repo
+    /// D-2, D-4). Left out, a replan keeps the repositories the node has,
+    /// the one Hide recorded for its worker included (D-19).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<String>>,
     /// The node's own finish lines, at most three (PRD
     /// mission-map-git-criteria D-09). One sentence, as a plan written
     /// before them names it, is one line.
@@ -3257,8 +3798,12 @@ pub struct NodeInput {
     /// before.
     #[serde(default, alias = "external")]
     pub wait: Option<crate::waits::WaitInput>,
+    /// The issues the node works on (with-hide/hide#3466): a number or
+    /// `#12` of the project's own repository, `group/repo#12` of another
+    /// repository on the project's host, or an issue's address
+    /// (`mission_issues`).
     #[serde(default)]
-    pub issues: Vec<u32>,
+    pub issues: Vec<crate::mission_issues::WrittenIssue>,
     #[serde(default)]
     pub paths: Vec<String>,
     /// What a replan changed here and why (B18).
@@ -3587,6 +4132,52 @@ pub(crate) fn gate_asked(mission: &Mission) -> Option<Node<'_>> {
         .find(|node| asks_gate(Some(question), *node))
 }
 
+/// The longest title a person gives a mission or a node, in characters
+/// (with-hide/hide#3465).
+pub const GIVEN_TITLE_CHARS: usize = 200;
+
+/// `mission` with the title of `node`, or with no node its own, given by a
+/// person as `title` (with-hide/hide#3465), trimmed: one line of 1 to
+/// [`GIVEN_TITLE_CHARS`] characters. `None`, or the plan's own title, goes
+/// back to the plan's. Whether the title shown changed, or why it is
+/// refused.
+pub(crate) fn rename(
+    mission: &mut Mission,
+    node: Option<&str>,
+    title: Option<&str>,
+    now: u64,
+) -> Result<bool, String> {
+    let title = title.map(str::trim);
+    if title.is_some_and(|title| {
+        title.is_empty()
+            || title.chars().count() > GIVEN_TITLE_CHARS
+            || title.chars().any(char::is_control)
+    }) {
+        return Err("mission_title_invalid".into());
+    }
+    let (planned, given) = match node {
+        Some(key) => {
+            let at = mission
+                .nodes
+                .iter()
+                .position(|node| node.key == key)
+                .ok_or("mission_node_unknown")?;
+            (
+                &mission.blueprint.nodes[at].title,
+                &mut mission.nodes[at].given_title,
+            )
+        }
+        None => (&mission.blueprint.title, &mut mission.given_title),
+    };
+    let next = title.filter(|title| title != planned).map(str::to_owned);
+    if *given == next {
+        return Ok(false);
+    }
+    *given = next;
+    mission.updated_at_unix_ms = now;
+    Ok(true)
+}
+
 /// The plan `input` would make of `mission`, or why it is refused. A
 /// preset's default gate is written in `language`, the operator's.
 ///
@@ -3594,22 +4185,51 @@ pub(crate) fn gate_asked(mission: &Mission) -> Option<Node<'_>> {
 /// what changed (ADR 0067); this writes it into the run, a node keeping
 /// what its worker did while its key stays, and resets what the change
 /// makes stale.
+#[cfg(test)]
 pub(crate) fn apply_plan(
     mission: &Mission,
     input: &PlanInput,
     now: u64,
     language: InterfaceLanguage,
 ) -> Result<Mission, String> {
+    apply_plan_read(
+        mission,
+        input,
+        now,
+        language,
+        &crate::mission_repos::RepoReads::new(),
+    )
+}
+
+/// `apply_plan` with the paths of the repositories `input` names as the
+/// mission's machine read them off the lock (`Runtime::read_plan_repos`).
+pub(crate) fn apply_plan_read(
+    mission: &Mission,
+    input: &PlanInput,
+    now: u64,
+    language: InterfaceLanguage,
+    reads: &crate::mission_repos::RepoReads,
+) -> Result<Mission, String> {
+    let table = plan_table(mission, input, reads)?;
+    let destination = input
+        .destination
+        .as_ref()
+        .or(mission.blueprint.destination.as_ref());
+    let check = input.check.as_ref().or(mission.blueprint.check.as_ref());
+    let repositories = mission.repositories_with(&table, destination, check);
     let context = crate::workflow::PlanContext {
-        project: &mission.project,
-        plain_folder: mission.plain_folder,
+        repositories: &repositories,
+        table: &table,
         exempt: mission.exempt,
         language,
         now,
     };
     let crate::workflow::Planned { blueprint, changes } =
         crate::workflow::plan(&mission.blueprint, &mission.run_summary(), input, &context)?;
-    let with_check = blueprint.runs_check(mission.exempt);
+    let repo_of = |plan: &crate::workflow::NodePlan| {
+        crate::workflow::node_repository(&repositories, &plan.repos)
+    };
+    check_repos_kept(mission, &blueprint, &repositories)?;
     let mut next = mission.clone();
     next.nodes = blueprint
         .nodes
@@ -3624,11 +4244,13 @@ pub(crate) fn apply_plan(
                 node.hold = None;
             }
             let gate_changed = changes.gates.contains(&plan.key);
+            // Its check line runs its repository's command (D-11).
+            let repo = repo_of(plan);
             node.criteria = crate::mission_criteria::planned_lines(
                 &node.criteria,
                 plan,
-                with_check,
-                !changes.check,
+                repo.is_some_and(|repo| repo.check.is_some()) && !mission.exempt,
+                repo.is_none_or(|repo| !changes.checks.contains(&repo.key)),
                 gate_changed,
             );
             // A gate changed or taken away takes its raise with it, so the
@@ -3649,9 +4271,11 @@ pub(crate) fn apply_plan(
             node
         })
         .collect();
-    // The question a gate asked goes with that gate when the plan changes
-    // or takes it away, so the next gate can ask; a question of the
-    // Conductor's own stays (PRD mission-human-gate D-15, B14).
+    // The question a gate asked goes with it when the plan rewords it, so
+    // it asks again in its new words; a question of the Conductor's own
+    // stays (PRD mission-human-gate D-15, B14). A plan that would take away
+    // or move a gate that asks is refused before it is kept
+    // (`Runtime::keep_operator_gates`, PRD bot-thread-conductor D-19).
     if let Some(owner) = gate_asked(mission)
         && (changes.removed.contains(&owner.key) || changes.gates.contains(&owner.key))
     {
@@ -3660,16 +4284,234 @@ pub(crate) fn apply_plan(
         next.answer = None;
         next.answer_failed = None;
     }
-    next.blueprint = blueprint;
-    // What Hide read of each branch was read against the destination
-    // before; the next read answers for this one.
-    if changes.destination {
-        for node in next.nodes.iter_mut() {
+    // A person's title stands while the plan repeats the title it gave
+    // before; a plan that gives another one is the later name and wins, as
+    // a session's name does (with-hide/hide#3465).
+    for (plan, node) in blueprint.nodes.iter().zip(next.nodes.iter_mut()) {
+        let before = mission.blueprint.node(&plan.key).map(|was| &was.title);
+        if before.is_none_or(|title| *title != plan.title) {
+            node.given_title = None;
+        }
+    }
+    if blueprint.title != mission.blueprint.title {
+        next.given_title = None;
+    }
+    // What Hide read of each branch was read against its repository's
+    // destination before; the next read answers for the one it has now.
+    for (plan, node) in blueprint.nodes.iter().zip(next.nodes.iter_mut()) {
+        if repo_of(plan).is_some_and(|repo| changes.destinations.contains(&repo.key)) {
             node.in_main = None;
         }
     }
+    next.blueprint = blueprint;
     next.updated_at_unix_ms = now;
     Ok(next)
+}
+
+/// The plan's table of repositories besides the home (PRD mission-multi-repo
+/// D-2, D-3, D-6, D-22, D-23): each key its nodes or its `repos` name, a
+/// portable name no other key spells in another case, at its path read on
+/// the mission's machine (`reads`), each root once and never the home's.
+/// A repository keeps the destination its checkout was on when a plan
+/// first named it, unless the plan names one; a path the machine did not
+/// answer for keeps the root read before while it is the same path. Keys
+/// no node names any more leave the table.
+fn plan_table(
+    mission: &Mission,
+    input: &PlanInput,
+    reads: &crate::mission_repos::RepoReads,
+) -> Result<Vec<crate::mission_repos::RepoPlan>, String> {
+    use crate::coordination::refusal;
+    use crate::mission_repos::{MISSION_REPO_LIMIT, RepoPlan, RepoRead, case_twin, resolve_path};
+    let home = mission.home_key();
+    let keys = planned_keys(mission, input);
+    // The limit counts the home and the repositories a node works in: a
+    // `repos` entry no node names leaves the table and takes no room
+    // (review O2).
+    let used: BTreeSet<String> = input
+        .nodes
+        .iter()
+        .flat_map(|node| crate::workflow::planned_repos(&mission.blueprint, node))
+        .filter(|key| *key != home)
+        .collect();
+    if used.len() + 1 > MISSION_REPO_LIMIT {
+        return Err(refusal(
+            "mission_repos_too_many",
+            &format!("the mission: at most {MISSION_REPO_LIMIT}"),
+        ));
+    }
+    for key in &keys {
+        if !hide_platform::path::portable_name(key) {
+            return Err(refusal("mission_repo_key_invalid", key));
+        }
+        let others = keys.iter().map(String::as_str).chain([home.as_str()]);
+        if let Some(twin) = case_twin(key, others) {
+            return Err(refusal(
+                "mission_repo_key_invalid",
+                &format!("{key} and {twin}"),
+            ));
+        }
+    }
+    if input.repos.contains_key(&home) {
+        return Err(refusal(
+            "mission_repo_key_invalid",
+            &format!("{home} is the mission's home"),
+        ));
+    }
+    let mut table: Vec<RepoPlan> = Vec::new();
+    // Only the repositories a node works in make the table: a `repos`
+    // entry no node names is left out, and takes no room (review O2).
+    for key in keys
+        .iter()
+        .filter(|key| **key != home && used.contains(*key))
+    {
+        let was = mission.blueprint.repo(key);
+        let given = input.repos.get(key);
+        let path = given
+            .and_then(|given| given.path.clone())
+            .or_else(|| was.map(|was| was.path.clone()))
+            .unwrap_or_else(|| key.clone());
+        let unknown =
+            |why: &str| refusal("mission_repo_unknown", &format!("{key} ({path}): {why}"));
+        let resolved =
+            resolve_path(&mission.project, &path).ok_or_else(|| unknown("above its root"))?;
+        let (root, branch) = match reads.get(&resolved) {
+            Some(RepoRead::Repository { root, branch, .. }) => (root.clone(), branch.clone()),
+            Some(RepoRead::Refused(why)) => return Err(unknown(why)),
+            None => match was.filter(|was| was.path == path) {
+                Some(was) => (was.root.clone(), was.destination.clone()),
+                None => return Err(unknown("not read")),
+            },
+        };
+        if root == mission.project {
+            return Err(refusal(
+                "mission_repo_twice",
+                &format!("{root} as {key} and {home}"),
+            ));
+        }
+        if let Some(other) = table.iter().find(|other| other.root == root) {
+            return Err(refusal(
+                "mission_repo_twice",
+                &format!("{root} as {key} and {}", other.key),
+            ));
+        }
+        // A key keeps the repository it named while a node holds work there
+        // (D-22): its pull requests and check evidence stay that repository's.
+        if let Some(was) = was.filter(|was| was.root != root)
+            && let Some(node) = mission
+                .nodes()
+                .find(|node| node.plan.repos.first() == Some(key) && node.state.holds_work())
+        {
+            return Err(refusal(
+                "mission_repo_in_use",
+                &format!("{}: {key} names {} with its work", node.key, was.root),
+            ));
+        }
+        let same = was.filter(|was| was.root == root);
+        table.push(RepoPlan {
+            key: key.clone(),
+            path,
+            destination: given
+                .and_then(|given| given.destination.clone())
+                .or_else(|| same.map_or(branch, |was| was.destination.clone())),
+            check: given
+                .and_then(|given| given.check.clone())
+                .or_else(|| same.and_then(|was| was.check.clone())),
+            root,
+        });
+    }
+    Ok(table)
+}
+
+/// The repository keys `input` names, each once in the order it names
+/// them: its nodes' (a node it leaves them out of keeps its own), then its
+/// table's.
+fn planned_keys(mission: &Mission, input: &PlanInput) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let named = input
+        .nodes
+        .iter()
+        .flat_map(|node| crate::workflow::planned_repos(&mission.blueprint, node))
+        .chain(input.repos.keys().cloned());
+    for key in named {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// The folders on the mission's machine `input`'s repositories besides the
+/// home are at, which that machine reads before the plan is judged (D-3,
+/// `plan_table`); a key no system keeps as a folder name is not read, and
+/// is refused by the plan.
+pub(crate) fn plan_paths(mission: &Mission, input: &PlanInput) -> Vec<String> {
+    let home = mission.home_key();
+    // Only a repository a node works in is read: a `repos` entry no node
+    // names takes no read and no room (review O2).
+    let used: BTreeSet<String> = input
+        .nodes
+        .iter()
+        .flat_map(|node| crate::workflow::planned_repos(&mission.blueprint, node))
+        .collect();
+    let mut paths: Vec<String> = planned_keys(mission, input)
+        .into_iter()
+        .filter(|key| *key != home && used.contains(key) && hide_platform::path::portable_name(key))
+        .filter_map(|key| {
+            let path = input
+                .repos
+                .get(&key)
+                .and_then(|given| given.path.clone())
+                .or_else(|| mission.blueprint.repo(&key).map(|was| was.path.clone()))
+                .unwrap_or(key);
+            crate::mission_repos::resolve_path(&mission.project, &path)
+        })
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths.truncate(crate::mission_repos::MISSION_REPO_LIMIT);
+    paths
+}
+
+/// A started node keeps the repository it works in (D-22): a plan that
+/// moves it elsewhere would take its branch, pull requests and evidence
+/// from the repository that holds them, so it is refused, as dropping a
+/// running node silently is.
+fn check_repos_kept(
+    mission: &Mission,
+    after: &crate::workflow::Blueprint,
+    repositories: &[crate::mission_repos::Repository],
+) -> Result<(), String> {
+    let before = mission.repositories();
+    // A node keeps its repository once it started or holds work there, a
+    // check's folder or commit recorded before any worker included (review
+    // S10); a node of a plain-folder home that holds no folder work of its
+    // own may be given the Git repository its pull requests are in, which is
+    // how a node a build before repositories kept is named (D-19, S8).
+    for node in mission
+        .nodes()
+        .filter(|node| node.state.started() || node.state.holds_work())
+    {
+        let Some(plan) = after.node(&node.key) else {
+            continue;
+        };
+        let was = crate::workflow::node_repository(&before, &node.plan.repos);
+        let now = crate::workflow::node_repository(repositories, &plan.repos);
+        let unbound = was.is_some_and(|was| !was.git)
+            && node.state.folder.is_none()
+            && node.state.remote_folder.is_none()
+            && node.state.commit.is_none();
+        if was.map(|repo| &repo.root) != now.map(|repo| &repo.root)
+            && !unbound
+            && let Some(was) = was
+        {
+            return Err(crate::coordination::refusal(
+                "mission_repo_in_use",
+                &format!("{}: started in {}", node.key, was.key),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `patch` applied to `node`, or why it is refused.
@@ -3984,12 +4826,30 @@ fn neighbours<'a>(
     book: &'a MissionBook,
     mission: &'a Mission,
 ) -> impl Iterator<Item = &'a Mission> {
+    // Missions meet where they work in one repository (PRD
+    // mission-multi-repo D-10): their homes, or any repository of either.
+    let roots: BTreeSet<String> = mission
+        .repositories()
+        .into_iter()
+        .map(|repository| repository.root)
+        .collect();
     book.missions.iter().filter(move |other| {
         other.id != mission.id
             && other.status.open()
-            && other.project == mission.project
             && other.device_id == mission.device_id
+            && other
+                .repositories()
+                .iter()
+                .any(|repository| roots.contains(&repository.root))
     })
+}
+
+/// The main worktree of the repository `node` works in, the key paths and
+/// issues are compared by across missions.
+fn node_root(mission: &Mission, node: Node<'_>) -> Option<String> {
+    mission
+        .node_repository(node)
+        .map(|repository| repository.root)
 }
 
 /// Where another open mission touches the same issue or code path as one of
@@ -3998,20 +4858,30 @@ fn neighbours<'a>(
 pub(crate) fn overlaps(book: &MissionBook, mission: &Mission) -> Vec<Overlap> {
     let mut out = Vec::new();
     for other in neighbours(book, mission) {
-        let live = || {
-            other
-                .nodes()
-                .filter(|node| node.status != NodeStatus::Dropped)
-        };
-        let issues: BTreeSet<u32> = live()
-            .flat_map(|node| node.plan.issues.iter().copied())
-            .collect();
-        let paths: Vec<String> = live()
-            .flat_map(|node| node.plan.paths.iter().cloned())
+        // Each of the other's nodes by the repository it works in: an issue
+        // and a path are one only within a repository (D-10).
+        let live: Vec<(Option<String>, Node<'_>)> = other
+            .nodes()
+            .filter(|node| node.status != NodeStatus::Dropped)
+            .map(|node| (node_root(other, node), node))
             .collect();
         let mut shared_issues = BTreeSet::new();
         let mut shared_paths = BTreeSet::new();
         for node in mission.nodes() {
+            let Some(root) = node_root(mission, node) else {
+                continue;
+            };
+            let theirs = || {
+                live.iter()
+                    .filter(|(their_root, _)| their_root.as_deref() == Some(root.as_str()))
+                    .map(|(_, theirs)| *theirs)
+            };
+            let issues: BTreeSet<u32> = theirs()
+                .flat_map(|theirs| theirs.plan.issues.iter().copied())
+                .collect();
+            let paths: Vec<String> = theirs()
+                .flat_map(|theirs| theirs.plan.paths.iter().cloned())
+                .collect();
             shared_issues.extend(
                 node.plan
                     .issues
@@ -4020,14 +4890,13 @@ pub(crate) fn overlaps(book: &MissionBook, mission: &Mission) -> Vec<Overlap> {
                     .filter(|issue| issues.contains(issue)),
             );
             shared_paths.extend(
-                crate::workflow::shared_code_paths(&mission.project, &node.plan.paths, &paths)
-                    .cloned(),
+                crate::workflow::shared_code_paths(&root, &node.plan.paths, &paths).cloned(),
             );
         }
         if !shared_issues.is_empty() || !shared_paths.is_empty() {
             out.push(Overlap {
                 mission: other.id.clone(),
-                title: other.blueprint.title.clone(),
+                title: other.title().to_owned(),
                 issues: shared_issues.into_iter().collect(),
                 paths: shared_paths.into_iter().collect(),
             });
@@ -4081,23 +4950,37 @@ pub(crate) fn check_paths_across(book: &MissionBook, mission: &Mission) -> Resul
                     node: theirs.key.clone(),
                 });
             }
+            let their_root = node_root(other, theirs);
             for mine in unstarted_changes(mission) {
-                let shared: Vec<&str> = crate::workflow::shared_code_paths(
-                    &mission.project,
-                    &mine.plan.paths,
-                    &theirs.plan.paths,
-                )
-                .map(String::as_str)
-                .collect();
+                // Only a node in the same repository changes the same code
+                // (D-10).
+                let Some(root) =
+                    node_root(mission, mine).filter(|root| Some(root) == their_root.as_ref())
+                else {
+                    continue;
+                };
+                let shared: Vec<&str> =
+                    crate::workflow::shared_code_paths(&root, &mine.plan.paths, &theirs.plan.paths)
+                        .map(String::as_str)
+                        .collect();
                 if shared.is_empty() {
                     continue;
                 }
+                // A waiting node on a pull request of that repository names
+                // it, unless it is this mission's home (D-10).
+                let repos = mission
+                    .repositories()
+                    .into_iter()
+                    .find(|repository| !repository.home && repository.root == root)
+                    .map(|repository| format!(", \"repos\": [\"{}\"]", repository.key))
+                    .unwrap_or_default();
                 let missing: Vec<String> = targets
                     .iter()
                     .filter(|target| {
                         !mission.nodes().any(|wait| {
                             wait.plan.kind == NodeKind::Wait
                                 && wait.plan.wait_target.as_ref() == Some(*target)
+                                && node_root(mission, wait).as_ref() == Some(&root)
                                 && crate::workflow::waits_whole_on(
                                     |key| mission.node(key).map(|node| node.plan.depends_on.as_slice()),
                                     &mine.key,
@@ -4107,7 +4990,7 @@ pub(crate) fn check_paths_across(book: &MissionBook, mission: &Mission) -> Resul
                     })
                     .map(|target| match target {
                         WaitTarget::Pr(number) => {
-                            format!("{{\"kind\": \"wait\", \"wait\": {{\"pr\": {number}}}}}")
+                            format!("{{\"kind\": \"wait\"{repos}, \"wait\": {{\"pr\": {number}}}}}")
                         }
                         _ => format!(
                             "{{\"kind\": \"wait\", \"wait\": {{\"mission\": \"{}\", \"node\": \"{}\"}}}}",
@@ -4161,10 +5044,19 @@ pub fn next_action(code: &str) -> &'static str {
             "Another session conducts this mission; ask the operator before taking it over"
         }
         "mission_not_conductor" => {
-            "Only the mission's Conductor can change it, but a node's worker sets its own node's --pr, --branch and --line; take it over with hide mission take <id> once it has none"
+            "Only the mission's Conductor can change it, but a node's worker in a pane sets its own node's --pr, --branch and --line; an agent in a pane takes it over with hide mission take <id> once it has none, and a Hide Bot thread conducts only the mission it made"
         }
         "mission_already_conducting" => {
-            "Close or cancel the mission you conduct before creating another"
+            "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
+        }
+        "desk_open_thread" => {
+            "Open a thread for it with hide thread open --brief <text> --intent <key>"
+        }
+        "mission_thread_project_unknown" => {
+            "Check that the selected project is registered and available on the machine running the bot. Ask the operator to name a project there with @ or clear the selection and any missing default project, then retry when the bot folder is available"
+        }
+        "mission_thread_session" => {
+            "A Hide Bot thread conducts the missions it starts itself, so a session it started neither makes nor takes one: report what you found to the thread the refusal names with hide letter send <it> --kind report, and it makes the mission"
         }
         "mission_cancelled" => "A cancelled mission does not reopen; create a new mission",
         "mission_closed" => "Reopen the mission with hide mission reopen before changing it",
@@ -4180,6 +5072,12 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "mission_too_many_nodes" => "Plan at most 64 nodes; merge or split the work differently",
         "mission_node_unknown" => "Run hide mission show to see the plan's node keys",
+        "mission_title_invalid" => {
+            "Give a title of one line, 1 to 200 characters, or --clear to go back to the plan's title"
+        }
+        "mission_issue_invalid" => {
+            "Write each of the node's issues as a number or #N of the project's repository, owner/repo#N of another repository on the project's host (once Hide has read the project's repository), or the address of an issue's page on a host Hide reads (hide mission help)"
+        }
         "mission_ambiguous" => {
             "You work or check nodes of more than one open mission: name the one you mean with --mission <id> (hide mission list)"
         }
@@ -4232,12 +5130,14 @@ pub fn next_action(code: &str) -> &'static str {
             "Give a preset only to a general node (\"kind\": \"general\", \"preset\": \"research\", \"verify\" or \"deploy\"); an old kind name (\"research\", \"verify\") stands for its own preset"
         }
         "mission_gate_before_start" => {
-            "The node's start gate waits on the operator: start its worker once they pass it on the map, or relay their go with hide mission gate <node> --pass --said <their words>; after a fix they asked for, make it and record its line, and the gate asks again; a dropped node's gate cannot ask, so plan its work again as a new node with a new key, whose start gate asks, or, on the operator's word only, give the dropped node \"gate\": null"
+            "The node's start gate waits on the operator: start its worker once they pass it on the map, or, from a Conductor's pane, relay their go with hide mission gate <node> --pass --said <their words> (a Hide Bot thread asks them to answer on the card instead); after a fix they asked for, make it and record its line, and the gate asks again; a dropped node's gate cannot ask, so plan its work again as a new node with a new key, whose start gate asks, or, on the operator's word only, give the dropped node \"gate\": null"
         }
         "mission_gate_node_started" => {
             "A start gate asks before the node's worker is bound, and this node already started: give it an end gate, or none with \"gate\": null"
         }
-        "mission_commit_invalid" => "Give the commit as 7 to 64 hexadecimal digits",
+        "mission_commit_invalid" => {
+            "Give the commit as 7 to 64 hexadecimal digits, or <repo>@<commit> with the key of the node's repository (the detail names it when another key was given)"
+        }
         "mission_checks_invalid" => {
             "Give --checks as <passed>/<total> with total above 0 and passed at most total"
         }
@@ -4266,7 +5166,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Only a node not yet started can be held; a node at work that waits on something says so in its line"
         }
         "mission_wait_invalid" => {
-            "A waiting node (kind wait) names one target in \"wait\": {\"pr\": <n>}, {\"pr\": <n>, \"ci\": true}, {\"branch\": \"<name>\"}, {\"mission\": \"<id>\"} or {\"mission\": \"<id>\", \"node\": \"<key>\"}, with an optional \"for\" deadline, and no worker, delivery, criteria, checks, gate or hold; Hide marks it done when the wait is met, and you can only drop it or replan it"
+            "A waiting node (kind wait) names one target in \"wait\": {\"pr\": <n>}, {\"pr\": <n>, \"ci\": true}, {\"branch\": \"<name>\"}, {\"mission\": \"<id>\"}, {\"mission\": \"<id>\", \"node\": \"<key>\"}, {\"memory\": true}, {\"memory\": \"4GB\"} or {\"run\": \"<command>\"} with optional \"every\" and \"timeout\", with an optional \"for\" deadline, and no worker, delivery, criteria, checks, gate or hold; Hide marks it done when the wait is met, and you can only drop it or replan it"
         }
         "mission_wait_deadline_invalid" => {
             "Give the wait's \"for\" as minutes, hours or days between 1h and 30d, such as 2h or 3d; left out, it waits 7 days"
@@ -4277,11 +5177,35 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_wait_self" => {
             "A wait cannot name its own mission, or a mission that waits on it; wait on a node of another mission, or order the work with depends_on"
         }
+        "mission_wait_memory_unread" => {
+            "Hide has not read this machine's memory yet (its first reading comes within about 15 seconds after Hide or the device starts, so plan again then) or cannot read what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait on {\"memory\": true} there); otherwise drop the node or order the work with depends_on"
+        }
+        "mission_wait_memory_above_total" => {
+            "The machine has less memory than the size the wait asks to be available, so it could never be met; ask for a smaller size above 0 with at most two decimals, such as {\"memory\": \"4GB\"} or {\"memory\": \"1.5GB\"}, or for {\"memory\": true}"
+        }
+        "mission_wait_run_invalid" => {
+            "A run wait is {\"run\": \"<command>\"}: one line of at most 4 KiB, not blank, with an optional \"every\" from 10s to 1h (default 1m) and \"timeout\" from 1s to 1h (default 5m), such as {\"run\": \"test -f done\", \"every\": \"30s\", \"timeout\": \"5m\"}; \"every\" and \"timeout\" go only beside \"run\""
+        }
+        "mission_wait_run_folder_unknown" => {
+            "A run wait runs its command in the mission's checkout on the mission's machine, and Hide does not read that folder there now (it is not a Git worktree or folder Hide lists, or Hide has not read it yet after starting); open the checkout in Hide and plan again, or drop the node"
+        }
         "mission_wait_unknown" => {
             "The mission or node is not on this machine, or the node's mission is already closed: run hide mission list, and wait on a closed mission itself; a mission on another machine cannot be waited on"
         }
         "wait_target_invalid" => {
-            "Name one target: hide wait pr <n> [--ci], hide wait branch <name>, or hide wait mission <id> [--node <key>]"
+            "Name one target: hide wait pr <n> [--ci], hide wait branch <name>, hide wait mission <id> [--node <key>], hide wait memory [<size>] with a size such as 4GB or 1.5GB, or hide wait run \"<command>\" [--every <d>] [--timeout <d>]"
+        }
+        "wait_run_invalid" => {
+            "Give one line of at most 4 KiB, not blank, in quotes: hide wait run \"test -f done\" [--every 30s] [--timeout 5m], with --every from 10s to 1h (default 1m) and --timeout from 1s to 1h (default 5m)"
+        }
+        "wait_run_folder_unknown" => {
+            "A run wait runs its command in this pane's checkout, and Hide does not read that folder on this machine now (it is not a Git worktree or folder Hide lists, or Hide has not read it yet after starting); ask from a pane in a checkout Hide shows, or go on with the step"
+        }
+        "wait_memory_unread" => {
+            "Hide has not read this machine's memory yet (its first reading comes within about 15 seconds after Hide or the device starts, so ask again then) or cannot read what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait without a size there); otherwise go on with the step"
+        }
+        "wait_memory_above_total" => {
+            "This machine has less memory than the size you asked to be available, so the wait could never be met; ask for a smaller size above 0 with at most two decimals, such as hide wait memory 4GB or 1.5GB, or for hide wait memory alone"
         }
         "wait_deadline_invalid" => {
             "Give --for as minutes, hours or days between 1h and 30d, such as 2h or 3d; left out, the wait lasts 7 days"
@@ -4361,7 +5285,7 @@ pub fn next_action(code: &str) -> &'static str {
             "That agent's machine is not connected: reconnect it in Settings > Devices and bind again, or bind an agent that runs on the project's machine"
         }
         "mission_machine_no_repository" => {
-            "Hide knows no project of the mission's GitHub repository on that agent's machine: register a checkout of it there as a project, or wait while GitHub is still being read for that project or for the mission's own, then bind again"
+            "Hide knows no project of the node's GitHub repository on that agent's machine: register a checkout of it there as a project, or wait while GitHub is still being read for that project or for the node's own repository, then bind again"
         }
         "mission_machine_node_refused" => {
             "On another machine than the project's, a mission runs only a pull-request change node's worker and its checkers: start this node's worker or checker on the project's machine, or bind one that runs there"
@@ -4401,7 +5325,7 @@ pub fn next_action(code: &str) -> &'static str {
             "A done node's gate cannot change, since the operator can no longer look before it finishes: put the check on a node not yet done"
         }
         "mission_gate_operator_only" => {
-            "A gate passes only on the operator's answer: they answer on the decision card or the phone, or you relay what they said in your pane with hide mission gate <node> --pass|--fix --said \"<their words>\""
+            "A gate is the operator's: it passes or reopens only on their answer on the decision card, the map or the phone, which a Conductor in a pane may relay from its pane with hide mission gate <node> --pass|--fix --said \"<their words>\" and a Hide Bot thread does not relay; a plan keeps a gate that asks or that passed where it stands, with its node, kind and preset (a gate that asks may be reworded), so plan the other changes without it; to give up the node's work, drop it with hide mission node <key> --status dropped, which leaves its gate unanswered"
         }
         "mission_gate_words_missing" => {
             "Quote the operator's own words with --said \"<what they said>\"; a gate never passes or reopens without them"
@@ -4429,7 +5353,22 @@ pub fn next_action(code: &str) -> &'static str {
             "Run the command from a pane in a checkout of a registered project"
         }
         "mission_needs_git" => {
-            "This mission's project is a plain folder, not a Git repository: a code node (change) works on a branch and a waiting node (wait) on a pull request, its CI or a branch needs one too (a wait on another mission or its node does not), and so does a destination branch. Plan the work as general nodes (kind general, with a preset or none), which run in the folder itself; for code work, make the project a Git repository and create the mission again"
+            "In a plain folder, including a bot's own folder, plan general nodes without a destination. You can wait on another mission or its node. For code or a wait on a pull request, CI or a branch, give the node a Git repository with \"repos\": [\"<key>\"]. Use a folder below the mission home or give the key a path in the plan's top \"repos\" table (see hide mission help)"
+        }
+        "mission_repo_unknown" => {
+            "Check the key, path and reason in the detail. A repository inside a Hide Bot folder cannot be a mission repository. Move it outside Desk and register it as a project. Give the key a relative or absolute Git repository path on the mission's machine in the plan's top \"repos\" table, {\"<key>\": {\"path\": \"../fe-a\"}}. For a submodule, name the repository that holds it"
+        }
+        "mission_repo_key_invalid" => {
+            "A repository key is one folder name every system keeps: lower-case letters, digits, '.', '_' and '-', starting with a letter or digit, ending in neither '.' nor '-', no Windows device name (con, nul, com1...), and no two keys alike in another case, none the mission's own folder's (the detail names it). Write a key that is, with the folder as its path: \"repos\": {\"web\": {\"path\": \"Web App\"}}"
+        }
+        "mission_repo_twice" => {
+            "One repository is one key (the detail names the root and the keys): name it by one key, and a node by each repository once"
+        }
+        "mission_repo_in_use" => {
+            "A repository a node works in keeps its work there (the detail names the node and the key): a started node stays in its repository, and a key with a node's pull request or evidence keeps the folder it names. Keep them in the plan, or drop the node first and plan its work as a new node"
+        }
+        "mission_repos_too_many" => {
+            "A node works in one repository in this build, and a mission in at most 16 with its own folder (the detail says which limit): split the work into one node per repository, each with its own \"repos\", and depend one on the other's finish line"
         }
         "mission_unavailable" => {
             "Stop and tell the operator: Hide could not read its mission record (the reason is in Hide's diagnostic log); it is kept as it is, and Hide reads it again when it restarts"
@@ -4458,9 +5397,19 @@ struct MissionFile<'a> {
     missions: [&'a Mission; 1],
 }
 
+/// The schema `mission`'s file is written in: [`SCHEMA_MULTI_REPO`] once
+/// its plan names a repository besides its home, else [`SCHEMA_VERSION`].
+pub(crate) fn schema_of(mission: &Mission) -> u32 {
+    if mission.blueprint.repos.is_empty() {
+        SCHEMA_VERSION
+    } else {
+        SCHEMA_MULTI_REPO
+    }
+}
+
 pub(crate) fn encode_mission(mission: &Mission) -> Result<Vec<u8>, String> {
     serde_json::to_vec(&MissionFile {
-        schema_version: SCHEMA_VERSION,
+        schema_version: schema_of(mission),
         missions: [mission],
     })
     .map_err(|error| format!("could not be encoded: {error}"))
@@ -4483,7 +5432,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     match from {
         // A schema 3 book holds no human line: every node reads with no
         // gate, as it ran before.
-        SCHEMA_VERSION | SCHEMA_BEFORE_GATES | SCHEMA_BEFORE_WAIT => {}
+        SCHEMA_MULTI_REPO | SCHEMA_VERSION | SCHEMA_BEFORE_GATES | SCHEMA_BEFORE_WAIT => {}
         SCHEMA_BEFORE_SIMPLE => convert_before_simple(&mut value)?,
         SCHEMA_BEFORE_CRITERIA => {
             convert_before_criteria(&mut value)?;
@@ -4729,6 +5678,7 @@ fn convert_before_simple(value: &mut serde_json::Value) -> Result<(), String> {
                 let attention = Attention {
                     reason: AttentionReason::ConductorFailed,
                     pr: None,
+                    repo: None,
                     agent: None,
                     key: seq,
                     since_unix_ms: at,
@@ -4844,6 +5794,30 @@ impl MissionParties<'_> {
 pub(crate) mod tests {
     use crate::mission_store::{MissionStore, Restored};
 
+    /// The card, the panel and the phone find a node's row of the table by
+    /// the preset's name on the wire, and a general node with no preset by a
+    /// row of its own.
+    #[test]
+    fn the_preset_table_has_one_row_for_each_preset_by_its_wire_name() {
+        let keys: Vec<serde_json::Value> =
+            super::PRESETS.iter().map(|row| row.key.into()).collect();
+        let mut named = crate::schema::words("MissionNodePreset");
+        named.push("general".into());
+        assert_eq!(keys, named);
+    }
+
+    /// What its worker's row raises is its mission's ask only while a node is
+    /// in progress, the one rule `mission_worker_panes` and `asks_of` share;
+    /// the worker of any other node is an ordinary delegated child.
+    #[test]
+    fn a_node_asks_for_its_worker_only_while_it_works() {
+        use super::NodeStatus::{Done, Dropped, Planned, Working};
+        assert_eq!(
+            [Planned, Working, Done, Dropped].map(super::NodeStatus::asks_for_its_worker),
+            [false, true, false, false]
+        );
+    }
+
     /// B15, B16 (with-hide/hide#2227): `leave` comes first while a Conductor
     /// holds the mission, and for an unplanned pull request also without
     /// one; `drop` comes last; a failed Conductor's raise is never handed on.
@@ -4901,6 +5875,7 @@ pub(crate) mod tests {
             workspace_id: "ws-1".into(),
             checkout_path: "/repo".into(),
             plain_folder: false,
+            bot_folder: None,
             device_id: "node-a".into(),
             conductor: Conductor {
                 actor: actor("w1:p1"),
@@ -4922,6 +5897,7 @@ pub(crate) mod tests {
                 github: None,
                 check: None,
                 merge_order: Vec::new(),
+                repos: Vec::new(),
                 nodes: Vec::new(),
             },
             nodes: Vec::new(),
@@ -4930,13 +5906,16 @@ pub(crate) mod tests {
             question_seq: 0,
             conductor_views: Vec::new(),
             answer: None,
+            turn_answers: Vec::new(),
             answer_failed: None,
             delay: None,
             delay_until_unix_ms: None,
             put_away_unix_ms: None,
             report: None,
             folder_line: None,
+            folder_lines: Vec::new(),
             origin_report: None,
+            net_parent: None,
             created_at_unix_ms: 1,
             updated_at_unix_ms: 1,
             started_at_unix_ms: None,
@@ -4948,6 +5927,7 @@ pub(crate) mod tests {
             attention_seq: 0,
             reopened_on: None,
             handover: None,
+            given_title: None,
         }
     }
 
@@ -5002,6 +5982,7 @@ pub(crate) mod tests {
             depends_on: depends.iter().map(|key| Dependency::from(*key)).collect(),
             delivery: (kind == NodeKind::Change).then_some(Delivery::Pr),
             worker: None,
+            repos: None,
             criteria: vec![format!("{key} works")],
             steps: None,
             checks: Vec::new(),
@@ -5012,6 +5993,18 @@ pub(crate) mod tests {
             gate: None,
             operator_merge: None,
         }
+    }
+
+    /// `mission()` planned with one change node, `a`, as its blueprint
+    /// holds it, so its file can be written.
+    pub(crate) fn planned_mission() -> Mission {
+        apply_plan(
+            &mission(),
+            &plan(vec![node("a", NodeKind::Change, &[])]),
+            1_000,
+            InterfaceLanguage::English,
+        )
+        .unwrap()
     }
 
     pub(crate) fn plan(nodes: Vec<NodeInput>) -> PlanInput {
@@ -5025,6 +6018,7 @@ pub(crate) mod tests {
             strength: None,
             strength_why: None,
             merge_order: Vec::new(),
+            repos: BTreeMap::new(),
             nodes,
         }
     }
@@ -5203,6 +6197,7 @@ pub(crate) mod tests {
         asked.nodes[0].attention = Some(Attention {
             reason: AttentionReason::HumanGate,
             pr: None,
+            repo: None,
             agent: None,
             key: 1,
             since_unix_ms: 2,
@@ -5302,8 +6297,8 @@ pub(crate) mod tests {
             &first.run_summary(),
             &input,
             &crate::workflow::PlanContext {
-                project: &first.project,
-                plain_folder: false,
+                repositories: &first.repositories(),
+                table: &[],
                 exempt: false,
                 language: InterfaceLanguage::English,
                 now: 5,
@@ -5743,7 +6738,7 @@ pub(crate) mod tests {
         other.blueprint.title = "other".into();
         other.status = MissionStatus::Running;
         let mut theirs = node("x", NodeKind::Change, &[]);
-        theirs.issues = vec![12];
+        theirs.issues = vec![crate::mission_issues::WrittenIssue::Number(12)];
         theirs.paths = vec!["web/src".into()];
         other = apply_plan(&other, &plan(vec![theirs]), 2, InterfaceLanguage::Korean).unwrap();
         book.missions.push(other);
@@ -6145,6 +7140,28 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(decode(&other).is_err());
+        // A plan that names a repository besides its home is written in
+        // schema 6, which a build before repositories refuses as another
+        // version and leaves on the shelf unused, as it does schema 99
+        // here; this build reads it, and refuses the version after it
+        // (PRD mission-multi-repo D-17, R-3). A mission in its home alone
+        // keeps schema 5 below.
+        let mut multi = mission();
+        multi.blueprint.repos = vec![crate::mission_repos::RepoPlan {
+            key: "lib".into(),
+            path: "/srv/lib".into(),
+            root: "/srv/lib".into(),
+            destination: None,
+            check: None,
+        }];
+        let bytes = encode_mission(&multi).unwrap();
+        let mut written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(written["schema_version"], SCHEMA_MULTI_REPO);
+        let read = decode(&bytes).unwrap();
+        assert_eq!(read.from, SCHEMA_MULTI_REPO);
+        assert_eq!(read.book.missions[0].blueprint.repos, multi.blueprint.repos);
+        written["schema_version"] = serde_json::json!(SCHEMA_MULTI_REPO + 1);
+        assert!(decode(&serde_json::to_vec(&written).unwrap()).is_err());
         assert_eq!(
             saved_again(&MissionBook {
                 missions: vec![mission()],
@@ -6770,6 +7787,7 @@ pub(crate) mod tests {
         raised.nodes[0].attention = Some(Attention {
             reason: AttentionReason::HumanGate,
             pr: None,
+            repo: None,
             agent: None,
             key: 1,
             since_unix_ms: 1,
@@ -7662,5 +8680,23 @@ pub(crate) mod tests {
         let saved = serde_json::to_value(&unknown).unwrap();
         assert_eq!(saved["profile_unknown"], true);
         assert_eq!(serde_json::from_value::<Conductor>(saved).unwrap(), unknown);
+    }
+
+    /// A refused memory wait says what to write instead (mission-151): the
+    /// size form, `4GB` or `1.5GB`, or the plain wait.
+    #[test]
+    fn a_refused_memory_size_names_the_form_it_takes() {
+        for code in [
+            "wait_target_invalid",
+            "wait_memory_above_total",
+            "mission_wait_memory_above_total",
+            "mission_wait_invalid",
+        ] {
+            let next = next_action(code);
+            assert!(
+                next.contains("4GB") && next.contains("memory"),
+                "{code}: {next}"
+            );
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! The panes a window shows outside their tab: the terminal of the session
 //! open beside Desk, which `터미널 ⌘J` shows in the session panel in place of
-//! its conversation (`docs/ui-behavior/desk.md`).
+//! its conversation (`docs/ui-behavior/desk.md`), and of one open as a tab of
+//! a Workspace's desk (`docs/ui-behavior/views.md`, A session as a View).
 //!
 //! The core does not know which screen a window shows, so a pane drawn
 //! outside its tab is on screen only because the window says so, as a run the
@@ -8,7 +9,9 @@
 //! While the window says it shows the pane, the pane counts with the shown
 //! tabs' panes for the attach window, the nodes' shown panes and the sleep's
 //! on-screen check (`panes_on_screen_elsewhere`): it is attached again if it
-//! was released, stays attached and does not sleep.
+//! was released, stays attached and does not sleep. The operator reads it
+//! there as they would in its tab, so its row is read too (`looked_at`),
+//! and nothing else of their look moves: the tab and the keyboard pane stay.
 //!
 //! The window says it with `pane_viewing {pane_id, on}` and says it again
 //! well inside `PANE_VIEWING_HOLD_MS`, so a window that went away without
@@ -37,7 +40,20 @@ pub(super) struct PaneViewingPayload {
 /// said so.
 #[derive(Debug, Default)]
 pub(super) struct PaneViewing {
-    since: HashMap<String, u64>,
+    /// Ordered, so the look read from it compares equal while it stands.
+    since: BTreeMap<String, u64>,
+}
+
+impl PaneViewing {
+    /// The panes a window shows outside their tab now.
+    pub(super) fn shown(&self) -> impl Iterator<Item = &String> {
+        self.since.keys()
+    }
+
+    /// Whether a window shows `pane_id` outside its tab now.
+    pub(super) fn shows(&self, pane_id: &str) -> bool {
+        self.since.contains_key(pane_id)
+    }
 }
 
 impl Runtime {
@@ -48,8 +64,10 @@ impl Runtime {
     pub(super) fn view_pane(&mut self, payload: PaneViewingPayload, now: u64) -> bool {
         let PaneViewingPayload { pane_id, on } = payload;
         if !on {
-            return self.pane_viewing.since.remove(&pane_id).is_some()
-                && self.track_visible_tab_attachments();
+            if self.pane_viewing.since.remove(&pane_id).is_none() {
+                return false;
+            }
+            return self.track_visible_tab_attachments() | self.complete_look();
         }
         if !self.pane_listed(&pane_id) {
             crate::diagnostic!(serde_json::json!({
@@ -70,7 +88,10 @@ impl Runtime {
                 .expect("over the cap");
             views.remove(&oldest);
         }
-        arriving && self.track_visible_tab_attachments()
+        if !arriving {
+            return false;
+        }
+        self.track_visible_tab_attachments() | self.complete_look()
     }
 
     /// Lets go of every pane whose window has not said it shows it within
@@ -80,7 +101,10 @@ impl Runtime {
         self.pane_viewing
             .since
             .retain(|_, since| now.saturating_sub(*since) < PANE_VIEWING_HOLD_MS);
-        held != self.pane_viewing.since.len() && self.track_visible_tab_attachments()
+        if held == self.pane_viewing.since.len() {
+            return false;
+        }
+        self.track_visible_tab_attachments() | self.complete_look()
     }
 
     /// Every pane on screen though no tab of it is in front: a run's the

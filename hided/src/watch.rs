@@ -41,6 +41,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use hide_core::recover::lock;
 use hide_node_link::protocol::{Call, RootOpened, RootRef};
 use hide_node_link::{ErrorCode, LinkError, NodeLink, RootIdentity, call_as};
 use tokio::sync::{Notify, broadcast};
@@ -134,7 +135,7 @@ pub fn device_target_from_rest(rest: &hide_core::RestSections, node: &str) -> Op
         .as_deref()
         .filter(|device| *device != node)?;
     let ui = &rest.ui_state;
-    if !ui.right_panel_visible || ui.right_panel_section != hide_core::RightPanelSection::Explorer {
+    if !ui.explorer_shown {
         return None;
     }
     if rest
@@ -144,7 +145,7 @@ pub fn device_target_from_rest(rest: &hide_core::RestSections, node: &str) -> Op
         .find(|row| row.id == device)?
         .host
         .state
-        != "ready"
+        != hide_core::DeviceHostState::Ready
     {
         return None;
     }
@@ -188,7 +189,7 @@ pub fn files_target_from_rest(rest: &hide_core::RestSections, node: &str) -> Opt
             .find(|row| row.id == view.device_id)?
             .host
             .state
-            != "ready"
+            != hide_core::DeviceHostState::Ready
     {
         return None;
     }
@@ -317,20 +318,20 @@ impl Watcher {
     }
 
     fn set(&self, target: Option<Target>) {
-        let mut asked = self.asked.lock().expect("watch asked");
+        let mut asked = lock(&self.asked);
         asked.0 = target;
         self.apply(&asked);
     }
 
     fn set_drawn(&self, drawn: bool) {
-        let mut asked = self.asked.lock().expect("watch asked");
+        let mut asked = lock(&self.asked);
         asked.1 = drawn;
         self.apply(&asked);
     }
 
     fn apply(&self, (asked, drawn): &(Option<Target>, bool)) {
         let target = if *drawn { asked.clone() } else { None };
-        let mut current = self.target.lock().expect("watch target");
+        let mut current = lock(&self.target);
         if *current == target {
             return;
         }
@@ -544,7 +545,7 @@ async fn run(
             _ = tokio::time::sleep(poll) => {}
             _ = target_changed.notified() => {}
         }
-        let Some(current) = target.lock().expect("watch target").clone() else {
+        let Some(current) = lock(&target).clone() else {
             watching = Watching::new(watched);
             failing = None;
             linked = None;
@@ -593,7 +594,7 @@ async fn run(
         .unwrap_or_else(|error| Err((format!("the watch worker ended: {error}"), false)));
         // A target that moved while the node answered is not what the answer
         // was for.
-        if target.lock().expect("watch target").as_ref() != Some(&current) {
+        if lock(&target).as_ref() != Some(&current) {
             continue;
         }
         let answer = match answer {
@@ -749,11 +750,10 @@ pub(crate) mod tests {
         workspaces[0].checkouts[0].path = "/r".into();
         let mut device = snapshot.navigator.devices[0].clone();
         device.id = "mac".into();
-        device.host.state = "ready".into();
+        device.host.state = hide_core::DeviceHostState::Ready;
         snapshot.navigator.devices.push(device);
         snapshot.navigator.focused_device_id = Some("mac".into());
-        snapshot.ui_state.right_panel_visible = true;
-        snapshot.ui_state.right_panel_section = hide_core::RightPanelSection::Explorer;
+        snapshot.ui_state.explorer_shown = true;
         snapshot.ui_state.device_expanded_paths.insert(
             "mac".into(),
             paths(&["/r/src", "/elsewhere/x", "/r/src/deep"]),
@@ -806,13 +806,10 @@ pub(crate) mod tests {
                 transitions.push(s);
             }};
         }
+        refusal!(|s: &mut hide_core::Snapshot| s.ui_state.explorer_shown = false);
         refusal!(
-            |s: &mut hide_core::Snapshot| s.ui_state.right_panel_section =
-                hide_core::RightPanelSection::Changes
-        );
-        refusal!(|s: &mut hide_core::Snapshot| s.ui_state.right_panel_visible = false);
-        refusal!(
-            |s: &mut hide_core::Snapshot| s.navigator.devices[1].host.state = "connecting".into()
+            |s: &mut hide_core::Snapshot| s.navigator.devices[1].host.state =
+                hide_core::DeviceHostState::Connecting
         );
         refusal!(|s: &mut hide_core::Snapshot| {
             s.navigator.devices.pop();

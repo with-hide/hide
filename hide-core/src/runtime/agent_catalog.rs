@@ -2,7 +2,8 @@
 //! D-35, B10): the agents a machine has, the models each offers and the
 //! efforts each takes, for any agent that chooses who to start. It reads
 //! what the core already holds, the machine's install kit report and Hide
-//! AI's model list, and asks nothing of a machine itself.
+//! AI's model lists, which it reads on the core's own machine and on every
+//! device this core runs, with each machine's own logins and settings.
 //!
 //! Hide AI reads the model lists only while someone looks at them, so a
 //! catalog asked before Settings › Agents or a start panel was ever opened
@@ -10,8 +11,13 @@
 //! for one read the way the start panel does (`ask_ai_catalog_read`) and
 //! says `models_read_pending` while it is on its way; the daemon asks again
 //! until the read landed or its wait ran out, and then the answer carries
-//! `models_read_timeout` with the CLI's default model, so a plan made from
-//! it is never empty.
+//! `models_read_timeout`.
+//!
+//! `cli_default_model` is the listed model the agent runs with there when a
+//! start names none, as its own CLI said in that read. It is null until the
+//! list is read, and where the CLI does not say or runs a model it does not
+//! list: never the model Hide AI asks its own requests of
+//! (with-hide/hide#3846).
 //!
 //! `candidates` is the operator's agent list (Settings › Models by purpose): whom
 //! they want work handed to and what each row is for. Every agent that
@@ -25,10 +31,18 @@
 //! own account, variables and wrapper list, or its agent's default list
 //! when that could not be read (`models_from_default`); its weekly figure
 //! is its own account's last reading.
+//!
+//! A paired machine runs a Hide of its own and keeps its own Settings, its
+//! agents' switches among them, which only its own screen changes; this
+//! core reads nothing of them as they change. So its catalog is its own
+//! core's, asked over the connection ([`Catalog::Asked`]), and never what
+//! this core last heard from that machine (with-hide/hide#3747).
 
 use serde_json::{Value, json};
 
 use super::Runtime;
+use super::desk::AcpTest;
+use crate::core_calls::{Catalog, CatalogAsk};
 use crate::model::{BackgroundAiProviderSnapshot, ProfileSnapshot};
 
 /// One agent item of a catalog: an agent, and its profile or none for the
@@ -38,7 +52,59 @@ struct Item<'a> {
     profile: Option<&'a ProfileSnapshot>,
 }
 
+/// A catalog asked of a paired machine that cannot take the ask: its Hide is
+/// a build before `agent_catalog` (`hide_peer_protocol::hello`).
+pub(crate) const CATALOG_UPDATE_NEEDED: &str = "update_needed";
+
 impl Runtime {
+    /// `hide agent catalog`: answered here, or, for a paired machine, which
+    /// keeps its own agents, asked of its own core off the lock. A paired
+    /// machine that is not connected is `machine_unavailable`, one this
+    /// machine does not open `machine_not_permitted`, and one whose build
+    /// cannot take the ask `update_needed`, each at once.
+    pub(crate) fn agent_catalog_plan(
+        &mut self,
+        device: &str,
+        machine: Option<&str>,
+        timed_out: bool,
+    ) -> Result<Catalog, String> {
+        let named = machine.map(|name| self.machine_named(name)).transpose()?;
+        let key = named
+            .as_deref()
+            .and_then(|id| self.device_registration(id))
+            .and_then(|registration| registration.origin.peer_key())
+            .map(str::to_owned);
+        let (Some(device_id), Some(key)) = (named, key) else {
+            return self
+                .agent_catalog(device, machine, timed_out)
+                .map(Catalog::Answer);
+        };
+        let peer = self.peer_keyed(&key)?;
+        if crate::access::core_standing_there(peer) != Some(crate::access::CoreStanding::Opens) {
+            return Err(crate::access::MACHINE_NOT_PERMITTED.into());
+        }
+        if !peer.connected {
+            return Err("machine_unavailable".into());
+        }
+        if !peer.agent_catalog {
+            return Err(CATALOG_UPDATE_NEEDED.into());
+        }
+        let link = self.core_link().ok_or("machine_unavailable")?;
+        Ok(Catalog::Asked(CatalogAsk {
+            link,
+            key,
+            device: device_id,
+        }))
+    }
+
+    /// This machine's own catalog, for the paired machine `key` that opens
+    /// it and asked for it (`hide agent catalog --device` there).
+    pub(crate) fn core_catalog(&mut self, key: &str, timed_out: bool) -> Result<Value, String> {
+        crate::access::catalog_admit(self.peer_keyed(key)?)?;
+        let node = self.node.to_string();
+        self.agent_catalog(&node, None, timed_out)
+    }
+
     /// The catalog of `machine`, or of the caller's own machine `device`
     /// when it names none. A model list that was not read says why instead
     /// of answering an empty one; `timed_out` says the caller's wait for a
@@ -91,15 +157,14 @@ impl Runtime {
                 )
             })
             .collect();
-        // One read is asked for while a model list is unread on the core's
-        // own machine; a device's lists are never read here.
-        let pending = on_core
-            && !timed_out
+        // One read is asked for while a model list there is unread; it
+        // reads every connected device's beside the core's own.
+        let pending = !timed_out
             && catalog_items.iter().any(|item| {
                 item.adapter
                     .start
                     .is_some_and(|dialect| !dialect.options().model.is_empty())
-                    && self.item_unread(item)
+                    && self.item_unread(item, machine)
             });
         let mut items: Vec<Value> = catalog_items
             .iter()
@@ -109,11 +174,48 @@ impl Runtime {
         if pending {
             self.ask_ai_catalog_read();
         }
+        // The core's own machine also lists every agent definition: where
+        // each came from and which screen rules it reads (PRD
+        // engine-bundle-3-core-owns B21). Before the first read of them
+        // there is no state and the answer is the catalog's agents alone.
+        //
+        // Each one that names `[acp]` says how its test went (mission-164):
+        // the first ask of an agent not tested yet starts its read, as the
+        // first `/` on it does, and the answer says `acp_tests_pending`
+        // while one is on its way, which the daemon waits for as it waits
+        // for the model lists.
+        let tests: Vec<(String, AdapterTest)> = self
+            .agent_definitions
+            .as_ref()
+            .filter(|_| on_core)
+            .map(|definitions| {
+                definitions
+                    .catalog
+                    .definitions
+                    .iter()
+                    .filter_map(|definition| {
+                        let run = definition.acp_run.clone()?;
+                        let agent = hide_desk::AdapterId::named(&definition.id)
+                            .filter(|agent| agent.added().is_some())?;
+                        Some((definition.id.clone(), agent, run))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, agent, run)| {
+                let mut test = self.acp_test(agent);
+                // The read the first ask started is under way from here on.
+                if test == AcpTest::Pending && !timed_out {
+                    self.desk_read_asked(agent);
+                    test = self.acp_test(agent);
+                }
+                (id, AdapterTest { run, test })
+            })
+            .collect();
+        let tests_pending =
+            !timed_out && tests.iter().any(|(_, test)| test.test == AcpTest::Pending);
         let kit = self.kit_states.get(machine);
-        // With the development switch on, the core's own machine also lists
-        // every agent definition: where each came from and which screen
-        // rules it reads (PRD engine-bundle-3-core-owns B21). Off, there is
-        // no state and the answer is the seven agents as before (B1).
         let definitions = self.agent_definitions.as_ref().filter(|_| on_core);
         let Some(definitions) = definitions else {
             return Ok(json!({
@@ -136,7 +238,7 @@ impl Runtime {
                 .iter()
                 .find(|definition| definition.id == id);
             if let (Some(row), Some(definition)) = (item.as_object_mut(), definition) {
-                row.extend(definition_fields(definition, true));
+                row.extend(definition_fields(definition, true, None));
             }
         }
         let started: Vec<&str> = hide_agent_adapter::ADAPTERS
@@ -148,8 +250,8 @@ impl Runtime {
             if started.contains(&definition.id.as_str()) {
                 continue;
             }
-            // Hide's own features and a spawn come with the agents node of
-            // the same bundle; until then such an agent is listed only.
+            // Hide starts only the catalog's agents in a pane: such an
+            // agent is listed, and one that names `[acp]` is Hide Bot's.
             let mut row = json!({
                 "agent": definition.id,
                 "id": definition.id,
@@ -169,8 +271,12 @@ impl Runtime {
                 "weekly_resets_at_ms": Value::Null,
                 "past_usage_limit": false,
             });
+            let test = tests
+                .iter()
+                .find(|(id, _)| *id == definition.id)
+                .map(|(_, test)| test);
             if let Some(row) = row.as_object_mut() {
-                row.extend(definition_fields(definition, false));
+                row.extend(definition_fields(definition, false, test));
             }
             items.push(row);
         }
@@ -178,6 +284,9 @@ impl Runtime {
             "machine": machine,
             "installed_known": kit.is_some(),
             "models_read_pending": pending,
+            // A test of an agent a definition file adds is on its way; the
+            // answer after it ends says how it went.
+            "acp_tests_pending": tests_pending,
             "items": items,
             "candidates": self.candidate_items(machine),
             // Each of the operator's files left out, with why in one line.
@@ -191,12 +300,16 @@ impl Runtime {
         }))
     }
 
-    /// Whether the model list of `item` on the core's own machine is still
-    /// to be read: its agent's row unread, or a profile the last read did
-    /// not list at its version now.
-    fn item_unread(&self, item: &Item<'_>) -> bool {
+    /// Whether the model list of `item` on `machine` is still to be read:
+    /// its agent's row unread, or a profile the last read did not list at
+    /// its version now. An agent Hide AI has no provider for has no list to
+    /// wait for.
+    fn item_unread(&self, item: &Item<'_>, machine: &str) -> bool {
+        if hide_ai::ProviderId::for_agent(item.adapter.id).is_none() {
+            return false;
+        }
         let Some(provider) = self
-            .catalog_provider(item.adapter.id)
+            .provider_on(machine, item.adapter.id)
             .filter(|provider| provider.state != "unread")
         else {
             return true;
@@ -215,17 +328,16 @@ impl Runtime {
         let reported = self.catalog_kit_agent(machine, adapter.id);
         let installed =
             reported.map(|agent| agent.availability == hide_kit::Availability::Available);
-        let provider = on_core.then(|| self.catalog_provider(adapter.id)).flatten();
+        let provider = self.provider_on(machine, adapter.id);
         let takes_model = !options.model.is_empty();
-        // Hide AI reads model lists on the core's own machine only; a
-        // device's agents are started with a model the caller names or the
-        // CLI's default.
         let models = if !takes_model {
             Models::none()
-        } else if !on_core {
-            Models::missing("models_read_on_this_machine_only")
-        } else if timed_out && self.item_unread(item) {
-            Models::missing("models_read_timeout")
+        } else if self.item_unread(item, machine) {
+            Models::missing(if timed_out {
+                "models_read_timeout"
+            } else {
+                "models_unread"
+            })
         } else {
             match (provider, item.profile) {
                 (None, _) => Models::missing("models_not_read_by_hide_ai"),
@@ -233,7 +345,6 @@ impl Runtime {
                 (Some(provider), Some(profile)) => Models::of_profile(provider, profile),
             }
         };
-        let cli_default_model = crate::missions::cli_default_model(adapter.id);
         let (signed_in, weekly) = match item.profile {
             None => (
                 provider.map(|provider| provider.state != "needs_login"),
@@ -275,7 +386,7 @@ impl Runtime {
             "model_labels": models.labels,
             "models_unavailable_reason": models.reason,
             "models_from_default": models.from_default,
-            "cli_default_model": cli_default_model,
+            "cli_default_model": models.default,
             "efforts": options.efforts,
             "signed_in": signed_in,
             "weekly_used_percent": weekly.map(|(used, _)| used),
@@ -315,8 +426,8 @@ impl Runtime {
     /// `profile` on `machine`, as the catalog offers that list: the
     /// profile's own at its version now, else its agent's when the profile's
     /// read failed. None while the list is unread, on another machine than
-    /// the core's own (whose lists Hide AI does not read), and for a model
-    /// the list does not name otherwise, which is then shown as it is.
+    /// the core's own, and for a model the list does not name otherwise,
+    /// which is then shown as it is.
     pub(crate) fn model_label(
         &self,
         machine: &str,
@@ -327,7 +438,7 @@ impl Runtime {
         if machine != self.node.as_str() {
             return None;
         }
-        let adapter = hide_agent_adapter::adapter(agent)?;
+        let adapter = hide_agent_adapter::builtin_adapter(agent)?;
         let provider = self.catalog_provider(adapter.id)?;
         let item = if profile.is_default() {
             None
@@ -361,12 +472,23 @@ impl Runtime {
         &self,
         id: &str,
     ) -> Option<&crate::model::BackgroundAiProviderSnapshot> {
+        self.provider_on(self.node.as_str(), id)
+    }
+
+    /// Hide AI's last read of the agent `id` on `machine`, the core's own or
+    /// a connected device it runs; `None` before a read reached it there.
+    fn provider_on(
+        &self,
+        machine: &str,
+        id: &str,
+    ) -> Option<&crate::model::BackgroundAiProviderSnapshot> {
+        let device = (machine != self.node.as_str()).then_some(machine);
         self.snapshot
             .status
             .background_ai
             .providers
             .iter()
-            .find(|provider| provider.agent == id)
+            .find(|provider| provider.agent == id && provider.device_id.as_deref() == device)
     }
 }
 
@@ -376,6 +498,7 @@ impl Runtime {
 fn definition_fields(
     definition: &hide_agent_adapter::definition::Definition,
     spawn: bool,
+    test: Option<&AdapterTest>,
 ) -> serde_json::Map<String, Value> {
     use hide_agent_adapter::definition::Source;
     let source = |source: &Source| match source {
@@ -396,7 +519,29 @@ fn definition_fields(
         }),
     );
     fields.insert("spawn".into(), json!(spawn));
+    // How Hide Bot talks to it, for a file that names `[acp]`: the words
+    // that start it and how its test went, `reason` saying why it did not
+    // pass or was not run.
+    fields.insert(
+        "acp".into(),
+        test.map_or(Value::Null, |test| {
+            let (state, reason) = match &test.test {
+                AcpTest::Passed => ("passed", None),
+                AcpTest::Failed(why) => ("failed", Some(why.clone())),
+                AcpTest::Pending => ("pending", None),
+                AcpTest::Untested(why) => ("untested", Some(why.reason())),
+            };
+            json!({ "run": test.run, "test": state, "reason": reason })
+        }),
+    );
     fields
+}
+
+/// An agent a definition file adds to Hide Bot's, as a catalog row says it:
+/// the words of its `[acp] run` and how its test went.
+struct AdapterTest {
+    run: Vec<String>,
+    test: AcpTest,
 }
 
 /// An agent's model lists as Hide AI last read them on the core's machine:
@@ -471,10 +616,12 @@ fn read_for<'a>(
 }
 
 /// A catalog row's models: the list by the names a start passes, the names
-/// the agent shows for them, or why there is none.
+/// the agent shows for them and the one it runs with when none is named, or
+/// why there is none.
 struct Models {
     models: Value,
     labels: Value,
+    default: Value,
     reason: Value,
     from_default: bool,
 }
@@ -484,6 +631,7 @@ impl Models {
         Self {
             models: Value::Null,
             labels: Value::Null,
+            default: Value::Null,
             reason: Value::Null,
             from_default: false,
         }
@@ -509,6 +657,7 @@ impl Models {
         Self {
             models: json!(provider.models),
             labels: json!(provider.model_labels),
+            default: json!(provider.cli_default_model),
             ..Self::none()
         }
     }
@@ -523,10 +672,13 @@ impl Models {
             Some(models) if !models.models.is_empty() => Self {
                 models: json!(models.models),
                 labels: json!(models.model_labels),
+                default: json!(models.cli_default_model),
                 ..Self::none()
             },
+            // What the profile's own settings run is unknown with its list.
             Some(_) => Self {
                 from_default: true,
+                default: Value::Null,
                 ..Self::of_agent(provider)
             },
         }

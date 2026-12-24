@@ -3,6 +3,7 @@
 // is added by adding its file; nothing here names one.
 
 import { clientI18n } from "../i18n/translator";
+import type { PracticeProgress } from "./channel";
 import type { PracticeChapter } from "./chapter";
 import { addChapterWords } from "./words";
 
@@ -21,11 +22,27 @@ function listed(modules: Record<string, PracticeChapter>): PracticeChapter[] {
   chapters.forEach((chapter, index) => {
     const before = chapters[index - 1];
     if (before?.number === chapter.number) throw new Error(`Practice chapters ${before.id} and ${chapter.id} share number ${chapter.number}`);
+    // The list draws a section's chapters together under its heading, below the chapters of none, in the order they play.
+    if (before && before.section !== chapter.section && (chapter.section === undefined || chapters.slice(0, index).some((one) => one.section === chapter.section))) {
+      throw new Error(`Practice chapter ${chapter.id} is numbered apart from its section's chapters`);
+    }
   });
   return chapters;
 }
 
 export const CHAPTERS: readonly PracticeChapter[] = listed(files);
+
+/** Chapters with matching steps can preserve progress and completion across versions. */
+export function currentProgress(progress: PracticeProgress): PracticeProgress {
+  const current = { ...progress };
+  for (const { id, version, resumeStep } of CHAPTERS) {
+    const old = progress[id];
+    if (old && old.version < version && resumeStep) {
+      current[id] = { version, step: resumeStep(old.version, old.step), finished: old.finished };
+    }
+  }
+  return current;
+}
 
 /** The chapter `chapter` leads on to: the one it names, else the one after it in the list, or null after the last. */
 export function nextChapter(chapter: PracticeChapter): PracticeChapter | null {

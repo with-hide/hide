@@ -14,6 +14,7 @@
 
 use super::{AgentRecord, Mutation};
 use crate::delivery::{Actor, ledger::Ledger};
+use crate::recover::lock;
 use crate::session_sync::ProjectedAgent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -204,7 +205,7 @@ pub(crate) fn settle(
 ) -> Result<Value, String> {
     let (client, ledger, context) = {
         let runtime = runtime.upgrade().ok_or("delivery_unavailable")?;
-        let guard = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let guard = lock(&runtime);
         (
             guard.naming_client().ok_or("delivery_unavailable")?,
             guard.delivery_state()?,
@@ -251,6 +252,25 @@ pub(crate) fn settle(
         super::executor::close_refused_pane(context.engine.as_ref(), spawn, pane, reason);
     }
     if let Some(agent) = answer["bound"].as_str() {
+        if let Some(wait) = ledger.identity_waits.iter().find(|wait| wait.id == id)
+            && let Owed::Spawn { spawn } = &wait.owed
+            && let Some(record) = ledger.spawns.iter().find(|r| r.id == *spawn)
+            && record.brief_phase().settled()
+            && let Some(open) = crate::runtime::spawn_folder::resume(
+                &runtime.upgrade().ok_or("delivery_unavailable")?,
+                device,
+                record,
+            )?
+        {
+            open.finish(&wait.pane, super::executor::TARGET_CHECK_TIMEOUT)?;
+            client.submit(
+                crate::delivery::worker::Effect::OpenedSpawn {
+                    spawn: spawn.clone(),
+                    child: agent.to_owned(),
+                },
+                Duration::from_secs(5),
+            )?;
+        }
         // The lineage writer's own plan writes the same tokens when this
         // first write fails; the registration it describes is made.
         if let Err(error) = super::executor::publish_tokens(&client, context.engine.as_ref(), agent)
@@ -435,6 +455,37 @@ pub(crate) fn apply(
     }
 }
 
+/// A new folder needs one more answer after binding. If the link went
+/// away, the same intent can finish the open without starting another child.
+pub(crate) fn opened(
+    ledger: &mut Ledger,
+    spawn: &str,
+    child: &str,
+    now: u64,
+    holds: &dyn super::Holds,
+) -> Result<Value, String> {
+    let record = ledger
+        .spawns
+        .iter()
+        .find(|record| {
+            record.id == spawn
+                && record.open_folder
+                && record.child.as_deref() == Some(child)
+                && record.brief_phase().settled()
+        })
+        .ok_or("spawn_incomplete")?;
+    let parent = super::resolve_actor(ledger, &record.parent)
+        .cloned()
+        .ok_or("parent_unavailable")?;
+    super::apply_with(
+        ledger,
+        &parent,
+        &Mutation::Complete { id: spawn.into() },
+        now,
+        holds,
+    )
+}
+
 /// Registers `record` as `wait` owes it and returns its registration id.
 fn bind(
     ledger: &mut Ledger,
@@ -476,10 +527,9 @@ fn bind(
             // same command asked again, which types it once and then binds
             // this same child; completing it here would answer that command
             // from the record with the brief never typed.
-            let settled = ledger
-                .spawns
-                .iter()
-                .any(|record| &record.id == spawn && record.brief_phase().settled());
+            let settled = ledger.spawns.iter().any(|record| {
+                &record.id == spawn && !record.open_folder && record.brief_phase().settled()
+            });
             if settled {
                 super::apply_with(
                     ledger,
@@ -547,6 +597,7 @@ mod tests {
             project: None,
             actor: actor(pane, session),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -592,6 +643,8 @@ mod tests {
             cwd: Some("/checkouts/fixture".into()),
             agent: Some("codex".into()),
             agent_status: "idle".into(),
+            inferred_blocker: false,
+            asks: None,
             agent_session: session.map(|value| SessionAgentSessionPayload {
                 kind: "id".into(),
                 value: value.into(),

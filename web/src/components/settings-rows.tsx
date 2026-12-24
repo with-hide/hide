@@ -10,12 +10,12 @@ import { RowOverlayButton } from "./ui/row-button";
 
 /**
  * A card whose rows are separated by hairlines, like `HideSettingsGroup`; titled unless it stands alone, like the Hide AI switch.
- * A `caption` beside the title says what the group decides; an `action` sits at the title's right edge, for the one button that adds to the list below (Add device).
+ * A `caption` beside the title says what the group decides; `info` is a small button right after the title that opens what the group is (Agents' ⓘ beside 직접 추가); an `action` sits at the title's right edge, for the one button that adds to the list below (Add device).
  * `columns` sits between the title and the card, for the heads of the controls its rows line up at their right edge (Agents' 권한 and 켬).
  * A `note` follows the card: words, or a block of its own (Agents' permission box).
  * `empty` stands in the card's place while the group has no rows, such as a dashed row that says so and offers the first one (Settings › Devices' phones).
  */
-export function Group({ title, caption, note, action, columns, empty, children, ...data }: { title?: string; caption?: ReactNode; note?: ReactNode; action?: ReactNode; columns?: ReactNode; empty?: ReactNode; children?: ReactNode } & Record<`data-${string}`, string>) {
+export function Group({ title, caption, info, note, action, columns, empty, children, ...data }: { title?: string; caption?: ReactNode; info?: ReactNode; note?: ReactNode; action?: ReactNode; columns?: ReactNode; empty?: ReactNode; children?: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <section className="mb-lg" {...data}>
       {title || action ? (
@@ -23,6 +23,7 @@ export function Group({ title, caption, note, action, columns, empty, children, 
           {title ? (
             <span className="flex min-w-0 items-baseline gap-sm">
               <h3 className="shrink-0 text-body font-semibold text-subtle-foreground">{title}</h3>
+              {info ? <span className="flex shrink-0 self-center">{info}</span> : null}
               {caption ? <span className="min-w-0 truncate text-caption text-muted-foreground">{caption}</span> : null}
             </span>
           ) : <span />}
@@ -31,7 +32,8 @@ export function Group({ title, caption, note, action, columns, empty, children, 
       ) : null}
       {columns}
       {empty ?? <div className="divide-y divide-border rounded-md border border-border bg-card">{children}</div>}
-      {note ? <div className="mt-sm text-body text-muted-foreground">{note}</div> : null}
+      {/* Korean wraps between words, so a sentence's last syllables never stand alone on a line (`요.`). */}
+      {note ? <div className="mt-sm break-keep text-body text-muted-foreground" data-settings-group-note="true">{note}</div> : null}
     </section>
   );
 }
@@ -159,7 +161,7 @@ export function Status({ tone, children, ...data }: { tone: Tone; children: Reac
 /** One line a row carries about itself: a failure, a warning, or what happens next. */
 export function Note({ tone = "muted", children, ...data }: { tone?: Tone; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
-    <p role={tone === "error" ? "alert" : undefined} className={`break-words break-keep text-body ${TONE_TEXT[tone]}`} {...data}>
+    <p role={tone === "error" ? "alert" : undefined} className={`break-keep text-body ${TONE_TEXT[tone]}`} {...data}>
       {children}
     </p>
   );

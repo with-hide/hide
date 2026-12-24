@@ -17,7 +17,7 @@ It runs, on this machine:
    The build trusts the pin and nothing the server says about itself: each pinned file is read from `https://app.withhide.dev` and must match its pinned size and SHA-256, so a file that differs, a pinned file or protocol the site no longer serves, a protocol the site serves that the pin lacks, or a page whose content policy is not the phone site's stops the build with the file named; the app never ships fewer bundles than the pin lists without someone changing the pin.
    The protocol this source speaks is never pinned: it comes from step 1;
 4. `cap sync ios`, which copies that folder into the Xcode project;
-5. an `rsync` of `mobile/ios/` to `~/hide-ios-build/<branch>/ios/` on the machine named by `HIDE_IOS_BUILD_HOST` (default `mini`), where `mobile/scripts/mini-ios.sh` is piped over `ssh` to run `xcodebuild` for the simulator with derived data and the Swift packages inside that folder, then two test runs on an iOS Simulator: the `HideShell` package's tests, and the `AppTests` target hosted in the app, whose test drives the app's own `ShellViewController` and proves a call from a sandboxed or same-origin frame never reaches a plugin while the main frame's does (delete the line that installs `BridgeGate` and it fails).
+5. an `rsync` of `mobile/ios/` to `~/hide-ios-build/<branch>/ios/` on the machine named by `HIDE_IOS_BUILD_HOST` (default `mini`), where `mobile/scripts/mini-ios.sh` is piped over `ssh` to run `xcodebuild` for the simulator with derived data and the Swift packages inside that folder, then three test runs on an iOS Simulator: the `HideShell` package's tests, the `HidePushCore` package's (what the app and its notification extension share: the keys, the decryption, the words, which notifications close and the icon number), and the `AppTests` target hosted in the app, whose test drives the app's own `ShellViewController` and proves a call from a sandboxed or same-origin frame never reaches a plugin while the main frame's does (delete the line that installs `BridgeGate` and it fails).
    A failing test fails the command.
 
 `bash mobile/scripts/build-ios.sh run` installs the built app in a simulator of its own on the mini (`hide-ios-<branch>`, created if missing), launches it, waits `HIDE_IOS_SETTLE` seconds (default 15) and captures the screen.
@@ -59,7 +59,7 @@ The simulator is asked once, in English, to allow notifications (the UI test `al
 The raw captures come back to this Mac and `mobile/scripts/store-shots.mjs compose` frames each in a device frame with its headline and writes `<language>/<file>.png` at 1206x2622, 8-bit RGB with no alpha, which is the required iPhone size.
 The headline's lines are the ones `shots.json` writes (a list of one or two lines, the accent inside one of them), so the face's width never splits an accent. The frame is the only thing the script draws: colors are `design/tokens.json` (`--swatch-hide`, `--accent-choice-lime`, the Hide light theme's foreground) and type is the Inter and Pretendard files the app ships.
 The app's screen is the capture as taken, with its demo bar, and carries no other company's name or logo because the sample data names none ([Phone demo mode](../UI_BEHAVIOR.md#phone-demo-mode)).
-The PNGs are run artifacts under `agents/runs/ios-mission/store-assets/` (`HIDE_STORE_SHOTS_OUT` changes it) and are never committed ([AGENTS.md](../../AGENTS.md#evidence-belongs-outside-the-repository)).
+The PNGs are run artifacts under `agents/runs/ios-mission/store-assets/` (`HIDE_STORE_SHOTS_OUT` changes it) and are never committed ([Evidence](../contributing/pull-requests.md#evidence)).
 
 ### The release build
 
@@ -79,7 +79,7 @@ The command stops before it starts only when the mini has less than 5 GB free, a
 
 **Version and build number.**
 The version is the `version` of `mobile/package.json`, three numbers, and it moves only when the app is released to the App Store.
-An app release takes the number of the desktop release whose phone page it carries, the one that page ships with or the next one when the page is newer than the latest desktop release, skipping the numbers between (operator decision 2026-11-25): app 1.3.0 beside desktop 1.3.0, then app 1.3.3 beside desktop 1.3.3 when the app is next released; the Android app (`mobile/android/version.json`) follows the same rule, so the two apps carry one number.
+An app release takes the number of the desktop release whose phone page it carries, the one that page ships with or the next one when the page is newer than the latest desktop release, skipping the numbers between (operator decision 2026-11-25): app 1.3.0 beside desktop 1.3.0, then app 1.4.0 beside desktop 1.4.0 when the app is next released; the Android app (`mobile/android/version.json`) follows the same rule, so the two apps carry one number.
 The phone page is inside the app ([Retained bundles and the pin](#retained-bundles-and-the-pin)), so a change to it reaches app users only with an app release; what says whether a desktop and a phone work together is still the protocol, never the two versions.
 The first App Store version is 1.2.7 (released 2026-11-13): Apple refuses a version number below the one released, and refuses to delete the only version of an app, so the number only ever rises.
 The build number is the UTC time of the machine that starts the command, taken after the Swift tests and just before the mini starts, `YYYYMMDDHHMMSS`: it rises with every run, a second run on the same commit uploads under a new number, and nothing is edited by hand.
@@ -167,7 +167,7 @@ The app icon is the placeholder the project carries until the native node's icon
 
 #### Swift tests are not in CI
 
-The Swift tests (`HideShell` and the app's own controller) run on the mini in `build` and again at the start of `release`, and nowhere else.
+The Swift tests (`HideShell`, `HidePushCore` and the app's own controller and notification extension) run on the mini in `build` and again at the start of `release`, and nowhere else.
 What closes this is a macOS lane for the paths under `mobile/ios/`: a `MACOS_PATHS` entry and its job in `scripts/ci-plan.py`, a lane in `pr.yml` and a runner for it, with the mini's `hide-ci` runner ([The Mac mini CI runner](ci-caches.md#the-mac-mini-ci-runner)) the candidate because a hosted macOS runner queues for 53 minutes at the 90th percentile ([TESTING.md](../TESTING.md#where-the-macos-runners-went)).
 It also needs the operator's decision to share the mini's disk and one job at a time with a simulator build, and a change to a workflow plans every lane, so it is a separate change and not part of making the upload.
 The release gate's own tests (the check script, the manifest, the secrets) are node tests and run in the `checks` lane with the rest of `mobile/`.
@@ -187,6 +187,7 @@ The release gate reads only the app. A node that adds a notification service ext
 An older phone protocol's bundle stays in the app so a desktop that still speaks it keeps working.
 `mobile/retained-bundles.json` is the one place that says which: for each retained protocol, every file's path, size and SHA-256.
 A human reads its diff in the pull request that changes it; nothing else decides what the app carries.
+It pins 1, 3 and 4; protocol 6 (mission-135, the phone reading the core's notice list) makes 5 the next to pin, in a pull request of its own once the desktop release that uploads `p/6/` is out and before the app is built from that main, so a desktop still at 5 keeps its bundle in the app.
 
 To change it, run `pnpm --dir mobile pin` from a checkout with network access.
 It reads `https://app.withhide.dev` (`phone-site.json` and then each file of each protocol older than this source's), requires the downloaded bytes to agree with the site's own inventory, and rewrites the file with one line per file.

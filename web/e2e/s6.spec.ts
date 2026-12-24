@@ -263,9 +263,10 @@ test("a delegated child is reached from its parent's chip and left by its Return
     await expect(page.locator(`[data-pane-view="${parent}"]`)).toHaveAttribute("data-focused", "true", { timeout: 15_000 });
 
     // A delegated child shows in its parent's header tree; the core
-    // puts the delegated pane in a tab of its own, so the chip crosses tabs
-    // with one tracked focus, and the child's Return comes back the same way
-    // (B14-B16). The agent delegates it as a real one does, on a session
+    // puts the delegated pane in a tab of its own, so the chip opens it beside
+    // its parent, whose pane keeps the focus (operator decision 2026-12-15),
+    // ↗ crosses tabs with one tracked focus, and the child's Return comes
+    // back the same way (B14-B16). The agent delegates it as a real one does, on a session
     // whose transcript names it.
     const session = `s6-child-${process.pid}`;
     writeFixtureTranscript(claudeProjects(fixture), session, { task: "Agent three" });
@@ -277,10 +278,14 @@ test("a delegated child is reached from its parent's chip and left by its Return
     await expect(chip).toContainText("Agent three");
     await screenshot(page, "s6-child-chip");
     await chip.click();
+    const ownTab = page.locator(`[data-session-card="${child}"] [data-session-card-own-tab]`);
+    await expect(ownTab).toBeVisible();
+    await expect(page.locator(`[data-pane-view="${parent}"]`)).toHaveAttribute("data-focused", "true");
+    await ownTab.click();
     await expect.poll(() => last.get("focus_pane")?.pane_id).toBe(child);
     expect(last.get("focus_pane")?.request_id).toEqual(expect.any(String));
     await expect(page.locator(`[data-pane-view="${child}"]`)).toHaveAttribute("data-focused", "true", { timeout: 15_000 });
-    // The engine's layout confirms the move, and the popover it was asked from closes.
+    // The engine's layout confirms the move, and the popover the child was opened from is closed.
     await expect(page.locator(`[data-agent-tree="${parent}"]`)).toHaveCount(0, { timeout: 15_000 });
     const back = page.locator(`[data-pane-view="${child}"] [data-pane-return="${parent}"]`);
     await expect(back).toBeVisible();

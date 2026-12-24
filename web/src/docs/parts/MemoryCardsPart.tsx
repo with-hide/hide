@@ -12,7 +12,7 @@ import { PartFrame } from "../frame";
 
 const DAY = 1440;
 const card = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, age: number): MemoryRow => ({
-  number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: minutesAgo(age), verifying: false, promotion: null,
+  number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: minutesAgo(age), verifying: false, promotion: null, stale: false,
 });
 const ROWS: MemoryRow[] = [
   card(3, "Run the tests with scripts/verify.sh, not by hand", "rule", 9, 12, 3, DAY),
@@ -27,7 +27,7 @@ function fixture() {
   rest.navigator!.focused_checkout_id = checkout.id;
   const memory: ProjectMemory = {
     workspace_id: project.id, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
-    rows: ROWS, questions: [], analysis: "idle", consent_required: false, usable_cards: ROWS.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null,
+    rows: ROWS, questions: [], analysis: "idle", consent_required: false, usable_cards: ROWS.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
   };
   const ready: SnapshotRest = {
     ...rest,
@@ -35,7 +35,7 @@ function fixture() {
       ...rest.status!,
       background_ai: {
         enabled: true, provider: "claude", chosen: true, unavailable_reason: null,
-        providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "Ready", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: true, models_unavailable_reason: null }],
+        providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", headline: "Ready", message: null, installed: true, selectable: true, retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: true, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false }], profile: null, profile_missing: false, device: null, model: "", agent_summary: false, fallback: [], refusal: null, usage_limit: null,
       },
     },
   };

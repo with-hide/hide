@@ -28,6 +28,9 @@ import { PaneTurnCard, requestWords, type TurnCardTrigger } from "./PaneTurnCard
 import { planOfPane, planWorkLine } from "./plans";
 import { missionOfPane, missionWorkLine } from "./missions";
 import { usePaneTurnRowMode } from "./drawnDisplay";
+import { deskOn } from "./desk";
+import { paneThread } from "./threadTabs";
+import { PaneThreadChip } from "./PaneThreadChip";
 import { Button } from "./components/ui/button";
 import { RowOverlayButton } from "./components/ui/row-button";
 import { HumanTurnDone, type HumanTurnTarget } from "./components/human-turn";
@@ -81,8 +84,8 @@ function ForkSourceButton({ paneId, source, actions }: { paneId: string; source:
  * the Agents explorer): the child-tree entry, then the turn the core selects,
  * `<request> → <answer>`, where the answer is an ask, the pane agent's own
  * progress or a finished turn's result. A working turn with nothing beyond
- * its request shows the request alone: the status mark and the working line
- * already say it works. The View menu's mode shapes it: one line cuts the
+ * its request shows the request alone: the head's status mark already says
+ * it works. The View menu's mode shapes it: one line cuts the
  * request and the answer, an ask included, on one row, two lines give the
  * request its own row, and off draws no row: the children button stands on
  * the head (`PaneHeadChildren`) and the pane's own ask rides it as
@@ -133,11 +136,11 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
   // A raised ask names the device its pane is on; any other band's pane is looked up in the rows.
   const unreachable = useUnreachable(band?.raised ? { device: band.raised.open_device_id ?? null } : band?.action ? { pane: band.action.pane_id } : null);
   const humanTurn = band ? bandHumanTurn(band, self) : null;
-  const workingLine = header?.working ? <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(2*var(--size-hairline))] bg-agent-working" data-pane-working-line={paneId} /> : null;
   const below = self && (children || self.subagents) ? self : null;
   // The questions still waiting are the turn's tail, `· 질문 N`, and draw the row when nothing else would.
   const openAsks = useOpenAsks(paneId);
-  if (off || (!band && !below && !ownProgress && !request && !finished && !waiting && !background && openAsks.length === 0)) return workingLine;
+  const thread = useShellStore((state) => (deskOn(state.desk) ? paneThread(state.rest, state.deskJobs, paneId) : null));
+  if (off || (!band && !below && thread === null && !ownProgress && !request && !finished && !waiting && !background && openAsks.length === 0)) return null;
   // An own question on the row is one of them already, so beside it the tail counts the rest, `· 외 N건`.
   const restAsks = otherAsks(openAsks, band);
   const asks = (tail: boolean) => (restAsks.length === 0 ? null
@@ -162,10 +165,10 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
     {band?.action ? <button type="button" data-pane-band-open={paneId} disabled={unreachable !== null || pending} aria-busy={pending} className="shrink-0 rounded-xs border border-border bg-background px-xs py-xxs text-micro text-foreground outline-none hover:brightness-95 focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50" onClick={() => actions.followRelation(paneId, band.action!.pane_id, band.action!.label)}>{t("common.open")}</button> : null}
     {humanTurn ? <HumanTurnDone turn={humanTurn} actions={actions} variant="outline" reason={unreachable === null} className="shrink-0" /> : null}
   </>;
-  const kind = band?.kind ?? (finished ? "finished" : ownProgress ? "progress" : waiting || background ? "waiting" : request ? "request" : below ? "children" : "open_asks");
+  const kind = band?.kind ?? (finished ? "finished" : ownProgress ? "progress" : waiting || background ? "waiting" : request ? "request" : below ? "children" : openAsks.length > 0 ? "open_asks" : "thread");
   // A working turn with no word beyond its request, or a parent with no turn
   // to show, draws no answer at all, so two lines never add an empty one.
-  const answered = (kind !== "request" && kind !== "children" && kind !== "open_asks") || childConnection !== null;
+  const answered = (kind !== "request" && kind !== "children" && kind !== "open_asks" && kind !== "thread") || childConnection !== null;
   // An ask is the one row the operator acts on, so it keeps the raised
   // surface; work left and a quiet turn sit in the head's surface.
   const tone = band && !unfinished(band) ? "bg-secondary border-l-2 border-warning text-foreground" : "bg-card border-t border-border text-muted-foreground";
@@ -182,8 +185,10 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
         no turn grows over the terminal; two lines stack the parts, each cut. */}
     <div className={cn("relative flex min-w-0 gap-x-xs px-sm text-caption", twoLines ? "flex-col items-stretch" : "flex-nowrap items-center", tone)} data-pane-header-band={kind} data-pane-turn={request ? paneId : undefined} data-pane-turn-row-mode={mode}>
       {request ? <PaneTurnCard paneId={paneId} actions={actions} anchorClassName="peer/turn absolute inset-0" trigger={(state) => <TurnRowButton paneId={paneId} request={request} state={state} />} /> : null}
-      {tree || request || (openAsks.length > 0 && !answered) ? (
+      {thread !== null || tree || request || (openAsks.length > 0 && !answered) ? (
         <div key="request" className={cn("flex h-(--size-pane-header) min-w-0 shrink items-center gap-xs", !twoLines && answered ? "max-w-2/5" : "max-w-full", through, request && "text-subtle-foreground", request && TURN_LIT)} data-pane-turn-part="request">
+          {/* The way back to the thread that started the session leads the row (final.html ⑤). */}
+          <PaneThreadChip paneId={paneId} actions={actions} turnRow />
           {tree}
           {request ? <span className="min-w-0 truncate" data-pane-turn-request-text="true">{requestWords(t, request)}</span> : null}
           {/* With no answer the questions end the request; with no request either, the oldest question says what waits. */}
@@ -198,7 +203,6 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
         </div>
       ) : null}
     </div>
-    {workingLine}
   </div>;
 }
 
@@ -390,7 +394,7 @@ function AskBand({ paneId, band, navigation, unreachable, actions, hasTree, tail
     actions={actions}
     agents={agents}
     raised
-    onOpenChild={(id, label) => actions.followRelation(paneId, id, label)}
+    onOpenChild={(id) => actions.openSessionBeside(paneId, id)}
     onTask={() => actions.revealTask(paneId)}
     returnFocus={() => document.querySelector<HTMLButtonElement>(`[data-pane-band-more="${paneId}"]`)?.focus()}
     triggerLabel={t("agentSessions.moreAsks", { count: band.more })}
@@ -520,7 +524,7 @@ function PaneTreeButton({ paneId, parent, children, agents, actions, connection 
     actions={actions}
     agents={agents}
     raised={(children?.raised ?? 0) > 0}
-    onOpenChild={(id, name) => actions.followRelation(paneId, id, name)}
+    onOpenChild={(id) => actions.openSessionBeside(paneId, id)}
     onTask={() => actions.revealTask(paneId)}
     returnFocus={() => document.querySelector<HTMLButtonElement>(`[data-pane-tree="${paneId}"]`)?.focus()}
     triggerLabel={label}

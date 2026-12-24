@@ -99,6 +99,59 @@ pub(super) fn shared_runtime() -> SharedRuntime {
     shared
 }
 
+/// A device that dials in is connected by nothing at a start, so the first
+/// frame already says what it is: allowed, and not here yet. A row that
+/// waited for the first catalog would read as one the operator has to allow.
+#[test]
+fn the_first_frame_of_a_start_says_a_device_that_dials_in_is_allowed() {
+    let mut before = runtime();
+    before
+        .snapshot
+        .ui_state
+        .device_registrations
+        .push(crate::model::DeviceRegistration {
+            id: NODE.to_owned(),
+            label: "Build box".to_owned(),
+            origin: crate::model::LinkOrigin::Inbound,
+            host_consent: None,
+        });
+    before.persist_ui_state();
+
+    let started = Runtime::new(
+        CoreOptions {
+            schema_version: SCHEMA_VERSION,
+            home: None,
+            node_id: crate::node::test_node(),
+            app_state_path: before.state_path.to_string_lossy().into_owned(),
+            host_helper_root: None,
+            host_cli_dir: None,
+            workspace_views_path: None,
+            shortcut_import_path: None,
+            local_issues_path: None,
+            machine_name: None,
+            windows_drives: None,
+            account_state_folder: false,
+        },
+        environment::EnvironmentReport {
+            statuses: Vec::new(),
+            home_path: None,
+            codex_home: None,
+        },
+        Arc::new(hide_node::Local::of_process()),
+        crate::node::test_devices(),
+    );
+
+    let row = started
+        .snapshot
+        .navigator
+        .devices
+        .iter()
+        .find(|device| device.id == NODE)
+        .expect("the registered device has a row");
+    assert_eq!(row.host.consent, crate::model::HostConsentState::Granted);
+    assert_eq!(row.host.state, crate::model::DeviceHostState::Unavailable);
+}
+
 /// The first link of a node registers it as a device the core never
 /// dials: its row is a device row named by its host name, its registration
 /// says it dials in and is kept, and it takes no consent.
@@ -130,7 +183,10 @@ fn a_node_s_first_link_registers_it_as_a_device_that_dials_in() {
         .find(|device| device.id == NODE)
         .expect("a device row");
     assert_eq!(row.kind, "remote");
-    assert_eq!(runtime.host_snapshot(NODE).consent, "granted");
+    assert_eq!(
+        runtime.host_snapshot(NODE).consent,
+        crate::model::HostConsentState::Granted
+    );
     drop(runtime);
     drop(release);
 }
@@ -225,7 +281,7 @@ fn a_link_is_refused_for_this_machine_a_dialed_device_or_a_live_node() {
         .accept_inbound_node(NODE, "MacBook", first)
         .expect("the first link");
     wait(&shared, "the first link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let (second, _release) = held_link();
     assert_eq!(
@@ -262,7 +318,7 @@ fn the_core_never_redials_a_node_and_takes_its_next_link() {
         .expect("the link");
     drop(release);
     wait(&shared, "the link ending", |runtime| {
-        runtime.host_snapshot(NODE).state == "unavailable"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Unavailable
     });
     {
         let mut runtime = shared.lock().unwrap();
@@ -297,7 +353,7 @@ fn the_core_never_redials_a_node_and_takes_its_next_link() {
         .accept_inbound_node(NODE, "MacBook", next)
         .expect("the next link is taken");
     wait(&shared, "the next link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     drop(release);
 }
@@ -337,7 +393,7 @@ fn a_node_s_agents_are_reached_only_through_its_link() {
     );
     drop(release);
     wait(&shared, "the link ending", |runtime| {
-        runtime.host_snapshot(NODE).state == "unavailable"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Unavailable
     });
     let runtime = shared.lock().unwrap();
     assert!(
@@ -403,7 +459,7 @@ fn a_connection_test_of_a_node_that_dials_in_is_refused_with_where_to_test_it() 
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let event = serde_json::to_vec(&serde_json::json!({
         "schema_version": SCHEMA_VERSION,
@@ -513,7 +569,7 @@ fn memory_is_answered_for_this_machine_and_a_linked_node_only() {
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     prepare(NODE);
     assert_eq!(scope(NODE), Ok((NODE.to_owned(), "/work/project".into())));
@@ -556,7 +612,7 @@ fn memory_is_answered_for_this_machine_and_a_linked_node_only() {
     // both connection directions reach the same core store.
     let receipt = |session: &str| crate::labels::worker::SightedMemoryReceipt {
         context_reset: false,
-        provider: "pi",
+        provider: "pi".into(),
         session_id: session.to_owned(),
         cwd: "/work/project".to_owned(),
         offset: 0,
@@ -617,7 +673,7 @@ fn memory_is_answered_for_this_machine_and_a_linked_node_only() {
     }
     drop(release);
     wait(&shared, "the link ended", |runtime| {
-        runtime.host_snapshot(NODE).state != "ready"
+        runtime.host_snapshot(NODE).state != crate::model::DeviceHostState::Ready
     });
     shared
         .lock()
@@ -662,7 +718,10 @@ fn a_dialed_helper_without_a_memory_reader_refuses_and_keeps_closed_sessions() {
                 "studio",
                 "w1:p1",
                 &context,
-                crate::memory_command::MemoryCommand::Show { number: 1 }
+                crate::memory_command::MemoryCommand::Show {
+                    number: 1,
+                    bot: None
+                }
             )
             .err()
             .as_deref(),
@@ -780,7 +839,7 @@ fn a_linked_node_s_sessions_are_read_through_its_link() {
             .accept_inbound_node(NODE, "MacBook", link)
             .expect("the link is taken");
         wait(&shared, "the link ready", |runtime| {
-            runtime.host_snapshot(NODE).state == "ready"
+            runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
         });
         {
             let mut runtime = shared.lock().unwrap();
@@ -894,7 +953,7 @@ fn a_node_s_checkout_in_front_is_the_node_s_not_this_machine_s() {
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let mut runtime = shared.lock().unwrap();
     let workspace_id = format!("remote:{NODE}:workspace:w1");
@@ -936,7 +995,7 @@ fn a_node_pane_s_hide_memory_reads_for_the_node_s_session() {
         .accept_inbound_node(NODE, "MacBook", link)
         .expect("the link is taken");
     wait(&shared, "the link ready", |runtime| {
-        runtime.host_snapshot(NODE).state == "ready"
+        runtime.host_snapshot(NODE).state == crate::model::DeviceHostState::Ready
     });
     let path = "/Users/alice/alpha";
     let pane = format!("remote:{NODE}:pane:t1");
@@ -986,7 +1045,10 @@ fn a_node_pane_s_hide_memory_reads_for_the_node_s_session() {
                 NODE,
                 &pane,
                 &context,
-                crate::memory_command::MemoryCommand::Show { number: 1 },
+                crate::memory_command::MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
             )
             .expect("a caller on any linked device");
         assert_eq!(
@@ -996,7 +1058,13 @@ fn a_node_pane_s_hide_memory_reads_for_the_node_s_session() {
                 "node-session".to_owned()
             )))
         );
-        assert_eq!(prepared.checkout_path, path);
+        assert!(
+            matches!(&prepared.project, Some(place) if matches!(
+                &place.memory,
+                crate::memory_command::PlaceMemory::Checkout(checkout) if *checkout == path
+            )),
+            "the caller's checkout"
+        );
         assert_eq!(prepared.database, runtime.memory_database_path());
     }
     drop(runtime);

@@ -4,14 +4,20 @@ release passed against the pins measured on the same commit, which release
 last did, and keeps one failure issue per agent until a release passes
 again."""
 
+import http.server
 import importlib.util
+import io
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -55,6 +61,20 @@ def report(failing=None, agents=AGENTS, cell="composer", reason="erase: not_empt
             "agents": [{"id": agent, "pin": {"version": "1", "matches": True}} for agent in agents]}
 
 
+
+def holder_report(failing=None, reason="", known=None, matches=True, agents=AGENTS):
+    """A holder restart report (scripts/holder-restart-check.py) in which
+    every agent's cell passed but `failing`'s."""
+    cells = []
+    for agent in agents:
+        cell = {"agent": agent, "result": "pass", "pin": {"version": "1", "matches": True}}
+        if agent == failing:
+            cell.update(result="fail", reason=reason, pin={"version": "1", "matches": matches})
+            if known:
+                cell["known_failure"] = known
+        cells.append(cell)
+    return {"format": 1, "lane": "holder-restart", "cells": cells, "passed": failing is None}
+
 class Verdict(unittest.TestCase):
     def test_a_normal_report_has_no_miss_and_the_lane_and_the_canary_agree(self):
         # Scene cells whose findings are unknown read `not measured` in a
@@ -95,6 +115,55 @@ class Latest(unittest.TestCase):
         with self.assertRaises(latest.SourceError):
             latest.latest_table(clis.table(), read=sources, npm=lambda package: "")
 
+    def test_a_source_that_fails_is_named_in_the_error(self):
+        # As GitHub answers once a runner address's anonymous limit is spent
+        # (nightly of 2026-12-04, #3662).
+        class Spent(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(403, "rate limit exceeded")
+                self.end_headers()
+                self.wfile.write(b'{"message": "API rate limit exceeded"}')
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Spent)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/repos/can1357/oh-my-pi/releases/latest"
+        with self.assertRaisesRegex(latest.SourceError, f"^{re.escape(url)}: HTTP Error 403: rate limit exceeded$"):
+            latest.fetch(url)
+        with self.assertRaisesRegex(latest.SourceError, f"^{re.escape(latest.OMP_LATEST)} answered no JSON"):
+            latest.latest_table({"omp": clis.table()["omp"]}, read=lambda url: "<html>busy</html>")
+
+    def test_github_is_asked_with_the_token_and_no_other_source_is_sent_it(self):
+        sent = {}
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+        def urlopen(request, timeout):
+            sent[request.full_url] = request.get_header("Authorization")
+            return Answer(b"1.0.0")
+
+        with mock.patch.object(urllib.request, "urlopen", urlopen):
+            with mock.patch.dict(os.environ, {latest.GITHUB_TOKEN: "job-token"}):
+                latest.fetch(latest.OMP_LATEST)
+                latest.fetch(latest.GROK_CHANNEL)
+                for url in latest.AGY_MANIFESTS.values():
+                    latest.fetch(url)
+            self.assertEqual(sent.pop(latest.OMP_LATEST), "Bearer job-token")
+            self.assertEqual(set(sent.values()), {None})
+            with mock.patch.dict(os.environ, clear=True):
+                latest.fetch(latest.OMP_LATEST)
+            self.assertIsNone(sent[latest.OMP_LATEST])
+        # The nightly passes its job's token to the read.
+        step = (ROOT / ".github/workflows/nightly.yml").read_text().split(
+            "- name: Read each agent CLI's latest release\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn(f"{latest.GITHUB_TOKEN}: ${{{{ github.token }}}}\n", step)
+
     def test_agy_manifests_that_name_different_releases_or_no_file_fail(self):
         linux = latest.AGY_MANIFESTS["linux-x64"]
         for answer in (agy_manifest("linux-x64", "1.4.8"), json.dumps({"version": "1.4.9", "url": "x"})):
@@ -115,17 +184,21 @@ class Record(unittest.TestCase):
     # Every latest release moved off its pin: `1.0.0` is pinned, `2.0.0` the latest.
     versions = {kind: "2.0.0" for kind in KINDS.values()}
     pins = {kind: "1.0.0" for kind in KINDS.values()}
-    systems = list(record.SYSTEMS)
+    systems = list(record.JOURNEY_SYSTEMS)
 
-    def verdicts(self, latest, pinned, versions=None, systems=None):
-        return record.verdicts(CONTRACT, versions or self.versions, self.pins, systems or self.systems,
-                               latest, pinned)
+    def verdicts(self, latest, pinned, versions=None, systems=None, holder=None):
+        """The journey's verdicts, and holder restart's when `holder` gives
+        its `(latest, pinned)` reports, on every system either names."""
+        runs = [(record.JOURNEY, systems or self.systems, latest, pinned)]
+        if holder:
+            runs.append((record.HOLDER, sorted(set(holder[0]) | set(holder[1])), *holder))
+        return record.verdicts(CONTRACT, versions or self.versions, self.pins, runs)
 
     def test_each_report_is_read_from_its_artifacts_root_and_a_missing_one_is_not_a_pass(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for name in (record.LATEST, record.PINNED):
-                for system in record.SYSTEMS:
+                for system in record.JOURNEY_SYSTEMS:
                     path = root / f"{name}-{system}" / "report.json"
                     path.parent.mkdir()
                     failing = "codex" if (name, system) == (record.LATEST, "linux") else None
@@ -135,9 +208,13 @@ class Record(unittest.TestCase):
             self.assertEqual(result["codex"]["linux"][0], "fail")
             self.assertEqual(result["codex"]["macos"], ("pass", []))
             self.assertEqual(result["claude-code"], {"linux": ("pass", []), "macos": ("pass", [])})
+            (root / "report.json").write_text("{}")
+            with self.assertRaisesRegex(SystemExit, "names no artifact"):
+                record.load_reports(root, record.LATEST)
+            (root / "report.json").unlink()
             (root / f"{record.LATEST}-linux/report.json").unlink()
             result = self.verdicts(record.load_reports(root, record.LATEST), pinned)
-            self.assertEqual(result["claude-code"], {"linux": ("unknown", ["linux: no report"]), "macos": ("pass", [])})
+            self.assertEqual(result["claude-code"], {"linux": ("unknown", ["linux: no journey report"]), "macos": ("pass", [])})
 
     def test_the_journey_keeps_its_report_at_its_artifacts_root(self):
         # 2026-11-03 to 2026-11-28 the controller's folder rode in the same
@@ -153,12 +230,22 @@ class Record(unittest.TestCase):
         # The nightly names the artifacts the record reads.
         nightly = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn(f"report-name: {record.LATEST}\n", nightly)
-        for name in (record.LATEST, record.PINNED):
-            self.assertIn(f"pattern: {name}-*\n", nightly)
+        self.assertIn(f"report-name: {record.HOLDER_LATEST}\n", nightly)
+        # One download for all four, which always matches more than one
+        # artifact, so each lands in a folder of its name.
+        pattern = re.search(r'pattern: "\{(.+)\}"', nightly).group(1).split(",")
+        self.assertEqual(sorted(pattern), sorted(f"{name}-*" for name in (record.LATEST, record.PINNED,
+                                                                          record.HOLDER_LATEST, record.HOLDER_PINNED)))
+        # Holder restart names its artifact the same way, its report at the root.
+        holder = (ROOT / ".github/workflows/holder-restart.yml").read_text()
+        self.assertIn("name: ${{ inputs.report-name || 'holder-restart' }}-${{ matrix.system }}", holder)
+        self.assertIn("default: holder-restart\n", holder)
+        self.assertIn("${{ env.RUN_DIR }}/report.*", holder)
 
     def run_once(self, state, latest, pinned=None, versions=None, systems=None, today="2026-10-27"):
         versions = versions or self.versions
-        after = record.updated_state(state, CONTRACT, versions, self.verdicts(latest, pinned or {}, versions, systems),
+        releases = {kind: {"version": version} for kind, version in versions.items()}
+        after = record.updated_state(state, CONTRACT, releases, self.verdicts(latest, pinned or {}, versions, systems),
                                      today)
         found = record.actions(after, state, "https://run", "abc123", self.pins)
         calls = []
@@ -172,7 +259,7 @@ class Record(unittest.TestCase):
         return after, calls
 
     def test_a_pass_on_every_system_moves_last_passed(self):
-        after, calls = self.run_once({"agents": {}}, {system: report() for system in record.SYSTEMS})
+        after, calls = self.run_once({"agents": {}}, {system: report() for system in record.JOURNEY_SYSTEMS})
         self.assertEqual(calls, [])
         row = after["agents"]["codex"]
         self.assertEqual((row["status"], row["last_pass"], row["last_pass_date"]), ("pass", "2.0.0", "2026-10-27"))
@@ -185,7 +272,7 @@ class Record(unittest.TestCase):
         self.assertEqual(after["agents"]["pi"]["status"], "pass")
 
     def test_a_linux_only_day_never_clears_a_macos_failure(self):
-        pins = {system: report() for system in record.SYSTEMS}
+        pins = {system: report() for system in record.JOURNEY_SYSTEMS}
         # Monday: the release fails on macOS alone, and its issue opens.
         monday, calls = self.run_once({"agents": {}}, {"linux": report(), "macos": report(failing="codex")}, pins)
         self.assertEqual((monday["agents"]["codex"]["status"], monday["agents"]["codex"]["issue"]), ("fail", 77))
@@ -205,7 +292,7 @@ class Record(unittest.TestCase):
         self.assertIn("| codex | 2.0.1 (2026-10-29) | linux ✅ · macos ❌ (2.0.0) |",
                       record.render(wednesday, {}, {}, "https://run"))
         # Thursday: macOS passes the current release, and the issue closes.
-        thursday, calls = self.run_once(wednesday, {system: report() for system in record.SYSTEMS}, pins,
+        thursday, calls = self.run_once(wednesday, {system: report() for system in record.JOURNEY_SYSTEMS}, pins,
                                         versions=newer, today="2026-10-30")
         codex = thursday["agents"]["codex"]
         self.assertEqual((codex["status"], codex["issue"], codex["last_pass"]), ("pass", None, "2.0.1"))
@@ -214,9 +301,9 @@ class Record(unittest.TestCase):
     def test_a_miss_the_pin_does_not_repeat_opens_one_issue_against_the_release(self):
         before = {"agents": {"codex": {"kind": "codex", "checked": "1.0.0", "last_pass": "1.0.0",
                                        "last_pass_date": "2026-10-26", "status": "pass"}}}
-        latest = {system: report() for system in record.SYSTEMS}
+        latest = {system: report() for system in record.JOURNEY_SYSTEMS}
         latest["macos"] = report(failing="codex")
-        pinned = {system: report() for system in record.SYSTEMS}
+        pinned = {system: report() for system in record.JOURNEY_SYSTEMS}
         after, calls = self.run_once(before, latest, pinned)
         row = after["agents"]["codex"]
         self.assertEqual((row["status"], row["last_pass"], row["issue"]), ("fail", "1.0.0", 77))
@@ -230,7 +317,7 @@ class Record(unittest.TestCase):
         self.assertEqual((again["agents"]["codex"]["issue"], calls), (77, []))
 
         # A release that passes closes the issue.
-        fixed, calls = self.run_once(again, {system: report() for system in record.SYSTEMS}, pinned)
+        fixed, calls = self.run_once(again, {system: report() for system in record.JOURNEY_SYSTEMS}, pinned)
         self.assertEqual([call[:3] for call in calls], [["issue", "close", "77"]])
         self.assertIsNone(fixed["agents"]["codex"]["issue"])
 
@@ -239,9 +326,9 @@ class Record(unittest.TestCase):
         # agent, and the canary filed five agent releases for it. The nightly's
         # report files the pins' failure from `agent journey`.
         reason = "no assistant message carries JOURNEY-288EB49C"
-        latest = {system: report(failing="codex", cell="guidance_memory", reason=reason) for system in record.SYSTEMS}
+        latest = {system: report(failing="codex", cell="guidance_memory", reason=reason) for system in record.JOURNEY_SYSTEMS}
         pinned = {system: report(failing="codex", cell="guidance_memory", reason="JOURNEY-1")
-                  for system in record.SYSTEMS}
+                  for system in record.JOURNEY_SYSTEMS}
         after, calls = self.run_once({"agents": {}}, latest, pinned)
         row = after["agents"]["codex"]
         self.assertEqual((row["status"], row["issue"], row["last_pass"], calls), ("hide", None, None, []))
@@ -251,7 +338,7 @@ class Record(unittest.TestCase):
         self.assertIn("| codex | 2.0.0 (2026-10-27) | linux ⚠️ Hide · macos ⚠️ Hide |", body)
 
     def test_an_agent_measured_at_its_pin_already_fails_for_hide(self):
-        latest = {system: report() for system in record.SYSTEMS}
+        latest = {system: report() for system in record.JOURNEY_SYSTEMS}
         latest["linux"] = report(failing="codex", cell="letter", reason="no bell")
         at_pin = {**self.versions, "codex": "1.0.0"}
         after, calls = self.run_once({"agents": {}}, latest, versions=at_pin)
@@ -261,7 +348,7 @@ class Record(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_a_miss_with_no_pinned_measurement_blames_no_one(self):
-        latest = {system: report() for system in record.SYSTEMS}
+        latest = {system: report() for system in record.JOURNEY_SYSTEMS}
         latest["macos"] = report(failing="codex")
         broken_install = report()
         broken_install["agents"][1]["cli_missing"] = "codex"
@@ -274,14 +361,14 @@ class Record(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_a_cli_that_answered_another_version_than_the_table_fails(self):
-        latest = {system: report() for system in record.SYSTEMS}
+        latest = {system: report() for system in record.JOURNEY_SYSTEMS}
         latest["linux"]["agents"][0]["pin"] = {"version": "2.0.0", "matches": False}
         latest["linux"]["agents"][0]["version"] = "1.9.0"
         after, _ = self.run_once({"agents": {}}, latest)
         self.assertEqual(after["agents"][AGENTS[0]]["status"], "fail")
 
     def test_the_body_carries_the_table_and_the_state_the_next_run_reads(self):
-        after, _ = self.run_once({"agents": {}}, {system: report() for system in record.SYSTEMS})
+        after, _ = self.run_once({"agents": {}}, {system: report() for system in record.JOURNEY_SYSTEMS})
         body = record.render(after, {"codex": "0.163.0"}, {"codex": "0.155.1"}, "https://run")
         self.assertIn("| Agent | Latest checked | Status | Minimum | Last passed | Pinned | Issue |", body)
         self.assertIn("| codex | 2.0.0 (2026-10-27) | linux ✅ · macos ✅ | 0.155.1 | 2.0.0 (2026-10-27) | 0.163.0 |  |",
@@ -295,8 +382,9 @@ class Record(unittest.TestCase):
                 path = root / f"{name}-linux" / "report.json"
                 path.parent.mkdir()
                 path.write_text(json.dumps(report(failing="codex" if name == record.LATEST else None)))
-            versions = root / "versions.json"
-            versions.write_text(json.dumps(self.versions))
+            table = root / "agent-clis.json"
+            table.write_text(json.dumps({"format": 1, "clis": {kind: {"version": version}
+                                                                for kind, version in self.versions.items()}}))
             calls = []
 
             def gh(*args, run=None):
@@ -304,13 +392,51 @@ class Record(unittest.TestCase):
                 return json.dumps({"state": "OPEN", "body": ""})
             original, record.gh = record.gh, gh
             try:
-                code = record.main(["--versions", str(versions), "--systems", '["linux"]', "--reports", str(root),
+                code = record.main(["--table", str(table), "--systems", '["linux"]', "--holder-systems", '["linux"]',
+                                    "--reports", str(root),
                                     "--commit", "abc123"])
             finally:
                 record.gh = original
         self.assertEqual(code, 1)
         # It reads the record by its number and writes nothing.
         self.assertEqual(calls, [("issue", "view", str(record.RECORD_ISSUE))])
+
+    def test_a_release_that_fails_holder_restart_where_its_pin_passes_is_the_releases(self):
+        # #3898: codex 0.175.0 and omp 19.4.11 passed the canary's journey and
+        # failed holder restart once they were pinned.
+        journey = {system: report() for system in record.JOURNEY_SYSTEMS}
+        reason = "the fake model never received the turn of JOURNEY-1457E375 in 180 s"
+        latest = {"linux": holder_report(failing="codex", reason=reason), "windows": holder_report()}
+        pinned = {"linux": holder_report(), "windows": holder_report()}
+        result = self.verdicts(journey, journey, holder=(latest, pinned))
+        self.assertEqual(result["codex"]["linux"], ("fail", [f"linux: holder restart is fail ({reason})"]))
+        self.assertEqual(result["codex"]["windows"], ("pass", []))
+        self.assertEqual(result["codex"]["macos"], ("pass", []))
+        # The pin failing it too is Hide's, and a lane's known failure is its pass.
+        pinned["linux"] = holder_report(failing="codex", reason="JOURNEY-1")
+        self.assertEqual(self.verdicts(journey, journey, holder=(latest, pinned))["codex"]["linux"][0], "hide")
+        latest["linux"] = holder_report(failing="codex", known="with-hide/hide-private#405")
+        self.assertEqual(self.verdicts(journey, journey, holder=(latest, pinned))["codex"]["linux"], ("pass", []))
+        # A latest release holder restart could not install is the release's.
+        latest["linux"] = holder_report(failing="codex", reason="codex 0.175.0 is not the pinned 0.176.0", matches=False)
+        self.assertEqual(self.verdicts(journey, journey, holder=(latest, pinned))["codex"]["linux"][0], "fail")
+        # A system without the latest release's report proves nothing.
+        result = self.verdicts(journey, journey, holder=({"linux": holder_report()}, pinned))
+        self.assertEqual(result["claude-code"]["windows"], ("unknown", ["windows: no holder restart report"]))
+
+    def test_the_record_holds_windows_and_an_agent_passes_only_with_holder_restart_there(self):
+        journey = {system: report() for system in record.JOURNEY_SYSTEMS}
+        holders = {system: holder_report() for system in record.SYSTEMS}
+        failing = dict(holders, windows=holder_report(failing="omp", reason="line 16 differs"))
+        releases = {kind: {"version": version} for kind, version in self.versions.items()}
+        after = record.updated_state({"agents": {}}, CONTRACT, releases,
+                                     self.verdicts(journey, journey, holder=(failing, holders)), "2026-12-14")
+        self.assertEqual(after["agents"]["omp"]["status"], "fail")
+        self.assertEqual(after["agents"]["omp"]["failures"], ["windows: holder restart is fail (line 16 differs)"])
+        self.assertEqual(sorted(after["agents"]["pi"]["systems"]), ["linux", "macos", "windows"])
+        self.assertEqual(after["agents"]["pi"]["last_pass"], "2.0.0")
+        self.assertIn("| omp | 2.0.0 (2026-12-14) | linux ✅ · macos ✅ · windows ❌ |",
+                      record.render(after, {}, {}, "https://run"))
 
     def test_a_closed_record_is_refused_rather_than_replaced(self):
         def gh(argv, **_):

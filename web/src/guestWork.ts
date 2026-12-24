@@ -9,9 +9,14 @@
 // row or state here. A window reads it, types into it, sizes it and closes
 // it, and everything else is done on the machine that asked for the work.
 
-import { tileMonogram } from "./devices";
+import { tileMonogram } from "./tileMonogram";
 import type { MessageKey } from "./i18n/catalogs";
-import type { GuestPanes, PeerWork, PeerWorkRow, RowMark, SnapshotRest, Workspace } from "./snapshot";
+import { noticesOf } from "./notices";
+import type { PeerWorkLine as ToldLine, PeerWorkRow as ToldRow } from "./generated/snapshot";
+import type { PhoneAgent } from "./mobile/protocol";
+import { standByTime, type DeskAskWords } from "./ownAsks";
+import type { AgentRow, AgentWait, AutomationRun, DeskThreadAsk, DeskThreadRow, GuestPanes, MissionBrief, PeerWork, RowMark, RowTurn, SnapshotRest, Workspace } from "./snapshot";
+import { standItems } from "./taskList";
 
 /** One pane of another machine's work on this computer, as a row and a tab draw it. */
 export type GuestPane = {
@@ -234,20 +239,110 @@ export function guestPaneRefuses(command: string): command is GuestPaneOff {
   return (GUEST_PANE_OFF as readonly string[]).includes(command);
 }
 
+type ToldText = NonNullable<PhoneAgent["line"]>;
+
+/**
+ * A row and a line another machine told, as this build reads them. The core carries the parts whose shape is the telling
+ * machine's own phone frames' whole and unread (hide-peer-protocol `told`), so these name what is expected in them; the draw
+ * falls back to `withoutToldShapes` when a machine of another build told something else.
+ */
+export type PeerWorkRow = Omit<ToldRow, "line" | "turn" | "ask" | "wait"> & {
+  line?: Omit<ToldText, "tone"> & Partial<Pick<ToldText, "tone">> | null;
+  turn?: Pick<RowTurn, "phase" | "left"> | null;
+  ask?: AgentRow["state"]["ask"];
+  wait?: AgentWait;
+};
+export type PeerWorkLine = Omit<ToldLine, "mission" | "ask" | "reply" | "run"> & {
+  mission?: MissionBrief;
+  /** What a Hide Bot line asks, as its own row there reads it, with the name of the bot whose room it is in. */
+  ask?: Pick<DeskThreadAsk, "device_bot" | "lost"> & { bot?: string; ask: DeskAskWords };
+  /** A thread's last reply as its own row there reads it. */
+  reply?: Pick<DeskThreadRow, "summary" | "preview">;
+  /** An automation's ended run, which says how it ended as this computer's own row does. */
+  run?: Pick<AutomationRun, "state" | "attempt" | "reason" | "started_at_unix_ms" | "ended_at_unix_ms" | "thread">;
+};
+
 /** One row another machine told of, with the machine it is on. */
 export type PeerRow = { row: PeerWorkRow; deviceId: string; machine: string };
 
+/** One of another machine's own lines, with the group it told it in and the machine it is on. */
+export type PeerLine = { line: PeerWorkLine; group: "needs_you" | "done"; deviceId: string; machine: string };
+
+/** What a list draws of other machines: their agent rows and their own lines. */
+export type PeerEntry = PeerRow | PeerLine;
+
 /**
- * A connected machine's own Needs You or Done rows, as it told them (D-50,
- * B49): listed after this computer's, each named for its machine. A machine
- * that is no longer connected tells nothing, so its rows are gone with it.
+ * One machine's own Needs You or Done: `rows` its agent rows and `lines` its own lines as it told them, and `count` how many
+ * it counts there itself, which goes past the ones it tells.
+ */
+export type PeerMachine = { deviceId: string; machine: string; rows: PeerRow[]; lines: PeerLine[]; count: number };
+
+/**
+ * Each connected machine's own Needs You or Done, as it told them (D-50, B49,
+ * mission-135 peer): its agent rows and its own mission, automation and Hide
+ * Bot lines of that group, each named for its machine. Which lines stand there
+ * is the core's notice list's (`peer_line` items); their words are the
+ * machine's told lines. A machine that is no longer connected tells nothing,
+ * so its rows are gone with it.
+ */
+export function peerMachines(rest: SnapshotRest | null | undefined, group: "needs_you" | "done"): PeerMachine[] {
+  const work = rest?.navigator?.peer_work ?? NO_WORK;
+  const items = noticesOf(rest).items;
+  const told = (peer: PeerWork) => (group === "done" ? peer.done_lines : peer.lines);
+  return work.flatMap((peer): PeerMachine[] => {
+    const machine = peerName(rest, peer.device_id);
+    const rows = (peer.rows ?? []).filter((row) => row.group === group).map((row) => ({ row: row as PeerWorkRow, deviceId: peer.device_id, machine }));
+    const lines = items.flatMap((item): PeerLine[] => {
+      const place = item.place;
+      if (place.kind !== "peer_line" || place.device !== peer.device_id || item.group !== group) return [];
+      const line = told(peer)?.find((one) => one.kind === place.line && one.id === place.id);
+      return line ? [{ line: line as PeerWorkLine, group, deviceId: peer.device_id, machine }] : [];
+    });
+    const count = group === "done" ? peer.done + (peer.lines_done ?? 0) : peer.needs_you + (peer.lines_needs_you ?? 0);
+    return count > 0 ? [{ deviceId: peer.device_id, machine, rows, lines, count }] : [];
+  });
+}
+
+/** How many `machines` count in a list's group, which its head says with this computer's own. */
+export function peerCount(machines: readonly PeerMachine[]): number {
+  return machines.reduce((sum, { count }) => sum + count, 0);
+}
+
+/**
+ * A machine's rows and lines in the order its own list of that name stands them, by the rules this computer's own lists
+ * read: in the 태스크 list its rows by where their tasks stand (`standing`, as the phone mixes two computers' rows) and its
+ * lines among them by `standItems`; in the 프로젝트 list its rows as it told them and its lines among them by
+ * `standByTime`. A row from a build that tells no `standing` keeps the place it was told in.
+ */
+export function peerOrder({ rows, lines }: Pick<PeerMachine, "rows" | "lines">, group: "needs_you" | "done", list: "tasks" | "sidebar"): PeerEntry[] {
+  const since = ({ row }: PeerRow) => row.request_since_unix_ms ?? row.changed_at_unix_ms;
+  const lineSince = ({ line }: PeerLine) => line.changed_at_unix_ms ?? 0;
+  const stood = list === "tasks" ? standItems(group, [...rows].sort(byStanding), lines, since, lineSince) : standByTime(rows, lines, since, lineSince);
+  return stood.map((one) => ("item" in one ? one.item : one.row));
+}
+
+/** By the key each row's core wrote, which compares as text; one with none after them all. */
+function byStanding({ row: left }: PeerRow, { row: right }: PeerRow): number {
+  if (left.standing === right.standing) return 0;
+  return right.standing === undefined || (left.standing !== undefined && left.standing < right.standing) ? -1 : 1;
+}
+
+/**
+ * An entry with what it told past its words taken off: an agent row's line, turn and ask, a line's mission, ask, reply and run. Those are
+ * shaped by the telling machine's phone frames (hide-peer-protocol `told`), which a later build may change; drawn without
+ * them, the entry is worded as from a build that told none, by its sentence, its status or its kind.
+ */
+export function withoutToldShapes(entry: PeerEntry): PeerEntry {
+  if ("row" in entry) return { ...entry, row: { ...entry.row, line: undefined, turn: undefined, ask: undefined } };
+  return { ...entry, line: { ...entry.line, mission: undefined, ask: undefined, reply: undefined, run: undefined } };
+}
+
+/**
+ * A connected machine's own Needs You or Done agent rows alone, as it told
+ * them (D-50, B49), which ⌘K finds as agents.
  */
 export function peerRows(rest: SnapshotRest | null | undefined, group: "needs_you" | "done"): PeerRow[] {
-  const work = rest?.navigator?.peer_work ?? NO_WORK;
-  return work.flatMap((peer) => {
-    const machine = peerName(rest, peer.device_id);
-    return (peer.rows ?? []).filter((row) => row.group === group).map((row) => ({ row, deviceId: peer.device_id, machine }));
-  });
+  return peerMachines(rest, group).flatMap(({ rows }) => rows);
 }
 
 /**

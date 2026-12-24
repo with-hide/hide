@@ -156,6 +156,14 @@ pub(super) struct WindowScreenPayload {
     pub(super) shown_there: Vec<String>,
 }
 
+/// Every Hide Bot thread whose replies a window or a view shows now, as the
+/// daemon sums their reports; sent whole only when that changes, so a repeat
+/// converges (`look.rs`).
+#[derive(Debug, Deserialize)]
+pub(super) struct WindowThreadPayload {
+    pub(super) threads: Vec<u64>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct CreateWorkspacePayload {
     /// The device that holds the folder; this machine when absent. A
@@ -181,6 +189,11 @@ pub(super) struct CreateWorkspacePayload {
     /// adds row after row and tells each row's answer from the others'.
     #[serde(default)]
     pub(super) request_id: Option<String>,
+    /// An agent's `hide <path>` adds a temporary project
+    /// (`crate::model::TemporaryProject`); never on the wire, so the screen
+    /// only ever adds the operator's own.
+    #[serde(skip)]
+    pub(super) temporary: Option<crate::model::TemporaryProject>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -473,6 +486,13 @@ pub(super) struct HumanTurnDonePayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct PhoneViewingPayload {
     pub(super) pane_ids: Vec<String>,
+    /// The Hide Bot threads phones have open, by number.
+    #[serde(default)]
+    pub(super) threads: Vec<u64>,
+    /// A connected phone shows the agents' usage, so the core reads it as it
+    /// does for a window on screen (`usage_activity`).
+    #[serde(default)]
+    pub(super) usage: bool,
 }
 
 /// Every paired machine whose view of this one shows now, by its key, and
@@ -1166,6 +1186,8 @@ pub(super) struct MissionMaterialPayload {
 /// its link's token: an open one takes its area, a closed one opens again
 /// from what the link kept (PRD mission-human-gate D-20). Exactly one of
 /// `key` and `node` names the row's owner; any other press opens nothing.
+/// A press in a Hide Bot thread names `thread`, and the View opens on that
+/// thread's desk instead (operator decision 2026-12-09).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionViewReopenPayload {
@@ -1180,6 +1202,9 @@ pub(super) struct MissionViewReopenPayload {
     /// (`LinkedView::reopen`); the phone's names one, the desktop's none.
     #[serde(default)]
     pub(super) request_id: Option<String>,
+    /// The Hide Bot thread the press was made in, whose desk it opens on.
+    #[serde(default)]
+    pub(super) thread: Option<u64>,
 }
 
 /// `mission_end`: the operator's `미션 종료` from a mission's map: the
@@ -1189,6 +1214,19 @@ pub(super) struct MissionViewReopenPayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionEndPayload {
     pub(super) mission: String,
+}
+
+/// `mission_rename`: a person names a mission from its map, or with `node`
+/// one of its nodes, or goes back to the plan's title with `null`
+/// (with-hide/hide#3465), answered on `status.mission_rename`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionRenamePayload {
+    pub(super) request_id: String,
+    pub(super) mission: String,
+    #[serde(default)]
+    pub(super) node: Option<String>,
+    pub(super) title: Option<String>,
 }
 
 /// `mission_handover`: the operator's 이어받기 of a Conductor that is still
@@ -1502,9 +1540,29 @@ pub(super) struct KitCheckPayload {}
 pub(super) struct SshHostsListPayload {}
 
 /// Settings › Agents opened: the operator's agent definition folder is read
-/// again, with the development switch on only (`status.agent_definitions`).
+/// again (`status.agent_definitions`).
 #[derive(Debug, Deserialize)]
 pub(super) struct AgentDefinitionsReadPayload {}
+
+/// Settings › Agents' 빼기 on an operator's definition file (mission-164):
+/// `file` is its name in the agent folder.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentDefinitionRemovePayload {
+    pub(super) file: String,
+}
+
+/// 되돌리기 on the file 빼기 kept aside under the name `file`: it goes back
+/// into the agent folder.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentDefinitionRestorePayload {
+    pub(super) file: String,
+}
+
+/// 다시 시험 on an agent a definition file adds, by its kind.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentAddedTestPayload {
+    pub(super) agent: String,
+}
 
 #[derive(Debug, Deserialize)]
 pub(super) struct MachineProfilesListPayload {}
@@ -1539,11 +1597,22 @@ pub(super) struct PeerMachinesPayload {
     pub(super) machines: Vec<crate::peer_machines::PeerMachine>,
 }
 
+/// How this machine's own Hide takes an update and whether it keeps itself
+/// matched, sent by hided when either changes (with-hide/hide#3786).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OwnUpdatesPayload {
+    pub(super) takes: crate::peer_machines::PeerTakes,
+    pub(super) auto_match: bool,
+}
+
 /// The panes of other machines' work on this machine, sent by hided
 /// whenever a guest's node said its panes changed (PRD device-connect-iroh
 /// D-77 (5)). The whole list each time, as the paired machines are.
 #[derive(Debug, Deserialize)]
 pub(super) struct GuestPanesPayload {
+    #[serde(default)]
+    pub(super) resumed: bool,
     pub(super) guests: Vec<crate::guest_panes::GuestPanes>,
 }
 
@@ -1696,18 +1765,22 @@ pub(super) struct FirstRunDraftPayload {
     pub(super) devices: Option<Vec<String>>,
     pub(super) project_device: Option<String>,
     pub(super) project_form: Option<crate::model::FirstRunProjectForm>,
+    /// Absent leaves the way as it is; `null` takes it back (Back to the
+    /// picker), a way sets it.
+    #[serde(default, deserialize_with = "present")]
+    pub(super) way: Option<Option<crate::model::FirstRunWay>>,
+}
+
+/// A field that is present, `null` included, as `Some`; serde's `default`
+/// leaves an absent one `None`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct DesktopNotificationsSetPayload {
-    pub(super) enabled: bool,
-    /// The reopened wizard's Not now disables both with its one event.
-    #[serde(default)]
-    pub(super) done_enabled: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct DesktopNotificationsDoneSetPayload {
     pub(super) enabled: bool,
 }
 
@@ -1771,41 +1844,6 @@ pub(super) struct LinkOpenSetPayload {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct TerminalScrollPayload {
-    pub(super) pane_id: String,
-    pub(super) direction: String,
-    pub(super) lines: u16,
-    #[serde(default)]
-    pub(super) column: Option<u16>,
-    #[serde(default)]
-    pub(super) row: Option<u16>,
-    #[serde(default)]
-    pub(super) modifiers: u8,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TerminalMousePayload {
-    pub(super) pane_id: String,
-    pub(super) action: hide_node_link::terminal::MouseAction,
-    #[serde(default)]
-    pub(super) button: Option<hide_node_link::terminal::MouseButton>,
-    pub(super) column: u16,
-    pub(super) row: u16,
-    #[serde(default)]
-    pub(super) modifiers: u8,
-    #[serde(default)]
-    pub(super) outside: Option<OutsideCell>,
-}
-
-/// The cell under the pointer when a held button dragged it past the pane's
-/// grid: a column or row below zero or past the last one.
-#[derive(Debug, Deserialize)]
-pub(super) struct OutsideCell {
-    pub(super) column: i32,
-    pub(super) row: i32,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct TerminalResizePayload {
     pub(super) pane_id: String,
     pub(super) cols: u16,
@@ -1829,6 +1867,7 @@ pub(super) enum Event {
     BrowserState(BrowserStatePayload),
     ExternalOpen(ExternalOpenPayload),
     ExternalGrants(ExternalGrantsPayload),
+    ExternalForgotten(ExternalForgottenPayload),
     Attachment(AttachmentPayload),
     AttachmentReady(AttachmentCompletionPayload),
     AttachmentAction(AttachmentActionPayload),
@@ -1901,6 +1940,8 @@ pub(super) enum Event {
     SidebarLensSet(super::detail::SidebarLensPayload),
     AddProjectFolderSet(super::add_project::AddProjectFolderPayload),
     TaskViewSet(super::detail::TaskViewPayload),
+    TaskPrOnlySet(super::detail::TaskPrOnlyPayload),
+    SidebarSectionsSet(super::detail::SidebarSectionsPayload),
     SidebarProjectSet(super::detail::SidebarProjectPayload),
     PracticeProgressSet(super::detail::PracticeProgressPayload),
     PracticeInviteClose,
@@ -1981,17 +2022,19 @@ pub(super) enum Event {
     KitCheck(KitCheckPayload),
     SshHostsList(SshHostsListPayload),
     AgentDefinitionsRead(AgentDefinitionsReadPayload),
+    AgentDefinitionRemove(AgentDefinitionRemovePayload),
+    AgentDefinitionRestore(AgentDefinitionRestorePayload),
+    AgentAddedTest(AgentAddedTestPayload),
     MachineProfilesList(MachineProfilesListPayload),
     MachineProfileConnect(MachineProfileConnectPayload),
     UiAttached(UiAttachedPayload),
     PeerMachines(PeerMachinesPayload),
+    OwnUpdates(OwnUpdatesPayload),
     GuestPanes(GuestPanesPayload),
     PeerWork(PeerWorkPayload),
     DeviceSwitch(DeviceSwitchPayload),
     AiSettings(AiSettingsPayload),
     TerminalResize(TerminalResizePayload),
-    TerminalScroll(TerminalScrollPayload),
-    TerminalMouse(TerminalMousePayload),
     PaneFind(PaneFindPayload),
     PaneFindOpen(PaneFindOpenPayload),
     PaneTextScale(PaneTextScalePayload),
@@ -2017,7 +2060,6 @@ pub(super) enum Event {
     Automation(crate::automations::Call),
     FirstRunDraft(FirstRunDraftPayload),
     DesktopNotificationsSet(DesktopNotificationsSetPayload),
-    DesktopNotificationsDoneSet(DesktopNotificationsDoneSetPayload),
     ScreenIntroSeen(ScreenIntroSeenPayload),
     ChangesSelect(ChangesSelectPayload),
     GitWorktreeOpen(GitWorktreeOpenPayload),
@@ -2032,6 +2074,7 @@ pub(super) enum Event {
     SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
+    MissionRename(MissionRenamePayload),
     MissionMaterial(MissionMaterialPayload),
     MissionViewReopen(MissionViewReopenPayload),
     MissionAttention(super::mission_health::MissionAttentionPayload),
@@ -2077,6 +2120,7 @@ pub(super) enum Event {
     RequestView(RequestViewPayload),
     WindowFocus(WindowFocusPayload),
     WindowScreen(WindowScreenPayload),
+    WindowThread(WindowThreadPayload),
     /// The card's refresh button, opening the delete confirmation, and a
     /// completed worktree removal. All three say "read again now" about a
     /// different set of readers, and none needs a target: the card is always
@@ -2240,6 +2284,10 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
             )
         }
         "task_view_set" => decode!(super::detail::TaskViewPayload, TaskViewSet),
+        "task_pr_only_set" => decode!(super::detail::TaskPrOnlyPayload, TaskPrOnlySet),
+        "sidebar_sections_set" => {
+            decode!(super::detail::SidebarSectionsPayload, SidebarSectionsSet)
+        }
         "sidebar_project_set" => decode!(super::detail::SidebarProjectPayload, SidebarProjectSet),
         "practice_progress_set" => {
             decode!(super::detail::PracticeProgressPayload, PracticeProgressSet)
@@ -2383,6 +2431,11 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "kit_check" => decode!(KitCheckPayload, KitCheck),
         "ssh_hosts_list" => decode!(SshHostsListPayload, SshHostsList),
         "agent_definitions_read" => decode!(AgentDefinitionsReadPayload, AgentDefinitionsRead),
+        "agent_definition_remove" => decode!(AgentDefinitionRemovePayload, AgentDefinitionRemove),
+        "agent_definition_restore" => {
+            decode!(AgentDefinitionRestorePayload, AgentDefinitionRestore)
+        }
+        "agent_added_test" => decode!(AgentAddedTestPayload, AgentAddedTest),
         // `herdr_profiles_list` is the name an earlier build sent; an open screen of that build still sends it.
         "machine_profiles_list" | "herdr_profiles_list" => {
             decode!(MachineProfilesListPayload, MachineProfilesList)
@@ -2407,6 +2460,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 _ => Err(invalid_payload("device_switch")),
             })
         }
+        "own_updates" => decode!(OwnUpdatesPayload, OwnUpdates),
         "peer_machines" => {
             decode!(PeerMachinesPayload, PeerMachines).and_then(|event| match &event {
                 Event::PeerMachines(payload) if crate::peer_machines::valid(&payload.machines) => {
@@ -2417,8 +2471,6 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         }
         "ai_settings" => decode!(AiSettingsPayload, AiSettings),
         "terminal_resize" => decode!(TerminalResizePayload, TerminalResize),
-        "terminal_scroll" => decode!(TerminalScrollPayload, TerminalScroll),
-        "terminal_mouse" => decode!(TerminalMousePayload, TerminalMouse),
         "pane_find" => decode!(PaneFindPayload, PaneFind),
         "pane_find_open" => decode!(PaneFindOpenPayload, PaneFindOpen),
         "pane_text_scale" => decode!(PaneTextScalePayload, PaneTextScale),
@@ -2441,12 +2493,6 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "first_run_draft" => decode!(FirstRunDraftPayload, FirstRunDraft),
         "desktop_notifications_set" => {
             decode!(DesktopNotificationsSetPayload, DesktopNotificationsSet)
-        }
-        "desktop_notifications_done_set" => {
-            decode!(
-                DesktopNotificationsDoneSetPayload,
-                DesktopNotificationsDoneSet
-            )
         }
         "screen_intro_seen" => decode!(ScreenIntroSeenPayload, ScreenIntroSeen),
         "changes_select" => decode!(ChangesSelectPayload, ChangesSelect),
@@ -2471,6 +2517,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
+        "mission_rename" => decode!(MissionRenamePayload, MissionRename),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
         "mission_view_reopen" => decode!(MissionViewReopenPayload, MissionViewReopen),
         "mission_attention" => decode!(
@@ -2511,6 +2558,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "request_view" => decode!(RequestViewPayload, RequestView),
         "window_focus" => decode!(WindowFocusPayload, WindowFocus),
         "window_screen" => decode!(WindowScreenPayload, WindowScreen),
+        "window_thread" => decode!(WindowThreadPayload, WindowThread),
         "cleanup_review" => decode!(CleanupReviewPayload, CleanupReview),
         "cleanup_confirm" => decode!(CleanupConfirmPayload, CleanupConfirm),
         "cleanup_dismiss" => Ok(Event::CleanupDismiss),
@@ -2560,6 +2608,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 .ok_or_else(|| invalid_payload(&kind))
         }
         "external_grants" => decode!(ExternalGrantsPayload, ExternalGrants),
+        "external_forgotten" => decode!(ExternalForgottenPayload, ExternalForgotten),
         _ => Err(EventValidationError {
             kind: "event.unknown_kind",
             message: format!("Unknown event kind: {kind}"),
@@ -2683,6 +2732,7 @@ impl Runtime {
             Event::BrowserState(payload) => self.record_browser_state(payload),
             Event::ExternalOpen(payload) => self.open_external(payload),
             Event::ExternalGrants(payload) => self.keep_external_grants(payload),
+            Event::ExternalForgotten(payload) => self.forget_external_grants(payload),
             Event::SessionsRefresh => self.request_sessions_refresh(),
             Event::LinksOpen(payload) => self.open_links(payload),
             Event::SessionRecordOpen(payload) => self.open_session_record(payload),
@@ -2816,6 +2866,14 @@ impl Runtime {
                     .navigator
                     .workspaces
                     .iter()
+                    .chain(
+                        self.snapshot
+                            .status
+                            .remote
+                            .iter()
+                            .filter_map(|status| status.session.as_ref())
+                            .flat_map(|session| session.workspaces.iter()),
+                    )
                     .flat_map(|workspace| workspace.checkouts.iter())
                     .flat_map(|checkout| checkout.tabs.iter())
                     .flat_map(|tab| tab.panes.iter())
@@ -2827,6 +2885,9 @@ impl Runtime {
                         false,
                     );
                     return true;
+                }
+                if self.failed_terminal_id(&pane_id).is_some() {
+                    return self.request_failed_pane_retry(&pane_id);
                 }
                 self.reconnect_terminal(&pane_id);
                 true
@@ -2850,6 +2911,13 @@ impl Runtime {
             Event::KitCheck(_) => self.request_kit_check(),
             Event::SshHostsList(_) => self.request_ssh_hosts(),
             Event::AgentDefinitionsRead(_) => self.request_agent_definitions(),
+            Event::AgentDefinitionRemove(payload) => {
+                self.request_agent_definition_remove(&payload.file)
+            }
+            Event::AgentDefinitionRestore(payload) => {
+                self.request_agent_definition_restore(&payload.file)
+            }
+            Event::AgentAddedTest(payload) => self.request_added_agent_test(&payload.agent),
             Event::MachineProfilesList(_) => self.request_machine_profiles(),
             Event::MachineProfileConnect(payload) => {
                 self.connect_machine_profile(&payload.profile_id, payload.host_consent)
@@ -2865,29 +2933,60 @@ impl Runtime {
                 if attached {
                     self.session_thread_screen_attached();
                 }
-                false
+                // The window opens on an empty Hide while the state it lost
+                // is still there to put back.
+                let told = payload.attached && std::mem::take(&mut self.state_set_aside);
+                if told {
+                    self.set_error(
+                        "ui_state.set_aside",
+                        "The saved state was set aside; ui_state.unread names where",
+                        false,
+                    );
+                }
+                told
             }
             Event::GuestPanes(payload) => {
+                // A tap can read the flag before resume ends and collect a
+                // newer list afterwards. Keep both the list and readiness.
+                let first = !self.guests_resumed && payload.resumed;
+                self.guests_resumed |= payload.resumed;
                 let changed = self.snapshot.navigator.guest_panes != payload.guests;
                 if changed {
                     self.snapshot.navigator.guest_panes = payload.guests;
+                    self.project_opens.guest_changed.notify_all();
                 }
-                changed
+                ((changed || first) && self.settle_temporary_projects()) || changed
             }
             Event::PeerWork(payload) => self.take_peer_work(&payload.key, payload.work),
             Event::DeviceSwitch(payload) => self.device_switch(payload),
+            Event::OwnUpdates(payload) => {
+                let told = Some(crate::peer_machines::OwnUpdates {
+                    takes: payload.takes,
+                    auto_match: payload.auto_match,
+                });
+                let changed = self.snapshot.navigator.own_updates != told;
+                self.snapshot.navigator.own_updates = told;
+                changed
+            }
             Event::PeerMachines(payload) => {
                 let mut machines = payload.machines;
                 self.name_helper_devices(&mut machines);
                 let changed = self.snapshot.navigator.peers != machines;
+                let first = !self.core_machines_known();
+                // Told from here on: who is paired no longer is read below,
+                // from a first list that names no one too.
+                self.core_machines_told();
+                let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                 if changed {
-                    let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                     self.list_peer_work();
                     self.reconcile_peer_devices(&before);
                     self.feed_usage_sources();
                 }
-                self.core_machines_told();
-                changed
+                if changed || first {
+                    self.desk_peers_moved((!first).then_some(&before));
+                }
+                let failed = changed && self.note_peer_update_failures();
+                changed || failed
             }
             Event::AiSettings(payload) => self.apply_ai_settings(payload),
             Event::RetryConnect(payload) => self.retry_remote_device(&payload.target_id),
@@ -2921,6 +3020,7 @@ impl Runtime {
                         payload.path,
                         payload.label,
                         payload.confirmed_outside_home,
+                        payload.temporary,
                     );
                 }
                 // Hide Bot's folders, a bot's among them, are never a project
@@ -2985,9 +3085,43 @@ impl Runtime {
                                     && row.path.trim_end_matches('/') == wanted
                             });
                         if let Some(existing) = registered {
+                            let (id, label) = (existing.id.clone(), existing.label.clone());
+                            // The operator adding a temporary project takes it
+                            // as theirs, which is the add they asked for; an
+                            // agent's add leaves it as it is.
+                            if payload.temporary.is_none() && self.take_temporary_project(&id) {
+                                // It comes forward as a project just added does.
+                                let checkout = self
+                                    .snapshot
+                                    .navigator
+                                    .workspaces
+                                    .iter()
+                                    .find(|workspace| workspace.id == id)
+                                    .and_then(|workspace| {
+                                        workspace
+                                            .checkouts
+                                            .iter()
+                                            .find(|checkout| {
+                                                checkout.path.trim_end_matches('/') == wanted
+                                            })
+                                            .or_else(|| workspace.checkouts.first())
+                                    })
+                                    .map(|checkout| checkout.id.clone());
+                                if let Some(checkout) = checkout {
+                                    self.focus_checkout(&id, &checkout);
+                                }
+                                let node = self.node.as_str().to_owned();
+                                self.settle_project_open(
+                                    &node,
+                                    &payload.path,
+                                    Ok(()),
+                                    super::project_open::Forward::Checkout,
+                                );
+                                return true;
+                            }
                             self.set_error(
                                 "workspace.create_registered",
-                                format!("{} is already a project", existing.label),
+                                format!("{label} is already a project"),
                                 false,
                             );
                             let node = self.node.as_str().to_owned();
@@ -3018,6 +3152,7 @@ impl Runtime {
                         payload.label,
                         payload.initialize_git,
                         payload.new_folder,
+                        payload.temporary,
                         self.snapshot.ui_state.workspace_registrations.clone(),
                     );
                     if let Err(message) = result {
@@ -3053,6 +3188,8 @@ impl Runtime {
                 true
             }
             Event::CreateTab(payload) => {
+                // A tab the operator opens in a temporary project makes it theirs.
+                self.take_temporary_project(&payload.workspace_id);
                 let Some((workspace_id, checkout_id, cwd, host)) = self
                     .snapshot
                     .navigator
@@ -3233,7 +3370,12 @@ impl Runtime {
                         ids.sort();
                     }
                 }
-                let mut changed = self.focus_checkout(&payload.workspace_id, &payload.checkout_id);
+                // The operator chose the checkout, not a tab or session in it:
+                // it comes forward on their own collection, never a bot's.
+                let own =
+                    self.select_own_agent_group_of(&payload.workspace_id, &payload.checkout_id);
+                let mut changed =
+                    own | self.focus_checkout(&payload.workspace_id, &payload.checkout_id);
                 // The display follows whenever the checkout came forward: a
                 // later failure inside the checkout focus (a pane projection
                 // worker) must not leave the checkout moved without it.
@@ -3366,9 +3508,13 @@ impl Runtime {
                 }
                 // Rule 11: reaching for the tab already showing, with nothing
                 // in flight, converges on the state it is already in and
-                // sends the engine no second notification.
+                // sends the engine no second notification. An Agent layout
+                // brings its tab forward here before the engine hears of it,
+                // so the engine has to be on that tab, or asked for it: one
+                // left on another tab puts that tab back in front after a
+                // restart (with-hide/hide#3442).
                 if already_visible
-                    && self.view_focus_settled_on(ViewFocusSlot::Tab, &payload.tab_id)
+                    && (self.live.is_none() || self.engine_told_of_tab(&payload.tab_id))
                 {
                     return true;
                 }
@@ -4317,43 +4463,6 @@ impl Runtime {
                     inode: payload.inode,
                 },
             }),
-            Event::TerminalMouse(payload) => {
-                // The pane's holder knows the program's mouse mode and
-                // encodes the event for it, or drops it, as Ghostty does.
-                self.mouse_pane(super::terminal::MouseRequest {
-                    pane_id: payload.pane_id,
-                    action: payload.action,
-                    button: payload.button,
-                    column: payload.column,
-                    row: payload.row,
-                    modifiers: payload.modifiers,
-                    outside: payload.outside.map(|cell| (cell.column, cell.row)),
-                });
-                false
-            }
-            Event::TerminalScroll(payload) => {
-                if !matches!(payload.direction.as_str(), "up" | "down") || payload.lines == 0 {
-                    self.set_error(
-                        "terminal.invalid_scroll",
-                        "Scroll needs a direction and positive line count",
-                        false,
-                    );
-                    return true;
-                }
-                // The engine owns the pane's history, so the wheel is a request it
-                // answers with a fresh frame rather than a local buffer move.
-                let lines =
-                    i32::from(payload.lines) * if payload.direction == "up" { 1 } else { -1 };
-                self.scroll_pane(
-                    &payload.pane_id,
-                    terminal::ScrollRequest {
-                        lines,
-                        column: payload.column,
-                        row: payload.row,
-                        modifiers: payload.modifiers,
-                    },
-                )
-            }
             Event::TerminalResize(payload) => {
                 if payload.rows == 0 || payload.cols == 0 {
                     self.set_error(
@@ -4365,6 +4474,9 @@ impl Runtime {
                 }
                 let size = (payload.rows, payload.cols);
                 let previous = self.terminal_sizes.insert(payload.pane_id.clone(), size);
+                if previous != Some(size) {
+                    self.measure_pane_tab(&payload.pane_id, size);
+                }
                 // A view reporting the size the pane is already running at is
                 // the common case right after an attach. Sending it on would
                 // make the engine answer with a second full frame for a size that
@@ -4531,7 +4643,10 @@ impl Runtime {
                 changed || payload.refresh
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
-            Event::PhoneViewing(payload) => self.set_phone_viewing(payload.pane_ids),
+            Event::PhoneViewing(payload) => {
+                self.usage_phone_shown = payload.usage;
+                self.set_phone_viewing(payload.pane_ids, payload.threads)
+            }
             Event::RemoteViews(payload) => {
                 self.set_remote_views(payload.machines, payload.keyboards)
             }
@@ -4542,6 +4657,7 @@ impl Runtime {
             Event::WindowFocus(payload) => {
                 self.set_window_focus(payload.focused.then_some(payload.screen))
             }
+            Event::WindowThread(payload) => self.set_shown_threads(payload.threads),
             Event::WindowScreen(payload) => {
                 self.set_window_screen(payload.screen, payload.shown_there)
             }
@@ -4653,6 +4769,7 @@ impl Runtime {
                 },
             ),
             Event::MissionEnd(payload) => self.mission_end_event(&payload.mission),
+            Event::MissionRename(payload) => self.mission_rename_event(payload),
             Event::MissionMaterial(payload) => {
                 self.mission_material_event(&payload.mission, payload.key)
             }
@@ -4716,10 +4833,8 @@ impl Runtime {
             Event::Access(event) => self.access_event(event),
             Event::Automation(call) => self.automation_event(call),
             Event::FirstRunDraft(payload) => self.update_first_run_draft(payload),
-            Event::DesktopNotificationsSet(payload) => self
-                .set_desktop_notification_preferences(Some(payload.enabled), payload.done_enabled),
-            Event::DesktopNotificationsDoneSet(payload) => {
-                self.set_desktop_notification_preferences(None, Some(payload.enabled))
+            Event::DesktopNotificationsSet(payload) => {
+                self.set_desktop_notifications(payload.enabled)
             }
             Event::ScreenIntroSeen(payload) => self.mark_screen_intro_seen(payload.screen),
             Event::UsagePinSet(payload) => {
@@ -4917,6 +5032,8 @@ impl Runtime {
             Event::SidebarLensSet(payload) => self.set_sidebar_lens(payload),
             Event::AddProjectFolderSet(payload) => self.set_add_project_folder(payload),
             Event::TaskViewSet(payload) => self.set_task_view(payload),
+            Event::TaskPrOnlySet(payload) => self.set_task_pr_only(payload),
+            Event::SidebarSectionsSet(payload) => self.set_sidebar_sections(payload),
             Event::SidebarProjectSet(payload) => self.set_sidebar_project(payload),
             Event::PracticeProgressSet(payload) => self.set_practice_progress(payload),
             Event::PracticeInviteClose => self.close_practice_invite(),
@@ -4967,6 +5084,8 @@ impl Runtime {
                         .as_deref()
                         .and_then(RightPanelSection::parse)
                         .unwrap_or(current.right_panel_section),
+                    // The lane's publish owns it; a ui_state event never moves it.
+                    explorer_shown: current.explorer_shown,
                     resolved_sessions: current.resolved_sessions,
                     revisit_sessions: current.revisit_sessions,
                     stray_dismissals: current.stray_dismissals,
@@ -5008,6 +5127,8 @@ impl Runtime {
                     sidebar_lens: current.sidebar_lens,
                     task_view: current.task_view,
                     sidebar_project: current.sidebar_project,
+                    task_pr_only: current.task_pr_only,
+                    sidebar_sections: current.sidebar_sections,
                     practice: current.practice,
                     practice_invite_closed: current.practice_invite_closed,
                     moving_cards: current.moving_cards,
@@ -5078,7 +5199,6 @@ impl Runtime {
                     product_analytics_enabled: current.product_analytics_enabled,
                     rail_counts_shown: current.rail_counts_shown,
                     product_active_days: current.product_active_days,
-                    desktop_notifications_done: current.desktop_notifications_done,
                     screen_intros_seen: current.screen_intros_seen,
                     // A width outside the drag's range keeps the last one; the
                     // shell never sends it, so there is nothing to show.
@@ -5189,14 +5309,14 @@ impl Runtime {
 }
 
 impl Event {
-    /// Terminal input and output, which arrive per keystroke and per chunk
-    /// and never move a Workspace's areas.
+    /// What a terminal's screen sends the core often and which never moves a
+    /// Workspace's areas: its grid while it is dragged, and a paste's steps.
+    /// Keys, the wheel and pointer events go to the pane's node beside the
+    /// core.
     pub(super) fn is_terminal_io(&self) -> bool {
         matches!(
             self,
             Event::TerminalResize(_)
-                | Event::TerminalScroll(_)
-                | Event::TerminalMouse(_)
                 | Event::Attachment(_)
                 | Event::AttachmentReady(_)
                 | Event::AttachmentAction(_)

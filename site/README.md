@@ -15,13 +15,14 @@ Building or serving the site locally does not publish it or configure the domain
 
 | Path | What it is |
 | --- | --- |
-| `public/` | The introduction page exactly as before: `index.html`, `download.html`, `styles.css`, `scenes.js`, `site.js`, `one-terminal.js`, `downloads.js`, `platform-marks.js`, `llms.txt`, `vercel.json` and `assets/`. Every other path in this README that names `index.html` or `assets/` means this folder. |
+| `public/` | The introduction page exactly as before: `index.html`, `download.html`, `styles.css`, `scenes.js`, `site.js`, `one-terminal.js`, `downloads.js`, `platform-marks.js`, `llms.txt`, `cli`, `cli.ps1`, `vercel.json` and `assets/`. Every other path in this README that names `index.html` or `assets/` means this folder. |
 | `src/content/docs/docs/{start,guides,features,reference}/` | The docs, in the four sidebar groups. The folder carries the `docs/` prefix, so a page's address is its path under it. |
 | `src/data/cli-notes.json` | One human line and an example per `hide` command, which the generated CLI page needs. |
 | `src/components/`, `src/styles/owl-field.css` | The header, the "Used in guides" list and the theme: the landing's Owl Field variables (`public/styles.css`) mapped onto Starlight's, in dark and light, with the landing's two fonts from `public/assets/fonts/`. |
 | `scripts/add-embed.mjs` | Copies the live parts to `dist/embed/` after the site builds. |
 
-The pictures in the docs are the product's own components, not screenshots: `web/docs-embed.html?part=<id>`, built by `web/docs-embed.config.ts`, framed at `/embed/docs-embed.html?part=<id>&theme=dark|light&lang=en`; a small script in the page head keeps each frame on the page's theme.
+The pictures in the docs are the product's own components: `web/docs-embed.html?part=<id>`, built by `web/docs-embed.config.ts`, framed at `/embed/docs-embed.html?part=<id>&theme=dark|light&lang=en`; a small script in the page head keeps each frame on the page's theme.
+A guide whose story spans a whole screen over several moments, which no single part draws, shows still captures of a gallery scene instead: `public/assets/docs/<guide>/` holds them as WebP at 2x, dark, cropped to what the step talks about, and `public/assets/docs/hide-bot/` is the gallery's `bot-guide` scene (`web/src/gallery/BotGuideScene.tsx`, `/gallery?scene=bot-guide&state=<state>&theme=dark&lang=en`), so a change to the room, a card or the box is captured again from it.
 A guide names the features it uses in a `features: [id, ...]` header, and a feature page's "Used in guides" list is generated from those headers, never typed.
 `site/` is a pnpm root of its own (`pnpm-workspace.yaml`, `pnpm-lock.yaml`), not a member of the repository's web, desktop and mobile workspace, so Astro is installed by no other lane and their frozen installs do not change.
 
@@ -69,7 +70,9 @@ Vercel is not linked to GitHub; the operator alone says when production changes,
 3. In the scratch folder, link it to the `withhide` project under team `yansfils-projects` (`vercel link --yes --project withhide --scope yansfils-projects`).
 4. A preview is `vercel deploy`, which gives a unique URL and moves no domain; production is `vercel deploy --prod`, run only when the operator says.
 5. Delete the `.vercel/` and `.env.local` the link wrote, and the scratch folder.
-6. Open `/`, `/docs/`, `/docs/reference/cli/` and `/embed/docs-embed.html?part=task-row` on the deployment.
+6. Open `/`, `/docs/`, `/docs/reference/cli/`, `/embed/docs-embed.html?part=task-row`, `/cli` and `/cli.ps1` on the deployment.
+
+When shipping a release whose connect sentence points at `/cli` and `/cli.ps1`, publish the GitHub release first, then deploy the site so `/cli` and `/cli.ps1` serve a release that carries the bot relay road, and never ship a release whose connect sentence lands on a 404 on `withhide.dev`.
 
 Vercel's own build does not run: the project has no framework preset and serves the files as uploaded.
 Web Analytics records the landing as before; the docs pages load no analytics script.

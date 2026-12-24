@@ -2,30 +2,12 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DeskJob } from "../../desk";
-import type { DeskGlance, DeskGlanceFile, DeskMission } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
-import { GLANCE_FILE_ROWS, GlanceCrumb, GlancePanel, botGlance } from "./glance-panel";
+import { GlanceCrumb, GlancePanel } from "./glance-panel";
 
-// Expected answers are drawing ⑬ of PRD Hide Bot 2 (개요 plan B) and its D-47, B21, B50, B51: no tabs, from the top
-// 미션, 세션 and 파일 under their counts, only the room's bot's, a Conductor as its mission's row, ended missions and
-// sessions behind `› 끝남 n` and files past the newest three behind `› n개 더`, each opened in place, a part with
-// nothing left out and one line when there is nothing at all.
-
-/** A card by its place, or by what its agent does while it is open. */
-type Shown = DeskJob["state"] | NonNullable<DeskJob["activity"]>;
-const ACTIVITIES: readonly string[] = ["working", "asking", "done", "sleeping"];
-const card = (pane: string, title: string, shown: Shown, extra: Partial<DeskJob> = {}): DeskJob => ({
-  id: `pane:${pane}`, agent_id: null, pane_id: pane, title, agent_kind: "claude", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "main" },
-  ...(ACTIVITIES.includes(shown) ? { state: "open" as const, activity: shown as DeskJob["activity"] } : { state: shown as DeskJob["state"], activity: null }),
-  queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
-  reason: null, failure: null, ask: shown === "asking" ? "question" : null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
-  ...extra,
-});
-const file = (id: string, pane: string | null, seen: boolean, extra: Partial<DeskGlanceFile> = {}): DeskGlanceFile => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null, pane_id: pane, ...extra });
-const mission = (id: string, status: DeskMission["status"]): DeskMission => ({ id, title: `미션 ${id}`, status, done: 1, total: 3, turn: null, delay: null });
-const noop = () => undefined;
-const label = (thread: number) => `#${thread} 스레드`;
+// mission-168 (Doop frame 17, option A; inventory B21): 개요 stands what goes on now, the next automation and the talk
+// from outside in that order, parted by space, and the `최근 7일` row at its foot; projects and files are the 파일 tab's,
+// and there is no missions part, no sessions part and no recent threads.
 
 let mounted: ReturnType<typeof createRoot>[] = [];
 beforeEach(() => {
@@ -38,7 +20,6 @@ afterEach(async () => {
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
-
 async function render(node: React.ReactNode) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -47,89 +28,20 @@ async function render(node: React.ReactNode) {
   await act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>));
 }
 
-const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
-const parts = () => all("[data-desk-glance-part]").map((part) => [part.dataset.deskGlancePart, part.querySelector("h3")?.textContent]);
-
-it("gathers the room's bot's missions, sessions and files from the top, a Conductor as its mission's row, and opens the ended ones in place (B21, B50, B51)", async () => {
-  const cards = [
-    card("p1", "release-check", "asking", { bot: "b2", thread: 8 }),
-    card("p2", "win-install", "working", { bot: "b2", thread: 6 }),
-    card("p3", "old-check", "done", { bot: "b2", thread: 5 }),
-    card("p4", "Hide의 세션", "working", { thread: 2 }),
-    card("c1", "Conductor", "working", { bot: "b2", thread: 9, mission: mission("mission-126", "running") }),
-    card("c2", "끝난 Conductor", "done", { bot: "b2", thread: 4, mission: mission("mission-120", "done") }),
-  ];
-  const files = [file("a", "p1", false, { bot: "b2", opened_at_unix_ms: Date.now() - 3 * 60_000 }), file("b", null, true, { bot: "b2", thread: 9 }), file("c", "p2", true, { bot: "b2" }), file("d", "p2", true, { bot: "b2" }), file("e", "p4", true, { bot: "hide" })];
-  const glance: DeskGlance = { sessions: ["p1", "p2", "p3", "p4", "c1"], files, files_more: 0 };
-  const opened: string[] = [];
-  await render(<GlancePanel glance={botGlance(glance, cards, "b2")} threadLabel={label} onMission={(conductor, id) => opened.push(`${conductor.pane_id} ${id}`)} onSession={(job) => opened.push(job.pane_id!)} onFile={noop} onFold={noop} />);
-  expect(parts()).toEqual([["missions", "Missions 2"], ["sessions", "Sessions 3"], ["files", "Files 4"]]);
-  // Under way first; an ended mission and session behind their line.
-  expect(all("[data-desk-glance-mission]").map((row) => row.dataset.deskGlanceMission)).toEqual(["mission-126"]);
-  expect(all("[data-desk-glance-session]").map((row) => row.dataset.deskGlanceSession)).toEqual(["p1", "p2"]);
-  expect(document.querySelector("[data-desk-glance-mission] [data-desk-glance-thread]")?.textContent).toBe("#9 스레드");
-  for (const more of all("[data-desk-glance-more='missions'], [data-desk-glance-more='sessions']")) await act(async () => more.click());
-  expect(all("[data-desk-glance-mission]").map((row) => row.dataset.deskGlanceMission)).toEqual(["mission-126", "mission-120"]);
-  expect(all("[data-desk-glance-session]").map((row) => row.dataset.deskGlanceSession)).toEqual(["p1", "p2", "p3"]);
-  // The newest three files, each with the session that opened it and when; the rest behind `› 1개 더`.
-  expect(all("[data-desk-glance-file]").map((row) => row.dataset.deskGlanceFile)).toEqual(["a", "b", "c"]);
-  expect(document.querySelector("[data-desk-glance-file='a'] [data-desk-glance-by]")?.textContent).toBe("release-check·3m");
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-more='files']")!.click());
-  expect(all("[data-desk-glance-file]")).toHaveLength(4);
-
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-session='p1']")!.click());
-  // A mission is a plain row, no boxed chip (Doop ⑬), and the whole row opens it.
-  expect(document.querySelector("[data-desk-glance-mission] [data-mission-chip]")).toBeNull();
-  expect(document.querySelector("[data-desk-glance-mission='mission-126'] [data-mission-row-line]")).not.toBeNull();
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-mission='mission-126']")!.click());
-  expect(opened).toEqual(["p1", "c1 mission-126"]);
+it("stands what goes on now, the next automation and the talk from outside in that order, and the week at its foot", async () => {
+  await render(<GlancePanel now={<div data-test-part="now" />} automation={<div data-test-part="automation" />} outside={<div data-test-part="outside" />} week={<div data-test-part="week" />} />);
+  const scroll = document.querySelector("[data-desk-glance-scroll]")!;
+  expect([...scroll.querySelectorAll<HTMLElement>("[data-test-part]")].map((one) => one.dataset.testPart)).toEqual(["now", "automation", "outside"]);
+  expect(document.querySelector("[data-desk-glance-foot] [data-test-part='week']")).not.toBeNull();
+  for (const gone of ["projects", "files", "missions", "sessions"]) expect(document.querySelector(`[data-desk-glance-part='${gone}']`)).toBeNull();
 });
 
-it("leaves out a part with nothing and says in one line when the bot has gathered nothing", async () => {
-  await render(<GlancePanel glance={botGlance({ sessions: ["p1"], files: [], files_more: 0 }, [card("p1", "세션", "working", { bot: "b2" })], "b2")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
-  expect(parts()).toEqual([["sessions", "Sessions 1"]]);
-  document.body.innerHTML = "";
-  await render(<GlancePanel glance={botGlance({ sessions: [], files: [], files_more: 0 }, [], "b2")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
-  expect(parts()).toEqual([]);
-  expect(document.querySelector("[data-desk-glance-empty]")?.textContent).toContain("gather here");
-});
-
-it("says a session on a device that is not connected is so, dimmed, as its card does", async () => {
-  const away = { ...card("p1", "기기 세션", "working"), disconnected: true };
-  await render(<GlancePanel glance={botGlance({ sessions: ["p1"], files: [], files_more: 0 }, [away], "hide")} threadLabel={label} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />);
-  const row = document.querySelector<HTMLElement>("[data-desk-glance-session]")!;
-  expect(row.dataset.deskGlanceDisconnected).toBe("true");
-  expect(row.textContent).toContain("Not connected");
-});
-
-it("shows the newest files alone until `› n개 더`, which counts each bot's own past the core's list", () => {
-  const files = Array.from({ length: GLANCE_FILE_ROWS + 1 }, (_, at) => file(`f${at}`, null, true));
-  expect(botGlance({ sessions: [], files, files_more: 5, bot_files_more: { hide: 4, b2: 1 } }, [], "hide").filesMore).toBe(4);
-  expect(botGlance({ sessions: [], files, files_more: 5, bot_files_more: { hide: 4, b2: 1 } }, [], "b2")).toMatchObject({ files: [], filesMore: 1 });
-  expect(botGlance({ sessions: [], files, files_more: 4, bot_files_more: { hide: 4 } }, [], "b3").filesMore).toBe(0);
-  // An older core sends one count, all Hide's.
-  expect(botGlance({ sessions: [], files, files_more: 4 }, [], "hide").filesMore).toBe(4);
-  expect(botGlance({ sessions: [], files, files_more: 4 }, [], "b2").filesMore).toBe(0);
-});
-
-// Review round 2: the core keeps a file once per thread that opened it, so each thread's chips keep it.
-it("lists a file two of the room's threads opened once, not looked at while either View is not", () => {
-  const files = [file("a", null, true, { bot: "b2", thread: 1, path: "/repo/report.md" }), file("b", null, false, { bot: "b2", thread: 2, path: "/repo/report.md" }), file("c", null, true, { bot: "b2", thread: 2 })];
-  const listed = botGlance({ sessions: [], files, files_more: 0 }, [], "b2").files;
-  expect(listed.map((one) => [one.id, one.seen])).toEqual([["a", false], ["c", true]]);
-});
-
-it("lists no bot's work in any room, Hide's included: the operator's own session, a worker, a deleted bot's thread", () => {
-  const cards = [card("p1", "내 세션", "working", { bot: null }), card("w1", "일꾼", "working", { bot: null, thread: 9 }), card("c1", "Conductor", "working", { bot: null, thread: 4, mission: mission("mission-130", "running") })];
-  const files = [file("a", "p1", false, { bot: null }), file("b", null, false, { bot: null, thread: 4 })];
-  for (const bot of ["hide", "b2"]) expect(botGlance({ sessions: ["p1", "w1", "c1"], files, files_more: 0 }, cards, bot)).toMatchObject({ missions: [], sessions: [], files: [] });
-});
-
-it("goes back from the session to 개요 with `‹ 개요`", async () => {
+it("goes back to what stood before with `‹ <back>`, 개요 unless said", async () => {
   const back = vi.fn();
-  await render(<GlanceCrumb title="하네스 강의 챕터 설계" onBack={back} />);
-  const crumb = document.querySelector("[data-desk-glance-crumb]")!;
-  expect(crumb.textContent).toContain("하네스 강의 챕터 설계");
-  await act(async () => crumb.querySelector<HTMLElement>("[data-desk-glance-back]")!.click());
+  await render(<><GlanceCrumb title="최근 7일" onBack={back} /><GlanceCrumb title="새 댓글 확인" back="Automations" onBack={back} /></>);
+  const crumbs = [...document.querySelectorAll<HTMLElement>("[data-desk-glance-crumb]")];
+  expect(crumbs.map((one) => one.textContent)).toEqual(["Overview최근 7일", "Automations새 댓글 확인"]);
+  expect(crumbs.map((one) => one.getAttribute("aria-label"))).toEqual(["Back to Overview", "Back to Automations"]);
+  await act(async () => crumbs[1]!.querySelector<HTMLElement>("[data-desk-glance-back]")!.click());
   expect(back).toHaveBeenCalledTimes(1);
 });

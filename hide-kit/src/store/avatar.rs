@@ -28,8 +28,9 @@ use super::log;
 
 const FOLDER: &str = "avatars";
 const DEADLINE: Duration = Duration::from_secs(10);
-/// A 64-pixel picture is a few KiB; anything past this is not one.
-const BYTES_LIMIT: u64 = 64 * 1024;
+/// A 64-pixel picture is a few KiB; anything past this is not one. An agent
+/// definition's picture is held to the same (`crate::agent_definitions`).
+pub(crate) const BYTES_LIMIT: u64 = 64 * 1024;
 /// The most pictures the folder keeps.
 pub(crate) const COUNT_LIMIT: usize = 64;
 /// The most bytes the folder's pictures take together.
@@ -202,11 +203,19 @@ pub(crate) fn reported<'a>(
         .into_iter()
         .filter_map(|owner| {
             let bytes = std::fs::read(path(dir, owner)).ok()?;
-            let kind = kind(&bytes)?;
-            let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            Some((owner.to_owned(), format!("data:{kind};base64,{data}")))
+            Some((owner.to_owned(), data_address(&bytes)?))
         })
         .collect()
+}
+
+/// A PNG or JPEG picture as the `data:` address a screen draws as it is,
+/// or `None` for any other bytes: the one way a picture Hide read from disk
+/// reaches the snapshot, a skill owner's here and an agent definition's
+/// (`crate::agent_definitions`).
+pub(crate) fn data_address(bytes: &[u8]) -> Option<String> {
+    let kind = kind(bytes)?;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:{kind};base64,{data}"))
 }
 
 #[cfg(test)]

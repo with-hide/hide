@@ -57,15 +57,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// One model a provider offers: the name a start or a request passes as its
-/// model (`id`), and the name the provider itself shows for it where that
+/// model (`id`), the name the provider itself shows for it where that
 /// differs (`label`), as Claude Code's `displayName` (PRD
-/// agent-profiles-phase2 B8). On the wire a model without a label is its
+/// agent-profiles-phase2 B8), and the model a session it starts records
+/// where that differs (`runs`), as Claude Code's `resolvedModel` (`opus`
+/// runs as `claude-opus-5-5`), so a session's recorded model finds its
+/// entry (with-hide/hide#3823). `default` marks the one the agent runs with
+/// when a start names none, as its CLI resolves the account's own settings;
+/// no entry is marked where the CLI does not say or runs one it does not
+/// list (with-hide/hide#3846). On the wire a model with none of these is its
 /// name alone, as every list was before labels.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(from = "ModelWire", into = "ModelWire")]
 pub struct Model {
     pub id: String,
     pub label: Option<String>,
+    pub runs: Option<String>,
+    pub default: bool,
 }
 
 impl Model {
@@ -74,24 +82,43 @@ impl Model {
         Self {
             id: id.into(),
             label: None,
+            runs: None,
+            default: false,
         }
     }
 }
 
+/// A labelled model's `label` is its id where it has none, so a Hide that
+/// predates `runs` or `default` reads one that has only those as a model
+/// named by its id.
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum ModelWire {
     Plain(String),
-    Labelled { id: String, label: String },
+    Labelled {
+        id: String,
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runs: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        default: bool,
+    },
 }
 
 impl From<ModelWire> for Model {
     fn from(wire: ModelWire) -> Self {
         match wire {
             ModelWire::Plain(id) => Self::plain(id),
-            ModelWire::Labelled { id, label } => Self {
+            ModelWire::Labelled {
                 id,
-                label: Some(label),
+                label,
+                runs,
+                default,
+            } => Self {
+                label: (label != id).then_some(label),
+                runs: runs.filter(|runs| *runs != id),
+                id,
+                default,
             },
         }
     }
@@ -99,11 +126,13 @@ impl From<ModelWire> for Model {
 
 impl From<Model> for ModelWire {
     fn from(model: Model) -> Self {
-        match model.label {
-            None => Self::Plain(model.id),
-            Some(label) => Self::Labelled {
+        match (model.label, model.runs, model.default) {
+            (None, None, false) => Self::Plain(model.id),
+            (label, runs, default) => Self::Labelled {
+                label: label.unwrap_or_else(|| model.id.clone()),
                 id: model.id,
-                label,
+                runs,
+                default,
             },
         }
     }
@@ -131,6 +160,24 @@ impl ModelCatalog {
     /// but Claude Code answers it.
     pub fn plain<S: Into<String>>(ids: impl IntoIterator<Item = S>) -> Self {
         Self::Offered(ids.into_iter().map(Model::plain).collect())
+    }
+
+    /// The same list with `runs`, the model the agent runs with when a start
+    /// names none, marked where the list has it, by its name or by the one a
+    /// session of it records.
+    pub fn with_default(mut self, runs: Option<&str>) -> Self {
+        if let (Self::Offered(models) | Self::Fixed(models), Some(runs)) = (&mut self, runs) {
+            let named = models.iter().position(|model| model.id == runs);
+            let found = named.or_else(|| {
+                models
+                    .iter()
+                    .position(|model| model.runs.as_deref() == Some(runs))
+            });
+            if let Some(found) = found {
+                models[found].default = true;
+            }
+        }
+        self
     }
 
     pub fn offered(&self) -> &[Model] {
@@ -599,5 +646,41 @@ pub(crate) mod owned {
         reader: D,
     ) -> Result<Option<Cow<'static, str>>, D::Error> {
         Option::<String>::deserialize(reader).map(|name| name.map(Cow::Owned))
+    }
+}
+
+#[cfg(test)]
+mod model_wire_tests {
+    use super::Model;
+
+    /// A model's wire is its name alone, or an object a Hide that predates
+    /// `runs` still reads: its label, its id where it has none.
+    #[test]
+    fn a_model_that_runs_as_another_crosses_the_wire_and_an_older_reader_takes_it() {
+        let runs = Model {
+            runs: Some("claude-opus-5-5".to_owned()),
+            ..Model::plain("opus")
+        };
+        let wire = serde_json::to_value(&runs).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"id": "opus", "label": "opus", "runs": "claude-opus-5-5"})
+        );
+        assert_eq!(serde_json::from_value::<Model>(wire.clone()).unwrap(), runs);
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        #[allow(dead_code)]
+        enum Older {
+            Plain(String),
+            Labelled { id: String, label: String },
+        }
+        assert!(matches!(
+            serde_json::from_value::<Older>(wire).unwrap(),
+            Older::Labelled { id, label } if id == "opus" && label == "opus"
+        ));
+        assert_eq!(
+            serde_json::to_value(Model::plain("sonnet")).unwrap(),
+            serde_json::json!("sonnet")
+        );
     }
 }

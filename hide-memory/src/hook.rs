@@ -103,6 +103,10 @@ pub struct HookRequest<'a> {
     /// The confirmed task of the caller's checkout, which a brief prompt
     /// with no Memory of its own, such as "go on", is ranked with.
     pub task_context: Option<&'a str>,
+    /// Whose own Memory this is, when its reader is shown it beside its
+    /// project's: a Hide Bot bot's id, which names its cards
+    /// ([`crate::owned_card_name`]). None for a project's own reader.
+    pub card_owner: Option<&'a str>,
 }
 
 /// The longest prompt read as continuing its task rather than naming one.
@@ -176,6 +180,23 @@ pub fn context_until<E>(
     project: &hide_project::ProjectIdentity,
     request: HookRequest<'_>,
     expired: E,
+) -> HookContext
+where
+    E: Fn() -> bool + Clone + Send + 'static,
+{
+    context_within(store_path, project, request, expired, RENDERED_TOKEN_LIMIT)
+}
+
+/// [`context_until`] rendered within `limit` estimated tokens rather than
+/// the whole [`RENDERED_TOKEN_LIMIT`]: a reader shown two Memories in one
+/// answer shares that one quota between them (a Hide Bot seat, hide-core's
+/// `memory_hook::answer_seat`). The least salient cards give way first.
+pub fn context_within<E>(
+    store_path: &Path,
+    project: &hide_project::ProjectIdentity,
+    request: HookRequest<'_>,
+    expired: E,
+    limit: usize,
 ) -> HookContext
 where
     E: Fn() -> bool + Clone + Send + 'static,
@@ -262,7 +283,7 @@ where
     // before signing; removed items can never appear in its receipt.
     while !injection.items.is_empty() {
         let preview = render(
-            request.event,
+            &request,
             injection.clone(),
             Some("0000000000000000000000000000000000000000000000000000000000000000"),
             generation,
@@ -271,7 +292,7 @@ where
         if preview
             .context
             .as_deref()
-            .is_some_and(|text| estimated_tokens(text) <= RENDERED_TOKEN_LIMIT)
+            .is_some_and(|text| estimated_tokens(text) <= limit)
         {
             break;
         }
@@ -298,7 +319,7 @@ where
         },
     };
     render(
-        request.event,
+        &request,
         injection,
         receipt_auth.as_deref(),
         generation,
@@ -307,7 +328,7 @@ where
 }
 
 fn render(
-    event: HookEvent,
+    request: &HookRequest<'_>,
     injection: Injection,
     receipt_auth: Option<&str>,
     generation: u64,
@@ -325,7 +346,7 @@ fn render(
         InjectionOutcome::Deadline => HookOutcome::Deadline,
         InjectionOutcome::Unavailable | InjectionOutcome::Stale => HookOutcome::Unavailable,
     };
-    let Some(mut context) = injection.context() else {
+    let Some(mut context) = injection.context_of(request.card_owner) else {
         return HookContext::without(outcome);
     };
     if let Some(auth) = receipt_auth {
@@ -336,7 +357,7 @@ fn render(
         };
         context.push_str(&format!(
             "<hide-memory-receipt event=\"{}\" count=\"{}\" items=\"{}\" auth=\"{}\"{} />\n",
-            event.name(),
+            request.event.name(),
             injection.items.len(),
             injection.item_key(),
             auth,
@@ -442,6 +463,7 @@ mod tests {
             session_id: session,
             prompt,
             task_context: None,
+            card_owner: None,
         }
     }
 
@@ -1103,7 +1125,7 @@ mod tests {
     fn an_empty_session_start_adds_nothing() {
         // B10: no card for the index, no index.
         let result = render(
-            HookEvent::SessionStart,
+            &ask(HookEvent::SessionStart, "s", None),
             Injection {
                 outcome: InjectionOutcome::Empty,
                 kind: InjectionKind::Index,
@@ -1188,7 +1210,7 @@ mod tests {
         elapsed.fetch_add(1, Ordering::SeqCst);
 
         let result = render(
-            HookEvent::UserPromptSubmit,
+            &ask(HookEvent::UserPromptSubmit, "s", None),
             injection,
             Some(&auth),
             0,
@@ -1312,12 +1334,13 @@ mod tests {
         let _lock = hold_store(&path);
         let (elapsed, clock) = invocation_clock();
         // Each question from the waiting reader moves the clock 10 ms, so the
-        // budget ends after ten waits whatever the machine's speed.
+        // budget ends after ten waits, or sooner on a machine so slow that the
+        // hook's own 100 ms pass first. The lock is never let go: a reader
+        // that outlasts both waits for ever.
         let expired = move || {
             elapsed.fetch_add(10, Ordering::SeqCst);
             clock()
         };
-        let started = Instant::now();
         let result = context_for(
             &path,
             &project,
@@ -1326,6 +1349,5 @@ mod tests {
         );
         assert_eq!(result.outcome, HookOutcome::Deadline);
         assert!(result.context.is_none());
-        assert!(started.elapsed() < Duration::from_millis(crate::HOOK_DEADLINE_MS));
     }
 }

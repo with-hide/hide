@@ -12,7 +12,7 @@ A piece that another open change is still building is marked as pending with the
 1. **Start from the fixture, one stack per test.**
    `web/e2e/engine-fixture.ts` starts the engine a spec's panes run on and `web/e2e/hided-fixture.ts` a private `hided` over it; `desktop/e2e/fixture.ts` gives the window its own `HOME` and `hided` state.
    The desktop fixture's `startStack` starts that home's daemon through its bundled `hide connect`, then creates its panes over the daemon's connection; `prepare` makes any files or environment the daemon must read before it starts.
-   The packaged-window, install-kit and update checks in `package.yml` run through `scripts/package-e2e.sh`, which retains each suite's report, screenshots and traces under `agents/runs/package-e2e/<suite>`; each update pass reinstalls the previous version before starting.
+   The packaged-window, install-kit and update checks in `package.yml` run through `scripts/package-e2e.sh`, which retains each suite's report, screenshots and traces under `agents/runs/package-e2e/<suite>`, on a packaged copy whose debugger `desktop/scripts/open-inspector.mjs` opened; each update pass reinstalls the previous version before starting.
    Why: a test that shares a server with another inherits its panes, focus and timers, and its failure cannot be read alone.
    Every web spec runs on the core's own engine, the one engine a daemon builds: `startEngine()` is a daemon over the `hide-holder` built beside `hided`.
    `startFixture()` is the default: one checkout, the folder `fixture` under the run's root, whose one tab holds two panes, each running the `claude` stand-in on a session whose transcript names it `Agent one` and `Agent two`; `agents: false` leaves two shells, and `family: true` makes the second agent the first one's delegated child, spawned beside it with `hide agent spawn --parent here` from inside the first agent's pane, so the core records the relationship as it records a real delegation.
@@ -25,7 +25,7 @@ A piece that another open change is still building is marked as pending with the
    A spec does the same: `web/e2e/daemon-actions.ts` holds the operator's actions as events (Add project, New tab, Split, Close, a click on a pane or a tab, a command typed into a pane) and the snapshot reads, and `web/e2e/fixture-agents.ts` what the stand-in does (the screens an engine reads an agent's state from, a new session as Claude Code reports one through Hide's hook, a finished turn the operator has not seen, a child it spawns).
    The fixture sizes the panes it makes, and a spec that types into a pane of its own before the page shows it sizes it first (`viewPane`), so a pane runs at a known grid before any page shows it.
    `hide pane read` and `hide pane send` answer only inside a pane, so a spec reads a pane through the page's probe.
-   The own engine's pane holders outlive their daemon by design, so a daemon restart leaves them for the next daemon to adopt, and the fixture's end ends each one by the pid its record in that daemon's state folder names (`endPaneHolders` in `web/e2e/pane-holders.mjs`, the rule the web shell measurement runs too) and fails while any process of that folder still runs: leaked holders once used up every PTY of a machine.
+   The own engine's pane holders outlive their daemon by design, so a daemon restart leaves them for the next daemon to adopt, and the fixture's end ends each one by the pid its record in that daemon's state folder names, on Windows with the start time beside it, since another program can have taken a closed holder's pid (`endPaneHolders` in `web/e2e/pane-holders.mjs`, the rule the web shell measurement runs too) and fails while any process of that folder still runs: leaked holders once used up every PTY of a machine.
    The native writers in `session-readers.spec.ts` (Pi, omp and Grok) and the Pi flow in `session-thread.spec.ts` run on the core's own engine.
    The stand-in reports its session from inside its pane through the agent's Hide integration.
    These synthetic native-format records prove session reading and continuation, while `pi-omp-extension.spec.ts` exercises the integration itself.
@@ -53,10 +53,14 @@ A piece that another open change is still building is marked as pending with the
    The Windows stand-in waits for its command runner instead of overlaying itself: Windows exec ends that parent, which would break the live ancestry the pane capability proves.
    A failed engine-fixture setup keeps its final snapshot and at most 32 terminal updates within 256 KiB, with a dropped-update count, in the run directory; these are diagnostics, never a successful start assertion.
    Every web and desktop e2e lane runs every test on the core's own engine, on Linux in every full plan and on Windows with the `@platform` tests.
+   Tag a web test `@platform`, with a comment saying what differs, for a process, a path, a terminal, a chord or a file watch of the system's own, never for where the page puts things: the Linux lane holds that in the same Chromium.
    Locally: `bash scripts/verify-cargo.sh build -p hided -p hide-agent-hooks -p hide-holder`, `bash scripts/verify-web.sh web build`, then `bash scripts/verify-web.sh web e2e`.
    The config runs one worker (`web/playwright.config.ts`) so a timing assertion does not compete with a neighbour for cores; CI deals tests out across runners by their recorded durations (`scripts/e2e-shard.py`, [Balancing the e2e shards](runners-and-shards.md#balancing-the-e2e-shards)).
+   What a desktop spec evaluates in the main process runs in a turn of the host's loop (`inLoopTurn` in `desktop/e2e/fixture.ts`), and `app.close()` defers its quit the same way: Playwright's debugger otherwise runs it as an interrupt inside whatever the host is executing, and a window closed or a timer cleared there left an uncaught `Object has been destroyed` or `timer._onTimeout is not a function` that no operator's app can have (with-hide/hide#3728, #3269).
+   A desktop spec opens another computer's screen with `openComputer` (`device-lan-fixture.ts`), which waits for the shell, the tile, the connection and that screen's shell one by one.
    A desktop spec sizes its window with `fitWindow` in `desktop/e2e/fixture.ts`, inside the work area of a CI runner's 1024-point screen; `hide-e2e/window-size-through-fixture` refuses `setSize` and `setBounds` anywhere else, and a spec whose subject needs a larger window (`right-lane.spec.ts` asserts lane widths in whole CSS pixels of bodies wider than the screen) says why in a line allow and never orders that window out and in.
    Why: macOS can keep a window larger than the work area until the window is next ordered in, by the test's own `blur()` or `focus()`, and clamp it then, so the layout changes in the middle of the test; `area cycle native` lost both View areas that way in about one run in ten (issue 511).
+   Every desktop app the fixture launches, and every web page that goes through `countSent` or `enterWorkspace`, fails its test when the shell's page asks for something its content policy refuses (`web/e2e/page-policy.ts`).
 2. **Wait for a product signal, never for time.**
    The signals a spec waits on, in order of preference:
    - A DOM state the product exports as a data attribute: `data-pane-view` and `data-focused` for pane focus, `data-checkout-kind` for a checkout row, `data-tab`, `data-main-view` for the Overview's tab, `data-dependency-layout="layered"` for a dependency graph whose cards are placed (`placedBoxes` in `web/e2e/wire.ts`; the placed drawing mounts the cards anew).
@@ -67,7 +71,8 @@ A piece that another open change is still building is marked as pending with the
    - What the fixture can read from the real systems: the bytes in a pane's input log, an engine answer, a file the core wrote.
    - What the daemon published or logged, through `web/e2e/daemon-actions.ts`: `withControl(daemon, (control) => control.until(read, what, ms))` waits for a snapshot field and returns it (`tabsOf`, `corePaneFocus` and `agentIn` are the reads), and `untilLogged(daemon, match, count, what)` waits for the core's own structured log (`loggedCount` counts it) to hold `count` records with the fields of `match`.
      The log is the signal for a decision whose outcome is that nothing happens: the daemon logs `push.skipped` with its `reason` for a notice it does not push, so `pushSkippedByMode` in `web/e2e/mobile.spec.ts` takes `loggedCount` before the action, waits for one more record, and then asserts the push list, instead of sleeping three seconds and hoping a push would have arrived by then.
-     Take the count before the action and wait for it to grow; a count taken after can already include the record you wait for.
+     Take the baseline before the action and match new records to that action.
+     If another source can emit the same record, [a count alone cannot establish order](strategy.md#wait-for-state-not-time).
    - That every event a fixture connection sent has been applied, before the next step sends on a connection of its own: `withControl` and `useControl` (`web/e2e/hided-control.mjs`) return only once the daemon has closed the connection, which hided does after applying every frame read before the close (`close` returns that wait, and `web/e2e/hided-control.unit.ts` holds it).
      Every connection that sends an event and then goes on to another step closes through `useControl`; only one that sends nothing, or one closed as its daemon stops, closes without the wait.
      The wait has the connection's bound, and a daemon that does not close within it fails the step, naming the connection and the latest events sent on it.
@@ -87,7 +92,8 @@ A piece that another open change is still building is marked as pending with the
    A timer the page owns (a toast timeout, a debounce, a hover delay) is advanced with `page.clock.install()` and `page.clock.fastForward()`.
    Why: waiting out a 3-second timer costs 3 seconds on every run and still races a slow runner.
    `page.clock` also controls the shell's own timers (reconnect, debounces), so install it only in a test that is about a timer, and advance it by the amount the timer needs.
-   No spec uses it yet, so the first one that does becomes the reference and is named here.
+   See `terminal-webgl.spec.ts` for advancing timers with `pauseAt` and `runFor`.
+   To hold just the displayed time while timers keep running, use `setFixedTime` as in `weekly-usage.spec.ts`.
    The timers of `hided` and the core are not the page's; those are injected in Rust (see [Writing a Rust test](rust-tests.md#writing-a-rust-test)).
 5. **Keep the size of a test bounded.**
    One representative journey per user-visible flow, and one small spec per independent contract.
@@ -124,6 +130,6 @@ A piece that another open change is still building is marked as pending with the
    See [Operating-system differences belong to one fixture helper](fixtures.md#operating-system-differences-belong-to-one-fixture-helper); native home variables, executable names, the tool path and the no-op opener live in `web/e2e/platform-fixture.ts`, not in a `process.platform` branch in a spec.
 9. **A retry is a label, not a fix.**
    CI runs Playwright with `retries: 1` (`web/playwright.config.ts`, `desktop/playwright.config.ts`), so a test that fails and then passes is reported as `flaky` instead of failing the run; two failures still fail the lane.
-   That is a classification for the issue `scripts/ci-flaky-report.py` files for the test, with a seven-day expiry to fix or delete it.
-   It is never a reason to loosen a wait.
-   The rule is in [Flaky tests](flaky.md#flaky-tests); locally nothing retries.
+   Follow [Flaky tests](flaky.md#flaky-tests) to investigate the first failure and record a decision by the deadline.
+   Keep the wait intact.
+   Local runs and the repeat lane use no retries.

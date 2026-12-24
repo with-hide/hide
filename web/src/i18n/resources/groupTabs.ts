@@ -28,7 +28,8 @@ export const groupTabsEnglish = {
   "groups.saveUnknown": "The update has not been confirmed. Your name is kept; try saving again.",
   "groups.saveFailed": "Could not update the group. Try again.",
   "groups.fold": "Collapse {{name}}",
-  "groups.unfold": "Expand {{name}}"
+  "groups.unfold": "Expand {{name}}",
+  "groups.asleepThreads": "Sleeping threads {{count}}"
 } as const;
 
 const ko = {
@@ -59,7 +60,8 @@ const ko = {
   "groups.saveUnknown": "변경됐는지 확인하지 못했어요. 입력한 이름은 그대로 남아 있으니 다시 저장하세요.",
   "groups.saveFailed": "그룹을 변경하지 못했어요. 다시 시도하세요.",
   "groups.fold": "{{name}} 접기",
-  "groups.unfold": "{{name}} 펼치기"
+  "groups.unfold": "{{name}} 펼치기",
+  "groups.asleepThreads": "잠든 스레드 {{count}}"
 } as const;
 
 const ja = {
@@ -90,7 +92,8 @@ const ja = {
   "groups.saveUnknown": "変更を確認できませんでした。名前は保持されています。再度保存してください。",
   "groups.saveFailed": "グループを変更できませんでした。再試行してください。",
   "groups.fold": "{{name}}を折りたたむ",
-  "groups.unfold": "{{name}}を展開"
+  "groups.unfold": "{{name}}を展開",
+  "groups.asleepThreads": "スリープ中のスレッド {{count}}"
 } as const;
 
 const zhCN = {
@@ -121,7 +124,8 @@ const zhCN = {
   "groups.saveUnknown": "尚未确认更新。名称已保留，请重新保存。",
   "groups.saveFailed": "无法更新分组。请重试。",
   "groups.fold": "折叠{{name}}",
-  "groups.unfold": "展开{{name}}"
+  "groups.unfold": "展开{{name}}",
+  "groups.asleepThreads": "休眠的线程 {{count}}"
 } as const;
 
 export const groupTabsCatalogs = { en: groupTabsEnglish, ko, ja, "zh-CN": zhCN } satisfies Catalogs<typeof groupTabsEnglish>;

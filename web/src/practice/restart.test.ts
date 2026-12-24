@@ -21,22 +21,21 @@
 // which is the state its events are checked from.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { AccessCall } from "../accessCall";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { AutomationCall } from "../automationCall";
 import { clientI18n } from "../i18n/translator";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PracticeChapter } from "./chapter";
-import { CHAPTERS } from "./chapters";
+import { CHAPTERS, currentProgress } from "./chapters";
 import { installStandInHost, NOW, removeStandInHost, stage, type StageInput } from "./stage";
 import type { AgentsModel } from "./worlds/agents";
-import { CONVERSATION_PANE } from "./worlds/conversation";
-import { LINK } from "./worlds/connect";
+import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
-import { MADE_BOT } from "./worlds/hide-bots";
-import { MR_NUMBER } from "./worlds/gitlab";
+import { BOT, CALL_ITEM, ITEM, TALK, THREAD } from "./worlds/automation";
+import { ROOM, SWITCH_TO, TALK as ROOM_TALK } from "./worlds/hide-bots";
 import { PIN_TARGET } from "./worlds/project";
-import { PRACTICE_COPY, type CoreEvent, type PracticeWorld } from "./world";
+import type { CoreEvent, PracticeWorld } from "./world";
+import { BOT as THREADS_BOT, ITEM as THREADS_ITEM, TALK as THREADS_TALK } from "./worlds/bot-threads";
 
 // Importing the actions loads xterm; answer its canvas probe at the browser boundary.
 const browserCanvas = vi.hoisted(() => {
@@ -62,12 +61,11 @@ type StepRun = { events: CoreEvent[] };
 
 /**
  * The world after `event`, as the player takes it: an event the world has no answer for leaves the model as it was, and
- * the calls the window waits on (the automation form's, Settings' bots and Hide Bot's, `PracticePlayer`) are answered by
- * the world's own `call`, `access` and `desk`.
+ * the calls the window waits on (the automation form's and Hide Bot's, `PracticePlayer`) are answered by the world's own
+ * `call` and `desk`.
  */
 function applied(world: PracticeWorld<unknown>, model: unknown, event: CoreEvent): unknown {
   if (event.kind === "automation_call") return world.call?.(model, event.payload.call as AutomationCall)?.model ?? model;
-  if (event.kind === "access_call") return world.access?.(model, event.payload.call as AccessCall)?.model ?? model;
   if (event.kind === "desk_thread_call") return world.desk?.(model, event.payload.call as DeskThreadCall)?.model ?? model;
   return world.apply(model, event) ?? model;
 }
@@ -90,6 +88,11 @@ const search = (query: string) => event("session_work_search", { query });
  * do not do, keyed `<chapter>/<step>`. The shell's own components send these (`actions.ts`, the pairing and phone
  * screens); a step with no entry here, or one whose events its world leaves unfinished, keeps the state before it.
  */
+/** A catalog key's words in the learner's language. */
+const words = (key: string) => clientI18n.t(key as MessageKey) as string;
+/** Words the automation chapter types into Hide's box and sends. */
+const askHide = (key: string) => event("desk_thread_call", { call: { send: { bot: BOT, text: words(`practice.automation.world.${key}`), mentions: [] } } });
+
 const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "overview/search": [search("")],
   // The reviewer, once closed and reopened, is the pane the desk numbered after it (`ag<n>`).
@@ -105,20 +108,19 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "find/star": [event("revisit_star", { pane_id: "copy" })],
   "project/close": [event("workspace_view", { open: false })],
   "project/pin": [event("workspace_pin_set", { workspace_id: PIN_TARGET, pinned: true })],
-  "gitlab/open": [event("pr_open", { workspace_id: "shop-api", pr_number: MR_NUMBER })],
-  "conversation/open": [event("session_thread_open", { pane_id: CONVERSATION_PANE })],
-  "conversation/back": [event("session_thread_close")],
-  "connect/connect": [event("pairing_join", { link: LINK, request_id: "practice-join" })],
-  "connect/same": [event("pairing_compare", { same: true })],
-  "automation/make": [event("automation_call", { call: { call: "add", name: "Morning briefing", task: "Summarize last night's merges", schedule: { kind: "daily", time: "08:00" }, agent: { kind: "claude" } } })],
-  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "own" } } })],
-  "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
-  "hide-bots/make": [event("desk_thread_call", { call: { bot_create: { name: "Release", intent: "practice-make" } } })],
-  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: MADE_BOT, text: "What is left before the release?", mentions: [] } } })],
+  "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
+  "automation/daily": [askHide("dailyAsk")],
+  "automation/register": [event("automation_call", { call: { call: "add", name: "Course board questions", task: "Sum up new questions", schedule: { kind: "daily", time: "09:00" }, bot: { id: BOT }, notify: "found", run_now: false, card: { thread: TALK, item: ITEM.dailyCard, draft: 0 } } })],
+  "automation/question": [event("desk_thread_call", { call: { send: { thread: TALK, text: words("practice.automation.world.questionDraft"), mentions: [], ask: ITEM.question, way: "choice" } } })],
+  "automation/wait": [askHide("waitAsk")],
+  "automation/call": [askHide("callAsk")],
+  "automation/morning": [event("desk_thread_call", { call: { send: { thread: THREAD.call, text: words("practice.automation.world.callDone"), mentions: [], ask: CALL_ITEM, way: "choice" } } })],
+  "hide-bots/switch": [event("desk_select", { thread: ROOM_TALK, agent: SWITCH_TO, model: null, effort: null })],
+  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: ROOM, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
   "answer/pick": [event("practice_phone_pick", { choice: "2" })],
   "answer/answer": [event("practice_phone_answer", { choice: "2" })],
-  "attachments/attach": [event("practice_phone_attach")],
-  "attachments/send": [event("practice_phone_send")],
+  "bot-threads/send": [event("desk_thread_call", { call: { send: { bot: THREADS_BOT, start: { conversation: THREADS_TALK, item: THREADS_ITEM.opens }, text: clientI18n.t("practice.bot-threads.world.followUp" as MessageKey) as string, mentions: [] } } })],
+  "bot-threads/apart": [event("desk_thread_call", { call: { send: { bot: THREADS_BOT, start: "new", text: clientI18n.t("practice.bot-threads.world.apart" as MessageKey) as string, mentions: [] } } })],
 };
 
 /** The `key` events the coach's typing sends a pane's terminal: the words after ⌃U, then ⏎ (`typeInto`, `PracticeCoach.tsx`). */
@@ -176,9 +178,17 @@ describe.each(CHAPTERS.map((chapter) => [chapter.id, chapter] as const))("practi
             const pressed = PRESSED[`${chapter.id}/${step.id}`];
             const typing = [...typedWords(step), ...(typeof pressed === "function" ? pressed(model as never) : (pressed ?? []))];
             if (!reached && typing.length) {
-              const after = replay(world, model, typing);
+              // A press the world answers on its own beat (a bot's answer to words sent) is done once that beat came.
+              const played = [...typing];
+              let after = replay(world, model, typing);
+              for (let beats = 0; beats < BEATS && !step.done(after); beats += 1) {
+                const beat = world.later?.(after);
+                if (!beat) break;
+                played.push(beat.event);
+                after = applied(world, after, beat.event);
+              }
               if (step.done(after)) {
-                events.push(...typing);
+                events.push(...played);
                 model = after;
                 reached = true;
               }
@@ -220,4 +230,11 @@ describe.each(CHAPTERS.map((chapter) => [chapter.id, chapter] as const))("practi
     // A model the player held is never changed by the events after it, so a step Back goes to is as it was.
     began.forEach((row, k) => expect(drawn(world, row.model), `a later event changed the model step ${chapter.steps[k]!.id} began with`).toBe(row.drawn));
   });
+});
+
+it("resumes the phone chapter at the step the learner knew and keeps a finished one finished", () => {
+  const resume = (step: number, finished = false) => currentProgress({ answer: { version: 1, step, finished } }).answer;
+  // Version 1's steps were the row, the phone, picking, sending, the agent's keys, the running command and the end.
+  expect([0, 1, 2, 3, 4, 5, 6].map((step) => resume(step)?.step)).toEqual([0, 1, 1, 2, 3, 4, 4]);
+  expect(resume(6, true)).toMatchObject({ version: 2, finished: true });
 });

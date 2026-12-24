@@ -1,0 +1,282 @@
+# What a repeat of changed tests runs: which tests, how many times and on how
+# many shards (`scripts/ci-repeat.py`), decided before anything runs so a pull
+# request's web specs can start on the builds the web e2e lane makes meanwhile.
+# `pr.yml` calls it beside those builds for the tests a pull request adds or
+# changes, and hands its outputs to `repeat-run.yml`; a hand run
+# (`repeat.yml`) has named its own tests and times, which it only checks.
+# docs/TESTING.md, "The repeat lane", owns the rules.
+name: choose the repeat
+
+on:
+  workflow_call:
+    inputs:
+      web:
+        description: The web specs, a JSON list of paths or a hand run's space-separated names.
+        type: string
+        default: '[]'
+      units:
+        description: The unit test files, a JSON list of paths or a hand run's space-separated paths.
+        type: string
+        default: '[]'
+      rust:
+        description: The Rust test modules, a JSON list of {package, test, module} or a hand run's package:test:module words.
+        type: string
+        default: '[]'
+      rust-files:
+        description: The changed Rust files that selected those modules, a JSON list of paths.
+        type: string
+        default: '[]'
+      repeat:
+        description: How many times a hand run asked for.
+        type: string
+        default: ''
+      runner:
+        description: The system a hand run asked for.
+        type: string
+        default: linux
+    outputs:
+      web:
+        value: ${{ jobs.count.outputs.web }}
+      web-leave-out:
+        value: ${{ jobs.count.outputs.web-leave-out }}
+      units:
+        value: ${{ jobs.count.outputs.units }}
+      rust:
+        value: ${{ jobs.count.outputs.rust }}
+      runner:
+        value: ${{ jobs.count.outputs.runner }}
+      os:
+        value: ${{ jobs.count.outputs.os }}
+      repeat:
+        value: ${{ jobs.count.outputs.repeat }}
+      web-repeat:
+        value: ${{ jobs.count.outputs.web-repeat }}
+      web-shards:
+        value: ${{ jobs.count.outputs.web-shards }}
+      web-expected:
+        value: ${{ jobs.count.outputs.web-expected }}
+      web-parts:
+        value: ${{ jobs.count.outputs.web-parts }}
+      run-web:
+        value: ${{ jobs.count.outputs.run-web }}
+      run-units:
+        value: ${{ jobs.count.outputs.run-units }}
+      run-rust:
+        value: ${{ jobs.count.outputs.run-rust }}
+      rust-plan:
+        value: ${{ jobs.count.outputs.rust-plan }}
+      units-legs:
+        value: ${{ jobs.count.outputs.units-legs }}
+      rust-archived:
+        value: ${{ jobs.count.outputs.rust-archived }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Validates what called the lane and, for a pull request, counts the changed
+  # tests to choose the repeat; a hand run has named its own.
+  count:
+    name: choose the repeat
+    runs-on: ubuntu-latest
+    # `issues: read` for the open `quarantine` issues the Rust and web counts read.
+    permissions:
+      contents: read
+      issues: read
+    # The web install and listing (5 minutes each) or the Rust build and listing (25) and its packing (5), whichever the pull request needs, with setup.
+    timeout-minutes: 50
+    outputs:
+      web: ${{ steps.resolve.outputs.web }}
+      web-leave-out: ${{ steps.web-flaky.outputs.web-leave-out || '[]' }}
+      units: ${{ steps.resolve.outputs.units }}
+      rust: ${{ steps.resolve.outputs.rust }}
+      runner: ${{ steps.resolve.outputs.runner }}
+      os: ${{ steps.resolve.outputs.os }}
+      repeat: ${{ steps.repeat.outputs.repeat }}
+      web-repeat: ${{ steps.repeat.outputs.web-repeat }}
+      web-shards: ${{ steps.repeat.outputs.web-shards }}
+      web-expected: ${{ steps.repeat.outputs.web-expected }}
+      web-parts: ${{ steps.repeat.outputs.web-parts }}
+      run-web: ${{ steps.repeat.outputs.run-web }}
+      run-units: ${{ steps.repeat.outputs.run-units }}
+      run-rust: ${{ steps.repeat.outputs.run-rust }}
+      rust-plan: ${{ steps.rust-count.outputs.rust-plan || steps.resolve.outputs.rust-plan }}
+      units-legs: ${{ steps.repeat.outputs.units-legs }}
+      rust-archived: ${{ steps.rust-archive.outputs.rust-archived || 'false' }}
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          # A pull request's merge commit and the base it merges into, whose
+          # diff says which lines of a changed spec it changes.
+          fetch-depth: 2
+      - name: Resolve what was asked
+        id: resolve
+        timeout-minutes: 2
+        env:
+          EVENT: ${{ github.event_name }}
+          WEB: ${{ inputs.web }}
+          UNITS: ${{ inputs.units }}
+          RUST: ${{ inputs.rust }}
+          REPEAT: ${{ inputs.repeat }}
+          RUNNER: ${{ inputs.runner }}
+        run: python3 scripts/ci-repeat.py resolve --event "$EVENT" --web "$WEB" --units "$UNITS" --rust "$RUST" --repeat "$REPEAT" --runner "$RUNNER"
+      - uses: pnpm/action-setup@v6
+        if: steps.resolve.outputs.web-count-needed == 'true' || steps.resolve.outputs.units-count-needed == 'true'
+        timeout-minutes: 5
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        if: steps.resolve.outputs.web-count-needed == 'true' || steps.resolve.outputs.units-count-needed == 'true'
+        timeout-minutes: 5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install web dependencies
+        # The unit test files are listed by the packages' own Vitest, which
+        # needs the workspace installed, so both kinds share this install.
+        if: steps.resolve.outputs.web-count-needed == 'true' || steps.resolve.outputs.units-count-needed == 'true'
+        timeout-minutes: 5
+        run: bash scripts/verify-web.sh install
+      - name: List the web tests
+        # The specs' own listing, so a loop that declares tests counts as many
+        # as it runs; `Choose the repeat` weighs each listed test by the Linux
+        # duration table and plans the shards from it. A listing that fails
+        # fails the lane.
+        id: web-count
+        if: steps.resolve.outputs.web-count-needed == 'true'
+        timeout-minutes: 5
+        env:
+          SPECS: ${{ steps.resolve.outputs.web }}
+        run: |
+          # shellcheck disable=SC2086 # the spec paths hold no space or glob character
+          python3 scripts/ci-repeat.py spec-patterns $SPECS > "$RUNNER_TEMP/specs.txt"
+          args=()
+          while IFS= read -r pattern; do args+=("$pattern"); done < "$RUNNER_TEMP/specs.txt"
+          bash scripts/verify-web.sh web e2e-list --reporter=list "${args[@]}" > "$RUNNER_TEMP/list.txt"
+          echo "web-list=$RUNNER_TEMP/list.txt" >> "$GITHUB_OUTPUT"
+      - name: Leave out the known flaky web tests
+        # Reads the open `quarantine` issues with this run's token and leaves
+        # out each known flaky test of the listed specs whose own lines, the
+        # `test` call Playwright lists it by, this pull request does not
+        # change; a test whose lines changed, its fix included, stays. The
+        # specs are listed again without them, which must name exactly the
+        # other tests, and the web leg is handed the same test list. When
+        # GitHub cannot be read it leaves out nothing and says why in a
+        # warning (`leave_out_known_flaky_web`).
+        id: web-flaky
+        if: steps.resolve.outputs.web-count-needed == 'true'
+        timeout-minutes: 5
+        env:
+          LIST: ${{ steps.web-count.outputs.web-list }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-repeat.py web-known-flaky --list "$LIST" --base HEAD^1 --leave-out "$RUNNER_TEMP/leave-out.txt" --kept "$RUNNER_TEMP/list-kept.txt"
+      # The relay WebAssembly the phone's unit tests import: listing a file
+      # transforms its imports, so the listing needs it as the units job does.
+      - uses: ./.github/actions/relay-tools
+        if: steps.resolve.outputs.units-count-needed == 'true'
+        with:
+          save: false
+      - name: Build the relay WebAssembly the unit tests import
+        if: steps.resolve.outputs.units-count-needed == 'true'
+        timeout-minutes: 10
+        run: bash scripts/build-relay-wasm.sh
+      - name: Count the unit tests
+        # Each package's own Vitest lists the selected files' tests, so a table
+        # that declares them counts as many as it runs. A file that lists none
+        # here declares another system for its tests, and its own leg lists it
+        # on Windows, where a file that lists none fails the lane.
+        id: units-count
+        if: steps.resolve.outputs.units-count-needed == 'true'
+        timeout-minutes: 10
+        env:
+          UNITS: ${{ steps.resolve.outputs.units }}
+        run: python3 scripts/ci-repeat.py units-plan --units "$UNITS" --system linux --elsewhere windows
+      - name: Install cargo-nextest
+        if: steps.resolve.outputs.rust-count-needed == 'true'
+        timeout-minutes: 3
+        run: bash scripts/install-nextest.sh
+      - uses: ./.github/actions/rust-cache
+        if: steps.resolve.outputs.rust-count-needed == 'true'
+        timeout-minutes: 5
+        with:
+          set: workspace
+          save: false
+      - uses: ./.github/actions/vt-cache
+        if: steps.resolve.outputs.rust-count-needed == 'true'
+        timeout-minutes: 5
+        with:
+          save: false
+      - name: Count the Rust tests
+        # What nextest lists for the changed modules' filtersets, so N is the
+        # tests that run. A package whose modules list none (a helper file)
+        # runs its whole `it` binary instead, and a change to `support` or
+        # `main.rs` selects that whole binary. An ignored test is counted too,
+        # and the plan says what the job passes to run it, so the tests a
+        # module marks ignored to run only where the holder is prepared are
+        # proved by this lane as any other test is. The decision is `rust_plan`
+        # in scripts/ci-repeat.py. This builds the changed crates' tests, the
+        # one build of them the lane makes. A listing that fails fails the lane.
+        #
+        # It then reads the open `quarantine` issues with this run's token and
+        # leaves out each known flaky test the plan reached only through a
+        # parent module or a helper, saying which in the summary; a test whose
+        # own file changed stays. When GitHub cannot be read it leaves out
+        # nothing and says why in a warning (`leave_out_known_flaky`).
+        id: rust-count
+        if: steps.resolve.outputs.rust-count-needed == 'true'
+        timeout-minutes: 25
+        env:
+          RUST: ${{ steps.resolve.outputs.rust }}
+          FILES: ${{ inputs.rust-files }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-repeat.py rust-plan --rust "$RUST" --files "${FILES:-[]}"
+      - name: Pack the Rust tests
+        # One nextest archive per target of the plan, made with the cargo
+        # arguments the listing used, so cargo finds those tests built and
+        # only packs them (`rust_archive`). The Rust job runs the archives
+        # with no compiler, as the `rust` lane's shards do: every Linux runner
+        # checks the repository out at the same path, so the paths compiled
+        # into a test hold there (docs/TESTING.md, "The Rust lane's shards").
+        id: rust-archive
+        if: steps.resolve.outputs.rust-count-needed == 'true' && steps.rust-count.outputs.rust-count != '0'
+        timeout-minutes: 5
+        env:
+          PLAN: ${{ steps.rust-count.outputs.rust-plan }}
+        run: |
+          python3 scripts/ci-repeat.py rust-archive --plan "$PLAN" --dir "$RUNNER_TEMP/rust-repeat"
+          ls -l "$RUNNER_TEMP/rust-repeat"
+      - name: Keep the Rust tests for the Rust job
+        if: steps.resolve.outputs.rust-count-needed == 'true' && steps.rust-count.outputs.rust-count != '0'
+        uses: actions/upload-artifact@v7
+        timeout-minutes: 5
+        with:
+          name: rust-repeat-tests
+          path: ${{ runner.temp }}/rust-repeat
+          if-no-files-found: error
+          # The archives are zstd already.
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+      - name: Choose the repeat
+        id: repeat
+        timeout-minutes: 2
+        env:
+          EVENT: ${{ github.event_name }}
+          WEB_LIST: ${{ steps.web-flaky.outputs.web-list }}
+          WEB_LEFT_OUT: ${{ steps.web-flaky.outputs.web-left-out }}
+          UNITS_COUNT: ${{ steps.units-count.outputs.units-count }}
+          UNITS_ELSEWHERE: ${{ steps.units-count.outputs.units-elsewhere || '[]' }}
+          RUST_COUNT: ${{ steps.rust-count.outputs.rust-count }}
+          RUST_LEFT_OUT: ${{ steps.rust-count.outputs.rust-left-out }}
+          NAMED: ${{ steps.resolve.outputs.repeat }}
+          WEB: ${{ steps.resolve.outputs.web }}
+          UNITS: ${{ steps.resolve.outputs.units }}
+          RUST: ${{ steps.resolve.outputs.rust }}
+          OS: ${{ steps.resolve.outputs.os }}
+        run: |
+          python3 scripts/ci-repeat.py choose --event "$EVENT" --web "$WEB" --units "$UNITS" --rust "$RUST" \
+            --repeat "$NAMED" --web-list "$WEB_LIST" --units-count "$UNITS_COUNT" --rust-count "$RUST_COUNT" \
+            --units-elsewhere "$UNITS_ELSEWHERE" --runner "$OS" --rust-left-out "${RUST_LEFT_OUT:-0}" \
+            --web-left-out "${WEB_LEFT_OUT:-0}"

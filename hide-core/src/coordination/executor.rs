@@ -7,6 +7,7 @@ use crate::delivery::{
     worker::{Authority, Client, Effect},
 };
 use crate::engine::{Engine, EngineError, Wait};
+use crate::recover::{lock, try_lock};
 use crate::runtime::delivery::CoordinationContext;
 use crate::session_sync::ProjectedAgent;
 use hide_node_link::protocol::StartForm;
@@ -61,14 +62,13 @@ pub(super) struct StartLine {
 
 impl StartLine {
     pub(super) fn take() -> Result<Self, String> {
-        SPAWN
-            .try_lock()
+        try_lock(&SPAWN)
             .map(|line| Self {
                 _line: line,
                 core: None,
                 machine: None,
             })
-            .map_err(|_| SPAWN_BUSY.to_owned())
+            .ok_or_else(|| SPAWN_BUSY.to_owned())
     }
 
     /// Names the run's start `spawn`, whose agent runs on `machine`.
@@ -88,9 +88,8 @@ impl StartLine {
     /// but its own (the start line is only ever tried, never waited for);
     /// `released` names the machine of the run that let the line go.
     fn moved(&self, released: Option<&str>) {
-        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade)
-            && let Ok(mut core) = core.lock()
-        {
+        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade) {
+            let mut core = lock(&core);
             core.start_line_moved(released);
         }
     }
@@ -105,9 +104,7 @@ impl Drop for StartLine {
 }
 
 fn running_slot() -> std::sync::MutexGuard<'static, Option<String>> {
-    RUNNING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&RUNNING)
 }
 
 /// Holds the start line naming `spawn`, as a run that reserved it does,
@@ -139,10 +136,9 @@ const FIRST_TURN: &str = "first_turn";
 const UNREAD: &str = "unread";
 
 /// Waits until no start holds this machine's start line, each holding it
-/// for the seconds a start takes. False for a line a panicked start
-/// poisoned, which refuses every start, so a caller does not wait on it.
-pub(crate) fn wait_for_spawn_line() -> bool {
-    SPAWN.lock().is_ok()
+/// for the seconds a start takes.
+pub(crate) fn wait_for_spawn_line() {
+    drop(lock(&SPAWN));
 }
 
 /// The refusal for a spawn whose machine already runs the most pane holders
@@ -216,13 +212,8 @@ thread_local! {
 #[cfg(test)]
 pub(crate) static SPAWN_TURN: Mutex<()> = Mutex::new(());
 fn state(client: &Client) -> Result<Arc<crate::delivery::ledger::Ledger>, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .delivery_state()
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime).delivery_state()
 }
 /// The ledger with the registrations Hide holds asleep, read under one
 /// hold of the runtime's lock so the two agree.
@@ -236,7 +227,7 @@ pub(super) fn registrations(
     String,
 > {
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let runtime = lock(&runtime);
     let ledger = runtime.delivery_state()?;
     let sleeping = runtime.registration_facts(&ledger.agents);
     Ok((ledger, sleeping))
@@ -248,7 +239,7 @@ pub(super) fn registrations(
 /// engine; the facts are copied under the runtime's lock and joined after.
 fn show(client: &Client, actor: &Actor, key: &str) -> Result<Value, String> {
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let runtime = lock(&runtime);
     let shown = Shown::read(&runtime, actor, key)?;
     drop(runtime);
     Ok(shown.answer(actor.pane_reader()))
@@ -352,7 +343,7 @@ fn incomplete_spawn(client: &Client, actor: &Actor, command: &Command, code: Str
     }
     let (bare, cause) = (bare.to_owned(), cause.map(str::to_owned));
     let Some((ledger, node)) = client.runtime.upgrade().and_then(|runtime| {
-        let runtime = runtime.lock().ok()?;
+        let runtime = lock(&runtime);
         Some((
             runtime.delivery_state().ok()?,
             runtime.node().as_str().to_owned(),
@@ -439,24 +430,15 @@ fn hold_start(
     device: &str,
     request: crate::launch::Request,
 ) -> Result<crate::launch::Request, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime)
         .hold_profile_start(device, request)
         .map_err(|refusal| super::refusal(refusal.code, &refusal.detail))
 }
 
 pub(super) fn context(client: &Client, device: &str) -> Result<CoordinationContext, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .coordination_context(device)
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime).coordination_context(device)
 }
 fn agents(engine: &dyn Engine) -> Result<Vec<ProjectedAgent>, String> {
     agents_with_timeout(engine, Duration::from_secs(2))
@@ -643,15 +625,26 @@ fn brief_refused_because(
 /// wait on unseen, and `first_turn` while it asks nothing, since some agents
 /// report their session only at their first turn. A screen the engine cannot
 /// read, or answers for another agent, gives `unread`, logged, since the
-/// agent may still report its session.
-fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str) -> String {
+/// agent may still report its session. The waiting line also says what the
+/// core has heard from the agent's hook in that pane (`hook_heard`): `none`
+/// is a hook that never reached the core, which no wait outlasts, apart
+/// from a session the engine has not taken yet (with-hide/hide#2741).
+fn identity_unavailable(
+    client: &Client,
+    engine: &dyn Engine,
+    device: &str,
+    spawn: &str,
+    pane: &str,
+    name: &str,
+) -> String {
     const CODE: &str = "native_identity_unavailable";
     match engine.delivery_agent(Wait::Each(Duration::from_secs(2)), pane) {
         Ok(agent) if agent.pane_id == pane && agent.name == name => {
             let cause = agent.asking().unwrap_or(FIRST_TURN);
+            let heard = hook_heard(client, device, pane);
             crate::diagnostic!(json!({
                 "component": "spawn", "kind": "identity.waits", "spawn": spawn,
-                "pane_id": pane, "cause": cause,
+                "pane_id": pane, "cause": cause, "hook_heard": heard,
             }));
             super::refusal(CODE, cause)
         }
@@ -671,6 +664,16 @@ fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str
             super::refusal(CODE, UNREAD)
         }
     }
+}
+
+/// What the core has heard from the agent hook in `pane` on `device`, as
+/// the log words it, or `unknown` when the runtime is gone.
+fn hook_heard(client: &Client, device: &str, pane: &str) -> &'static str {
+    client
+        .runtime
+        .upgrade()
+        .map(|runtime| lock(&runtime).hook_heard(device, pane).code())
+        .unwrap_or("unknown")
 }
 
 /// The program the engine starts `kind` by (the definition's first
@@ -893,6 +896,7 @@ pub(crate) fn registration(
         project,
         actor: native.actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: native.terminal_id,
         forked: false,
         successor: None,
@@ -954,6 +958,7 @@ pub(crate) fn run(
             actor: asserted,
             keep_pane,
         } => super::end::end(&client, &authority, &actor, id, asserted, keep_pane),
+        Command::Adopt { id } => adopt(&client, &authority, &actor, id),
         Command::Register {
             check,
             machine,
@@ -1069,24 +1074,77 @@ pub(super) fn publish_tokens(client: &Client, engine: &dyn Engine, id: &str) -> 
     }
     Ok(())
 }
-/// The caller's own live registration, made from what the engine reports of its
-/// pane when it has none yet: a spawn's parent, and the session that takes a
-/// mission over (`Command::RegisterSelf`). Converges on the existing record.
-fn own_registration(
+/// `hide agent adopt <id>`: adopts a live agent whose parent existed and has
+/// ended with no agent after it, reusing the shared handover helper, then
+/// refreshes lineage tokens and asks the child's machine to read again.
+fn adopt(
     client: &Client,
     authority: &Authority,
     actor: &Actor,
-    ledger: &crate::delivery::ledger::Ledger,
+    id: String,
+) -> Result<Value, String> {
+    let facts = {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let runtime = lock(&runtime);
+        runtime.adopt_facts(actor, &authority.context, &id)?
+    };
+    let heir = if facts.already_registered {
+        None
+    } else {
+        // Avoid querying the engine on clear eligibility refusals; fallback
+        // covers calls made before session sync has observed the caller's session.
+        let ledger = state(client)?;
+        super::check_adopt(&ledger, actor, &id, facts.mission_role, facts.same_project)?;
+        Some(Box::new(build_own_record(
+            client,
+            actor,
+            facts.caller_project,
+        )?))
+    };
+    mutate(
+        client,
+        authority,
+        actor,
+        Mutation::Adopt {
+            id: id.clone(),
+            heir,
+            mission_role: facts.mission_role,
+            same_project: facts.same_project,
+        },
+    )?;
+    let (ledger, sleeping) = registrations(client)?;
+    let record = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == id)
+        .ok_or("agent_unavailable")?;
+    // The lineage writer's own plan writes the same tokens when this first
+    // write fails or the child's machine cannot be reached now; the adopt
+    // it describes is made.
+    if !sleeping.asleep.contains(&record.id) && !sleeping.closed.contains(&record.id) {
+        let written = context(client, &record.machine)
+            .and_then(|ctx| publish_tokens(client, ctx.engine.as_ref(), &id));
+        if let Err(error) = written {
+            crate::diagnostic!(json!({
+                "component": "lineage", "kind": "write_failed", "agent_id": id, "message": error,
+            }));
+        }
+    }
+    // The adopt is made: a runtime that is gone has no session to read again.
+    if let Some(runtime) = client.runtime.upgrade() {
+        let mut runtime = lock(&runtime);
+        runtime.read_machine_again(&record.machine);
+    }
+    Ok(view(record, &ledger, &sleeping, actor.pane_reader()))
+}
+
+/// Builds the caller's own registration record from what the engine reports of
+/// its pane (`own_registration`, `adopt`).
+fn build_own_record(
+    client: &Client,
+    actor: &Actor,
     project: Option<String>,
-) -> Result<String, String> {
-    if let Some(own) = super::live_self(ledger, actor).next() {
-        return Ok(own.id.clone());
-    }
-    if actor.hide_owned() {
-        // Hide's own work (Desk, Hide AI) has no pane for the engine to
-        // report: its record is the origin it registers here, once.
-        return register_code_owned(client, authority, actor);
-    }
+) -> Result<AgentRecord, String> {
     let CoordinationContext {
         engine,
         host_scope,
@@ -1102,7 +1160,7 @@ fn own_registration(
                 .is_ok_and(|current| current.same_identity(actor))
         })
         .ok_or("parent_unavailable")?;
-    let record = record(
+    record(
         native,
         HostIdentity {
             machine: &actor.device_id,
@@ -1116,7 +1174,28 @@ fn own_registration(
         native.name.clone(),
         None,
         project,
-    )?;
+    )
+}
+
+/// The caller's own live registration, made from what the engine reports of its
+/// pane when it has none yet: a spawn's parent, and the session that takes a
+/// mission over (`Command::RegisterSelf`). Converges on the existing record.
+fn own_registration(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+    ledger: &crate::delivery::ledger::Ledger,
+    project: Option<String>,
+) -> Result<String, String> {
+    if let Some(own) = super::live_self(ledger, actor).next() {
+        return Ok(own.id.clone());
+    }
+    if actor.code_owned() {
+        // Neither the operator at a terminal nor Hide's own work has a
+        // pane for the engine to report. Register the origin once.
+        return register_code_owned(client, authority, actor);
+    }
+    let record = build_own_record(client, actor, project)?;
     mutate(
         client,
         authority,
@@ -1131,18 +1210,13 @@ fn own_registration(
         .ok_or_else(|| "parent_unavailable".into())
 }
 
-/// Registers a code-owned identity, a Factory's or Hide's own, as the
-/// parent or origin of the agents it starts (D-14); converges on the
-/// existing record.
-pub(crate) fn register_code_owned(
-    client: &Client,
-    authority: &Authority,
-    actor: &Actor,
-) -> Result<String, String> {
+/// The registration record for a code-owned identity (`Actor::code_owned`),
+/// shared by `register_code_owned` and local Hide Bot thread letters.
+pub(crate) fn code_owned_record(actor: &Actor, caller: &str) -> Result<AgentRecord, String> {
     if !actor.code_owned() {
         return Err("reserved_name".into());
     }
-    let record = AgentRecord {
+    Ok(AgentRecord {
         id: String::new(),
         name: Some(actor.name.clone()),
         machine: actor.device_id.clone(),
@@ -1153,7 +1227,9 @@ pub(crate) fn register_code_owned(
         // connection id and its address (`Actor::core_caller`), which stay
         // whatever the agent or its machine is called later.
         session: match actor.core_address() {
-            Some(_) => authority.caller.clone(),
+            Some(_) => caller.to_owned(),
+            // Actor::operator binds its session to its stable screen id.
+            None if actor.operator_owned() => actor.pane_id.clone(),
             None => actor.name.clone(),
         },
         instance: actor.pane_id.clone(),
@@ -1163,13 +1239,25 @@ pub(crate) fn register_code_owned(
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
         end: None,
         said_at: None,
         child_turn: None,
-    };
+    })
+}
+
+/// Registers a code-owned identity, a Factory's or Hide's own, as the
+/// parent or origin of the agents it starts (D-14); converges on the
+/// existing record.
+pub(crate) fn register_code_owned(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+) -> Result<String, String> {
+    let record = code_owned_record(actor, &authority.caller)?;
     let registered = mutate(
         client,
         authority,
@@ -1186,7 +1274,7 @@ pub(crate) fn register_code_owned(
 }
 
 /// How long the device's node may take to answer one of the spawn's checks.
-const TARGET_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const TARGET_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Whether `folder` is a folder on the machine `node` runs, asked of that
 /// machine now and off the runtime lock: one that is gone is refused as
@@ -1278,18 +1366,18 @@ fn check_target(
     device: &str,
     kind: &str,
     intent: &str,
-    repository: Option<&str>,
+    // The repository folder still to judge there, and the mission's spawn
+    // it is, whose folder's repository is read there by its host's id.
+    repository: Option<(&str, Option<&crate::runtime::missions::MissionAdmission>)>,
     agent: bool,
 ) -> Result<(), String> {
     use crate::node_access::{LinkError, call_as};
     use hide_node_link::{cleanup::RepositoryDirs, protocol::Call};
-    let (link, engine) = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .spawn_target(&actor.device_id, device)?;
+    let (link, engine) = {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let mut runtime = lock(&runtime);
+        runtime.spawn_target(&actor.device_id, device)?
+    };
     // A node that did not answer says nothing about the repository or the
     // CLI, so it is the device that is unavailable; only its own answer can
     // refuse them.
@@ -1304,7 +1392,7 @@ fn check_target(
             _ => Some("machine_unavailable".to_owned()),
         }
     };
-    if let Some(repository) = repository {
+    if let Some((repository, admission)) = repository {
         match call_as::<Option<RepositoryDirs>>(
             link.as_ref(),
             Call::Repository {
@@ -1312,7 +1400,18 @@ fn check_target(
             },
             TARGET_CHECK_TIMEOUT,
         ) {
-            Ok(Some(_)) => {}
+            Ok(Some(_)) => {
+                if let Some(admission) = admission {
+                    let read = |call: Call| {
+                        call_as::<serde_json::Value>(link.as_ref(), call, TARGET_CHECK_TIMEOUT)
+                            .map_err(|error| {
+                                unavailable("repository", error)
+                                    .unwrap_or("repository_unavailable".into())
+                            })
+                    };
+                    mission_folder(client, device, repository, admission, read)?;
+                }
+            }
             Ok(None) => return Err("repository_unavailable".into()),
             Err(error) => {
                 return Err(
@@ -1340,11 +1439,95 @@ fn check_target(
     }
 }
 
-/// Judges whether `kind` on `machine` has Hide's hook in place, from that
-/// machine's kit report, before anything is made for the spawn
-/// (`runtime::start_hook`). Where a pass may put it in place, one runs on
-/// the machine's own kit worker, off the runtime lock, and the spawn judges
-/// again from its answer.
+/// A mission's spawn into `folder` on the device `device` (PRD
+/// mission-multi-repo D-13, review S5): the repository the folder is in is
+/// read by the id its code host gives it, by the name its `origin` gives,
+/// as the device's projects are read (`Runtime::mission_folder_reads`). A
+/// node's worker starts only once that id is its node's repository's; it is
+/// told to try the same intent again while the id is not read yet
+/// (`mission_projects_loading`), and refused in a clone of another
+/// repository or where the read failed. Any other spawn of the mission's,
+/// a checker's, only asks that read, for the node it is bound to later.
+fn mission_folder(
+    client: &Client,
+    device: &str,
+    folder: &str,
+    admission: &crate::runtime::missions::MissionAdmission,
+    read: impl Fn(hide_node_link::protocol::Call) -> Result<Value, String>,
+) -> Result<(), String> {
+    use hide_node_link::protocol::Call;
+    let expected = admission
+        .repository
+        .as_deref()
+        .filter(|_| admission.node_worker);
+    let facts: hide_node_link::catalog::PathFacts =
+        serde_json::from_value(read(Call::PathFacts {
+            paths: vec![folder.to_owned()],
+        })?)
+        .map_err(|_| "repository_unavailable")?;
+    let Some(main) = facts
+        .paths
+        .get(folder)
+        .and_then(|fact| fact.repository.as_ref())
+        .map(|place| place.main_root.clone())
+    else {
+        return Err("repository_unavailable".into());
+    };
+    // The origin as the config names it now, before any earlier id is used:
+    // another clone may occupy that path since. A node older than
+    // `PathFacts::origins` says it only with the repository's worktrees.
+    let origin = match facts.origins.get(&main) {
+        Some(origin) => origin.clone(),
+        None => serde_json::from_value::<Option<hide_node_link::worktrees::RepositoryWorktrees>>(
+            read(Call::Worktrees {
+                path: main.clone(),
+                bases: Default::default(),
+                base_override: None,
+                remote_default: None,
+                reuse_unchanged: true,
+                remeasure: Vec::new(),
+            })?,
+        )
+        .map_err(|_| "repository_unavailable")?
+        .and_then(|facts| facts.origin_url),
+    }
+    .map(|url| hide_node_link::catalog::without_credentials(&url));
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    let known = lock(&runtime).read_spawn_folder(device, &main, origin);
+    expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
+}
+
+/// Whether a node's worker may start in `folder`, whose repository Hide read
+/// there as `known`, for a node whose repository's id is `expected`.
+fn folder_verdict(
+    folder: &str,
+    known: &crate::runtime::missions::FolderRead,
+    expected: &str,
+) -> Result<(), String> {
+    use crate::runtime::missions::FolderRead;
+    match known {
+        FolderRead::Id(id) if id == expected => Ok(()),
+        FolderRead::Id(_) => Err(super::refusal(
+            "mission_machine_no_repository",
+            &format!("{folder} is a clone of another repository"),
+        )),
+        FolderRead::Failed(why) => Err(super::refusal(
+            "mission_machine_no_repository",
+            &format!("{folder}: {why}"),
+        )),
+        FolderRead::Unread => Err("mission_projects_loading".into()),
+    }
+}
+
+/// Judges whether `kind` on `machine` has Hide's hook in place before
+/// anything is made for the spawn (`runtime::start_hook`). A report that lets
+/// the start through is read again first, since another Hide on the account
+/// may have taken the hook out since it was made, and a child started then
+/// never registers (with-hide/hide#2741); where a pass may put the hook in
+/// place, one runs on the machine's own kit worker, off the runtime lock, and
+/// the spawn judges again from its answer. The read and the pass share one
+/// wait, and a read that does not answer in its own leaves the last report
+/// to judge by, as before the read was asked.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn check_hook(
     client: &Client,
@@ -1362,30 +1545,61 @@ fn check_hook(
         refusal.code().to_owned()
     };
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let asked = {
-        let mut locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let started = Instant::now();
+    let (mut asked, mut reading) = {
+        let mut locked = lock(&runtime);
         match locked.start_hook(machine, kind, profile) {
-            StartHook::Ready => {
+            StartHook::Ready if !locked.start_read_wanted(machine) => {
                 return locked
                     .start_hook_proof(machine, profile)
                     .map_err(|refusal| refused(refusal, "report"));
             }
+            StartHook::Ready => (locked.ask_start_read(machine)?, true),
             StartHook::Refused(refusal) => return Err(refused(refusal, "report")),
-            StartHook::Pass(_) => locked.ask_start_pass(machine)?,
+            StartHook::Pass(_) => (locked.ask_start_pass(machine)?, false),
         }
     };
-    let deadline = Instant::now() + super::HOOK_PASS_WAIT;
+    let deadline = started + super::HOOK_PASS_WAIT;
     loop {
         {
-            let locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+            let mut locked = lock(&runtime);
             if locked.start_pass_answered(machine, asked) {
-                return locked
-                    .start_hook_after_pass(machine, kind, profile)
-                    .and_then(|()| locked.start_hook_proof(machine, profile))
-                    .map_err(|refusal| refused(refusal, "pass"));
+                if !reading {
+                    return locked
+                        .start_hook_after_pass(machine, kind, profile)
+                        .and_then(|()| locked.start_hook_proof(machine, profile))
+                        .map_err(|refusal| refused(refusal, "pass"));
+                }
+                match locked.start_hook(machine, kind, profile) {
+                    StartHook::Ready => {
+                        return locked
+                            .start_hook_proof(machine, profile)
+                            .map_err(|refusal| refused(refusal, "read"));
+                    }
+                    StartHook::Refused(refusal) => return Err(refused(refusal, "read")),
+                    StartHook::Pass(_) => {
+                        crate::diagnostic!(json!({
+                            "component": "spawn", "kind": "hook.read_found_missing",
+                            "device": machine, "agent_kind": kind, "intent": intent,
+                        }));
+                        asked = locked.ask_start_pass(machine)?;
+                        reading = false;
+                        continue;
+                    }
+                }
             }
             if !locked.kit_reachable(machine) {
                 return Err("machine_unavailable".into());
+            }
+            if reading && started.elapsed() >= HOOK_READ_WAIT {
+                crate::diagnostic!(json!({
+                    "component": "spawn", "kind": "hook.read_unanswered", "device": machine,
+                    "agent_kind": kind, "intent": intent,
+                    "waited_ms": HOOK_READ_WAIT.as_millis(),
+                }));
+                return locked
+                    .start_hook_proof(machine, profile)
+                    .map_err(|refusal| refused(refusal, "report"));
             }
         }
         if Instant::now() >= deadline {
@@ -1398,6 +1612,11 @@ fn check_hook(
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// How long a start waits for the read of its machine's kit it asked
+/// before a report let it through; past it the start goes on by that
+/// report, as it did before it asked.
+const HOOK_READ_WAIT: Duration = Duration::from_secs(10);
 
 fn spawn(
     client: &Client,
@@ -1561,13 +1780,46 @@ fn spawn(
                 intent,
                 // A retry whose pane exists needs the device only to be
                 // reachable: the repository and the agent were already used.
-                // A plain folder is no repository; the core found it among
-                // the device's projects (`Runtime::spawn_place`).
-                (!started && branch.is_some()).then_some(repo.as_str()),
+                // A plain folder is no repository; its project is judged
+                // below and by the core (`Runtime::spawn_place`).
+                (!started && branch.is_some()).then_some((repo.as_str(), mission.as_deref())),
                 !started,
             )?;
         }
     }
+    let bot_folder = mission
+        .as_ref()
+        .and_then(|mission| mission.bot_folder.as_ref());
+    // No project is added until the child is bound. An interrupted start
+    // keeps its canonical place, a completed retry needs no read at all.
+    let opening = if branch.is_none()
+        && bot_folder.is_none()
+        && !earlier.as_ref().is_some_and(|record| record.completed)
+    {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let device = machine.as_deref().unwrap_or(&actor.device_id);
+        if let Some(record) = earlier.as_ref().filter(|r| r.placed()) {
+            crate::runtime::spawn_folder::resume(&runtime, device, record)?
+        } else {
+            // A retry while another start runs spends no folder reads.
+            // Leave the line free during the probe. Take it for real
+            // below before the first side effect, even if it was free now.
+            let start = command.folder_start();
+            if start == super::FolderStart::Open {
+                drop(StartLine::take()?);
+            }
+            crate::runtime::spawn_folder::prepare(
+                &runtime,
+                device,
+                repo,
+                start,
+                TARGET_CHECK_TIMEOUT,
+            )?
+        }
+    } else {
+        None
+    };
+    let repo = opening.as_ref().map(|open| &open.path).unwrap_or(repo);
     // A mission's spawn that may still make its worktree is judged against
     // the mission's project before anything is reserved, so a refused one
     // leaves nothing behind and the same intent with the project's folder
@@ -1603,7 +1855,7 @@ fn spawn(
         Some((**request).clone())
     } else {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-        let locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let locked = lock(&runtime);
         Some(locked.spawn_request(actor, machine.as_deref(), kind, profile.as_deref(), repo)?)
     };
     let mut hook_proof = None;
@@ -1627,12 +1879,17 @@ fn spawn(
         // The caller's exchange adds `HOOK_PASS_WAIT` to its wait for this.
         answer_by += hook_started.elapsed();
     }
-    // An automation's run works unattended, so its folder is read as its
+    // Automations and bot folder workers run unattended. Check the folder as its
     // machine has it now, not as the catalog read it up to a minute ago: a
     // pane asked for a folder that is gone opens in the home folder
     // instead, and the run would work there. It is asked before anything is
     // reserved, so one that is gone leaves nothing behind; a retry whose pane
     // exists is judged before its start is typed.
+    if let Some(folder) = bot_folder
+        && earlier.as_ref().is_none_or(|record| record.pane.is_none())
+    {
+        folder.check()?;
+    }
     let unattended = task
         .as_ref()
         .is_some_and(|task| task.kind == super::TaskKind::Automation);
@@ -1660,7 +1917,9 @@ fn spawn(
             authority,
             actor,
             &ledger,
-            machine.is_none().then(|| repo.clone()),
+            machine
+                .is_none()
+                .then(|| authority.context.checkout_path.clone()),
         )?
     } else {
         parent.clone().ok_or("parent_unavailable")?
@@ -1716,6 +1975,12 @@ fn spawn(
         }
     })?;
     let agent = agent.expect("an incomplete spawn has a launch choice");
+    let codex_daemon = crate::codex_launch::refresh_on_machine(
+        &client.runtime,
+        &child_device,
+        agent.kind(),
+        codex_daemon,
+    );
     // The start holds its profile from here, so a removal planned
     // meanwhile is refused, and one under way refuses it (B27).
     let agent = hold_start(client, &child_device, agent.with_choice(&reserved.launch))?;
@@ -1735,7 +2000,7 @@ fn spawn(
     // A device that stops answering partway leaves the spawn reserved and
     // resumable: the caller is told the device is unavailable, and the same
     // command continues once it answers again.
-    let (spawn_id, on_device) = (reserved.id.clone(), reserved.machine.is_some());
+    let spawn_id = reserved.id.clone();
     // A worktree spawn of a mission is judged against its project first.
     let placed = (|| -> Result<Value, String> {
         // A start stopped after the engine named its pane and before its
@@ -2036,6 +2301,7 @@ fn spawn(
                 authority,
                 actor,
                 Mutation::Advance {
+                    open_folder: opening.is_some(),
                     seed_tab,
                     id: reserved.id.clone(),
                     path: Some(checkout),
@@ -2125,7 +2391,9 @@ fn spawn(
                         &reserved.id,
                     )?;
                     return Err(identity_unavailable(
+                        client,
                         engine.as_ref(),
+                        &child_device,
                         &reserved.id,
                         pane,
                         name,
@@ -2186,7 +2454,9 @@ fn spawn(
             // starts no agent.
             let folder = reserved.path.as_deref().unwrap_or(repo);
             let check = || {
-                if unattended {
+                if let Some(bot) = bot_folder {
+                    bot.check()
+                } else if unattended || opening.is_some() {
                     folder_there(node.as_deref(), folder)
                 } else {
                     Ok(())
@@ -2452,17 +2722,14 @@ fn spawn(
             } else {
                 crate::address::scoped_pane_id(&child_device, pane)
             };
-            runtime
-                .lock()
-                .map_err(|_| "delivery_unavailable")?
-                .record_pane_launch(
-                    &pane_id,
-                    kind,
-                    name,
-                    &reserved.launch,
-                    reserved.started_profile.as_ref(),
-                    None,
-                );
+            lock(&runtime).record_pane_launch(
+                &pane_id,
+                kind,
+                name,
+                &reserved.launch,
+                reserved.started_profile.as_ref(),
+                None,
+            );
         }
         let native = match wait_native_identity(engine.as_ref(), pane, Some(name), kind, answer_by)
         {
@@ -2481,7 +2748,9 @@ fn spawn(
                     &reserved.id,
                 )?;
                 return Err(identity_unavailable(
+                    client,
                     engine.as_ref(),
+                    &child_device,
                     &reserved.id,
                     pane,
                     name,
@@ -2526,6 +2795,9 @@ fn spawn(
         .map_err(|_| "spawn_unavailable")?;
         let child_id = reserved.child.clone().ok_or("child_unavailable")?;
         publish_tokens(client, engine.as_ref(), &child_id)?;
+        if let Some(open) = &opening {
+            open.finish(pane, TARGET_CHECK_TIMEOUT)?;
+        }
         mutate(
             client,
             authority,
@@ -2559,10 +2831,10 @@ fn spawn(
             "component": "spawn", "kind": "spawn.unfinished", "spawn": spawn_id,
             "reason": reason,
         }));
-        if on_device {
-            device_unreachable(engine.as_ref(), &child_device, &spawn_id, reason)
-        } else {
+        if on_node {
             reason
+        } else {
+            device_unreachable(engine.as_ref(), &child_device, &spawn_id, reason)
         }
     })
 }
@@ -2657,10 +2929,7 @@ fn beside_target(
     // the terminal menu's Split right is (`Runtime::split_right_floor`); a
     // local caller's turn judges it again (`beside_pane`).
     if let Some(runtime) = client.runtime.upgrade()
-        && let Err(refusal) = runtime
-            .lock()
-            .map_err(|_| "delivery_unavailable")?
-            .split_right_floor(&actor.pane_id)
+        && let Err(refusal) = lock(&runtime).split_right_floor(&actor.pane_id)
     {
         return Err(refused(
             &crate::runtime::BesideRefusal::Floor(refusal).code("beside_"),
@@ -2995,10 +3264,7 @@ pub(crate) fn link_fork(
     name: &str,
 ) -> Result<(), String> {
     let runtime = context.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let (client, authority, actor) = runtime
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .coordination_fork_context(source)?;
+    let (client, authority, actor) = lock(&runtime).coordination_fork_context(source)?;
     let CoordinationContext {
         engine,
         host_scope,
@@ -3073,13 +3339,8 @@ fn own_automation_folder(client: &Client, task: Option<&super::SpawnTask>) -> Re
     else {
         return Ok(false);
     };
-    Ok(client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .automation_in_own_folder(id))
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    Ok(lock(&runtime).automation_in_own_folder(id))
 }
 
 /// Whether the existing worktree `existing` of `repo` is one this spawn
@@ -3141,12 +3402,57 @@ fn with_permission(
 /// the later one winning: Codex's `-c` configuration override.
 fn overridden_later(kind: &str, name: &str) -> bool {
     name == "-c"
-        && hide_agent_adapter::adapter(kind).and_then(|row| row.start)
+        && hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start)
             == Some(hide_agent_adapter::LaunchDialect::Codex)
 }
 
 #[cfg(test)]
 mod tests {
+    /// A start that panics lets the start line go: the next start takes it,
+    /// and whoever waits for the line is answered.
+    #[test]
+    fn a_start_after_one_that_panicked_takes_the_line() {
+        let _turn = crate::recover::lock(&super::SPAWN_TURN);
+        let ended = std::thread::spawn(|| {
+            let _line = super::hold_start_line("spawn-1");
+            panic!("a start panics");
+        })
+        .join();
+        assert!(ended.is_err());
+        assert_eq!(super::running(), None);
+        let line = super::StartLine::take();
+        assert!(line.is_ok(), "the line is free again");
+        drop(line);
+        super::wait_for_spawn_line();
+    }
+
+    /// A node's worker on a device starts only in a folder whose repository
+    /// Hide read there with the id of its node's repository; one with
+    /// another id or whose read failed is refused, and one not read yet is
+    /// told to try again (review S5).
+    #[test]
+    fn a_device_folder_is_judged_by_the_id_its_host_gives_its_repository() {
+        use crate::runtime::missions::FolderRead;
+        let verdict = |known: FolderRead| super::folder_verdict("/srv/lib", &known, "R_3");
+        assert_eq!(verdict(FolderRead::Id("R_3".into())), Ok(()));
+        let other = verdict(FolderRead::Id("R_9".into())).unwrap_err();
+        assert_eq!(
+            super::super::split_refusal(&other),
+            (
+                "mission_machine_no_repository",
+                Some("/srv/lib is a clone of another repository")
+            )
+        );
+        let failed = verdict(FolderRead::Failed("gh is not signed in".into())).unwrap_err();
+        assert_eq!(
+            super::super::split_refusal(&failed).1,
+            Some("/srv/lib: gh is not signed in")
+        );
+        assert_eq!(
+            verdict(FolderRead::Unread),
+            Err("mission_projects_loading".to_owned())
+        );
+    }
     /// The host's own git answering for real repositories on this machine.
     struct OwnHost(hide_host::serve::Env);
     impl crate::node_access::NodeLink for OwnHost {
@@ -3251,6 +3557,16 @@ mod tests {
         assert!(refused.contains(&wire(&other)), "{refused}");
         assert!(refused.contains(&wire(&project)), "{refused}");
         assert_eq!(destination(&wire(&other), &admission(false)), Ok(None));
+        // A node's repository that records no destination is judged the
+        // same way (review S5): another repository is refused, its own
+        // starts from the branch its folder has out.
+        let undestined = MissionAdmission {
+            destination: None,
+            ..admission(true)
+        };
+        let refused = destination(&wire(&other), &undestined).unwrap_err();
+        assert!(refused.starts_with("mission_other_repository"), "{refused}");
+        assert_eq!(destination(&wire(&project), &undestined), Ok(None));
         let elsewhere = MissionAdmission {
             project: None,
             ..admission(true)
@@ -3715,6 +4031,7 @@ mod tests {
                         origin: None,
                         project: None,
                         ended: false,
+                        ended_explicitly: false,
                         terminal_id: None,
                         forked: false,
                         successor: None,
@@ -3779,6 +4096,7 @@ mod tests {
                     &mut self.ledger,
                     &self.actor,
                     &Mutation::Advance {
+                        open_folder: false,
                         seed_tab: None,
                         id: reserved["id"].as_str().unwrap().into(),
                         path: Some("/fixture.worktrees/801".into()),
@@ -3953,6 +4271,7 @@ mod tests {
                 origin: None,
                 project: None,
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -4043,6 +4362,7 @@ mod tests {
                 &mut state,
                 &actor,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/fixture/topic".into()),
@@ -4069,6 +4389,7 @@ mod tests {
                 project: Some("/fixture/topic".into()),
                 actor: child_actor.clone(),
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,

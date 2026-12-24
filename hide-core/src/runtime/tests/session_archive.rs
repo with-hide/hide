@@ -19,10 +19,16 @@ fn session_of(pane: &str) -> String {
 fn ingest(runtime: &mut Runtime, present: &[&str], status: &[(&str, &str)]) {
     let mut payload = tree_payload(present, status);
     for agent in &mut payload.agents {
+        let session = session_of(agent.pane_id.as_deref().unwrap());
         agent.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
             kind: "id".into(),
-            value: session_of(agent.pane_id.as_deref().unwrap()),
+            value: session.clone(),
         });
+        agent.lineage_session = crate::engine::tokens::session_digest(&session);
+        agent.declared_parent_session = agent
+            .spawned_from_pane_id
+            .as_deref()
+            .and_then(|parent| crate::engine::tokens::session_digest(&session_of(parent)));
     }
     runtime.ingest_session_with_catalog(Ok(payload), Some(tree_catalog()));
     for row in &mut runtime.snapshot.navigator.agents {
@@ -250,6 +256,7 @@ fn register_root(runtime: &mut Runtime) {
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -281,7 +288,7 @@ fn desk_archive(runtime: &mut Runtime) -> Result<serde_json::Value, String> {
 fn desk_archives_a_working_session_without_the_archive_s_confirmation() {
     let mut runtime = archive_runtime(&[("w1:p3", "working")]);
     register_root(&mut runtime);
-    runtime.open_test_desk(8);
+    runtime.open_test_desk();
     assert_eq!(
         desk_archive(&mut runtime),
         Ok(serde_json::json!({"archived": "agent-1", "pane_id": "w1:p1"}))
@@ -504,7 +511,7 @@ fn a_delete_that_cannot_reach_the_record_keeps_the_row_and_one_that_does_removes
     );
     assert_eq!(
         runtime.snapshot.navigator.archived_sessions[0].phase,
-        "deleting"
+        crate::session_archive::ArchivedPhase::Deleting
     );
     assert!(runtime.ingest_archive_record_deleted(id.clone(), Ok(())));
     assert!(record(&runtime).is_none(), "gone once the save holds it");
@@ -558,6 +565,7 @@ fn with_registrations(runtime: &mut Runtime) -> String {
             project: None,
             actor: runtime.delivery_observations[pane].actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -817,6 +825,7 @@ fn a_status_check_waits_for_a_devices_session_to_load() {
             host_scope: None,
             floor: None,
             panes: Some(Default::default()),
+            shells: Default::default(),
         },
     );
     runtime.snapshot.status.remote.push(RemoteStatusSnapshot {
@@ -1009,4 +1018,44 @@ fn a_sleeping_child_is_archived_with_its_root_once_its_label_proves_the_conversa
         "Claude resumes by the id its record kept"
     );
     assert_eq!(saved.members.len(), 5);
+}
+
+#[test]
+fn the_archive_command_recognizes_a_path_kind_agents_own_conversation() {
+    let session_path = "/tmp/home/.omp/agent/sessions/--repo--/2026-12-07_omp-root.jsonl";
+    let mut runtime = tree_runtime(&[]);
+    ready_archive_protections(&mut runtime);
+    let mut payload = tree_payload(&["w1:p1"], &[]);
+    let root = &mut payload.agents[0];
+    root.agent = Some("omp".into());
+    root.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
+        kind: "path".into(),
+        value: session_path.into(),
+    });
+    root.lineage_session = crate::engine::tokens::session_digest(session_path);
+    root.facts = Some(crate::request_view::RowFacts {
+        native_session_id: Some("omp-root".into()),
+        native_reference: Some(crate::sidebar::SessionAgentSessionPayload {
+            kind: "path".into(),
+            value: session_path.into(),
+        }),
+        ..Default::default()
+    });
+    runtime.ingest_session_with_catalog(Ok(payload), Some(tree_catalog()));
+
+    let mut own = registered("w1:p1");
+    own.kind = "omp".into();
+    own.session = crate::engine::tokens::session_digest(session_path);
+    let mut other = own.clone();
+    other.session = crate::engine::tokens::session_digest(
+        "/tmp/home/.omp/agent/sessions/--repo--/2026-12-07_omp-other.jsonl",
+    );
+    assert_eq!(
+        runtime.archive_registered("agent-1", &other, false),
+        Err("agent_unavailable".to_owned())
+    );
+    assert_eq!(
+        runtime.archive_registered("agent-1", &own, false),
+        Ok(serde_json::json!({"archived": "agent-1", "pane_id": "w1:p1"}))
+    );
 }

@@ -22,6 +22,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use hide_platform::fs::Access;
+use hide_platform::fs::atomic::open_when_free;
+use hide_platform::fs::identity::{self, FileId, Stamp};
 use hide_platform::fs::lock::{Lock, Mode, Waited, lock_file};
 use serde::{Deserialize, Serialize};
 
@@ -73,25 +75,64 @@ impl Identity {
         let started = hide_platform::process::start_time(pid).ok()?;
         hide_platform::process::is_alive(pid).then_some(Self { pid, started })
     }
+}
 
-    /// Whether the process it names still runs.
-    pub fn runs(&self) -> bool {
-        hide_platform::process::is_alive(self.pid)
-            && hide_platform::process::start_time(self.pid).ok() == Some(self.started)
-    }
+/// Whether a process named by its [`Identity`] still runs, as every reader
+/// of a record asks it. A process this account may not read is `Unknown`,
+/// never `Gone`: a holder taken for gone is ended as lost and started again,
+/// which would make a second holder of a pane whose first still runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Liveness {
+    Runs,
+    /// Nothing runs under its pid, or something that started at another
+    /// time does.
+    Gone,
+    /// Neither could be told; why, in words for the operator.
+    Unknown(String),
 }
 
 impl Identity {
-    /// Whether the process it names is confirmed gone: nothing runs under
-    /// its pid, or something that started at another time does. A process
-    /// table that cannot be read says nothing, so it is not gone.
-    pub fn gone(&self) -> bool {
+    /// By its pid and start time: the judgment for any process a record
+    /// names. A pane's holder is judged by [`Self::judge_holder`].
+    pub fn judge(&self) -> Liveness {
         if !hide_platform::process::is_alive(self.pid) {
-            return true;
+            return Liveness::Gone;
         }
         match hide_platform::process::start_time(self.pid) {
-            Ok(started) => started != self.started,
-            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            Ok(started) if started == self.started => Liveness::Runs,
+            Ok(_) => Liveness::Gone,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Liveness::Gone,
+            Err(error) => {
+                Liveness::Unknown(format!("process {} cannot be read: {error}", self.pid))
+            }
+        }
+    }
+
+    /// A pane's holder, listening at `socket`: by its pid and start time,
+    /// and, when the system will not say, by its listener
+    /// ([`Liveness::or_listener`]).
+    pub fn judge_holder(&self, socket: &Path) -> Liveness {
+        self.judge().or_listener(socket)
+    }
+}
+
+impl Liveness {
+    /// What a pid that could not say is told by the lock of the listener at
+    /// `socket`, which a pane's holder takes before it binds and the system
+    /// releases when it ends (`hide_platform::ipc::listener_lives`). Held, a
+    /// listener lives at the pane's socket, and one at a time can; free, none
+    /// does, and a holder that has not bound yet loses the bind to any other
+    /// start, before it starts its program. Asking never makes a bind fail.
+    pub fn or_listener(self, socket: &Path) -> Self {
+        let Self::Unknown(why) = self else {
+            return self;
+        };
+        match hide_platform::ipc::listener_lives(socket) {
+            Ok(true) => Self::Runs,
+            Ok(false) => Self::Gone,
+            Err(error) => Self::Unknown(format!(
+                "its holder's {why}, and its listener's lock cannot be read: {error}"
+            )),
         }
     }
 }
@@ -311,14 +352,40 @@ pub fn check_pane(pane: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The record at `path`; `None` when there is no file.
+/// What one record file held at the instant its open handle was read:
+/// its filesystem identity and stamp paired with the parsed record or why it
+/// could not be read.
+pub struct StampedRead {
+    pub id: FileId,
+    pub stamp: Stamp,
+    pub read: Result<PaneRecord, Unreadable>,
+}
+
+/// The record at `path`; `None` when there is no file. One another program
+/// on Windows holds without sharing it, an antivirus's scan, is waited for
+/// as its write waits (`hide_platform::fs::atomic`).
 pub fn read(path: &Path) -> Result<Option<PaneRecord>, Unreadable> {
-    let bytes = match read_bounded(path) {
-        Ok(bytes) => bytes,
-        Err(Unreadable::Io(error)) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let mut file = match open_when_free(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Unreadable::Io(error)),
     };
+    let bytes = read_bounded_file(&mut file, path)?;
     parse(&bytes).map(Some)
+}
+
+/// Reads the record at `path` together with the identity and stamp of the
+/// exact open file read; `None` when no file exists there.
+pub fn read_stamped(path: &Path) -> Result<Option<StampedRead>, Unreadable> {
+    let mut file = match open_when_free(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Unreadable::Io(error)),
+    };
+    let id = identity::file_id_of(&file).map_err(Unreadable::Io)?;
+    let stamp = identity::stamp_of(&file).map_err(Unreadable::Io)?;
+    let read = read_bounded_file(&mut file, path).and_then(|bytes| parse(&bytes));
+    Ok(Some(StampedRead { id, stamp, read }))
 }
 
 /// A record from its bytes.
@@ -354,40 +421,51 @@ pub fn parse(bytes: &[u8]) -> Result<PaneRecord, Unreadable> {
     Ok(record)
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, Unreadable> {
+fn read_bounded_file(file: &mut std::fs::File, path: &Path) -> Result<Vec<u8>, Unreadable> {
     use std::io::Read;
-    let file = std::fs::File::open(path).map_err(Unreadable::Io)?;
     let mut bytes = Vec::new();
     file.take(MAX_RECORD as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(Unreadable::Io)?;
     if bytes.len() > MAX_RECORD {
-        let length = std::fs::metadata(path).map_or(bytes.len() as u64, |meta| meta.len());
+        let length = file
+            .metadata()
+            .or_else(|_| std::fs::metadata(path))
+            .map_or(bytes.len() as u64, |meta| meta.len());
         return Err(Unreadable::TooLarge(length));
     }
     Ok(bytes)
 }
 
 /// Replaces the record at `path` whole, private to this account. The caller
-/// holds the records' lock.
-pub fn write(path: &Path, record: &PaneRecord) -> io::Result<()> {
-    let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
+/// holds the records' lock. A failure says whether the record is as it was
+/// ([`WriteError::BeforeReplace`]: nothing of this write landed) or may have
+/// been replaced.
+pub fn write(path: &Path, record: &PaneRecord) -> Result<(), WriteError> {
+    let before = |source| WriteError::BeforeReplace {
+        source,
+        cleanup: None,
+    };
+    let bytes = serde_json::to_vec(record).map_err(|error| before(io::Error::other(error)))?;
     if bytes.len() > MAX_RECORD {
-        return Err(io::Error::new(
+        return Err(before(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
                 "a record of {} bytes is more than {MAX_RECORD}",
                 bytes.len()
             ),
-        ));
+        )));
     }
-    hide_platform::fs::atomic::write_file(
+    hide_platform::fs::atomic::write_file_phased(
         path,
         &bytes,
         hide_platform::fs::atomic::WriteOptions::UntilReboot(Access::Private),
     )
     .map(|_| ())
 }
+
+/// Why [`write`] failed, and whether the record may have changed.
+pub use hide_platform::fs::atomic::DurableWriteError as WriteError;
 
 /// Takes the records' lock at `path`, waiting up to `wait`; `None` when
 /// someone held it all that time.
@@ -479,6 +557,37 @@ mod tests {
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(value["format"], 1);
         assert!(value.get("reservation").is_none());
+    }
+
+    /// Another program on Windows holds the record without sharing it, as an
+    /// antivirus does while it scans: both reads wait for it as a write does,
+    /// rather than failing a start at once (with-hide/hide#3847).
+    #[cfg(windows)]
+    #[test]
+    #[allow(clippy::disallowed_methods)] // the hold plays another program, whose release has no event
+    fn a_held_record_is_read_once_its_holder_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("p.json");
+        std::fs::write(&path, serde_json::to_vec(&record()).unwrap()).unwrap();
+        let held = || {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100)); // wait-ok: the read under test to meet the hold and begin its own wait, which says nothing
+                drop(file);
+            })
+        };
+        let holder = held();
+        assert_eq!(read(&path).unwrap(), Some(record()));
+        holder.join().unwrap();
+        let holder = held();
+        let stamped = read_stamped(&path).unwrap().unwrap();
+        assert_eq!(stamped.read.unwrap(), record());
+        holder.join().unwrap();
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 import type { BrowserRect } from "../../../web/src/host";
 import { readDisplayPreferences, type DisplayPreferences } from "../../../web/src/displayPreferences";
-import type { RemotePlace, RemoteWork, RemoteWorkResult, ShownGuestPane } from "../../../web/src/remoteView";
+import { OWN_LINE_KINDS, type OwnLine, type RemotePlace, type RemoteWork, type RemoteWorkResult, type ShownGuestPane } from "../../../web/src/remoteView";
 
 /** The page's own scheme: `hide-remote://<device>/`, one origin per machine. */
 export const REMOTE_SCHEME = "hide-remote";
@@ -128,6 +128,12 @@ function parseWork(value: unknown): RemoteWork | undefined {
     // A show with a request is answered by the page (D-55); one without is shown as before.
     if (!named(work.pane) || (work.request !== undefined && !named(work.request, 128))) return undefined;
     return work.request === undefined ? { op: "show", pane: work.pane } : { op: "show", pane: work.pane, request: work.request };
+  }
+  if (work.op === "open") {
+    // A line of that computer's 내 차례 its notice named: its kind and the id it goes by there.
+    const line = work.line as Record<string, unknown> | null | undefined;
+    if (typeof line !== "object" || line === null || !OWN_LINE_KINDS.some((kind) => kind === line.kind) || !named(line.id, 256)) return undefined;
+    return { op: "open", line: { kind: line.kind as OwnLine["kind"], id: line.id } };
   }
   if (work.op !== "start") return undefined;
   const place = parsePlace(work.place);

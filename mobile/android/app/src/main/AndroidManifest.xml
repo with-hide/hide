@@ -5,6 +5,24 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Asked only when the person turns notifications on (HidePushPlugin), on Android 13 and later. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Asked only on the first 🎤 or talk press in a bot's box (HideSpeechPlugin): only the words reach the computer; the
+         phone's own recognizer hears the sound, or the phone's recognition service where it has none. A phone without a
+         microphone still installs the app, whose box then says it cannot dictate. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Android 11 and later show an app only the services it names: the phone's speech recognition and its voice, and the
+         browsers whose tab opens a web page over the app (HideApp.openWeb). -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
     <!-- No library may add the advertising id permission: the app shows no ads and tracks no one. -->
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
 
@@ -59,6 +77,18 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- The browser whose tab covers the app binds it, which keeps the app running under the tab (WebTab): exported,
+             since the browser is another app, and with nothing to call. -->
+        <service
+            android:name=".WebTabService"
+            android:exported="true"
+            tools:ignore="ExportedService" />
+
+        <!-- Google's code scanner draws its screen from a Play services module: Play fetches it with an install from the
+             store, before the first scan; HideScannerPlugin asks for it at start for every other install. The release
+             check refuses a bundle without it. -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
 
         <!-- No token is made before the person turns notifications on for a computer (HidePushPlugin.enable). -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />

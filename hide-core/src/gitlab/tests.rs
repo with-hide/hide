@@ -40,7 +40,7 @@ const NOW: u64 = 1_795_400_000_000;
 
 /// Where the PR list places each pull request (`board::project`), or `None`
 /// when the list leaves it out.
-fn places(pulls: &[PullRequestSnapshot]) -> HashMap<u32, (&'static str, &'static str)> {
+fn places(pulls: &[PullRequestSnapshot]) -> HashMap<u32, (board::PrGroupId, board::PrReasonKind)> {
     let mut workspace = crate::workspace::inspect_temporary(
         "/fixture/app",
         "device",
@@ -63,7 +63,7 @@ struct Scene {
     state: PrState,
     merge: MergeState,
     /// The list's group and reason; `None` when the list leaves it out.
-    place: Option<(&'static str, &'static str)>,
+    place: Option<(board::PrGroupId, board::PrReasonKind)>,
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Passing,
             state: PrState::Mergeable,
             merge: Clean,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
         // Failed, in a project that does not require the pipeline to pass:
         // gitlab.com says MERGEABLE, which is not a pass.
@@ -88,7 +88,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Failed,
             state: PrState::Failed,
             merge: Unstable,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
         // A job allowed to fail: the pipeline passed with warnings.
         Scene {
@@ -97,7 +97,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Passing,
             state: PrState::Mergeable,
             merge: Clean,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
         // A manual job the pipeline waits on: nothing runs, nothing passed.
         Scene {
@@ -106,7 +106,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Pending,
             state: PrState::Pending,
             merge: Unstable,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
         // Cancelled, in a project that does not require the pipeline to pass.
         Scene {
@@ -115,7 +115,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Failed,
             state: PrState::Failed,
             merge: Unstable,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
         // No pipeline at all.
         Scene {
@@ -124,7 +124,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::None,
             state: PrState::Pending,
             merge: Clean,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
         // `[skip ci]`: a pipeline that ran nothing.
         Scene {
@@ -133,7 +133,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::None,
             state: PrState::Pending,
             merge: Clean,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
         // Closed: never listed.
         Scene {
@@ -151,7 +151,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Unknown,
             state: PrState::Merged,
             merge: Unknown,
-            place: Some(("merged", "merged")),
+            place: Some((board::PrGroupId::Merged, board::PrReasonKind::Merged)),
         },
         // A draft, whatever its pipeline says.
         Scene {
@@ -160,7 +160,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Passing,
             state: PrState::Draft,
             merge: Draft,
-            place: Some(("drafts", "draft")),
+            place: Some((board::PrGroupId::Drafts, board::PrReasonKind::Draft)),
         },
         // Passed, with no approval and none required.
         Scene {
@@ -169,7 +169,7 @@ fn every_scene_of_the_test_project_reads_as_its_scene() {
             checks: C::Passing,
             state: PrState::Mergeable,
             merge: Clean,
-            place: Some(("needs_you", "merge")),
+            place: Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge)),
         },
     ];
     let listed = listed(SCENES);
@@ -217,7 +217,7 @@ fn a_merge_request_read_right_after_a_push_is_placed_by_its_checked_status() {
     );
     assert_eq!(
         places(&listed.pull_requests).get(&35).copied(),
-        Some(("needs_you", "merge"))
+        Some((board::PrGroupId::NeedsYou, board::PrReasonKind::Merge))
     );
 }
 
@@ -335,7 +335,7 @@ fn a_review_asked_of_the_signed_in_account_is_a_review_it_owes() {
     assert_eq!(request.work.asked_of_me, ReviewAsk::Direct);
     assert_eq!(
         places(&asked.pull_requests).get(&4429),
-        Some(&("needs_you", "review"))
+        Some(&(board::PrGroupId::NeedsYou, board::PrReasonKind::Review))
     );
     let approved = as_viewer("member-4");
     assert_eq!(pull(&approved, 4429).work.asked_of_me, ReviewAsk::None);
@@ -441,7 +441,10 @@ fn a_change_request_on_my_own_merge_request_blocks_it() {
         pull.work.mine = Some(pull.work.author.as_deref() == Some("member-5"));
     }
     let placed = places(&listed.pull_requests);
-    assert_eq!(placed.get(&4429), Some(&("blocked", "changes")));
+    assert_eq!(
+        placed.get(&4429),
+        Some(&(board::PrGroupId::Blocked, board::PrReasonKind::Changes))
+    );
 }
 
 #[test]
@@ -627,7 +630,7 @@ fn a_card_field_gitlab_com_refused_is_unread_not_empty() {
     );
     let card = parse_card(&body).unwrap();
     assert_eq!(card.body, None);
-    assert_eq!(card.failed, ["body"]);
+    assert_eq!(card.failed, [crate::model::PrCardPart::Body]);
     assert!(card.files.is_some());
 
     let note = card_with(
@@ -635,7 +638,10 @@ fn a_card_field_gitlab_com_refused_is_unread_not_empty() {
         serde_json::json!([{"message": "x", "path": ["project", "mergeRequest", "discussions", "nodes", 0, "notes"]}]),
     );
     let card = parse_card(&note).unwrap();
-    assert_eq!((card.threads, card.failed), (None, vec!["threads"]));
+    assert_eq!(
+        (card.threads, card.failed),
+        (None, vec![crate::model::PrCardPart::Threads])
+    );
 
     let unplaced = card_with(|_| {}, serde_json::json!([{"message": "Timeout"}]));
     assert!(parse_card(&unplaced).is_err());
@@ -654,7 +660,7 @@ fn open_discussions_past_the_page_say_the_threads_were_not_read_whole() {
     );
     let card = parse_card(&cut).unwrap();
     assert_eq!(card.threads, Some(Vec::new()));
-    assert_eq!(card.failed, ["threads"]);
+    assert_eq!(card.failed, [crate::model::PrCardPart::Threads]);
 }
 
 #[test]
@@ -728,6 +734,41 @@ fn gitlab_com_names_and_addresses_round_trip_and_refuse_a_credential() {
         "https://gitlab.com/group/sub/project/-/commit/abc"
     );
     assert_eq!(unit.repository("group/project"), None);
+    assert_eq!(
+        unit.issue_url(&repository, 7),
+        "https://gitlab.com/group/sub/project/-/issues/7"
+    );
+    assert_eq!(unit.issue_label(7), "#7");
+    assert_eq!(
+        unit.issue_at("https://gitlab.com/group/sub/project/-/issues/7#note_1"),
+        Some((repository.clone(), 7))
+    );
+    assert_eq!(
+        unit.issue_at("https://gitlab.example.com/group/project/-/issues/7"),
+        None
+    );
+}
+
+/// An issue's address is read by the host that serves it, and a
+/// self-managed GitLab server, which no registered unit reads, by none.
+#[test]
+fn the_registry_reads_an_issue_address_by_its_host_alone() {
+    let hosts = crate::code_host::CodeHosts::STANDARD;
+    let named = |url: &str| {
+        hosts
+            .issue_at(url)
+            .map(|(host, repository, number)| (host.key(), host.stored_name(&repository), number))
+    };
+    assert_eq!(
+        named("https://gitlab.com/acme/billing/-/issues/7"),
+        Some(("gitlab", "gitlab.com/acme/billing".to_owned(), 7))
+    );
+    assert_eq!(
+        named("https://github.com/acme/app/issues/12"),
+        Some(("github", "acme/app".to_owned(), 12))
+    );
+    assert_eq!(named("https://git.acme.dev/acme/app/-/issues/3"), None);
+    assert_eq!(named("https://github.com/acme/app/pull/12"), None);
 }
 
 /// The registry gives a gitlab.com remote to gitlab.com's unit, never to

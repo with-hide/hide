@@ -334,7 +334,10 @@ fn a_child_whose_terminal_failed_to_restore_rests_and_never_blocks_its_parents_c
         .clone();
     assert_eq!(child.mark, crate::agent_state::RowMark::Quiet);
     assert_eq!(child.status_code, crate::model::AgentStatusCode::Idle);
-    assert_eq!(child.state.subtree, "quiet");
+    assert_eq!(
+        child.state.subtree,
+        crate::agent_state::turn::SubtreeState::Quiet
+    );
     assert!(!child.requires_close_status_check && !child.requires_close_confirmation);
 
     let close = &runtime.snapshot().navigator.agent_scope.closes["w1:p1"];
@@ -350,7 +353,7 @@ fn a_child_whose_terminal_failed_to_restore_rests_and_never_blocks_its_parents_c
             .iter()
             .find(|row| row.pane_id == "w1:p3")
             .map(|row| row.state),
-        Some("quiet")
+        Some(crate::agent_state::turn::SubtreeState::Quiet)
     );
 
     close_tree(

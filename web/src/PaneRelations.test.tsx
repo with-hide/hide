@@ -81,7 +81,7 @@ it("offers what the core now says about the pane while the menu is open", async 
   const menu = await openMenu(row({ fork: { available: false, reason: "no_conversation" } }), "Agent two");
   const fork = () => document.querySelector('[data-menu-group="fork"]');
   expect(fork()?.hasAttribute("data-disabled")).toBe(true);
-  await menu.render(row({ fork: { available: true } }), "Agent two");
+  await menu.render(row({ fork: { available: true, reason: null } }), "Agent two");
   expect(fork()?.hasAttribute("data-disabled")).toBe(false);
   await menu.unmount();
 });

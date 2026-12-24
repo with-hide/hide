@@ -25,7 +25,8 @@ import { releaseNotesUrl } from "../updates";
 import { chooseUpdateHistoryVersion, closeUpdateHistory, openUpdateHistory, saveWhatsNew, useUpdateHistory, useWhatsNewState } from "../whatsNew";
 import type { Actions } from "../actions";
 import { cn } from "../lib/utils";
-import { SETTINGS_GROUPS, type SettingsTab } from "../settings";
+import { settingsGroups, type SettingsTab } from "../settings";
+import { useAskHotkey } from "../askHotkey";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./ui/dialog";
@@ -56,9 +57,12 @@ function Drawing({ drawing, playing }: { drawing: string; playing: boolean }) {
   return isMove(drawing) ? <PracticePreview kind={drawing} playing={playing} large /> : null;
 }
 const chapterKnown = (id: string | null): id is string => id !== null && CHAPTERS.some((chapter) => chapter.id === id);
-/** A Settings page a highlight names that this app has; a feature a chapter teaches offers 체험하기 instead. */
-const settingsPage = (row: { chapter: string | null; settings: string | null }): SettingsTab | null =>
-  chapterKnown(row.chapter) || row.settings === null ? null : (SETTINGS_GROUPS.flatMap((group) => group.tabs).find((tab) => tab === row.settings) ?? null);
+/**
+ * A Settings page a highlight names that this app has, Labs only where Settings lists it (`settingsGroups`); a feature
+ * a chapter teaches offers 체험하기 instead.
+ */
+const settingsPage = (row: { chapter: string | null; settings: string | null }, labs: boolean): SettingsTab | null =>
+  chapterKnown(row.chapter) || row.settings === null ? null : (settingsGroups(labs).flatMap((group) => group.tabs).find((tab) => tab === row.settings) ?? null);
 
 /** A drawing or chapter the release names that this app does not have: shown without it, and noted for the log (B14). */
 function noteMissing(highlight: { drawing: string; chapter: string | null }): void {
@@ -189,6 +193,7 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
 }) {
   const { t } = useInterfaceTranslation();
   const count = useChangeCount();
+  const labs = useAskHotkey() !== null;
   const [chosen, setChosen] = useState(0);
   const [advancing, setAdvancing] = useState(auto && offer.highlights.length > 1);
   const [more, setMore] = useState(openMore);
@@ -228,7 +233,7 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
           {offer.highlights.map((row, at) => {
             const words = inLanguage(row.text, language);
             const tryable = chapterKnown(row.chapter);
-            const page = settingsPage(row);
+            const page = settingsPage(row, labs);
             return (
               <li key={`${row.version}-${at}`} className={cn("flex flex-col rounded-md", at === chosen && "bg-accent")}>
                 <RowButton
@@ -308,6 +313,7 @@ export function UpdateHistoryBody({ rows, appVersion, chosen, language, onChoose
 }) {
   const { t } = useInterfaceTranslation();
   const count = useChangeCount();
+  const labs = useAskHotkey() !== null;
   const list = useRef<(HTMLButtonElement | null)[]>([]);
   const entry = rows.find((row) => row.version === chosen) ?? rows[0] ?? null;
   const at = entry ? rows.indexOf(entry) : -1;
@@ -376,7 +382,7 @@ export function UpdateHistoryBody({ rows, appVersion, chosen, language, onChoose
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-picker-popover),1fr))] gap-md">
               {entry.highlights.map((row, index) => {
                 const words = inLanguage(row.text, language);
-                const page = settingsPage(row);
+                const page = settingsPage(row, labs);
                 return (
                   <li key={index} className="flex flex-col overflow-hidden rounded-lg border border-border" data-update-history-feature={index}>
                     {isDrawing(row.drawing) ? <StageFrame name={row.drawing} fit="card"><Drawing drawing={row.drawing} playing /></StageFrame> : null}

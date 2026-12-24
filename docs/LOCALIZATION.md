@@ -43,7 +43,7 @@ Text that a helper composes outside a render uses the `translate` function of `c
 A module the desktop host imports (`host.ts` and everything it reaches) stays free of the translator and names a label by key, as `revealExternal.ts` does.
 Where `UI_BEHAVIOR.md` quotes shipped Korean wording (`요청`, `정리`, `맡기기`), that is the Korean catalog text; English and the other languages read their own catalog entries.
 The core sends a code, never an English sentence, for what the screen words: an agent's `status_code` (`working`, `question`, `sleep_failed`, ...) is named by `agents.status.*` through `statusText` in `web/src/agentStatus.ts`, why Hide put it to sleep (`sleep.cause`, `memory_pressure`) by `agents.sleepCause.*` in `markWords` and `sleepingCaption`, a GitHub `failure_category` by `issueSettings.gh*`, and the machine the core runs on as a device row with no `label` and its system in `host.platform`, which every shell words as This Mac, This PC or This computer (`systemMachineKey` in `web/src/screenMachine.ts`), the phone's start sheet included, which reads a null `place` as Home and a null `device_label` as that machine, named from the catalog's `core_platform`.
-A delivery notice for a person is a `HumanNoticeKind` plus the names it concerns: the phone words it from its state key (`mobile.notice.*`, relayed to the service worker with the other notification words), while the engine's own notification, which has no translating screen, shows the English title and body whose tail names the `hide letter show` command.
+A notice is a line of 내 차례 worded from its codes (`status_code`, `kind`, `subject`) by the window or the phone, and a batch from its count and first line (`firstRun.notice.batch*`, `mobile.notice.batch*`, relayed to the service worker with the other notification words).
 Where the core still sends a sentence as data (a `reason` or `message` in a snapshot), the client does not translate it; each such family stays a boundary until it is converted to a code the catalogs can name, and a family's conversion removes its English from the wire in the same change.
 A failure the core publishes as `last_error` is worded by its `kind` through `coreErrorText` in `web/src/coreError.ts`, with the catalog sentences in `web/src/i18n/resources/coreErrors.ts`; the same module words this machine's `status.herdr.state` and a device's `RemoteStatus.state`, and `web/src/startReason.ts` words the codes an agent start's reason carries.
 The `message` beside a kind, the engine status's `message` and a device's `message` are diagnostic detail (the engine's answer, a socket path, an io error): the store's diagnostics, Settings' Recent list and the core's `error.reported` log keep them, the About tab's details show them untranslated, and no other screen draws them (design principle 13).
@@ -76,7 +76,7 @@ The phone's own settings sheet can override all of that with an explicit languag
 `web/src/i18n/translator.tsx` holds the translator both pages share, so the phone bundle does not read the shell store through it.
 Failures and refusals the phone keeps in its store are a key and its values, translated where they render, so a shown line follows a language change.
 A push notification is composed on the phone, not by the daemon: the payload carries the agent's title and place (user data) and the state (`needs_you` or `done`), and the service worker joins the state's word with the place.
-The page hands the worker the two words (`mobile.group.needs_you`, `mobile.group.done`) in the language in effect on load, on every language change and after a subscription is made, and the worker keeps them in the Cache API so a closed app still notifies in the right language.
+The page hands the worker the two words (`taskLens.group.needs_you`, `taskLens.group.done`, the list's own group names) in the language in effect on load, on every language change and after a subscription is made, and the worker keeps them in the Cache API so a closed app still notifies in the right language.
 A subscription made before the words were ever stored shows the place alone rather than an invented English word.
 The sentence a human-delivery notice carries is composed by the core in English and rides along as the place, untranslated, like the other core-sent text below.
 Hide AI is a closed-window reader in the core: what it writes for a person (agent labels and their missed work, pull request summaries, Memory cards and their re-verification and promotion reasons) is in the core's explicit choice, else the language `hide_platform::host::primary_language` names for the core's machine, resolved by `InterfaceLanguage::from_system` with the shell's rules, else English (`Runtime::output_language`).
@@ -119,6 +119,9 @@ One row is one thing the screen names. A word in the last column is not used for
 | A machine that runs panes | device | 기기 | デバイス | 设备 | 디바이스, 장치, マシン (the platform names `This Mac`, `This PC` and `This computer` stay as `common.*` says; Korean writes `Mac` in Latin letters) |
 | One terminal of a tab | pane | 터미널 (`pane` only in `pane ID` and commands) | ペイン | 窗格 | 페인, pane in a sentence, 패널, 面板 |
 | A project's folder on a device | checkout | 체크아웃 | チェックアウト | 检出目录 | checkout, 작업 폴더 |
+| Speaking into a message box to fill it with text (`voice.*`) | dictate | 말로 쓰기 | 音声入力 | 语音输入 | 음성 입력 for the button, 받아쓰기 for the action, voice typing |
+| The speech model dictation downloads | speech model | 받아쓰기 모델 | 音声認識モデル | 语音识别模型 | Whisper in screen text, 음성 모델 |
+| Speaking with a bot: each pause sent, the answer read aloud (`voice.talk.*`) | talk mode | 대화모드 | 会話モード | 对话模式 | 음성 대화, 보이스 모드, voice mode |
 | The engine's workspace | workspace | 작업공간 (the tab named `Workspace` keeps its name) | ワークスペース | 工作区 | 워크스페이스 |
 | Git worktree | worktree | 워크트리 | ワークツリー | 工作树 | worktree |
 | An agent started by another | child agent | 자식 에이전트 (count: 개) | 子エージェント | 子智能体 | 하위, 형제 as a heading |
@@ -152,11 +155,12 @@ One row is one thing the screen names. A word in the last column is not used for
 | Put a suggestion aside for now; it can rise once more | skip | 넘어가기 | スキップ | 跳过 | Don't do this, 안 함, しない, 不处理 for a suggestion |
 | Where Hide AI reads its signals, in ⚙ | where to read | 읽을 곳 | 読む場所 | 读取哪里 | one switch per signal |
 | A point where an agent lost time though nothing failed, and its four kinds | thing to improve: No doc, Searched again, Wrong guess, Tool or setting | 개선할 점: 문서 없음, 다시 찾음, 잘못 짐작, 도구·설정 불편 | 改善点: ドキュメントなし, 再検索, 推測ミス, ツール・設定の不便 | 可改进之处: 缺少文档, 重复查找, 猜错了, 工具或设置不便 | 문제, 실패 for a point (nothing failed) |
-| A bot's two modes: only the work it started, or the operator's work too | Own space, Full | 봇 공간, 전체 | ボット空間, すべて | 机器人空间, 全部 | 자기 공간, 自分の空間, 自己的空间 |
+| A connection for talking to one Hide bot | Bot connection | 봇 연결 | ボット接続 | 机器人连接 | 봇 공간, own space, 모드 (the modes are gone) |
 | Agent family names | Claude Code, Codex, Grok, Pi, omp, Antigravity | as written | as written | as written | 代理 for an agent in zh |
 | Reasoning level | effort | effort | effort | effort | translated |
 | The bot built into Hide (code: Desk) | Hide Bot | Hide Bot | Hide Bot | Hide Bot | Desk, 데스크 for the bot (the room's `데스크` of views keeps its word) |
 | One post to Hide Bot and its replies | thread | 스레드 | スレッド | 话题 | 대화 for a Hide Bot thread, 线程 |
+| Where a bot's conversation starts over (`새 주제로 시작`) | new topic | 새 주제 | 新しい話題 | 新主题 | 话题 (zh names a thread so), 새 대화 |
 
 Words that stay in English on purpose: `core`, `stack`, `effort`, `Conductor`, `Hide AI`, `Hide Bot`, `Memory` (tab name), `Factory`.
 

@@ -72,6 +72,8 @@
       "title": "The desktop app and device helper bundles",
       "code": [
         "desktop/scripts/package.mjs",
+        "contracts/agent-desktop.json",
+        "desktop/scripts/agent-desktop.mjs",
         "desktop/scripts/device-helpers.mjs",
         "desktop/src/main/",
         "contracts/device-kits.json",
@@ -90,11 +92,13 @@
         "desktop/resources/entitlements/",
         ".github/workflows/release-candidate.yml",
         "scripts/release-candidate.mjs",
-        "scripts/check-release-assets.mjs"
+        "scripts/check-release-assets.mjs",
+        "scripts/update-signature.mjs"
       ],
       "sections": [
         "Developer ID signing",
         "Unsigned release candidates",
+        "Update signatures",
         "Release asset gate"
       ]
     },
@@ -145,6 +149,20 @@
       ],
       "sections": [
         "The Android app"
+      ]
+    },
+    {
+      "name": "voice",
+      "title": "The speech engine's native build",
+      "code": [
+        "hide-voice/Cargo.toml",
+        "hide-voice/build.rs",
+        "vendor/whisper-rs-sys/",
+        ".github/workflows/voice-engine.yml"
+      ],
+      "sections": [
+        "What a build machine needs for dictation",
+        "A build any processor of its kind runs"
       ]
     }
   ]

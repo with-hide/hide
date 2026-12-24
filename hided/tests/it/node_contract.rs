@@ -87,6 +87,7 @@ struct Events {
     heard: std::sync::Mutex<Vec<NodeEvent>>,
     arrived: std::sync::Condvar,
     closed: std::sync::Mutex<Vec<String>>,
+    closing: std::sync::Condvar,
 }
 
 impl Events {
@@ -98,6 +99,16 @@ impl Events {
             .wait_timeout_while(heard, TIMEOUT, |heard| !done(heard))
             .unwrap();
         heard.clone()
+    }
+
+    /// The nodes whose link was told closed, once one was or the bound ends.
+    fn closed_heard(&self) -> Vec<String> {
+        let closed = self.closed.lock().unwrap();
+        let (closed, _) = self
+            .closing
+            .wait_timeout_while(closed, TIMEOUT, |closed| closed.is_empty())
+            .unwrap();
+        closed.clone()
     }
 }
 
@@ -156,6 +167,7 @@ impl hide_node::ssh::PaneEvents for Events {
 
     fn closed(&self, node: &str, _link: &hide_node::ssh::RemoteHost) {
         self.closed.lock().unwrap().push(node.to_owned());
+        self.closing.notify_all();
     }
 }
 
@@ -870,6 +882,7 @@ fn contract(link: &dyn NodeLink, project: &Path) -> Vec<Value> {
             base_override: None,
             remote_default: None,
             reuse_unchanged: false,
+            remeasure: Vec::new(),
         },
         Call::HookDiagnosis,
         Call::OwedConfirmations {
@@ -1709,7 +1722,9 @@ fn a_device_s_pane_socket_lives_with_its_link() {
         !socket.exists(),
         "the node kept its socket after its link closed"
     );
-    assert_eq!(*device.events.closed.lock().unwrap(), ["contract-node"]);
+    // The node takes its socket away as its link ends, before this side has
+    // read that end and told the pane events.
+    assert_eq!(device.events.closed_heard(), ["contract-node"]);
 }
 
 /// One credential request for `pane_id`.

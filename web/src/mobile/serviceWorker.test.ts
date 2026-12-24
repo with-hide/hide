@@ -94,6 +94,19 @@ it("words a mission node raised to the operator as 확인 필요, its title and 
   expect(phone.shown.map(({ body }) => body)).toEqual(["확인 필요 · device-row-simple · 일꾼 끝남, 일 남음 · project", "질문 · device-row-simple · project"]);
 });
 
+it("words a parent that rests without answering its child's question by the child's title, in the words the page posted", async () => {
+  const phone = phoneWorker();
+  const subject = { cause: "child_unanswered", child: "m5-removal-verify" };
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문", subject_child_unanswered: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하게 하기" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject, place: "project" });
+  // Words cached by a page from before the cause keep the row's own sentence.
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject, place: "project" });
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문", subject_child_unanswered: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하게 하기", subject_child_unanswered_here: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하기" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject: { ...subject, answer_here: true }, place: "project" });
+  expect(phone.shown.map(({ body }) => body)).toEqual(["질문 · 답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하게 하기 · project", "질문 · 검증 2라운드와 병합이 아직 남았습니다 · project", "질문 · 답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하기 · project"]);
+});
+
 it("words an unconfirmed brief by which input it was and whether its composer held it", async () => {
   const phone = phoneWorker();
   await phone.words({ needs_you: "내 차례", done: "읽을 것", status_idle: "대기", subject_input_unconfirmed_brief: "브리프 확인 안 됨", subject_input_unconfirmed_letter: "편지 확인 안 됨", subject_input_unconfirmed_brief_held: "브리프 못 받음", subject_input_unconfirmed_letter_held: "편지 못 받음" });
@@ -108,6 +121,14 @@ it("words a person's turn as 사람 차례, its kind, where and the device it wa
   await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "Sign in", subject: { cause: "human_turn", id: "a.1", kind: "auth", place: "github.com/login", device: "mini" }, place: "project" });
   await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "Allow", subject: { cause: "human_turn", id: "a.2", kind: "permission", place: "System Settings > Camera" }, place: "project" });
   expect(phone.shown.map(({ body }) => body)).toEqual(["사람 차례 · 인증 · github.com/login · mini · project", "사람 차례 · 허용 · System Settings > Camera · project"]);
+});
+
+it("words a stop on a screen only a person ends by what stopped it, never by the turn before's sentence", async () => {
+  const phone = phoneWorker();
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_approval: "허용", subject_screen_another_account: "다른 계정 세션이라 멈췄어요", subject_screen_usage_limit: "사용 한도에 닿았어요" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "approval", detail: null, subject: { cause: "screen", asks: "another_account" }, place: "project" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "approval", detail: "Earlier turn's line", subject: { cause: "screen", asks: "usage_limit" }, place: "project" });
+  expect(phone.shown.map(({ body }) => body)).toEqual(["허용 · 다른 계정 세션이라 멈췄어요 · project", "허용 · 사용 한도에 닿았어요 · project"]);
 });
 
 it("leads with the status word with no detail too, and works with older payloads and cached page words", async () => {
@@ -134,6 +155,23 @@ it("words a new phone paired with a computer, under that computer's name", async
   await phone.words({ needs_you: "내 차례", done: "읽을 것" });
   await phone.push({ title: "build-box", state: "phone_paired", detail: "Pixel 9", place: "", tag: "|" });
   expect(phone.shown.map(({ title, body }) => `${title}: ${body}`)).toEqual(["build-box: 새 폰이 연결됐어요 · Pixel 9", "build-box: Pixel 9"]);
+});
+
+// mission-126: lines that enter 내 차례 within one window are one notice, worded by the page's batch words with its count and
+// first line; a page from before them words it as its first line, and a single line keeps its own words.
+it("words several lines at once as one notice of 내 차례 with its count and first line", async () => {
+  const phone = phoneWorker();
+  const batch = { title: "Add a dark mode switch", state: "needs_you", status_code: "question", detail: "배포할 환경을 골라 주세요", place: "my-app", kind: "list", count: 3, tag: "hide:list|1700000000000-3" };
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "확인할 것", notice_batch_title: "내 차례 {{count}}건", notice_batch_body: "{{first}} 외 {{rest}}건" });
+  await phone.push(batch);
+  await phone.push({ ...batch, kind: "agent", count: undefined, tag: "node|w1:p1" });
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "확인할 것" });
+  await phone.push(batch);
+  expect(phone.shown).toEqual([
+    { title: "내 차례 3건", body: "Add a dark mode switch 외 2건", tag: "hide:list|1700000000000-3" },
+    { title: "Add a dark mode switch", body: "확인할 것 · 배포할 환경을 골라 주세요 · my-app", tag: "node|w1:p1" },
+    { title: "Add a dark mode switch", body: "확인할 것 · 배포할 환경을 골라 주세요 · my-app", tag: "hide:list|1700000000000-3" },
+  ]);
 });
 
 it("a hosted push stays bound to its registration's device and opens that agent in the loader", async () => {

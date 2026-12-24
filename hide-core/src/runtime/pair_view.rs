@@ -2,8 +2,10 @@
 //! D-53): one mode for the window, kept in `workspace-views.json` with its
 //! divider's ratio (`PairMode`). While it is on, the pane the operator is on
 //! is drawn on the left: beside its tab's desk, with the View its agent
-//! opened in front (the View named, else its unseen View, else its last
-//! View, B17, B18) and the rest of its Views behind it, or alone at the
+//! opened in front (the View named, else the one of its Views the operator
+//! last had in front, else its newest, operator decision 2026-12-19,
+//! replacing B17, B18 and D-49's unseen first) and the rest of its Views
+//! behind it, or alone at the
 //! body's full width while its agent has no View to show (a shell, an agent
 //! that opened none), and beside the desk once its agent opens one (D-53). Going to another pane by any way (a
 //! pane chord, the sidebar, a tab switch) takes the mode with it
@@ -506,8 +508,10 @@ impl Runtime {
     /// there (`pair_desk`): the one rule is that the desk holds a tab the
     /// strip beside `pane` shows (`pair_shown_count`): the pane's own, or one
     /// the operator opened during the mode, an Explorer, ⌘P or ⌘K open or
-    /// the tab the mode was entered on (D-21, D-53, D-60, D-64), unless ⌘E
-    /// or the rail's desk button folded it (`pair_desk_folded`, D-57, D-63).
+    /// the tab the mode was entered on (D-21, D-53, D-60, D-64), or that the
+    /// Workspace's file tree is on, which stands in the desk's list column
+    /// (mission-152); unless ⌘E or the rail's desk button folded it
+    /// (`pair_desk_folded`, D-57, D-63).
     /// A desk left with only folded tabs, another agent's or the operator's
     /// from before the mode, stands for nobody, so the pane is drawn alone
     /// and no folded tab comes in front.
@@ -518,7 +522,16 @@ impl Runtime {
         pane: &str,
         reads: &PairReads,
     ) -> bool {
-        !self.pair_desk_folded(key, tab, pane) && self.pair_shown_count(key, tab, pane, reads) > 0
+        !self.pair_desk_folded(key, tab, pane)
+            && (self.lane_explorer(key) || self.pair_shown_count(key, tab, pane, reads) > 0)
+    }
+
+    /// Whether `key`'s lane has the file tree on (`WorkspaceView::explorer`).
+    fn lane_explorer(&self, key: &WorkspaceKey) -> bool {
+        self.workspace_views
+            .as_ref()
+            .and_then(|store| store.views.get(&key.0, &key.1))
+            .is_some_and(|view| view.explorer)
     }
 
     /// How many of `tab`'s desk tabs the strip beside `pane` shows
@@ -621,7 +634,10 @@ impl Runtime {
         // A desk with nothing the strip shows beside the pane, empty or only
         // folded tabs, has nothing to stand for (D-60, D-64); the web reads
         // the same count (`shown` on the pair) and asks for none.
-        if payload.shown && self.pair_shown_count(&key, &tab, &pane, &reads) == 0 {
+        if payload.shown
+            && !self.lane_explorer(&key)
+            && self.pair_shown_count(&key, &tab, &pane, &reads) == 0
+        {
             crate::diagnostic!(serde_json::json!({
                 "component": "pair_view", "kind": "pair_view.desk_empty",
                 "device": key.0, "tab": tab, "pane": pane,
@@ -662,7 +678,7 @@ impl Runtime {
     /// The pane of `tab` that holds the keyboard now, on this machine or
     /// its device: the pane the operator chose, else the one the engine
     /// focuses.
-    fn tab_keyboard_pane(&self, key: &WorkspaceKey, tab: &str) -> Option<String> {
+    pub(super) fn tab_keyboard_pane(&self, key: &WorkspaceKey, tab: &str) -> Option<String> {
         let in_tab = |pane: &String| self.pane_tab(key, pane).as_deref() == Some(tab);
         if key.0 == self.node.as_str() {
             return self
@@ -729,8 +745,12 @@ impl Runtime {
         opener: Option<&crate::model::ViewOpenerSnapshot>,
         sessions: &[(String, SessionIdentity)],
     ) -> Option<String> {
-        if let Some(card) = display.card.as_ref() {
-            return self.detail_owner_pane_among(card, sessions);
+        match display.card.as_ref() {
+            // A session's tab is the session's it was pressed in, never its
+            // own, so focus mode keeps that one at the left.
+            Some(DetailItem::Session { .. }) => return self.link_pane_of(display),
+            Some(card) => return self.detail_owner_pane_among(card, sessions),
+            None => {}
         }
         let agent = match opener {
             Some(opener) => opener.pane_id.clone(),
@@ -742,7 +762,8 @@ impl Runtime {
         agent.or_else(|| self.link_pane_of(display))
     }
 
-    /// The pane whose link opened `display` last (D-54).
+    /// The pane whose link opened `display` last (D-54), or, for a session's
+    /// tab, the pane it was opened beside.
     fn link_pane_of(&self, display: &crate::view_layout::Display) -> Option<String> {
         display
             .link_terminal
@@ -855,9 +876,12 @@ impl Runtime {
     /// What pair view shows beside `pane` (B17, B19, D-49, D-54): of the
     /// Views its agent opened, those the operator opened from its terminal's
     /// links, and the record cards of its session the operator put on a
-    /// desk, the newest the operator has not looked at, else the newest; none for a pane with nothing to show, such as a shell or an
-    /// agent that opened nothing, which is drawn alone (D-53). No card is
-    /// opened for it.
+    /// desk, the one the operator last had in front, else the newest, so
+    /// entering, coming back to the pane and leaving and entering again all
+    /// show what the operator was looking at, as ⌘E's fold does (operator
+    /// decision 2026-12-19, replacing D-49's unseen first); none for a pane
+    /// with nothing to show, such as a shell or an agent that opened
+    /// nothing, which is drawn alone (D-53). No card is opened for it.
     fn pair_content(&self, key: &WorkspaceKey, pane: &str, reads: &PairReads) -> Option<String> {
         let scope = self.session_scope_of_pane(pane);
         let own: Vec<&crate::view_layout::Display> =
@@ -877,9 +901,7 @@ impl Runtime {
                 })
                 .collect();
         own.iter()
-            .filter(|display| display.unseen.is_some())
-            .max_by_key(|display| display.opened_stamp)
-            .or_else(|| own.iter().max_by_key(|display| display.opened_stamp))
+            .max_by_key(|display| (display.last_focused_unix_ms, display.opened_stamp))
             .map(|display| display.id.clone())
     }
 

@@ -6,8 +6,9 @@
 
 use super::*;
 use crate::model::{
-    CheckoutSnapshot, CodedFailure, PR_CARD_LIMIT, PrCardSnapshot, PrFeedbackSnapshot,
-    PrLinkSnapshot, PrWriteSnapshot, PullRequestBadge, PullRequestSnapshot,
+    CheckoutSnapshot, CodedFailure, PR_CARD_LIMIT, PrCardPart, PrCardSnapshot, PrFeedbackSnapshot,
+    PrLinkSnapshot, PrLinkStep, PrWriteAction, PrWriteFailure, PrWriteSnapshot, PullRequestBadge,
+    PullRequestSnapshot, ReadPhase, RequestPhase, WritePhase,
 };
 
 /// How long a merged pull request with no worktree here stays on the tab (D-52).
@@ -248,7 +249,7 @@ impl Runtime {
     fn fail_pr_link(
         &mut self,
         mut link: PrLinkSnapshot,
-        step: &str,
+        step: PrLinkStep,
         failure: CodedFailure,
         detail: impl std::fmt::Display,
     ) -> bool {
@@ -257,8 +258,8 @@ impl Runtime {
             "request": link.request_id, "pr": link.pr_number, "step": step,
             "code": failure.code, "reason": detail.to_string(),
         }));
-        link.step = step.into();
-        link.phase = "failed".into();
+        link.step = step;
+        link.phase = RequestPhase::Failed;
         link.failure = Some(failure);
         self.snapshot.pr_work.link = Some(link);
         true
@@ -275,7 +276,7 @@ impl Runtime {
             .pr_work
             .link
             .as_ref()
-            .is_some_and(|slot| slot.phase == "working")
+            .is_some_and(|slot| slot.phase == RequestPhase::Working)
         {
             self.set_error(
                 "pr_link.busy",
@@ -288,8 +289,8 @@ impl Runtime {
             request_id: payload.request_id,
             workspace_id: payload.workspace_id,
             pr_number: payload.pr_number,
-            step: "link".into(),
-            phase: "working".into(),
+            step: PrLinkStep::Link,
+            phase: RequestPhase::Working,
             issue_key: None,
             issue_id: None,
             created: false,
@@ -301,7 +302,7 @@ impl Runtime {
                 Err(message) => {
                     return self.fail_pr_link(
                         link,
-                        "link",
+                        PrLinkStep::Link,
                         CodedFailure::new("pr_link.pr_unknown"),
                         message,
                     );
@@ -324,7 +325,9 @@ impl Runtime {
                 });
                 let (title, body) = match checked {
                     Ok(checked) => checked,
-                    Err(error) => return self.fail_pr_link(link, "create", error.into(), error),
+                    Err(error) => {
+                        return self.fail_pr_link(link, PrLinkStep::Create, error.into(), error);
+                    }
                 };
                 if local {
                     return match self.create_local_issue(
@@ -334,7 +337,7 @@ impl Runtime {
                         &body,
                     ) {
                         Err((failure, detail)) => {
-                            self.fail_pr_link(link, "create", failure, detail)
+                            self.fail_pr_link(link, PrLinkStep::Create, failure, detail)
                         }
                         Ok(number) => {
                             let link = PrLinkSnapshot {
@@ -351,7 +354,7 @@ impl Runtime {
                     Err(message) => {
                         return self.fail_pr_link(
                             link,
-                            "create",
+                            PrLinkStep::Create,
                             CodedFailure::new("pr_link.repository_unknown"),
                             message,
                         );
@@ -359,7 +362,7 @@ impl Runtime {
                 };
                 let request_id = link.request_id.clone();
                 self.snapshot.pr_work.link = Some(PrLinkSnapshot {
-                    step: "create".into(),
+                    step: PrLinkStep::Create,
                     ..link
                 });
                 let number = pull_request.number;
@@ -396,7 +399,7 @@ impl Runtime {
                         let link = self.snapshot.pr_work.link.take().expect("slot set above");
                         self.fail_pr_link(
                             link,
-                            "create",
+                            PrLinkStep::Create,
                             CodedFailure::new("pr_link.worker_unavailable"),
                             message,
                         )
@@ -405,7 +408,7 @@ impl Runtime {
             }
             _ => self.fail_pr_link(
                 link,
-                "link",
+                PrLinkStep::Link,
                 CodedFailure::new("pr_link.request_invalid"),
                 "the request names neither one issue to link nor one new issue",
             ),
@@ -428,7 +431,7 @@ impl Runtime {
         else {
             return self.fail_pr_link(
                 link,
-                "link",
+                PrLinkStep::Link,
                 CodedFailure::new("pr_link.issue_not_in_project"),
                 format!("{key} is not an issue of this project"),
             );
@@ -439,13 +442,13 @@ impl Runtime {
         let Some(checkout) = branch_worktree(workspace, pull_request) else {
             return self.fail_pr_link(
                 link,
-                "link",
+                PrLinkStep::Link,
                 CodedFailure::new("pr_link.no_worktree"),
                 "no worktree holds the pull request's branch",
             );
         };
         let checkout_id = checkout.id.clone();
-        link.step = "link".into();
+        link.step = PrLinkStep::Link;
         self.snapshot.pr_work.link = Some(link);
         // Set before the write starts: a core without a live connection
         // answers the write at once, inside `link_checkout_issue`.
@@ -455,7 +458,7 @@ impl Runtime {
             let link = self.snapshot.pr_work.link.take().expect("slot set above");
             return self.fail_pr_link(
                 link,
-                "link",
+                PrLinkStep::Link,
                 CodedFailure::new("pr_link.link_not_saved"),
                 message,
             );
@@ -466,11 +469,10 @@ impl Runtime {
     /// The Hide link a Local `pr_link_issue` waited on has been written, or
     /// not; a GitHub link is settled by the body write instead.
     pub(super) fn settle_pr_link_write(&mut self, error: Option<String>) {
-        let Some(link) = self
-            .snapshot
-            .pr_work
-            .link
-            .take_if(|slot| slot.phase == "working" && slot.step == "link")
+        let Some(link) =
+            self.snapshot.pr_work.link.take_if(|slot| {
+                slot.phase == RequestPhase::Working && slot.step == PrLinkStep::Link
+            })
         else {
             return;
         };
@@ -478,14 +480,14 @@ impl Runtime {
             Some(message) => {
                 self.fail_pr_link(
                     link,
-                    "link",
+                    PrLinkStep::Link,
                     CodedFailure::new("pr_link.link_not_saved"),
                     message,
                 );
             }
             None => {
                 self.snapshot.pr_work.link = Some(PrLinkSnapshot {
-                    phase: "ready".into(),
+                    phase: RequestPhase::Ready,
                     ..link
                 })
             }
@@ -509,7 +511,7 @@ impl Runtime {
         let Some(reference) = reference else {
             return self.fail_pr_link(
                 link,
-                "link",
+                PrLinkStep::Link,
                 CodedFailure::new("pr_link.issue_not_in_project"),
                 format!("{key} is not an issue of this repository"),
             );
@@ -519,7 +521,7 @@ impl Runtime {
             Err(message) => {
                 return self.fail_pr_link(
                     link,
-                    "body",
+                    PrLinkStep::Body,
                     CodedFailure::new("pr_link.repository_unknown"),
                     message,
                 );
@@ -527,7 +529,7 @@ impl Runtime {
         };
         link.issue_key = Some(key.to_owned());
         link.issue_id = Some(format!("#{}", reference.number));
-        link.step = "body".into();
+        link.step = PrLinkStep::Body;
         let request_id = link.request_id.clone();
         self.snapshot.pr_work.link = Some(link);
         self.link_pr_branch(workspace, pull_request, &reference);
@@ -543,7 +545,7 @@ impl Runtime {
             let link = self.snapshot.pr_work.link.take().expect("slot set above");
             return self.fail_pr_link(
                 link,
-                "body",
+                PrLinkStep::Body,
                 CodedFailure::new("pr_link.worker_unavailable"),
                 message,
             );
@@ -575,11 +577,10 @@ impl Runtime {
         created: Result<crate::issues::IssueSnapshot, String>,
         written: Option<Result<bool, String>>,
     ) -> bool {
-        let Some(link) = self
-            .snapshot
-            .pr_work
-            .link
-            .take_if(|slot| slot.request_id == request_id && slot.phase == "working")
+        let Some(link) =
+            self.snapshot.pr_work.link.take_if(|slot| {
+                slot.request_id == request_id && slot.phase == RequestPhase::Working
+            })
         else {
             return false;
         };
@@ -588,7 +589,7 @@ impl Runtime {
             Err(message) => {
                 return self.fail_pr_link(
                     link,
-                    "create",
+                    PrLinkStep::Create,
                     CodedFailure::new("pr_link.create_failed"),
                     message,
                 );
@@ -600,7 +601,7 @@ impl Runtime {
             self.remember_created_issue(machine.as_deref(), &workspace.path, issue);
         }
         self.snapshot.pr_work.link = Some(PrLinkSnapshot {
-            step: "body".into(),
+            step: PrLinkStep::Body,
             issue_key: Some(crate::tasks::github_key(&reference)),
             issue_id: Some(format!("#{}", reference.number)),
             created: true,
@@ -628,11 +629,10 @@ impl Runtime {
         reference: &crate::issues::IssueReference,
         written: Result<bool, String>,
     ) -> bool {
-        let Some(link) = self
-            .snapshot
-            .pr_work
-            .link
-            .take_if(|slot| slot.request_id == request_id && slot.phase == "working")
+        let Some(link) =
+            self.snapshot.pr_work.link.take_if(|slot| {
+                slot.request_id == request_id && slot.phase == RequestPhase::Working
+            })
         else {
             return false;
         };
@@ -641,7 +641,7 @@ impl Runtime {
             Err(message) => {
                 return self.fail_pr_link(
                     link,
-                    "body",
+                    PrLinkStep::Body,
                     CodedFailure::new("pr_link.body_not_written"),
                     message,
                 );
@@ -679,7 +679,7 @@ impl Runtime {
             }
         }
         self.snapshot.pr_work.link = Some(PrLinkSnapshot {
-            phase: "ready".into(),
+            phase: RequestPhase::Ready,
             ..link
         });
         self.refresh_issue_rows(machine.and_then(|(machine, _)| machine).as_deref());
@@ -694,7 +694,7 @@ impl Runtime {
             device_id: String::new(),
             root: String::new(),
             pr_number: payload.pr_number,
-            phase: "reading".into(),
+            phase: ReadPhase::Reading,
             body: None,
             failed_checks: Vec::new(),
             change_requests: Vec::new(),
@@ -716,7 +716,7 @@ impl Runtime {
                     "component": "pull_requests", "kind": "pr_feedback.failed",
                     "request": slot.request_id, "pr": slot.pr_number, "reason": message,
                 }));
-                slot.phase = "failed".into();
+                slot.phase = ReadPhase::Failed;
                 slot.failure = Some("pr_feedback.read_failed".to_owned());
                 self.snapshot.pr_work.feedback = Some(slot);
                 return true;
@@ -727,7 +727,7 @@ impl Runtime {
                 "component": "pull_requests", "kind": "pr_feedback.unsupported",
                 "request": slot.request_id, "pr": slot.pr_number, "host": place.host().key(),
             }));
-            slot.phase = "failed".into();
+            slot.phase = ReadPhase::Failed;
             slot.failure = Some("pr_feedback.unsupported".to_owned());
             self.snapshot.pr_work.feedback = Some(slot);
             return true;
@@ -763,13 +763,13 @@ impl Runtime {
             .pr_work
             .feedback
             .as_mut()
-            .filter(|slot| slot.request_id == request_id && slot.phase == "reading")
+            .filter(|slot| slot.request_id == request_id && slot.phase == ReadPhase::Reading)
         else {
             return false;
         };
         match answer {
             Ok(feedback) => {
-                slot.phase = "ready".into();
+                slot.phase = ReadPhase::Ready;
                 slot.body = Some(feedback.body);
                 slot.failed_checks = feedback.failed_checks;
                 slot.change_requests = feedback.change_requests;
@@ -779,7 +779,7 @@ impl Runtime {
                     "component": "pull_requests", "kind": "pr_feedback.failed",
                     "request": request_id, "pr": slot.pr_number, "reason": message,
                 }));
-                slot.phase = "failed".into();
+                slot.phase = ReadPhase::Failed;
                 slot.failure = Some("pr_feedback.read_failed".to_owned());
             }
         }
@@ -950,7 +950,7 @@ impl Runtime {
                 let failed = card
                     .write
                     .as_ref()
-                    .is_some_and(|write| write.phase == "failed");
+                    .is_some_and(|write| write.phase == WritePhase::Failed);
                 if failed {
                     card.write = None;
                 }
@@ -987,7 +987,7 @@ impl Runtime {
             Err(message) => {
                 let card = self.pr_card_slot(&payload.workspace_id, number);
                 card.reading = false;
-                card.failed = vec!["body", "files", "threads"];
+                card.failed = vec![PrCardPart::Body, PrCardPart::Files, PrCardPart::Threads];
                 crate::diagnostic!(serde_json::json!({
                     "component": "pull_requests", "kind": "pr_card.unplaced",
                     "project": payload.workspace_id, "pr": number, "reason": message,
@@ -1058,7 +1058,7 @@ impl Runtime {
                     "component": "pull_requests", "kind": "pr_card.failed",
                     "project": workspace_id, "pr": number, "reason": message,
                 }));
-                card.failed = vec!["body", "files", "threads"];
+                card.failed = vec![PrCardPart::Body, PrCardPart::Files, PrCardPart::Threads];
             }
         }
         true
@@ -1071,10 +1071,10 @@ impl Runtime {
     pub(super) fn merge_pull_request(&mut self, payload: PrMergePayload) -> bool {
         let number = payload.pr_number;
         let write = PrWriteSnapshot {
-            action: "merge",
+            action: PrWriteAction::Merge,
             head: payload.head.clone(),
             method: payload.method,
-            phase: "working",
+            phase: WritePhase::Working,
             reason: None,
         };
         self.start_pr_write(
@@ -1091,10 +1091,10 @@ impl Runtime {
     pub(super) fn update_pull_request_branch(&mut self, payload: PrUpdateBranchPayload) -> bool {
         let number = payload.pr_number;
         let write = PrWriteSnapshot {
-            action: "update_branch",
+            action: PrWriteAction::UpdateBranch,
             head: payload.head.clone(),
             method: None,
-            phase: "working",
+            phase: WritePhase::Working,
             reason: None,
         };
         self.start_pr_write(payload.workspace_id, number, write, CardWrite::UpdateBranch)
@@ -1111,14 +1111,22 @@ impl Runtime {
         let (machine, project, pull_request) = match self.open_pull_request(&workspace_id, number) {
             Ok((machine, workspace, pull_request)) => (machine, workspace, pull_request),
             Err(message) => {
-                self.set_error(format!("pr_{action}.unknown_pull_request"), message, false);
+                self.set_error(
+                    format!("pr_{}.unknown_pull_request", crate::schema::word(action)),
+                    message,
+                    false,
+                );
                 return true;
             }
         };
         let place = match self.github_place(machine.as_deref(), &project.path) {
             Ok(place) => place,
             Err(message) => {
-                self.set_error(format!("pr_{action}.unplaced"), message, false);
+                self.set_error(
+                    format!("pr_{}.unplaced", crate::schema::word(action)),
+                    message,
+                    false,
+                );
                 return true;
             }
         };
@@ -1128,7 +1136,11 @@ impl Runtime {
         };
         let offered = offers(&place, operation);
         let card = self.pr_card_slot(&workspace_id, number);
-        if card.write.as_ref().is_some_and(|w| w.phase == "working") {
+        if card
+            .write
+            .as_ref()
+            .is_some_and(|w| w.phase == WritePhase::Working)
+        {
             return false;
         }
         if !offered {
@@ -1138,8 +1150,8 @@ impl Runtime {
                 "host": place.host().key(),
             }));
             card.write = Some(PrWriteSnapshot {
-                phase: "failed",
-                reason: Some("unsupported"),
+                phase: WritePhase::Failed,
+                reason: Some(PrWriteFailure::Unsupported),
                 ..write
             });
             return true;
@@ -1158,8 +1170,8 @@ impl Runtime {
                 "project": workspace_id, "pr": number, "action": action,
             }));
             let mut refused = write;
-            refused.phase = "failed";
-            refused.reason = Some("head_moved");
+            refused.phase = WritePhase::Failed;
+            refused.reason = Some(PrWriteFailure::HeadMoved);
             card.write = Some(refused);
             self.reread_pull_request(machine.as_deref(), &project.path, &workspace_id, number);
             return true;
@@ -1192,7 +1204,7 @@ impl Runtime {
                 answered_machine.as_deref(),
                 &root,
                 Err(crate::code_host::WriteFailure {
-                    reason: "failed",
+                    reason: PrWriteFailure::Failed,
                     detail: message,
                     read_again: false,
                 }),
@@ -1212,18 +1224,23 @@ impl Runtime {
         let Some(card) = self.existing_pr_card(workspace_id, number) else {
             return false;
         };
-        let Some(write) = card.write.as_mut().filter(|w| w.phase == "working") else {
+        let Some(write) = card
+            .write
+            .as_mut()
+            .filter(|w| w.phase == WritePhase::Working)
+        else {
             return false;
         };
         let action = write.action;
         let reread = match answer {
             Ok(()) => {
-                write.phase = "done";
+                write.phase = WritePhase::Done;
                 // A merge with a method is made now; one asked of a merge
                 // queue only joins it, and GitHub's list says when it lands.
                 // A node's project is read from that node and waits for its
                 // poll, so the overlay is for this machine's own projects.
-                let merged_now = action == "merge" && write.method.is_some() && machine.is_none();
+                let merged_now =
+                    action == PrWriteAction::Merge && write.method.is_some() && machine.is_none();
                 if merged_now {
                     self.merged_here
                         .insert((root.to_owned(), number), unix_milliseconds());
@@ -1240,7 +1257,7 @@ impl Runtime {
                     "project": workspace_id, "pr": number, "action": action,
                     "code": failure.reason, "detail": failure.detail,
                 }));
-                write.phase = "failed";
+                write.phase = WritePhase::Failed;
                 write.reason = Some(failure.reason);
                 // The host's unit says when the change request may have
                 // moved (a moved head, a conflict the write made, a write
@@ -1302,7 +1319,7 @@ fn run_card_write(
     head: &str,
 ) -> Result<(), crate::code_host::WriteFailure> {
     let unsupported = || crate::code_host::WriteFailure {
-        reason: "failed",
+        reason: PrWriteFailure::Failed,
         detail: "the project's host does not offer this write".to_owned(),
         read_again: false,
     };
@@ -1361,7 +1378,7 @@ mod tests {
             .unwrap();
         for write in [CardWrite::Merge { method: None }, CardWrite::UpdateBranch] {
             let refused = run_card_write(&NoCall, &place, 3, &write, "abc").unwrap_err();
-            assert_eq!(refused.reason, "failed", "{write:?}");
+            assert_eq!(refused.reason, PrWriteFailure::Failed, "{write:?}");
         }
         assert!(write_closing_line(&NoCall, &place, 3, 7).is_err());
     }

@@ -73,3 +73,63 @@ describe("a person's turn an agent declared (PRD ask-human B9, B13)", () => {
     expect(askSubjectLead(ko, turn)).toBe("사람 차례");
   });
 });
+
+describe("a stop on a screen only a person ends, laid on its row (with-hide/hide#3841)", () => {
+  it("says what stopped it on the row's line and in 내 차례, whatever the turn before left as its line, in every language", async () => {
+    const { t: ko } = await createInterfaceI18n("ko");
+    const { t: en } = await createInterfaceI18n("en");
+    const agent = { status_code: "approval" as const };
+    const stop = (asks: "another_account" | "refused_send" | "usage_limit") => ({ cause: "screen", asks }) as const;
+    expect(lineText(ko, agent, { text: "", mode: "request", subject: stop("another_account") })).toBe("다른 계정 세션이라 멈췄어요");
+    expect(lineText(ko, agent, { text: "", mode: "request", subject: stop("refused_send") })).toBe("보낸 말이 거부됐어요");
+    expect(askParts(ko, { verb: "approval", what: "이전 턴의 말", more: 0, subject: stop("usage_limit") }).text).toBe("사용 한도에 닿았어요");
+    expect(askParts(en, { verb: "approval", what: null, more: 0, subject: stop("another_account") }).text).toBe("Stopped: this session belongs to another account");
+    for (const language of ["zh-CN", "ja"] as const) {
+      const { t } = await createInterfaceI18n(language);
+      for (const asks of ["folder_trust", "sign_in", "another_account", "refused_send", "usage_limit"] as const) {
+        expect(askSubjectNotice(t, { cause: "screen", asks })).not.toMatch(/agents\.screen/);
+      }
+    }
+  });
+});
+
+describe("a parent that rests without answering its child's question (mission-142)", () => {
+  const unanswered = { cause: "child_unanswered", child: "m5-removal-verify" } as const;
+
+  it("says whose question stayed unanswered and what the operator does, never the parent's remaining work, in every language", async () => {
+    const words = {
+      en: "Stopped without answering · m5-removal-verify's question · open it to have it answer",
+      ko: "답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하게 하기",
+      "zh-CN": "未回答就停下 · m5-removal-verify的提问 · 打开后让它回答",
+      ja: "回答せず停止 · m5-removal-verifyの質問 · 開いて答えさせる",
+    } as const;
+    for (const [language, text] of Object.entries(words)) {
+      const { t } = await createInterfaceI18n(language as keyof typeof words);
+      expect(askParts(t, { verb: "answer", what: null, more: 1, subject: unanswered }).text, language).toBe(text);
+      expect(askSubjectNotice(t, unanswered), language).toBe(text);
+    }
+  });
+
+  it("says the operator answers it on the child when the ask is the child's raised question, in every language", async () => {
+    const here = { ...unanswered, answer_here: true } as const;
+    const words = {
+      en: "Stopped without answering · m5-removal-verify's question · open it to answer",
+      ko: "답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하기",
+      "zh-CN": "未回答就停下 · m5-removal-verify的提问 · 打开后回答",
+      ja: "回答せず停止 · m5-removal-verifyの質問 · 開いて答える",
+    } as const;
+    for (const [language, text] of Object.entries(words)) {
+      const { t } = await createInterfaceI18n(language as keyof typeof words);
+      expect(askParts(t, { verb: "answer", what: null, more: 0, subject: here }).text, language).toBe(text);
+    }
+  });
+
+  it("is the line a row draws in place of the parent's own words, on the desktop and on the phone, which draw the same parts", async () => {
+    const { t: ko } = await createInterfaceI18n("ko");
+    const agent = { status_code: "question" as const };
+    const said = "답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하게 하기";
+    expect(lineText(ko, agent, { text: "", mode: "request", subject: unanswered })).toBe(said);
+    expect(askParts(ko, { verb: "answer", what: "검증 2라운드와 병합이 아직 남았습니다", more: 0, subject: unanswered })).toEqual({ lead: null, text: said, tail: null });
+    expect(askSubjectLead(ko, unanswered)).toBeNull();
+  });
+});

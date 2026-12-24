@@ -2,7 +2,8 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
-import type { DeskQuote } from "./deskQuote";
+import { type AnsweredHere, keepAnswered } from "./answeredHere";
+import { changeBox, type DeskBox } from "./deskBoxes";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
 import { create } from "zustand";
@@ -16,11 +17,12 @@ import type { CycleItem } from "./recent";
 import type { NumberedFamily } from "./shortcuts";
 import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
-import { DESK_ROOM_CLOSED, leaveRoom, type DeskRoomWindow } from "./deskRoom";
+import { DESK_ROOM_CLOSED, leaveRoom, type DeskFind, type DeskRoomWindow } from "./deskRoom";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
-import type { DeskAttachment, RemoteStatus } from "./snapshot";
+import type { RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
-import type { DeskMention } from "./desk";
+import type { AddProjectOpener } from "./addProject";
+import type { EscapeStop } from "./escapeStops";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
 import type { Tool } from "./laneTools";
 import type { AutomationExample } from "./automationDraft";
@@ -28,12 +30,6 @@ import type { AutomationExample } from "./automationDraft";
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
 
 /** What a settings copy's follow-up opens on the server: a profile by its agent and name, or an MCP server by its name. */
-/** A Hide Bot box: a bot room's new-post box, or a thread's reply box. */
-export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
-
-/** What the bot settings window shows: a new bot, or the bot `id`'s settings with `rename` putting the keyboard in its name. */
-export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
-
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
@@ -46,7 +42,8 @@ export type { ViewFocusRequest } from "./viewLayout";
  * tool column's tool, each `none`/null while that column is not drawn, a
  * stacked lane's back column included (PRD lane-two-columns B19).
  */
-export type DrawnLane = { mode: LaneMode; view: LaneView; tool: Tool | null; stacked: boolean };
+/** `explorer`: the viewing column is drawn with the file tree in its list column (mission-152). */
+export type DrawnLane = { mode: LaneMode; view: LaneView; tool: Tool | null; explorer: boolean; stacked: boolean };
 
 /**
  * A close the operator is being asked about. The sheet holds only what is
@@ -92,16 +89,14 @@ export type PendingViewsClose = {
  */
 /**
  * The center's page. The Overview (`main`) and the mission screen show one
- * scope: a device, the one they name or else the core's front device, or
- * the external tool `tool` names, whose cell is then in front
- * (`frontTool`, PRD hide-external-control D-54, B40).
+ * device, the one they name or else the core's front device.
  */
 /**
  * `guest` is a pane of another machine's work on this computer (PRD
  * device-connect-iroh B10): the window's own page, since that pane is no
  * tab of this core's. It is read, typed into, sized and closed here.
  */
-export type Screen = { kind: "main"; deviceId?: string; tool?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions"; tool?: string } | { kind: "automations" } | { kind: "guest"; paneId: string };
+export type Screen = { kind: "main"; deviceId?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions" } | { kind: "automations" } | { kind: "guest"; paneId: string };
 
 /**
  * The mission screen's page state (PRD mission-screen D-10): the device it
@@ -151,26 +146,13 @@ export type AutomationPlace = {
 
 export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
 
-/** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
-export type DeskDraft = { text: string; mentions: DeskMention[] };
-
-/** At most this many Hide Bot threads keep a box's words or files while the operator is elsewhere, as their trays (`deskComposer.ts`). */
-export const DESK_BOXES_KEPT = 16;
-
-/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first. */
-function capDeskBoxes<T>(boxes: Record<number, T>): Record<number, T> {
-  const threads = Object.keys(boxes).map(Number).sort((a, b) => a - b);
-  for (const box of threads.slice(0, Math.max(0, threads.length - DESK_BOXES_KEPT))) delete boxes[box];
-  return boxes;
-}
-
 /**
- * The Overview's five tabs share the selected device and project, except
+ * The Overview's six tabs share the selected device and project, except
  * account usage. Work is the first visit; reopening remembers the last tab.
  */
-export type MainView = "work" | "projects" | "backlog" | "history" | "usage";
+export type MainView = "work" | "prs" | "projects" | "backlog" | "history" | "usage";
 
-export const MAIN_VIEWS: readonly MainView[] = ["work", "projects", "backlog", "history", "usage"];
+export const MAIN_VIEWS: readonly MainView[] = ["work", "prs", "projects", "backlog", "history", "usage"];
 
 /** The panel open beside an Overview tab: a session's record at Home (B16; PRD sidebar-task-lens B17), a backlog item (B31) or a project (B57). */
 export type OverviewPanel =
@@ -193,6 +175,8 @@ export type OverviewPlace = {
   backlogLabels: readonly string[];
   /** The Projects rows stand by disk size (B52). */
   bySize: boolean;
+  /** The Overview PR tab's active chip filter. */
+  prFilter: import("./prWork").OverviewPrFilter;
   /** Folds the operator opened, by key (`more:<project>`, `quiet`). */
   open: readonly string[];
 };
@@ -205,7 +189,7 @@ export type OverviewPlace = {
  */
 export type OverviewReveal = { deviceId: string; paneId: string; sessionId: string };
 
-export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, open: [] };
+export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, prFilter: "all", open: [] };
 
 /** `folds` with `fold` opened, or closed again when it was open. */
 export function toggledFold(folds: readonly string[], fold: string): string[] {
@@ -287,11 +271,15 @@ export type WorkspaceDialog =
  * operator has been (agent panes, missions, automations, Desk); both compare
  * the highlight with `originKey`, while Recent Panels and Recent Projects
  * start on the row in use. A `places` cycle with no place in use starts at
- * -1, before its first row.
+ * -1, before its first row. `thread` is the items of the Hide Bot thread the
+ * keyboard is in, which takes the `area` family's chord there, as a View area
+ * does; it too starts at -1 when no item of it is in use.
  */
 export type Cycle = {
-  kind: "panels" | "projects" | "area" | "places";
+  kind: "panels" | "projects" | "area" | "places" | "thread";
   scope?: import("./areaCycle").CycleScope;
+  /** The thread a `thread` cycle walks. */
+  thread?: import("./areaCycle").ThreadScope;
   originKey?: string;
   items: CycleItem[];
   index: number;
@@ -366,32 +354,18 @@ type UiStore = {
    */
   remoteShowing: Record<string, ShownGuestPane | null>;
   setRemoteShowing: (device: string, shown: ShownGuestPane | null) => void;
-  /** What the operator is writing in each bot room's new-post box, by bot (PRD Hide Bot 2 D-06): a room's words never go to another bot. */
-  deskDrafts: Readonly<Record<string, DeskDraft>>;
-  setDeskDraft: (bot: string, draft: DeskDraft) => void;
-  /** The Hide Bot box the operator wrote in last, where `대화창에 @로 넣기` puts its chip (PRD Hide Bot 2 B13); null before any. */
-  deskLastBox: DeskBox | null;
-  /**
-   * The bot settings window (PRD Hide Bot 2 B4, B6, B8, B9): making a bot, or one bot's settings, its name field
-   * taking the keyboard for `이름 바꾸기`; null while closed.
-   */
-  botSettings: BotSettingsOpen | null;
-  setBotSettings: (open: BotSettingsOpen | null) => void;
+  /** What each Hide Bot box holds, by its key (`deskBoxes.ts`): a bot's conversation's, a thread's, a new thread's not sent yet. */
+  deskBoxes: Readonly<Record<string, DeskBox>>;
+  setDeskBox: (key: string, change: Partial<DeskBox>) => void;
+  /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere`). */
+  answeredHere: readonly AnsweredHere[];
+  noteAnswered: (answer: AnsweredHere) => void;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
-  /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
-  deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
-  setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
-  /** The post each thread's reply box quotes (`인용해 답글`, PRD Hide Bot 2 B14), by thread; kept for as many threads as the drafts. */
-  deskQuotes: Readonly<Record<number, DeskQuote>>;
-  setDeskQuote: (thread: number, quote: DeskQuote | null) => void;
-  /** Files a thread's reply box got back, by thread: a send refused after hided took them, which the box sends again as `kept` paths (B24). */
-  deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
-  setDeskKept: (thread: number, files: readonly DeskAttachment[]) => void;
-  /** The same for each bot's new-post box, by bot (PRD Hide Bot 2 D-06): a cancelled post's files go back to its own room's box. */
-  deskPostKept: Readonly<Record<string, readonly DeskAttachment[]>>;
-  setDeskPostKept: (bot: string, files: readonly DeskAttachment[]) => void;
+  /** The new bot's window over the screen in front (the sidebar's `+`, mission-132). */
+  botCreate: boolean;
+  setBotCreate: (open: boolean) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
@@ -405,12 +379,16 @@ type UiStore = {
   /** Desk's room in this window: the session open beside Desk and Desk's desk (`deskRoom.ts`); its desk folds each time the room is left (PRD desk-2-ui B26), the session staying (`leaveRoom`). */
   deskRoom: DeskRoomWindow;
   setDeskRoom: (change: (room: DeskRoomWindow) => DeskRoomWindow) => void;
+  /** Hide Bot's room is too narrow for its right side beside the conversation, so a right side stands over it (`roomWidths`). */
+  deskNarrow: boolean;
+  setDeskNarrow: (narrow: boolean) => void;
+  /** The conversation the find bar searches on Hide Bot's screen while `overlay` is `find` (`deskFindPlace`). */
+  deskFind: DeskFind | null;
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
   paneConversation: { paneId: string; session: string } | null;
+  /** The session's tab on a desk ⌘F opened its bar in (`keyboardSession`); null while the bar is the focused pane's. */
+  findBeside: string | null;
   threadLease: ThreadLease | null;
-  /** The pane opened from Desk, whose explicit return button brings Desk back. */
-  deskReturn: string | null;
-  setDeskReturn: (pane: string | null) => void;
   /** How far above the window's foot the corner's notices stand: the top of the input boxes drawn there (`noticeFloor.ts`). */
   noticeFloor: number;
   setNoticeFloor: (floor: number) => void;
@@ -430,6 +408,11 @@ type UiStore = {
   /** The focus asked for by a chip, a Return or a relationship Open, until another replaces it (S6 B15, B16). */
   relation: Relation | null;
   sidebarFocus: number;
+  /**
+   * The sidebar's content width while its edge drags it, and after the release until the core carries the width it
+   * landed; null at rest. The shell, the top row and the sidebar read it before the stored width (`useSidebarColumns`).
+   */
+  sidebarDragWidth: number | null;
   /** The raised Projects sections the operator unfolded past their cap; this page's alone, so a fresh list starts short. */
   raisedOpen: readonly string[];
   /** The raised Projects sections the operator folded to their head; page-local, so a fresh list starts open. */
@@ -478,6 +461,9 @@ type UiStore = {
   /** Where the mission screen stands (PRD mission-screen D-10). */
   missions: MissionPlace;
   setMissions: (patch: Partial<MissionPlace>) => void;
+  /** The mission's, or with `node` the node's, title that is a field now (issue 3465, `MissionTitleField`): one at a time, never sent. */
+  missionRenaming: { mission: string; node: string | null } | null;
+  setMissionRenaming: (renaming: { mission: string; node: string | null } | null) => void;
   /** Where the automation screen stands (PRD automations D-02). */
   automations: AutomationPlace;
   setAutomations: (patch: Partial<AutomationPlace>) => void;
@@ -538,8 +524,15 @@ type UiStore = {
   workspaceDialog: WorkspaceDialog | null;
   /** The device Add a project opens on, set by the surface that opened it (the start panel's empty device); null follows the focused device. */
   addProjectDevice: string | null;
+  /** The surface that opened Add a project for a project of its own (a bot's start folder), handed the project the dialog adds; null for every other opening. */
+  addProjectOpener: AddProjectOpener | null;
   /** The pane whose plan chip is pinned open by its press or ⇧⌘U (PRD hide-plan B7). */
   planPane: string | null;
+  /**
+   * The node a mission's map picks once it shows that mission (mission-149): a thread's answer line pressed opens the
+   * map at its question's node, whose panel holds what it asked and what the operator answered. Spent by the map.
+   */
+  missionPick: { mission: string; node: string } | null;
   /**
    * The task and removal this page started, so their later answers (an agent
    * start after the creation dialog closed, a removal that finished after its
@@ -550,6 +543,12 @@ type UiStore = {
   focusWhenListed: string | null;
   /** A Workspace or agent asked for from All projects, an Overview or the Agents list, until it is in front or refused (S6 B2, B21). */
   opening: Opening | null;
+  /**
+   * The pane an open from the sidebar, Ctrl+Tab, a list or a link landed on, until that pane, once it holds the keyboard
+   * among other panes, draws its arrival ring, or the operator presses a key or the pointer first (`PaneArriveRing`);
+   * or the Hide Bot thread a press opened (`threadBox`), which draws it as it stands. `useArrivalRing` takes it.
+   */
+  arrival: { at: string; revision: number } | null;
   watchedRemoval: { deviceId: string; path: string; afterId: number } | null;
   /** True while a Shortcuts row is recording: the window listener then runs no command. */
   recordingShortcut: boolean;
@@ -566,6 +565,8 @@ type UiStore = {
    * confirmation closes before the sheet behind it.
    */
   escapeLayers: (() => void)[];
+  /** Each ■ standing on Hide Bot's screen and the place whose keyboard it answers (`useEscapeStop`, `escapeStopFor`). */
+  escapeStops: EscapeStop[];
   /**
    * The closers of the tooltips open on hover or focus (`Hint` and the
    * checkout card). Not Escape layers: a tooltip must not take the Escape a
@@ -637,10 +638,14 @@ type UiStore = {
   dismissNotices: (match?: (notice: ShownNotice) => boolean) => void;
   setWorkspaceDialog: (dialog: WorkspaceDialog | null) => void;
   setAddProjectDevice: (device: string | null) => void;
+  setAddProjectOpener: (opener: AddProjectOpener | null) => void;
   setPlanPane: (paneId: string | null) => void;
+  setMissionPick: (pick: { mission: string; node: string } | null) => void;
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
   setOpening: (opening: Opening | null) => void;
+  /** Marks the pane an open landed on, or the bot thread it opened, as arrived at (`arrival`), or clears it with null. */
+  setArrival: (at: string | null) => void;
   setWatchedRemoval: (removal: { deviceId: string; path: string; afterId: number } | null) => void;
   setRecordingShortcut: (recording: boolean) => void;
   setHint: (hint: NumberedFamily | null) => void;
@@ -650,6 +655,8 @@ type UiStore = {
    * so the close chords pass it (`coveringLayer`).
    */
   pushEscape: (handler: () => void, base?: boolean, inline?: boolean) => () => void;
+  /** Registers a ■ in `escapeStops` and returns its removal. */
+  holdEscapeStop: (stop: EscapeStop) => () => void;
   /** Registers an open tooltip's close and returns its removal. */
   pushTooltip: (close: () => void) => () => void;
 };
@@ -673,46 +680,14 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteScreenView: (remoteScreenView) => set({ remoteScreenView }),
   remoteShowing: {},
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
-  deskDrafts: {},
-  setDeskDraft: (bot, draft) => set((state) => {
-    const next = { ...state.deskDrafts };
-    if (draft.text === "" && draft.mentions.length === 0) delete next[bot];
-    else next[bot] = draft;
-    return { deskDrafts: next, deskLastBox: { kind: "post", bot } };
-  }),
-  deskLastBox: null,
-  botSettings: null,
-  setBotSettings: (botSettings) => set({ botSettings }),
+  deskBoxes: {},
+  setDeskBox: (key, change) => set((state) => ({ deskBoxes: changeBox(state.deskBoxes, key, change) })),
+  answeredHere: [],
+  noteAnswered: (answer) => set((state) => ({ answeredHere: keepAnswered(state.answeredHere, answer) })),
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
-  deskThreadDrafts: {},
-  deskQuotes: {},
-  setDeskQuote: (thread, quote) => set((state) => {
-    const next = { ...state.deskQuotes };
-    if (quote) next[thread] = quote;
-    else delete next[thread];
-    return { deskQuotes: capDeskBoxes(next) };
-  }),
-  setDeskThreadDraft: (thread, draft) => set((state) => {
-    const next = { ...state.deskThreadDrafts };
-    if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
-    else next[thread] = draft;
-    return { deskThreadDrafts: capDeskBoxes(next), deskLastBox: { kind: "thread", thread } };
-  }),
-  deskKept: {},
-  setDeskKept: (thread, files) => set((state) => {
-    const next = { ...state.deskKept };
-    if (files.length === 0) delete next[thread];
-    else next[thread] = files;
-    return { deskKept: capDeskBoxes(next) };
-  }),
-  deskPostKept: {},
-  setDeskPostKept: (bot, files) => set((state) => {
-    const next = { ...state.deskPostKept };
-    if (files.length === 0) delete next[bot];
-    else next[bot] = files;
-    return { deskPostKept: next };
-  }),
+  botCreate: false,
+  setBotCreate: (botCreate) => set({ botCreate }),
   sessionDrafts: NO_SESSION_DRAFTS,
   setSessionDraft: (pane, device, text) => {
     if (!sessionDraftTakes(get().sessionDrafts, pane, text)) return false;
@@ -731,11 +706,13 @@ export const useUiStore = create<UiStore>((set, get) => ({
     if (left !== drafts) set({ sessionDrafts: left });
   },
   deskRoom: DESK_ROOM_CLOSED,
+  deskNarrow: false,
+  setDeskNarrow: (deskNarrow) => set((state) => (state.deskNarrow === deskNarrow ? state : { deskNarrow })),
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
+  deskFind: null,
   paneConversation: null,
+  findBeside: null,
   threadLease: null,
-  deskReturn: null,
-  setDeskReturn: (deskReturn) => set({ deskReturn }),
   noticeFloor: 0,
   setNoticeFloor: (noticeFloor) => set({ noticeFloor }),
   overviewOpen: false,
@@ -754,6 +731,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   mainView: "work",
   relation: null,
   sidebarFocus: 0,
+  sidebarDragWidth: null,
   raisedOpen: [],
   raisedFolded: [],
   taskFoldsOpen: [],
@@ -775,7 +753,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   drawnPages: NO_DRAWN_PAGES,
   pageWiden: null,
   browserDevices: {},
-  drawnLane: { mode: "closed", view: "none", tool: null, stacked: false },
+  drawnLane: { mode: "closed", view: "none", tool: null, explorer: false, stacked: false },
   explorerDraft: null,
   pendingTrash: null,
   explorerClipboard: null,
@@ -800,14 +778,18 @@ export const useUiStore = create<UiStore>((set, get) => ({
   notices: [],
   workspaceDialog: null,
   addProjectDevice: null,
+  addProjectOpener: null,
   planPane: null,
+  missionPick: null,
   watchedTask: null,
   focusWhenListed: null,
   opening: null,
+  arrival: null,
   watchedRemoval: null,
   recordingShortcut: false,
   hint: null,
   escapeLayers: [],
+  escapeStops: [],
   tooltips: [],
   // Moving by hand drops an open still waiting for its Workspace, so a late
   // answer does not pull the screen away from where the operator went.
@@ -853,6 +835,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
     set({ browserDevices: next });
   },
   setMissions: (patch) => set({ missions: { ...get().missions, ...patch } }),
+  missionRenaming: null,
+  setMissionRenaming: (missionRenaming) => set({ missionRenaming }),
   // Any move but the one that names an answered automation ends its wait, and any but the one that picks an example drops it.
   setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, ...patch } }),
   showHideAiTab: (hideAiTab, row) => set(row === undefined ? { hideAiTab } : { hideAiTab, openSuggestion: row }),
@@ -866,7 +850,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   setDrawnLane: (drawn) => {
     const current = get().drawnLane;
-    if (current.mode !== drawn.mode || current.view !== drawn.view || current.tool !== drawn.tool || current.stacked !== drawn.stacked) set({ drawnLane: drawn });
+    if (current.mode !== drawn.mode || current.view !== drawn.view || current.tool !== drawn.tool || current.explorer !== drawn.explorer || current.stacked !== drawn.stacked) set({ drawnLane: drawn });
   },
   setExplorerDraft: (explorerDraft) => set({ explorerDraft }),
   setPendingTrash: (pendingTrash) => set({ pendingTrash }),
@@ -906,10 +890,13 @@ export const useUiStore = create<UiStore>((set, get) => ({
   dismissNotices: (match) => set((state) => ({ notices: match ? state.notices.filter((notice) => !match(notice)) : [] })),
   setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),
   setAddProjectDevice: (addProjectDevice) => set({ addProjectDevice }),
+  setAddProjectOpener: (addProjectOpener) => set({ addProjectOpener }),
   setPlanPane: (planPane) => set({ planPane }),
+  setMissionPick: (missionPick) => set({ missionPick }),
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),
   setOpening: (opening) => set({ opening }),
+  setArrival: (at) => set({ arrival: at === null ? null : { at, revision: (get().arrival?.revision ?? 0) + 1 } }),
   setWatchedRemoval: (watchedRemoval) => set({ watchedRemoval }),
   setRecordingShortcut: (recordingShortcut) => set({ recordingShortcut }),
   setHint: (hint) => {
@@ -920,6 +907,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
     set({ escapeLayers: base ? [handler, ...get().escapeLayers] : [...get().escapeLayers, handler] });
     return () => set({ escapeLayers: get().escapeLayers.filter((layer) => layer !== handler) });
   },
+  holdEscapeStop: (stop) => {
+    set({ escapeStops: [...get().escapeStops, stop] });
+    return () => set({ escapeStops: get().escapeStops.filter((held) => held !== stop) });
+  },
   pushTooltip: (close) => {
     set({ tooltips: [...get().tooltips, close] });
     return () => set({ tooltips: get().tooltips.filter((tooltip) => tooltip !== close) });
@@ -929,14 +920,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
 // Desk's room is this window's and folds its desk whenever the screen leaves
 // Desk (PRD desk-2-ui B26), whichever way the screen moved: a setter, a
 // restore or a direct `setState`; the session beside Desk stays for the
-// return (`leaveRoom`). Coming back to Desk, by ⌘J or any other way, spends
-// the pane `터미널 ⌘J` left for: its `Desk로` and ⌘J are one round trip (B7).
+// return (`leaveRoom`).
 useUiStore.subscribe((state, previous) => {
   if (previous.screen?.kind === "desk" && state.screen?.kind !== "desk") {
     const left = leaveRoom(state.deskRoom);
     if (left !== state.deskRoom) useUiStore.setState({ deskRoom: left });
-  }
-  if (previous.screen?.kind !== "desk" && state.screen?.kind === "desk" && state.deskReturn !== null) {
-    useUiStore.setState({ deskReturn: null });
   }
 });

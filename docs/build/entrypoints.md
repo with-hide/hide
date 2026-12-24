@@ -1,6 +1,6 @@
 # Verify entrypoints and build inputs
 
-- Code: `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
+- Code: `scripts/verify-remote.py`, `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
 - Index: [BUILD.md](../BUILD.md)
 
 ## Two entrypoints
@@ -26,12 +26,21 @@ The no-argument `test` mode remains the full locked workspace gate.
 Focused delivery and session-activity filters and their nonzero-test prerequisite are listed in [delivery.md: Verification](../delivery.md#verification).
 Each compiler or test process's failure reaches the caller.
 
+## Yielding to the person at the computer
+
+Outside CI (`CI` unset or empty) both entrypoints run themselves, and everything they start, under `nice -n 10`, so a build or a test run gives the processor to what a person is doing first.
+Git Bash ships `nice` and Windows then runs the build one priority class down (Below Normal); a system without `nice` runs it at normal priority.
+The `web` and `desktop` vitest configurations also use a quarter of the processors as unit test workers, so a direct `vitest` call is bounded too, and a caller's `--maxWorkers` wins.
+CI runs both as before.
+This is the repository's tooling only: Hide lowers no pane's priority.
+
 CI uses scoped Cargo modes `test-scoped`, `check`, `build` and `clippy` with trailing Cargo arguments, for example `bash scripts/verify-cargo.sh test-scoped -p hide-platform -p hide-holder`.
 Each adds `--locked`, reuses the installed toolchain, clears inherited Herdr and legacy coordination overrides, and fixes output to this worktree's `target/`.
 Scoped modes accept at most 128 arguments and refuse `--target-dir`, `--manifest-path` and `--config`; an unknown mode exits 2.
 The sealed `test`, `lint`, `release` and `cli` invocations keep their existing behavior.
 `verify-web.sh install [--ignore-scripts]` locks dependency installation; `verify-web.sh <web|desktop> <typecheck|lint|test|build>` runs one package step.
 `web build` includes its typecheck before Vite bundles, so the no-argument gate and CI's web checks run it once before lint and unit tests, with no separate web typecheck over the same inputs.
+The web typecheck gives `tsc` a 4 GiB heap in `web/package.json`'s `typecheck` script, the same on every system: it needed about 2.3 GB of heap on 2026-12-05 (`--extendedDiagnostics` 2.24 GB at main `2a13fb3a50`, 2.30 GB at `7f3067ad04`, growing with the shell rather than in one change; it fails under a 2048 MB limit and passes under 2304 MB), past the heap Node sizes for itself on the 7 GB macOS package runner, where `package / compile (macos)` ran out of it.
 Desktop build uses esbuild without typechecking, so its separate typecheck remains required.
 Standalone package `build` and `e2e` commands keep their preparation: web build typechecks, web package e2e builds the shell, and desktop e2e builds the host.
 The desktop packager also runs the web build with its typecheck by default, for local builds and standalone CI calls alike.
@@ -49,21 +58,22 @@ Other callers leave the input false, and setting the source override outside Git
 `web e2e` through this wrapper builds the phone bundle and native relay fixture, then runs Playwright against the web output already built; `desktop e2e` always rebuilds the desktop host before Playwright, including a direct local invocation.
 Both forward the test arguments and their exit status, so a missing test filter fails the caller.
 `<web|desktop> e2e-list [args...]` only discovers tests (`playwright test --list`); it needs no app build and cannot execute tests.
-Both web and desktop CI jobs use discovery for the complete and filtered shard lists, then use `e2e` for execution: preparation happens once per execution, never while listing tests.
-There is no skip-build flag, freshness marker or reuse of a previous job's desktop output.
+Both web and desktop CI jobs use discovery for the complete and filtered shard lists, then execute: preparation happens once per execution, never while listing tests.
+`web e2e-run [args...]` runs Playwright alone, on a phone bundle, relay fixture and web output already in place; only a CI shard that downloaded them from its own run's build jobs calls it, and it checks nothing about their age.
+There is no freshness marker and no reuse of a previous job's desktop output.
 `playwright-install` installs Chromium for web or desktop; `desktop package` packages this runner's app.
 `desktop package compile` builds only the web shell and the release binaries and records them in `desktop/out/release-binaries.json` (commit, version, build order and each binary's SHA-256); `desktop package assemble` builds the host and packages exactly those binaries, refusing a record of another commit, version or order and any binary that is missing, linked or changed.
 `package.yml`'s macOS lane runs the two halves as two jobs of one run at one identity (see [Device helper release bundles](desktop-app.md#device-helper-release-bundles)), the one place a release binary crosses a job; nothing reuses a release binary from another run or source.
 An invalid package/action pair or more than 128 trailing arguments exits 2; the no-argument gate retains both packages' typecheck, lint, unit tests and build coverage.
 `test_ci_verification_entrypoints.py` checks this external command boundary without building or installing; it complements the real build tests below.
 
-In `web-e2e.yml`, a lane with several shards builds the web shell once in a job parallel to its daemon build job.
+In `web-e2e.yml`, a lane with several shards builds the web shell once in a job parallel to its daemon build job, on Linux whatever the lane's runner is, as `desktop-e2e.yml` does.
 The shell build job and each shard check out the same workflow commit and use Node 22, pnpm 10 and the frozen workspace lockfile, with the same web build command and environment.
-The build uploads `web/dist` as `web-dist-<lane>` with one-day retention and an error on missing output; each shard downloads that named artifact from its own workflow run into `web/dist` before Playwright.
+The build uploads `web/dist`, the phone bundle `web/phone-dist` and the relay WebAssembly `hide-relay-protocol/pkg` as `web-dist-<lane>` with one-day retention and an error on missing output; each shard downloads that named artifact from its own workflow run over its checkout before Playwright, and a lane whose call names another lane in `built-by` downloads that lane's.
 The lane suffix separates simultaneous reusable calls, as it does for `hided-debug-<lane>`; there is no cross-run lookup or cache of built shell output.
 The HTML, CSS and JavaScript need no executable bits; the daemon binaries still restore theirs after download on Unix.
 The shards wait for both builds; a failed or cancelled build stops them and a missing artifact fails the download step, without rebuilding or accepting stale output.
-A single-shard lane skips both shared build jobs and retains its in-place daemon and web builds, including the nightly macOS and Windows web lanes.
+A single-shard lane, such as a hand run with `shards=1`, skips both shared build jobs and retains its in-place daemon and web builds.
 Every shard still installs dependencies for Playwright and test discovery; test selection and reporting remain shard-owned.
 
 The build regression tests in `test_verification_builds.py` use a tiny real Cargo workspace, not compiler mocks.
@@ -74,6 +84,35 @@ They require macOS with Cargo.
 The Windows/Linux package smoke uses an isolated HOME and state folder to check the command from a fresh shell, both configured agent hooks and the completed retirement row.
 It then uses a second complete package fixture with an executable overlay that changes the daemon hash, proving replacement, refreshed command and hook paths, same-build reuse and standalone refusal.
 All test daemons and temporary files are cleaned up on failure as well as success.
+
+## An attached check on a shared macOS builder
+
+For a remote Rust check, prepare a private clean Git checkout of the commit on the builder and check free space first.
+Use the absolute remote checkout path and the same absolute lock path as every other build on that machine.
+Keep the SSH command attached and let your runtime notify you when it exits, including when it fails.
+
+```sh
+python3 scripts/verify-remote.py --host "$builder" --checkout "$checkout" --lock "$lock" --commit "$(git rev-parse HEAD)" fmt-check
+```
+
+The helper reports the disk and refuses a dirty checkout or wrong commit before entering the queue.
+Every lane runs under the same shared lock.
+A format-only check waits up to 15 seconds for it. Builds and tests wait up to an hour.
+Set `--wait-seconds 0` before the lane to try once, or choose up to 3600 seconds to wait longer.
+This bounds queueing only. It never stops a running check.
+A busy lock (exit 75) means the check did not run. Keep independent work moving and run the outstanding check before claiming a pass.
+The wait and run lines include the same job ID (UTC start and lock process ID), the commit and the relevant process ID.
+Save the output in the local run evidence when a later handoff needs it.
+It checks the commit and clean tree under the lock before and after the command.
+Keep the checkout exclusive throughout and clean up only your own outputs after the process ends.
+The host needs noninteractive SSH, macOS `lockf` and the pinned toolchain.
+SSH probes a silent connection every 15 seconds and allows three missed replies.
+On disconnect the helper checks the host's boot session once.
+A different session means the builder restarted.
+An unchanged or unreadable session leaves the result unknown, even if the source looks unchanged.
+Check the remote process and lock holder against the job's start time and checkout before starting anything again.
+A process ID alone can be reused.
+The helper never retries a job or treats a missing result as success.
 
 ## Merging contracts/hide-cli.json
 
@@ -114,6 +153,7 @@ Of the other 10, 8 committed a file that lacks what the Rust source at the same 
 `HIDE_POSTHOG_PROJECT_TOKEN` is an optional public ingestion token embedded into hided at build time, validated by `hided/build.rs` and listed in `hided/src/env.rs` and `hided/.env.example`.
 It must start with `phc_`, contain only ASCII letters, digits or underscores, and have 20 to 128 bytes; invalid values fail the build without printing the value.
 An absent or empty value produces a build with no external analytics transport.
+A test build, whose version starts with `0.0.0-` (`0.0.0-ci.<run>` from `pr.yml`, `0.0.0-nightly.<run>` from `nightly.yml`), starts no transport either, although `package.yml` gives it the token; a release and a release candidate are built under their tag's version and do.
 The disable-only `~/.hide/product-analytics-disabled` marker suppresses transport even in a configured build; shared browser/desktop fixtures and package smoke homes write it on every system, without granting the privileged device fixture's service-control rights.
 `package.yml` supplies the repository Actions variable of the same name on every packaging system; a personal PostHog API key must never be used.
 Local builders export the variable before the build; the example file is not auto-loaded, and the running binary does not read a runtime override.

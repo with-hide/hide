@@ -137,6 +137,10 @@ fn a_completed_turn_reports_ledger_tokens_under_the_resolved_model() {
 /// reach the child, not merely the vector the backend builds. Dropping one
 /// produces a confident wrong answer, so the vector is the assertion.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn the_child_receives_the_system_prompt_and_the_emptied_tool_and_setting_sources() {
     with_mode("ok", || {
         let args_file = scratch("claude-args");
@@ -211,6 +215,10 @@ fn the_child_receives_the_system_prompt_and_the_emptied_tool_and_setting_sources
 /// (which Claude Code answers with a second turn through a synthetic tool),
 /// and the schema in the system prompt instead.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_plain_json_request_sends_no_schema_flag_and_names_the_schema_in_the_prompt() {
     with_mode("fenced_result", || {
         let args_file = scratch("claude-plain-args");
@@ -237,6 +245,10 @@ fn a_plain_json_request_sends_no_schema_flag_and_names_the_schema_in_the_prompt(
 /// Without a schema the shape is the router's to check, but a `result` that
 /// holds no JSON at all is an unusable answer, retried like any other.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_plain_json_result_without_json_is_invalid_output() {
     with_mode("prose_result", || {
         let request = AiRequest {
@@ -730,7 +742,7 @@ fn the_model_list_is_asked_of_the_cli_without_a_model_turn_and_leaks_no_account(
         assert!(request.contains(r#""subtype":"initialize""#), "{request}");
         assert_eq!(
             catalog,
-            hide_ai::ModelCatalog::plain(["opus", "sonnet"]),
+            account_models(),
             "the account's models, without the CLI's own 'default'"
         );
         assert!(
@@ -776,6 +788,64 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, Value) {
     (catalog, env)
 }
 
+/// The fake CLI's account list: each alias with the model a session started
+/// with it records (`resolvedModel`), which a session's bar finds it by, the
+/// one a start with no model runs marked.
+fn account_models() -> hide_ai::ModelCatalog {
+    let runs = |id: &str, runs: &str| hide_ai::Model {
+        runs: Some(runs.to_owned()),
+        ..hide_ai::Model::plain(id)
+    };
+    hide_ai::ModelCatalog::Offered(vec![
+        runs("opus", "claude-opus-5-5"),
+        runs("sonnet", "claude-sonnet-5-5"),
+    ])
+    .with_default(Some("claude-opus-5-5"))
+}
+
+/// with-hide/hide#3846: the default is the model the account's own settings
+/// give a session started with none, never Hide AI's, and a CLI that does
+/// not say leaves the list without one. Reading it runs no hook of theirs.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
+fn the_default_model_is_the_one_the_accounts_settings_run() {
+    let default = |catalog: hide_ai::ModelCatalog| {
+        let marked: Vec<String> = catalog
+            .offered()
+            .iter()
+            .filter(|model| model.default)
+            .map(|model| model.id.clone())
+            .collect();
+        marked
+    };
+    with_mode("ok", || {
+        // SAFETY: with_mode holds FAKE_ENV, which serialises every writer.
+        unsafe { std::env::set_var("FAKE_CONFIGURED_MODEL", "claude-sonnet-5-5") };
+        let configured = backend().models();
+        // One the list does not name is not guessed at.
+        unsafe { std::env::set_var("FAKE_CONFIGURED_MODEL", "claude-unlisted-1") };
+        let unlisted = backend().models();
+        unsafe { std::env::remove_var("FAKE_CONFIGURED_MODEL") };
+        assert_eq!(default(configured), ["sonnet"]);
+        assert_eq!(default(backend().models()), ["opus"]);
+        assert_eq!(unlisted.offered().len(), 2);
+        assert!(default(unlisted).is_empty());
+    });
+    with_mode("settings_unknown", || {
+        let catalog = backend().models();
+        assert_eq!(catalog.offered().len(), 2);
+        assert!(default(catalog).is_empty());
+    });
+    assert!(
+        ClaudeCliBackend::models_arguments()
+            .iter()
+            .any(|arg| arg.contains(r#""disableAllHooks":true"#))
+    );
+}
+
 /// PRD agent-profiles-phase2 B8, D-09: an item's list is the one the CLI
 /// gives in that item's account and variables, run through its wrapper, and
 /// a gateway's models show their names once while a start passes the value.
@@ -783,7 +853,7 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, Value) {
 fn an_items_model_list_is_read_in_its_own_account_and_through_its_wrapper() {
     let inherited = |name: &str| std::env::var(name).map_or(Value::Null, Value::from);
     let (default, seen) = models_of(hide_ai::ItemRun::default());
-    assert_eq!(default, hide_ai::ModelCatalog::plain(["opus", "sonnet"]));
+    assert_eq!(default, account_models());
     for name in ["CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "FAKE_WRAPPED"] {
         assert_eq!(
             seen[name],
@@ -813,6 +883,8 @@ fn an_items_model_list_is_read_in_its_own_account_and_through_its_wrapper() {
             hide_ai::Model {
                 id: "opus".to_owned(),
                 label: Some("glm-4.6".to_owned()),
+                runs: Some("claude-opus-5-5".to_owned()),
+                default: true,
             },
             hide_ai::Model::plain("deepseek-reasoner"),
         ]),

@@ -1,8 +1,9 @@
 //! Agent definition files through the core (PRD engine-bundle-3-core-owns
-//! B1, B21, B24): with the development switch off nothing is read and
-//! `hide agent catalog` and the kinds a spawn starts are the six agents
-//! they were; on, the catalog lists every built-in and operator definition
-//! with its source and screen rules, and each file left out with why.
+//! B1, B21, B24): a core no read was handed to answers `hide agent catalog`
+//! and starts the kinds of the six agents as they were; once the daemon
+//! hands its read in, the catalog lists every built-in and operator
+//! definition with its source and screen rules, and each file left out
+//! with why.
 
 use super::*;
 use hide_agent_adapter::definition::{Catalog, UserFile, builtins};
@@ -49,7 +50,7 @@ fn row<'a>(catalog: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
-fn with_the_switch_off_the_catalog_and_spawn_keep_the_six_agents_and_nothing_is_read() {
+fn a_core_handed_no_read_keeps_the_six_agents_in_the_catalog_and_spawn_and_reads_nothing() {
     let mut runtime = runtime();
     let node = crate::node::TEST_NODE;
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
@@ -99,7 +100,7 @@ fn with_the_switch_off_the_catalog_and_spawn_keep_the_six_agents_and_nothing_is_
 }
 
 #[test]
-fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_and_what_was_left_out()
+fn once_a_read_is_handed_in_the_catalog_lists_every_definition_its_source_and_rules_and_what_was_left_out()
  {
     let mut runtime = runtime();
     let node = crate::node::TEST_NODE;
@@ -117,7 +118,9 @@ fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_an
             text: "schema = 1\nid = ".into(),
         },
     ];
-    assert!(runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(Catalog::read(files))));
+    assert!(
+        runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(Catalog::read(files.clone())))
+    );
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
     let listed = ids(&catalog);
     assert_eq!(listed.len(), builtins().len() + 1);
@@ -161,13 +164,19 @@ fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_an
     let status = runtime.snapshot.status.agent_definitions.as_ref().unwrap();
     assert_eq!(status.rejected.len(), 1);
     assert_eq!(status.rejected[0].file, "broken.toml");
+    let copies: Vec<_> = status
+        .copies
+        .iter()
+        .map(|copy| (copy.id.as_str(), copy.name.as_str(), copy.based_on.as_str()))
+        .collect();
+    assert_eq!(copies, [("mypi", "My Pi", "pi")]);
 
-    // The same read again changes nothing on the screen.
-    let again = Catalog::read(vec![UserFile::Text {
-        name: "broken.toml".into(),
-        text: "schema = 1\nid = ".into(),
-    }]);
+    // The same read again changes nothing on the screen; a read without the
+    // copy takes its name off it.
+    let again = Catalog::read(files.clone());
     assert!(!runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(again)));
+    let without = Catalog::read(files[1..].to_vec());
+    assert!(runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(without)));
 }
 
 #[test]

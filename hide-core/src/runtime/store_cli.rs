@@ -16,6 +16,8 @@ use hide_agent_hooks::mcp::Server;
 use hide_kit::store::{
     ItemKind, ItemReport, SentKeys, SourceSpec, StoreChange, StoreItem, StoreRefusal, StoreReport,
 };
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -36,6 +38,7 @@ const RUN_LIMIT: usize = 16;
 /// draws it: the source's preview or the update's diff are in the
 /// machine's store report under the ids named here.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StoreAsk"))]
 pub struct StoreAskSnapshot {
     /// The confirm's id, which `store_ask_answer` names and the asking
     /// agent's person's turn carries.
@@ -49,6 +52,7 @@ pub struct StoreAskSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum StoreAskWhat {
     /// Install `names` of the preview `preview` (B6).

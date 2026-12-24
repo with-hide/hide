@@ -185,6 +185,17 @@ describe("markdown live links", () => {
     expect(opened).toEqual([]);
   });
 
+  // mission-135 tray-phone: a finger's tap soon after another reaches the page as a second click (Linux Chromium counts a
+  // phone screen's taps so); a tap selects no word, so it opens the link all the same, while a mouse's second click does not.
+  it("opens a link on a finger's tap that the browser counted as a second click", () => {
+    const { view, opened } = text(forms.bare, true);
+    const touch = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 10, clientY: 10 });
+    Object.defineProperty(touch, "pointerType", { value: "touch" });
+    view.contentDOM.querySelector(".cm-md-link")!.dispatchEvent(touch);
+    press(view, "click", { detail: 2, clientX: 10, clientY: 10 });
+    expect(opened).toEqual([address]);
+  });
+
   it("opens a link on a click that stayed put inside words still selected, which the browser lets go only after the click", () => {
     const { view, opened } = text(forms.bare, true);
     document.getSelection()!.selectAllChildren(view.contentDOM);
@@ -239,6 +250,73 @@ describe("markdown live links", () => {
     const editor = text(`intro\n\n${forms.bare}`, false).view;
     expect(editor.contentDOM.querySelectorAll(".cm-md-link")).toHaveLength(1);
     expect(editor.contentDOM.querySelectorAll(".cm-md-link-opens")).toHaveLength(0);
+  });
+});
+
+// A picture is a link to its own address, as a pull request's body draws it (docs/ui-behavior/files.md, Pictures).
+describe("markdown live pictures", () => {
+  const shot = "https://example.com/shot.png";
+  const forms = {
+    markdown: `보고서\n\n![화면](${shot})`,
+    tag: `보고서 <img src="${shot}" alt="화면">`,
+    block: `보고서\n\n<p align="center"><img src="${shot}" alt="화면"></p>`,
+  };
+  /** A text whose relative links resolve inside `/work/repo` and whose opens are recorded, a tab as `tab:`. */
+  const files = () => {
+    const opened: string[] = [];
+    const files: LiveFiles = {
+      base: () => ({ docPath: "/work/repo/docs/README.md", root: "/work/repo", source: null }),
+      openUrl: (url, external) => opened.push(external ? `system:${url}` : url),
+      openPath: (path) => opened.push(`tab:${path}`),
+    };
+    return { opened, files };
+  };
+  const readOnly = (doc: string) => {
+    const { opened, files: drawn } = files();
+    return { view: open(doc, { reveal: false, files: drawn }, [EditorState.readOnly.of(true), EditorView.editable.of(false)]), opened };
+  };
+  const clickOn = (target: Element, init: MouseEventInit = {}) => {
+    target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, ...init }));
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1, ...init });
+    target.dispatchEvent(click);
+    return click;
+  };
+  const pictures = (view: EditorView) => Array.from(view.contentDOM.querySelectorAll("a.cm-md-picture"));
+
+  it("opens a read-only text's picture at its own address on a plain click, a Markdown image, a tag and one in an HTML block alike", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = readOnly(doc);
+      const [picture] = pictures(view);
+      expect(picture?.getAttribute("href"), doc).toBe(shot);
+      expect(picture?.classList.contains("cm-md-link-opens")).toBe(true);
+      expect(clickOn(picture!).defaultPrevented).toBe(true);
+      expect(opened, doc).toEqual([shot]);
+    }
+  });
+
+  it("leaves a picture in a link to that link, drawing no link of its own", () => {
+    for (const doc of [`[![화면](${shot})](https://example.com/report)`, `[<img src="${shot}">](https://example.com/report)`, `<p><a href="https://example.com/report"><img src="${shot}"></a></p>`]) {
+      expect(pictures(readOnly(`보고서\n\n${doc}`).view), doc).toHaveLength(0);
+    }
+  });
+
+  it("opens a document's own picture as its file's tab, and draws no link for a picture that names its own bytes", () => {
+    const { view, opened } = readOnly("보고서\n\n![도표](../images/chart.png)");
+    clickOn(pictures(view)[0]!);
+    expect(opened).toEqual(["tab:/work/repo/images/chart.png"]);
+    expect(pictures(readOnly("보고서\n\n![점](data:image/png;base64,iVBORw0KGgo=)").view)).toHaveLength(0);
+  });
+
+  it("keeps the editor's rule: a plain click opens nothing and a modifier-press hands the picture's address to the system", () => {
+    on("MacIntel");
+    const { opened, files: drawn } = files();
+    const view = open(forms.markdown, { files: drawn });
+    const [picture] = pictures(view);
+    expect(picture?.classList.contains("cm-md-link-opens")).toBe(false);
+    clickOn(picture!);
+    expect(opened).toEqual([]);
+    picture!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true }));
+    expect(opened).toEqual([`system:${shot}`]);
   });
 });
 
@@ -323,5 +401,37 @@ describe("markdown live code blocks", () => {
   it("draws no 복사 without a clipboard", async () => {
     const row = await head(open(doc));
     expect(row.querySelector("[data-copy-words]")).toBeNull();
+  });
+});
+
+describe("markdown live page parts", () => {
+  const lineOf = (view: EditorView, text: string) => Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-line")).find((line) => line.textContent?.includes(text))!;
+
+  it("draws a `---` between blocks as a rule line with its marks hidden, and shows them under the caret", () => {
+    const doc = "above\n\n---\n\nbelow";
+    const view = open(doc);
+    const rule = view.contentDOM.querySelector(".cm-line.cm-md-rule");
+    expect(rule?.textContent).toBe("");
+    view.dispatch({ selection: { anchor: doc.indexOf("---") } });
+    expect(view.contentDOM.querySelector(".cm-md-rule")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("---");
+  });
+
+  it("draws each item's mark in one box, keeps the lead of the item under the caret as text in that box, and marks a done task", () => {
+    const doc = "intro\n\n- one\n  - two\n- [x] done\n- [ ] open";
+    const view = open(doc);
+    expect(Array.from(view.contentDOM.querySelectorAll(".cm-md-list-mark")).map((mark) => mark.textContent)).toEqual(["•", "◦", "", ""]);
+    expect(lineOf(view, "done").className).toContain("cm-md-task-done");
+    expect(lineOf(view, "open").className).toMatch(/cm-md-task(?!-done)/);
+    expect(lineOf(view, "open").className).not.toContain("cm-md-task-done");
+    view.dispatch({ selection: { anchor: doc.indexOf("one") } });
+    const touched = lineOf(view, "one");
+    expect(touched.className).toContain("cm-md-list");
+    expect(touched.querySelector(".cm-md-list-mark")?.textContent).toBe("- ");
+  });
+
+  it("names each blank line between two blocks by the room it stands for, in a read-only text too", () => {
+    const view = open("# Title\n\nwords\n\n## Part\n\nend", { reveal: false });
+    expect(Array.from(view.contentDOM.querySelectorAll(".cm-md-gap")).map((line) => line.className.match(/cm-md-gap-(\w+)/)?.[1])).toEqual(["tight", "major", "tight"]);
   });
 });

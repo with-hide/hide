@@ -106,7 +106,7 @@ test("Recent Panels crosses checkouts onto a display and a tab; Recent Projects 
     const projects = held("recent_project");
     for (const key of projects.modifiers) await page.keyboard.down(key);
     await page.keyboard.press(projects.key);
-    await expect(page.locator("[data-cycle=projects]")).toContainText("Recent Projects");
+    await expect(page.locator("[data-cycle=projects]")).toContainText("Recent projects and bots");
     await expect(cycleRow).toContainText("plan.txt");
     await screenshot(page, "recent-projects");
     for (const key of projects.modifiers.toReversed()) await page.keyboard.up(key);
@@ -187,7 +187,7 @@ test("Recent Panels crosses checkouts onto a display and a tab; Recent Projects 
     // The Explorer also opens the agent list; Escape cancels without a move.
     await showExplorer(page);
     const file = page.locator(`[data-explorer-row="${path.join(root, "plan.txt")}"]`);
-    const explorer = page.locator('[data-lane="explorer"] [role="tree"]');
+    const explorer = page.locator('[data-lane="tree"] [role="tree"]');
     await explorer.focus();
     await expect(explorer).toBeFocused();
     focuses = sent.get("focus_pane") ?? 0;

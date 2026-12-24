@@ -16,6 +16,15 @@ describe("the child runner", () => {
     expect(result).toMatchObject({ code: 3, stdout: "out\n", stderr: "err\n", timedOut: false, spawnError: null });
   });
 
+  // A Korean character split across two writes once came out as two replacement characters inside valid JSON.
+  it("keeps a character split across two chunks whole, and says when a stream passed its byte cap", async () => {
+    const split = await new ChildRunner().run(node, script("process.stdout.write(Buffer.from([0xea])); setTimeout(() => process.stdout.write(Buffer.from([0xb0, 0x80])), 50)"), 5_000);
+    expect(split).toMatchObject({ stdout: "가", truncated: false });
+    const capped = await new ChildRunner(10).run(node, script('process.stdout.write("가".repeat(8))'), 5_000);
+    expect(capped.truncated).toBe(true);
+    expect(Buffer.byteLength(capped.stdout.replace(/\uFFFD$/, ""), "utf8")).toBeLessThanOrEqual(10);
+  });
+
   it("gives a child the environment it is handed, whole", async () => {
     const result = await new ChildRunner().run(node, script('process.stdout.write(`${process.env.HIDE_CLI_PATH}|${process.env.HOME ?? ""}`)'), 5_000, handed({ HIDE_CLI_PATH: "/r/hide" }));
     expect(result.stdout).toBe("/r/hide|");

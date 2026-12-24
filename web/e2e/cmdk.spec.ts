@@ -1,31 +1,17 @@
-// ⌘K as a navigation palette (PRD cmdk-navigation) on an isolated engine
-// and hided. Three flows:
-//
-// - a Workspace with no GitHub project: an empty ⌘K lists what is connected
-//   to the agent in front, a name finds an agent and Enter goes there, `Start an
-//   agent…` is the one command left and opens the start panel, and nothing is
-//   asked of GitHub (B2, B4, B20-B22, B16, B27);
-// - a project a fake `gh` answers for: the issue, checkout, pull request and
-//   agent connected to the agent in front, `#273` finding the issue and the
-//   pull request numbered so, and the explicit GitHub search row with its
-//   working, failed and empty answers, never run while typing (B2, B12, B16-B20);
-// - ⌘P: ⌘↵ opens the highlighted file beside the area in use (B23);
-// - Open URL in Browser: a typed address opens a browser display in the
-//   active View area in the desktop app, and stays listed unavailable in a
-//   browser tab (issue 157);
-// - Recent (PRD cmdk-recent): the checkouts last brought to the front, under
-//   Related, kept across a daemon restart and shown alone on Settings.
+// ⌘K on an isolated hided and its own pane holders: empty groups and
+// navigation, GitHub search only on explicit activation, and what was last asked.
+// Also covers the file palette and the address shortcut.
 
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { openProject, openWorktree, withControl } from "./daemon-actions";
+import { agentIn, openProject, openWorktree, withControl } from "./daemon-actions";
 import { startEngine, startFixture } from "./engine-fixture";
-import { startAgentInProject } from "./fixture-agents";
+import { labelAgentPane, startAgentInProject } from "./fixture-agents";
 import { startHided, type Daemon } from "./hided-fixture";
 import { fixtureProgram } from "./platform-fixture";
-import { countSent, enterWorkspace, otherCheckoutRow, registerFolder, screenshot } from "./wire";
+import { countSent, enterWorkspace, otherCheckoutRow, screenshot } from "./wire";
 import { chord, field, label, SYSTEM } from "./chords";
 import { fieldChord } from "../src/shortcuts";
 import { initGithubRepository } from "./github-remote";
@@ -42,13 +28,13 @@ async function openSearch(page: Page): Promise<void> {
   await expect(input(page)).toBeFocused();
 }
 
-/** Gives the keyboard to one agent pane, which is what ⌘K then relates to. */
+/** Gives the keyboard to one agent pane before opening ⌘K. */
 async function focusAgent(page: Page, pane: string): Promise<void> {
   await page.locator(`[data-pane-view="${pane}"] .xterm-helper-textarea`).focus();
   await expect(page.locator(`[data-pane-view="${pane}"]`)).toHaveAttribute("data-focused", "true");
 }
 
-test("⌘K lists what is connected to the agent in front, goes to an agent by name, keeps only Start an agent…, and asks GitHub nothing", async ({ page }) => {
+test("⌘K shows New session, finds an agent by name, and asks GitHub nothing", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const engine = await startFixture();
   let daemon: Daemon | null = null;
@@ -61,27 +47,10 @@ test("⌘K lists what is connected to the agent in front, goes to an agent by na
     await enterWorkspace(page, "fixture");
     await expect(page.locator("[data-pane-view]")).toHaveCount(2);
 
-    // B2, B4: empty, the Related list is the checkout and the agent in front,
-    // marked `Here`; the other agent of the checkout is not in its lineage, so
-    // it is not listed. There is no command row.
     await focusAgent(page, two);
     await openSearch(page);
-    await expect(page.locator('[data-palette-group="related"]')).toBeVisible();
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Related"]);
-    await expect.poll(() => rowIds(page)).toEqual([expect.stringMatching(/^checkout:/), `agent:${two}`]);
-    const here = page.locator(`[data-palette-row="agent:${two}"]`);
-    await expect(here.locator("[data-palette-here]")).toHaveText("Here");
-    await expect(page.locator(`[data-palette-row="agent:${one}"]`)).toHaveCount(0);
-    await expect(page.locator('[data-palette-row^="command:"]')).toHaveCount(0);
-
-    // B21: Enter on `Here` goes nowhere; the detail says so and the palette stays.
-    const focuses = sent.get("focus_pane") ?? 0;
-    await here.hover();
-    await expect(here).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("Enter");
-    await expect(page.locator("[data-palette-detail-pane]")).toContainText("The agent you are viewing");
-    await expect(input(page)).toBeVisible();
-    expect(sent.get("focus_pane") ?? 0).toBe(focuses);
+    await expect(page.locator('[data-palette-group="commands"]')).toContainText("New session");
+    await expect(page.locator('[data-palette-group="related"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(input(page)).toHaveCount(0);
 
@@ -198,17 +167,17 @@ function searches(log: string): { prs: number; issues: number } {
   return { prs: lines.filter((line) => line.startsWith("search prs ")).length, issues: lines.filter((line) => line.startsWith("search issues ")).length };
 }
 
-/** The project's own checkout and its worktree each run a titled agent; the worktree's pane. */
-async function titledAgents(fixture: Awaited<ReturnType<typeof startEngine>>, daemon: Daemon, repo: string, worktree: string): Promise<string> {
+/** The project's own checkout and its worktree each run a titled agent, asked its task; their panes. */
+async function titledAgents(fixture: Awaited<ReturnType<typeof startEngine>>, daemon: Daemon, repo: string, worktree: string): Promise<{ main: string; nav: string }> {
   return withControl(daemon, async (control) => {
     const main = await openProject(control, repo, "repo");
     const front = await openWorktree(control, worktree);
-    await startAgentInProject(fixture, daemon, main, { task: "메인 체크아웃 정리" });
-    return (await startAgentInProject(fixture, daemon, front, { task: "이동 팔레트 구현" })).pane;
+    const first = await startAgentInProject(fixture, daemon, main, { task: "메인 체크아웃 정리" });
+    return { main: first.pane, nav: (await startAgentInProject(fixture, daemon, front, { task: "이동 팔레트 구현" })).pane };
   });
 }
 
-test("⌘K relates the agent in front to its issue and pull request, finds them by #number, and searches GitHub only from its own row", async ({ page, context }) => {
+test("⌘K groups the project and what was last asked, finds PRs and issues by #number, and searches GitHub only from its own row", async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const engine = await startEngine();
   let daemon: Daemon | null = null;
@@ -230,29 +199,20 @@ test("⌘K relates the agent in front to its issue and pull request, finds them 
     // The page connects first: the core lists a linked worktree of a project while a page shows it.
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await expect(page.locator("[data-main-screen]")).toBeVisible({ timeout: 20_000 });
-    const agent = await titledAgents(engine, daemon, repo, worktree);
+    const agents = await titledAgents(engine, daemon, repo, worktree);
     await (await otherCheckoutRow(page, page.locator("[data-project]").filter({ has: page.locator("[data-project-row]", { hasText: /^repo/ }) }), BRANCH)).click();
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
-    await focusAgent(page, agent);
+    await focusAgent(page, agents.nav);
 
-    // B2: the issue the pull request closes on top, the checkout's group head,
-    // its pull request, then the agent in front. ⌘K read the project once if
-    // nothing had, so the issue and the pull request arrive after the open.
     await openSearch(page);
-    // Recent follows Related with the other checkout of the project, which was in front before (PRD cmdk-recent B1, B4).
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Related", "Recent"]);
-    await expect
-      .poll(() => rowIds(page), { timeout: 30_000 })
-      .toEqual([expect.stringMatching(/^issue:/), expect.stringMatching(/^checkout:/), expect.stringMatching(/^pr:.*:180$/), `agent:${agent}`, expect.stringMatching(/^checkout:/)]);
-    await expect(page.locator('[data-palette-group="recent"] [data-palette-row]')).toHaveCount(1);
-    // The checkout in front is Related's row, so Recent's row is a different checkout, never the same one twice (B4).
-    const [related, recent] = [await page.locator('[data-palette-row^="checkout:"]').nth(0).getAttribute("data-palette-row"), await page.locator('[data-palette-group="recent"] [data-palette-row]').getAttribute("data-palette-row")];
-    expect(recent).not.toBe(related);
-    await expect(rows(page).first()).toContainText("팔레트 이동 이슈");
-    await expect(page.locator('[data-palette-row^="pr:"]')).toContainText("⌘K를 이동 팔레트로");
-    // The row leads with the PR mark in the core's state and names that state (checks running, so pending).
-    await expect(page.locator('[data-palette-row^="pr:"] [data-pr-mark]')).toHaveAttribute("data-pr-mark", "pending");
-    await expect(page.locator(`[data-palette-row="agent:${agent}"] [data-palette-here]`)).toBeVisible();
+    const recent = page.locator('[data-palette-group="recent"]');
+    const project = page.locator('[data-palette-group="front-project"]');
+    await expect(recent.locator(`[data-palette-row="agent:${agents.main}"]`)).toBeVisible();
+    await expect(project.locator('[cmdk-group-heading]')).toHaveText(/^repo\s*Branches \d+ · PRs 3$/);
+    const pull = project.locator('[data-palette-row$=":180"]');
+    await expect(pull).toContainText("⌘K를 이동 팔레트로", { timeout: 30_000 });
+    await expect(pull.locator("[data-pr-mark]")).toHaveAttribute("data-pr-mark", "pending");
+    await expect(rows(page).filter({ hasText: "팔레트 이동 이슈" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     // Opening ⌘K again, and typing in it, reads no project again (B10, B27).
     const reads = sent.get("github_request") ?? 0;
@@ -387,52 +347,46 @@ test("⌘P then ⌘↵ opens the highlighted file beside the area in use, and �
   }
 });
 
-test("⌘K lists the checkouts last brought to the front under Recent, keeps them across a restart, shows them alone on Settings, and goes back to one", async ({ page }) => {
+test("⌘K goes on with what the operator last asked, never the session in front, and keeps the order across a restart", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const engine = await startFixture();
   let daemon: Daemon | null = null;
   try {
-    daemon = await startHided(engine, "cmdk-recent");
+    daemon = await startHided(engine, "cmdk-continue");
+    const [one, two] = engine.panes;
+    const at = new Map([[one, Date.now() - 20 * 60_000], [two, Date.now() - 5 * 60_000]]);
+    await labelAgentPane(engine, daemon, one, { task: "먼저 시킨 일", at: at.get(one)! });
+    await labelAgentPane(engine, daemon, two, { task: "나중에 시킨 일", at: at.get(two)! });
+    await withControl(daemon, (control) => control.until((rest) => [...at].every(([pane, asked]) => agentIn(rest, pane)?.request?.request?.at_unix_ms === asked) || undefined, "both sessions' requests read"));
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
-    const fixtureLocator = page.locator("[data-project] [data-checkout]").first();
-    await expect(fixtureLocator).toHaveAttribute("data-checkout", /./);
-    const fixture = await fixtureLocator.getAttribute("data-checkout");
+    await focusAgent(page, two);
 
-    // B6: a second project's checkout brought to the front goes to the top of the list.
-    await registerFolder(page, daemon, `${daemon.home}/projects/alpha`);
-    await expect(page.locator("[data-project]")).toHaveCount(2, { timeout: 20_000 });
-    const alpha = page.locator("[data-project]", { hasText: "alpha" }).locator("[data-checkout]").first();
-    await alpha.click();
-    // ⌘K reads the front checkout once, when it opens: the click has to be in front first.
-    await expect(alpha).toHaveAttribute("aria-current", "true");
-
-    // B1, B4: Recent follows Related and holds the checkout left behind, not the one in front.
     await openSearch(page);
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Related", "Recent"]);
-    const recent = page.locator('[data-palette-group="recent"] [data-palette-row]');
-    await expect(recent).toHaveCount(1);
-    await expect(recent).toHaveAttribute("data-palette-row", `checkout:${fixture}`);
-    await expect(recent.locator("[data-palette-enter]")).toBeAttached();
-    await screenshot(page, "cmdk-recent-related");
+    const recent = page.locator('[data-palette-group="recent"]');
+    const asked = () => recent.locator("[data-palette-row]").evaluateAll((all) => all.map((row) => row.getAttribute("data-palette-row")));
+    await expect.poll(asked).toEqual([`agent:${one}`]);
+    await expect(recent.locator("[cmdk-group-heading]")).toHaveText(/^Continue\s*Last asked first$/);
+    await expect(recent.locator("[data-palette-row]")).toContainText("20m");
+    const lastCommand = page.locator('[data-palette-group="commands"] [data-palette-row]').last();
+    const footer = page.locator('[data-palette="Search"] [data-palette-footer]');
+    await expect(lastCommand).toBeInViewport();
+    const [commandBox, footerBox] = await Promise.all([lastCommand.boundingBox(), footer.boundingBox()]);
+    expect(footerBox!.y - (commandBox!.y + commandBox!.height)).toBeCloseTo(6, 0);
+    await expect(footer).toHaveCSS("padding-top", "6px");
+    await expect(footer).toHaveCSS("padding-bottom", "6px");
+    await screenshot(page, "cmdk-continue");
 
-    // B11: a typed query hides Recent, and clearing it brings it back.
-    await page.keyboard.type("alp");
-    await expect(page.locator('[data-palette-group="recent"]')).toHaveCount(0);
+    // A typed query hides the group, and clearing it brings it back.
+    await page.keyboard.type("fix");
+    await expect(recent).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+KeyA");
     await page.keyboard.press("Backspace");
-    await expect(recent).toHaveCount(1);
+    await expect.poll(asked).toEqual([`agent:${one}`]);
     await page.keyboard.press("Escape");
 
-    // B7: the list is on disk, so the first ⌘K after a restart still has it; B5: on Settings it stands alone.
-    // B9: a record of a device that cannot be reached stays, dimmed; the test registers one whose address does not resolve.
-    daemon = await daemon.restart((stateDir) => {
-      const file = path.join(stateDir, "core-state.json");
-      const stored = JSON.parse(fs.readFileSync(file, "utf8")) as { device_registrations: unknown[]; recent_checkouts: unknown[] };
-      stored.device_registrations.push({ id: "ghost", label: "ghost-box", ssh_alias: "hide-e2e-unreachable.invalid", herdr_socket_path: null, host_consent: null });
-      stored.recent_checkouts.push({ device_id: "ghost", checkout_id: "remote:ghost:checkout:abc", project_name: "api", branch: "release", device_name: "ghost-box" });
-      fs.writeFileSync(file, JSON.stringify(stored));
-    });
+    // The order is the sessions' own record, so a new daemon and page read it again. Over Settings no session is in front.
+    daemon = await daemon.restart();
     await page.goto("about:blank");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await expect(page.locator("[data-workspace-screen]")).toBeVisible({ timeout: 30_000 });
@@ -440,36 +394,11 @@ test("⌘K lists the checkouts last brought to the front under Recent, keeps the
     await expect(page.locator("[data-settings]")).toBeVisible();
     await page.keyboard.press(chord("search"));
     await expect(input(page)).toBeFocused();
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Recent"]);
-    await expect(page.locator('[data-palette-group="recent"] [data-palette-row]')).toHaveCount(3);
-    const ghost = page.locator('[data-palette-row="checkout:remote:ghost:checkout:abc"]');
-    await expect(ghost).toHaveAttribute("data-palette-dim", "true");
-    await expect(ghost).toContainText("release");
-    await expect(ghost).toContainText("ghost-box");
-    await expect(ghost.locator("[data-palette-enter]")).toHaveCount(0);
-    await screenshot(page, "cmdk-recent-settings");
-
-    // B12: the first highlight is the first row, and the arrows, Home and End stop on the dimmed row too.
-    const first = page.locator('[data-palette-group="recent"] [data-palette-row]').first();
-    await expect(first).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await expect(ghost).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("ArrowUp");
-    await expect(ghost).toHaveAttribute("aria-selected", "false");
-    await page.keyboard.press("End");
-    await expect(ghost).toHaveAttribute("aria-selected", "true");
-    // B9: Enter on the dimmed row changes nothing, closes nothing and says nothing.
-    await expect(page.locator("[data-palette-action]")).toHaveCount(0);
-    await page.keyboard.press("Enter");
-    await expect(input(page)).toBeVisible();
-    await expect(ghost).toHaveAttribute("aria-selected", "true");
-
-    // B3: a Recent row opens that checkout.
-    await page.locator(`[data-palette-row="checkout:${fixture}"]`).click();
+    await expect.poll(asked, { timeout: 30_000 }).toEqual([`agent:${two}`, `agent:${one}`]);
+    await expect(page.locator('[data-palette-group="front-project"]')).toHaveCount(0);
+    await recent.locator(`[data-palette-row="agent:${one}"]`).click();
     await expect(input(page)).toHaveCount(0);
-    await expect(page.locator("[data-workspace-screen]")).toBeVisible();
-    await expect(page.locator(`[data-checkout="${fixture}"]`)).toBeVisible();
+    await expect(page.locator(`[data-pane-view="${one}"]`)).toHaveAttribute("data-focused", "true");
   } finally {
     daemon?.stop();
     engine.stop();
@@ -508,6 +437,7 @@ test("⌘K lists a typed URL as unavailable in a browser tab, and opens it as a 
         platform,
         onCommand: () => () => undefined,
         reportBindings: () => undefined,
+        reportLanguage: () => undefined,
         revealPath: () => undefined,
         pickFolder: async () => null,
         probePaths: async () => [],

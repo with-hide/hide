@@ -50,8 +50,9 @@ fn a_first_start_makes_the_default_bot_from_the_box_desk_json_kept() {
 
 /// D-36: a read keeps the default bot first, one record per id, names and
 /// words within their caps and at most 32 bots, each bot read on its own:
-/// one that does not read is dropped alone, one on an agent this build does
-/// not speak with keeps the rest of its settings.
+/// one that does not read is dropped alone, and one on a kind this build
+/// lists no agent for keeps it as written with the rest of its settings
+/// (mission-164: a kind is a definition file's id, read after this file).
 #[test]
 fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     let root = tempfile::tempdir().unwrap();
@@ -82,11 +83,87 @@ fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     assert_eq!(named[1].0, "b3");
     assert_eq!(named[2], ("b4", "가".repeat(DESK_BOT_NAME_CHARS).as_str()));
     let old = list.get("b3").unwrap();
+    let opencode = hide_desk::AdapterId::named("opencode");
+    assert!(opencode.is_some_and(|kind| !kind.listed()));
     assert_eq!(
         (old.agent, old.selection.agent, old.memory),
-        (None, None, true)
+        (opencode, opencode, true)
     );
     assert!(list.get("b2").is_none());
+    // The settled list is written naming the kind still.
+    let written: serde_json::Value = serde_json::from_slice(&encode(&list).unwrap()).unwrap();
+    let kept = written["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bot| bot["id"] == "b3")
+        .expect("the bot is written");
+    assert_eq!(kept["agent"], "opencode");
+    assert_eq!(kept["selection"]["agent"], "opencode");
+}
+
+/// mission-181: a bot an older Hide wrote has no answer style and is read
+/// and written again as it was; one the operator wrote comes back, cut to
+/// its cap as the words are.
+#[test]
+fn a_bot_file_from_before_answer_styles_is_read_as_it_is() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("bots.json");
+    let mut older = bot("b1", "Reviewer");
+    older["words"] = "Reviews pull requests.".into();
+    let mut newer = bot("b2", "Writer");
+    newer["answer_style"] = "반말로 편하게 해줘".into();
+    let mut long = bot("b3", "Long");
+    long["answer_style"] = "x".repeat(DESK_BOT_WORDS_BYTES + 1).into();
+    let file = serde_json::json!({"schema_version": 1, "next_id": 4, "bots": [older, newer, long]});
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let list = restore(&path, &Stored::default()).list;
+
+    let read = |id: &str| list.get(id).unwrap();
+    assert_eq!(
+        (
+            read("b1").words.as_str(),
+            read("b1").answer_style.as_str(),
+            read("b2").answer_style.as_str()
+        ),
+        ("Reviews pull requests.", "", "반말로 편하게 해줘")
+    );
+    assert_eq!(
+        read("b3").answer_style,
+        format!("{}…", "x".repeat(DESK_BOT_WORDS_BYTES))
+    );
+    let written: serde_json::Value = serde_json::from_slice(&encode(&list).unwrap()).unwrap();
+    assert!(written["bots"][1].get("answer_style").is_none());
+    assert_eq!(written["bots"][2]["answer_style"], "반말로 편하게 해줘");
+}
+
+/// Review round 1 of mission-164: a text that is no kind at all (a later
+/// build's rule for an id, a hand edit) costs a bot only its agent, where
+/// read as a kind it dropped the whole bot.
+#[test]
+fn a_bot_naming_a_text_that_is_no_kind_keeps_everything_but_its_agent() {
+    assert!(hide_desk::AdapterId::named("Open Code!").is_none());
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("bots.json");
+    let file = serde_json::json!({"schema_version": 1, "next_id": 3, "bots": [
+        {"id": "b1", "name": "Old", "agent": "Open Code!",
+            "selection": {"agent": "Open Code!"}, "memory": true},
+    ]});
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let list = restore(&path, &Stored::default()).list;
+
+    let old = list.get("b1").expect("the bot is kept");
+    assert_eq!(
+        (
+            old.name.as_str(),
+            old.agent,
+            old.selection.agent,
+            old.memory
+        ),
+        ("Old", None, None, true)
+    );
 }
 
 /// A file this build cannot read stays for the build that can: the bots
@@ -138,8 +215,26 @@ fn a_bot_s_face_is_its_name_s_until_one_is_picked() {
         let look = DeskBotLook::of_name(name);
         (look.animal, look.color)
     };
+    // Every animal and every colour once at least, as web/src/bots.test.ts
+    // reads them from the same names.
     assert_eq!(face("Reviewer"), (DeskBotAnimal::Cat, DeskBotColor::Teal));
     assert_eq!(face("리뷰어"), (DeskBotAnimal::Rabbit, DeskBotColor::Coral));
+    assert_eq!(
+        face("크리에이터"),
+        (DeskBotAnimal::Cat, DeskBotColor::Slate)
+    );
+    assert_eq!(face("빌드"), (DeskBotAnimal::Penguin, DeskBotColor::Sage));
+    assert_eq!(
+        face("Guide"),
+        (DeskBotAnimal::Penguin, DeskBotColor::Lavender)
+    );
+    assert_eq!(
+        face("Music"),
+        (DeskBotAnimal::Koala, DeskBotColor::Charcoal)
+    );
+    assert_eq!(face("요리"), (DeskBotAnimal::Fox, DeskBotColor::Mustard));
+    assert_eq!(face("QA"), (DeskBotAnimal::Otter, DeskBotColor::Coral));
+    assert_eq!(face("Travel"), (DeskBotAnimal::Frog, DeskBotColor::Coral));
     let mut made = BotList::of(&Stored::default()).bots.remove(0);
     made.id = "b1".into();
     made.name = "Reviewer".into();

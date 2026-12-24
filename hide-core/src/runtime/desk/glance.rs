@@ -94,11 +94,11 @@ impl Runtime {
                 .and_then(|thread| self.desk.threads.line(thread))
                 .and_then(|line| line.agent)
                 .or(self.desk.stored.selection.agent)
-                .map_or("desk", hide_desk::AdapterId::as_str)
-                .to_owned(),
+                .map_or_else(|| "desk".to_owned(), |agent| agent.as_str().to_owned()),
             name: "Hide Bot".to_owned(),
             profile: None,
             thread,
+            proved_terminal: None,
         }
     }
 
@@ -205,7 +205,6 @@ impl Runtime {
         // another's out of its room; the Views no bot's work opened, which no
         // room lists, are kept as one more such group.
         let mut kept: HashMap<Option<String>, usize> = HashMap::new();
-        let mut files_more = 0;
         let mut bot_files_more: BTreeMap<String, usize> = BTreeMap::new();
         files.retain(|(_, file)| {
             let count = kept.entry(file.bot.clone()).or_default();
@@ -213,7 +212,6 @@ impl Runtime {
                 *count += 1;
                 return true;
             }
-            files_more += 1;
             if let Some(bot) = &file.bot {
                 *bot_files_more.entry(bot.clone()).or_default() += 1;
             }
@@ -222,27 +220,14 @@ impl Runtime {
         DeskGlanceSnapshot {
             sessions,
             files: files.into_iter().map(|(_, file)| file).collect(),
-            files_more,
             bot_files_more,
         }
     }
 }
 
-/// What a View in 개요 is: the file it shows on its device, the page it
-/// shows, or, with neither, the View itself.
-fn file_identity(file: &DeskGlanceFile) -> (Option<&str>, &str) {
-    let output = &file.output;
-    let shows = output
-        .path
-        .as_deref()
-        .or(output.url.as_deref())
-        .unwrap_or(&output.id);
-    (output.device_id.as_deref(), shows)
-}
-
 /// Who a View in 개요 is listed for and what it shows: its bot, the thread
-/// it belongs to, and the file or page on its device.
-type FileKey = (Option<String>, Option<u64>, Option<String>, String);
+/// it belongs to, and what it shows (`made::shown_key`).
+type FileKey = (Option<String>, Option<u64>, String);
 
 /// `files`, each with the thread it belongs to, with each file once for each
 /// bot and thread: the newest opening of it, unseen while any of its Views
@@ -254,12 +239,10 @@ fn one_per_file(files: Vec<(u64, Option<u64>, DeskGlanceFile)>) -> Vec<(u64, Des
     let mut kept: Vec<(u64, DeskGlanceFile)> = Vec::with_capacity(files.len());
     let mut at: HashMap<FileKey, usize> = HashMap::new();
     for (stamp, owner, file) in files {
-        let (device, shows) = file_identity(&file);
         let key = (
             file.bot.clone(),
             owner,
-            device.map(str::to_owned),
-            shows.to_owned(),
+            super::made::shown_key(&file.output),
         );
         match at.get(&key) {
             Some(&index) => {

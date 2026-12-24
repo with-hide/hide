@@ -66,13 +66,21 @@ async fn desktop_registration_requires_daemon_auth_and_local_origin() {
         peer_relay: None,
         peer_relay_only: false,
         screen_net_hosts: Default::default(),
+        voice_test_model: None,
         search_path: None,
     };
     let running = hided::start_daemon(env).await.unwrap();
     let registration = json!({"owner_pid":std::process::id(),"endpoint":"http://127.0.0.1:9322",
         "token":"0123456789abcdef0123456789abcdef"});
-    for path in ["/browser-control", "/browser-control/action"] {
-        let body = if path.ends_with("/action") {
+    let ended = json!({"owner_pid":std::process::id(),"ids":["s-1-a"]});
+    for path in [
+        "/browser-control",
+        "/browser-control/action",
+        "/browser-control/screens-ended",
+    ] {
+        let body = if path.ends_with("/screens-ended") {
+            ended.clone()
+        } else if path.ends_with("/action") {
             json!({"owner_pid":std::process::id(),"device_id":"local","checkout_path":"/checkout",
                 "area_id":"area-a","action":"open","url":"about:blank","request_id":"100-open"})
         } else {
@@ -99,8 +107,20 @@ async fn desktop_registration_requires_daemon_auth_and_local_origin() {
         registration.clone(),
     )
     .await;
-    assert_eq!(accepted.0, 204);
-    assert!(accepted.1.is_empty());
+    assert_eq!(
+        (accepted.0, accepted.1.as_str()),
+        (200, r#"{"outside_files":[]}"#),
+        "no outside file is held to take over"
+    );
+    let let_go = request(
+        running.port,
+        "/browser-control/screens-ended",
+        Some(&running.token),
+        false,
+        ended,
+    )
+    .await;
+    assert_eq!(let_go.0, 204);
     let mut external = registration;
     external["endpoint"] = json!("http://external.invalid:9322");
     let rejected = request(

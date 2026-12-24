@@ -167,6 +167,12 @@ fn read(native: &Path, facts: &mut PathFacts, bytes: &mut usize) -> PathFact {
             let (notes, remote_urls) = match repository.config() {
                 Ok(config) => {
                     let urls = config.remote_urls();
+                    let origin = config
+                        .origin_url()
+                        .map(hide_node_link::catalog::without_credentials);
+                    *bytes = bytes
+                        .saturating_add(main_root.len() + origin.as_ref().map_or(0, String::len));
+                    facts.origins.insert(main_root.clone(), origin);
                     (Ok(config.notes), urls)
                 }
                 Err(error) => (Err(error), None),
@@ -361,6 +367,48 @@ mod tests {
                 "{url}: a server in a form not read here is left to gh"
             );
         }
+    }
+
+    /// A repository's origin is told apart from its other remotes, without
+    /// its token, and one without an origin is told apart from one whose
+    /// config could not be read.
+    #[test]
+    fn a_repository_carries_its_origins_address() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = identity::canonical(temp.path()).unwrap();
+        let git = root.join(".git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let main_root = path::to_wire_lossy(&root);
+        let origins = |config: &str| {
+            std::fs::write(git.join("config"), config).unwrap();
+            path_facts(std::slice::from_ref(&main_root))
+                .unwrap()
+                .origins
+        };
+        assert_eq!(
+            origins(concat!(
+                "[remote \"fork\"]\n\turl = git@github.com:fork/app.git\n",
+                "[remote \"origin\"]\n\turl = https://token@github.com/acme/app.git\n",
+            )),
+            [(
+                main_root.clone(),
+                Some("https://github.com/acme/app.git".to_owned())
+            )]
+            .into(),
+        );
+        assert_eq!(
+            origins("[remote \"fork\"]\n\turl = git@github.com:fork/app.git\n"),
+            [(main_root.clone(), None)].into(),
+        );
+        std::fs::remove_file(git.join("config")).unwrap();
+        std::fs::create_dir(git.join("config")).unwrap();
+        assert!(
+            path_facts(std::slice::from_ref(&main_root))
+                .unwrap()
+                .origins
+                .is_empty()
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use hide_host::document::{self, revision_of};
-use hide_host::save::{SaveStage, save, save_observed};
+use hide_host::save::{Exchange, SaveStage, save, save_observed, save_with};
 use hide_host::{ErrorCode, Root};
 
 struct Fixture {
@@ -28,6 +28,28 @@ fn fixture(file: &str, contents: &str) -> Fixture {
         checkout,
         root,
     }
+}
+
+/// Whether `folder`'s filesystem exchanges two names, asked of the platform
+/// call directly on two scratch files and not through the save, so a test can
+/// hold the save to using the exchange wherever it works.
+fn exchanges(folder: &Path) -> bool {
+    use std::ffi::OsStr;
+    let (left, right) = (
+        OsStr::new(".exchange-probe-a"),
+        OsStr::new(".exchange-probe-b"),
+    );
+    fs::write(folder.join(left), "a").unwrap();
+    fs::write(folder.join(right), "b").unwrap();
+    let dir = cap_std::fs::Dir::open_ambient_dir(folder, cap_std::ambient_authority()).unwrap();
+    let exchanged = match hide_platform::fs::atomic::exchange(&dir, left, right) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => false,
+        Err(error) => panic!("the exchange probe failed: {error}"),
+    };
+    fs::remove_file(folder.join(left)).unwrap();
+    fs::remove_file(folder.join(right)).unwrap();
+    exchanged
 }
 
 fn leftovers(folder: &Path) -> Vec<String> {
@@ -106,13 +128,20 @@ fn a_write_that_lands_between_the_check_and_the_exchange_is_kept() {
 }
 
 /// A third writer that renames over the path while this save puts the second
-/// writer's file back: the swap back then displaces the third writer's file,
-/// which has to survive beside the path rather than be removed as this save's
-/// own leftover.
+/// writer's file back. Where the filesystem exchanges (the test's own temp
+/// folder on a local disk), the save has to use the exchange, and the swap
+/// back displaces the third writer's file, which has to survive beside the
+/// path rather than be removed as this save's own leftover. Where it cannot
+/// (temp folder on NFS), the save takes the link-and-rename path, which
+/// leaves the third writer's file at the path and the second writer's beside
+/// it, as `without_the_exchange_a_third_writer_before_the_put_back_keeps_its_file`
+/// asserts; either way nothing is lost.
 #[test]
 fn a_third_writer_during_the_swap_back_keeps_its_file() {
     let f = fixture("a.txt", "old");
     let path = f.checkout.join("a.txt");
+    let exchanges = exchanges(f._outer.path());
+    let mut fell_back = false;
     let error = save_observed(
         f.root.dir(),
         Path::new("a.txt"),
@@ -125,22 +154,32 @@ fn a_third_writer_during_the_swap_back_keeps_its_file() {
                 fs::write(&staged, "third").unwrap();
                 fs::rename(&staged, &path).unwrap();
             }
+            SaveStage::BeforeReplace => fell_back = true,
         },
     )
     .unwrap_err();
+    assert_eq!(
+        fell_back, !exchanges,
+        "the save uses the exchange exactly where the filesystem has it"
+    );
+    let (at_path, beside) = if exchanges {
+        ("theirs", "third")
+    } else {
+        ("third", "theirs")
+    };
     assert_eq!(error.code, ErrorCode::Conflict);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    assert_eq!(fs::read_to_string(&path).unwrap(), at_path);
     // The conflict names the revision now at the path, so Keep Editing can
     // adopt it instead of conflicting on every later save.
     assert_eq!(
         error.actual_revision.as_deref(),
-        Some(revision_of(b"theirs").as_str())
+        Some(revision_of(at_path.as_bytes()).as_str())
     );
     let kept: Vec<String> = leftovers(&f.checkout)
         .iter()
         .map(|name| fs::read_to_string(f.checkout.join(name)).unwrap())
         .collect();
-    assert_eq!(kept, vec!["third".to_owned()], "{error:?}");
+    assert_eq!(kept, vec![beside.to_owned()], "{error:?}");
 }
 
 /// Editors that save by rename replace the inode rather than writing it.
@@ -349,4 +388,154 @@ fn a_revision_read_waits_for_a_save_in_progress_in_the_folder() {
     )
     .unwrap();
     assert_eq!(reader.unwrap().join().unwrap(), revision_of(b"mine"));
+}
+
+/// A filesystem without an atomic exchange (NFS answers `EINVAL`): the save
+/// links the original aside, renames the new file over the path, and leaves
+/// nothing beside it.
+#[test]
+fn without_the_exchange_a_save_renames_over_the_file_and_keeps_the_permissions() {
+    use std::os::unix::fs::MetadataExt;
+    let f = fixture("a.txt", "old");
+    let path = f.checkout.join("a.txt");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let before = fs::metadata(&path).unwrap().ino();
+    let saved = save_with(
+        f.root.dir(),
+        Path::new("a.txt"),
+        b"new",
+        &revision_of(b"old"),
+        Exchange::Unsupported,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    assert_eq!(saved.revision, revision_of(b"new"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+    let after = fs::metadata(&path).unwrap();
+    assert_ne!(
+        after.ino(),
+        before,
+        "the new file was renamed over the path"
+    );
+    assert_eq!(after.permissions().mode() & 0o7777, 0o640);
+    assert_eq!(after.nlink(), 1);
+    assert!(leftovers(&f.checkout).is_empty());
+}
+
+/// Another editor replaces the whole file after the check: the side name
+/// links their file, the check after the rename sees it, and it goes back.
+#[test]
+fn without_the_exchange_a_file_replaced_before_the_link_is_put_back() {
+    let f = fixture("a.txt", "old");
+    let path = f.checkout.join("a.txt");
+    let error = save_with(
+        f.root.dir(),
+        Path::new("a.txt"),
+        b"mine",
+        &revision_of(b"old"),
+        Exchange::Unsupported,
+        &mut |stage, _, _| {
+            if stage != SaveStage::BeforeExchange {
+                return;
+            }
+            let staged = f.checkout.join("other-editor.tmp");
+            fs::write(&staged, "theirs, renamed over").unwrap();
+            fs::rename(&staged, &path).unwrap();
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(
+        error.actual_revision.as_deref(),
+        Some(revision_of(b"theirs, renamed over").as_str())
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs, renamed over");
+    assert!(leftovers(&f.checkout).is_empty());
+}
+
+/// A write into the original after it was linked aside and before the
+/// rename lands in the file the side name keeps, so it is seen and put back.
+#[test]
+fn without_the_exchange_a_write_into_the_file_just_before_the_rename_is_put_back() {
+    let f = fixture("a.txt", "old");
+    let path = f.checkout.join("a.txt");
+    let error = save_with(
+        f.root.dir(),
+        Path::new("a.txt"),
+        b"mine",
+        &revision_of(b"old"),
+        Exchange::Unsupported,
+        &mut |stage, _, _| {
+            if stage == SaveStage::BeforeReplace {
+                fs::write(&path, "theirs, written in place").unwrap();
+            }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "theirs, written in place"
+    );
+    assert!(leftovers(&f.checkout).is_empty());
+}
+
+/// A third writer replaces the path before the second writer's file is put
+/// back: the rename back would overwrite it, so the second writer's file
+/// stays beside the path and the third writer's stays at it.
+#[test]
+fn without_the_exchange_a_third_writer_before_the_put_back_keeps_its_file() {
+    let f = fixture("a.txt", "old");
+    let path = f.checkout.join("a.txt");
+    let error = save_with(
+        f.root.dir(),
+        Path::new("a.txt"),
+        b"mine",
+        &revision_of(b"old"),
+        Exchange::Unsupported,
+        &mut |stage, _, _| match stage {
+            SaveStage::BeforeReplace => fs::write(&path, "theirs").unwrap(),
+            SaveStage::BeforeSwapBack => {
+                let staged = f.checkout.join("third-editor.tmp");
+                fs::write(&staged, "third").unwrap();
+                fs::rename(&staged, &path).unwrap();
+            }
+            SaveStage::BeforeExchange => {}
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "third");
+    assert_eq!(
+        error.actual_revision.as_deref(),
+        Some(revision_of(b"third").as_str())
+    );
+    let kept: Vec<String> = leftovers(&f.checkout)
+        .iter()
+        .map(|name| fs::read_to_string(f.checkout.join(name)).unwrap())
+        .collect();
+    assert_eq!(kept, vec!["theirs".to_owned()], "{error:?}");
+}
+
+/// A save that ended between the link and the rename left a second name for
+/// the file itself. The next save removes it rather than refusing the file
+/// as hard-linked, and keeps an original a save displaced before it died.
+#[test]
+fn a_side_link_a_dead_save_left_is_removed_by_the_next_save() {
+    let f = fixture("a.txt", "old");
+    let path = f.checkout.join("a.txt");
+    fs::hard_link(&path, f.checkout.join(".a.txt.hide-save-1-0")).unwrap();
+    fs::write(f.checkout.join(".a.txt.hide-save-2-0"), "older").unwrap();
+    save(
+        f.root.dir(),
+        Path::new("a.txt"),
+        b"new",
+        &revision_of(b"old"),
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+    assert_eq!(
+        leftovers(&f.checkout),
+        vec![".a.txt.hide-save-2-0".to_owned()]
+    );
 }

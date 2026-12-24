@@ -58,9 +58,9 @@ Moved to [Pull requests, contributors and commit messages](docs/contributing/pul
 
 Moved to [Pull requests, contributors and commit messages](docs/contributing/pull-requests.md#before-you-open-a-pull-request).
 
-### A main feature brings its practice, its scene and its measure
+### A main feature brings its scene, its measure and its place in the practice
 
-Moved to [Pull requests, contributors and commit messages](docs/contributing/pull-requests.md#a-main-feature-brings-its-practice-its-scene-and-its-measure).
+Moved to [Pull requests, contributors and commit messages](docs/contributing/pull-requests.md#a-main-feature-brings-its-scene-its-measure-and-its-place-in-the-practice).
 
 ### Waiting for CI
 

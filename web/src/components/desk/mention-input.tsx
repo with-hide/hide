@@ -1,15 +1,16 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type Ref, type UIEvent } from "react";
 import type { DeskMenuIds } from "./desk-menu";
 import { createPortal } from "react-dom";
-import { markedMention } from "../../desk";
-import { chipDelete, chipStep, draftChips, replaceRange, type DraftChip } from "../../deskComposer";
+import { chipDelete, chipStep, draftChips, draftToken, replaceRange, type DraftChip } from "../../deskComposer";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
-import type { DeskDraft } from "../../ui";
+import type { DeskDraft } from "../../deskBoxes";
+import { caretRect } from "./caret-line";
 import { DeskMentionChip } from "./desk-chat";
+import { BotMention } from "./bot-mention";
 
-/** What the composer asks of the box: the keyboard, and the caret at a place in the draft's text. */
-export type MentionInputHandle = { focus: () => void; place: (caret: number) => void };
+/** What the composer asks of the box: the keyboard, at `caret` in the draft's text when given, and the caret at a place. */
+export type MentionInputHandle = { focus: (caret?: number) => void; place: (caret: number) => void; /** Whether the box holds the keyboard. */ focused: () => boolean };
 
 // The box is an editable element whose text nodes the browser owns while the
 // operator types, Hangul composition included; React never renders into it.
@@ -56,30 +57,12 @@ function offsetOf(box: HTMLElement, node: Node, offset: number): number {
 }
 
 /** The selection's start and end in the draft's text, when it is in the box. */
-function selectionIn(box: HTMLElement): { start: number; end: number } | null {
+export function selectionIn(box: HTMLElement): { start: number; end: number } | null {
   const selection = document.getSelection();
   if (!selection || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   if (!box.contains(range.startContainer) || !box.contains(range.endContainer)) return null;
   return { start: offsetOf(box, range.startContainer, range.startOffset), end: offsetOf(box, range.endContainer, range.endOffset) };
-}
-
-/** Where the caret's line is drawn. A caret on an empty line or beside a chip has no rect of its own, so the node standing after it, or else before it, is measured, whatever kind it is. */
-function caretRect(range: Range): DOMRect | undefined {
-  const own = range.getClientRects()[0];
-  if (own) return own;
-  const { startContainer: container, startOffset: offset } = range;
-  const beside = range.cloneRange();
-  if (container instanceof Text && offset < container.length) {
-    beside.setEnd(container, offset + 1);
-    return beside.getClientRects()[0];
-  }
-  const after = container instanceof Text ? container.nextSibling : container.childNodes[offset];
-  const node = after ?? (container instanceof Text ? container.previousSibling : container.childNodes[offset - 1]);
-  if (!node) return undefined;
-  beside.selectNode(node);
-  const rects = beside.getClientRects();
-  return after ? rects[0] : rects[rects.length - 1];
 }
 
 /** Scrolls the box, and nothing around it, just enough to show the caret's line: the browser does so for its own typing, never for a caret placed from code. */
@@ -173,7 +156,7 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
   const keyed: (DraftChip & { key: string; span: HTMLSpanElement })[] = [];
   const seen = new Map<string, number>();
   for (const chip of chips) {
-    const token = markedMention(chip.mention);
+    const token = draftToken(chip.mention);
     const nth = seen.get(token) ?? 0;
     seen.set(token, nth + 1);
     const key = `${token}#${nth}`;
@@ -198,7 +181,11 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
     const current = !stray && readBox(element) === draft.text && shownTokens(element).join("\n") === tokens.join("\n") && (draft.text !== "" || element.childNodes.length === 0);
     if (!current) {
       const focused = document.activeElement === element;
-      const caret = pending.current ?? (focused ? selectionIn(element)?.end ?? draft.text.length : null);
+      // Words put before the box's own (given back by a refused send or a stop) leave the caret where it was in those.
+      const before = readBox(element);
+      const pushed = draft.text.endsWith(before) ? draft.text.length - before.length : 0;
+      const held = selectionIn(element)?.end;
+      const caret = pending.current ?? (focused ? (held === undefined ? draft.text.length : held + pushed) : null);
       element.replaceChildren();
       let at = 0;
       for (const chip of keyed) {
@@ -242,7 +229,14 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
   }, [onCaret]);
 
   useImperativeHandle(ref, () => ({
-    focus: focusBox,
+    focused: () => box.current !== null && document.activeElement === box.current,
+    focus: (caret) => {
+      const element = box.current;
+      if (caret === undefined || !element || document.activeElement === element) return focusBox();
+      element.focus();
+      pending.current = null;
+      placeCaret(element, Math.min(caret, readBox(element).length));
+    },
     place: (caret: number) => {
       pending.current = caret;
       // The draft may not change, so no layout follows: place it once the frame is drawn.
@@ -323,7 +317,7 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
         data-desk-composer-input="true"
         data-desk-chips={keyed.length}
       />
-      {keyed.map((chip) => createPortal(<DeskMentionChip mention={chip.mention} />, chip.span, chip.key))}
+      {keyed.map((chip) => createPortal(chip.mention.kind === "bot" ? <BotMention name={chip.mention.name} /> : <DeskMentionChip mention={chip.mention} />, chip.span, chip.key))}
     </div>
   );
 }

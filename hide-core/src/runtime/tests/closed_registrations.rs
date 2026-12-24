@@ -57,7 +57,7 @@ fn close(runtime: &mut Runtime) {
     assert_eq!(runtime.recent_closed.len(), 1, "one item to reopen");
 }
 
-fn life_of(runtime: &Runtime, id: &str) -> Life {
+pub(super) fn life_of(runtime: &Runtime, id: &str) -> Life {
     let ledger = runtime.delivery_state().unwrap();
     let record = ledger.agents.iter().find(|record| record.id == id).unwrap();
     crate::coordination::life(record, &runtime.registration_facts(&ledger.agents))
@@ -313,8 +313,8 @@ fn a_restart_ends_the_registration_of_an_agent_closed_before_it() {
 
 /// `runtime` with a delivery store of its own beside it, as the core runs
 /// one, and the context of `w1:p1`, agent-1, which sends the letters.
-struct Store {
-    shared: Arc<Mutex<Runtime>>,
+pub(super) struct Store {
+    pub(super) shared: Arc<Mutex<Runtime>>,
     client: crate::delivery::worker::Client,
     context: crate::workspace_control::Context,
     _worker: crate::delivery::worker::Worker,
@@ -322,7 +322,7 @@ struct Store {
 }
 
 impl Store {
-    fn beside(runtime: Runtime) -> Self {
+    pub(super) fn beside(runtime: Runtime) -> Self {
         let root = tempfile::tempdir().unwrap();
         let runtime =
             super::workspace_view::with_views_only(runtime, &root.path().join("views.json"));
@@ -357,34 +357,40 @@ impl Store {
     /// agent-1's letter to `target` under `intent`, prepared as the core
     /// reads the target now.
     fn prepare(&self, target: &str, intent: &str) -> crate::delivery::worker::Prepared {
-        self.shared
-            .lock()
-            .unwrap()
-            .prepare_delivery(
-                crate::node::TEST_NODE,
-                "w1:p1",
-                &self.context,
-                None,
-                crate::delivery::Command::Send {
-                    target: target.into(),
-                    intent: intent.into(),
-                    body: "Rebase on main".into(),
-                    kind: "request".into(),
-                    now: false,
-                    force: false,
-                },
-            )
+        self.prepared(target, intent)
             .unwrap_or_else(|refusal| panic!("{target}: {refusal}"))
     }
 
-    fn send(&self, target: &str, intent: &str) -> serde_json::Value {
+    /// [`Store::prepare`], or the core's refusal of it.
+    pub(super) fn prepared(
+        &self,
+        target: &str,
+        intent: &str,
+    ) -> Result<crate::delivery::worker::Prepared, String> {
+        self.shared.lock().unwrap().prepare_delivery(
+            crate::node::TEST_NODE,
+            "w1:p1",
+            &self.context,
+            None,
+            crate::delivery::Command::Send {
+                target: target.into(),
+                intent: intent.into(),
+                body: "Rebase on main".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            },
+        )
+    }
+
+    pub(super) fn send(&self, target: &str, intent: &str) -> serde_json::Value {
         self.prepare(target, intent)
             .run(std::time::Duration::from_secs(10))
             .unwrap()
     }
 
     /// One store pass with nothing to apply but its upkeep.
-    fn pass(&self) {
+    pub(super) fn pass(&self) {
         self.client
             .submit(
                 crate::delivery::worker::Effect::HumanClaim,

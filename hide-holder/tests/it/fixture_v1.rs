@@ -184,10 +184,14 @@ fn serve(mut stream: LocalStream, state: &Mutex<State>) {
                     answer.extend_from_slice(&(READ_TEXT.len() as u32).to_le_bytes());
                     answer.extend_from_slice(READ_TEXT.as_bytes());
                 }
-                _ => {
+                2 => {
                     answer.push(2);
                     answer.extend_from_slice(&std::process::id().to_le_bytes());
                     answer.push(3); // foreground unreadable
+                }
+                _ => {
+                    closed(&mut stream, HELLO_INVALID);
+                    return;
                 }
             }
             write_frame(&mut stream, ANSWER, &answer);

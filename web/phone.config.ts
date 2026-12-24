@@ -10,7 +10,7 @@ if (relay.username || relay.password || relay.search || relay.hash ||
     (relay.protocol !== "wss:" && !(relay.protocol === "ws:" && ["127.0.0.1", "localhost", "[::1]"].includes(relay.hostname)))) {
   throw new Error("VITE_HIDE_RELAY_URL must be a credential-free WSS URL or loopback WS URL");
 }
-const csp = `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${relay.origin} wss://*.ts.net:${DIRECT_PORT}; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'`;
+const csp = `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ${relay.origin} wss://*.ts.net:${DIRECT_PORT}; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'`;
 
 export default defineConfig(({ mode }) => {
   const root = mode === "loader";
@@ -28,11 +28,22 @@ export default defineConfig(({ mode }) => {
       },
     }],
     publicDir: false,
+    // pdf.js's own build for browsers a version or two behind: a phone's web view is its system's, which the desktop app's is not.
+    resolve: {
+      alias: [
+        { find: /^pdfjs-dist$/, replacement: "pdfjs-dist/legacy/build/pdf.mjs" },
+        { find: /^pdfjs-dist\/build\//, replacement: "pdfjs-dist/legacy/build/" },
+      ],
+    },
     base: root ? "/" : `/p/${PHONE_PROTOCOL}/`,
     build: {
       outDir: root ? "phone-dist" : `phone-dist/p/${PHONE_PROTOCOL}`,
       emptyOutDir: true,
-      rollupOptions: { input: root ? "phone.html" : "phone-bundle.html" },
+      rollupOptions: {
+        input: root ? "phone.html" : "phone-bundle.html",
+        // The PDF reader's worker is a `.mjs` file, which the iOS app's host serves as no script, so a module worker of it is refused.
+        output: { assetFileNames: (asset) => (asset.names.some((name) => name.endsWith(".mjs")) ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") },
+      },
     },
   };
 });

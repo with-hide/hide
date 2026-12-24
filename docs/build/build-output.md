@@ -18,6 +18,10 @@ Redirecting a release build with `CARGO_TARGET_DIR`, `--target-dir` or `--build-
 `scripts/verify-cargo.sh` therefore sets `CARGO_TARGET_DIR` to the worktree's own `target/` on every invocation, whatever the caller carried.
 
 The cost of this layout is one full build cache per worktree, which is why a worktree is removed when its branch lands rather than kept around.
+Remove a checkout Hide shows with `hide checkout remove <path>`, which closes its workspace and panes first; a raw `git worktree remove` leaves them open on a folder that is gone ([Removing a worktree](../delivery/pane-commands.md#removing-a-worktree-hide-checkout-remove)).
+
+The root checkout stays on `main`; every branch is worked on in its own sibling worktree directory.
+`scripts/hooks/root-worktree-main-only.sh` is a `PreToolUse` hook ([CI gates, Agent hooks](../contributing/ci-gates.md#agent-hooks)) that refuses a `git checkout`/`git switch` off `main` in the root worktree and answers with the `git worktree add` form to use instead.
 
 A release `hided` carries `web/dist` inside the binary: `hided/build.rs` embeds every file under it when the profile is `release` and fails the build when `web/dist/index.html` is missing, so a release build is always `pnpm --dir web build` first, then `cargo build --release --locked -p hided --bins -p hide-agent-hooks --bin hide-agent-hooks -p hide-holder --bin hide-holder` (`scripts/verify-cargo.sh release`), which prepares hide-vt's Zig inputs first because the pane holder links it ([The terminal parser and Zig](terminal-parser.md#the-terminal-parser-and-zig)); every job that builds release binaries restores the vt lane's entries (`.github/actions/vt-cache`).
 `desktop/scripts/package.mjs` performs that build before staging the release binaries into the app bundle, so a packaged app's SessionStart probe has a matching `hide-agent-hooks` executable even without a separate CLI on `PATH`.
@@ -93,7 +97,9 @@ The git call log is now a recorder the core's tests turn on at run time (`hide_h
 The Rust lane runs it for a pull request that changes `Cargo.lock`, `deny.toml` or the installer, and nightly.
 Main's push run does not: the advisory database changes with no commit of ours, and a new advisory against a crate main already has is the nightly's to report, not a reason to stop merges.
 A new license is added to `deny.toml` in the pull request that brings its crate.
-An advisory is fixed by moving the crate; when the fix is behind a pin and the fault reaches no code Hide calls, it is listed under `ignore` with that reason and what removes the entry.
+The npm packages that ship are held to the same rule by `python3 scripts/audit-shipped-packages.py`, a step of the web and desktop checks planned with it (`pnpm-lock.yaml`, `pnpm-workspace.yaml` or the script changed, and nightly): no high or critical advisory in what a workspace member's `dependencies` reach, or in Electron.
+A build tool belongs in `devDependencies`, which it does not judge.
+An advisory is fixed by moving the crate or the package; when the fix is behind a pin and the fault reaches no code Hide calls, it is listed under `ignore`, or for an npm package under `auditConfig.ignoreGhsas` in `pnpm-workspace.yaml`, with that reason and what removes the entry.
 
 ### One integration test binary per crate
 
@@ -110,6 +116,11 @@ nextest still runs each test in a process of its own.
 `[profile.release]` links with thin LTO in sixteen codegen units, where it used one.
 The release jobs build from a clean target, so the build is most of their time, and sixteen units let rustc optimize one crate on several cores.
 Turning LTO off with one unit was also measured and was slower on macOS (19.2 min), so thin LTO stays.
+
+`hide` and `hided` are two programs of one package, and each runs its own thin LTO over everything it links, so `hide` must not reach the daemon.
+It did until 2026-12-21, through `hide serve` running the daemon in its own process: `hide` was as large as `hided` and its link was the last 15 minutes of a Windows release build.
+`hide serve` and `hide dev` now run the `hided` beside them.
+One cold release build each on a Windows x64 laptop with four jobs went from 65.8 to 46.9 minutes, and the `hide` program's own compile from 40.6 to 4.1.
 
 Three clean builds of `hided`, `hide` and `hide-agent-hooks` per profile on hosted runners, from the same source, gave these medians:
 

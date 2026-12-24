@@ -1,11 +1,18 @@
-//! A pane's holder. See `Cargo.toml` and docs/ARCHITECTURE.md, "The pane
-//! holder".
+//! A pane's holder, and a bot's room. See `Cargo.toml` and docs/ARCHITECTURE.md,
+//! "The pane holder".
 //!
 //! ```text
 //! hide-holder --socket <path> --rows <n> --cols <n> --cwd <dir> [--log <file>]
 //!             [--id <pane>] [--record <file> --record-lock <file> --incarnation <n>]
 //!             [--theme <theme>] -- <program> [<argument>...]
+//! hide-holder --socket <path> --cwd <dir> --log <file> --id <room>
+//!             --record <file> --lines <file> -- <program> [<argument>...]
 //! ```
+//!
+//! `--lines` makes it a bot's room (`room.rs`), which keeps the lines its
+//! program and hided say in that file, where a pane's holder keeps a
+//! terminal of `--rows` and `--cols`. Everything below holds for both but the
+//! record's lock and incarnation and the theme, which are a pane's.
 //!
 //! With `--record` it keeps its pane's record (`record.rs`): it writes
 //! itself in before it starts the program and fails the start when the
@@ -41,11 +48,14 @@ mod console_input;
 mod encode;
 mod foreground;
 mod holder;
+mod kept;
 mod log;
+mod opening;
 mod osc;
 mod pane;
 mod pane_env;
 mod record;
+mod room;
 mod screen;
 mod watch;
 
@@ -59,12 +69,23 @@ use hide_holder_protocol::Size;
 /// What the holder was asked to hold.
 pub struct Config {
     pub socket: PathBuf,
-    pub size: Size,
     pub cwd: PathBuf,
     pub log: Option<PathBuf>,
     pub id: String,
-    pub record: Option<RecordArgs>,
     pub program: Vec<std::ffi::OsString>,
+    pub holds: Holds,
+}
+
+/// The mode the holder was started in.
+pub enum Holds {
+    Pane(PaneArgs),
+    /// A bot's room.
+    Room(room::Files),
+}
+
+pub struct PaneArgs {
+    pub size: Size,
+    pub record: Option<RecordArgs>,
     pub theme: Option<hide_holder_protocol::Theme>,
 }
 
@@ -85,6 +106,7 @@ fn parse(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Conf
     let mut record = None;
     let mut record_lock = None;
     let mut incarnation = None;
+    let mut lines = None;
     let mut theme = None;
     let value = |name: &str, arguments: &mut dyn Iterator<Item = std::ffi::OsString>| {
         arguments
@@ -114,6 +136,9 @@ fn parse(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Conf
                     value("--record-lock", &mut arguments)?,
                 )?)
             }
+            Some("--lines") => {
+                lines = Some(absolute("--lines", value("--lines", &mut arguments)?)?)
+            }
             Some("--incarnation") => {
                 incarnation = Some(
                     value("--incarnation", &mut arguments)?
@@ -141,28 +166,47 @@ fn parse(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<Conf
     if program.is_empty() {
         return Err("no program to hold after --".to_owned());
     }
-    let record = match (record, record_lock, incarnation) {
-        (Some(record), Some(lock), Some(incarnation)) => Some(RecordArgs {
+    let holds = if let Some(lines) = lines {
+        let panes_own = [
+            rows.is_some(),
+            cols.is_some(),
+            record_lock.is_some(),
+            incarnation.is_some(),
+            theme.is_some(),
+        ];
+        if panes_own.contains(&true) {
+            return Err("--lines goes with no option of a pane's".to_owned());
+        }
+        Holds::Room(room::Files {
+            record: record.ok_or("--record is missing")?,
+            lines,
+        })
+    } else {
+        let record = match (record, record_lock, incarnation) {
+            (Some(record), Some(lock), Some(incarnation)) => Some(RecordArgs {
+                record,
+                lock,
+                incarnation,
+            }),
+            (None, None, None) => None,
+            _ => return Err("--record, --record-lock and --incarnation go together".to_owned()),
+        };
+        Holds::Pane(PaneArgs {
+            size: Size::checked(
+                rows.ok_or("--rows is missing")?,
+                cols.ok_or("--cols is missing")?,
+            )?,
             record,
-            lock,
-            incarnation,
-        }),
-        (None, None, None) => None,
-        _ => return Err("--record, --record-lock and --incarnation go together".to_owned()),
+            theme,
+        })
     };
-    let size = Size::checked(
-        rows.ok_or("--rows is missing")?,
-        cols.ok_or("--cols is missing")?,
-    )?;
     Ok(Config {
         socket: socket.ok_or("--socket is missing")?,
-        size,
         cwd: cwd.ok_or("--cwd is missing")?,
         log,
         id,
-        record,
         program,
-        theme,
+        holds,
     })
 }
 
@@ -192,11 +236,18 @@ static REPORT: Mutex<Option<Box<dyn Write + Send>>> = Mutex::new(None);
 static LOG: OnceLock<log::Log> = OnceLock::new();
 
 /// Says `line` on the report and lets it go: the starter reads one line.
-fn report(line: &str) {
+/// Answers whether the starter is still there to read it.
+fn report(line: &str) -> bool {
     let taken = REPORT.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(mut report) = taken {
-        let _ = writeln!(report, "{}", line.replace('\n', " "));
-    }
+    taken.is_some_and(|mut report| writeln!(report, "{}", line.replace('\n', " ")).is_ok())
+}
+
+/// Runs `work` on a thread of its own named `name`.
+fn spawn_named(name: &str, work: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(work)
+        .unwrap_or_else(|error| panic!("the holder could not start its {name} thread: {error}"));
 }
 
 fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
@@ -353,7 +404,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let log = match log::Log::open(config.log.as_deref(), &config.id) {
+    let subject = match config.holds {
+        Holds::Pane(_) => "pane",
+        Holds::Room(_) => "room",
+    };
+    let log = match log::Log::open(config.log.as_deref(), (subject, &config.id)) {
         Ok(log) => log,
         Err(reason) => {
             report(&format!("failed {reason}"));
@@ -397,7 +452,44 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let claim = match &config.record {
+    match &config.holds {
+        Holds::Pane(pane) => hold_pane(&config, pane, &log, &job, begun),
+        Holds::Room(files) => hold_room(&config, files, &log, &job),
+    }
+}
+
+/// The start's line for a program that runs and a socket that listens.
+fn ready(program: u32, job: &str) -> String {
+    format!(
+        "ready holder={} program={program} job={job}",
+        std::process::id()
+    )
+}
+
+/// Holds a bot's room until it ends. A room whose starter is gone before it
+/// heard the room runs is ended: nobody knows of it, and the next hided would
+/// find an agent nobody spoke to.
+fn hold_room(config: &Config, files: &room::Files, log: &log::Log, job: &str) -> ExitCode {
+    match room::Room::start(config, files.clone(), log.clone(), job) {
+        Ok(room) if report(&ready(room.program(), job)) => room.run(),
+        Ok(room) => room.unheard(),
+        Err(reason) => {
+            log.event("holder.start_failed", &[("reason", reason.as_str().into())]);
+            report(&format!("failed {reason}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Holds a pane until it ends.
+fn hold_pane(
+    config: &Config,
+    pane: &PaneArgs,
+    log: &log::Log,
+    job: &str,
+    begun: std::time::Instant,
+) -> ExitCode {
+    let claim = match &pane.record {
         Some(args) => {
             match record::Claim::take(args.record.clone(), args.lock.clone(), args.incarnation) {
                 Ok(claim) => Some(claim),
@@ -418,17 +510,18 @@ fn main() -> ExitCode {
         begun,
         claimed: begun.elapsed(),
     };
-    match holder::Holder::start(&config, log.clone(), &job, claim, &clock) {
+    match holder::Holder::start(config, pane, log.clone(), job, claim, &clock) {
         Ok(holder) => {
-            report(&format!(
-                "ready holder={} program={} job={job}",
-                std::process::id(),
-                holder.program()
-            ));
+            report(&ready(holder.program(), job));
             holder.run()
         }
         Err(reason) => {
             log.event("holder.start_failed", &[("reason", reason.as_str().into())]);
+            // Report to the starter first (after `Holder::start` has already
+            // ended any started child session) so a contended records lock in
+            // `claim.end` cannot stall past START_LIMIT and turn a known
+            // failure into silence.
+            report(&format!("failed {reason}"));
             if let Some(claim) = failure {
                 let end = hide_holder_protocol::record::End::new(
                     hide_holder_protocol::record::EndReason::StartFailed,
@@ -450,7 +543,6 @@ fn main() -> ExitCode {
                     );
                 }
             }
-            report(&format!("failed {reason}"));
             ExitCode::FAILURE
         }
     }
@@ -473,7 +565,7 @@ fn leave_start_folder() -> Result<(), String> {
 mod tests {
     use std::ffi::OsString;
 
-    use super::parse;
+    use super::{Holds, PaneArgs, parse};
 
     fn arguments(socket: &str, cwd: &str, log: &str) -> Vec<OsString> {
         [
@@ -506,9 +598,14 @@ mod tests {
             "--incarnation",
             "9",
         ])
-        .unwrap()
-        .record
         .unwrap();
+        let Holds::Pane(PaneArgs {
+            record: Some(parsed),
+            ..
+        }) = parsed.holds
+        else {
+            panic!("a pane with a record was read as something else");
+        };
         assert_eq!(parsed.incarnation, 9);
         for partial in [
             vec!["--record", record.as_str()],
@@ -528,6 +625,33 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    /// `--lines` alone makes a room, which takes nothing of a pane's.
+    #[test]
+    fn a_room_is_named_by_its_lines_and_takes_no_option_of_a_panes() {
+        let root = if cfg!(windows) { "C:\\h" } else { "/h" };
+        let at = |name: &str| format!("{root}/{name}");
+        let (socket, cwd, record, lines) = (at("r.sock"), at("w"), at("r.json"), at("r.lines"));
+        let with = |extra: &[&str]| {
+            let mut words = vec!["--socket", &socket, "--cwd", &cwd, "--lines", &lines];
+            words.extend(extra);
+            words.extend(["--", "agent"]);
+            parse(words.into_iter().map(OsString::from))
+        };
+        let Holds::Room(files) = with(&["--record", &record]).unwrap().holds else {
+            panic!("a room was read as a pane");
+        };
+        assert_eq!(files.record.to_str(), Some(record.as_str()));
+        assert_eq!(files.lines.to_str(), Some(lines.as_str()));
+        for mixed in [
+            &[][..],
+            &["--record", &record, "--rows", "24", "--cols", "80"],
+            &["--record", &record, "--record-lock", &record],
+            &["--record", &record, "--incarnation", "1"],
+        ] {
+            assert!(with(mixed).is_err(), "{mixed:?} was taken");
+        }
     }
 
     #[test]

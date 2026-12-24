@@ -1,5 +1,7 @@
 //! The active checkout's header reads, driven by the existing Changes pump.
 //! Two single-flight workers keep Git independent of a slow GitHub request.
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::time::Duration;
 
 use hide_node_link::protocol::Call;
@@ -31,6 +33,7 @@ pub(crate) struct CiRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CheckoutGitHeader"))]
 pub(crate) struct Header {
     pub state: GitState,
     pub facts: Option<CheckoutGit>,
@@ -60,7 +63,9 @@ pub(crate) struct Header {
 /// refused while a merge, rebase, cherry-pick or revert is in progress, or
 /// failed for a reason the log keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "CheckoutCatchUp"))]
 pub(crate) enum CatchUpView {
     Running,
     Refused { files: u32 },
@@ -69,13 +74,16 @@ pub(crate) enum CatchUpView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CheckoutCommitLink"))]
 pub(crate) struct CommitLink {
     pub sha: String,
     pub url: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "CheckoutGitState"))]
 pub(crate) enum GitState {
     Loading,
     Fresh,
@@ -84,6 +92,7 @@ pub(crate) enum GitState {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CheckoutCi"))]
 pub(crate) struct Ci {
     pub sha: String,
     /// The commit's result as GitHub last answered it; a failed or aged read
@@ -94,7 +103,9 @@ pub(crate) struct Ci {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "CheckoutCiState"))]
 pub(crate) enum CiState {
     Loading,
     Passing,

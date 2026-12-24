@@ -9,12 +9,13 @@ import type { Peer } from "./pairing";
 import { RemoteStage, SLOW_OPENING_MS } from "./RemoteStage";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { blankPeer } from "./blankRows";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(() => { document.body.innerHTML = ""; });
 
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: false, path: null, reason: null, update: null, ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "ab".repeat(32), device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: false, path: null, reason: null, update: null, ...over });
 const settings = () => document.querySelector<HTMLButtonElement>("[data-remote-settings]");
 
 it("says which computer must update on a paired machine's screen and offers the corner notice's press there (B22)", async () => {
@@ -216,5 +217,48 @@ it("shows this window's own screen again, and says so, when the machine on it is
   } finally {
     window.hideHost = undefined;
     useUiStore.setState({ remoteScreen: null });
+  }
+});
+
+it("hides a paired machine's screen while an inline dialog opens inside the app root and shows it again when it closes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const flush = () => { for (const callback of frames.splice(0)) callback(0); };
+  const shell = useShellStore.getState();
+  const ui = useUiStore.getState();
+  const shows: unknown[] = [];
+  try {
+    window.hideHost = { kind: "electron", platform: "darwin", onWindowChrome: () => () => undefined, remoteScreens: { show: (view: unknown) => shows.push(view), onState: () => () => undefined } } as never;
+    await act(async () => {
+      useShellStore.setState({ rest: { navigator: { devices: [], peers: [peer({ connected: true })] } } } as never);
+      useUiStore.setState({ remoteScreen: "mini" });
+    });
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    await act(async () => root.render(<TooltipProvider><RemoteStage actions={createActions(() => true)} /></TooltipProvider>));
+    expect(shows.at(-1)).toMatchObject({ device: "mini" });
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({ x: 300, y: 40, left: 300, top: 40, width: 500, height: 120, right: 800, bottom: 160, toJSON: () => ({}) });
+    host.append(dialog);
+    await Promise.resolve();
+    await act(async () => flush());
+    expect(shows.at(-1)).toBeNull();
+
+    dialog.remove();
+    await Promise.resolve();
+    await act(async () => flush());
+    expect(shows.at(-1)).toMatchObject({ device: "mini" });
+
+    await act(async () => root.unmount());
+  } finally {
+    useShellStore.setState(shell, true);
+    useUiStore.setState(ui, true);
+    delete (window as { hideHost?: unknown }).hideHost;
+    vi.unstubAllGlobals();
   }
 });

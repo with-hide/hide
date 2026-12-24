@@ -3,6 +3,8 @@ pub mod access;
 mod agent_adapter_contract_tests;
 mod agent_find;
 pub mod agent_profiles;
+#[cfg(test)]
+mod test_tables;
 /// The one spelling of an id the core scopes to a device.
 pub use hide_node_link::address;
 pub mod agent_hooks;
@@ -69,10 +71,13 @@ pub mod local_issues;
 pub mod memory_command;
 pub mod memory_hook;
 mod memory_pressure;
+pub mod minute;
 pub mod mission_criteria;
 pub mod mission_events;
 mod mission_health;
+pub mod mission_issues;
 mod mission_record;
+pub mod mission_repos;
 mod mission_store;
 pub mod missions;
 mod model;
@@ -95,6 +100,7 @@ pub mod project_open;
 mod project_settings;
 mod reader;
 mod recent_closed;
+pub mod recover;
 pub mod remote;
 mod request_view;
 mod runtime;
@@ -109,6 +115,8 @@ mod split_tree;
 mod start_claim;
 mod start_prompt;
 pub mod store_command;
+#[cfg(test)]
+mod stored_state_tests;
 pub mod suggestions;
 pub mod tasks;
 mod terminal_attachments;
@@ -117,6 +125,7 @@ mod usage;
 pub mod usage_ledger;
 pub mod view_feedback;
 mod view_layout;
+mod wait_runner;
 pub mod waits;
 pub mod whose_work;
 pub mod work_names;
@@ -130,25 +139,32 @@ mod worktree_control;
 mod worktrees;
 mod zoneinfo;
 
-pub use handle::{Core, DeskThreadAnswer, ExecAsk, PreparedChanges};
+pub use handle::{Core, DESK_ASK_SAVED_WITHIN, DeskThreadAnswer, ExecAsk, PreparedChanges};
 pub use model::ThreadSession;
 pub use model::{
-    ChangedFileStatus, LookChange, LookView, LookViews, RemoteFileListSnapshot,
-    RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections, RightPanelSection,
-    SnapshotDeltaWire, ThreadInputState,
+    ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookChanges, LookView, LookViews,
+    PaneConversation, RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot,
+    RestPatch, RestSections, RightPanelSection, SnapshotDeltaWire, ThreadInputState,
+    rest_patch_step,
 };
 pub use model::{
-    CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,
-    LinkOrigin, SCHEMA_VERSION, Snapshot, SnapshotDeltaPayload,
+    CoreOptions, DeviceHostState, DeviceProblem, DeviceRegistration, HerdrImportSnapshot,
+    InterfaceLanguage, LinkOrigin, SCHEMA_VERSION, SaveImportKind, SaveImportStage, Snapshot,
+    SnapshotDeltaPayload,
 };
 pub use model::{
-    DESK_ASK_OPTIONS_MAX, DESK_THREAD_LIST_MAX, DeskAttachment, DeskMention, DeskThreadCall,
-    DeskThreadCommand, DeskThreadOpener, DeskThreadSend,
+    DESK_ASK_OPTIONS_MAX, DESK_CONNECTION_IN_FLIGHT, DESK_THREAD_LIST_MAX, DESK_WAIT_MS,
+    DeskAttachment, DeskCallerConversation, DeskMention, DeskPicked, DeskReplyFile, DeskThreadCall,
+    DeskThreadCommand, DeskThreadOpener, DeskThreadSend, DeskThreadsSearch, DeskWaitEnd,
+    ScreenAnswer, ScreenAsk, ScreenConfirm,
 };
 pub use persistence::dialing_nodes;
+pub use runtime::AskedCall;
 pub use runtime::WorkspaceRemoteRoute;
 pub use runtime::device_switch::{DeviceSwitchSource, SWITCHED_PROJECTS, SwitchVia};
 pub use runtime::look::LookScreen;
+pub use runtime::mission_stills::{StillAsk, StillWork, valid_name as valid_still_name};
 pub use runtime::serialize_snapshot_delta;
 pub use runtime::thread_page_parts;
+pub use runtime::{FoundWords, RecordHit, RecordUnread, find_in_record};
 pub use view_layout::{DisplayKind, ExternalFile, page_of_file};

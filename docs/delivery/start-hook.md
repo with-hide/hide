@@ -1,0 +1,17 @@
+# Whether a spawn's agent has Hide's hook
+
+- Code: `hide-core/src/runtime/start_hook.rs`, `hide-core/src/coordination/executor.rs`, `hide-kit/src/lib.rs`, `hide-kit/src/record.rs`
+- Index: [delivery.md](../delivery.md)
+
+## Judging the hook before a start
+
+Split from [Registering and spawning an agent](registration.md#agent-registration-and-spawning), which starts the spawn this judges.
+
+Before anything is made for the child, on this machine or a device alike, the spawn judges from that machine's last kit report whether the agent would start with Hide's hook (`runtime::start_hook`): a child started without it never registers, and a Codex that has not trusted Hide's hooks stops at its "Hooks need review" screen and takes the brief as its own keys (with-hide/hide-private#661, #662).
+Where a kit pass may put the hook in place (a hook not yet in or outdated, an agent folder that may have been made since the last pass, a Codex whose trust the last pass could not record, a machine whose first pass still runs), the spawn asks that machine's kit worker for one pass, waits off the runtime lock up to 30 seconds for its answer, and judges again.
+A report that lets the start through is read again first, since another Hide on the account can take the hook out after that report was made and a child started then never registers (with-hide/hide#2741): the spawn asks that machine's kit for one read, which writes nothing, and judges its answer; a read that finds the hook missing asks the pass above (`spawn` / `hook.read_found_missing`), inside the same 30 seconds, and a read that has not answered within 10 seconds leaves the start to the last report, as before (`spawn` / `hook.read_unanswered`).
+What is still not in place is refused with nothing made or typed: `agent_hook_off` (switched off in Settings > Agents for that machine), `agent_not_set_up` (the agent has not made its own folder there; start it there once and sign in), `agent_hook_untrusted` (choose Trust all and continue on Codex's Hooks need review screen there), `agent_hook_missing` (the operator took Hide's hook out there by hand, or a pass did not put it back: press Reinstall for that machine in Settings > Devices), `agent_too_old` (update the agent there), `agent_hook_unconfirmed` (the pass did not answer in time) and `agent_hook_unchecked` (the kit could not be read or its pass stopped; that machine's row says why); each next action ends with the same command and intent again.
+A kit that should run and gave no answer is never read as ready: a failed read or a stopped pass asks for a pass like a missing hook, and a pass whose call fails leaves the last report beside its failure, so the start is refused as unchecked rather than for what that older report said.
+Desk and Memory, which start their agents through a spawn, show every one of these as one line saying the agent's hook is not ready on that device (`agent_hook_not_ready`), and a surface that words a start's reason says to check that device in Settings.
+Each refusal is logged as `spawn` / `hook.refused` with the device, the agent kind, the intent and the stage that decided it (`report`, `pass` or `wait`), and a wait that ran out also as `hook.pass_unanswered`.
+A machine whose kit does not run by design or by the operator's choice (no consent or an older one, an unsupported platform, a daemon outside the app) is not refused here, nor is a helper that predates agents, and an attempt that already typed its start is not judged again.

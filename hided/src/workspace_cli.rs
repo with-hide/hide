@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -36,6 +37,10 @@ const CATALOG_TIMEOUT: Duration = Duration::from_secs(20);
 /// A profile change reads the list, then installs or takes out Hide's
 /// pieces in its account (`hide_core::agent_profiles`, its node's wait).
 const PROFILE_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// What a core from before 1.5.0 answers a direct caller's ask
+/// ([`AccessAsk::Local`]), a line it cannot read.
+const LOCAL_UNREAD: &str = "invalid_request";
 
 /// An auto-bootstrapped direct CLI owns its reference even if transport fails.
 struct OneShotReference(PathBuf);
@@ -67,22 +72,46 @@ impl<'a> Credential<'a> {
         match std::env::var(crate::env::HIDE_CAP_REF) {
             Ok(value) if !value.is_empty() => Ok(Self::named(env, PathBuf::from(value))),
             Ok(_) => Err("invalid_reference".to_owned()),
-            // Outside Hide's panes, a connected external tool runs as its
-            // connection (B18); any other caller as before. A process the
-            // daemon finds under a pane's program is never the tool, whatever
-            // key its home holds: it runs as its folder, as it did (B37).
-            Err(_) => match crate::access_cli::tool_key(env)? {
-                Some(key) => match Self::tool(env, key) {
-                    Err(code) if code == "access_from_pane" => Self::one_shot(env),
+            // A call handed to a guest names that installation. Its node
+            // must prove the caller there, even if the host home has keys.
+            Err(_)
+                if env.pane_id.is_some()
+                    || install::order(env.install.as_deref())[0] == Ask::Bridges =>
+            {
+                Self::one_shot(env)
+            }
+            Err(_) => {
+                let mut direct = false;
+                match crate::access_cli::tool_key(env).and_then(|key| {
+                    direct = key.is_none();
+                    Self::outside(env, key)
+                }) {
+                    // A pane descendant can be recognized during recovery of a
+                    // request file too. Guest folders follow the same bootstrap
+                    // that handles a handoff or the bridge of a moved core.
+                    Err(code)
+                        if matches!(code.as_str(), "access_from_pane" | install::OTHER_INSTALL) =>
+                    {
+                        Self::one_shot(env)
+                    }
+                    // A core from before 1.5.0 cannot read a direct caller's
+                    // ask and refuses the line as malformed: the command asks
+                    // as it did there, by the registered checkout holding its
+                    // folder (with-hide/hide#4148).
+                    Err(code) if direct && code == LOCAL_UNREAD => Self::one_shot(env),
                     credential => credential,
-                },
-                None => Self::one_shot(env),
-            },
+                }
+            }
         }
     }
 
-    /// A one-shot credential for the external tool whose key is `key`.
-    fn tool(env: &'a Env, key: String) -> Result<Self, String> {
+    /// A one-shot credential for the external tool whose key is `key`,
+    /// from the daemon `env` names; the daemon's tests run a connection's
+    /// commands on it.
+    pub fn tool(env: &'a Env, key: String) -> Result<Self, String> {
+        Self::outside(env, Some(key))
+    }
+    fn outside(env: &'a Env, key: Option<String>) -> Result<Self, String> {
         let path = bootstrap_tool(&crate::access_cli::state_dir(env), key)?;
         Ok(Self {
             env,
@@ -128,11 +157,26 @@ impl<'a> Credential<'a> {
     /// gone or the credential was already bootstrapped, so a request retries
     /// once.
     fn renew(&mut self, reason: &str) -> Result<bool, String> {
-        if !self.named || !matches!(reason, "credential_expired" | UNREACHABLE) {
+        let seat = std::env::var_os(crate::env::HIDE_DESK_SEAT).is_some();
+        let renewed = renews(self.named, reason, seat).map_err(|ended| {
+            // Hide itself is gone, and not the seat: its process runs on in
+            // its room, and the Hide that starts next gives it its reference
+            // again (docs/adr/0073). A pane's command hears the same.
+            match !sandbox_refused() && Self::nobody_answers(self.env) {
+                true => HIDE_UNAVAILABLE.to_owned(),
+                false => ended,
+            }
+        })?;
+        if !renewed {
             return Ok(false);
         }
         *self = Self::one_shot(self.env)?;
         Ok(true)
+    }
+
+    /// Whether no Hide answers a command here, as a bare one finds it.
+    fn nobody_answers(env: &'a Env) -> bool {
+        matches!(Self::one_shot(env), Err(reason) if reason == HIDE_UNAVAILABLE)
     }
 
     /// Runs one request, and again with a bare bootstrap when the named
@@ -170,10 +214,57 @@ enum AfterAnswer {
 /// `hide_unavailable`, the reason a caller already acts on, except by a
 /// hook request (`hook_request`), whose reasons name the step that failed.
 const UNREACHABLE: &str = "hide_unreachable";
+/// Hide does not run, as a bare command hears it.
+const HIDE_UNAVAILABLE: &str = "hide_unavailable";
+
+/// A Hide Bot seat's command whose reference is gone: the seat ended
+/// (`HIDE_DESK_SEAT`), as the daemon says of a seat it no longer holds.
+pub(crate) const DESK_ENDED: &str = "desk_not_running";
+
+/// Whether this process's connection to Hide was refused before it was
+/// tried, by the sandbox an agent runs its commands in (`EPERM`, Operation
+/// not permitted; `EACCES` and Windows' `WSAEACCES` read the same) rather
+/// than by nothing listening. A sandbox holds the whole process, so the fact
+/// is the process's, and a seat's refusal reads it to say what to do
+/// (with-hide/hide#4247).
+static SANDBOX_REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// `hide_unreachable` for a connection that failed with `error`, noting
+/// first whether the sandbox refused it.
+fn unreachable(error: &std::io::Error) -> String {
+    if refused_by_sandbox(error) {
+        SANDBOX_REFUSED.store(true, Ordering::Relaxed);
+    }
+    UNREACHABLE.to_owned()
+}
+
+fn refused_by_sandbox(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+}
+
+/// Whether the sandbox refused a connection this process tried.
+pub(crate) fn sandbox_refused() -> bool {
+    SANDBOX_REFUSED.load(Ordering::Relaxed)
+}
+
+/// Whether a request that failed for `reason` runs again on a bare
+/// bootstrap: only a named reference that is gone. A Hide Bot seat's
+/// reference (`seat`) ends with its seat (D-06), and its process has no pane
+/// to bootstrap from, so it hears that the seat ended (PRD
+/// bot-thread-conductor B23).
+fn renews(named: bool, reason: &str, seat: bool) -> Result<bool, String> {
+    if !named || !matches!(reason, "credential_expired" | UNREACHABLE) {
+        return Ok(false);
+    }
+    if seat {
+        return Err(DESK_ENDED.to_owned());
+    }
+    Ok(true)
+}
 
 fn reported(reason: String) -> String {
     if reason == UNREACHABLE {
-        "hide_unavailable".to_owned()
+        HIDE_UNAVAILABLE.to_owned()
     } else {
         reason
     }
@@ -256,19 +347,25 @@ fn in_pane_order(
 /// An external tool's one-shot credential, proved by its key on the
 /// bootstrap socket of the daemon in `state_dir` (PRD hide-external-control
 /// B18): never a device bridge, since a tool runs on the core's machine.
-fn bootstrap_tool(state_dir: &Path, key: String) -> Result<PathBuf, String> {
+fn bootstrap_tool(state_dir: &Path, key: Option<String>) -> Result<PathBuf, String> {
     // The folder this command runs in, `--repo`'s once it moved there: the
     // tool names it, since Windows tells the daemon no other process's.
     let folder = std::env::current_dir()
         .ok()
         .and_then(|folder| hide_platform::path::to_wire(&folder).ok());
-    let request = access_request(AccessAsk::Use { key, folder }, true)?;
+    let request = access_request(
+        match key {
+            Some(key) => AccessAsk::Use { key, folder },
+            None => AccessAsk::Local { folder },
+        },
+        true,
+    )?;
     let mut stream = connect_bootstrap(state_dir, TIMEOUT)?;
     writeln!(stream, "{request}").map_err(|_| "hide_unavailable".to_owned())?;
     read_bootstrap_answer(&mut stream, None)
 }
 
-/// `hide bot request|status|leave`: one ask on the bootstrap socket of the
+/// `hide bot join|status|leave`: one ask on the bootstrap socket of the
 /// daemon in `state_dir`, answered with the core's `access` value, or a
 /// refusal's code and the daemon's next action when it gave one.
 pub fn access_bootstrap(
@@ -610,6 +707,25 @@ pub fn browser_connect(
     credential.run(|path, after| request_query(path, "browser_connect", display_id, after))
 }
 
+/// The field of a Workspace command's request that names the background
+/// session the command ran in.
+pub(crate) const BACKGROUND_SESSION: &str = "background_session";
+
+/// A Workspace command's request, with the background session that runs the
+/// command when one does (`hide_agent_hooks::pane::background_session`): the
+/// pane its process is proved to descend from is the one that started the
+/// session's supervisor, so whose the command's Views are is read from it.
+fn view_request(request: Value) -> Value {
+    naming_session(request, hide_agent_hooks::pane::background_session())
+}
+
+pub(crate) fn naming_session(mut request: Value, session: Option<String>) -> Value {
+    if let Some(session) = session {
+        request[BACKGROUND_SESSION] = session.into();
+    }
+    request
+}
+
 fn request_query(
     path: &Path,
     query: &str,
@@ -621,7 +737,9 @@ fn request_query(
     run_exchange(
         path,
         &reference,
-        json!({"type":"workspace_query","request_id":request_id,"query":query,"display_id":display_id}),
+        view_request(
+            json!({"type":"workspace_query","request_id":request_id,"query":query,"display_id":display_id}),
+        ),
         &request_id,
         false,
         after,
@@ -714,25 +832,89 @@ pub fn request_memory(
     })
 }
 
-/// `hide thread list|read`: a read of Hide Bot's threads, answered by the
-/// core without a shell.
-pub fn request_thread(
+/// `hide app read|fill|click|scroll|type|press|note|screenshot`: forwarded by `hided`
+/// to the desktop host's act module over its loopback gateway.
+pub fn request_app_act(
     credential: &mut Credential,
-    command: &hide_core::DeskThreadCommand,
+    command: &crate::app_cli::AppActCommand,
 ) -> Result<Value, String> {
+    const APP_ACT_TIMEOUT: Duration = Duration::from_secs(22);
+    let action = !matches!(
+        command.action,
+        crate::app_cli::AppActAction::Read | crate::app_cli::AppActAction::Screenshot
+    );
     credential.run(|path, after| {
         let reference = read_reference(path)?;
         let request_id = fresh_request_id()?;
-        run_exchange(
+        run_exchange_within(
             path,
             &reference,
-            json!({"type":"thread","request_id":request_id,"command":command}),
+            json!({"type":"app_act","request_id":request_id,"command":command}),
             &request_id,
-            false,
+            action,
+            APP_ACT_TIMEOUT,
             after,
         )
     })
 }
+
+/// `hide thread list|read|ask` and an outside connection's `hide bot
+/// list|read|send|reply`: answered by the core without a shell.
+pub fn request_thread(
+    credential: &mut Credential,
+    command: &hide_core::DeskThreadCommand,
+) -> Result<Value, String> {
+    let (action, timeout) = thread_exchange(command);
+    credential.run(|path, after| {
+        let reference = read_reference(path)?;
+        let request_id = fresh_request_id()?;
+        run_exchange_within(
+            path,
+            &reference,
+            json!({"type":"thread","request_id":request_id,"command":command}),
+            &request_id,
+            action,
+            timeout,
+            after,
+        )
+    })
+}
+
+/// Whether a thread command is an action, whose answer stands once the
+/// daemon gave it, and how long its exchange waits: a `read --wait` the
+/// daemon holds up to [`hide_core::DESK_WAIT_MS`], ended by the daemon and
+/// not by this side, and a command that changes a thread long enough for
+/// the daemon's own answer to come first, after its files are copied (PRD
+/// external-connections D-31, B14) or its thread is saved
+/// ([`hide_core::DESK_ASK_SAVED_WITHIN`]). A side that gave up sooner told
+/// a bot that a call the core had taken failed.
+fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
+    use hide_core::DeskThreadCommand as Command;
+    match command {
+        Command::Read { wait: true, .. } => (
+            false,
+            Duration::from_millis(hide_core::DESK_WAIT_MS) + THREAD_WAIT_MARGIN,
+        ),
+        Command::Send { .. }
+        | Command::Reply { .. }
+        | Command::Open { .. }
+        | Command::Stop { .. }
+        | Command::Call { .. }
+        | Command::Ask { .. }
+        | Command::Answer { .. } => (true, THREAD_CHANGE_TIMEOUT),
+        Command::List { .. } | Command::Search { .. } | Command::Read { .. } | Command::Bots {} => {
+            (false, TIMEOUT)
+        }
+    }
+}
+
+/// What a wait's exchange waits past the daemon's own end of the wait, for
+/// its last read.
+const THREAD_WAIT_MARGIN: Duration = Duration::from_secs(30);
+/// The exchange of a command that changes a thread: a post's or reply's
+/// files, at most 40 MiB, are copied before the core takes it, and the core
+/// answers a call, an ask or an opened thread once it is saved.
+const THREAD_CHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `hide mission`: a Conductor's command over its mission, answered by
 /// the core without a shell. Running it again converges: a plan or node
@@ -894,6 +1076,10 @@ pub fn request_store(
     })
 }
 
+/// Past the core's own wait for the machine's kit, so its reason arrives.
+const DEVICE_LEFTOVER_TIMEOUT: Duration =
+    Duration::from_secs(hide_core::core_calls::DEVICE_LEFTOVER_WAIT.as_secs() + 10);
+
 /// `hide device`: the core's own device registrations. A `list` is a read;
 /// an `add` or `remove` run again after a lost answer is refused as a
 /// duplicate or an unknown device, never applied twice.
@@ -901,16 +1087,22 @@ pub fn request_device(
     credential: &mut Credential,
     command: &hide_core::device_command::DeviceCommand,
 ) -> Result<Value, String> {
-    let action = !matches!(command, hide_core::device_command::DeviceCommand::List);
+    use hide_core::device_command::DeviceCommand;
+    let action = !matches!(command, DeviceCommand::List);
+    let timeout = match command {
+        DeviceCommand::Leftover { .. } => DEVICE_LEFTOVER_TIMEOUT,
+        _ => TIMEOUT,
+    };
     credential.run(|path, after| {
         let reference = read_reference(path)?;
         let request_id = fresh_request_id()?;
-        run_exchange(
+        run_exchange_within(
             path,
             &reference,
             json!({"type":"device","request_id":request_id,"command":command}),
             &request_id,
             action,
+            timeout,
             after,
         )
     })
@@ -1358,7 +1550,9 @@ async fn relay_once(
 ) -> Result<(WorkspaceSocket, bool, Option<String>), (String, Option<String>)> {
     let reference = read_reference(path).map_err(|reason| (reason, None))?;
     let request_id = fresh_request_id().map_err(|reason| (reason, None))?;
-    let payload = json!({"type":"browser_relay","request_id":request_id,"display_id":display_id});
+    let payload = view_request(
+        json!({"type":"browser_relay","request_id":request_id,"display_id":display_id}),
+    );
     let (answer, mut socket) =
         tokio::time::timeout(TIMEOUT, exchange_response(&reference, payload, &request_id))
             .await
@@ -1373,10 +1567,13 @@ async fn relay_once(
             answer["next_action"].as_str().map(str::to_owned),
         ));
     }
-    tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path))
-        .await
-        .map_err(|_| ("credential_expired".to_owned(), None))?
-        .map_err(|reason| (reason, None))?;
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        claim(&mut socket, path, &reference.route),
+    )
+    .await
+    .map_err(|_| ("credential_expired".to_owned(), None))?
+    .map_err(|reason| (reason, None))?;
     let (selected, source) = relay_facts(&answer["result"]);
     // The display is shown on this machine, whose daemon relays it: the
     // CDP runs here and never crosses to the core.
@@ -1444,7 +1641,9 @@ pub fn request_action(
         run_exchange(
             path,
             &reference,
-            json!({"type":"workspace_action","request_id":request_id,"command":&action}),
+            view_request(
+                json!({"type":"workspace_action","request_id":request_id,"command":&action}),
+            ),
             request_id,
             true,
             after,
@@ -1535,9 +1734,12 @@ fn run_exchange_within(
         return Ok(value);
     }
     let claimed = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(2), claim(&mut socket, path))
-            .await
-            .map_err(|_| "credential_expired".to_owned())?
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            claim(&mut socket, path, &reference.route),
+        )
+        .await
+        .map_err(|_| "credential_expired".to_owned())?
     });
     if let Err(reason) = claimed {
         eprintln!(
@@ -1579,7 +1781,7 @@ async fn connect_with_limit(
             );
             let stream = tokio::net::TcpStream::connect(("127.0.0.1", *port))
                 .await
-                .map_err(|_| UNREACHABLE.to_owned())?;
+                .map_err(|error| unreachable(&error))?;
             (request, Box::pin(stream))
         }
         Route::Node { socket } => {
@@ -1611,7 +1813,7 @@ async fn connect_with_limit(
 /// bytes through an in-memory pipe; each ends when its side does, and the
 /// first to end closes the node's stream, which ends the other.
 fn node_stream(socket: &Path, token: Option<&str>) -> Result<tokio::io::DuplexStream, String> {
-    let stream = LocalStream::connect(socket).map_err(|_| UNREACHABLE.to_owned())?;
+    let stream = LocalStream::connect(socket).map_err(|error| unreachable(&error))?;
     stream
         .set_write_timeout(Some(TIMEOUT))
         .map_err(|_| "hide_unavailable".to_owned())?;
@@ -1724,7 +1926,14 @@ async fn exchange_response_with_limit(
     }
 }
 
-async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> {
+/// Claims the credential at `path` on `socket`, so it outlives its
+/// unclaimed period. This machine's daemon keeps the claim it acknowledged;
+/// a device's node reads it from the `.claimed` marker beside the reference
+/// (`hide_host::panes`), so only a reference routed through a node writes
+/// one. A command an agent's sandbox runs can read its reference but not
+/// create a file beside it (Codex CLI's Windows sandbox), and the daemon's
+/// claim needs none (with-hide/hide#4247).
+async fn claim(socket: &mut WorkspaceSocket, path: &Path, route: &Route) -> Result<(), String> {
     socket
         .send(Message::Text(
             json!({"type":"workspace_claim"}).to_string().into(),
@@ -1738,6 +1947,15 @@ async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> 
                 .is_some_and(|answer| answer["type"] == "workspace_claimed") => {}
         _ => return Err("credential_expired".to_owned()),
     }
+    if matches!(route, Route::Daemon { .. }) {
+        return Ok(());
+    }
+    mark_claimed(path)
+}
+
+/// Writes the `.claimed` marker a device's node reads beside the reference
+/// at `path`; one already there, this account's own, stands.
+fn mark_claimed(path: &Path) -> Result<(), String> {
     let marker = path.with_extension("claimed");
     match private::create_new_file(&marker) {
         Ok(_) => Ok(()),
@@ -1755,6 +1973,173 @@ async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::env::env_at;
+
+    /// PRD bot-thread-conductor B23: a seat's gone reference is the seat's
+    /// end, never a pane's bootstrap; any other named reference that is
+    /// gone bootstraps once, and an answer that says nothing of the
+    /// reference does not.
+    #[test]
+    fn a_seats_gone_reference_says_its_seat_ended() {
+        assert_eq!(
+            renews(true, "credential_expired", true),
+            Err(DESK_ENDED.to_owned())
+        );
+        assert_eq!(renews(true, UNREACHABLE, true), Err(DESK_ENDED.to_owned()));
+        assert_eq!(renews(true, "credential_expired", false), Ok(true));
+        assert_eq!(renews(false, "credential_expired", true), Ok(false));
+        assert_eq!(renews(true, "mission_not_conductor", true), Ok(false));
+        assert_eq!(
+            crate::cli::request_next_action(DESK_ENDED),
+            crate::pane_auth::DESK_ENDED_NEXT_ACTION
+        );
+    }
+
+    /// with-hide/hide#4247: a connection the sandbox refused (`EPERM`) is
+    /// told apart from one nothing answered, and a seat's `desk_not_running`
+    /// then says to run the command outside the sandbox; a seat that ended
+    /// keeps today's words alone.
+    #[test]
+    fn a_seat_the_sandbox_blocked_hears_to_run_the_command_outside_it() {
+        use std::io::{Error, ErrorKind};
+        assert!(refused_by_sandbox(&Error::from(
+            ErrorKind::PermissionDenied
+        )));
+        #[cfg(unix)]
+        assert!(refused_by_sandbox(&Error::from_raw_os_error(libc::EPERM)));
+        let nothing_listens = Error::from(ErrorKind::ConnectionRefused);
+        assert!(!refused_by_sandbox(&nothing_listens));
+        assert_eq!(unreachable(&nothing_listens), UNREACHABLE);
+        assert!(!sandbox_refused());
+
+        let sandboxed = crate::pane_auth::desk_ended_next_action(true);
+        assert!(sandboxed.contains("sandbox"), "{sandboxed}");
+        assert!(sandboxed.contains("outside the sandbox"), "{sandboxed}");
+        assert_eq!(
+            crate::pane_auth::desk_ended_next_action(false),
+            crate::pane_auth::DESK_ENDED_NEXT_ACTION
+        );
+    }
+
+    /// PRD external-connections D-31: a `read --wait` outlasts the daemon's
+    /// own end of the wait, which the exchange's ten seconds would cut (and
+    /// the closed socket end the wait with it); a post or reply is an
+    /// action with time to copy its files, and a plain read keeps the ten.
+    #[test]
+    fn a_threads_wait_outlasts_the_daemons_wait_and_a_plain_read_keeps_ten_seconds() {
+        let read = |wait| hide_core::DeskThreadCommand::Read {
+            thread: 1,
+            before: None,
+            device: None,
+            after: None,
+            wait,
+        };
+        let (action, waits) = thread_exchange(&read(true));
+        assert!(!action);
+        assert!(
+            waits > Duration::from_millis(hide_core::DESK_WAIT_MS),
+            "{waits:?}"
+        );
+        assert_eq!(thread_exchange(&read(false)), (false, TIMEOUT));
+        let reply = hide_core::DeskThreadCommand::Reply {
+            from: None,
+            thread: 1,
+            text: "x".into(),
+            files: vec![],
+            intent: Some("k".into()),
+        };
+        assert_eq!(thread_exchange(&reply), (true, THREAD_CHANGE_TIMEOUT));
+    }
+
+    /// The daemon answers a call, an ask or an opened thread once it is
+    /// saved, up to [`hide_core::DESK_ASK_SAVED_WITHIN`] after the core took
+    /// it: this side waits past that, and keeps the answer.
+    #[test]
+    fn a_command_that_changes_a_thread_outlasts_the_daemons_save() {
+        for command in [
+            a_call(),
+            hide_core::DeskThreadCommand::Ask {
+                question: "x".into(),
+                options: vec![],
+                pane: None,
+                thread: None,
+                no_result: false,
+            },
+            hide_core::DeskThreadCommand::Open {
+                brief: "x".into(),
+                intent: "k".into(),
+            },
+            hide_core::DeskThreadCommand::Stop { thread: 1 },
+            hide_core::DeskThreadCommand::Answer {
+                thread: 1,
+                item: 2,
+                said: None,
+            },
+        ] {
+            let (action, waits) = thread_exchange(&command);
+            assert!(action, "{command:?}");
+            assert!(
+                waits > hide_core::DESK_ASK_SAVED_WITHIN + TIMEOUT,
+                "{command:?} {waits:?}"
+            );
+        }
+    }
+
+    fn a_call() -> hide_core::DeskThreadCommand {
+        hide_core::DeskThreadCommand::Call {
+            device: None,
+            bot: "b2".into(),
+            body: "x".into(),
+            intent: "k".into(),
+            thread: None,
+            expect: None,
+        }
+    }
+
+    /// A bot's call the core took is answered as taken even when the
+    /// daemon's acknowledgement of the claim after it is lost: a bot told it
+    /// failed gives up on a talk that runs.
+    #[test]
+    fn a_call_the_core_took_survives_a_lost_claim_ack() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut socket = tokio_tungstenite::tungstenite::accept(stream).unwrap();
+            let _token = socket.read().unwrap();
+            let asked: Value =
+                serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+            let answer = json!({
+                "type":"workspace_result","request_id":asked["request_id"],"ok":true,
+                "result":{"thread":7}
+            });
+            socket
+                .send(Message::Text(answer.to_string().into()))
+                .unwrap();
+            // The connection ends with the claim unanswered.
+            asked["command"].clone()
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reference.json");
+        let reference = Reference {
+            token: "a".repeat(64),
+            route: Route::Daemon {
+                port,
+                origin_port: port,
+            },
+        };
+        private::create_new_file(&path)
+            .unwrap()
+            .write_all(&serde_json::to_vec(&reference).unwrap())
+            .unwrap();
+        let env = env_at(directory.path());
+        let answer = request_thread(&mut Credential::named(&env, path), &a_call()).unwrap();
+        assert_eq!(answer["result"]["thread"], 7);
+        assert_eq!(
+            server.join().unwrap(),
+            serde_json::to_value(a_call()).unwrap()
+        );
+    }
     use hide_agent_hooks::hook_request::install::{INSTALL_UNCONFIRMED, OTHER_INSTALL};
     use std::sync::{Arc, mpsc};
 
@@ -1830,6 +2215,68 @@ mod tests {
         let answer = read_answer(&mut stream).unwrap();
         assert_eq!(answer["ok"], true, "{answer}");
         served.join().unwrap();
+    }
+
+    /// The credential a command outside the panes gets from a core that
+    /// answers a bot key's or a direct caller's ask (`access`) with
+    /// `refusal` and issues a reference to any other ask, and the asks the
+    /// core heard. `key` is the bot key the caller's home keeps, if any.
+    fn outside_credential(
+        key: Option<&str>,
+        refusal: &'static str,
+    ) -> (Result<bool, String>, Vec<Value>) {
+        let state = short_dir();
+        if let Some(key) = key {
+            let keys = hide_kit::layout::access_keys(state.path());
+            private::create_dir_all(&keys).unwrap();
+            private::create_new_file(&keys.join("bot.key"))
+                .unwrap()
+                .write_all(
+                    json!({"schema_version": 1, "name": "bot", "key": key})
+                        .to_string()
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
+        let reference = state.path().join("pane-capabilities").join("issued.json");
+        let wire = hide_platform::path::to_wire(&reference).unwrap();
+        let core = Asked::daemon(state.path(), move |request| {
+            if request["access"].is_null() {
+                json!({"ok": true, "reference": wire})
+            } else {
+                json!({"ok": false, "reason": refusal})
+            }
+        });
+        // Whether the credential is the reference this core issued.
+        let credential = Credential::acquire(&env_at(state.path()))
+            .map(|credential| credential.path == reference);
+        (credential, core.close())
+    }
+
+    /// with-hide/hide#4148: a core from before 1.5.0 cannot read a direct
+    /// caller's `local` ask and refuses the line `invalid_request`, so a
+    /// launchd job's `hide ps` failed; the command asks again as it did
+    /// there, by its folder, and runs on that core's credential. A bot
+    /// key's ask, which that core reads, and any other refusal stay the
+    /// command's answer, asked once.
+    #[test]
+    fn a_direct_command_asks_as_before_a_core_that_reads_no_local_ask() {
+        let (credential, asks) = outside_credential(None, "invalid_request");
+        assert_eq!(credential, Ok(true));
+        assert_eq!(asks.len(), 2, "{asks:?}");
+        assert_eq!(asks[0]["access"]["ask"], "local", "{asks:?}");
+        assert_eq!(asks[1]["access"], Value::Null, "{asks:?}");
+        assert_eq!(asks[1]["pane_id"], "", "{asks:?}");
+
+        let key = "a".repeat(64);
+        let (credential, asks) = outside_credential(Some(&key), "invalid_request");
+        assert_eq!(credential, Err("invalid_request".to_owned()));
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        assert_eq!(asks[0]["access"]["ask"], "use", "{asks:?}");
+
+        let (credential, asks) = outside_credential(None, "caller_origin_unavailable");
+        assert_eq!(credential, Err("caller_origin_unavailable".to_owned()));
+        assert_eq!(asks.len(), 1, "{asks:?}");
     }
 
     /// Writes a bootstrap record in `state` naming `socket`, as a daemon
@@ -2612,36 +3059,6 @@ mod tests {
         panes.remove_folder();
     }
 
-    /// The environment a `hide` whose state folder is `directory` runs with.
-    fn env_at(directory: &Path) -> Env {
-        Env {
-            home: directory.to_path_buf(),
-            state_dir: directory.to_path_buf(),
-            legacy_state_dir: None,
-            account_state_folder: false,
-            keep_alive: true,
-            vite_origin: None,
-            bind: "127.0.0.1:0".parse().unwrap(),
-            idle_secs: 600,
-            build: None,
-            starter_program: None,
-            open_command: None,
-            host_helper_root: None,
-            host_cli_dir: None,
-            pane_id: None,
-            install: None,
-            access: None,
-            tailscale_bin: Some(directory.join("no-tailscale")),
-            relay_url: "ws://127.0.0.1:9/ws".to_owned(),
-            direct_check_loopback: false,
-            peer_direct: None,
-            peer_relay: None,
-            peer_relay_only: false,
-            search_path: None,
-            screen_net_hosts: std::collections::HashMap::new(),
-        }
-    }
-
     /// Waits, at most a hang guard's while, until `done` holds.
     #[allow(clippy::disallowed_methods)] // polls a state the daemon changes on its own task, bounded by a deadline
     fn until(mut done: impl FnMut() -> bool) -> bool {
@@ -2787,6 +3204,74 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answer["result"]["view_id"], "view-1");
+        server.join().unwrap();
+    }
+
+    /// with-hide/hide#4247: a command an agent's sandbox runs reads its
+    /// reference but cannot create a file beside it (Codex CLI's Windows
+    /// sandbox). This machine's daemon keeps the claim it acknowledged, so
+    /// a read's answer stands and nothing is written beside the reference.
+    #[test]
+    fn a_daemon_claim_stands_where_nothing_can_be_written_beside_the_reference() {
+        let (sender, receiver) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                sender.send(listener.local_addr().unwrap().port()).unwrap();
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let _ = socket.next().await;
+                let _ = socket.next().await;
+                let answer = json!({
+                    "type":"workspace_result","request_id":"1-read","ok":true,
+                    "result":{"thread":2}
+                });
+                socket
+                    .send(Message::Text(answer.to_string().into()))
+                    .await
+                    .unwrap();
+                let claim = socket.next().await;
+                assert!(
+                    matches!(&claim, Some(Ok(Message::Text(text))) if text.contains("workspace_claim")),
+                    "{claim:?}"
+                );
+                socket
+                    .send(Message::Text(
+                        json!({"type":"workspace_claimed"}).to_string().into(),
+                    ))
+                    .await
+                    .unwrap();
+                let _ = socket.next().await;
+            });
+        });
+        let port = receiver.recv().unwrap();
+        let reference = Reference {
+            token: "a".repeat(64),
+            route: Route::Daemon {
+                port,
+                origin_port: port,
+            },
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("reference.json");
+        // A folder where the marker would go stands for the sandbox: no
+        // file can be created there.
+        fs::create_dir(path.with_extension("claimed")).unwrap();
+        let answer = run_exchange(
+            &path,
+            &reference,
+            json!({"type":"workspace_query","request_id":"1-read"}),
+            "1-read",
+            false,
+            AfterAnswer::Claim,
+        )
+        .unwrap();
+        assert_eq!(answer["result"]["thread"], 2);
+        assert!(path.with_extension("claimed").is_dir());
         server.join().unwrap();
     }
 }

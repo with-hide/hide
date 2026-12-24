@@ -24,7 +24,9 @@ import { checkoutPlaces } from "../src/navigation";
 import type { AgentRow, Checkout, SnapshotRest, Workspace } from "../src/snapshot";
 
 /** One checkout's group: its head and the rows under it, in the order they are drawn. */
-export type RelationGroup = { head: SearchEntry; rows: SearchEntry[] };
+type ProjectedEntry = Omit<SearchEntry, "tag"> & { tag?: SearchEntry["tag"] | "here" };
+
+export type RelationGroup = { head: SearchEntry; rows: ProjectedEntry[] };
 
 export type Relations = { issues: SearchEntry[]; groups: RelationGroup[] };
 
@@ -66,7 +68,7 @@ function checkoutIssues(scope: SearchDevice, workspace: Workspace, checkout: Che
 type Lineage = { byPane: Map<string, AgentRow>; here: Set<string> };
 
 /** The agents of `agent`'s lineage that sit in this checkout, as rows: ancestors in it, the agent, its descendants in it. */
-function lineageRows(scope: SearchDevice, lineage: Lineage, agent: AgentRow, places: Map<string, string>, front: string, tagHere: boolean, t: TFunction<"translation">): SearchEntry[] {
+function lineageRows(scope: SearchDevice, lineage: Lineage, agent: AgentRow, places: Map<string, string>, front: string, tagHere: boolean, t: TFunction<"translation">): ProjectedEntry[] {
   const chain: AgentRow[] = [];
   let top = agent;
   const seen = new Set<string>([agent.pane_id]);
@@ -78,8 +80,8 @@ function lineageRows(scope: SearchDevice, lineage: Lineage, agent: AgentRow, pla
     chain.unshift(parent);
     top = parent;
   }
-  const rows: SearchEntry[] = [];
-  const row = (row: AgentRow, depth: number, tag?: SearchEntry["tag"]): SearchEntry => ({ ...agentEntry(scope, row, places.get(row.pane_id) ?? null, front, t), depth, ...(tag ? { tag } : {}) });
+  const rows: ProjectedEntry[] = [];
+  const row = (row: AgentRow, depth: number, tag?: ProjectedEntry["tag"]): ProjectedEntry => ({ ...agentEntry(scope, row, places.get(row.pane_id) ?? null, front, t), depth, ...(tag ? { tag } : {}) });
   chain.forEach((ancestor, depth) => rows.push(row(ancestor, depth)));
   const anchorDepth = chain.length;
   rows.push(row(agent, anchorDepth, tagHere ? "here" : undefined));
@@ -119,7 +121,7 @@ function descendantsOf(agent: AgentRow, byPane: Map<string, AgentRow>): AgentRow
   return found;
 }
 
-function group(scope: SearchDevice, workspace: Workspace, checkout: Checkout, front: string, rows: SearchEntry[], t: TFunction<"translation">): RelationGroup {
+function group(scope: SearchDevice, workspace: Workspace, checkout: Checkout, front: string, rows: ProjectedEntry[], t: TFunction<"translation">): RelationGroup {
   const pr = checkout.pull_request ? pullRequestEntry(scope, workspace, checkout.pull_request, front, t) : null;
   return { head: checkoutEntry(scope, workspace, checkout, front, true), rows: pr ? [pr, ...rows] : rows };
 }
@@ -202,7 +204,7 @@ export function relationsOf(rest: SnapshotRest | null, target: RelationTarget, t
 }
 
 /** Every row of `relations` in the order it is drawn: issues, then each group's head and rows. */
-export function relationRows(relations: Relations): SearchEntry[] {
+export function relationRows(relations: Relations): ProjectedEntry[] {
   return [...relations.issues, ...relations.groups.flatMap((entry) => [entry.head, ...entry.rows])];
 }
 

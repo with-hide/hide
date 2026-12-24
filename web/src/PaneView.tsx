@@ -1,11 +1,11 @@
 import { paneHeadPicksPane, paneMoveStartTarget } from "./paneMove";
 import { botStarter } from "./bots";
-import { automationBadge } from "./hideAiOrigin";
+import { automationRun } from "./hideAiOrigin";
 import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
 import { agentWithProfile, markWords } from "./agentRow";
-import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MessageCircleMoreIcon, TerminalSquareIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, TerminalSquareIcon, XIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useOutsidePressSurface } from "./components/ui/layer";
 import type { Actions } from "./actions";
@@ -27,11 +27,13 @@ import { Hint } from "./components/ui/tooltip";
 import { PaneConversation } from "./PaneConversation";
 import { FindBar } from "./Overlays";
 import { useUiStore } from "./ui";
-import { PaneDeskReturn } from "./DeskScreen";
+import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
+import { ConversationToggle, PaneHeadBar } from "./PaneHead";
+import { FocusVeil } from "./components/focus-veil";
+import { useArrivalRing } from "./useArrivalRing";
 import { MadeParts } from "./components/made-parts";
-import { ToolMark } from "./components/tool-mark";
 import { PaneViews, usePaneViewRows } from "./ViewComments";
 import { PaneConnectionChip } from "./PaneConnection";
 import { PaneMention } from "./PaneMention";
@@ -42,7 +44,9 @@ import { chordLabel, commandLabel } from "./shortcutLabels";
 import { keySystem } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
 import { modChord, TERMINAL_COPY, TERMINAL_PASTE } from "./shortcuts";
+import { keyboardSession } from "./sessionCard";
 import { conversationSleep } from "./sleep";
+import { sayViewing } from "./terminalViewing";
 import { SleepCard } from "./components/sleep-card";
 import type { AgentSleep, AgentStatusCode, PaneRow, RowMark, TerminalPane } from "./snapshot";
 import { PaneNoticeBody } from "./PaneNotice";
@@ -137,6 +141,9 @@ export const PaneView = memo(function PaneView({
   entryKeys = "pane",
   offline = false,
   owned = false,
+  canvas = false,
+  veil = true,
+  beside = null,
 }: {
   pane: PaneRow;
   transport: TerminalPane | undefined;
@@ -171,6 +178,16 @@ export const PaneView = memo(function PaneView({
   offline?: boolean;
   /** True where a screen owns the pane's life, as an automation's run terminal (PRD automations B16): its head carries no ⋯ menu and no ✕. */
   owned?: boolean;
+  /** True when drawn as a card on a workspace pane canvas (`PaneGrid.tsx`): rounded corners, seamless head surface, and depth veil when another canvas surface holds the keyboard. */
+  canvas?: boolean;
+  /** False in focus mode (`PairPaneCanvas`), where neither the pane nor its View areas wear a focus veil (`docs/ui-behavior/areas.md`). */
+  veil?: boolean;
+  /**
+   * The pane drawn as a session's tab on a desk, beside the session it was opened from (`SessionPaneCard.tsx`): the keyboard in
+   * it chooses no pane, its head carries what reads and answers the session and ↗ to its own tab, and what acts on its
+   * place in that tab (the grip, ◧, the zoom, ✕) stays there.
+   */
+  beside?: { onOwnTab: () => void } | null;
 }) {
   const { t } = useInterfaceTranslation();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -185,7 +202,21 @@ export const PaneView = memo(function PaneView({
   const setRefusal = useShellStore((s) => s.setAttachmentRefusal);
   const paneId = pane.id;
   const owner = useKeyboardOwner();
-  const input = owner.kind === "pane" && owner.paneId === paneId;
+  const besideKeys = useShellStore((s) => beside !== null && keyboardSession(s.rest, owner) === paneId);
+  const input = beside ? besideKeys : owner.kind === "pane" && owner.paneId === paneId;
+  // Veil inactive canvas panes only while a canvas surface (pane or View area)
+  // holds the keyboard; menus, search, tools, an inactive window, and focus
+  // mode (`veil === false`) leave surfaces unveiled with no emphasis.
+  const canvasFocused = owner.kind === "pane" || owner.kind === "view";
+  const veiled = canvas && veil && canvasFocused && !input;
+  // The keyboard pane among others on screen marks its head with a lighter ground, so it is found
+  // without reading brightness alone; one pane on screen, zoomed or alone, needs no mark.
+  const marked = canvas && veil && canvasFocused && input && paneCount > 1 && !zoomed;
+  // Arrived at from the sidebar, Ctrl+Tab, a list or a link, the marked pane draws its ring once (`PaneArriveRing`);
+  // a press inside the canvas is no arrival, and a pane alone on screen needs none.
+  const ring = useArrivalRing(paneId, marked);
+  // ⌘F's bar stands in one pane: the session's tab it was opened in, else the pane that holds the keyboard.
+  const finds = useUiStore((s) => (beside ? s.findBeside === paneId : focused && s.findBeside === null));
   // The grip, ◧ and the zoom show on the pane that holds the keyboard, and on any other while it is pointed at.
   const tools = input ? "" : "opacity-0 group-hover/header:opacity-100 group-focus-within/header:opacity-100 hoverless:opacity-100";
   const dispatch = actions.dispatch;
@@ -210,7 +241,7 @@ export const PaneView = memo(function PaneView({
   const [renaming, setRenaming] = useState(false);
   const session = recordAgent ? sessionOfAgent(recordAgent) : null;
   const endRename = useCallback(() => setRenaming(false), []);
-  const paneMenu = usePaneMenu(pane, title, actions, head, () => setMention(true), () => setRenaming(true));
+  const paneMenu = usePaneMenu(pane, title, actions, beside ? undefined : head, () => setMention(true), () => setRenaming(true));
 
   // A dropped file or a pasted image stages through hided and reaches the
   // terminal as the core's own `terminal_attachment` (B14).
@@ -255,13 +286,24 @@ export const PaneView = memo(function PaneView({
     return item !== null && !item.directory && item.device === device;
   };
 
+  const shownBeside = beside !== null;
+  // Outside its tab the core is told the pane shows, so it stays attached and awake and is read here (`terminalViewing.ts`).
+  // Said before the terminal is shown, so one its tab no longer keeps attached is attached again for it.
+  useEffect(() => (shownBeside ? sayViewing((on) => actions.paneViewing(paneId, on)) : undefined), [shownBeside, actions, paneId]);
+  // A find standing in a session's tab goes with it.
+  useEffect(() => (shownBeside ? () => {
+    if (useUiStore.getState().findBeside !== paneId) return;
+    useUiStore.setState({ findBeside: null });
+    useUiStore.getState().closeOverlay("find");
+  } : undefined), [shownBeside, paneId]);
+
   // The terminal is shown here and parked on unmount, not disposed: the
   // instance belongs to the pane for as long as the core streams it (D-05).
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    return attachTerminal(paneId, host, dispatch, actions, useShellStore.getState().rest?.ui_state?.pane_text_scales?.[paneId] ?? 1);
-  }, [paneId, dispatch, actions]);
+    return attachTerminal(paneId, host, dispatch, actions, useShellStore.getState().rest?.ui_state?.pane_text_scales?.[paneId] ?? 1, shownBeside);
+  }, [paneId, dispatch, actions, shownBeside]);
 
   // After every self-contained snapshot the core may have restarted, so the
   // pane asks for a full frame rather than trusting what it has drawn. The
@@ -344,6 +386,7 @@ export const PaneView = memo(function PaneView({
     event.preventDefault();
     paneMenu.openTerminalAt(event.clientX, event.clientY, {
       selection: terminalSelectionText(paneId) !== null,
+      beside: shownBeside,
       zoomed,
       paneCount,
       chords: terminalMenuChords(),
@@ -360,6 +403,7 @@ export const PaneView = memo(function PaneView({
     const chords = terminalMenuChords();
     paneMenu.openTerminalAt(event.clientX, event.clientY, {
       selection: inside !== null,
+      beside: shownBeside,
       zoomed,
       paneCount,
       // The conversation's copy is the page's, ⌘C on a Mac and Ctrl+C elsewhere, not the terminal's Ctrl+Shift+C.
@@ -377,7 +421,7 @@ export const PaneView = memo(function PaneView({
   const header = useShellStore((s) => s.rest?.terminal?.headers?.[paneId]);
   return (
     <section
-      className="group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background"
+      className={`group/pane @container/pane relative flex h-full min-h-0 min-w-0 flex-col bg-background${canvas ? " overflow-hidden rounded-lg" : ""}`}
       data-pane-view={paneId}
       data-focused={focused ? "true" : "false"}
       data-menu-open={paneMenu.open ? "true" : "false"}
@@ -397,12 +441,12 @@ export const PaneView = memo(function PaneView({
       }}
       onDrop={drop}
     >
-      <header
-        className={`group/header relative flex h-[var(--size-pane-header)] shrink-0 items-center gap-sm pl-sm pr-[calc((var(--size-tab-overflow-control)-var(--size-control-sm))/2)] text-caption ${
-          input ? "bg-primary/[var(--opacity-selected-fill)] text-foreground" : "bg-card text-muted-foreground"
-        }`}
+      <PaneHeadBar
+        focused={input}
+        marked={marked}
+        surface={canvas ? "pane" : "card"}
         onPointerDown={(event) => {
-          if (paneMoveStartTarget(event.currentTarget, event.target)) move?.press(paneId, title, event);
+          if (!beside && paneMoveStartTarget(event.currentTarget, event.target)) move?.press(paneId, title, event);
         }}
         // The press kept the keyboard where it was in case it became a drag;
         // a click that stayed one picks this pane (a drag swallows its click).
@@ -415,17 +459,15 @@ export const PaneView = memo(function PaneView({
           event.preventDefault();
           if (!owned) paneMenu.openAt(event.clientX, event.clientY);
         }}
-      >
-        {/* The header's first row is this pane: its state on the left, what can be done to it on the right, each in a place that does not move.
-            The left side is one row that gives up its width first and clips at its end, so the right side's controls stay whole at any width;
-            below the pane head breakpoints its chips drop their words, then go, and the title keeps what is left.
-            The grip says the header moves the pane; it shows while the header is pointed at or holds the keyboard, its place kept. */}
-        <div data-pane-move-row="true" className="flex min-w-0 flex-1 items-center gap-sm self-stretch overflow-hidden">
-        <Hint label={t("panes.move.grip")}>
+        // The header's first row is this pane: its state on the left, what can be done to it on the right, each in a place that does not move.
+        // Below the pane head breakpoints its chips drop their words, then go, and the title keeps what is left.
+        // The grip says the header moves the pane; it shows while the header is pointed at or holds the keyboard, its place kept.
+        left={<>
+        {beside ? null : <Hint label={t("panes.move.grip")}>
           <span data-pane-move-grip="true" className={`-mx-xxs flex shrink-0 cursor-grab text-subtle-foreground ${tools}`}>
             <GripVerticalIcon className="size-(--size-icon-sm)" aria-hidden="true" />
           </span>
-        </Hint>
+        </Hint>}
         <AncestorPath pane={pane} actions={actions} />
         {/* The 볼 것 mark is the press that opens what it asks to look at, so it sits beside the record button rather than in it. */}
         {look ? <LookButton label={markWords(t, { mark: "look", status_code: markStatus ?? "idle", look })} onLook={() => actions.openAgent(paneId, look)} data-pane-status-mark="look" /> : null}
@@ -444,7 +486,7 @@ export const PaneView = memo(function PaneView({
             plain={
               <>
                 {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} label={markStatus ? markWords(t, { mark: markSymbol, status_code: markStatus, human_turn: recordAgent?.human_turn, wait: recordAgent?.wait }) : undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
-                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
+                <Hint label={agentName}><span data-pane-move-excluded="true" className="flex shrink-0"><AgentMark kind={agentKind} automation={recordAgent ? automationRun(recordAgent) : false} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span></Hint>
                 <Hint label={`${title}\n${agentName}`} reveals>
                   <span data-pane-move-title="true" className="flex min-w-0 flex-1 items-center">{titleContent}<span className="sr-only">, {agentName}</span></span>
                 </Hint>
@@ -455,7 +497,7 @@ export const PaneView = memo(function PaneView({
             <span className="flex items-center gap-sm">
               {markSymbol && !look ? <StatusMark mark={markSymbol} human={recordAgent?.human_turn !== undefined} className={markTone} data-pane-status-mark={markSymbol} /> : null}
               {/* The logo names its product as the plain head's does (agent-mark-quiet B4, B6); the button's own name already says it. */}
-              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} automation={recordAgent ? automationBadge(recordAgent) : null} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
+              <span data-pane-move-excluded="true" className="flex shrink-0" role="img" aria-label={agentName}><AgentMark kind={agentKind} automation={recordAgent ? automationRun(recordAgent) : false} bot={botStarter(recordAgent)} profile={recordAgent?.profile} /></span>
             </span>
             {titleContent}
             <span className="sr-only">, {agentName}</span>
@@ -468,11 +510,9 @@ export const PaneView = memo(function PaneView({
             </Hint>
           </>
         )}
-        {/* A bot in its own space keeps its name at every width too, cut short, since it says why no list of the operator's holds the agent; a 전체 bot's agent is the operator's and wears the bot's owl on its mark instead. */}
-        {agentKind && recordAgent?.tool?.owns ? <ToolMark tool={recordAgent.tool} /> : null}
         {/* The fork mark stays at every width: an icon alone, and a side fork is what makes a narrow pane. */}
         {agentKind ? <PaneForkMark pane={pane} actions={actions} /> : null}
-        {/* What the session made reads in one order wherever it is drawn, here and in a Hide Bot thread's rows (`MadeParts`).
+        {/* What the session made reads in one order wherever it is drawn, here and in the phone's thread head (`MadeParts`).
             The views chip and ◧ are one two-cell button (D-43): the left cell lists what the pane's agent opened and what the
             operator opened from its terminal's links, a shell's included (D-54), the right puts the pane beside its desk, filled
             with the pair view accent while pressed. A pane with nothing to show draws neither. Below the tight breakpoint the
@@ -481,7 +521,7 @@ export const PaneView = memo(function PaneView({
             Conductor's pane opens its map from it. The PR mark gives way below the tight breakpoint, since the session record
             also holds it. The ask and the letters after it stay, since the operator acts on them here. */}
         <MadeParts
-          views={<PaneSplit paneId={paneId} name={title} actions={actions} />}
+          views={beside ? null : <PaneSplit paneId={paneId} name={title} actions={actions} />}
           work={agentKind ? <PaneWorkChip paneId={paneId} actions={actions} /> : null}
           pr={agentKind ? <span className="contents pane-head-tight:hidden"><PanePrChip paneId={paneId} actions={actions} /></span> : null}
         />
@@ -489,18 +529,15 @@ export const PaneView = memo(function PaneView({
         {agentKind ? <PaneOpenAsksMark paneId={paneId} header={header} actions={actions} /> : null}
         {agentKind && lettersWaiting + noticesWaiting > 0 ? <PaneLetterButton paneId={paneId} letters={lettersWaiting} notices={noticesWaiting} unreadable={lettersUnreadable} onDeliver={actions.deliverLettersNow} /> : null}
         <span data-pane-move-blank="true" className="h-full flex-1" />
-        </div>
+        </>}
+      >
         {/* The zoom shows only on the pane that holds the keyboard or is pointed at, so it leads the right side: the controls
             always drawn stay at its end, and the place it keeps while hidden reads as the title's own margin (B20). */}
         {!zoomed && paneCount > 1 ? <Hint label={t("panes.menu.zoom")}><Button variant="ghost" size="icon-sm" className={`shrink-0 text-subtle-foreground hover:bg-accent ${tools} pane-head-narrow:hidden`} aria-label={t("panes.menu.zoom")} data-pane-zoom="false" disabled={moving} onClick={() => actions.toggleZoom(paneId)}><Maximize2Icon aria-hidden="true" /></Button></Hint> : null}
         {recordAgent?.thread_capability && recordAgent.thread_capability !== "none" ? (
-          <Hint label={t(recordAgent.thread_capability === "pending" ? "panes.conversation.pending" : "panes.conversation.show")} shortcut={conversationChord || undefined}>
-            <Button variant={selected ? "tint" : "ghost"} size="icon-sm" className="shrink-0 aria-disabled:opacity-(--opacity-disabled)" aria-label={t("panes.conversation.show")} aria-pressed={selected} aria-disabled={moving || recordAgent.thread_capability !== "ready"} data-pane-conversation-toggle={paneId} onClick={() => { if (!moving && recordAgent.thread_capability === "ready") actions.togglePaneConversation(paneId); }}>
-              <MessageCircleMoreIcon aria-hidden="true" />
-            </Button>
-          </Hint>
+          <ConversationToggle shown={selected} pending={recordAgent.thread_capability === "pending"} blocked={moving} chord={conversationChord} onToggle={() => actions.togglePaneConversation(paneId)} data-pane-conversation-toggle={paneId} />
         ) : null}
-        <PaneDeskReturn paneId={paneId} actions={actions} />
+        <PaneThreadChip paneId={paneId} actions={actions} turnRow={false} />
         {agentKind ? <PaneHeadChildren paneId={paneId} actions={actions} /> : null}
         <PaneConnectionChip pane={pane} agentKind={agentKind} actions={actions} local={local} />
         {zoomed ? (
@@ -524,6 +561,11 @@ export const PaneView = memo(function PaneView({
             </Button>
           </Hint>
         ) : null}
+        {beside ? (
+          <Hint label={t("desk.room.openOwn")}>
+            <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground" aria-label={t("desk.room.openOwn")} data-session-card-own-tab={paneId} onClick={beside.onOwnTab}><ArrowUpRightIcon aria-hidden="true" /></Button>
+          </Hint>
+        ) : null}
         {owned ? null : (
         <>
         <PaneMention paneId={paneId} actions={actions} open={mention} setOpen={setMention} anchor={
@@ -531,7 +573,7 @@ export const PaneView = memo(function PaneView({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground"
+            className={`shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground ${canvas && !paneMenu.open && !mention ? tools : ""}`}
             aria-haspopup="menu"
             data-pane-menu={paneId}
             onClick={(event) => {
@@ -549,18 +591,17 @@ export const PaneView = memo(function PaneView({
           </Button>
         </Hint>
         } />
-        <Hint label={t("panes.close", { name: title })}>
+        {beside ? null : <Hint label={t("panes.close", { name: title })}>
           <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground hover:bg-accent hover:text-foreground" disabled={moving} onClick={() => actions.closePane(paneId)}>
             <XIcon />
           </Button>
-        </Hint>
+        </Hint>}
         {paneMenu.menu}
         </>
         )}
-      </header>
-      <div className="h-[var(--size-hairline)] shrink-0 bg-border" />
+      </PaneHeadBar>
       {/* ⌘F's bar is the pane's own, at its width (docs/ui-behavior/agent-panes.md): under the head over the terminal, under the turn row over the conversation. */}
-      {focused && !conversation ? <FindBar actions={actions} paneId={paneId} /> : null}
+      {finds && !conversation ? <FindBar actions={actions} paneId={paneId} /> : null}
       <div className="relative min-h-0 flex-1">
         <div ref={setHost} className="absolute inset-0 overflow-hidden" data-terminal-host={paneId} onContextMenu={openTerminalMenu} />
         {refusal?.pane_id === paneId ? (
@@ -579,8 +620,17 @@ export const PaneView = memo(function PaneView({
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
             <p className="text-subhead text-foreground" role="status">{t("panes.restore.failed")}</p>
             <p className="max-w-full break-all text-caption text-muted-foreground">{pane.cwd}</p>
-            <p className="max-w-full text-caption text-muted-foreground">{t("panes.restore.explanation")}</p>
-            <Button size="sm" variant="outline" onClick={() => actions.closePane(paneId)}>{t("panes.restore.close")}</Button>
+            {!transport?.retrying && transport?.retry_error ? (
+              <p className="max-w-full break-keep text-caption text-muted-foreground" role="alert" data-pane-restore-error="true">{transport.retry_error}</p>
+            ) : (
+              <p className="max-w-full break-keep text-caption text-muted-foreground">{t(pane.conversation_kept ? "panes.restore.conversationKept" : "panes.restore.explanation")}</p>
+            )}
+            <div className="mt-xs flex flex-wrap items-center justify-center gap-sm">
+              <Button size="sm" variant="secondary" aria-busy={Boolean(transport?.retrying)} disabled={offline || Boolean(transport?.retrying)} data-pane-restore-retry={paneId} onClick={() => actions.reconnectPane(paneId)}>
+                {transport?.retrying ? t("panes.restore.retrying") : t("common.retry")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => actions.closePane(paneId)}>{t("panes.restore.close")}</Button>
+            </div>
           </div>
         ) : sleep ? <SleepBody paneId={paneId} sleep={sleep} actions={actions} /> : null}
         {header?.notice && !caption?.reconnects && !sleep && !pane.failed_terminal_id ? <PaneNoticeBody notice={header.notice} /> : null}
@@ -588,9 +638,7 @@ export const PaneView = memo(function PaneView({
           <button
             type="button"
             className="absolute inset-0 flex items-center justify-center bg-card text-caption text-subtle-foreground"
-            onClick={() =>
-              dispatch({ schema_version: 2, kind: "reconnect_pane", payload: { pane_id: paneId } })
-            }
+            onClick={() => actions.reconnectPane(paneId)}
           >
             {caption.text}
           </button>
@@ -598,13 +646,12 @@ export const PaneView = memo(function PaneView({
         {/* The conversation starts under the same turn row the terminal shows, so both modes say the turn alike. */}
         {conversation ? <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-background">
           <PaneHeaderBand paneId={paneId} header={header} actions={actions} flow />
-          {focused ? <FindBar actions={actions} paneId={paneId} /> : null}
+          {finds ? <FindBar actions={actions} paneId={paneId} /> : null}
           <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)} onContextMenu={openConversationMenu}><PaneConversation paneId={paneId} actions={actions} /></div>
         </div> : null}
       </div>
-      {input ? (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 border-2 border-primary" data-pane-focus-outline="true" />
-      ) : null}
+      {canvas && veil ? <FocusVeil veiled={veiled} data-pane-veil={veiled ? "true" : "false"} /> : null}
+      {ring}
     </section>
   );
 });

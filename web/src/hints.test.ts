@@ -57,6 +57,9 @@ describe("the hold hint state (electron-digit-shortcuts-hints D-03, D-04)", () =
     expect(revealedFamily(holdModifiers(tabs, { ...meta, alt: true }, 400), REGISTRY, "electron")).toBe("devices");
     expect(revealedFamily(agents, REGISTRY, "browser")).toBeNull();
     expect(revealedFamily(holdModifiers(idleHint(), meta, 0), REGISTRY, "electron")).toBeNull();
+    // ⇧ added to a revealed ⌥ turns the numbers to the bots (mission-132).
+    expect(revealedFamily(holdModifiers(agents, { ...alt, shift: true }, 400), REGISTRY, "electron")).toBe("bots");
+    expect(revealedFamily(advanceHint(holdModifiers(idleHint(), { ...alt, shift: true }, 0), HINT_DELAY_MS), REGISTRY, "browser")).toBeNull();
   });
 
   it("reveals the tab numbers on a held Ctrl+Shift and the device numbers on Alt+Shift on Windows and Linux, and nothing on Ctrl alone", () => {
@@ -64,6 +67,7 @@ describe("the hold hint state (electron-digit-shortcuts-hints D-03, D-04)", () =
     const held = (modifiers: Modifiers) => advanceHint(holdModifiers(idleHint(), modifiers, 0), HINT_DELAY_MS);
     expect(revealedFamily(held({ ...NO_MODIFIERS, ctrl: true, shift: true }), pc, "electron")).toBe("tabs");
     expect(revealedFamily(held({ ...NO_MODIFIERS, alt: true, shift: true }), pc, "electron")).toBe("devices");
+    expect(revealedFamily(held({ ...NO_MODIFIERS, ctrl: true, alt: true, shift: true }), pc, "electron"), "the bots' four-key layer (mission-132)").toBe("bots");
     expect(revealedFamily(held(alt), pc, "electron")).toBe("agents");
     expect(revealedFamily(held({ ...NO_MODIFIERS, ctrl: true }), pc, "electron")).toBeNull();
     expect(revealedFamily(held(meta), pc, "electron")).toBeNull();

@@ -4,6 +4,9 @@ out/
 test-results/
 test-results-quarantine/
 e2e-report.json
+unit-report.xml
 playwright-report/
 blob-report/
 playwright/.cache/
+# The pinned agent-desktop scripts/agent-desktop.mjs fetches for a run unpackaged.
+vendor/

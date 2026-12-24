@@ -1,10 +1,13 @@
 //! Bounded GitHub issue identities. These are references, never orchestration state.
 pub(crate) use hide_node_link::gh::is_repository;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const ISSUE_LIMIT: usize = 200;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct IssueReference {
     pub repository: String,
     pub number: u32,
@@ -65,6 +68,7 @@ impl IssueReference {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectIssues"))]
 pub struct ProjectIssuesSnapshot {
     pub repository: Option<String>,
     pub issues: Vec<IssueSnapshot>,
@@ -78,6 +82,7 @@ pub struct ProjectIssuesSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Issue"))]
 pub struct IssueSnapshot {
     pub reference: IssueReference,
     pub title: String,
@@ -108,6 +113,7 @@ pub struct IssueSnapshot {
 /// counts; `listed` is capped at GitHub's limit of 100 sub-issues per issue,
 /// so it is never shorter than `total`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SubIssuesSnapshot {
     pub total: u32,
     pub completed: u32,
@@ -115,6 +121,7 @@ pub struct SubIssuesSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SubIssueSnapshot {
     pub reference: IssueReference,
     pub title: String,
@@ -122,6 +129,7 @@ pub struct SubIssueSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueLink"))]
 pub struct IssueLinkSnapshot {
     pub issue: IssueSnapshot,
     /// Where the link came from, as a code: `manual`, `pane_token`,

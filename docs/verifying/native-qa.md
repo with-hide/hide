@@ -5,13 +5,17 @@
 
 ## Before an e2e run
 
-- Both suites run built output: `pnpm --dir web e2e` rebuilds `web/dist` and `pnpm --dir desktop e2e` rebuilds `desktop/dist`, but neither builds `target/debug/hided` or `hide`.
+- Build the current web shell with `bash scripts/verify-web.sh web build` before either suite.
+  The web e2e command prepares phone assets but uses the existing `web/dist`.
+  The desktop e2e command builds the host before launching it.
+  Neither rebuilds the daemon or CLI.
   After a merge or checkout that touches `hide-core/` or `hided/`, run `bash scripts/verify-cargo.sh cli` first; a spec that fails on behavior main already has usually means the binary predates the merge.
-- A single spec run through `pnpm --dir web exec playwright test` skips the build, so run `pnpm --dir web build` first.
-- Spec filters resolve against the package directory: `pnpm --dir web exec playwright test e2e/overview.spec.ts`, never `web/e2e/overview.spec.ts`.
+- Spec filters resolve against the package directory, as in `bash scripts/verify-web.sh web e2e e2e/overview-modal.spec.ts`.
+  To list matching tests without a build, use `bash scripts/verify-web.sh web e2e-list e2e/overview-modal.spec.ts`.
+  A list confirms selection only.
   A wrong filter prints "No tests found" and exits 1, which a pipe into `tail` hides; set `-o pipefail` and read the "N passed" line before trusting the result.
 - Desktop e2e windows open on the operator's screen, behind their windows.
-  Run `pnpm --dir desktop e2e --grep-invert @needs-focus` locally, and leave the focus tests and repeated runs (`--repeat-each`) to CI.
+  Run `bash scripts/verify-web.sh desktop e2e --grep-invert @needs-focus` locally, and leave the focus tests and repeated runs (`--repeat-each`) to CI.
 - A relaunch that attaches to a running daemon swaps its page within tens of milliseconds, which Playwright can miss; use `relaunch()` from `desktop/e2e/fixture.ts`, which reads the window through the main process.
 
 ## Manual native QA
@@ -69,7 +73,7 @@ osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.ca
 - Record which build answered: `packaged` and `version` from `host.start`, or the installed bundle's `CFBundleShortVersionString`.
 - Missing Screen Recording or Accessibility permission (`ocu doctor`) blocks the respective OS capture or accessibility check.
   The grant has been seen to stop matching after the installed app was replaced; report the check as blocked rather than focusing the window to work around it.
-- Artifacts go under `agents/runs/<slug>/` ([AGENTS.md](../../AGENTS.md#evidence-belongs-outside-the-repository)); the pull request states what was observed, how, and what was not.
+- Artifacts go under `agents/runs/<slug>/` ([Evidence](../contributing/pull-requests.md#evidence)); the pull request states what was observed, how, and what was not.
 
 ### Focused-area navigation
 
@@ -86,7 +90,7 @@ Its keys are CGEvents posted at the HID tap, each refused unless the candidate i
 System Events' `key down control` posts no flags-changed event, so no page ever sees Control go down or come up and a release case fails for a reason the product does not have.
 Typed keys are digits, because a key code passes through the operator's input source: under Korean 2-set a letter becomes a jamo and leaves a composition open.
 Input the run did not send, such as an operator typing while the candidate is frontmost, reaches the candidate and spoils the run, so the slot must be one where nobody uses the keyboard.
-Run it only in an agreed foreground QA slot, using `pnpm --dir desktop exec playwright test browser.spec.ts --project needs-focus --no-deps --grep 'area cycle native'` after building this worktree's web and desktop output.
+Run it only in an agreed foreground QA slot, using `bash scripts/verify-web.sh desktop e2e browser.spec.ts --project needs-focus --no-deps --grep 'area cycle native'` after building this worktree's web and desktop output.
 Record the candidate PID/window, private daemon/server/profile and build head beside the captures.
 Compare any temporary weak-blur proposal against the readable treatment in the actual terminal, document and native page, with idle and driven measurements, before choosing it.
 
@@ -122,6 +126,8 @@ A final group probe denied for a zombie-only group continues bounded absence pol
 Guardian and cleanup failures end the measurement as failures rather than being reported as scene timeouts.
 Per-scene integration observation and workspace close are attempted independently; their failures are reported beside any original scene failure without replacing it.
 Group metadata and RSS enforce the process and memory caps; a partial host-wide resource summary never proves cleanup.
+Past the memory cap the guardian ends the one process holding the most, after a fresh birth check, and goes on guarding when that process is not the child itself, such as an agent the journey's daemon started in a pane (`processes.over_memory_cap`); it writes `guardian_ended:` and the cap's reason, naming the process it ended, to the child's stderr, which is no failure of the guardian.
+When the child holds the most itself, or the process it ended is still there four seconds later, it ends the whole tree as before: an agent's memory ends that agent's process, not the daemon the next agents are measured on, and the daemon's own memory still ends the run.
 If Darwin's RSS read fails, one fresh BSD identity read distinguishes a vanished or replaced subject, a zombie and a still-live unreadable process.
 An observed replacement in the owned group retains unknown RSS; a host-wide replacement requires its own ownership proof, and a replacement outside the sampled group never inherits the old identity's ownership.
 RSS measures resource use independently of ownership; a missing sample never removes a live identity from process counts, signalling or cleanup.
@@ -150,10 +156,11 @@ The subreaper reaps an adopted process that ended as a zombie on each poll of th
 The native root is the exception: it is only looked at (`WNOWAIT`) and stays unreaped until the cleanup's own wait, because it reserves the run's process group.
 On Windows each child starts suspended and joins a job object of its own before it runs, so everything it starts is in the job (`scripts/agent_live_check/windows.py`, after hide-platform's `process`).
 The job holds the same caps, measured as Linux and macOS measure them: 128 processes, which the job itself refuses, and 2 GiB of resident memory, the working set of every process in the job summed every 0.1 s as a guardian sums RSS, so the three systems judge a run by one measure.
+Past that cap the job keeps the guardian's rule (`job_over_budget`): a process other than the child that holds the most is ended alone, once Windows confirms it is still in the job, and the line naming it is kept on the job (`OwnedProcesses.ended`) instead of a stderr Windows has no guardian to write.
 This replaces the committed memory #1327 capped on Windows: Windows counts every page a process committed, touched or not, so that cap ended a run Linux and macOS pass within theirs.
 Between two samples the sum can pass 2 GiB by what the job's processes touch in 0.1 s; the job's own limit on committed memory stays behind it as the hard stop, at twice the cap (4 GiB), which Windows applies to each allocation, so a runaway ends there whatever a sample saw.
 Its handle is never inheritable, and closing it ends what the job holds, so an owner that dies takes the tree with it.
-A refused process or allocation reaches the owner through the job's completion port, and resident memory past the cap is found by the thread that reads that port; either ends the job, and the owner's next end of that child fails with the cap's name, as a guardian's refusal does.
+A refused process or allocation reaches the owner through the job's completion port, and resident memory past the cap that the child holds itself is found by the thread that reads that port; either ends the job, and the owner's next end of that child fails with the cap's name, as a guardian's refusal does.
 Output, the command time and the run time are capped by the same code as on Unix.
 A program Windows starts on a child's behalf (a service, a COM server, a scheduled task) is outside the job, and the report says so.
 Private files there carry an access list naming only this account and are checked by owner and access list (hide-platform's `fs`).

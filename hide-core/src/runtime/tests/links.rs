@@ -387,6 +387,7 @@ fn spawned_record(
             session: crate::engine::tokens::session_digest(session),
         },
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -2100,7 +2101,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
     let worker = super::super::links::spawn_worker(&shared, ChangeNotifier::noop())
         .expect("the link worker starts");
     wait(&shared, "the first session's start", |_| {
-        !statistics.0.lock().unwrap().is_empty()
+        !statistics.events.lock().unwrap().is_empty()
     });
     assert_eq!(
         statistics.take(),
@@ -2127,7 +2128,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
         runtime.feed_links();
     }
     wait(&shared, "the second session's start", |_| {
-        !statistics.0.lock().unwrap().is_empty()
+        !statistics.events.lock().unwrap().is_empty()
     });
     assert_eq!(
         statistics.take(),
@@ -2165,14 +2166,16 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
             task: "Sum up the new issues".into(),
             schedule: serde_json::from_value(serde_json::json!({"kind": "daily", "time": "09:00"}))
                 .unwrap(),
-            agent: crate::automations::AgentChoice {
-                kind: "claude".into(),
-                ..Default::default()
-            },
-            folder: crate::automations::Folder {
-                path: "/repo".into(),
-                default: false,
-                worktree: false,
+            runner: crate::automations::Runner::Agent {
+                agent: crate::automations::AgentChoice {
+                    kind: "claude".into(),
+                    ..Default::default()
+                },
+                folder: crate::automations::Folder {
+                    path: "/repo".into(),
+                    default: false,
+                    worktree: false,
+                },
             },
             machine: crate::node::TEST_NODE.into(),
             paused: None,
@@ -2181,6 +2184,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
             records: Vec::new(),
             next_run_number: 0,
             look_run: None,
+            bot_run: Default::default(),
         };
         let run = automation.new_run(crate::automations::Trigger::Scheduled, Some(1), 1);
         automation.run_mut(run).unwrap().agent_id = Some("agent-4".into());
@@ -2210,7 +2214,7 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
     let worker = super::super::links::spawn_worker(&shared, ChangeNotifier::noop())
         .expect("the link worker starts again");
     wait(&shared, "the third and fourth sessions' starts", |_| {
-        statistics.0.lock().unwrap().len() >= 2
+        statistics.events.lock().unwrap().len() >= 2
     });
     // The worker is joined first, so a recount in the same pass is seen.
     drop(worker);

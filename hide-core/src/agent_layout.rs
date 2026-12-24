@@ -1,10 +1,13 @@
 //! Hide-owned Agent groups. The engine tab identity and delegated canvas policy
 //! adapt the shared tree; no operation here changes the engine topology.
 use crate::split_tree::{AreaItem, SplitTree, TreeLimits};
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentLayoutTab"))]
 pub struct Tab {
     pub id: String,
     #[serde(default)]

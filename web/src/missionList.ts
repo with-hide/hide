@@ -1,16 +1,19 @@
 // The mission screen (PRD mission-screen D-06, B1, B3-B5, B10; PRD
 // mission-tool B5-B7): which missions a device lists, the group each stands
 // in, the project chips and the sidebar row's number. Every state is the
-// core's mission record; this module only sorts it, and what waits on the
-// operator is `turnItems`, the same rule the map's `내 차례` draws, so the
-// table, the number and the map never disagree.
+// core's mission record and whether a mission stands in 내 차례 is the core's
+// notice list (`missionListed`), the list the sidebar's 내 차례 draws; what it
+// asks is `turnItems`, the rule the map's `내 차례` draws, so the table, the
+// number and the map never disagree.
 
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { humanTurnText } from "./humanTurn";
-import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, pullsByNumber, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
+import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, namesRepositories, nodeRepo, pullRefs, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
 import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, RowMark, Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
+import { repoName } from "./missionRepos";
+import { missionListed, type Notices } from "./notices";
 
 /** The list's groups, top down (B5); a group with no mission is not drawn. */
 export const MISSION_GROUPS = ["turn", "running", "merge_wait", "closed"] as const;
@@ -19,22 +22,17 @@ export type MissionGroup = (typeof MISSION_GROUPS)[number];
 /** How many closed missions the list shows before `모두 ›` (B7). */
 export const CLOSED_SHOWN = 3;
 
-/**
- * The missions a device works on (D-06), every project of it, but for those an
- * external tool keeps, which are in the tool's cell (PRD hide-external-control
- * B30, D-36); with `tool`, the missions that tool keeps, on every device.
- */
-export function deviceMissions<M extends Pick<Mission, "device_id" | "tool">>(missions: readonly M[], deviceId: string, home: (deviceId: string) => string, tool: string | null = null): M[] {
-  if (tool !== null) return missions.filter((mission) => mission.tool?.owns === true && mission.tool.connection === tool);
-  return missions.filter((mission) => home(mission.device_id) === deviceId && mission.tool?.owns !== true);
+/** The missions a device works on (D-06), every project of it. */
+export function deviceMissions<M extends Pick<Mission, "device_id">>(missions: readonly M[], deviceId: string, home: (deviceId: string) => string): M[] {
+  return missions.filter((mission) => home(mission.device_id) === deviceId);
 }
 
 /** A project chip (B3): the catalog project a mission belongs to, by its id, and the name it shows. */
 export type MissionProject = { id: string; label: string };
 
 /** The name a mission's project shows: the catalog's, else its path's last folder for a project the catalog does not hold. */
-export function missionProjectLabel(mission: Pick<Mission, "workspace_id" | "project">, catalog: readonly Pick<Workspace, "id" | "label">[]): string {
-  return catalog.find((row) => row.id === mission.workspace_id)?.label ?? mission.project.split(/[\\/]/).filter(Boolean).at(-1) ?? mission.project;
+export function missionProjectLabel(mission: Pick<Mission, "workspace_id" | "project" | "bot_folder_name">, catalog: readonly Pick<Workspace, "id" | "label">[]): string {
+  return mission.bot_folder_name ?? catalog.find((row) => row.id === mission.workspace_id)?.label ?? mission.project.split(/[\\/]/).filter(Boolean).at(-1) ?? mission.project;
 }
 
 /**
@@ -42,10 +40,10 @@ export function missionProjectLabel(mission: Pick<Mission, "workspace_id" | "pro
  * once, by name (`missionProjectLabel`), so a project the catalog does not
  * hold still has a chip that narrows to it.
  */
-export function missionProjects(missions: readonly Pick<Mission, "workspace_id" | "project">[], catalog: readonly Pick<Workspace, "id" | "label">[]): MissionProject[] {
+export function missionProjects(missions: readonly Pick<Mission, "workspace_id" | "project" | "bot_folder_name">[], catalog: readonly Pick<Workspace, "id" | "label">[]): MissionProject[] {
   const seen = new Map<string, MissionProject>();
   for (const mission of missions) {
-    if (seen.has(mission.workspace_id)) continue;
+    if (mission.bot_folder_name || seen.has(mission.workspace_id)) continue;
     seen.set(mission.workspace_id, { id: mission.workspace_id, label: missionProjectLabel(mission, catalog) });
   }
   return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
@@ -62,26 +60,29 @@ export function listedMissions<M extends MissionBrief>(groups: readonly { group:
 /**
  * One mission as the list draws it: its group, what waits on the operator
  * (`turn`, a decision they answered left out), and the item its row leads with
- * (`lead`): the first of `turn`, else a decision answered and on its way to the
- * Conductor, which the row says in grey as `보냄 · 전달 대기` (B3). The phone's
+ * (`lead`): the first of `turn`, else an answered decision, in grey with
+ * a delivery hint only for answers that have a delivery state (B3). The phone's
  * trimmed mission is one too (`MissionBrief`).
  */
 export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group: MissionGroup; turn: TurnItem<M["nodes"][number]>[]; lead: TurnItem<M["nodes"][number]> | null };
 
 /**
- * A mission's group (B5): an open mission with anything in its `내 차례`
- * stands there, so the group's count is the sidebar row's number (B1); else a
- * plan or a running mission is 진행 중, a merge wait with nothing for the
- * operator is 머지 기다림, and a finished or cancelled one is 끝남. A decision
- * the operator answered is no longer theirs, so it puts no mission there.
+ * A mission's group (B5): a mission the core's notice list puts in 내 차례 (`notices`) stands there, a finished one
+ * that still asks too, so the group's count is the sidebar row's number (B1); one the operator put away does not, and
+ * its row leads with no ask; else a plan or a running mission is 진행 중, a merge wait with nothing for the operator is
+ * 머지 기다림, and a finished or cancelled one is 끝남. A decision the operator answered is no longer theirs, so it puts
+ * no mission there and its row says it was answered. The phone's Missions list passes its computer's list as its `notices` frame
+ * carries it (mission-135 phone).
  */
-export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null): MissionEntry<M> {
+export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null, notices: Pick<Notices, "items">): MissionEntry<M> {
   const items = turnItems(mission, escalationOf);
-  const turn = items.filter(awaitsOperator);
-  const lead = turn[0] ?? items[0] ?? null;
-  if (!missionOpen(mission)) return { mission, group: "closed", turn, lead };
-  if (turn.length > 0) return { mission, group: "turn", turn, lead };
-  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn, lead };
+  if (missionListed(notices, mission.id)) {
+    const turn = items.filter(awaitsOperator);
+    return { mission, group: "turn", turn, lead: turn[0] ?? items[0] ?? null };
+  }
+  const lead = items.find((item) => !awaitsOperator(item)) ?? null;
+  if (!missionOpen(mission)) return { mission, group: "closed", turn: [], lead };
+  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn: [], lead };
 }
 
 /**
@@ -96,11 +97,6 @@ export function groupMissions<M extends MissionBrief>(entries: readonly MissionE
     const sorted = [...rows].sort((a, b) => (group === "closed" ? closedAt(b.mission) - closedAt(a.mission) : b.mission.created_at_unix_ms - a.mission.created_at_unix_ms));
     return [{ group, entries: sorted }];
   });
-}
-
-/** The phone's Missions tab badge: open missions with anything in their `내 차례`. The desktop's sidebar draws no such number. */
-export function turnCount(entries: readonly Pick<MissionEntry<MissionBrief>, "group">[]): number {
-  return entries.filter((entry) => entry.group === "turn").length;
 }
 
 /**
@@ -160,21 +156,23 @@ export const STATE_PILL: Record<MissionStatus, MessageKey> = {
 
 /**
  * The row's one line (B6): what waits on the operator, else a decision they
- * answered on its way to the Conductor (`답 보냄 · 전달 대기`), else the node
+ * answered (`답함` or `답 보냄 · 전달 대기`), else the node
  * at work, else the plan being made. The desktop's mission screen and the
  * phone's list word and draw the same decision, so a mission never reads one
  * way on one screen and another on the other.
  */
 export type RowLine<N extends MissionNodeBrief = MissionNodeBrief> =
   | { kind: "decision"; text: string }
+  | { kind: "answered" }
   | { kind: "sent" }
   | { kind: "takeover"; left: number }
   | { kind: "safety_net"; net: MissionSafetyNet }
   | { kind: "letters"; letters: MissionHeldLetters }
   | { kind: "worker_blocked"; node: N; cause: EscalationCause; line: string | null }
   | { kind: "human_turn"; node: N; human: WorkerHuman }
-  | { kind: "attention"; node: N; attention: NonNullable<N["attention"]> }
-  | { kind: "landing"; nodes: N[]; join: boolean }
+  | { kind: "attention"; node: N; attention: NonNullable<N["attention"]>; named: boolean }
+  /** `repos`: the repository name before each node's pull request, null while the mission names no repositories (PRD mission-multi-repo D-18). */
+  | { kind: "landing"; nodes: N[]; join: boolean; repos: (string | null)[] }
   | { kind: "planning" }
   | { kind: "now"; first: N; others: number };
 
@@ -182,7 +180,8 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
   if (turn) {
     switch (turn.kind) {
       case "decision":
-        return turn.answered ? { kind: "sent" } : { kind: "decision", text: mission.decision ?? "" };
+        if (!turn.answered) return { kind: "decision", text: mission.decision ?? "" };
+        return mission.answer?.state ? { kind: "sent" } : { kind: "answered" };
       case "takeover": {
         // With raises held, the line names them; else what is left for the one who takes it.
         if (turn.net) return { kind: "safety_net", net: turn.net };
@@ -198,9 +197,9 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
       case "human_turn":
         return { kind: "human_turn", node: turn.node, human: turn.human };
       case "attention":
-        return { kind: "attention", node: turn.node, attention: turn.attention };
+        return { kind: "attention", node: turn.node, attention: turn.attention, named: namesRepositories(mission.nodes) };
       case "landing":
-        return { kind: "landing", nodes: turn.nodes, join: turn.git };
+        return { kind: "landing", nodes: turn.nodes, join: turn.git, repos: turn.nodes.map((node) => repoName(mission as Parameters<typeof repoName>[0], turn.git ? nodeRepo(node) : mergePull(node).repo)) };
     }
   }
   if (mission.status === "planning" && mission.nodes.length === 0) return { kind: "planning" };
@@ -218,6 +217,8 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
   switch (line.kind) {
     case "decision":
       return line.text;
+    case "answered":
+      return t("missionScreen.answered");
     case "sent":
       return t("missionScreen.sent");
     // The row has no pill, so the line says no Conductor holds it, then what is left for the one who takes it.
@@ -234,10 +235,15 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
     case "attention": {
       // A reached gate names what to look at after its node (PRD mission-human-gate D-23).
       const look = line.attention.reason === "human_gate" ? line.node.gate?.look : undefined;
-      return `${look ? `${line.node.title} · ${look}` : line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullsByNumber([line.node]))}`;
+      return `${look ? `${line.node.title} · ${look}` : line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullRefs([line.node], line.named), line.attention.repo ?? "")}`;
     }
     case "landing":
-      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
+      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node, at) => {
+        const pr = line.join ? { number: node.pr, reference: node.pr_reference, more: 0 } : mergePull(node);
+        if (pr.number == null) return node.title;
+        const label = [line.repos[at], pullLabel({ number: pr.number, reference: pr.reference }, node.pr_reference?.repository.host)].filter(Boolean).join(" ");
+        return pr.more > 0 ? `${label} +${pr.more}` : label;
+      }).join(" → ")}`;
     case "planning":
       return t("mission.planning");
     case "now":

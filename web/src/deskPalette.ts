@@ -6,7 +6,7 @@
 
 import type { DeskItem } from "./desk";
 import type { DeskOpen } from "./deskDesk";
-import { groupEntries, type SearchEntry, type SearchSection } from "./search";
+import type { SearchEntry } from "./search";
 import { catalogWorkspaces, checkoutAtRoot, checkoutOfPane, type SnapshotRest } from "./snapshot";
 
 /** A file a ⌘P answer names, with the checkout it is in. */
@@ -85,17 +85,4 @@ export function deskTabOf(entry: SearchEntry): DeskOpen | null {
   if (entry.kind === "mission" && entry.missionId) return { kind: "card", card: { kind: "mission", mission: entry.missionId } };
   if (entry.kind === "pr" && !entry.external && entry.pr && entry.workspaceId) return { kind: "card", card: { kind: "pull_request", workspace_id: entry.workspaceId, number: entry.pr.number } };
   return null;
-}
-
-/** How many rows of each kind Desk's empty ⌘K lists; typing finds the rest. */
-export const DESK_SEARCH_SHOWN = 8;
-
-/**
- * What Desk's ⌘K lists before anything is typed (B39): the sessions, the pull
- * requests and the missions, each group in the snapshot's order and cut to
- * `DESK_SEARCH_SHOWN` rows.
- */
-export function deskSections(entries: readonly SearchEntry[]): SearchSection[] {
-  const kept = entries.filter((entry) => entry.kind === "thread" || entry.kind === "agent" || (entry.kind === "pr" && !entry.external) || entry.kind === "mission");
-  return groupEntries(kept).map((section) => ({ ...section, entries: section.entries.slice(0, DESK_SEARCH_SHOWN) }));
 }

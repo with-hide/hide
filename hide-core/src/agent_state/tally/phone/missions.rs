@@ -29,6 +29,11 @@ const TEXT_CHARS: usize = 200;
 /// row that ends in an ellipsis long before. Shorter than a title, because
 /// an open mission is sent whole or not at all.
 const CARD_CHARS: usize = 80;
+/// The most kept pictures one mission's done steps carry (mission-136): the
+/// core keeps at most `TOTAL_STILLS` (200) across every mission, so this
+/// binds only a record that broke that cap; past it a step keeps its newest
+/// and the rest are counted in the log.
+pub const MISSION_PICTURES: usize = 200;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct PhoneMissions {
@@ -39,16 +44,6 @@ pub struct PhoneMissions {
     /// Missions past the caps, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The listed missions that ask the operator anything (`PhoneMission::asks`),
-    /// each its own 내 차례 item, never a Conductor's row as well, oldest
-    /// first as the core counts them in Needs You
-    /// (`navigator.agent_scope.mission_asks`): the phone draws and counts
-    /// them in the group `own_groups.mission_asks` names, as the desktop
-    /// does, so the two show one number.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub asks: Vec<String>,
-    /// The group each own line stands in, the scope's one table.
-    pub own_groups: crate::agent_state::tally::scope::OwnGroups,
 }
 
 impl PhoneMissions {
@@ -63,6 +58,10 @@ fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
+/// One mission as the phone's missions frame carries it.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkLine.mission`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct PhoneMission {
     pub id: String,
@@ -76,6 +75,12 @@ pub struct PhoneMission {
     pub destination: Option<String>,
     /// The device's name for a mission away from the paired Mac; `None` on the Mac.
     pub device_label: Option<String>,
+    /// The mission's repositories, its home first (`MissionView::repos`,
+    /// PRD mission-multi-repo D-1): each step names its own by key
+    /// (`PhoneNode::repos`). Absent from a core before them; an older
+    /// bundle ignores it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<PhoneRepo>,
     pub status: String,
     pub decision: Option<String>,
     pub question: Option<Question>,
@@ -114,6 +119,18 @@ pub struct PhoneMission {
     pub stale: bool,
 }
 
+/// One repository of a mission as the phone names it (`MissionRepoView`):
+/// its key, its folder's name and the branch its results go to, so a step
+/// in it reads `be-b → develop` (PRD mission-multi-repo B-5, D-18); no
+/// destination when the Mac reads none, as the mission's own `destination`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PhoneRepo {
+    pub key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+}
+
 /// How many letters, and how many of Hide's notices, wait for the
 /// Conductor, what the operator does about them and since when
 /// (`delivery::held::HeldLetters`).
@@ -142,6 +159,27 @@ pub struct PhoneSafetyNet {
     /// otherwise and from a core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_held: Option<String>,
+    /// The Conductor's parent Hide told first, which did not settle it
+    /// either (`SafetyNetView::parent_told`); absent when none was told and
+    /// from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_told: Option<PhoneParentTold>,
+    /// The choices on the card as a whole (`SafetyNetView::choices`),
+    /// `hand_back`, sent as `settle_mission_net` with no node: the phone
+    /// offers only what is listed, so a core before it, which lists none,
+    /// gets none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+}
+
+/// The parent told first of a safety net (`ParentToldView`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PhoneParentTold {
+    pub agent_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    pub told_at_unix_ms: u64,
 }
 
 /// One node the safety net holds (`HeldNodeView`).
@@ -157,6 +195,11 @@ pub struct PhoneHeldNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<crate::code_host::ChangeRequestRef>,
     pub since_unix_ms: u64,
+    /// The choices on this row (`HeldNodeView::choices`), `resume` and
+    /// `drop`, sent as `settle_mission_net` with this node; none from a
+    /// core before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 /// One line the Conductor skipped on its own (`SkippedAloneView`).
@@ -173,14 +216,17 @@ pub struct PhoneSkip {
     pub at_unix_ms: u64,
 }
 
-/// Where the operator's answer is: `sending`, `waiting` or `unconfirmed`.
+/// Where the operator's answer is: `sending`, `waiting` or `unconfirmed`;
+/// none for a Hide Bot thread Conductor's, which its next turn takes and
+/// which has no delivery to say (PRD bot-thread-conductor D-07).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneAnswer {
     pub key: u64,
     pub text: String,
     #[serde(default)]
     pub option: Option<u8>,
-    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -191,6 +237,11 @@ pub struct PhoneConductor {
     pub takes_answers: bool,
     /// The Conductor's row in the phone's list, when it has one, so `대화 ›` opens it.
     pub agent: Option<AgentKey>,
+    /// The Hide Bot thread that conducts, where a press on the Conductor
+    /// goes in place of a row (PRD bot-thread-conductor D-15, B4); absent
+    /// for a pane Conductor and from a core before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::model::BotThreadRef>,
 }
 
 /// What waits on someone to look at a node (`AttentionView`).
@@ -199,6 +250,10 @@ pub struct PhoneAttention {
     pub reason: String,
     #[serde(default)]
     pub pr: Option<u32>,
+    /// The key of the repository `pr` is in (`AttentionView::repo`); absent
+    /// from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// `pr` as its host's unit names it (`AttentionView::reference`); absent
     /// with none and from a core before it, which the phone reads as `#n`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,6 +304,11 @@ pub struct PhoneNode {
     pub status: String,
     pub blocked: Option<String>,
     pub delivery: Option<String>,
+    /// The keys of the repositories the step works in, its first first
+    /// (`NodeView::repos`): `pr`, `base_pr` and `merge` are in the first.
+    /// Absent from a core before them; an older bundle ignores it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
     pub pr: Option<u32>,
     /// The current pull request as its host's unit named it
     /// (`NodeView::pr_reference`), so the step's line names it `!12` on
@@ -296,6 +356,11 @@ pub struct PhoneNode {
     /// absent for a branch, until GitHub answered and from a core before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_state: Option<String>,
+    /// The issues the step works on, as the map names them
+    /// (`mission_issues::NodeIssue`), the line's head on the phone; empty
+    /// for none and from a core before them (with-hide/hide#3466).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<crate::mission_issues::NodeIssue>,
     pub stage: Option<u8>,
     pub attention: Option<PhoneAttention>,
     /// Where the work is on its way to main.
@@ -338,16 +403,38 @@ pub struct PhoneNode {
     /// D-15, B22): every target, the pull request and branch too; absent on
     /// any other step and from a core before it. An older bundle ignores it
     /// and draws the step from `external_pr`/`external_branch`, a step of
-    /// another target as a wait with no line.
+    /// another target as a wait with no line. A wait on free memory or on a
+    /// command line is not here but in `wait_memory` or `wait_run`: the
+    /// bundle before them reads any other shape as a node target and would
+    /// fail on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_target: Option<crate::waits::WaitTarget>,
+    /// What a waiting step on free memory of the mission's machine asks
+    /// (`WaitTarget::Memory`, mission-151), `true` or its size, `"4GB"`;
+    /// absent otherwise and from a core before it. An older bundle ignores
+    /// it and draws the step as a wait with no line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_memory: Option<crate::waits::MemoryAsk>,
+    /// The value such a step's machine cannot give now (`unread` is set
+    /// with it); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_unread: Option<crate::waits::MemoryValue>,
+    /// What a waiting step on a command line runs (`WaitTarget::Run`,
+    /// mission-151): the command whole, `every` and `timeout`; absent
+    /// otherwise and from a core before it. An older bundle ignores it and
+    /// draws the step as a wait with no line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_run: Option<crate::waits::RunAsk>,
+    /// Such a step's last run (`NodeView::wait_last_run`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_last_run: Option<crate::waits::RunSeen>,
     /// When its wait passes its deadline (`NodeView::wait_until_unix_ms`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_until_unix_ms: Option<u64>,
     /// The progress of the mission it waits on, `끝 2/7` (D-16).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_progress: Option<crate::waits::WaitProgress>,
-    /// How its wait failed (`wait_outcome` in snapshot-wire-enums.json, D-17).
+    /// How its wait failed (`WaitFailure`, D-17).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_outcome: Option<String>,
     /// The checks a failed CI wait named (`NodeView::wait_checks`), the
@@ -386,6 +473,23 @@ pub struct PhoneNode {
     pub verdict: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks: Option<crate::missions::Checks>,
+    /// A done step's kept pictures, the pages its worker opened as they last
+    /// drew (`LinkedView::still` on the node's `views`, the rows the desktop's
+    /// `결과` reads, mission-136), oldest first, so the last is the newest:
+    /// the step row's small picture is the last, and its count is how many.
+    /// Absent for a step that kept none, and from a Mac before pictures,
+    /// where the row is drawn as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<PhonePicture>,
+}
+
+/// One kept picture of a done step: the name the phone asks the Mac for its
+/// bytes by (`still_open`, `hided/src/mobile/looks.rs`), which says no path,
+/// and its View's name as its tab says it, the large view's name pill.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PhonePicture {
+    pub still: String,
+    pub label: String,
 }
 
 /// Who works a step as its card's worker row names them: the agent and its
@@ -469,9 +573,15 @@ pub struct PhoneMerge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     pub state: String,
-    /// Still-open held PRs; absent only from cores before this field.
+    /// Still-open held PRs by number, a summary of `pulls` an older bundle
+    /// reads; absent only from cores before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prs: Option<Vec<u32>>,
+    /// The same pull requests with their repositories (`NodeMerge::pulls`,
+    /// PRD mission-multi-repo D-7), the one a newer bundle reads; absent
+    /// from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulls: Option<Vec<crate::mission_repos::RepoPr>>,
 }
 
 /// A step's gate as the map reads it (`GateView`), copied field by field: a
@@ -581,6 +691,8 @@ struct MissionIn {
     device_id: String,
     #[serde(default)]
     destination: Option<String>,
+    #[serde(default)]
+    repos: Vec<PhoneRepo>,
     status: String,
     #[serde(default)]
     decision: Option<String>,
@@ -621,6 +733,8 @@ struct ConductorIn {
     agent_kind: String,
     present: bool,
     takes_answers: bool,
+    #[serde(default)]
+    thread: Option<crate::model::BotThreadRef>,
 }
 
 #[derive(Deserialize)]
@@ -641,6 +755,8 @@ struct NodeIn {
     delivery: Option<String>,
     #[serde(default)]
     pane_id: Option<String>,
+    #[serde(default)]
+    repos: Vec<NodeRepoIn>,
     #[serde(default)]
     pr: Option<u32>,
     #[serde(default)]
@@ -682,6 +798,10 @@ struct NodeIn {
     #[serde(default)]
     wait_target: Option<crate::waits::WaitTarget>,
     #[serde(default)]
+    wait_unread: Option<crate::waits::MemoryValue>,
+    #[serde(default)]
+    wait_last_run: Option<crate::waits::RunSeen>,
+    #[serde(default)]
     wait_until_unix_ms: Option<u64>,
     #[serde(default)]
     wait_progress: Option<WaitProgressIn>,
@@ -696,6 +816,8 @@ struct NodeIn {
     #[serde(default)]
     launched: Option<LaunchIn>,
     #[serde(default)]
+    issues: Vec<crate::mission_issues::NodeIssue>,
+    #[serde(default)]
     finished_at_unix_ms: Option<u64>,
     #[serde(default)]
     plan: Option<PlanIn>,
@@ -709,6 +831,44 @@ struct NodeIn {
     verdict: Option<String>,
     #[serde(default)]
     checks: Option<crate::missions::Checks>,
+    #[serde(default)]
+    views: Vec<NodeViewIn>,
+}
+
+/// A done node's View as its `결과` row reads it (`LinkedView`): only its
+/// name and its kept picture reach the phone.
+#[derive(Deserialize)]
+struct NodeViewIn {
+    label: String,
+    #[serde(default)]
+    still: Option<String>,
+}
+
+/// The kept pictures of a done step's Views, in their order, each as the
+/// phone names it; a name that is not the core's shape is left out, since
+/// it could not be asked for. `room` is what is left of the mission's
+/// `MISSION_PICTURES`, and a step past it keeps its newest.
+fn phone_pictures(views: Vec<NodeViewIn>, room: &mut usize) -> Vec<PhonePicture> {
+    let mut pictures: Vec<PhonePicture> = views
+        .into_iter()
+        .filter_map(|view| {
+            let still = view.still.filter(|name| crate::valid_still_name(name))?;
+            Some(PhonePicture {
+                still,
+                label: cut_to(&view.label, CARD_CHARS),
+            })
+        })
+        .collect();
+    let over = pictures.len().saturating_sub(*room);
+    if over > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "mobile_phone", "kind": "mission.pictures_capped",
+            "left_out": over, "cap": MISSION_PICTURES,
+        }));
+        pictures.drain(..over);
+    }
+    *room -= pictures.len();
+    pictures
 }
 
 /// The worker's plan as the steps bar reads it (`PlanView`).
@@ -1017,6 +1177,12 @@ struct NodePrIn {
     base: Option<String>,
 }
 
+/// A repository a node works in (`NodeRepoView`): its key reaches the phone.
+#[derive(Deserialize)]
+struct NodeRepoIn {
+    key: String,
+}
+
 /// What an outside node watches: a pull request's number or a branch.
 #[derive(Deserialize)]
 struct ExternalIn {
@@ -1104,21 +1270,10 @@ impl PhoneMissions {
         let mut closed: Vec<PhoneMission> = closed.into_iter().map(project).collect();
         omitted += fit(&mut open, &mut closed, LIST_BUDGET);
         open.append(&mut closed);
-        let asks = rest
-            .pointer("/navigator/agent_scope/mission_asks")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|id| open.iter().any(|mission| mission.id == *id))
-            .map(str::to_owned)
-            .collect();
         Self {
             items: open,
             failed,
             omitted,
-            asks,
-            own_groups: crate::agent_state::tally::scope::OWN_GROUPS,
         }
     }
 
@@ -1193,12 +1348,20 @@ fn phone_mission(
             .map_or_else(|| mission.device_id.clone(), |label| (*label).to_owned())
     });
     let conductor = PhoneConductor {
-        agent: listed(&mission.conductor.pane_id),
+        // A thread Conductor has no row: a press opens its thread.
+        agent: mission
+            .conductor
+            .thread
+            .is_none()
+            .then(|| listed(&mission.conductor.pane_id))
+            .flatten(),
+        thread: mission.conductor.thread,
         name: cut(&mission.conductor.name),
         agent_kind: mission.conductor.agent_kind,
         present: mission.conductor.present,
         takes_answers: mission.conductor.takes_answers,
     };
+    let mut pictures_room = MISSION_PICTURES;
     let nodes = mission
         .nodes
         .into_iter()
@@ -1227,6 +1390,7 @@ fn phone_mission(
             PhoneNode {
                 key: source.key,
                 title: cut(&source.title),
+                issues: source.issues,
                 kind: phone_kind(source.kind, source.preset.as_deref()),
                 preset: source.preset,
                 icon: source.icon,
@@ -1234,6 +1398,7 @@ fn phone_mission(
                 status: source.status,
                 blocked: source.blocked,
                 delivery: source.delivery,
+                repos: source.repos.into_iter().map(|repo| repo.key).collect(),
                 pr: source.pr,
                 pr_reference: source.pr_reference,
                 pr_state: source.pr_state,
@@ -1275,7 +1440,22 @@ fn phone_mission(
                     why: cut(&wait.why),
                     ..wait
                 }),
-                wait_target: source.wait_target,
+                wait_memory: match &source.wait_target {
+                    Some(crate::waits::WaitTarget::Memory(ask)) => Some(*ask),
+                    _ => None,
+                },
+                wait_unread: source.wait_unread,
+                wait_run: match &source.wait_target {
+                    Some(crate::waits::WaitTarget::Run(ask)) => Some(ask.clone()),
+                    _ => None,
+                },
+                wait_last_run: source.wait_last_run,
+                wait_target: source.wait_target.filter(|target| {
+                    !matches!(
+                        target,
+                        crate::waits::WaitTarget::Memory(_) | crate::waits::WaitTarget::Run(_)
+                    )
+                }),
                 wait_until_unix_ms: source.wait_until_unix_ms,
                 wait_progress: source
                     .wait_progress
@@ -1319,6 +1499,8 @@ fn phone_mission(
                     .map(|line| cut_to(line, CARD_CHARS)),
                 verdict: result.then_some(source.verdict).flatten(),
                 checks: result.then_some(source.checks).flatten(),
+                // The core lists a node's Views only once it is done.
+                pictures: phone_pictures(source.views, &mut pictures_room),
             }
         })
         .collect();
@@ -1328,6 +1510,14 @@ fn phone_mission(
         device_id: mission.device_id,
         destination: mission.destination,
         device_label,
+        repos: mission
+            .repos
+            .into_iter()
+            .map(|repo| PhoneRepo {
+                label: cut(&repo.label),
+                ..repo
+            })
+            .collect(),
         status: mission.status,
         decision: mission.decision,
         question: mission.question,
@@ -1521,32 +1711,48 @@ mod tests {
         PhoneMissions::project(rest, "local", &project(rest, "local"))
     }
 
-    /// A mission that is its own 내 차례 item reaches the phone named, in the
-    /// core's order, so the phone counts it where the desktop does; one the
-    /// frame does not list is not named.
+    /// PRD bot-thread-conductor D-07, D-15, B4, B34: a mission a Hide Bot
+    /// thread conducts reaches the phone with that thread as where a press
+    /// on its Conductor goes, no row, and its answer with no delivery state,
+    /// the shape a phone of 1.4.2 also reads (a nullable `agent`, an absent
+    /// `state` read as being read with nothing to send again); a pane
+    /// Conductor's keeps its row and its answer's state.
     #[test]
-    fn the_missions_the_core_counts_in_needs_you_reach_the_phone_named() {
-        let mut rest = rest(
-            vec![
-                mission("m1", 10, "running", vec![node("a", json!({}))]),
-                mission("m2", 11, "running", vec![node("a", json!({}))]),
-            ],
-            json!({}),
-        );
-        assert!(projected(&rest).asks.is_empty());
-        assert!(
-            serde_json::to_value(projected(&rest))
+    fn a_thread_conductor_reaches_the_phone_as_its_thread_and_its_answer_with_no_delivery_state() {
+        let mut by_thread = mission("m1", 10, "running", vec![node("a", json!({}))]);
+        by_thread["conductor"]["thread"] = json!({"bot": "planner", "thread": 109});
+        by_thread["answer"] = json!({"key": 1, "text": "main", "option": 1});
+        let mut by_pane = mission("m2", 11, "running", vec![node("a", json!({}))]);
+        by_pane["answer"] = json!({"key": 1, "text": "main", "option": 1, "state": "unconfirmed"});
+        let wire =
+            serde_json::to_value(projected(&rest(vec![by_thread, by_pane], json!({})))).unwrap();
+        let of = |id: &str| {
+            wire["items"]
+                .as_array()
                 .unwrap()
-                .get("asks")
-                .is_none()
-        );
-        rest["navigator"]["agent_scope"] = json!({"mission_asks": ["m2", "gone", "m1"]});
-        let missions = projected(&rest);
-        assert_eq!(missions.asks, ["m2", "m1"]);
+                .iter()
+                .find(|item| item["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        let thread = of("m1");
         assert_eq!(
-            serde_json::to_value(&missions).unwrap()["asks"],
-            json!(["m2", "m1"])
+            thread["conductor"]["thread"],
+            json!({"bot": "planner", "thread": 109})
         );
+        assert_eq!(thread["conductor"]["agent"], Value::Null, "no row opens");
+        assert_eq!(
+            thread["answer"],
+            json!({"key": 1, "text": "main", "option": 1}),
+            "no delivery state"
+        );
+        let pane = of("m2");
+        assert!(pane["conductor"].get("thread").is_none());
+        assert_eq!(
+            pane["conductor"]["agent"],
+            json!({"device_id": "local", "pane_id": "w1:p1"})
+        );
+        assert_eq!(pane["answer"]["state"], "unconfirmed");
     }
 
     /// Mission-126 A1: what a mission asks of the operator reaches the phone
@@ -1609,6 +1815,65 @@ mod tests {
             own.get("wait_checks").is_none() && own.get("unread").is_none(),
             "{own}"
         );
+    }
+
+    /// A bundle before memory waits reads every `wait_target` shape it does
+    /// not know as a node target and fails, so a memory wait travels as
+    /// `wait_memory` beside no `wait_target`.
+    #[test]
+    fn a_wait_on_free_memory_reaches_the_phone_as_its_own_field() {
+        let rest = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![
+                    node(
+                        "mem",
+                        json!({"kind": "wait", "wait_target": {"memory": "4GB"}, "unread": true, "wait_unread": "available"}),
+                    ),
+                    node("pr", json!({"kind": "wait", "wait_target": {"pr": 13}})),
+                ],
+            )],
+            json!({}),
+        );
+        let sent = serde_json::to_value(projected(&rest)).unwrap();
+        let memory = &sent["items"][0]["nodes"][0];
+        assert_eq!(memory["wait_memory"], json!("4GB"), "{memory}");
+        assert_eq!(memory["unread"], true, "{memory}");
+        assert_eq!(memory["wait_unread"], "available", "{memory}");
+        assert!(memory.get("wait_target").is_none(), "{memory}");
+        let pr = &sent["items"][0]["nodes"][1];
+        assert_eq!(pr["wait_target"], json!({"pr": 13}));
+        assert!(pr.get("wait_memory").is_none(), "{pr}");
+    }
+
+    /// A wait on a command line travels as `wait_run`, its command whole,
+    /// with its last run, beside no `wait_target`, which a bundle before it
+    /// would fail on.
+    #[test]
+    fn a_wait_on_a_command_reaches_the_phone_as_its_own_field() {
+        let run = json!({"command": "test -f done", "every_secs": 60, "timeout_secs": 300});
+        let rest = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![node(
+                    "run",
+                    json!({"kind": "wait", "wait_target": {"run": run}, "wait_last_run": {"at_unix_ms": 5, "ended": "exited", "code": 1}}),
+                )],
+            )],
+            json!({}),
+        );
+        let sent = serde_json::to_value(projected(&rest)).unwrap();
+        let step = &sent["items"][0]["nodes"][0];
+        assert_eq!(step["wait_run"], run, "{step}");
+        assert_eq!(
+            step["wait_last_run"],
+            json!({"at_unix_ms": 5, "ended": "exited", "code": 1})
+        );
+        assert!(step.get("wait_target").is_none(), "{step}");
     }
 
     #[test]
@@ -1699,6 +1964,47 @@ mod tests {
                 .is_none()
         );
         assert!(sent["items"][0]["safety_net"].get("notice_held").is_none());
+    }
+
+    /// mission-144 D5, D6: the safety net's card reaches the phone with the
+    /// parent told first and the choices the core takes, the card's and
+    /// each row's; a core before them sends none, so the phone offers none.
+    #[test]
+    fn the_safety_nets_parent_and_choices_reach_the_phone_and_an_older_core_offers_none() {
+        let with = |net: Value| {
+            let mut one = mission("m1", 10, "running", vec![node("a", json!({}))]);
+            one["safety_net"] = net;
+            projected(&rest(vec![one], json!({})))
+        };
+        let now = with(json!({
+            "conductor_present": true, "since_unix_ms": 5,
+            "parent_told": {"agent_id": "agent-9", "name": "#86", "thread": 86, "told_at_unix_ms": 4},
+            "choices": ["hand_back"],
+            "nodes": [{"key": "a", "title": "A", "reason": "warning_stopped", "pr": null,
+                "since_unix_ms": 5, "choices": ["resume", "drop"]}],
+        }));
+        let net = now.items[0].safety_net.as_ref().unwrap();
+        assert_eq!(net.choices, ["hand_back"]);
+        assert_eq!(net.nodes[0].choices, ["resume", "drop"]);
+        let told = net.parent_told.as_ref().unwrap();
+        assert_eq!((told.thread, told.told_at_unix_ms), (Some(86), 4));
+        let sent = serde_json::to_value(&now).unwrap();
+        assert_eq!(sent["items"][0]["safety_net"]["parent_told"]["name"], "#86");
+        assert_eq!(
+            sent["items"][0]["safety_net"]["choices"],
+            json!(["hand_back"])
+        );
+
+        let older = with(
+            json!({"conductor_present": true, "since_unix_ms": 5, "nodes": [
+            {"key": "a", "title": "A", "reason": "warning_stopped", "pr": null, "since_unix_ms": 5}]}),
+        );
+        let net = older.items[0].safety_net.as_ref().unwrap();
+        assert!(net.choices.is_empty() && net.nodes[0].choices.is_empty());
+        assert_eq!(net.parent_told, None);
+        let sent = serde_json::to_value(&older).unwrap();
+        assert!(sent["items"][0]["safety_net"].get("choices").is_none());
+        assert!(sent["items"][0]["safety_net"].get("parent_told").is_none());
     }
 
     #[test]
@@ -2162,6 +2468,73 @@ mod tests {
                 [None, None, None, None],
             ]
         );
+    }
+
+    /// PRD mission-multi-repo B-27, verification row 1: two repositories'
+    /// `#12` reach the phone each with its repository: the step names its
+    /// repositories, a raise and an operator's merge turn their pull
+    /// request's, and the number list an older bundle reads is the summary
+    /// of the turn left (fe-a's open `#12`), which an older reader takes
+    /// whole.
+    #[test]
+    fn two_repositories_pull_requests_of_one_number_reach_the_phone_apart() {
+        let mut both = mission(
+            "m1",
+            10,
+            "running",
+            vec![
+                node(
+                    "api",
+                    json!({"pr": 12, "repos": [{"key": "be-a"}],
+                        "prs": [{"number": 12, "repo": "be-a"}],
+                        "merge": {"by": "operator", "state": "merged", "prs": [], "pulls": []}}),
+                ),
+                node(
+                    "login",
+                    json!({"pr": 12, "repos": [{"key": "fe-a", "destination": "main"}],
+                        "prs": [{"number": 12, "repo": "fe-a"}],
+                        "attention": {"reason": "pr_closed", "pr": 12, "repo": "fe-a", "to": "conductor", "since_unix_ms": 1},
+                        "merge": {"by": "operator", "why": "release", "state": "due", "prs": [12],
+                                  "pulls": [{"repo": "fe-a", "number": 12}]}}),
+                ),
+            ],
+        );
+        both["repos"] = json!([
+            {"key": "shop", "label": "shop", "root": "/private/never-send/shop", "git": false, "worked": false},
+            {"key": "be-a", "label": "be-a", "root": "/private/never-send/shop/be-a", "git": true, "worked": true},
+            {"key": "fe-a", "label": "FE A", "root": "/private/never-send/shop/fe-a", "git": true,
+             "destination": "develop", "worked": true},
+        ]);
+        let sent = serde_json::to_value(projected(&rest(vec![both], json!({})))).unwrap();
+        let mission = &sent["items"][0];
+        assert_eq!(
+            mission["repos"],
+            json!([{"key": "shop", "label": "shop"}, {"key": "be-a", "label": "be-a"},
+                   {"key": "fe-a", "label": "FE A", "destination": "develop"}])
+        );
+        let [api, login] = [&mission["nodes"][0], &mission["nodes"][1]];
+        assert_eq!((&api["repos"], &api["pr"]), (&json!(["be-a"]), &json!(12)));
+        assert_eq!(
+            (&login["repos"], &login["pr"]),
+            (&json!(["fe-a"]), &json!(12))
+        );
+        assert_eq!(login["attention"]["repo"], "fe-a");
+        assert_eq!(login["merge"]["prs"], json!([12]));
+        assert_eq!(
+            login["merge"]["pulls"],
+            json!([{"repo": "fe-a", "number": 12}])
+        );
+        assert_eq!(api["merge"]["pulls"], json!([]));
+        // An older reader of the turn knows no `pulls` and reads it whole.
+        #[derive(serde::Deserialize)]
+        struct OlderMerge {
+            state: String,
+            prs: Option<Vec<u32>>,
+        }
+        let older: OlderMerge = serde_json::from_value(login["merge"].clone()).unwrap();
+        assert_eq!((older.state.as_str(), older.prs), ("due", Some(vec![12])));
+        // No root reaches the phone.
+        assert!(!sent.to_string().contains("never-send/shop"));
     }
 
     #[test]
@@ -2699,6 +3072,143 @@ mod tests {
         assert_eq!(
             projected(&json!({"navigator": {"agents": []}})),
             PhoneMissions::default()
+        );
+    }
+
+    /// The view rows the core lists for a done node (`linkedView` in
+    /// `contracts/hided-ws.schema.json`), as many as `count`, each with a
+    /// picture named after its place and a label of `label`.
+    fn pictured(count: usize, label: &str) -> Vec<Value> {
+        (0..count)
+            .map(|at| {
+                json!({
+                    "device_id": "local", "checkout_path": "/private/never-send/repo-wt",
+                    "display_id": format!("d{at}"), "view": format!("v{at}"), "kind": "browser",
+                    "label": label, "by": "worker", "still": format!("{at:032x}"),
+                })
+            })
+            .collect()
+    }
+
+    /// A done step's kept pictures reach the phone in the order the desktop's
+    /// `결과` lists them, the newest last, by name and label only: a View with
+    /// no picture, and a name that is not the core's shape, are not carried,
+    /// and a step whose Views kept none, like every step from a Mac before
+    /// pictures, carries no `pictures` at all, which the phone reads as a row
+    /// drawn as before.
+    #[test]
+    fn a_done_steps_kept_pictures_reach_the_phone_newest_last_and_a_mac_before_them_sends_none() {
+        let mut views = pictured(2, "index.html");
+        views.insert(
+            1,
+            json!({"device_id": "local", "checkout_path": "/repo", "display_id": "f", "view": "vf",
+                   "kind": "file", "label": "notes.md", "by": "worker"}),
+        );
+        views.push(json!({"device_id": "local", "checkout_path": "/repo", "display_id": "x", "view": "vx",
+                          "kind": "browser", "label": "bad", "by": "worker", "still": "../index.json"}));
+        let long = "가".repeat(TEXT_CHARS);
+        views.push(json!({"device_id": "local", "checkout_path": "/repo", "display_id": "l", "view": "vl",
+                          "kind": "browser", "label": long, "by": "worker", "still": "f".repeat(32)}));
+        let rest = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![
+                    node("a", json!({"status": "done", "views": views})),
+                    node("b", json!({"status": "done", "views": []})),
+                    node("c", json!({"status": "done"})),
+                ],
+            )],
+            json!({}),
+        );
+        let sent = &projected(&rest).items[0];
+        let names: Vec<(&str, usize)> = sent.nodes[0]
+            .pictures
+            .iter()
+            .map(|picture| (picture.still.as_str(), picture.label.chars().count()))
+            .collect();
+        let (first, second, newest) =
+            (format!("{:032x}", 0), format!("{:032x}", 1), "f".repeat(32));
+        assert_eq!(
+            names,
+            vec![
+                (first.as_str(), 10),
+                (second.as_str(), 10),
+                (newest.as_str(), CARD_CHARS)
+            ]
+        );
+        assert_eq!(sent.nodes[0].pictures[0].label, "index.html");
+        let wire = serde_json::to_value(sent).unwrap();
+        assert_eq!(
+            wire["nodes"][0]["pictures"][2],
+            json!({"still": newest, "label": "가".repeat(CARD_CHARS)})
+        );
+        assert!(!wire.to_string().contains("never-send"), "{wire}");
+        for older in [1, 2] {
+            assert!(wire["nodes"][older].get("pictures").is_none(), "{wire}");
+        }
+    }
+
+    /// A mission whose done steps carry the most pictures the phone takes,
+    /// each with the longest label, beside done steps' longest cards, still
+    /// reaches the phone whole; a record past that cap keeps each step's
+    /// newest and leaves out the oldest of the step that went past it.
+    #[test]
+    fn an_open_mission_with_the_most_pictures_fits_whole_and_past_the_cap_the_oldest_go() {
+        let long = "가".repeat(TEXT_CHARS * 2);
+        // A count that does not divide the cap, so one step goes past it.
+        let per_node = 7;
+        assert!(
+            !MISSION_PICTURES.is_multiple_of(per_node)
+                && per_node * crate::dag::NODE_LIMIT > MISSION_PICTURES
+        );
+        let checkers: Vec<Value> = (0..crate::mission_criteria::CHECKER_LIMIT)
+            .map(|_| json!({"worker": {"agent": "codex"}, "agent_id": "agent-7", "state": "pass", "pane_id": "w1:p2"}))
+            .collect();
+        let nodes = (0..crate::dag::NODE_LIMIT)
+            .map(|at| {
+                node(
+                    &format!("n{at}"),
+                    json!({
+                        "title": long, "pane_id": "w1:p2", "status": "done", "kind": "general",
+                        "line": long, "launched": {"agent": "claude", "model": long},
+                        "worker": {"agent": "claude", "model": long},
+                        "started_at_unix_ms": 1_790_000_000_000_u64, "finished_at_unix_ms": 1_790_000_600_000_u64,
+                        "criteria": [
+                            {"key": "review", "kind": "review", "state": "open", "checkers": checkers},
+                            {"key": "verify", "kind": "verify", "state": "open", "checkers": checkers},
+                        ],
+                        "views": pictured(per_node, &long),
+                    }),
+                )
+            })
+            .collect();
+        let mut full = mission("m1", 10, "running", nodes);
+        full["title"] = json!(long);
+        let projected = projected(&rest(vec![full], json!({})));
+        assert_eq!(projected.omitted, 0);
+        let sent = &projected.items[0];
+        let carried: usize = sent.nodes.iter().map(|node| node.pictures.len()).sum();
+        assert_eq!(carried, MISSION_PICTURES);
+        let bytes = wire_len(sent);
+        assert!(bytes <= LIST_BUDGET, "{bytes} bytes");
+        // The step that went past the cap kept its newest, the last row.
+        let cut = sent
+            .nodes
+            .iter()
+            .find(|node| node.pictures.len() < per_node)
+            .unwrap();
+        assert_eq!(
+            cut.pictures.last().map(|picture| picture.still.clone()),
+            Some(format!("{:032x}", per_node - 1))
+        );
+        assert!(
+            sent.nodes
+                .iter()
+                .skip_while(|node| node.pictures.len() == per_node)
+                .skip(1)
+                .all(|node| node.pictures.is_empty())
         );
     }
 }

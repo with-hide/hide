@@ -14,6 +14,11 @@ use crate::pane_auth::{Capability, Registry};
 
 pub(crate) type Failure = (String, &'static str);
 
+/// The longest a hook's status report waits for the engine to write the
+/// session it named: a durable replace takes tens of milliseconds, and a
+/// hook's own budget is seconds.
+const SESSION_SAVE_WAIT: Duration = Duration::from_secs(1);
+
 /// Withdraw newly issued authority on failure or unwind. Letter and Memory
 /// tokens always end here; guidance transfers its persistent reference only
 /// after a successful answer. A reused reference still belongs to its caller.
@@ -92,7 +97,8 @@ pub(crate) fn answer(
     lineage: Option<Vec<ExecProcess>>,
     screens: &crate::server::Screens,
 ) -> Value {
-    let result = match &request.command {
+    // Only what its caller may ask runs; the dispatch reads nothing else.
+    let result = admitted(cap, &request.command).and_then(|command| match command {
         HookCommand::WorkspaceInfo {} => workspace_info(core, cap, screens),
         // The caller's proof admitted it to a registered checkout.
         HookCommand::Registration {} => Ok(json!({})),
@@ -147,7 +153,7 @@ pub(crate) fn answer(
                 "Check hide command arguments and retry",
             )),
         },
-    };
+    });
     let answer = match result {
         Ok(result) => {
             json!({"type":"workspace_result","request_id":request.request_id,"ok":true,"result":result})
@@ -161,6 +167,25 @@ pub(crate) fn answer(
     } else {
         answer
     }
+}
+
+/// `command`, when its caller may ask it, else the refusal it gets before
+/// anything is read: a Hide Bot seat's letters come with its thread's next
+/// turn, which the core hands it (`runtime::desk::parent`), so its hook
+/// takes none and no letter reaches the bot twice (ADR 0068).
+fn admitted<'a>(cap: &Capability, command: &'a HookCommand) -> Result<&'a HookCommand, Failure> {
+    let seat_letters = cap.is_desk()
+        && matches!(
+            command,
+            HookCommand::LetterPull { .. } | HookCommand::LetterConfirm { .. }
+        );
+    if seat_letters {
+        return Err((
+            "letters_with_thread_turn".to_owned(),
+            "Continue: the thread's letters come with its next turn",
+        ));
+    }
+    Ok(command)
 }
 
 /// A report names a known agent and, when it names one, a session id the
@@ -199,7 +224,24 @@ fn status(
                 lineage,
             )
         })
-        .map(|()| json!({"recorded": true}))
+        .map(|saved| {
+            // The agent goes on once the session it named is on disk, so a
+            // daemon that ends now leaves it for the next (#3505); a disk
+            // slower than the wait lets it go on, the write landing later.
+            if let Some(saved) = saved
+                && !saved.wait(SESSION_SAVE_WAIT)
+            {
+                hide_core::diagnostic!(json!({
+                    "component": "agent_hooks",
+                    "kind": "status.save_unconfirmed",
+                    "pane": cap.pane_id,
+                    "device": cap.context.device_id,
+                    "agent": report.runtime,
+                    "waited_ms": SESSION_SAVE_WAIT.as_millis() as u64,
+                }));
+            }
+            json!({"recorded": true})
+        })
         .map_err(|reason| {
             hide_core::diagnostic!(json!({
                 "component": "agent_hooks",
@@ -319,14 +361,14 @@ pub(crate) fn memory(
 ) -> Result<Value, Failure> {
     let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
     let mine = |session: &str| (cap.pane_id.clone(), session.to_owned());
-    let (scope, give, brief) = core.hook_scope(
+    let (memory, give, brief) = core.hook_scope(
         &cap.context,
         &cap.pane_id,
         ask.prompt_session().map(mine),
         ask.start_session().map(mine),
         deadline,
     );
-    let scope = scope.map_err(|reason| {
+    let scope = memory.project.map_err(|reason| {
         hide_core::diagnostic!(json!({"component":"memory","kind":"hook.unavailable","pane":cap.pane_id,"device":cap.context.device_id,"reason":reason}));
     });
     // The session's open questions are read beside Memory and left out when
@@ -347,7 +389,13 @@ pub(crate) fn memory(
         deadline,
         brief.map(|brief| move || hide_core::links::session_brief::for_session_start(&brief)),
     );
-    memory_answer(core.state_dir(), scope, ask, deadline, asks, sessions)
+    let answer = hide_core::memory_hook::answer_joined(
+        scope.ok().as_ref(),
+        memory.bot.as_ref(),
+        ask,
+        deadline,
+    );
+    memory_answer(core.state_dir(), answer, ask, asks, sessions)
 }
 
 /// `read` on a thread of its own that ends with it, while Memory is read on
@@ -388,7 +436,8 @@ fn beside(
     }
 }
 
-/// A hook's answer: Memory's context when its scope was found, on a session
+/// A hook's answer: Memory's answer when one was read (`memory`, a Hide Bot
+/// seat's bot's own Memory after its project's, ADR 0068), on a session
 /// start the Hide global instruction whatever Memory answers (off,
 /// unresolved or unreachable; PRD memory-self-improve D-31) and the
 /// Project's other sessions `sessions` reads, and at a prompt the session's
@@ -396,9 +445,8 @@ fn beside(
 /// read is one small bounded file, outside Memory's deadline.
 fn memory_answer(
     state_dir: &std::path::Path,
-    scope: Result<hide_core::memory_hook::Scope, ()>,
+    memory: Option<hide_core::memory_hook::HookContext>,
     ask: &hide_core::memory_hook::Ask,
-    deadline: Instant,
     asks: impl FnOnce() -> Option<String>,
     sessions: impl FnOnce() -> Option<String>,
 ) -> Result<Value, Failure> {
@@ -406,9 +454,6 @@ fn memory_answer(
         .starts_session()
         .then(|| hide_core::global_instruction::for_session(state_dir))
         .flatten();
-    let memory = scope
-        .ok()
-        .map(|scope| hide_core::memory_hook::answer(&scope, ask, deadline));
     let answer = match (memory, global, asks(), sessions()) {
         (Some(memory), global, asks, sessions) => hide_core::memory_hook::HookContext {
             global,
@@ -469,23 +514,105 @@ mod tests {
         }
     }
 
+    /// ADR 0068: a seat's hook takes no letter, since its thread's turn
+    /// brings them; its Memory and every pane's letters are asked as before.
+    #[test]
+    fn a_seat_s_hook_takes_no_letter_and_a_pane_s_does() {
+        let state = tempfile::tempdir().unwrap();
+        let registry = Registry::new(state.path(), Default::default()).unwrap();
+        let own = std::process::id() as i32;
+        let start = hide_node::pane_proof::process_start(own).unwrap();
+        let desk = registry
+            .issue_desk(
+                5,
+                "0123456789abcdef0123456789abcdef",
+                1,
+                hide_core::desk::desk_context("local"),
+            )
+            .unwrap();
+        registry.bind_desk(&desk, own, start).unwrap();
+        let token = |path: &std::path::Path| -> String {
+            serde_json::from_slice::<hide_agent_hooks::hook_request::Reference>(
+                &std::fs::read(path).unwrap(),
+            )
+            .unwrap()
+            .token
+        };
+        let seat = registry.get(&token(&desk)).unwrap();
+        let pane = registry
+            .issue(
+                &crate::pane_auth::Attestation::pane(
+                    "w1:p1",
+                    hide_core::desk::desk_context("local"),
+                    own,
+                ),
+                "fedcba9876543210fedcba9876543210",
+                1,
+                None,
+            )
+            .unwrap()
+            .0;
+        let pane = registry.get(&token(&pane)).unwrap();
+        let pull = HookCommand::LetterPull {
+            prompt_digest: None,
+            session: None,
+            point: hide_node_link::panes::PullPoint::Prompt,
+            bundle: false,
+        };
+        let confirm = HookCommand::LetterConfirm {
+            ids: vec!["letter-1".into()],
+        };
+        // Through the dispatch a hook request takes, so the refusal is the
+        // daemon's own, whatever the helper sends.
+        let core = crate::core::CoreHandle::bare(state.path());
+        let peers = tempfile::tempdir().unwrap();
+        let screens = crate::server::Screens {
+            renderers: Default::default(),
+            desktop_renderers: Default::default(),
+            page_renderers: Default::default(),
+            peers: crate::peer_host::PeerHost::new(
+                crate::peer_host::Settings {
+                    state_dir: peers.path().to_path_buf(),
+                    build: "1.3.0-test".to_owned(),
+                    device: "local".to_owned(),
+                    release: false,
+                    name: None,
+                    direct: None,
+                    relay: None,
+                    relay_only: false,
+                    wsl: None,
+                    ssh: None,
+                },
+                crate::ending::Ending::new(),
+            ),
+            phone_let_in: std::sync::Arc::new(|| false),
+        };
+        let refused = |cap: &Capability, command: &HookCommand| {
+            let request = HookRequest {
+                request_id: "r-1".into(),
+                command: command.clone(),
+                token: None,
+            };
+            let answer = answer(&core, cap, &request, None, None, &screens);
+            answer["reason"].as_str().map(str::to_owned)
+        };
+        let thread_turn = Some("letters_with_thread_turn".to_owned());
+        assert_eq!(refused(&seat, &pull), thread_turn);
+        assert_eq!(refused(&seat, &confirm), thread_turn);
+        assert_eq!(refused(&seat, &HookCommand::Registration {}), None);
+        assert_ne!(refused(&pane, &pull), thread_turn);
+        assert_ne!(refused(&pane, &confirm), thread_turn);
+    }
+
     /// B1, D-31: a session start with no Memory still gets the global
     /// instruction; a prompt, or an empty file, keeps the old refusal.
     #[test]
     fn a_session_start_gets_the_global_instruction_without_memory() {
         let state = tempfile::tempdir().unwrap();
-        let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
         assert_eq!(
-            memory_answer(
-                state.path(),
-                Err(()),
-                &ask("SessionStart"),
-                deadline,
-                || None,
-                || None
-            )
-            .unwrap_err()
-            .0,
+            memory_answer(state.path(), None, &ask("SessionStart"), || None, || None)
+                .unwrap_err()
+                .0,
             "memory_unavailable"
         );
         std::fs::write(
@@ -493,15 +620,8 @@ mod tests {
             "Answer in Korean.\n",
         )
         .unwrap();
-        let answer = memory_answer(
-            state.path(),
-            Err(()),
-            &ask("SessionStart"),
-            deadline,
-            || None,
-            || None,
-        )
-        .unwrap();
+        let answer =
+            memory_answer(state.path(), None, &ask("SessionStart"), || None, || None).unwrap();
         assert_eq!(answer["context"], Value::Null);
         assert_eq!(answer["outcome"], "unavailable");
         assert!(
@@ -519,9 +639,8 @@ mod tests {
         assert_eq!(
             memory_answer(
                 state.path(),
-                Err(()),
+                None,
                 &ask("UserPromptSubmit"),
-                deadline,
                 || None,
                 || None
             )
@@ -536,12 +655,10 @@ mod tests {
     #[test]
     fn a_prompt_gets_its_open_questions_without_memory() {
         let state = tempfile::tempdir().unwrap();
-        let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
         let answer = memory_answer(
             state.path(),
-            Err(()),
+            None,
             &ask("UserPromptSubmit"),
-            deadline,
             || Some("<hide-open-questions>".to_owned()),
             || None,
         )
@@ -555,12 +672,10 @@ mod tests {
     #[test]
     fn a_session_start_gets_the_projects_other_sessions_without_memory() {
         let state = tempfile::tempdir().unwrap();
-        let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
         let answer = memory_answer(
             state.path(),
-            Err(()),
+            None,
             &ask("SessionStart"),
-            deadline,
             || None,
             || Some("<hide-project-sessions>".to_owned()),
         )
@@ -568,5 +683,47 @@ mod tests {
         assert_eq!(answer["context"], Value::Null);
         assert_eq!(answer["global"], Value::Null);
         assert_eq!(answer["sessions"], "<hide-project-sessions>");
+    }
+
+    /// ADR 0068: a seat whose bot has no default project is answered its
+    /// bot's own Memory, beside the global instruction, as Memory read and
+    /// not as unavailable; its start then owes nothing.
+    #[test]
+    fn a_seat_with_no_project_gets_its_bot_s_memory_with_the_global_instruction() {
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(
+            hide_kit::layout::global_instruction(state.path()),
+            "Answer in Korean.\n",
+        )
+        .unwrap();
+        let bot = hide_core::memory_hook::HookContext {
+            context: Some("<hide-memory-index>\nBot Memory index\nb1:m1 Deploys go from release\n</hide-memory-index>\n".to_owned()),
+            outcome: hide_memory::hook::HookOutcome::Provided { count: 1 },
+            global: None,
+            asks: None,
+            sessions: None,
+        };
+        let answer = memory_answer(
+            state.path(),
+            Some(bot),
+            &ask("SessionStart"),
+            || None,
+            || None,
+        )
+        .unwrap();
+        assert!(
+            answer["context"]
+                .as_str()
+                .unwrap()
+                .contains("\nb1:m1 Deploys go from release\n")
+        );
+        assert_eq!(answer["outcome"], "provided");
+        assert_eq!(answer["count"], 1);
+        assert!(
+            answer["global"]
+                .as_str()
+                .unwrap()
+                .contains("Answer in Korean.")
+        );
     }
 }

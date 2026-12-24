@@ -17,18 +17,23 @@
 //! ```
 //!
 //! `node` reads one JSON request a line and writes one JSON answer a line,
-//! `{"ok": true, ...}` or `{"ok": false, "error": "..."}`, in order. `echo` is
+//! `{"ok": true, ...}` or `{"ok": false, "error": "..."}`, in order; `prompt`
+//! types a prompt as the core's engine types one (`hide_node_link::prompt`).
+//! `echo` is
 //! a pane program for the
 //! measurements: on a raw terminal it writes each byte it reads to `<log>`
 //! and draws it on the first row (`echo.rs`). `rules` gives a pane an agent
 //! definition's built-in screen rules and `facts` and `wait_screen` read
-//! what its holder reported (`facts.rs`).
+//! what its holder reported (`facts.rs`). `bot_start`, `bot_over`,
+//! `bot_reply` and `bot_end` keep a Hide Bot at work beside the panes
+//! (`bot.rs`).
 
 #![allow(
     clippy::disallowed_macros,
     reason = "an example's job is printing to a terminal"
 )]
 
+mod bot;
 mod echo;
 mod facts;
 mod perf;
@@ -44,8 +49,11 @@ use hide_holder_protocol::record;
 use hide_holder_protocol::{Answer, Appearance, Rgb, Size, Theme};
 use hide_kit::layout;
 use hide_kit::panes::{StartRequest, Started};
+use hide_node::terminal::engine_panes::{LocalPanes, PaneShell};
 use hide_node::terminal::holder::{HolderFolders, Holders, LocalTerminals};
 use hide_node::terminal::{OutputSink, ReportSink};
+use hide_node_link::holders::{HolderKey, PaneHolders, PaneInput};
+use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
 use hide_node_link::terminal::{GridSize, KeyTarget, ScreenInput, TerminalControl, TerminalNode};
 use serde_json::{Value, json};
 
@@ -105,11 +113,15 @@ impl Options {
 /// The node and what it handed its screen and its core.
 pub struct Node {
     pub terminals: LocalTerminals,
+    /// The holders as the core's engine reaches them, as hided's node hands
+    /// them to its core (`LocalPanes::for_account`).
+    panes: LocalPanes,
     pub screens: Arc<Screens>,
     pub reports: Arc<Reports>,
     pub facts: Arc<facts::Facts>,
     pub state: PathBuf,
     owner: hide_kit::panes::Owner,
+    bots: bot::Bots,
 }
 
 impl Node {
@@ -144,13 +156,20 @@ fn node(options: &Options) -> Result<(), String> {
     holders.watch_facts(Arc::new(move |pane: &str, pane_facts: &_| {
         told.told(pane, pane_facts);
     }));
+    let panes = LocalPanes::new(
+        Arc::clone(&terminals.holders),
+        Arc::clone(&terminals.service),
+        PaneShell::Fixed(Vec::new()),
+    );
     let node = Node {
         terminals,
+        panes,
         screens,
         reports,
         facts,
         state: options.state.clone(),
         owner,
+        bots: bot::Bots::open(options)?,
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -230,6 +249,24 @@ fn answer(node: &Node, request: &Value) -> Result<Option<Value>, String> {
             node.terminals
                 .service
                 .type_into(KeyTarget::Pane(pane), ScreenInput::Keys(bytes), 0);
+            json!({})
+        }
+        "prompt" => {
+            // As the core's engine types a prompt (`Engine::prompt_agent`):
+            // the text as one paste, which the holder brackets where the
+            // program asked for bracketed paste, with what goes with it for
+            // the agent's `kind`, then Enter once the prompt's gap has
+            // passed, one submission whose gap the holder keeps.
+            let pane = text(request, "pane")?;
+            let body = PaneInput::Paste(text(request, "text")?.into_bytes());
+            node.panes
+                .letter(
+                    &pane,
+                    prompt_text(&text(request, "kind")?, cfg!(windows), body),
+                    PaneInput::Keys(vec![HolderKey::Enter]),
+                    PROMPT_SUBMIT_DELAY,
+                )
+                .map_err(|error| format!("the prompt was refused: {error}"))?;
             json!({})
         }
         "release" => {
@@ -324,6 +361,7 @@ fn answer(node: &Node, request: &Value) -> Result<Option<Value>, String> {
                 .map_err(|why| format!("{why:?}"))?;
             json!({"record": ended})
         }
+        bot if bot.starts_with("bot_") => node.bots.answer(bot, request)?,
         _ => perf::answer(node, &op, request)?,
     };
     Ok(Some(value))

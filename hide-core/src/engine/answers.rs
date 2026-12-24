@@ -78,8 +78,9 @@ pub(crate) struct DeliveryAgent {
     pub state_change_seq: u64,
     pub readiness: Readiness,
     /// What the screen rule its screen last matched asks, as its definition
-    /// says (`hide_screen_rules::Asks`): the agent's folder trust question
-    /// or its sign-in screen; none for any other screen.
+    /// says (`hide_screen_rules::Asks`): the agent's folder trust question,
+    /// its sign-in screen, or another stop only a person ends; none for any
+    /// other screen.
     pub asks: Option<hide_agent_adapter::definition::Asks>,
 }
 
@@ -88,14 +89,17 @@ impl DeliveryAgent {
     /// the one word a start's answer and log give (`error.spawn.cause`):
     /// `folder_trust` or `sign_in` where the rule its screen matched says so,
     /// `question` for any other screen that reads blocked (a numbered menu,
-    /// Codex's hooks review); none while its screen asks nothing.
+    /// Codex's hooks review, another account's session, a refused send, a
+    /// usage limit); none while its screen asks nothing.
     pub(crate) fn asking(&self) -> Option<&'static str> {
         use hide_agent_adapter::definition::Asks;
         match self.asks {
             Some(Asks::FolderTrust) => Some("folder_trust"),
             Some(Asks::SignIn) => Some("sign_in"),
-            None => crate::agent_state::agent_turn::screen_holds_prompt(&self.status)
-                .then_some("question"),
+            Some(Asks::AnotherAccount | Asks::RefusedSend | Asks::UsageLimit) | None => {
+                crate::agent_state::agent_turn::screen_holds_prompt(&self.status)
+                    .then_some("question")
+            }
         }
     }
 }
@@ -391,6 +395,9 @@ mod tests {
                 match asks {
                     Some(Asks::FolderTrust) => assert_eq!(answer, Some("folder_trust")),
                     Some(Asks::SignIn) => assert_eq!(answer, Some("sign_in")),
+                    Some(Asks::AnotherAccount | Asks::RefusedSend | Asks::UsageLimit) => {
+                        assert_eq!(answer, Some("question"), "{} {}", definition.id, rule.id)
+                    }
                     None if status == "blocked" => assert_eq!(answer, Some("question")),
                     None => assert_eq!(answer, None, "{} {}", definition.id, rule.id),
                 }

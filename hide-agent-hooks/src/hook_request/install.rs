@@ -95,11 +95,17 @@ pub struct PaneRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AccessAsk {
-    /// `hide bot request --name <name>`.
-    Request { name: String, key: String },
+    /// A one-shot command outside Hide's panes, without a selected key.
+    Local { folder: Option<String> },
     /// `hide bot join <code>`: the bot the operator made with this
     /// one-time code becomes this key's connection.
     Join { code: String, key: String },
+    /// Is `room`, a bot invite's relay room, this machine's own? Asked
+    /// before its code is sent anywhere, so `hide bot join` sends it by one
+    /// road: here when it is, else over the relay (mission-157).
+    RelayRoom { room: String },
+    /// Can a saved join still finish? This never spends the code.
+    JoinStatus { code: String, key: String },
     /// `hide bot status`.
     Status { key: String },
     /// `hide bot leave`.

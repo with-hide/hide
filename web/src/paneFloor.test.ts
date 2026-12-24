@@ -12,11 +12,11 @@ import { laneFrame, type LaneInput, type LaneSizes } from "./workspace";
 /** The least width of one pane at the floor: 18 cells of 8 px and an 8 px inset each side. */
 const FLOOR_PX = 18 * 8 + 16;
 
-const SIZES: LaneSizes = { agentMin: 480, viewMin: 360, viewIdeal: 520, lanePage: 900, explorerMin: 180, explorerIdeal: 240, panelMin: 360, panelIdeal: 400, divider: 8 };
+const SIZES: LaneSizes = { agentMin: 480, viewMin: 360, viewIdeal: 520, lanePage: 900, panelMin: 360, panelIdeal: 400, divider: 8 };
 
 /** The desk shown beside Agent Views in a body `body` wide, Agent Views keeping what `need` says beside it. */
 function desk(body: number, need: number) {
-  const input: LaneInput = { open: true, view: "documents", tool: null, documentWidth: null, explorerWidth: null, panelWidth: null, expanded: false, front: "view", body, sizes: { ...SIZES, agentMin: Math.max(SIZES.agentMin, need) } };
+  const input: LaneInput = { open: true, view: "documents", tool: null, documentWidth: null, panelWidth: null, expanded: false, front: "view", body, sizes: { ...SIZES, agentMin: Math.max(SIZES.agentMin, need) } };
   return laneFrame(input);
 }
 

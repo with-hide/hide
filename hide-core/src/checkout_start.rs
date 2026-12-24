@@ -79,6 +79,17 @@ fn verify_bound(control: &Control<'_>, bound: &BoundPane) -> Result<(), ControlF
     Ok(())
 }
 
+/// The start's write-ahead terminal proof was never saved while its only
+/// launch belonged to an earlier core run: the proof is saved before any
+/// launch, so nothing was launched. A claim no terminal carries proves
+/// nothing, since a crash can leave a live terminal restored without it.
+fn never_created() -> ControlFailure {
+    ControlFailure::NeverCreated(
+        "The original start never made a terminal. Retry the start; no process was left running."
+            .into(),
+    )
+}
+
 /// Discovery never uses a cwd, human title, pane count or new ID as a claim.
 /// The physical bound includes staging alongside 64 admitted logical tabs.
 fn discover(
@@ -189,6 +200,7 @@ pub(super) fn run(
     (control.check)().map_err(ControlFailure::Definite)?;
     let mut effect = match &start.effect {
         Some(effect) => effect.clone(),
+        None if start.recovery_only && start.launched_earlier => return Err(never_created()),
         None if start.recovery_only => {
             return Err(uncertain(
                 "The original start has no saved terminal proof. Inspect its tab; no second process was started.",

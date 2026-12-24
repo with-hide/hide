@@ -136,15 +136,22 @@ fn local_tab_creation_acknowledgement_preserves_the_created_pane_focus() {
 
 // A refused `pane.move` used to drop its request stamp, so the next
 // session update re-sent it: one refusal per tick for as long as the
-// tab stayed zoomed (2026-09-10 audit, ~2 refusals per second).
+// tab stayed zoomed (2026-09-10 audit, ~2 refusals per second). The stamp
+// stays, restarted at the refusal (`relocation_refused`), so the next try
+// waits out the retry interval from the refusal, however old the ask was.
 #[test]
-fn a_refused_relocation_keeps_its_stamp() {
+fn a_refused_relocation_stays_in_flight_from_its_refusal() {
     let mut runtime = runtime();
-    let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), asked_at);
+    let asked_at = unix_milliseconds() - 10_000;
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            join: None,
+        },
+    );
 
+    let refused_from = unix_milliseconds();
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
             pane_id: "w1:p2".to_owned(),
@@ -154,10 +161,15 @@ fn a_refused_relocation_keeps_its_stamp() {
         Err("Herdr declined the move: ZoomedTab".to_owned()),
         3,
     );
-    assert_eq!(
-        runtime.pane_relocations_in_flight.get("w1:p2"),
-        Some(&asked_at),
-        "a refusal waits out the retry interval"
+    let refused_by = unix_milliseconds();
+    let stamp = runtime
+        .pane_relocations_in_flight
+        .get("w1:p2")
+        .map(|relocation| relocation.asked_at)
+        .expect("a refusal keeps the move in flight");
+    assert!(
+        (refused_from..=refused_by).contains(&stamp),
+        "a refusal restarts the retry interval at the refusal: {stamp} is not in {refused_from}..={refused_by}"
     );
 }
 
@@ -173,9 +185,13 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
     )
     .expect("split payload")));
     let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), asked_at);
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            join: None,
+        },
+    );
 
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
@@ -193,8 +209,11 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
     )
     .expect("split payload")));
     assert_eq!(
-        runtime.pane_relocations_in_flight.get("w1:p2"),
-        Some(&asked_at),
+        runtime
+            .pane_relocations_in_flight
+            .get("w1:p2")
+            .map(|relocation| relocation.asked_at),
+        Some(asked_at),
         "a layout that still shares the parent's tab is the move not yet shown"
     );
 
@@ -676,6 +695,7 @@ fn pane_focus_request_moves_to_the_checkout_that_owns_the_target() {
             path: path_a.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         },
         WorkspaceRegistration {
             primary_checkout_id: None,
@@ -684,6 +704,7 @@ fn pane_focus_request_moves_to_the_checkout_that_owns_the_target() {
             path: path_b.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         },
     ];
     runtime.rebuild_catalog();
@@ -2334,7 +2355,7 @@ fn view_authority_a_pane_click_moves_focus_and_a_stale_layout_does_not_undo_it()
 /// A registered checkout's session: tab `t1` holds `w-order:a` and
 /// `w-order:b` side by side, tab `t2` holds `w-order:c`, and `t1` is shown
 /// with the engine's keyboard on `focused`.
-fn split_tab_payload(checkout_path: &str, focused: &str) -> SessionSnapshotPayload {
+pub(super) fn split_tab_payload(checkout_path: &str, focused: &str) -> SessionSnapshotPayload {
     let rect = |pane_id: &str, x: u32, width: u32| serde_json::json!({"pane_id": pane_id, "rect": {"x": x, "y": 0, "width": width, "height": 24}});
     let panes = ["w-order:a", "w-order:b", "w-order:c"]
         .map(|pane_id| serde_json::json!({"pane_id": pane_id, "cwd": checkout_path}));
@@ -2415,15 +2436,21 @@ fn a_key_that_moves_the_keyboard_tells_the_engine_and_a_stale_layout_does_not_un
     );
 }
 
-/// A key into a pane of a tab not shown, which only a client and never a
-/// drawn pane sends, brings no tab forward, so a turn finished there stays
-/// unread, and tells the engine nothing.
+/// A key into a pane of a tab not shown (a phone's, or one that left the page
+/// after the press that left the tab) moves nothing: the keyboard stays, no
+/// tab comes forward then or with the engine's next session, so a turn
+/// finished there stays unread, and the engine is told nothing.
 #[test]
 fn a_key_into_a_pane_of_a_tab_not_shown_brings_no_tab_forward_and_tells_the_engine_nothing() {
     let checkout_path = "/private/tmp/hide-key-other-tab";
     let (mut runtime, checkout_id) = live_tab_order_runtime(checkout_path);
     runtime.ingest_session(Ok(split_tab_payload(checkout_path, "w-order:a")));
-    assert!(runtime.ingest_terminal_reports(vec![typed_into("w-order:c")]));
+    assert!(!runtime.ingest_terminal_reports(vec![typed_into("w-order:c")]));
+    runtime.ingest_session(Ok(split_tab_payload(checkout_path, "w-order:a")));
+    assert_eq!(
+        runtime.snapshot().focused.pane_id.as_deref(),
+        Some("w-order:a")
+    );
     assert_eq!(runtime.snapshot().tab.id.as_deref(), Some("w-order:t1"));
     assert_eq!(
         checkout_active_tab_id(&runtime, &checkout_id).as_deref(),
@@ -3306,6 +3333,7 @@ fn a_plain_terminal_pane_cwd_is_reconciled_into_its_checkout() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
     runtime.rebuild_catalog();
     let checkout_id =
@@ -3438,6 +3466,7 @@ fn a_returned_pane_id_selects_its_layout_when_other_panes_share_the_cwd() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     let selected_workspace = workspace(
         &workspace_id,
@@ -3560,6 +3589,7 @@ fn a_missing_selected_pane_reports_without_falling_back_to_a_same_cwd_pane() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     let selected_workspace = workspace(
         &workspace_id,
@@ -4549,7 +4579,7 @@ fn tab_rename_keeps_the_committed_name_on_failure_and_ignores_old_receipts() {
     runtime.rename_tab(request("first", "변경할 이름"));
     assert_eq!(
         runtime.snapshot.status.tab_rename.as_ref().unwrap().phase,
-        "failed"
+        crate::model::RenamePhase::Failed
     );
     assert_eq!(
         runtime.snapshot.status.tab_rename.as_ref().unwrap().label,
@@ -4587,8 +4617,8 @@ fn tab_rename_keeps_the_committed_name_on_failure_and_ignores_old_receipts() {
     runtime.ingest_tab_rename_result("slow", Ok(()));
     let receipt = runtime.snapshot.status.tab_rename.as_ref().unwrap();
     assert_eq!(
-        (&*receipt.request_id, &*receipt.phase, &*receipt.label),
-        ("newer", "failed", "Retry me")
+        (&*receipt.request_id, receipt.phase, &*receipt.label),
+        ("newer", crate::model::RenamePhase::Failed, "Retry me")
     );
     runtime.live = None;
 }

@@ -1,18 +1,17 @@
-// A conversation's tools (mockup v3 sections 1, 2, 4): one gray line per run with its counts by kind, the run's lines
-// opened under it, the call still running under the owl, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
+// A conversation's tools (mockup v3 sections 1, 2, 4; frame fXcC-a1HGH, operator 2026-12-18): one quiet line per run
+// with its counts by kind, which `RunTrail` opens into its list (`run-list.tsx`), the call still running inset under
+// the working line, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
 // failure's red and the changed lines' green and red. Plain values in, no screen state: the phone draws them too.
 
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { callName } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
-import { formatElapsed, formatLength, useRunningClock } from "../elapsed";
+import { formatElapsed, formatLength } from "../elapsed";
 import { Button } from "../ui/button";
 import { LeadMark } from "./lead-mark";
-import { diffCounts } from "./diff";
-import { toolMark, type BackgroundLine, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
+import { type BackgroundLine, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
 
 const MARK_ICON: Record<ToolMark, LucideIcon> = {
   command: SquareTerminalIcon,
@@ -52,7 +51,10 @@ export function ThoughtWords({ thoughtMs }: { thoughtMs: number | null }) {
  * commands, failures, reads, searches, web, changes, other tools, and the earlier lines a cap left out; `tail` follows
  * the last one.
  */
-function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; thoughtMs: number | null; cut: number; tail?: ReactNode }) {
+/** What a finished turn's line counts beside its calls, each said only when there was one (`TrailSummary`). */
+export type TurnMore = { asks: number; letters: number; sessions: number };
+
+function RunWords({ counts, thoughtMs, cut, more = null, tail = null }: { counts: RunCounts; thoughtMs: number | null; cut: number; more?: TurnMore | null; tail?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const parts: ReactNode[] = [];
   if (thoughtMs !== null || counts.thoughts) parts.push(<ThoughtWords key="thoughts" thoughtMs={thoughtMs} />);
@@ -70,6 +72,9 @@ function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; 
     );
   }
   if (counts.other) parts.push(<span key="other">{t("conversation.run.other", { count: counts.other })}</span>);
+  if (more?.asks) parts.push(<span key="asks" data-tool-asks={more.asks}>{t("conversation.run.asks", { count: more.asks })}</span>);
+  if (more?.letters) parts.push(<span key="letters">{t("conversation.run.letters", { count: more.letters })}</span>);
+  if (more?.sessions) parts.push(<span key="sessions">{t("conversation.run.sessions", { count: more.sessions })}</span>);
   if (parts.length === 0) parts.push(<span key="work">{t("conversation.run.work")}</span>);
   if (cut > 0) parts.push(<span key="cut" data-tool-cut={cut}>{t("conversation.run.cut", { count: cut })}</span>);
   // The counts are what the line says, so a narrow column wraps them, between two counts only, and never cuts one.
@@ -85,59 +90,27 @@ function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; 
 }
 
 /**
- * A run of tools between two pieces of the agent's words, as one gray line (mockup v3 section 2): its mark, its counts
- * by kind (`명령 10개 실행 · 1개 실패 · 파일 2개 읽음 · 파일 1개 고침 +182 −0`) and a chevron, right while folded and down
- * while its lines stand open under it. Pressing it opens or folds them in place. Without `onToggle` (the phone, whose
- * runs never open) it is the same mark and words alone, with no button and no chevron. `thoughtMs`, when the screen
- * knows how long the agent thought before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare
- * 생각's place; `cut` is how many earlier lines a cap left out of the record, said last (`앞 3개 빠짐`). `lead={false}`
- * leaves the mark out, for a line whose place already marks it (a step on the activity rail, `RailRun`), and takes the
- * text size of the line it stands in.
+ * A run of tools between two pieces of the agent's words, as one quiet line (frame fXcC-a1HGH ②): its counts by kind
+ * (`명령 10개 실행 · 1개 실패 · 파일 2개 읽음 · 파일 1개 고침 +182 −0`) and a chevron, right while folded and down while
+ * its list stands open under it (`RunTrail`), in the text size of what it stands in, with no mark, dot or rule. Pressing
+ * it opens or folds the list in place. Without `onToggle` (a session's conversation on the phone, whose runs never open)
+ * it is the words alone, with no button and no chevron. `thoughtMs`, when the screen knows how long the agent thought
+ * before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare 생각's place; `cut` is how many
+ * earlier lines a cap left out of the record, said last (`앞 3개 빠짐`).
  */
-/** A gray line's mark, held to its first line when the counts wrap. */
-function RunMark({ mark }: { mark: ToolMark }) {
-  return <LeadMark><ToolMarkIcon mark={mark} /></LeadMark>;
-}
-
-export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, lead = true }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number; lead?: boolean }) {
-  const size = lead ? "text-body" : null;
+export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, more = null, touch = false }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number; /** A finished turn's line's other counts (`TrailLine`). */ more?: TurnMore | null; /** On the phone, its press is a finger's height. */ touch?: boolean }) {
   if (!onToggle) {
     return (
-      <p className={cn("flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground", size)} data-conversation-run="still">
-        {lead ? <RunMark mark={run.mark} /> : null}
-        <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
+      <p className="flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground" data-conversation-run="still">
+        <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} more={more} />
       </p>
     );
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className={cn("max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-muted-foreground hover:text-foreground", size)} aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
-      {lead ? <RunMark mark={run.mark} /> : null}
-      <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
+    <Button variant="text" size="inline" className={cn("max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-muted-foreground hover:text-foreground", touch && "min-h-(--size-touch-target) items-center")} aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
+      <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} more={more} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
-  );
-}
-
-/**
- * A call's head (B25): its kind's mark, its one-line name (`callName`: a command as the command itself, a search with
- * its term; its first line when `firstLine`), `+n −m` after an edit, `실행 중` with how long it has run while a command
- * runs, and `실패` after it failed.
- */
-export function ToolHead({ line, firstLine = false }: { line: ToolLine; firstLine?: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const { added, removed } = diffCounts(line.diffs);
-  const title = callName(line);
-  const shown = firstLine ? (title.trim().split("\n", 1)[0] ?? "") : title;
-  const running = line.status === "in_progress" || line.status === "pending";
-  const clock = useRunningClock(running && line.toolKind === "execute" ? line.startedAtMs : null);
-  return (
-    <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
-      <ToolMarkIcon mark={toolMark(line.toolKind)} />
-      <span className="min-w-0 truncate font-mono text-subtle-foreground" title={title}>{shown}</span>
-      {line.diffs.length ? <ChangeCounts added={added} removed={removed} both /> : null}
-      {running ? <span className="shrink-0 text-micro" data-desk-tool-clock={clock ?? undefined}>{clock ? `${t("desk.thread.tool.running")} ${clock}` : t("desk.thread.tool.running")}</span> : null}
-      {line.status === "failed" ? <span className="shrink-0 text-micro text-destructive">{t("desk.thread.tool.failed")}</span> : null}
-    </p>
   );
 }
 
@@ -149,33 +122,26 @@ export function ThreadImage({ src, onOpen }: { src: string; onOpen?: () => void 
   return <Button variant="text" size="inline" className="max-w-full cursor-zoom-in rounded-sm" aria-label={t("desk.thread.imageOpen", { name: t("desk.thread.image") })} onClick={onOpen} data-desk-thread-image-open="true">{image}</Button>;
 }
 
-/**
- * A call of an opened run (B25, mockup v3 section 4): its head line alone, as a terminal lists what ran; what came
- * out and the file's change stay in the session's terminal and its View.
- */
-export function ToolLineView({ line }: { line: ToolLine }) {
-  return (
-    <div className="min-w-0" data-desk-thread-line="tool" data-tool-status={line.status}>
-      <ToolHead line={line} />
-    </div>
-  );
-}
-
-/** A thought of an opened run: the word 생각 and its first two lines, the whole on hover. */
-export function ThoughtLineView({ text }: { text: string }) {
-  const { t } = useInterfaceTranslation();
-  return <p className="line-clamp-2 min-w-0 whitespace-pre-wrap text-caption text-muted-foreground" title={text} data-desk-thread-line="thought">{t("desk.thread.thought")} · {text}</p>;
+/** What an opened background end's line says, set in under it on a thin rule. */
+function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`data-${string}`, string>) {
+  return <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" {...marks}>{children}</div>;
 }
 
 /**
- * The call the session runs now, one live line right under the owl (mockup v3 section 1): its head's first line,
- * never what came out, set in from the owl so it reads as what the owl does.
+ * The call the session runs now, in one quiet inset line under the working line (frame fXcC-a1HGH ①): a command as it
+ * was typed (its input), or the path of the file it reads, in mono on the code block's fill, its first line cut with
+ * `…`, never what came out. It draws only a real command or path: a call whose input or path has not come, any other
+ * call and a thought have none, so a tool's own title (`Terminal`, `Read`) never stands in for a command (operator
+ * 2026-12-18); the working line's word says what runs.
  */
 export function LiveToolLine({ line }: { line: ToolLine }) {
+  const shown = line.awaitingInput ? null : line.toolKind === "execute" ? line.input : line.toolKind === "read" ? line.subject : null;
+  const first = shown?.trim().split("\n", 1)[0]?.trim();
+  if (!first) return null;
   return (
-    <div className="min-w-0 pl-(--size-working-owl) ml-xs" data-conversation-live={line.id}>
-      <ToolHead line={line} firstLine />
-    </div>
+    <p className="min-w-0 truncate rounded-sm bg-code-block px-sm py-xxs font-mono text-caption text-subtle-foreground" title={shown!.trim()} data-conversation-live={line.id}>
+      {first}
+    </p>
   );
 }
 
@@ -222,9 +188,9 @@ export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line:
         <p className={cn("flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground", lead && "text-body")} data-conversation-background-line="still">{words}</p>
       )}
       {opens && open ? (
-        <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">
+        <LineDetail data-background-body="true">
           {end.kind === "subagent" ? (
-            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground [overflow-wrap:anywhere]">{line.output}</p>
+            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground">{line.output}</p>
           ) : (
             <>
               {line.command ? (
@@ -236,7 +202,7 @@ export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line:
               {end.exit_code === undefined ? null : <p className={cn("text-caption", end.result === "failed" ? "text-destructive" : "text-muted-foreground")} data-background-exit={end.exit_code}>{t("conversation.background.exitCode", { code: end.exit_code })}</p>}
             </>
           )}
-        </div>
+        </LineDetail>
       ) : null}
     </div>
   );

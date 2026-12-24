@@ -353,7 +353,7 @@ export type TabStripSizes = {
  *
  * With `selectedNeed`, the width the selected tab's whole name takes, the
  * selected tab grows past its stage's width to that need, up to
- * `selectedMax` and to what the others' marks leave, a longer name cut short, and the others split the rest by the same stages: the
+ * `selectedMax` and to what the others' marks leave (a lone tab to the room), a longer name cut short, and the others split the rest by the same stages: the
  * tab in front reads whole and only the others shrink (PRD lane-desk-pair-view
  * D-30); each tab's tooltip still names it whole.
  *
@@ -364,7 +364,11 @@ export type TabStripSizes = {
 export function tabStripFit(room: number, count: number, hasSelected: boolean, sizes: TabStripSizes, selectedNeed?: number): TabStripFit {
   const base = stagedFit(room, count, hasSelected, sizes);
   const rest = count - 1;
-  if (!hasSelected || selectedNeed === undefined || rest < 1 || base.selected.width >= selectedNeed) return base;
+  if (!hasSelected || selectedNeed === undefined || base.selected.width >= selectedNeed) return base;
+  if (rest < 1) {
+    const width = Math.min(selectedNeed, sizes.selectedMax, room);
+    return width > base.selected.width ? { selected: { width, fit: "titled" }, others: base.others } : base;
+  }
   const width = Math.max(base.selected.width, Math.min(selectedNeed, sizes.selectedMax, room - rest * sizes.icon));
   if (width < sizes.titleMin) return base;
   return { selected: { width, fit: "titled" }, others: othersFit((room - width) / rest, sizes) };

@@ -17,6 +17,7 @@ import { type AgentRow, type LabelEnd, type LetterLine, type LetterMark, type Pa
 import { useShellStore } from "./store";
 import { lettersBefore, peerCount } from "./turnCard";
 import { OpenAskList } from "./components/open-asks";
+import { LETTER_ARROW } from "./components/letter-mark";
 
 /** The handlers a turn card's trigger wears. */
 export type TurnCardTrigger = {
@@ -227,10 +228,10 @@ function Clock({ at }: { at: number }) {
   );
 }
 
-/** Which way a letter went, as a glyph in its direction's colour. */
+/** Which way a letter went, as a glyph in its direction's colour: the arrows every letter line draws, `→` sent and `←` received. */
 const DIRECTION: Record<LetterLine["direction"], { glyph: string; tone: string }> = {
-  sent: { glyph: "↗", tone: "text-agent-working" },
-  received: { glyph: "↙", tone: "text-success" },
+  sent: { glyph: LETTER_ARROW.sent, tone: "text-agent-working" },
+  received: { glyph: LETTER_ARROW.received, tone: "text-success" },
   started: { glyph: "+", tone: "text-subtle-foreground" },
 };
 
@@ -398,7 +399,7 @@ export function TurnCard({ agent, header, onRecord, onReadWhole, onAsk, answerOp
   const later = letters !== undefined;
   const rail = raw !== null || response !== null || earlier.length > 0 || answer !== null || later || open !== null;
   return (
-    <div className="flex min-w-0 flex-col [word-break:keep-all]" data-turn-card="true">
+    <div className="flex min-w-0 flex-col break-keep" data-turn-card="true">
       <div className="flex flex-col gap-sm px-sm pt-sm">
         {rail ? (
           <ol className="relative flex min-w-0 flex-col gap-sm pl-lg before:absolute before:top-sm before:bottom-sm before:left-xs before:w-px before:bg-muted-foreground/40">

@@ -59,24 +59,10 @@ impl Machine {
         let state = root.join("state");
         let owner = crate::fixtures::own_fixture_home(&home);
         let core_root = hide_kit::layout::core_root(&home);
-        let resources = package(&root.join("app"));
+        let resources = build_package(&root.join("app"));
         let built = Path::new(env!("CARGO_BIN_EXE_hided"));
         let app_cli = resources.join(exe("hide"));
         let app_daemon = resources.join(exe("hided"));
-        std::fs::copy(built.with_file_name(exe("hide")), &app_cli).unwrap();
-        std::fs::copy(built, &app_daemon).unwrap();
-        // The parts a build carries besides its programs; nothing here runs
-        // a pane, so their bytes are stand-ins.
-        for name in ["hide-agent-hooks", "hide-holder"] {
-            stand_in(&resources.join(exe(name)));
-        }
-        if cfg!(windows) {
-            for (path, _) in conpty_runtime() {
-                let file = resources.join(&path);
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(file, path.as_bytes()).unwrap();
-            }
-        }
         let old_daemon = core_root.join(OLD_VERSION_FOLDER).join(exe("hided"));
         other_build(built, &old_daemon);
         Self {
@@ -303,6 +289,28 @@ fn looked_until<T>(mut look: impl FnMut() -> Option<T>) -> Option<T> {
     }
 }
 
+/// This build laid out as an app under `app`: its `hide` and `hided`, beside
+/// stand-ins for the parts only a pane or an agent's hooks run. The folder
+/// that holds them.
+pub(crate) fn build_package(app: &Path) -> PathBuf {
+    let resources = package(app);
+    let built = Path::new(env!("CARGO_BIN_EXE_hided"));
+    for name in ["hide", "hided"] {
+        std::fs::copy(built.with_file_name(exe(name)), resources.join(exe(name))).unwrap();
+    }
+    for name in ["hide-agent-hooks", "hide-holder"] {
+        stand_in(&resources.join(exe(name)));
+    }
+    if cfg!(windows) {
+        for (path, _) in conpty_runtime() {
+            let file = resources.join(&path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, path.as_bytes()).unwrap();
+        }
+    }
+    resources
+}
+
 /// The package folder an app's `hide` counts as the app's own in
 /// (`hide_kit::bundled_kit_dir`), made under `app`.
 fn package(app: &Path) -> PathBuf {
@@ -420,8 +428,8 @@ fn a_newer_app_updates_the_core_its_login_item_runs_and_keeps_the_previous_build
 
     assert!(ok, "the newer app's connect updates the core: {line}");
     // The connect notes the app's package as Hide's canonical path spells
-    // it, the one the kit's `hide.cmd` in `~/.local/bin` can name: the
-    // system's own `\\?\C:\...` on Windows read as another drive, and the
+    // it, the one the kit's command in `~/.local/bin` names: the system's
+    // own `\\?\C:\...` on Windows once read as another drive, and the
     // command kept an older build (with-hide/hide#3051).
     assert_eq!(
         hide_kit::app::package(&machine.state),
@@ -440,6 +448,10 @@ fn a_newer_app_updates_the_core_its_login_item_runs_and_keeps_the_previous_build
         !hide_platform::process::is_alive(old_pid),
         "the old build's core ended"
     );
+    // It stopped itself, its saves written, on every system: one ended from
+    // outside has no success of its own.
+    let ended = machine.old_core.as_mut().unwrap().wait().unwrap();
+    assert!(ended.success(), "the old build's core ended with {ended}");
     // The previous build is kept for a way back, and no more.
     assert_eq!(machine.builds().len(), 2, "{:?}", machine.builds());
     assert!(

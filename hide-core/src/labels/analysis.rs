@@ -8,6 +8,8 @@
 //! more only when the end's timed out (D-33); a `goal_update: keep` answer
 //! keeps the goal verbatim.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -137,6 +139,7 @@ pub(crate) enum GoalUpdate {
 /// block, an unfinished turn and a wait on something other than a pull
 /// request move a row's verb; the rest come from the engine and GitHub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum LabelEnd {
     Working,
@@ -781,13 +784,23 @@ fn strip_code_fences(text: &str) -> String {
 }
 
 /// The ledger's side of an END request: the open missed lines, the
-/// operator's open questions among them, which a turn may resolve.
-pub(crate) fn work_context(ledger: &crate::links::ledger::LedgerContext) -> String {
+/// operator's open questions among them, which a turn may resolve; then the
+/// questions of the sessions a Hide Bot thread started that its reply may
+/// relay, each `(id, "<name>: <question>")` (PRD bot-thread-analysis D-12).
+pub(crate) fn work_context(
+    ledger: &crate::links::ledger::LedgerContext,
+    relayed: &[(String, String)],
+) -> String {
     let missed = serde_json::json!(
         ledger
             .open_missed
             .iter()
             .map(|missed| serde_json::json!({"id": missed.id, "kind": missed.kind, "text": missed.text}))
+            .chain(
+                relayed
+                    .iter()
+                    .map(|(id, text)| serde_json::json!({"id": id, "kind": "ask", "text": text}))
+            )
             .collect::<Vec<_>>()
     )
     .to_string();
@@ -854,7 +867,7 @@ pub(crate) fn redact(text: &str) -> String {
 }
 
 /// `text` with secrets, email addresses and home accounts masked, trimmed.
-fn mask(text: &str) -> String {
+pub(crate) fn mask(text: &str) -> String {
     let masked = SECRET.replace_all(text, "[redacted-secret]");
     let masked = EMAIL.replace_all(&masked, "[redacted-personal]");
     let masked = HOME_PREFIX.replace_all(&masked, |captures: &regex::Captures<'_>| {

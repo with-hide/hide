@@ -2,7 +2,7 @@ import { ArrowRightIcon, ChevronRightIcon, ListTreeIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
-import { recordWords, lineParts, lineText, lineTone, markTone, rowDimmed, treeLine } from "../agentRow";
+import { byTreeRank, recordWords, lineParts, lineText, lineTone, markTone, rowDimmed, treeLine } from "../agentRow";
 import { RowLineText } from "./row-line-text";
 import { deviceConnected, localDeviceId } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -30,12 +30,8 @@ import { Hint } from "./ui/tooltip";
 
 /** A parent's children, most urgent first (B11): asking or raised, working, finished unread, the rest. */
 export function childrenOf(parent: AgentRow, byPane: ReadonlyMap<string, AgentRow>): AgentRow[] {
-  return (parent.lineage_child_pane_ids ?? [])
-    .map((id) => byPane.get(id))
-    .filter((row): row is AgentRow => row !== undefined)
-    .map((row, index) => ({ row, index }))
-    .sort((a, b) => a.row.state.tree_rank - b.row.state.tree_rank || a.index - b.index)
-    .map(({ row }) => row);
+  const rows = (parent.lineage_child_pane_ids ?? []).map((id) => byPane.get(id)).filter((row): row is AgentRow => row !== undefined);
+  return byTreeRank(rows, (row) => row.state.tree_rank);
 }
 
 type Line =

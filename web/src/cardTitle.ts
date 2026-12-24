@@ -7,7 +7,8 @@ import { projectPullWords } from "./codeHost";
 import type { TFunction } from "i18next";
 import { summariesEnabled } from "./hideAi";
 import { missionOf } from "./missions";
-import { allAgents } from "./paneAgents";
+import { agentsByPane, allAgents } from "./paneAgents";
+import { sessionPane } from "./sessionCard";
 import { recordTitle, workKey } from "./sessionWork";
 import { catalogWorkspaces, type DetailItem, type WorkSession } from "./snapshot";
 import type { useShellStore } from "./store";
@@ -39,6 +40,11 @@ export function cardTitle(s: ShellState, t: Translate, item: DetailItem | null, 
   if (item.kind === "mission") {
     const title = missionOf(s.rest, item.mission)?.title ?? item.mission;
     return bare ? title : t("missionScreen.card", { title });
+  }
+  if (item.kind === "session") {
+    const pane = sessionPane(s.rest, item);
+    const row = pane ? agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(pane.id) : undefined;
+    return row?.identity_label ?? (item.session ? sessionTitle(s, item.session) : null) ?? t("detail.session.untitled");
   }
   if (item.kind === "branch") {
     const row = s.suggestions?.project?.workspace_id === item.workspace_id ? s.suggestions.project.rows.find((candidate) => candidate.id === item.row) : undefined;

@@ -1,6 +1,6 @@
 use crate::{
     apns::{Apns, Sent},
-    event::Event,
+    event::{Cap, Event},
     fcm::Fcm,
     limits::*,
     state::{End, Outbound, PushCap, Rejection, State},
@@ -32,7 +32,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::{Semaphore, mpsc, watch},
     task::JoinSet,
-    time::{timeout, timeout_at},
+    time::{MissedTickBehavior, timeout, timeout_at},
 };
 use tokio_tungstenite::{
     WebSocketStream,
@@ -69,6 +69,13 @@ impl Shared {
         for event in events {
             (self.events)(event);
         }
+    }
+    /// The relay's forwarded bytes since the last such line: one number for
+    /// every room together, so it names no computer or phone.
+    fn report_forwarded(&self) {
+        let mut event = Event::new("forwarded_bytes", None);
+        event.size = Some(self.state.lock().unwrap().take_forwarded());
+        (self.events)(event);
     }
     fn rejected(&self, id: Option<u64>, error: Rejection) {
         let state = self.state.lock().unwrap();
@@ -201,6 +208,9 @@ impl Relay {
         // returns or is dropped.
         let _pushes = StopPushes(Arc::clone(&self.shared));
         tokio::pin!(shutdown);
+        let period = self.limits.forwarded_report;
+        let mut report = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        report.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let result = loop {
             tokio::select! {
                 biased;
@@ -210,6 +220,7 @@ impl Relay {
                         break Err(io::Error::other("connection_task_failed"));
                     }
                 }
+                _ = report.tick() => self.shared.report_forwarded(),
                 accepted = listener.accept(), if tasks.len() < self.limits.connections + MAX_PENDING_HTTP => {
                     match accepted {
                         Ok((stream, address)) => {
@@ -225,6 +236,8 @@ impl Relay {
         drop(listener);
         let events = self.shared.state.lock().unwrap().restart();
         self.shared.emit(events);
+        // The part of the last hour a restart would otherwise lose.
+        self.shared.report_forwarded();
         (self.shared.events)(Event::new("server_stopping", None));
         let drained = timeout(SHUTDOWN_TIMEOUT, async {
             while let Some(result) = tasks.join_next().await {
@@ -406,7 +419,7 @@ async fn session(mut socket: Socket, mut admission: Admission) {
                     },
                     Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => Ok(()),
                     Some(Ok(Message::Close(_))) | None => break End::PeerClosed,
-                    Some(Err(tungstenite::Error::Capacity(_))) => Err(Rejection::cap(Refusal::FrameLimit, "frame_size")),
+                    Some(Err(tungstenite::Error::Capacity(_))) => Err(Rejection::cap(Refusal::FrameLimit, Cap::FrameSize)),
                     Some(Err(_)) => break End::Refused(Rejection::new(Refusal::InvalidMessage, "websocket_failed")),
                     _ => Err(Rejection::new(Refusal::InvalidMessage, "invalid_message")),
                 };
@@ -457,7 +470,7 @@ fn control(
         }
         PushAttempt::Unaddressable(error) => {
             return Err(if error == hide_relay_protocol::Error::SizeLimit {
-                Rejection::cap(Refusal::FrameLimit, "control_size")
+                Rejection::cap(Refusal::FrameLimit, Cap::ControlSize)
             } else {
                 crate::protocol_error(error)
             });
@@ -466,7 +479,7 @@ fn control(
     }
     let message = ClientMessage::decode(text).map_err(|error| {
         if error == hide_relay_protocol::Error::SizeLimit {
-            Rejection::cap(Refusal::FrameLimit, "control_size")
+            Rejection::cap(Refusal::FrameLimit, Cap::ControlSize)
         } else {
             crate::protocol_error(error)
         }
@@ -560,7 +573,7 @@ fn push(
             shared,
             id,
             push_id,
-            rate_limited(shared, "concurrent_pushes", log),
+            rate_limited(shared, Cap::ConcurrentPushes, log),
         );
     };
     // Beside the socket loop: waiting out Apple or Google must not stop the
@@ -598,7 +611,7 @@ impl Service {
 }
 
 /// A refusal past a cap: logged once per window, answered every time.
-fn rate_limited(shared: &Shared, cap: &'static str, log: bool) -> PushOutcome {
+fn rate_limited(shared: &Shared, cap: Cap, log: bool) -> PushOutcome {
     if log {
         (shared.events)(Event::new("cap_exceeded", Some(cap)));
     }

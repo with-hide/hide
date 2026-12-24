@@ -12,10 +12,14 @@
 //! read by its new rules from the watch's own thread, in order with every
 //! other facts of the pane. A holder built before watches refuses the
 //! opening, and its pane is told once that it reads [`UNSUPPORTED_HOLDER`].
-//! A watch that ends any other way than with its pane (another watch took
-//! it, the connection broke, the holder sent what a watch never carries)
-//! tells the pane once that its screen reads [`WATCH_LOST`], until a later
-//! start of it follows it again.
+//! A watch that ends because its pane's program exited (`ProgramExited`)
+//! forgets the pane and tells the node's [`super::Ends`] watch once, so an
+//! unattached pane leaves its engine just as an attached one does. A watch
+//! that ends for a node-requested terminate forgets the pane without telling
+//! [`super::Ends`]. A watch that ends any other way than with its pane
+//! (another watch took it, the connection broke, the holder sent what a watch
+//! never carries) tells the pane once that its screen reads [`WATCH_LOST`],
+//! until a later start of it follows it again.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,7 +40,7 @@ use serde_json::json;
 
 /// How long opening a watch may take, its connect and its answer: as long
 /// as any connection to a holder.
-use super::OPEN_LIMIT;
+use super::{Ends, OPEN_LIMIT};
 
 /// How long one rule set may take to reach a holder.
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
@@ -47,6 +51,7 @@ const WRITE_LIMIT: Duration = Duration::from_secs(5);
 pub(super) struct Watches {
     panes: Mutex<BTreeMap<String, Watched>>,
     sink: Mutex<Option<PaneFactsSink>>,
+    ends: Arc<Ends>,
     /// Held across each call of the sink, so the sink hears a pane's facts
     /// in the order they were read. [`Watches::set_rules`] never takes it,
     /// so a sink may give rules from inside its call.
@@ -90,6 +95,13 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Watches {
+    pub(super) fn new(ends: Arc<Ends>) -> Self {
+        Self {
+            ends,
+            ..Self::default()
+        }
+    }
+
     /// Tells `sink` each pane's facts from now on, and at once the last
     /// facts of every pane heard from before it.
     pub(super) fn set_sink(&self, sink: PaneFactsSink) {
@@ -274,6 +286,7 @@ impl Watches {
                 "message": why,
             }));
         }
+        let mut tell_ended = false;
         self.deliver(pane, |panes| {
             let watched = panes
                 .get_mut(pane)
@@ -281,8 +294,18 @@ impl Watches {
             watched.following = false;
             watched.open = None;
             match ended {
-                // A pane whose program ended is gone.
-                Ended::Gone => {
+                // The pane's program exited on its own: forget the watch and
+                // tell the engine's end watch (deduplicated with any attached
+                // screen connection in `Ends`).
+                Ended::ProgramExited => {
+                    panes.remove(pane);
+                    tell_ended = true;
+                    None
+                }
+                // The node asked the pane to end: forget the watch without
+                // telling `Ends` (an engine close removes the pane itself; a
+                // host close tells through `Holders::end_for_host`).
+                Ended::Terminated => {
                     panes.remove(pane);
                     None
                 }
@@ -302,6 +325,9 @@ impl Watches {
                 Ended::Told => None,
             }
         });
+        if tell_ended {
+            self.ends.tell(pane);
+        }
     }
 
     /// Opens the watch and reads it until it ends: how it ended.
@@ -395,8 +421,12 @@ impl Watches {
 
 /// How a pane's watch ended.
 enum Ended {
-    /// With the pane: its program exited or was ended.
-    Gone,
+    /// The pane's program exited on its own: the pane is gone and the node
+    /// tells its end watch once.
+    ProgramExited,
+    /// The node asked the pane to end: the pane is gone and the node's own
+    /// close path handles it.
+    Terminated,
     /// The pane was told what it reads (its holder sends no facts), or the
     /// watch is no longer the pane's: nothing more is said.
     Told,
@@ -407,7 +437,8 @@ enum Ended {
 impl Ended {
     fn of(reason: &CloseReason) -> Self {
         match reason {
-            CloseReason::ProgramExited | CloseReason::Terminated => Self::Gone,
+            CloseReason::ProgramExited => Self::ProgramExited,
+            CloseReason::Terminated => Self::Terminated,
             other => Self::Lost(format!("the holder closed the watch: {}", other.name())),
         }
     }
@@ -613,7 +644,7 @@ mod tests {
         let next = watches
             .begin("w1:p1")
             .expect("a renewed pane is watched again");
-        watches.ended("w1:p1", earlier, Ended::Gone);
+        watches.ended("w1:p1", earlier, Ended::ProgramExited);
         {
             let panes = locked(&watches.panes);
             let watched = panes.get("w1:p1").expect("the pane is still known");
@@ -626,7 +657,7 @@ mod tests {
         let again = watches
             .begin("w1:p1")
             .expect("a forgotten pane is watched again");
-        watches.ended("w1:p1", next, Ended::Gone);
+        watches.ended("w1:p1", next, Ended::ProgramExited);
         assert!(
             locked(&watches.panes)
                 .get("w1:p1")
@@ -634,7 +665,7 @@ mod tests {
         );
         assert!(locked(&told).is_empty());
 
-        watches.ended("w1:p1", again, Ended::Gone);
+        watches.ended("w1:p1", again, Ended::ProgramExited);
         assert!(locked(&watches.panes).get("w1:p1").is_none());
     }
 
@@ -660,6 +691,56 @@ mod tests {
             hide_holder_protocol::MAX_ARGV_BYTES,
             MAX_FOREGROUND_ARGV_BYTES
         );
+    }
+
+    #[test]
+    fn a_watch_whose_program_exited_tells_ends_once_and_a_terminated_or_retired_watch_does_not() {
+        let ends = Arc::new(Ends::default());
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        ends.set(Arc::new({
+            let told = Arc::clone(&told);
+            move |pane: &str| locked(&told).push(pane.to_owned())
+        }));
+        let watches = Watches::new(Arc::clone(&ends));
+
+        // Active watch ending with ProgramExited removes the pane and tells Ends once.
+        ends.track("w1:p1");
+        let gen1 = watches.begin("w1:p1").expect("watch begins");
+        watches.ended("w1:p1", gen1, Ended::ProgramExited);
+        assert!(locked(&watches.panes).get("w1:p1").is_none());
+        assert_eq!(*locked(&told), ["w1:p1"]);
+
+        // Active watch ending with Terminated removes the pane without telling Ends.
+        ends.track("w1:p2");
+        let gen2 = watches.begin("w1:p2").expect("watch begins");
+        watches.ended("w1:p2", gen2, Ended::Terminated);
+        assert!(locked(&watches.panes).get("w1:p2").is_none());
+        assert_eq!(*locked(&told), ["w1:p1"]);
+
+        // A retired watch that ends late with ProgramExited tells nothing and keeps the next watch.
+        ends.track("w1:p3");
+        let gen3 = watches.begin("w1:p3").expect("watch begins");
+        watches.retire("w1:p3");
+        let next3 = watches.begin("w1:p3").expect("next watch begins");
+        watches.ended("w1:p3", gen3, Ended::ProgramExited);
+        assert!(
+            locked(&watches.panes)
+                .get("w1:p3")
+                .is_some_and(|watched| watched.generation == next3)
+        );
+        assert_eq!(*locked(&told), ["w1:p1"]);
+
+        // A forgotten watch that ends late with ProgramExited tells nothing.
+        watches.forget("w1:p3");
+        watches.ended("w1:p3", next3, Ended::ProgramExited);
+        assert_eq!(*locked(&told), ["w1:p1"]);
+
+        // A lost watch keeps the pane known and tells Ends nothing.
+        ends.track("w1:p4");
+        let gen4 = watches.begin("w1:p4").expect("watch begins");
+        watches.ended("w1:p4", gen4, Ended::Lost("broken".to_owned()));
+        assert!(locked(&watches.panes).contains_key("w1:p4"));
+        assert_eq!(*locked(&told), ["w1:p1"]);
     }
 
     #[test]

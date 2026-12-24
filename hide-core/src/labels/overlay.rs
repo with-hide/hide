@@ -63,6 +63,8 @@ struct ProvenLabel {
     /// The engine state of the read that found the conversation went on in
     /// another session of the agent.
     continued_elsewhere: Option<u64>,
+    /// That other session, when the read named it.
+    continued_in: Option<String>,
     answered_calls: Option<(u64, Vec<String>)>,
     /// The expiries of the background tasks the session read proves alive,
     /// with the engine state it was read under.
@@ -110,6 +112,7 @@ impl LabelOverlay {
                     user_turn: record.user_turn(),
                     turn_ended: record.turn_ended(),
                     continued_elsewhere: record.continued_elsewhere(),
+                    continued_in: record.continued_in().map(str::to_owned),
                     answered_calls: record.answered_calls(),
                     wake: record.wake_read(),
                     turn_end_owed: record.turn_end_owed,
@@ -214,6 +217,25 @@ impl LabelOverlay {
 
     pub(crate) fn apply(&self, payload: &mut SessionSnapshotPayload) {
         self.apply_at(payload, unix_milliseconds());
+    }
+
+    /// Each pane, by its engine id, whose session's last read found the
+    /// conversation went on in another session of the agent, outside the
+    /// pane (Claude Code's `/bg` or `←`), with the pane's session and the one
+    /// it went on in, when the read named that: whatever the pane runs now, a
+    /// client of the background session included, which reports no session
+    /// of its own. The registration of the pane's session is in its agent's
+    /// background (`Runtime::observe_delivery`).
+    pub(crate) fn continued_elsewhere(&self) -> impl Iterator<Item = (&str, &str, Option<&str>)> {
+        self.panes.iter().filter_map(|(pane, overlay)| {
+            let label = overlay.label.as_ref()?;
+            label.continued_elsewhere?;
+            Some((
+                pane.as_str(),
+                label.native_session_id.as_deref()?,
+                label.continued_in.as_deref(),
+            ))
+        })
     }
 
     /// [`Self::apply`] at a given time: a task that announced its own expiry

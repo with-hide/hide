@@ -23,12 +23,12 @@ const localKey = "local:/repo#1";
 const githubKey = "github:acme/repo#7";
 const task = (key: string, id: string, source: Task["source"], open: boolean): Task => ({
   key, source, id, url: source === "local" ? null : "https://github.com/acme/repo/issues/7", title: `Item ${id}`, open,
-  labels: [], author: null, assignees: [], created_at_unix_ms: null, updated_at_unix_ms: null,
+  labels: [], author: null, assignees: [], created_at_unix_ms: null, updated_at_unix_ms: null, closed_at_unix_ms: null, blocked_by: [], sub_issues: null,
 });
 const project = (tasks: Task[]): Workspace & { tasks: NonNullable<Workspace["tasks"]> } => ({
   id: "project-a", device_id: "device-a", path: "/repo", label: "repo", is_git: true, branches: ["main"], default_branch: "main",
   registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] },
-  checkouts: [], agent_scope: emptyScope(), tasks: { source: null, tasks, overflow: false },
+  checkouts: [], agent_scope: emptyScope(), tasks: { source: null, tasks, overflow: false, sources: [] }, home_issues: { repository: null, issues: [], overflow: false }, remote_target_id: null, expanded: false, repo_name: "", session_workspace_ids: [], last_activity_unix_ms: null, session_folds: { empty: [], child_only: [], cleanup: [], empty_open: false, cleanup_open: false, open_prs: 0 }, agent_presence: { working: false }, removal: { pane_count: 0, running_agent_count: 0 },
 });
 
 // Closing is the one way a Local issue leaves the open list (with-hide/hide issue 2947): the panel

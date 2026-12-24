@@ -7,7 +7,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { MainScreen } from "./MainScreen";
 import { useHistoryStore } from "./overviewHistoryState";
-import type { SnapshotRest } from "./snapshot";
+import type { SessionWorkSearch, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -54,11 +54,11 @@ it("searches a disconnected device's retained records while live views keep thei
     expect(container.querySelector("[data-overview-history]")).not.toBeNull();
     expect(container.querySelector("[data-device-unavailable]")).toBeNull();
     await act(async () => vi.advanceTimersByTime(180));
-    const request = events.find((event) => event.kind === "session_work_search")?.payload as { query: string; options: { device_id: string; request_id: string } };
+    const request = events.find((event) => event.kind === "session_work_search")?.payload as Pick<SessionWorkSearch, "query" | "options">;
     expect(request).toMatchObject({ query: "", options: { device_id: "mini" } });
     await act(async () => useShellStore.setState({ sessionWorkSearch: {
-      ...request, loading: false, failure: null, results: [{
-        session: { device_id: "mini", agent: "codex", session_id: "retained" }, title: "Retained work", matched: "Please preserve this request", at_unix_ms: 1_790_000_000_000, cwd: null, status: "archived",
+      next_cursor: null, ...request, loading: false, failure: null, results: [{
+        session: { device_id: "mini", agent: "codex", session_id: "retained" }, title: "Retained work", matched: "Please preserve this request", at_unix_ms: 1_790_000_000_000, cwd: null, status: "archived", project_root: null, matches: [], match_count: 0, request_count: 0,
       }],
     } }));
     expect(container.textContent).toContain("Retained work");
@@ -89,14 +89,14 @@ it("draws a device on its way or not connected in place of the live tabs, with n
     await act(async () => root.render(<TooltipProvider><MainScreen actions={actions} deviceId="window" /></TooltipProvider>));
     expect(container.querySelector("[data-device-loading] [role=status]")?.textContent).toBe("Connecting…");
     expect(container.querySelector("[data-overview-graph], [data-graph-welcome], [data-main-empty-home]")).toBeNull();
-    expect(tabCounts()).toEqual(["Work", "Projects", "Backlog", "History", "Usage"]);
+    expect(tabCounts()).toEqual(["Work", "PRs", "Projects", "Backlog", "History", "Usage"]);
 
     await act(async () => useShellStore.setState({ rest: rest([{ target_id: "window", state: "not_connected", message: "Reconnecting to the device", unreachable_since_unix_ms: null }]) }));
     expect(container.querySelector("[data-device-loading]")).toBeNull();
     expect(container.querySelector('[data-device-unavailable="window"]')?.textContent).toContain("window is not responding");
     await act(async () => container.querySelector<HTMLButtonElement>('[data-device-retry="window"]')!.click());
     expect(events.at(-1)).toMatchObject({ kind: "retry_connect", payload: { target_id: "window" } });
-    expect(tabCounts()).toEqual(["Work", "Projects", "Backlog", "History", "Usage"]);
+    expect(tabCounts()).toEqual(["Work", "PRs", "Projects", "Backlog", "History", "Usage"]);
   } finally { await act(async () => root.unmount()); }
 });
 

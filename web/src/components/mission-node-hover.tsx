@@ -2,9 +2,11 @@
 // mission-destination D-19, D-20, D-58, B32, B33): the card's own title row
 // and the operator's band, then one row per fact under a grey label, each
 // drawn with the card's parts at the card's text size: its state and time,
-// its worker (agent, model, effort, a device away), its steps, where its
+// its worker (agent, model, effort, a device away), its steps, the issues it
+// works on by their whole names (issue 3466), where its
 // result goes as the whole branch line with the pull request's state, or a
-// node that changes no code its result, and who merges it. Each fact is said
+// node that changes no code its result, who merges it, and a done node's
+// newest page picture with `외 N` for its other Views (mission-136). Each fact is said
 // once; a merge the plan moved away from Settings says Settings' owner and
 // the plan's reason, and how to change it under a hairline. It holds nothing
 // to press and changes nothing: Escape or leaving the card closes it, a press
@@ -12,20 +14,23 @@
 // left out. A mark on the card with its own hint (`!`, `⚠`, Hide's mark)
 // shows that hint alone: the card's stays shut while the pointer is on it.
 
-import type { PointerEvent, ReactNode } from "react";
+import { Fragment, type PointerEvent, type ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { waitConditionWords, waitFootWords, type BranchLine, type ResultLine, type WaitCard } from "../missionLine";
 import type { NodeLook, NodePace, NodeStep } from "../missions";
 import { lookWord, type RunLabel } from "../missionParts";
+import { viewPictures } from "../linkedViewPictures";
+import { useStillDrawable } from "../pageStills";
 import { planCount } from "../plans";
 import { PR_LOOK } from "../prMark";
 import type { Mission, MissionGate, MissionNode } from "../snapshot";
 import { DeviceChip } from "./device-chip";
+import { LinkedViewPicture } from "./linked-view";
 import { OperatorBand } from "./mission-gate";
+import { issueName } from "./mission-issues";
 import { BranchLineView, ResultLineView, WaitStateMark } from "./mission-line";
-import { MissionNodeMark } from "./mission-node-mark";
 import { StepCells, StepNow } from "./mission-node-card";
 import { Tooltip, TooltipContent, TooltipTrigger, useHintOpen } from "./ui/tooltip";
 
@@ -34,7 +39,7 @@ export type NodeHoverFacts = {
   look: NodeLook;
   word: string;
   pace: NodePace | null;
-  /** A done general node that ended on a failed verdict: the mark is red, as on the card (PRD node-presets D-08). */
+  /** A done general node that ended on a failed verdict: the status word is in the failed colour, as the card's surface (PRD node-presets D-08). */
   failed: boolean;
   doing: string | null;
   /** `n째` while it runs, `n 걸림` once it ended; none for a planned node. */
@@ -53,7 +58,7 @@ export type NodeHoverFacts = {
   mergeDue: boolean;
 };
 
-/** The state word in the colour of the card's mark. */
+/** The state word in the colour of the card's border; it is the hover's only state mark, which has no dot before its title (operator decision 2026-12-04). */
 const LOOK_TONE: Record<NodeLook, string> = {
   waiting: "text-muted-foreground",
   working: "text-mission-working",
@@ -97,13 +102,13 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
   return (
     <div className="flex min-w-0 flex-col gap-sm text-caption">
       <span className="flex min-w-0 items-center gap-xs">
-        {facts.wait ? <WaitStateMark state={facts.wait.state} label={facts.word} /> : <MissionNodeMark look={facts.look} label={facts.word} pace={facts.pace} failed={facts.failed} hint={false} />}
+        {facts.wait ? <WaitStateMark state={facts.wait.state} label={facts.word} /> : null}
         <span className="min-w-0 break-words text-body font-semibold text-foreground" data-node-hover-title="true">{node.title}</span>
       </span>
       <OperatorBand gate={facts.gate} mergeDue={facts.mergeDue} />
       <dl className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-md gap-y-xs">
         <Row label={t("mission.popover.status")} data="status">
-          <span className={cn("font-medium", facts.pace === "stopped" ? "text-mission-stopped" : LOOK_TONE[facts.look])}>{lookWord(facts.look, t)}</span>
+          <span className={cn("font-medium", facts.pace === "stopped" ? "text-mission-stopped" : facts.failed && facts.look === "done" ? "text-mission-failed" : LOOK_TONE[facts.look])} data-node-hover-failed={(facts.failed && facts.look === "done") || undefined}>{lookWord(facts.look, t)}</span>
           {facts.doing ? <span className="text-muted-foreground">· {facts.doing}</span> : null}
           {facts.took ? <span className="text-muted-foreground">· {facts.took}</span> : null}
         </Row>
@@ -128,6 +133,16 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
           <Row label={t("mission.popover.waits")} data="wait" column>
             <span className="break-words text-foreground">{waitConditionWords(facts.wait.aim, t)}</span>
             {waitFootWords(facts.wait, t).length > 0 ? <span className="break-words text-muted-foreground">{waitFootWords(facts.wait, t).join(" · ")}</span> : null}
+          </Row>
+        ) : null}
+        {node.issues?.length ? (
+          <Row label={t("mission.issues")} data="issues">
+            {node.issues.map((issue, at) => (
+              <Fragment key={issueName(issue)}>
+                {at > 0 ? <span className="text-muted-foreground">·</span> : null}
+                <span className="tabular-nums text-foreground">{issueName(issue)}</span>
+              </Fragment>
+            ))}
           </Row>
         ) : null}
         {facts.branch ? (
@@ -157,9 +172,32 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
             ) : null}
           </Row>
         ) : null}
+        <DocumentsRow node={node} />
       </dl>
       {override ? <span className="border-t border-border pt-xs text-muted-foreground" data-node-hover-change="true">{t("mission.popover.change")}</span> : null}
     </div>
+  );
+}
+
+/**
+ * A done node's newest page picture under `문서`, small at the column's width,
+ * with its name and `외 N` for the node's other Views (mission-136, Doop frame
+ * ③); none while no View has a picture to read, and nothing in it to press.
+ */
+function DocumentsRow({ node }: { node: MissionNode }) {
+  const { t } = useInterfaceTranslation();
+  const views = node.status === "done" ? (node.views ?? []) : [];
+  const latest = viewPictures(views, useStillDrawable()).pictures[0];
+  if (!latest) return null;
+  const others = views.length - 1;
+  return (
+    <Row label={t("mission.panel.documents")} data="documents" column>
+      <LinkedViewPicture picture={latest} />
+      <span className="flex min-w-0 items-baseline gap-xxs">
+        <span className="min-w-0 truncate text-foreground" data-node-hover-document={latest.view.display_id}>{latest.view.label}</span>
+        {others > 0 ? <span className="shrink-0 text-muted-foreground" data-node-hover-documents-more={others}>{t("mission.panel.more", { count: others })}</span> : null}
+      </span>
+    </Row>
   );
 }
 

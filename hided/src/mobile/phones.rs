@@ -5,7 +5,9 @@
 //! own; `phones.json` keeps only its SHA-256, the phone's name, when it was
 //! last seen, its push subscription and how it paired. At most four phones;
 //! a phone not seen for seven days is revoked, and a revoke removes the
-//! credential and the subscription in one write.
+//! credential and the subscription in one write. The credential's hash stays
+//! apart for up to seven more days, only so the phone can be told: it lets
+//! nothing in (`Phones::owes_goodbye`).
 //!
 //! Only the phones paired with the relay's QR are current: they are let in,
 //! belled and counted toward the limit. A phone an older build paired
@@ -20,13 +22,20 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use subtle::ConstantTimeEq;
 
 use super::store::{
-    self, ApnsRegistration, FcmRegistration, Notifications, PhoneOrigin, PhoneRecord, PhonesFile,
-    PushSubscription,
+    self, ApnsRegistration, EndedPhone, FcmRegistration, Notifications, Opens, PhoneOrigin,
+    PhoneRecord, PhonesFile, PushSubscription,
 };
 
 pub const MAX_PHONES: usize = 4;
 pub const CODE_TTL_MS: u64 = 5 * 60 * 1000;
 pub const INACTIVE_REVOKE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// How long the relay link stays up for a phone that was let go and has not
+/// heard it. Each such link takes one of the relay's connections, so it ends
+/// at the phone's first dial or here, whichever comes first.
+pub const GOODBYE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// The ended phones kept to be told, the newest: each is one that was paired
+/// within the last week, four at a time.
+const MAX_ENDED: usize = 16;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PairRefusal {
@@ -59,6 +68,15 @@ pub struct Phones {
 /// Whether a phone paired with the relay's QR, and so can connect.
 fn current(phone: &PhoneRecord) -> bool {
     phone.origin == PhoneOrigin::Relay
+}
+
+/// Whether a phone was last seen seven days ago or earlier, which ends it.
+pub fn lapsed(phone: &PhoneRecord, now_ms: u64) -> bool {
+    now_ms.saturating_sub(phone.last_seen_ms) >= INACTIVE_REVOKE_MS
+}
+
+fn waits(ended: &EndedPhone, now_ms: u64) -> bool {
+    now_ms.saturating_sub(ended.ended_at_ms) < GOODBYE_MS
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {
@@ -120,6 +138,13 @@ impl Phones {
     /// Whether no phone can connect, so neither road needs to run.
     pub fn none_current(&self) -> bool {
         self.current().next().is_none()
+    }
+
+    /// Whether a phone that can connect was seen in the last seven days, or
+    /// is among `connected`, as `sweep` keeps one.
+    pub fn let_in(&self, now_ms: u64, connected: &[String]) -> bool {
+        self.current()
+            .any(|phone| connected.contains(&phone.id) || !lapsed(phone, now_ms))
     }
 
     pub fn get(&self, id: &str) -> Option<&PhoneRecord> {
@@ -194,6 +219,8 @@ impl Phones {
             fcm: None,
             origin: PhoneOrigin::Relay,
             opens_own: false,
+            opens_list: false,
+            reads_notice_state: false,
         };
         self.file.phones.push(record.clone());
         self.save();
@@ -223,18 +250,125 @@ impl Phones {
 
     /// Revokes one phone; `None` when it was already gone, so a second
     /// revoke is a quiet no-op.
-    pub fn revoke(&mut self, id: &str) -> Option<PhoneRecord> {
+    pub fn revoke(&mut self, id: &str, now_ms: u64) -> Option<PhoneRecord> {
         let index = self.file.phones.iter().position(|phone| phone.id == id)?;
         let removed = self.file.phones.remove(index);
+        self.owe_goodbye(std::slice::from_ref(&removed), now_ms);
         self.save();
         Some(removed)
     }
 
+    /// Whether a phone that was let go may still dial without having heard
+    /// it, so the relay link stays up to refuse it: a phone that finds no
+    /// computer at the relay reads this one as switched off.
+    pub fn owes_goodbye(&self, now_ms: u64) -> bool {
+        self.file
+            .ended
+            .iter()
+            .flatten()
+            .any(|ended| waits(ended, now_ms))
+    }
+
+    /// The phones that can connect were let go: each waits to be told. One to
+    /// scan the QR again dials nowhere and waits for nothing.
+    fn owe_goodbye(&mut self, gone: &[PhoneRecord], now_ms: u64) {
+        let ended = self.file.ended.get_or_insert_default();
+        ended.extend(
+            gone.iter()
+                .filter(|phone| current(phone))
+                .map(|phone| EndedPhone {
+                    id: phone.id.clone(),
+                    credential_sha256: Some(phone.credential_sha256.clone()),
+                    ended_at_ms: now_ms,
+                }),
+        );
+        let over = ended.len().saturating_sub(MAX_ENDED);
+        if over > 0 {
+            ended.drain(..over);
+            hide_core::diagnostic!(serde_json::json!({
+                "component": "mobile_phone", "kind": "phone.revoke_untold", "reason": "ended_limit",
+                "count": over,
+            }));
+        }
+    }
+
+    /// The first start after an older build, which let phones go without
+    /// keeping who: with no phone left the relay link waits once for any of
+    /// them. `dialed` is whether a phone could have paired here at all. A
+    /// list that cannot be read says nothing of who was let go, and is left
+    /// as it is.
+    pub fn owe_older_goodbyes(&mut self, dialed: bool, now_ms: u64) {
+        let readable = || {
+            std::fs::read(&self.path)
+                .is_ok_and(|bytes| serde_json::from_slice::<PhonesFile>(&bytes).is_ok())
+        };
+        if self.file.ended.is_some() || !dialed || !readable() {
+            return;
+        }
+        let unknown = self.none_current().then(|| EndedPhone {
+            id: "older".to_owned(),
+            credential_sha256: None,
+            ended_at_ms: now_ms,
+        });
+        self.file.ended = Some(unknown.into_iter().collect());
+        self.save();
+    }
+
+    /// The phone with this id heard that it was let go. True when it was
+    /// waited for.
+    pub fn heard_goodbye(&mut self, id: &str) -> bool {
+        self.forget_ended(|ended| ended.id == id)
+    }
+
+    /// The same of the phone that dialed with this credential.
+    pub fn credential_heard_goodbye(&mut self, credential: &str) -> bool {
+        let offered = credential_hash(credential);
+        self.forget_ended(|ended| {
+            ended
+                .credential_sha256
+                .as_ref()
+                .is_some_and(|hash| bool::from(hash.as_bytes().ct_eq(offered.as_bytes())))
+        })
+    }
+
+    /// Drops the ended phones whose seven days to be told are over. True when
+    /// any was, since the relay link may have run for it alone. One ended
+    /// later than now was written by a clock since put back: its seven days
+    /// start now, or the link would wait until that clock's time came.
+    pub fn drop_late_goodbyes(&mut self, now_ms: u64) -> bool {
+        let mut ahead = false;
+        for ended in self.file.ended.iter_mut().flatten() {
+            if ended.ended_at_ms > now_ms {
+                ended.ended_at_ms = now_ms;
+                ahead = true;
+            }
+        }
+        if ahead {
+            self.save();
+        }
+        self.forget_ended(|ended| !waits(ended, now_ms))
+    }
+
+    fn forget_ended(&mut self, gone: impl Fn(&EndedPhone) -> bool) -> bool {
+        let Some(ended) = &mut self.file.ended else {
+            return false;
+        };
+        let before = ended.len();
+        ended.retain(|ended| !gone(ended));
+        let changed = ended.len() < before;
+        if changed {
+            self.save();
+        }
+        changed
+    }
+
     /// Revokes every phone and saves the list once: the phones it ended,
     /// gone from memory either way, and whether the list without them is on
-    /// disk (a failed write is logged as `store.write_failed`).
+    /// disk (a failed write is logged as `store.write_failed`). Their
+    /// operator had switched phones off, so no link waits to tell them.
     pub fn revoke_all(&mut self) -> (Vec<PhoneRecord>, bool) {
         let ended = std::mem::take(&mut self.file.phones);
+        self.file.ended = Some(Vec::new());
         (ended, self.save())
     }
 
@@ -259,12 +393,14 @@ impl Phones {
     /// Revokes every phone not seen for seven days, except the ones in
     /// `connected` (a phone on a live connection is being seen now).
     pub fn sweep(&mut self, now_ms: u64, connected: &[String]) -> Vec<PhoneRecord> {
-        let (stale, kept): (Vec<_>, Vec<_>) = self.file.phones.drain(..).partition(|phone| {
-            !connected.contains(&phone.id)
-                && now_ms.saturating_sub(phone.last_seen_ms) >= INACTIVE_REVOKE_MS
-        });
+        let (stale, kept): (Vec<_>, Vec<_>) = self
+            .file
+            .phones
+            .drain(..)
+            .partition(|phone| !connected.contains(&phone.id) && lapsed(phone, now_ms));
         self.file.phones = kept;
         if !stale.is_empty() {
+            self.owe_goodbye(&stale, now_ms);
             self.save();
         }
         stale
@@ -274,22 +410,22 @@ impl Phones {
     /// phone has one way to be reached at a time, and storing one turns its
     /// notifications on. What its app opens stays as it was.
     pub fn set_way(&mut self, id: &str, way: Way) -> bool {
-        let Some(opens_own) = self
+        let Some(opens) = self
             .file
             .phones
             .iter()
             .find(|phone| phone.id == id)
-            .map(|phone| phone.opens_own)
+            .map(PhoneRecord::opens)
         else {
             return false;
         };
-        self.set_registration(id, way, opens_own)
+        self.set_registration(id, way, opens)
     }
 
     /// A registration as the phone gave it: the way it is reached and
     /// whether its app opens a notice of a line that is no agent's, stored
     /// together, so no notice is sent by one and judged by the other.
-    pub fn set_registration(&mut self, id: &str, way: Way, opens_own: bool) -> bool {
+    pub fn set_registration(&mut self, id: &str, way: Way, opens: Opens) -> bool {
         let Some(phone) = self.file.phones.iter_mut().find(|phone| phone.id == id) else {
             return false;
         };
@@ -302,7 +438,7 @@ impl Phones {
             && phone.apns == apns
             && phone.fcm == fcm
             && phone.notifications == Notifications::On
-            && phone.opens_own == opens_own
+            && phone.opens() == opens
         {
             return false;
         }
@@ -310,7 +446,9 @@ impl Phones {
         phone.apns = apns;
         phone.fcm = fcm;
         phone.notifications = Notifications::On;
-        phone.opens_own = opens_own;
+        phone.opens_own = opens.own;
+        phone.opens_list = opens.list;
+        phone.reads_notice_state = opens.notice_state;
         self.save();
         true
     }
@@ -396,6 +534,25 @@ mod tests {
     fn pair_one(phones: &mut Phones, now: u64) -> (PhoneRecord, String) {
         let (code, _) = phones.new_code(now);
         phones.pair(&code, UA, now).unwrap()
+    }
+
+    /// Someone to see what opens with no window: a paired phone seen within
+    /// seven days or connected now; one the sweep has yet to end, one to scan
+    /// again and one revoked are nobody.
+    #[test]
+    fn a_phone_is_let_in_until_seven_days_unseen_or_revoked() {
+        let (_dir, mut phones) = phones();
+        assert!(!phones.let_in(1000, &[]));
+        let (phone, _) = pair_one(&mut phones, 1000);
+        assert!(phones.let_in(1000 + INACTIVE_REVOKE_MS - 1, &[]));
+        assert!(!phones.let_in(1000 + INACTIVE_REVOKE_MS, &[]));
+        assert!(phones.let_in(1000 + INACTIVE_REVOKE_MS, std::slice::from_ref(&phone.id)));
+        let tailnet = PhoneOrigin::Paired("mac.tailnet.ts.net".into());
+        let paired = std::mem::replace(&mut phones.file.phones[0].origin, tailnet);
+        assert!(!phones.let_in(1000, &[]));
+        phones.file.phones[0].origin = paired;
+        phones.revoke(&phone.id, 0);
+        assert!(!phones.let_in(1000, &[]));
     }
 
     /// A phone is reached one way at a time: a Web Push subscription, an iOS
@@ -510,7 +667,7 @@ mod tests {
         }
         assert_eq!(ids(&phones).len(), MAX_PHONES);
         assert_eq!(phones.rescan().count(), 2);
-        assert!(phones.revoke("p2").is_some());
+        assert!(phones.revoke("p2", 2).is_some());
         let swept = phones.sweep(INACTIVE_REVOKE_MS + 1, &[]);
         assert_eq!(
             swept
@@ -580,7 +737,7 @@ mod tests {
             PairRefusal::PhoneLimit
         );
         let first = ids(&phones)[0].clone();
-        phones.revoke(&first);
+        phones.revoke(&first, 0);
         assert!(
             phones.pair(&code, UA, 2).is_ok(),
             "the code survives the refusal"
@@ -635,8 +792,8 @@ mod tests {
                 auth: "a".into(),
             }),
         );
-        assert!(phones.revoke(&record.id).is_some());
-        assert!(phones.revoke(&record.id).is_none());
+        assert!(phones.revoke(&record.id, 0).is_some());
+        assert!(phones.revoke(&record.id, 0).is_none());
         assert!(phones.authenticate(&credential).is_none());
         let reread = Phones::load(store::phones_path(dir.path()));
         assert!(reread.all().next().is_none());
@@ -661,5 +818,85 @@ mod tests {
         );
         let left = ids(&phones);
         assert_eq!(left, [live.id, recent.id]);
+    }
+
+    /// A revoked phone is waited for until it dials and is refused, or for
+    /// seven days, and its credential opens nothing meanwhile. The wait
+    /// survives a restart, which is when the phone most likely missed it.
+    #[test]
+    fn a_phone_let_go_is_waited_for_until_it_hears_or_a_week_passes() {
+        let (dir, mut phones) = phones();
+        assert!(!phones.owes_goodbye(0));
+        let (code, _) = phones.new_code(0);
+        let (gone, credential) = phones.pair(&code, UA, 0).unwrap();
+        let (code, _) = phones.new_code(0);
+        let (_, late) = phones.pair(&code, UA, 0).unwrap();
+        assert!(!phones.owes_goodbye(0));
+        phones.revoke(&gone.id, 5);
+        assert_eq!(phones.sweep(INACTIVE_REVOKE_MS, &[]).len(), 1);
+        let mut phones = Phones::load(store::phones_path(dir.path()));
+        assert!(phones.none_current() && phones.owes_goodbye(INACTIVE_REVOKE_MS));
+        for credential in [&credential, &late] {
+            assert!(phones.authenticate(credential).is_none());
+        }
+        assert!(!phones.credential_heard_goodbye("no phone of this computer"));
+        assert!(phones.credential_heard_goodbye(&credential));
+        assert!(!phones.credential_heard_goodbye(&credential));
+        // The other one is still waited for, until its own week is over.
+        let over = INACTIVE_REVOKE_MS + GOODBYE_MS;
+        assert!(phones.owes_goodbye(over - 1));
+        assert!(!phones.owes_goodbye(over));
+        assert!(!phones.drop_late_goodbyes(over - 1));
+        assert!(phones.drop_late_goodbyes(over));
+        let file = std::fs::read_to_string(store::phones_path(dir.path())).unwrap();
+        assert!(!file.contains(&credential_hash(&late)));
+    }
+
+    /// The newest sixteen are waited for; the one let go longest ago is
+    /// forgotten first. A wait written by a clock since put back ends a week
+    /// from now, not from that clock's time.
+    #[test]
+    fn who_is_waited_for_is_bounded_in_number_and_in_time() {
+        let (_dir, mut phones) = phones();
+        let ahead = 1000 * GOODBYE_MS;
+        let mut credentials = Vec::new();
+        for _ in 0..=MAX_ENDED {
+            let (code, _) = phones.new_code(0);
+            let (phone, credential) = phones.pair(&code, UA, 0).unwrap();
+            phones.revoke(&phone.id, ahead);
+            credentials.push(credential);
+        }
+        assert!(!phones.credential_heard_goodbye(&credentials[0]));
+        assert!(phones.credential_heard_goodbye(&credentials[1]));
+        assert!(!phones.drop_late_goodbyes(5));
+        assert!(phones.owes_goodbye(5 + GOODBYE_MS - 1));
+        assert!(phones.drop_late_goodbyes(5 + GOODBYE_MS));
+        assert!(!phones.credential_heard_goodbye(&credentials[2]));
+    }
+
+    /// An older build kept no record of the phones it let go: a computer that
+    /// had some and has none now waits one week for whoever they were, once.
+    #[test]
+    fn an_older_computer_with_no_phone_left_waits_once_for_the_ones_it_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = store::phones_path(dir.path());
+        let mut never = Phones::load(path.clone());
+        never.owe_older_goodbyes(true, 0);
+        assert!(!never.owes_goodbye(0), "no phone ever paired here");
+        std::fs::write(&path, "damaged").unwrap();
+        let mut unread = Phones::load(path.clone());
+        unread.owe_older_goodbyes(true, 0);
+        assert!(!unread.owes_goodbye(0));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "damaged");
+        std::fs::write(&path, r#"{"phones":[]}"#).unwrap();
+        let mut phones = Phones::load(path.clone());
+        phones.owe_older_goodbyes(false, 0);
+        assert!(!phones.owes_goodbye(0), "no relay identity a phone knows");
+        phones.owe_older_goodbyes(true, 10);
+        assert!(phones.owes_goodbye(10));
+        assert!(!phones.credential_heard_goodbye("anyone"));
+        let mut again = Phones::load(path);
+        again.owe_older_goodbyes(true, 10 + GOODBYE_MS);
+        assert!(!again.owes_goodbye(10 + GOODBYE_MS));
     }
 }

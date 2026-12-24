@@ -4,11 +4,14 @@
 // is invented for the practice screen; nothing names a person, a machine or a
 // path of anyone's.
 
-import type { AgentGroup, AgentLayout } from "../../agentLayout";
+import type { AgentLayoutSnapshot } from "../../generated/snapshot";
+import type { AgentGroupSnapshot } from "../../generated/snapshot";
+import type { BotWeek } from "../../generated/hided-ws";
 import type { AgentScope, AgentTreeScope, ProjectTasksScope } from "../../agentScope";
 import type { PaneMoveIntent } from "../../paneMove";
-import type { AgentRequest, AgentRow, AgentState, AsyncOperation, Checkout, DetailItem, EditorDocumentSnapshot, EditorTabSnapshot, LayoutNode, SnapshotRest, StatusTone, SuggestionsSection, ViewDisplaySnapshot, Workspace } from "../../snapshot";
+import type { AgentRequest, AgentRow, AgentState, AsyncOperation, Checkout, DeskAgent, DeskBot, DeskThreadPage, DetailItem, EditorDocumentSnapshot, EditorTabSnapshot, LayoutNode, SnapshotRest, StatusTone, SuggestionsSection, ViewDisplaySnapshot, Workspace } from "../../snapshot";
 import type { CoreEvent, WorldFrames, WorldSnapshot } from "../world";
+import { blankAgentRow, blankCheckout, blankDevice, blankPane, blankWorkspace, turnOf } from "../../blankRows";
 
 export type PracticeTab = { id: string; name: string | null; root: LayoutNode; focused: string; zoomed: boolean };
 /** A pane, and the agent running in it; a pane with no agent is a plain shell. */
@@ -18,7 +21,7 @@ export type PracticePane = { id: string; agent: AgentRow | null; title: string }
 export type DeskModel = {
   panes: PracticePane[];
   tabs: PracticeTab[];
-  groups: AgentGroup[];
+  groups: AgentGroupSnapshot[];
   selectedGroup: string | null;
   activeTab: string;
   nextId: number;
@@ -35,7 +38,8 @@ export type PracticeDesk = { place: PracticePlace; model: DeskModel };
 /** Every practice project's folder is under this invented root. */
 const ROOT = "/work";
 
-const projectPath = (place: PracticePlace) => `${ROOT}/${place.project}`;
+/** The folder of a project's main checkout on the practice screen. */
+export const projectPath = (place: PracticePlace) => `${ROOT}/${place.project}`;
 /** The id of a desk's one checkout. */
 export const checkoutId = (place: PracticePlace) => `${place.project}:${place.branch}`;
 
@@ -78,7 +82,7 @@ function tabOfPane(model: DeskModel, paneId: string): PracticeTab | undefined {
   return model.tabs.find((tab) => panesOf(tab.root).includes(paneId));
 }
 
-function groupOfTab(model: DeskModel, tabId: string): AgentGroup {
+function groupOfTab(model: DeskModel, tabId: string): AgentGroupSnapshot {
   const group = model.groups.find((row) => row.tabs.includes(tabId));
   if (!group) throw new Error(`Practice tab ${tabId} belongs to no group`);
   return group;
@@ -216,7 +220,7 @@ function movePane(model: DeskModel, intent: PaneMoveIntent): DeskModel | null {
     tabs = tabs.filter((tab) => tab.id !== from.id);
     groups = groups.map((group) => ({ ...group, tabs: group.tabs.filter((tab) => tab !== from.id) }));
   }
-  const done: AsyncOperation = { id: intent.request_id, kind: "pane.move", target_id: "local", scope_id: source.tab_id, phase: "completed", stage: "completed", message: null, retryable: false };
+  const done: AsyncOperation = { id: intent.request_id, kind: "pane.move", target_id: "local", scope_id: source.tab_id, phase: "completed", stage: "completed", message: null, retryable: false, started_at_unix_ms: 0, deadline_at_unix_ms: null };
   return { ...model, tabs, groups, activeTab, nextId, operations: [...model.operations, done] };
 }
 
@@ -262,15 +266,24 @@ const tone = (kind: StatusTone["kind"], read = false): StatusTone => ({ kind, re
  * A row's state as the core states it (`row_state`), for the five ways a row
  * stands in a practice: working, asking (a question or approval), done (a
  * root's unread result), quiet (a finished child or a read result) and look (a
- * finished agent whose View waits to be looked at, which stands in Needs You).
+ * finished agent whose View waits to be looked at, which stands in Unread with
+ * the finished work to read, never in Needs You: operator decision 2026-12-03).
  */
 export function rowState(kind: "working" | "asking" | "done" | "quiet" | "look", root: boolean, since: number, extra: Partial<AgentState> = {}): AgentState {
   const base = { ...workingState(since), root };
-  if (kind === "asking" || kind === "look") {
+  if (kind === "asking") {
     Object.assign(base, {
-      attention: true, needs_you: true, title_emphasized: true, asking: kind === "asking", working: false,
-      chip_tone: tone("warning"), mark_tone: tone("warning"), bucket: "turn", attention_rank: 1, link_rank: 0, search_tone: "attention", subtree: "waiting", link: kind === "asking" ? "question" : "idle",
-      verb: kind === "asking" ? "answer" : "result", session: { group: "needs_you", line: null, unfinished: false }, tree_rank: 0,
+      attention: true, needs_you: true, title_emphasized: true, asking: true, working: false,
+      chip_tone: tone("warning"), mark_tone: tone("warning"), bucket: "turn", attention_rank: 1, link_rank: 0, search_tone: "attention", subtree: "waiting", link: "question",
+      verb: "answer", session: { group: "needs_you", line: null, unfinished: false }, tree_rank: 0,
+    } satisfies Partial<AgentState>);
+  }
+  if (kind === "look") {
+    // An unread result like `done`, drawn with the look mark's colour.
+    Object.assign(base, {
+      attention: true, title_emphasized: root, working: false,
+      chip_tone: tone("warning"), mark_tone: tone("warning"), bucket: "turn", attention_rank: 2, link_rank: 2, search_tone: "done", subtree: "unread", link: "idle",
+      verb: "result", session: { group: "done", line: null, unfinished: false }, tree_rank: 2,
     } satisfies Partial<AgentState>);
   }
   if (kind === "done") {
@@ -295,7 +308,7 @@ export function rowRequest(text: string, summary: string, at: number, from: stri
   return {
     verb: "working", verb_since_unix_ms: at, later_by: null, pull_requests: [], request_summary: summary,
     request: { text, cut: false, images: 0, at_unix_ms: at, sender: from ? { kind: "named", name: from } : { kind: "operator" } },
-    ...extra,
+    recent_turns: [], ...extra,
   };
 }
 
@@ -309,14 +322,13 @@ const UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 
 export function agent({ elapsed, ...spec }: Partial<AgentRow> & Pick<AgentRow, "pane_id" | "identity_label" | "group" | "mark" | "status_code"> & { elapsed: string }): AgentRow {
   const changed = Date.now() - Number(elapsed.slice(0, -1)) * UNIT_MS[elapsed.slice(-1)]!;
   return {
+    ...blankAgentRow(),
+    turn: turnOf(spec.status_code),
     state: workingState(changed),
     id: spec.pane_id,
     agent_kind: "claude",
     // The core draws a row bright exactly while it is in Needs You or Done.
     emphasized: spec.group === "needs_you" || spec.group === "done",
-    unread: false,
-    demand: "none",
-    activity: "idle",
     changed_at_unix_ms: changed,
     device_id: "local",
     device_pane_id: spec.pane_id,
@@ -338,7 +350,7 @@ function rootScope(members: { pane_id: string; place: PracticePlace }[]): AgentS
   return {
     overview_needs_you: 0,
     needs_you_lines: 0,
-    own_groups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" },
+    own_groups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you", desk_reads: "seen", connection_requests: "seen", peer_updates: "seen" },
     has_working: ids.length > 0,
     relations: {},
     listed: ids.map((pane_id, index) => ({ pane_id, device_id: "local", device_label: null, remote: false, index })),
@@ -366,7 +378,7 @@ function rootScope(members: { pane_id: string; place: PracticePlace }[]): AgentS
     tree: tree(ids),
     sidebar_tree: tree(ids),
     global_tree: tree(ids),
-    requests: { rows: [], groups: [], counts: { answer: 0, fix: 0, review: 0, blocked: 0, stopped: 0, result: 0, working: 0, waiting: 0, idle: 0 }, todo: 0, answer: 0 },
+    requests: { rows: [], groups: [], counts: { answer: 0, fix: 0, review: 0, blocked: 0, stopped: 0, result: 0, working: 0, waiting: 0, idle: 0 }, todo: 0, answer: 0 }, connection_requests: [],
   };
 }
 
@@ -413,16 +425,17 @@ function deskCheckout(model: DeskModel, place: PracticePlace, scope: AgentScope,
   const pane = (paneId: string) => {
     const row = model.panes.find((one) => one.id === paneId)!;
     return {
-      id: paneId, device_id: "local", device_pane_id: paneId, engine_label: null, terminal_title: row.agent ? null : row.title, cwd: path, status_code: "idle" as const,
+      ...blankPane(), id: paneId, device_id: "local", device_pane_id: paneId, engine_label: null, terminal_title: row.agent ? null : row.title, cwd: path, status_code: "idle" as const,
       requires_close_confirmation: false, requires_close_status_check: false, identity_label: row.title,
     };
   };
   const tabs = model.tabs.map((tab, index) => ({
     id: tab.id, workspace_id: place.project, checkout_id: id, label: String(index + 1),
-    sidebar: { number: index + 1, manual_name: tab.name, named_by_operator: tab.name !== null },
+    sidebar: { number: index + 1, manual_name: tab.name, named_by_operator: tab.name !== null, focused_pane_id: tab.focused, program: null },
+    agent: null,
     empty: false, delegated: tabIsDelegated(model, tab), panes: panesOf(tab.root).map(pane),
   }));
-  return {
+  return { ...blankCheckout(),
     agent_scope: scope,
     id,
     workspace_id: place.project,
@@ -442,21 +455,21 @@ function deskCheckout(model: DeskModel, place: PracticePlace, scope: AgentScope,
     worktree: {
       path, branch: place.branch, head_sha: "0000000", last_commit_unix_seconds: nowMs / 1000 - 600, is_main: true, missing: false, dirty: false,
       changed_file_count: 0, merged: false, behind_upstream: null, pane_count: model.panes.length,
-      deletion_gate: { blocked: null, warnings: [], pane_count: model.panes.length, can_delete_branch: true, branch_loss: null, discard: null },
+      deletion_gate: { blocked: null, warnings: [], pane_count: model.panes.length, can_delete_branch: true, branch_loss: null, discard: null }, lock_reason: null, ignored_repositories: [], ignored_scan_unavailable: null, last_commit_subject: null, nested: false, upstream_state: "", created_at_unix_ms: null, unavailable_reason: null, last_fetch_at_unix_ms: null, measured_at_unix_ms: null, agent_line: { agents: [], uninstrumented_reason: null, uninstrumented_label: null, uninstrumented_code: null }, disk: { measured_at_unix_ms: null, path: null, total_bytes: null, largest_child_name: null, largest_child_bytes: null, unavailable_reason: null }, pull_request: null, github: { failure_category: null, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unread_queries: [], host: null }, open_error: null, base_branch: null, ahead: 0, behind: 0, added_lines: 0, removed_lines: 0, unpushed: null,
     },
     pull_request: null,
-    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs },
+    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs, unread_queries: [], host: null },
     tabs,
     active_tab_id: model.activeTab,
     // A tab holding only delegated children stays off the strip; the sidebar still reaches it.
-    strip: tabs.filter((tab) => !tab.delegated).map((tab) => ({ id: `strip:${tab.id}`, kind: "engine", source_id: tab.id, label: tab.sidebar.manual_name ?? `Tab ${tab.sidebar.number}`, preview: false })),
+    strip: tabs.filter((tab) => !tab.delegated).map((tab) => ({ id: `strip:${tab.id}`, kind: "engine", source_id: tab.id, label: tab.sidebar.manual_name ?? `Tab ${tab.sidebar.number}`, preview: false, agent_identity: null })),
     next_tab_label: String(model.tabs.length + 1),
-    agent_groups: { selected: model.selectedGroup, groups: model.groups, drafts: [] },
+    agent_groups: { selected: model.selectedGroup, groups: model.groups, drafts: [], start_receipts: [] },
   };
 }
 
 function project(place: PracticePlace, checkouts: Checkout[], scope: AgentScope): Workspace {
-  return {
+  return { ...blankWorkspace(),
     agent_scope: scope,
     label: place.label,
     path: projectPath(place),
@@ -498,17 +511,17 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
   const main = frontProject.checkouts[0]!;
   const shown = model.groups.find((row) => row.id === model.selectedGroup)?.tabs ?? [];
   const groupFront = shown.includes(model.activeTab) ? model.activeTab : (shown[0] ?? null);
-  const agentLayout: AgentLayout = {
-    root: { area: { id: "a1", active: groupFront, displays: shown.map((id) => ({ id })) } },
+  const agentLayout: AgentLayoutSnapshot = {
+    root: { area: { id: "a1", active: groupFront, displays: shown.map((id) => ({ id, focused: 0 })) } },
     active_area: "a1", display_count: shown.length, limits: { areas: 6, depth: 3, displays: 64 }, canvases: {},
-    group_id: model.selectedGroup, groups: model.groups, drafts: [], can_undo_group: false,
+    group_id: model.selectedGroup, groups: model.groups, drafts: [], can_undo_group: false, start_receipts: [], waiting: 0,
   };
   const focused = focusedPane(model);
   const rest: SnapshotRest = {
     navigator: {
       siblings_shown: 5,
       agent_scope: scope,
-      devices: [{ agent_scope: scope, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
+      devices: [{ ...blankDevice(), agent_scope: scope, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
       workspaces,
       agents,
       focused_workspace_id: front,
@@ -516,26 +529,25 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
       focused_device_id: "local",
       sleeping_sessions: [],
       inactive_projects: [],
-      no_agent_projects: [],
     },
     ui_state: {
       left_sidebar_visible: true,
       collapsed_workspace_ids: [],
       session_collapsed_checkout_ids: [],
-      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: false })),
+      workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: false, primary_checkout_id: null })),
       sidebar_lens: "projects",
       sidebar_width: 280,
       device_rail_visible: false,
     },
-    focused: { pane_id: focused },
+    focused: { pane_id: focused, surface: "terminal" },
     status: { async_operations: desks.flatMap((desk) => desk.model.operations) },
     pane_layouts: desks.flatMap((desk) => desk.model.tabs.map((tab) => ({ workspace_id: desk.place.project, tab_id: tab.id, focused_pane_id: tab.focused, zoomed: tab.zoomed, root: tab.root }))),
     workspace_view: {
-      device_id: "local", path: main.path, open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+      device_id: "local", path: main.path, open: false, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
       layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", display_count: 0, limits: { areas: 4, depth: 3, displays: 32 } },
-      agent_layout: agentLayout,
+      agent_layout: agentLayout, resumed: false, pair_mode: { on: false },
     },
-    terminal: { headers: Object.fromEntries(agents.map((row) => [row.pane_id, { working: true, notice: null, band: null }])) },
+    terminal: { headers: Object.fromEntries(agents.map((row) => [row.pane_id, { working: true, notice: null, band: null, progress: null }])) },
   };
   return { rest, agents, focused, usage: null };
 }
@@ -588,7 +600,7 @@ export function withViewedFile(view: WorldView, file: ViewedFile): WorldView {
 export function viewedFileFrames(file: ViewedFile): Pick<WorldFrames, "editor" | "documents"> {
   const tab: EditorTabSnapshot = { id: VIEWED_FILE_TAB, device_id: "local", workspace_id: file.workspaceId, checkout_id: file.checkoutId, path: file.path, label: file.label, kind: "file", diff_committed: null, markdown_live: true, wrap: false, dirty: false, preview: true };
   const document: EditorDocumentSnapshot = { path: file.path, language: "markdown", document_kind: "markdown", contents_utf8: file.contents, revision: "sha256:0", dirty: false, readonly_reason: null, conflict: null, save: null };
-  return { editor: { tabs: [tab], active_tab_id: VIEWED_FILE_TAB }, documents: { [VIEWED_FILE_TAB]: document } };
+  return { editor: { tabs: [tab], active_tab_id: VIEWED_FILE_TAB, document: null, archive_detail: null, opening: [] }, documents: { [VIEWED_FILE_TAB]: document } };
 }
 
 /** The id of the card tab a world draws `index`-th on the desk. */
@@ -635,17 +647,20 @@ export function withLineage(rest: SnapshotRest, parent: string, children: readon
 
 /**
  * Every agent scope in `rest` with `count` of its agents, one by default,
- * counted where their rows stand as the core counts them: Seen at rest, or
- * waiting on the operator in Needs You. The kit counts every agent as working.
+ * counted where their rows stand as the core counts them: Seen at rest,
+ * waiting on the operator in Needs You, or to read in Unread with the look
+ * mark (a View waiting to be looked at). The kit counts every agent as working.
  */
-export function counted(rest: SnapshotRest, as: "seen" | "needs_you", count = 1): SnapshotRest {
+export function counted(rest: SnapshotRest, as: "seen" | "needs_you" | "done", count = 1): SnapshotRest {
   const asks = as === "needs_you" ? count : 0;
+  const reads = as === "done" ? count : 0;
+  const bucket = as === "seen" ? "resting" : "turn";
   const scope = (one: AgentScope): AgentScope => ({
     ...one,
     overview_needs_you: one.overview_needs_you + asks, needs_you_lines: one.needs_you_lines + asks, has_working: one.groups.working > count,
     groups: { ...one.groups, [as]: one.groups[as] + count, working: one.groups.working - count },
-    marks: { ...one.marks, turn: one.marks.turn + asks, going: one.marks.going - count },
-    buckets: { ...one.buckets, [asks ? "turn" : "resting"]: one.buckets[asks ? "turn" : "resting"] + count, working: one.buckets.working - count },
+    marks: { ...one.marks, turn: one.marks.turn + asks, unread: one.marks.unread + reads, going: one.marks.going - count },
+    buckets: { ...one.buckets, [bucket]: one.buckets[bucket] + count, working: one.buckets.working - count },
     turns: { ...one.turns, question: one.turns.question + asks },
     tree: { ...one.tree, needs_you: one.tree.needs_you || asks > 0 },
     sidebar_tree: { ...one.sidebar_tree, needs_you: one.sidebar_tree.needs_you || asks > 0 },
@@ -657,7 +672,7 @@ export function counted(rest: SnapshotRest, as: "seen" | "needs_you", count = 1)
       ...checkout,
       agent_summary: checkout.agent_summary && {
         ...checkout.agent_summary, [as]: checkout.agent_summary[as] + count, working: checkout.agent_summary.working - count,
-        marks: { ...checkout.agent_summary.marks, turn: checkout.agent_summary.marks.turn + asks, going: checkout.agent_summary.marks.going - count },
+        marks: { ...checkout.agent_summary.marks, turn: checkout.agent_summary.marks.turn + asks, unread: checkout.agent_summary.marks.unread + reads, going: checkout.agent_summary.marks.going - count },
       },
     })),
   }));
@@ -678,7 +693,33 @@ export function hideAiOn(workspaceId: string): SuggestionsSection {
     project: {
       workspace_id: workspaceId, loading: false, unavailable: null, enabled: true, intro_seen: true, status: "idle", ai: "ready", github: "connected",
       settings: { suggestions_enabled: true, quantity: "normal", apply_mode: "confirm", signals: [], dismissed: [] },
-      rows: [], counts: { suggestions: 0, rail: 0 },
+      rows: [], counts: { suggestions: 0, rail: 0 }, global: null,
     },
+  };
+}
+
+// --- Hide Bot ----------------------------------------------------------------------------------
+
+/** The agent every practice bot answers with, ready and signed in. */
+export const BOT_SELECTION = { agent: "claude" as const, model: null, effort: null };
+export const BOT_AGENT: DeskAgent = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude", models: [], efforts: [] };
+
+/** A bot as the core lists it, answering with Claude Code by its settings; `part` gives its look, start folder and counts. */
+export function deskBot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
+  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: BOT_SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6, ...part };
+}
+
+/** What every page of a bot's thread carries besides its row, head and items: the agent it answers with, and nothing queued or recorded. */
+export const THREAD_PAGE = {
+  agent: "claude", model: null, effort: null, profile: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, records: [], gone_threads: [],
+} as const satisfies Partial<DeskThreadPage>;
+
+/** A bot's last seven days as the core counts them, a little each day, so 개요's week line reads as it does for a bot at work. */
+export function botWeek(bot: string, nowMs: number): BotWeek {
+  const day = 24 * 60 * 60_000;
+  const days = [0.2, 0, 0.3, 0.1, 0, 0.2, 0.4].map((share, at) => ({ date: new Date(nowMs - (6 - at) * day).toISOString().slice(0, 10), micro_usd: Math.round(share * 1_000_000) }));
+  return {
+    bot, micro_usd: 1_200_000, tokens: 260_000, days, models: [], models_more: 0, projects: [], projects_more: 0, costly: [],
+    threads: 4, replies: 5, sessions: 3, worked_ms: 25 * 60_000, missions: 0, missions_ended: 0, unpriced_agents: [], partial: false, waiting: false, stale: false, limited: false,
   };
 }

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 hide-screen-rules = { path = "../hide-screen-rules" }
+schemars = { version = "=1.2.3", features = ["preserve_order"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 toml = "=1.1.4"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
@@ -15,4 +16,4 @@ serde = { version = "=1.0.229", features = ["derive"] }
 toml = "=1.1.4"
 
 [dev-dependencies]
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"

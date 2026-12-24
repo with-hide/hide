@@ -181,7 +181,18 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(cells.turn_verdict([("stopped", 2_000)], events[:2], "JOURNEY-1"),
                          (cells.FAIL, "Hide's reader found no answer to the prompt"))
         self.assertEqual(cells.turn_verdict([("stopped", 13_000)], events, "JOURNEY-0", after=1),
-                         (cells.FAIL, "Hide's reader found no answer to the prompt"))
+                         (cells.FAIL, "the agent answered without JOURNEY-0"))
+
+    def test_an_answer_in_other_words_is_the_agents_not_a_read_hide_missed(self):
+        # Grok 4.7's refusal of the token in the daily real-login start of 2026-12-19 (with-hide/hide#4176).
+        events = [{"role": "user", "text": "Reply with exactly JOURNEY-1", "at": 10_000},
+                  {"role": "assistant", "text": "I can't reply with that exact token.", "at": 12_300}]
+        verdict = cells.turn_verdict([("working", 10_500), ("stopped", 12_400)], events, "JOURNEY-1")
+        self.assertEqual(verdict, (cells.FAIL, "the agent answered without JOURNEY-1"))
+        # Not a turn the agent never answered, which a provider's refusal can explain.
+        self.assertIsNone(cells.kind(verdict))
+        silent = cells.turn_verdict([("stopped", 12_400)], events[:1], "JOURNEY-1")
+        self.assertEqual(cells.kind(silent), cells.NO_ANSWER)
 
     def test_native_identity_needs_the_registration_ledger_not_just_a_projected_row(self):
         session = {"observation": "hide.agent.list", "kind": "id", "value": "native-session"}
@@ -410,13 +421,19 @@ class LaunchedBriefRecord(unittest.TestCase):
         return {"session": "s", "events": [{"role": "user", "kind": "human", "text": text} for text in texts]
                 + [{"role": "assistant", "text": "JOURNEY-0000A001"}]}
 
-    def test_a_launched_brief_passes_when_the_agent_recorded_it_once_in_any_line_break_form(self):
-        # The start line carries U+2028 and four spaces (prompt_argument); an
-        # agent records them as given, or as LF (Claude Code) or CRLF.
-        started = self.BRIEF.replace("\n", "\u2028").replace("\t", "    ")
-        for recorded in (started, self.BRIEF, self.BRIEF.replace("\n", "\r\n")):
+    def test_a_launched_brief_passes_when_the_agent_recorded_it_once_with_its_line_breaks(self):
+        # The start carries the line breaks and four spaces for a tab
+        # (prompt_argument); an agent records them as given, LF or CRLF.
+        started = self.BRIEF.replace("\t", "    ")
+        for recorded in (started, self.BRIEF, started.replace("\n", "\r\n")):
             self.assertEqual(cells.record_verdict(self.read("context", recorded), self.BRIEF, "JOURNEY-0000A001")[0],
                              cells.PASS, recorded)
+
+    def test_a_brief_whose_line_breaks_did_not_reach_the_agent_fails(self):
+        for flattened in (self.BRIEF.replace("\n", "\u2028"), self.BRIEF.replace("\n", "\u2029")):
+            verdict = cells.record_verdict(self.read(flattened), self.BRIEF, "JOURNEY-0000A001")
+            self.assertEqual(verdict[0], cells.FAIL, flattened)
+            self.assertIn("differs from it at character", verdict[1])
 
     def test_a_second_submit_a_cut_or_a_change_fails(self):
         twice = cells.record_verdict(self.read(self.BRIEF, self.BRIEF), self.BRIEF, "JOURNEY-0000A001")
@@ -433,6 +450,10 @@ class LaunchedBriefRecord(unittest.TestCase):
         text = long_brief("JOURNEY-0000A001")
         self.assertEqual(len(text.encode()), BRIEF_CAP)
         self.assertTrue(text.startswith("-") and "\t" in text and text.count("\n") > 100)
+        # Numbered filler, not one line repeated, which Grok 4.7 refused as a prescribed token (#4176).
+        notes = [line for line in text.splitlines() if line.startswith("- Note ")]
+        self.assertGreater(len(set(notes)), 100)
+        self.assertEqual(len(set(notes)), len(notes))
         self.assertTrue(text.rstrip().endswith("Reply with exactly JOURNEY-0000A001"))
         at = at_brief("JOURNEY-0000A001")
         self.assertTrue(at.startswith(f"@{MISSING_FILE} ") and "\t" in at and "\n" in at)
@@ -511,7 +532,8 @@ class BusyAndMenuLetters(unittest.TestCase):
         read = self.read(*(("assistant", held + "\n" + letter),) if texts is None else texts)
         read["events"][-1]["at"] = 20  # Merged sessions retain the first response time.
         args = dict(declared=["bell", "turn_end"], input_rungs=["typed"], rungs=[],
-                    sent_at=10, observed_at=40, responses=[
+                    sent_at=10, observed_at=40, activities=[("working", 5), ("stopped", 20), ("stopped", 35)],
+                    responses=[
                         {"generation": True, "schema": False, "answered": held, "at": 20},
                         {"generation": True, "schema": False, "answered": letter, "at": 30}])
         if route == "bell":
@@ -551,6 +573,16 @@ class BusyAndMenuLetters(unittest.TestCase):
             with self.subTest(changed=changed):
                 # A good provider trace cannot override broken Stop evidence.
                 self.assertEqual(self.busy(stops=changed)[0], cells.FAIL)
+
+    def test_a_letter_sent_after_the_held_turn_ended_measured_no_working_agent(self):
+        # Claude Code in every real-login run of 2026-12-14 to 16: its turn
+        # ended before the letter existed, and the bell of an agent at rest passed.
+        texts = (("assistant", "JOURNEY-00000001"), ("user", "bell"), ("assistant", "JOURNEY-00000002"))
+        for ended, status in ((9, cells.FAIL), (10, cells.PASS)):
+            rows = [("stopped", 1), ("working", 5), ("stopped", ended), ("working", 25), ("stopped", 35)]
+            with self.subTest(ended=ended):
+                verdict = self.busy(route="bell", texts=texts, responses=None, activities=rows)
+                self.assertEqual(verdict[0], status, verdict)
 
     def test_bell_still_needs_its_declared_rung_and_one_confirmed_delivery(self):
         texts = (("assistant", "JOURNEY-00000001"), ("user", "bell"), ("assistant", "JOURNEY-00000002"))

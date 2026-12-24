@@ -1,0 +1,26 @@
+{
+  "device_seed": "0707070707070707070707070707070707070707070707070707070707070707",
+  "device_key": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+  "noise_key": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+  "room": "_oEsEvOrTOasXbaaw1L5BssbEe9D-zPiUu9_9VImOIk",
+  "code": "EREREREREREREREREREREQ",
+  "key": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "invite": "hb1-eyJ2IjoxLCJkZXZpY2Vfa2V5IjoiNmtwc1ktS2NVZ3EtOVZCN0V5N0YtWlZIZHE2LXZudVNRaDdxYVJSRzBpdyIsIm5vaXNlX2tleSI6IkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWsiLCJyb29tIjoiX29Fc0V2T3JUT2FzWGJhYXcxTDVCc3NiRWU5RC16UGlVdTlfOVZJbU9JayIsImNvZGUiOiJFUkVSRVJFUkVSRVJFUkVSRVJFUkVRIn0",
+  "client": {
+    "join": "{\"client_kind\":\"bot\",\"v\":1,\"code\":\"EREREREREREREREREREREQ\",\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+    "list_bots": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"list\"}}",
+    "list_threads": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"list\",\"bot\":\"hide\",\"limit\":20}}",
+    "send": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"send\",\"bot\":\"hide\",\"body\":\"Summarize this week's notes\",\"intent\":\"k-send-1\"}}",
+    "read": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"read\",\"thread\":7,\"after\":3,\"wait\":true}}",
+    "reply": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"reply\",\"thread\":7,\"body\":\"Looks good\",\"intent\":\"k-reply-1\"}}",
+    "status": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"status\"}}",
+    "leave": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"leave\"}}"
+  },
+  "server": {
+    "answer_connected": "{\"type\":\"answer\",\"value\":{\"id\":\"00000000000000c1\",\"mode\":{\"bot\":\"hide\",\"kind\":\"bot\"},\"name\":\"Muse\",\"state\":\"connected\"}}",
+    "error": "{\"type\":\"error\",\"code\":\"access_bot_off\",\"message\":\"Hide Bot is off on this machine; ask the operator to turn it on in Settings > Bots, then run the same command again\"}",
+    "refused_unauthorized": "{\"type\":\"refused\",\"reason\":\"unauthorized\"}",
+    "refused_busy": "{\"type\":\"refused\",\"reason\":\"busy\"}",
+    "refused_invalid": "{\"type\":\"refused\",\"reason\":\"invalid_request\"}"
+  }
+}

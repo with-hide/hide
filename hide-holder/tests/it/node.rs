@@ -23,7 +23,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hide_holder_protocol::record::{self, EndReason, Identity, PaneRecord, Phase, RECORD_FORMAT};
+use hide_holder_protocol::record::{
+    self, EndReason, Identity, Liveness, PaneRecord, Phase, RECORD_FORMAT,
+};
 use hide_holder_protocol::{Answer, Size};
 use hide_kit::layout;
 use hide_kit::panes::{StartRequest, Started};
@@ -51,6 +53,7 @@ use crate::support::{
 
 pub(crate) mod ownership;
 pub(crate) mod pane_path;
+mod relink;
 mod renewal;
 mod rules_recovery;
 mod transport_ownership;
@@ -60,8 +63,9 @@ const NODE_HOME: &str = "HIDE_HOLDER_TEST_NODE_HOME";
 const NODE_STATE: &str = "HIDE_HOLDER_TEST_NODE_STATE";
 const NODE_READY: &str = "HIDE_HOLDER_TEST_NODE_READY";
 
-/// The panes the killed node starts: one more than a node attaches, one
-/// that prints while no node is there, and one that ends then.
+/// The panes the killed node starts: as many shells as a node attaches,
+/// one that prints while no node is there, and one that ends then, so the
+/// next node finds one more running than it could attach.
 const SHELLS: usize = hide_node_link::terminal::MAX_ATTACHED_PANES;
 const PRINTS: &str = "a-print";
 const ENDS: &str = "a-end";
@@ -456,7 +460,7 @@ impl Drop for Folder {
                 continue;
             };
             if let Some(holder) = record.holder
-                && holder.runs()
+                && holder.judge() == Liveness::Runs
             {
                 let _ = hide_platform::process::kill_tree(holder.pid);
             }
@@ -571,7 +575,7 @@ fn a_started_pane_shows_its_first_full_screen_takes_input_and_converges() {
         .unwrap();
     assert_eq!(ended.phase, Phase::Ended);
     assert_eq!(ended.end.map(|end| end.reason), Some(EndReason::Terminated));
-    assert!(!holder.runs());
+    assert!(holder.judge() == Liveness::Gone);
 }
 
 /// The saved layout, or a newly drawn pane, can attach before its holder's
@@ -880,7 +884,9 @@ fn cancelled_dead_holders_stay_closed_on_the_next_owner() {
         let mut abandoned = folder.record(pane);
         let holder = abandoned.holder.unwrap();
         hide_platform::process::kill_tree(holder.pid).unwrap();
-        wait_until("the test holder to exit", || !holder.runs());
+        wait_until("the test holder to exit", || {
+            holder.judge() == Liveness::Gone
+        });
         // Model the durable record left when its final write never arrives.
         abandoned.phase = phase;
         abandoned.end = (phase == Phase::Ended).then(|| {
@@ -972,6 +978,8 @@ fn completed_panes_from_another_boot_stay_closed() {
     node.holders().recover(node.owner(), &node.service);
     let recovered = node.holders().recovered(Duration::from_secs(5)).unwrap();
     assert_eq!(recovered.closed, vec!["p0", "p1", "p2"]);
+    let exited: Vec<_> = recovered.exited.iter().map(|pane| &pane.pane).collect();
+    assert_eq!(exited, ["p0", "p2"], "a node's own close is told apart");
     assert!(recovered.ended.is_empty(), "{recovered:?}");
     assert!(recovered.recoverable.is_empty(), "{recovered:?}");
     assert!(recovered.present.is_empty(), "{recovered:?}");
@@ -1094,12 +1102,16 @@ pub fn node_role() {
 }
 
 /// B5 and B7: a node killed outright leaves its holders running; the next
-/// node finds them by their records, attaches the first 64 by name at the
-/// screen each holds now (output while no node was there included), keeps
-/// the 65th running unattached, and reports the pane that ended meanwhile
-/// with its recorded reason. The programs are the processes they were.
+/// node finds them by their records, follows every one and attaches only
+/// the panes whose screens are asked for. One asked before the node said
+/// which holders run, as the core asks for the panes of its saved layout,
+/// attaches once its holder is found, though more run than the attach cap
+/// holds; one asked later draws the screen its holder kept, output while
+/// no node was there included. The rest run on unattached, the pane that
+/// ended meanwhile is reported with its recorded reason, and the programs
+/// are the processes they were.
 #[test]
-fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
+fn a_node_killed_outright_finds_its_holders_again_and_attaches_only_the_panes_asked_for() {
     let folder = Folder::new();
     let ready = folder.home.path().join("node-ready");
     let pids = folder.home.path().join("pids");
@@ -1148,39 +1160,51 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
     let next = Node::start(folder.home.path(), &folder.state);
     let told = Arc::new(Told::default());
     next.holders().watch_facts(told.sink());
+    // The last pane by name: a node that attached every pane it found would
+    // have filled the attach cap before reaching it.
+    let asked = format!("p{:02}", SHELLS - 1);
+    next.service.control(TerminalControl::Attach {
+        pane: asked.clone(),
+        size: None,
+        manual: false,
+    });
     let recovered = next.holders().recover(next.owner(), &next.service);
     assert!(recovered.complete, "{recovered:?}");
     let mut expected: Vec<String> = panes.iter().filter(|pane| *pane != ENDS).cloned().collect();
     expected.sort();
-    let kept = expected.split_off(hide_node_link::terminal::MAX_ATTACHED_PANES);
-    assert_eq!(recovered.attached, expected);
-    assert_eq!(recovered.kept, kept);
-    // The pane past the attach cap, whose screen nobody holds, is followed
-    // as the others are.
-    told.wait(&kept[0], "its facts", |_| true);
+    assert_eq!(recovered.running, expected);
     assert_eq!(
         recovered.ended,
         vec![(ENDS.to_owned(), Some(EndReason::ProgramExited))]
     );
+    // What the core brings an agent's pane back by (with-hide/hide#3901).
+    let found = next.holders().recovered(Duration::from_secs(5)).unwrap();
+    assert_eq!(found.closed, [ENDS]);
+    let record = folder.record(ENDS);
+    assert_eq!(found.exited.len(), 1, "{found:?}");
+    assert_eq!(found.exited[0].pane, ENDS);
+    assert_eq!(found.exited[0].incarnation, record.incarnation);
     let ended = next.reports.wait_state(ENDS, "ended");
     assert_eq!(ended.exit_category.as_deref(), Some("program_exited"));
     assert_eq!(next.reports.states(ENDS), ["ended"], "reported once");
 
-    for pane in &recovered.attached {
-        next.screens.first_full(pane);
-    }
+    next.screens.first_full(&asked);
     let recover_took = recovered_at.elapsed();
-    next.screens.wait_full(PRINTS, WHILE_AWAY);
-    for pane in &kept {
-        let limited = next.reports.wait_state(pane, "unavailable");
-        assert_eq!(limited.exit_category.as_deref(), Some("attach_limit"));
-        assert!(!next.screens.drew(pane), "{pane} past the cap was attached");
-        let (holder, _) = before[pane];
+    for pane in &expected {
+        told.wait(pane, "its facts", |_| true);
+    }
+    for pane in expected.iter().filter(|pane| **pane != asked) {
         assert!(
-            holder.unwrap().runs(),
-            "{pane} past the cap stopped running"
+            !next.screens.drew(pane),
+            "{pane} was attached though no screen asked for it"
         );
     }
+    next.service.control(TerminalControl::Attach {
+        pane: PRINTS.to_owned(),
+        size: None,
+        manual: false,
+    });
+    next.screens.wait_full(PRINTS, WHILE_AWAY);
     for pane in panes.iter().filter(|pane| *pane != ENDS) {
         let record = folder.record(pane);
         assert_eq!(
@@ -1188,10 +1212,10 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
             before[pane],
             "{pane}'s holder or program changed"
         );
-        assert!(record.holder.unwrap().runs());
+        assert!(record.holder.unwrap().judge() == Liveness::Runs);
     }
     println!(
-        "{} panes: started and attached in {:?}, found again and 64 drawn in {:?}",
+        "{} panes: started and attached in {:?}, found again and the asked pane drawn in {:?}",
         panes.len(),
         start_took,
         recover_took
@@ -1203,7 +1227,7 @@ struct EndsHolder(Identity);
 
 impl Drop for EndsHolder {
     fn drop(&mut self) {
-        if self.0.runs() {
+        if self.0.judge() == Liveness::Runs {
             let _ = hide_platform::process::kill_tree(self.0.pid);
         }
     }
@@ -1228,16 +1252,18 @@ fn a_holder_whose_record_was_deleted_runs_on_until_its_shell_ends() {
     let recovered = next.holders().recover(next.owner(), &next.service);
     assert!(recovered.complete, "{recovered:?}");
     assert!(
-        recovered.attached.is_empty() && recovered.ended.is_empty(),
+        recovered.running.is_empty() && recovered.ended.is_empty(),
         "the next node knows nothing of the pane: {recovered:?}"
     );
     assert!(
-        holder.0.runs(),
+        holder.0.judge() == Liveness::Runs,
         "the next node ended a holder it holds no record of"
     );
 
     hide_platform::process::kill_tree(program.pid).unwrap();
-    wait_until("the holder to end with its shell", || !holder.0.runs());
+    wait_until("the holder to end with its shell", || {
+        holder.0.judge() == Liveness::Gone
+    });
 }
 
 /// B9: a bad first message leaves the node's connection alone; a second
@@ -1357,12 +1383,21 @@ fn a_node_works_a_holder_of_the_oldest_version_it_supports() {
     let logged = || std::fs::read_to_string(&log).unwrap_or_default();
     wait_until("the fixture to listen", || logged().contains("listening"));
     fixture_record(&folder, "f1", 1, fixture.0.id(), "v1-fixture");
+    // A bot's room of this build beside it changes nothing of that.
+    let house = crate::rooms::House::new(folder.home.path(), &folder.state);
+    let room = house.start(&[]).room;
 
     let node = Node::start(folder.home.path(), &folder.state);
     let told = Arc::new(Told::default());
     node.holders().watch_facts(told.sink());
     let recovered = node.holders().recover(node.owner(), &node.service);
-    assert_eq!(recovered.attached, vec!["f1".to_owned()], "{recovered:?}");
+    assert_eq!(recovered.running, vec!["f1".to_owned()], "{recovered:?}");
+    assert_eq!(house.found(), [(room, true)]);
+    node.service.control(TerminalControl::Attach {
+        pane: "f1".to_owned(),
+        size: None,
+        manual: false,
+    });
     node.screens.wait_full("f1", fixture_v1::SCREEN_TEXT);
     // A version 1 holder built before watches refuses the watch opening,
     // the one opening a node tries that such a holder does not know, and
@@ -1388,6 +1423,11 @@ fn a_node_works_a_holder_of_the_oldest_version_it_supports() {
     let before = redraws();
     node.service.redraw("f1");
     wait_until("the redraw", || redraws() > before);
+    assert!(matches!(
+        node.holders().read_with_screen("f1", 10, HANG_LIMIT),
+        Err(hide_holder_protocol::OpenError::Refused(closed))
+            if closed.reason == hide_holder_protocol::CloseReason::HelloInvalid
+    ));
     match node.holders().read("f1", 10).unwrap() {
         Answer::Text { text, .. } => assert_eq!(text, fixture_v1::READ_TEXT),
         other => panic!("a read answered {other:?}"),
@@ -1572,7 +1612,7 @@ fn a_holder_older_than_the_oldest_supported_is_reported_and_left_running() {
         vec!["o1".to_owned()],
         "{recovered:?}"
     );
-    assert!(recovered.attached.is_empty());
+    assert!(recovered.running.is_empty());
     let reported = node.reports.wait_state("o1", "unsupported");
     assert_eq!(
         reported.exit_category.as_deref(),
@@ -1756,7 +1796,9 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
     let home = Home::new();
     let mut burst = b"\x1b]11;?\x07".repeat(6000);
     burst.extend_from_slice(b"asked");
-    let script = crate::support::Script::new(&home, vec![b"ready".to_vec(), burst]);
+    // The first question's answer waits from before the burst, so the burst's
+    // refusals are one run (`queues::first_question`).
+    let script = crate::support::Script::new(&home, vec![crate::queues::first_question(), burst]);
     let release: OsString = home.path().join("release").into();
     let holder = script.start_with(&home, &[(crate::support::HOLD_WRITES, &release)]);
     let transport = open_holder("q1", &holder.socket, None).unwrap();
@@ -1771,6 +1813,24 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
             }
         }
     });
+    let mut text = Vec::new();
+    let mut drawn_until = |needle: &str| {
+        let deadline = Instant::now() + HANG_LIMIT;
+        while !text_of(&text).contains(needle) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match frames
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("{needle:?} was never drawn"))
+            {
+                SessionEvent::Frame { bytes, .. } => text.extend_from_slice(&bytes),
+                SessionEvent::Clipboard { .. } => {}
+                SessionEvent::Ended { category, message } => {
+                    panic!("the session ended ({category}): {message}")
+                }
+            }
+        }
+    };
+    drawn_until("ready");
     script.go(1);
     let refused = wait_diagnostic("pane_holder.answers_refused", |record| {
         record["pane_id"] == "q1"
@@ -1782,19 +1842,115 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
     );
     // The session read past the notice: the burst's end is drawn, and the
     // session did not end.
-    let mut text = Vec::new();
-    let deadline = Instant::now() + HANG_LIMIT;
-    while !text_of(&text).contains("asked") {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match frames
-            .recv_timeout(left)
-            .expect("the burst's end was never drawn")
-        {
-            SessionEvent::Frame { bytes, .. } => text.extend_from_slice(&bytes),
-            SessionEvent::Clipboard { .. } => {}
-            SessionEvent::Ended { category, message } => {
-                panic!("the session ended ({category}): {message}")
-            }
+    drawn_until("asked");
+}
+
+/// An unattached pane whose program exits on its own is still told to
+/// `Holders::watch_ends` once (through its facts watch), and an attached pane
+/// whose screen and facts watch both hear `ProgramExited` is still told once
+/// while its screen reports `ended` / `program_exited`.
+#[test]
+fn an_unattached_pane_whose_program_exits_is_told_ended_once_and_an_attached_one_is_told_once() {
+    let folder = Folder::new();
+    let node = Node::start(folder.home.path(), &folder.state);
+    let told_facts = Arc::new(Told::default());
+    node.holders().watch_facts(told_facts.sink());
+
+    let ended = Arc::new((Mutex::new(Vec::<String>::new()), Condvar::new()));
+    node.holders().watch_ends(Arc::new({
+        let ended = Arc::clone(&ended);
+        move |pane: &str| {
+            let (list, changed) = &*ended;
+            list.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(pane.to_owned());
+            changed.notify_all();
         }
-    }
+    }));
+
+    let wait_ended = |pane: &str| {
+        let (list, changed) = &*ended;
+        let deadline = Instant::now() + HANG_LIMIT;
+        let mut guard = list.lock().unwrap_or_else(PoisonError::into_inner);
+        while !guard.iter().any(|seen| seen == pane) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "watch_ends never heard {pane}: {guard:?}");
+            guard = changed
+                .wait_timeout(guard, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    };
+
+    let go_unattached = folder.home.path().join("go-unattached");
+    let go_attached = folder.home.path().join("go-attached");
+    let pids = folder.home.path().join("pids");
+    let make = |pane: &str, go: &Path| {
+        request(
+            folder.home.path(),
+            pane,
+            role_program("exit_when_told"),
+            vec![
+                (ROLE.into(), "exit_when_told".into()),
+                (GO.into(), go.as_os_str().to_owned()),
+                (PIDS_FILE.into(), pids.as_os_str().to_owned()),
+            ],
+        )
+    };
+
+    node.start_pane(&make("unattached", &go_unattached));
+    node.start_pane(&make("attached", &go_attached));
+    node.screens.first_full("unattached");
+    node.screens.first_full("attached");
+    told_facts.wait("unattached", "initial facts", |_| true);
+    told_facts.wait("attached", "initial facts", |_| true);
+
+    // Detach the first pane's screen while its facts watch stays open.
+    node.service.control(TerminalControl::Release {
+        pane: "unattached".to_owned(),
+        message: "released for unattached exit test".to_owned(),
+    });
+    node.reports.wait_state("unattached", "released");
+    wait_until("only the attached pane keeps a screen", || {
+        node.service.attached() == 1
+    });
+
+    // Exit the unattached pane's program: watch_ends must hear it.
+    std::fs::write(&go_unattached, b"go").unwrap();
+    wait_ended("unattached");
+    wait_until("unattached holder finishes", || {
+        let record = folder.record("unattached");
+        record.phase == Phase::Ended
+            && record.end.as_ref().map(|end| end.reason) == Some(EndReason::ProgramExited)
+            && record
+                .holder
+                .is_some_and(|holder| holder.judge() == Liveness::Gone)
+    });
+
+    // Exit the attached pane's program: both screen and watch hear ProgramExited,
+    // screen still reports ended/program_exited, and watch_ends hears it once.
+    std::fs::write(&go_attached, b"go").unwrap();
+    wait_ended("attached");
+    let report = node.reports.wait_state("attached", "ended");
+    assert_eq!(report.exit_category.as_deref(), Some("program_exited"));
+    wait_until("attached holder and watch finish", || {
+        let record = folder.record("attached");
+        let gone = record.phase == Phase::Ended
+            && record.end.as_ref().map(|end| end.reason) == Some(EndReason::ProgramExited)
+            && record
+                .holder
+                .is_some_and(|holder| holder.judge() == Liveness::Gone);
+        let watch_done = matches!(
+            node.holders().set_rules("attached", None),
+            Err(HolderError::NoPane { .. })
+        );
+        gone && watch_done
+    });
+
+    let list = ended.0.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(
+        *list,
+        vec!["unattached".to_owned(), "attached".to_owned()],
+        "each exited pane must be told once"
+    );
 }

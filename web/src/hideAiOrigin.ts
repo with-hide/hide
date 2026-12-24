@@ -32,7 +32,7 @@ export function automationNames(section: AutomationsSection | null): AutomationN
 
 /**
  * `Memory 반영하기 · m72`: the work and what it is about; an automation run's
- * `↻ 자동화: <이름>` (PRD automations B15), `↻ 자동화` while its name is not
+ * `자동화: <이름>` (PRD automations B15), `자동화` while its name is not
  * known; null when the core named no task (B10).
  */
 export function taskLine(t: TFunction<"translation">, task: HideAiTask | undefined, names: AutomationNames = NO_NAMES): string | null {
@@ -46,7 +46,7 @@ export function taskLine(t: TFunction<"translation">, task: HideAiTask | undefin
   return task.target ? `${kind} · ${task.target}` : kind;
 }
 
-/** Whether the row is an automation run's agent (PRD automations B15): it wears the automation's repeat mark, not Hide AI's owl, though Hide starts it. */
+/** Whether the row is an automation run's agent (PRD automations B15): it wears the automation's bolt, not Hide AI's owl, though Hide starts it. */
 export function automationRun(agent: Pick<AgentRow, "hide_ai">): boolean {
   return agent.hide_ai?.task?.kind === "automation";
 }
@@ -54,12 +54,6 @@ export function automationRun(agent: Pick<AgentRow, "hide_ai">): boolean {
 /** The automation an automation run's agent row belongs to; null for any other row. */
 export function runAutomationId(agent: Pick<AgentRow, "hide_ai"> | undefined): string | null {
   return agent?.hide_ai?.task?.kind === "automation" ? (agent.hide_ai.task.target ?? null) : null;
-}
-
-/** The glyph an automation run's badge carries: a once automation's clock, else the repeat arrow; none for any other row (mission-104 S-4). */
-export function automationBadge(agent: Pick<AgentRow, "hide_ai">): "repeat" | "once" | null {
-  if (!automationRun(agent)) return null;
-  return agent.hide_ai?.once ? "once" : "repeat";
 }
 
 /** What a started thing is called on the screen: its task line, or `Hide AI` alone while the core names no task (B10). */
@@ -122,7 +116,7 @@ export function hideAiCheckoutOf(listed: readonly HideAiCheckout[] | undefined, 
 
 /**
  * Whether a project's tree draws `checkout`. One Hide AI made, or one made
- * for an external tool's agent while the tool keeps its work, is drawn only
+ * for an agent a connection started, is drawn only
  * while it is the front checkout or an operator-owned agent works in it, so
  * neither crowds the tree (PRD hide-ai-work-home D-17, B3; PRD
  * hide-external-control B26); its agent row is never in a tree, the core

@@ -13,11 +13,9 @@ use hide_core::missions::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// The guide `hide mission help` prints, which the `hide` skill's guide points
-/// at: how a Conductor works with the operator and what Hide holds it to.
-pub const HELP: &str = include_str!("../assets/mission/help.md");
+pub use crate::mission_help::HELP;
 
-pub const USAGE: &str = "hide mission help\nhide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]\nhide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]\nhide mission node <key> [--mission <id>] [--status <status>] [--agent-id <id> | --no-agent-id] [--pr <n> | --no-pr] [--base-pr <n> | --no-base-pr] [--branch <name> | --no-branch] [--attempts <n>] [--line <text> | --no-line] [--change <text> | --no-change] [--review <text> | --no-review] [--commit <sha> | --no-commit] [--verdict pass|fail | --no-verdict] [--checks <passed>/<total> | --no-checks]\nhide mission node <key> [--mission <id>] [--reviewer <agent-id>] [--verifier <agent-id>]\nhide mission node <key> [--mission <id>] (--hold <why> --for <30m|2h> | --no-hold)\nhide mission record <node> <line> [--mission <id>] (--pass | --fail) --evidence <text> [--summary <text>] [--commit <sha>] [--rerun]\nhide mission skip <node> <line> [--mission <id>] --reason <text> [--decision <key>] [--follow-up <node>]\nhide mission defect <node> [--mission <id>] --found-by <node> --line <text>\nhide mission gate <node> [--mission <id>] ((--pass | --fix) --said <the operator's words> | --show <view-id|path>...)\nhide mission start [--mission <id>]\nhide mission decide [--mission <id>] (--line <text> [--why <text>] [--option <text>]... [--recommend <n>] [--node <key>]... [--show <view-id|path>]... | --clear)\nhide mission delay [--mission <id>] (--line <text> --for <30m|2h> | --clear)\nhide mission close [--mission <id>] --as done|merge_wait|cancelled [--report <text> | --report-file <path>]\nhide mission reopen [--mission <id>]\nhide mission take <id> [--handover <token>]\nhide mission show [<node-or-mission-id>] [--mission <id>] [--json]\nhide mission list\nhide mission settings";
+pub const USAGE: &str = "hide mission help [<topic>]\nhide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]\nhide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]\nhide mission node <key> [--mission <id>] [--status <status>] [--agent-id <id> | --no-agent-id] [--pr <n> | --no-pr] [--base-pr <n> | --no-base-pr] [--branch <name> | --no-branch] [--attempts <n>] [--line <text> | --no-line] [--change <text> | --no-change] [--review <text> | --no-review] [--commit <sha> | --no-commit] [--verdict pass|fail | --no-verdict] [--checks <passed>/<total> | --no-checks]\nhide mission node <key> [--mission <id>] [--reviewer <agent-id>] [--verifier <agent-id>]\nhide mission node <key> [--mission <id>] (--hold <why> --for <30m|2h> | --no-hold)\nhide mission record <node> <line> [--mission <id>] (--pass | --fail) --evidence <text> [--summary <text>] [--commit <sha>] [--rerun]\nhide mission skip <node> <line> [--mission <id>] --reason <text> [--decision <key>] [--follow-up <node>]\nhide mission defect <node> [--mission <id>] --found-by <node> --line <text>\nhide mission gate <node> [--mission <id>] ((--pass | --fix) --said <the operator's words> | --show <view-id|path>...)\nhide mission start [--mission <id>]\nhide mission decide [--mission <id>] (--line <text> [--why <text>] [--option <text>]... [--recommend <n>] [--node <key>]... [--show <view-id|path>]... | --clear)\nhide mission delay [--mission <id>] (--line <text> --for <30m|2h> | --clear)\nhide mission close [--mission <id>] --as done|merge_wait|cancelled [--report <text> | --report-file <path>]\nhide mission reopen [--mission <id>]\nhide mission rename (<title> | --clear) [--node <key>] [--mission <id>]\nhide mission take <id> [--handover <token>]\nhide mission show [<node-or-mission-id>] [--mission <id>] [--json]\nhide mission list\nhide mission settings";
 
 /// The largest plan or report file read from disk; the daemon refuses a
 /// frame past its own limit anyway.
@@ -32,7 +30,7 @@ pub const STATUSES: &[&str] = &["working", "done", "dropped"];
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MissionCli {
-    Help,
+    Help(&'static str),
     Command(MissionCommand),
     /// A plan or report still to be read from a file, at run time.
     PlanFile {
@@ -131,6 +129,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
     ),
     ("start", &["--mission"], &[]),
     ("reopen", &["--mission"], &[]),
+    ("rename", &["--mission", "--node"], &["--clear"]),
     ("show", &["--mission"], &["--json"]),
     ("take", &["--handover"], &[]),
     ("list", &[], &[]),
@@ -220,6 +219,17 @@ fn minutes(flag: &str, value: &str) -> Result<u32, String> {
 /// A pull request's number, written bare, with its host's label (`#12`,
 /// `!12`) or as its address; the node's project is the one it is read in.
 fn number(flag: &str, value: &str) -> Result<(u32, hide_core::ChangeRequestPlace), String> {
+    // `<key>#12` names the mission's repository it is in (PRD
+    // mission-multi-repo D-7), which the core holds to the node's.
+    if let Some((repo, number)) = hide_core::mission_repos::written_repo_pr(value) {
+        return Ok((
+            number,
+            hide_core::ChangeRequestPlace {
+                repo: Some(repo.to_owned()),
+                ..hide_core::ChangeRequestPlace::default()
+            },
+        ));
+    }
     hide_core::written_change_request(value)
         .and_then(|written| Some((u32::try_from(written.number).ok()?, written.place())))
         .ok_or_else(|| format!("{flag} takes a pull request number"))
@@ -253,10 +263,14 @@ fn checks(value: &str) -> Result<Checks, String> {
 }
 
 fn commit(flag: &str, value: &str) -> Result<String, String> {
-    if hide_core::missions::valid_commit(value) {
+    // `<key>@<commit>` names the repository it is in (PRD
+    // mission-multi-repo D-16), which the core holds to the node's.
+    if hide_core::mission_repos::written_commit(value).is_some() {
         Ok(value.to_owned())
     } else {
-        Err(format!("{flag} takes a commit: 7 to 64 hexadecimal digits"))
+        Err(format!(
+            "{flag} takes a commit: 7 to 64 hexadecimal digits, or <repo>@<commit>"
+        ))
     }
 }
 
@@ -293,12 +307,8 @@ fn mission_of(values: &BTreeMap<String, String>) -> Result<Option<String>, Strin
 pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<MissionCli, String> {
     let verb = args.next().ok_or(USAGE)?.as_str();
     let command = match verb {
-        "help" | "--help" => {
-            if args.next().is_some() {
-                return Err(USAGE.to_owned());
-            }
-            return Ok(MissionCli::Help);
-        }
+        "help" => return crate::mission_help::page(args.map(String::as_str)).map(MissionCli::Help),
+        "--help" if args.next().is_none() => return Ok(MissionCli::Help(USAGE)),
         "create" => {
             let (positional, values, _) = flags(args, "create")?;
             if !positional.is_empty() {
@@ -676,6 +686,22 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<MissionCl
                 _ => MissionCommand::Reopen { mission },
             }
         }
+        "rename" => {
+            let (positional, values, set) = flags(args, "rename")?;
+            let clear = set.iter().any(|flag| flag == "--clear");
+            let title = match (positional.as_slice(), clear) {
+                ([title], false) => Some(title.clone()),
+                ([], true) => None,
+                ([_], true) => return Err("a title and --clear cannot be combined".to_owned()),
+                ([], false) => return Err("give the new title or --clear".to_owned()),
+                _ => return Err("quote the title as one argument".to_owned()),
+            };
+            MissionCommand::Rename {
+                mission: mission_of(&values)?,
+                node: values.get("--node").map(|node| key(node)).transpose()?,
+                title,
+            }
+        }
         "show" => {
             let (positional, values, set) = flags(args, "show")?;
             let node = match positional.as_slice() {
@@ -753,8 +779,8 @@ fn refuse(reason: &str, next: &str) -> Result<(), String> {
 /// `show` prints its answer as text unless `--json` asks for that line.
 pub fn run(env: &Env, command: MissionCli) -> Result<(), String> {
     let command = match command {
-        MissionCli::Help => {
-            print!("{HELP}");
+        MissionCli::Help(page) => {
+            print!("{page}");
             return Ok(());
         }
         MissionCli::Show { command, json } => {
@@ -992,6 +1018,7 @@ mod tests {
         let place = |host: &str, repository: Option<&str>| hide_core::ChangeRequestPlace {
             host: Some(host.to_owned()),
             repository: repository.map(str::to_owned),
+            repo: None,
         };
         for (written, expected) in [
             ("12", None),
@@ -1160,6 +1187,32 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    /// with-hide/hide#3465: a person's title for the mission, or with
+    /// `--node` one of its nodes, as one argument, or `--clear`.
+    #[test]
+    fn rename_takes_one_title_or_clear_and_names_a_node_by_its_key() {
+        assert_eq!(
+            parse(words(&["rename", "Billing fixes", "--node", "api"]).iter()),
+            Ok(MissionCli::Command(MissionCommand::Rename {
+                mission: None,
+                node: Some("api".into()),
+                title: Some("Billing fixes".into()),
+            }))
+        );
+        assert_eq!(
+            parse(words(&["rename", "--clear", "--mission", "mission-3"]).iter()),
+            Ok(MissionCli::Command(MissionCommand::Rename {
+                mission: Some("mission-3".into()),
+                node: None,
+                title: None,
+            }))
+        );
+        assert!(parse(words(&["rename"]).iter()).is_err());
+        assert!(parse(words(&["rename", "A", "--clear"]).iter()).is_err());
+        assert!(parse(words(&["rename", "Two", "words"]).iter()).is_err());
+        assert!(parse(words(&["rename", "A", "--node", "--clear"]).iter()).is_err());
     }
 
     #[test]

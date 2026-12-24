@@ -503,12 +503,22 @@ use crate::error::HostError;
 /// session, reader or report names `opencode`; a node on 111 could still
 /// report an OpenCode session the core no longer reads, so it is refused at
 /// Hello and upgraded with its core.
-/// 113: a node carries a sleeping agent's conversation from one of its
+/// 113: a node runs a command line a wait names once (`RunLine`, mission-151)
+/// on a lane of its own (`Call::is_run`), and ends one its wait let go of
+/// (`RunStop`); a helper on 112 does not know the calls, so it is refused at
+/// Hello and upgraded with its core.
+/// 114: a screen's wheel reaches the pane's node without the core's word on
+/// whether the pane is attached, so the node holds one that comes before the
+/// pane's session (`TerminalControl::Scroll`) and no longer reports a
+/// session's first frame, which only the core's own hold waited for; a node on
+/// 113 would refuse that wheel, so it is refused at Hello and upgraded with
+/// its core.
+/// 115: a node carries a sleeping agent's conversation from one of its
 /// accounts to another of the same agent (`SessionCarry`,
 /// with-hide/hide#3359), so the agent wakes on another profile with its
-/// history; a node on 112 does not know the call, so it is refused at Hello
+/// history; a node on 114 does not know the call, so it is refused at Hello
 /// and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 113;
+pub const PROTOCOL_VERSION: u32 = 115;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -790,7 +800,9 @@ pub enum Call {
     /// GitHub names, preferred over `origin/HEAD`. `null` for a folder that is not a
     /// repository. With `reuse_unchanged`, a worktree whose HEAD, index and
     /// base refs did not move since the node last measured it keeps that
-    /// measurement; without it every worktree is measured again.
+    /// measurement; without it every worktree is measured again. `remeasure`
+    /// names the worktrees an agent's turn just ended in, by path: they are
+    /// measured again whatever moved, and so is one last measured long ago.
     Worktrees {
         path: String,
         bases: std::collections::BTreeMap<String, String>,
@@ -799,6 +811,8 @@ pub enum Call {
         remote_default: Option<String>,
         #[serde(default)]
         reuse_unchanged: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remeasure: Vec<String>,
     },
     /// Whether `branch` may be created in the repository at `path`
     /// (`hide_host::worktrees::check_new_branch`); nothing is created.
@@ -1313,6 +1327,29 @@ pub enum Call {
     /// The machine's memory pressure now and where the node read it
     /// (`memory::PressureAnswer`), or an error where the machine cannot say.
     MemoryPressure,
+    /// Runs `line`, one line a wait names (`run::valid_line`), once in
+    /// `folder` through the account's shell with its login environment, no
+    /// input, and ends it with everything it started after `timeout_ms`
+    /// (`run::RUN_TIMEOUT_MIN` to `run::RUN_TIMEOUT_MAX`). Answers
+    /// `run::RunEnd`; what it wrote stays in the node's diagnostic log.
+    /// `subject` names what waits on it (`wait-3`, `mission-1/check`) for
+    /// the node's log only; `run` names this run among the node's runs, for
+    /// a `RunStop`, and a run whose name the node already runs is refused.
+    RunLine {
+        line: String,
+        folder: String,
+        timeout_ms: u64,
+        subject: String,
+        run: String,
+    },
+    /// Ends run `run` (`RunLine`) with everything it started, as its timeout
+    /// would: its wait was cancelled, ended or replanned. A run that has not
+    /// started, waiting for a worker or not yet come, never starts. Answers
+    /// `run::StopAnswer`; a run going answers its own call `Cancelled` once
+    /// it ended.
+    RunStop {
+        run: String,
+    },
     /// Bytes free to an unprivileged writer on the volume holding `path`;
     /// `None` when the volume cannot say.
     VolumeFree {
@@ -1543,7 +1580,8 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, or a pane's proof answer or stream. Each is short on the
+    /// greeting, a pane's proof answer or stream, or the stop of a run
+    /// (`RunStop`), which must not wait behind runs. Each is short on the
     /// node, so both ends run them in a lane of their own, and four slow
     /// machine calls (a port scan, a disk walk) never hold a pane's reply or
     /// a stream write behind them.
@@ -1554,6 +1592,7 @@ impl Call {
                 | Self::PaneProofAnswer { .. }
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
+                | Self::RunStop { .. }
         )
     }
 
@@ -1566,6 +1605,13 @@ impl Call {
             self,
             Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::FetchRemote { .. }
         )
+    }
+
+    /// A run of a command line a wait names (`RunLine`), which may last its
+    /// timeout, up to an hour: it runs on a lane of its own at both ends
+    /// (`run::RUN_LANE`), so it never holds a worker an ordinary call needs.
+    pub fn is_run(&self) -> bool {
+        matches!(self, Self::RunLine { .. })
     }
 
     /// Whether a device's node answers this request. A device answers the
@@ -1651,6 +1697,8 @@ impl Call {
             | Self::DiskUsage { .. }
             | Self::ListeningPorts
             | Self::MemoryPressure
+            | Self::RunLine { .. }
+            | Self::RunStop { .. }
             | Self::VolumeFree { .. }
             | Self::LabelTranscript { .. }
             | Self::SessionWorkTurn { .. }
@@ -1708,8 +1756,8 @@ impl Call {
 /// What a `kit` request does. `apply` and `reinstall` answer a
 /// `hide_kit::KitReport`, `status` answers one without changing anything,
 /// `store` answers a `hide_kit::store::StoreReport`, `follow_store` one or
-/// `null`, `store_export` a `hide_kit::store::StoreExport`, and `remove`
-/// answers a [`KitRemoved`].
+/// `null`, `store_export` a `hide_kit::store::StoreExport`, `app`
+/// an [`AppBeside`], and `remove` answers a [`KitRemoved`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KitAction {
@@ -1750,9 +1798,34 @@ pub enum KitAction {
     /// none of it.
     StoreExport,
     Status,
+    /// What the desktop app's installation beside this one left on the
+    /// account (`hide_kit::app_pieces`), taken off when `remove` says so,
+    /// the person having said the app is gone (`hide_kit::remove_app`);
+    /// answered with an [`AppBeside`].
+    App {
+        remove: bool,
+    },
     /// The device is being removed from Hide: Hide's parts come off, then
     /// the helper root.
     Remove,
+}
+
+/// The desktop app beside this installation, as [`KitAction::App`] found it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "app", rename_all = "snake_case")]
+pub enum AppBeside {
+    /// What it left, whether its Hide still runs here, while which nothing
+    /// is taken off, and whether its programs are still here (`present`): an
+    /// app that is only closed, which puts its hooks back when it opens.
+    Left {
+        running: bool,
+        present: bool,
+        pieces: Vec<hide_kit::AppPiece>,
+    },
+    Removed(hide_kit::RemoveReport),
+    /// This installation is the app's own, or keeps nothing of its own on
+    /// the account, so it has no other app beside it.
+    Own,
 }
 
 /// What removing the kit from a device did.

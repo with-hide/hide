@@ -353,6 +353,48 @@ fn upgrade(fixture: &Path) -> Vec<String> {
     }
     failures.extend(load_every_store(state, &node));
     failures.extend(records_kept(fixture, state));
+    failures.extend(connections_kept(fixture, state));
+    failures
+}
+
+/// The outside connections a release approved (the scenario's
+/// Release fixtures with no connections skip this check.
+fn connections_kept(fixture: &Path, state: &Path) -> Vec<String> {
+    let file = hide_kit::layout::access_store(fixture);
+    let Ok(bytes) = std::fs::read(&file) else {
+        return Vec::new();
+    };
+    let released: Value = serde_json::from_slice(&bytes).unwrap();
+    let read = std::fs::read(hide_kit::layout::access_store(state)).unwrap();
+    let access = match crate::access::decode(&read) {
+        Ok(stored) => crate::access::Access::restored(stored),
+        Err(reason) => return vec![format!("the connections refused: {reason}")],
+    };
+    let mut failures = Vec::new();
+    for connection in released["connections"].as_array().into_iter().flatten() {
+        let name = connection["name"].as_str().unwrap_or_default();
+        let whole = matches!(connection["mode"]["kind"].as_str(), Some("all" | "full"))
+            || connection["level"] == "act";
+        let key = connection["key_sha256"].as_str().unwrap_or_default();
+        let standing = access.standing(key, crate::access::KeyRoad::Local);
+        let kept = match standing {
+            crate::access::Standing::Connected(ref now) => {
+                connection["mode"]["kind"] == "bot"
+                    && serde_json::to_value(&now.mode).unwrap() == connection["mode"]
+                    && now.name == name
+            }
+            crate::access::Standing::Converted(ref key) => whole && key.name == name,
+            crate::access::Standing::Ended(crate::access::Ended::Reapprove) => {
+                connection["mode"]["kind"] == "own" || connection["level"] == "view"
+            }
+            _ => false,
+        };
+        if !kept {
+            failures.push(format!(
+                "connection {name} (whole: {whole}) reads as {standing:?}"
+            ));
+        }
+    }
     failures
 }
 
@@ -788,4 +830,42 @@ fn digest(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
         }
     }
     files
+}
+
+/// A released broad key becomes a local default. An own-work key must
+/// remain ended even if the candidate accidentally granted it more.
+#[test]
+fn a_released_folders_connections_are_held_to_what_this_build_keeps() {
+    let released = tempfile::tempdir().unwrap();
+    let connection = |name: &str, kind: &str, key: char| {
+        serde_json::json!({"id": key.to_string().repeat(16), "name": name, "mode": {"kind": kind},
+            "created_ms": 1, "last_used_ms": 1, "key_sha256": key.to_string().repeat(64)})
+    };
+    let file = hide_kit::layout::access_store(released.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::json!({"schema_version": 2, "connections": [
+            connection("rs-whole", "all", 'a'), connection("rs-own", "own", 'b')]})
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        connections_kept(released.path(), released.path()),
+        Vec::<String>::new()
+    );
+
+    let kept_both = tempfile::tempdir().unwrap();
+    let file = hide_kit::layout::access_store(kept_both.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::json!({"schema_version": 2, "connections": [
+            connection("rs-whole", "all", 'a'), connection("rs-own", "all", 'b')]})
+        .to_string(),
+    )
+    .unwrap();
+    let failures = connections_kept(released.path(), kept_both.path());
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].starts_with("connection rs-own"), "{failures:?}");
 }

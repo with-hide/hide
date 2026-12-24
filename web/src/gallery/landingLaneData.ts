@@ -3,6 +3,7 @@
 // the lead conducts. Invented English values; nothing here is read or sent.
 import type { AgentRow, DetailItem, LinkPanel, LinkedSession, Mission, MissionNode, PrCard, PrState, PullRequest, SessionRecord, WorkFlow, WorkOutput, WorkRequest, WorkSession } from "../snapshot";
 import { listedPull } from "./sceneData";
+import { blankMission, blankMissionNode } from "../blankRows";
 
 const MINUTE = 60_000;
 /** An issue or pull request number as the page writes it, built so no literal reads as a color. */
@@ -59,7 +60,7 @@ export function landingPrCard(): PrCard {
       { path: "src/export/button.tsx", additions: 24, deletions: 3, generated: false },
       { path: "src/export/csv.test.ts", additions: 88, deletions: 0, generated: false },
     ],
-    files_total: 3, threads: [], merge: { methods: ["merge", "squash"], queue: false, can_merge: true }, failed: [], write: null,
+    files_total: 3, threads: [], merge: { methods: ["merge", "squash"], queue: false, can_merge: true }, failed: [], write: null, host: null,
   };
 }
 
@@ -67,7 +68,7 @@ export function landingPrCard(): PrCard {
 export function landingPrWork(pull: PullRequest): PullRequest {
   return {
     ...pull, review: "approved", checks: "passing",
-    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null },
+    work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: { total: 12, passed: 12, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 }, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null },
   } as PullRequest;
 }
 
@@ -84,7 +85,7 @@ export function landingPrLink(nowMs: number, agents: AgentRow[], pull: PullReque
   ];
   return {
     workspace_id: PROJECT, target: { kind: "pr", number: 431 }, loading: false, failure: null,
-    pr: { number: 431, branch: pull.head_branch ?? "feat/export-csv", title: pull.title, url: pull.url, created_at_unix_ms: nowMs - 52 * MINUTE, closed_at_unix_ms: null, merged_at_unix_ms: null, state: "mergeable", issues: [], worktrees: [] },
+    pr: { number: 431, branch: pull.head_branch ?? "feat/export-csv", title: pull.title, url: pull.url, created_at_unix_ms: nowMs - 52 * MINUTE, closed_at_unix_ms: null, merged_at_unix_ms: null, state: "mergeable", issues: [], worktrees: [], reference: null },
     prs: [], sessions, total: sessions.length,
   } as LinkPanel;
 }
@@ -106,7 +107,7 @@ export function landingRecord(nowMs: number, agents: AgentRow[]): SessionRecord 
     return {
       session, title, fallback_title: agent, native_title: title, manual_title: null, state: end === "working" ? "working" : "idle", cwd: "/work/billing-app", path: null,
       started_at_unix_ms: nowMs - 50 * MINUTE, ended_at_unix_ms: null, status: { end, line, at_unix_ms: nowMs - 4 * MINUTE, limited: null, settled: null },
-      asks: [], folded_asks: [], flows: [], omitted_requests: 0, outputs: made, pr_groups: outputs.length ? [{ child: null, name: title, pulls: outputs.map(([number, name, state]) => listedPull(number, name, state, null, pullUrl(number))) }] : [], children: [],
+      asks: [], folded_asks: [], flows: [], omitted_requests: 0, outputs: made, pr_groups: outputs.length ? [{ child: null, name: title, pulls: outputs.map(([number, name, state]) => listedPull(number, name, state, null, pullUrl(number))) }] : [], children: [], project: null, repository: null,
     };
   };
   const children = [
@@ -130,12 +131,12 @@ export function landingRecord(nowMs: number, agents: AgentRow[]): SessionRecord 
         request(nowMs, 4, 22, `${ref(431)} is ready and its tests pass.`, { letter_from: "Export invoices as CSV", summary: null }),
       ], null),
     ],
-    folded_asks: [], omitted_requests: 0, outputs, pr_groups: children.filter((one) => one.pr_groups.length).map((one) => ({ child: one.session, name: one.title, pulls: one.pr_groups[0]!.pulls.map((pull) => ({ ...pull, own: false, holders: [one.title] })) })), children,
+    folded_asks: [], omitted_requests: 0, outputs, pr_groups: children.filter((one) => one.pr_groups.length).map((one) => ({ child: one.session, name: one.title, pulls: one.pr_groups[0]!.pulls.map((pull) => ({ ...pull, own: false, holders: [one.title] })) })), children, project: null, repository: null,
   };
 }
 
 function node(key: string, title: string, extra: Partial<MissionNode>): MissionNode {
-  return { key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 /** The mission the lead conducts: one research node, four changes and a check together, each on the hero's panes. */
@@ -153,7 +154,7 @@ export function landingMission(nowMs: number, agents: AgentRow[]): Mission {
     node("empty", "Handle an empty invoice list", { depends_on: ["csv"], worker: codex, pane_id: "a1c7", ...working(12), pr: 435, pr_state: "pending", stage: 2, pr_url: pullUrl(435) }),
     node("together", `Check ${ref(431)} and ${ref(436)} together`, { kind: "general", preset: "verify", delivery: null, depends_on: ["csv", "button"], worker: { agent: "codex", model: "GPT-5.6-Sol", effort: "low", effort_auto: false }, pane_id: "a3", ...done(18, 10), line: "38 passed" }),
   ];
-  return {
+  return { ...blankMission(),
     id: "mission-export", title: "Invoice export", workspace_id: PROJECT, project: "/work/billing-app", checkout_path: "/work/billing-app", device_id: "local",
     status: "running", scope: "pr", cap: 4, exempt: false, strength: null,
     conductor: { pane_id: LEAD_PANE, name: "Invoice export · Conductor", agent_kind: "claude", session: leadSession(agents), present: true, takes_answers: true },

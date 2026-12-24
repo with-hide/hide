@@ -29,6 +29,15 @@ const MAX_OPENS: usize = 32;
 #[derive(Default)]
 pub(super) struct ProjectOpens {
     entries: VecDeque<ProjectOpen>,
+    // One folder judgment at once, six attempts (failed reads included)
+    // per rolling minute. Local and SSH starts share a window, incoming
+    // guests another. A busy or full window refuses before the node read.
+    pub(super) spawn: hide_node_link::panes::ProjectOpenLimit,
+    pub(super) guest: hide_node_link::panes::ProjectOpenLimit,
+    // A guest's proof can arrive after other opens. Bound rechecks too,
+    // without charging a successful start twice against its six opens.
+    pub(super) recheck: hide_node_link::panes::ProjectOpenLimit,
+    pub(super) guest_changed: std::sync::Arc<std::sync::Condvar>,
 }
 
 /// The longest request id an add may carry.
@@ -42,6 +51,9 @@ struct ProjectOpen {
     /// `hide <path>`, which brings its project forward; an add from the
     /// importable list only adds it, while its dialog stays open.
     forward: bool,
+    /// Asked from a pane an agent runs in: its folder is added as a
+    /// temporary project, and nothing comes forward for it.
+    by_agent: bool,
     /// The refusal's error kind and message, for an add's receipt.
     refusal: Option<(String, String)>,
 }
@@ -69,7 +81,7 @@ struct Target {
 }
 
 /// Whether the checkout at `root` holds `path`, both in the wire spelling.
-fn holds(root: &str, path: &str) -> bool {
+pub(super) fn holds(root: &str, path: &str) -> bool {
     let root = root.trim_end_matches('/');
     path == root
         || path
@@ -92,7 +104,10 @@ impl Runtime {
     /// Starts `hide <path>` for a caller on `device`, `path` being that
     /// device's absolute folder (on this machine, the spelling hided's
     /// `$HOME` line or a registered checkout's line checked), and `unheld`
-    /// what happens when no registered checkout holds it. A request id seen
+    /// what happens when no registered checkout holds it. `caller` is the
+    /// pane the command ran in, when it ran in one: an agent there adds a
+    /// temporary project and brings nothing forward, and anyone else's
+    /// open takes a temporary project as the operator's. A request id seen
     /// before changes nothing, so a retry never registers twice; true when
     /// the snapshot changed.
     pub(crate) fn project_open(
@@ -101,6 +116,7 @@ impl Runtime {
         path: &str,
         request_id: &str,
         unheld: Unheld,
+        caller: Option<&str>,
     ) -> Result<bool, String> {
         if self
             .project_opens
@@ -113,14 +129,25 @@ impl Runtime {
         if !self.admits_open() {
             return Err("project_open_busy".to_owned());
         }
+        let opener = caller.and_then(|pane| self.caller_registration(device, pane));
+        let by_agent = opener.is_some();
         let receipt = match self.open_target(device, path) {
             Some(target) => {
-                self.bring_target_forward(device, &target, request_id);
+                let temporary = if by_agent {
+                    self.is_temporary_project(&target.workspace_id)
+                } else {
+                    self.take_temporary_project(&target.workspace_id);
+                    false
+                };
+                if !temporary {
+                    self.bring_target_forward(device, &target, request_id);
+                }
                 ProjectOpenReceipt::Opened {
                     label: target.label,
                     path: target.path,
                     checkout_id: Some(target.checkout_id),
                     added: false,
+                    temporary,
                 }
             }
             None => match unheld {
@@ -138,11 +165,13 @@ impl Runtime {
             path: path.to_owned(),
             receipt,
             forward: true,
+            by_agent,
             refusal: None,
         });
         crate::diagnostic!(serde_json::json!({
             "component": "project_open", "kind": "requested",
             "request_id": request_id, "device": device, "registered": registered,
+            "by_agent": by_agent,
         }));
         if pending {
             let local = device == self.node.as_str();
@@ -154,6 +183,9 @@ impl Runtime {
                 new_folder: false,
                 confirmed_outside_home: None,
                 request_id: None,
+                temporary: opener.map(|registration| crate::model::TemporaryProject {
+                    opener: Some(registration),
+                }),
             }));
         }
         Ok(true)
@@ -262,6 +294,7 @@ impl Runtime {
             path: path.to_owned(),
             receipt,
             forward: false,
+            by_agent: false,
             refusal,
         });
         refused.is_none()
@@ -331,7 +364,7 @@ impl Runtime {
                     && open.device == device
                     && open.path == path
             })
-            .map(|open| (open.request_id.clone(), open.forward))
+            .map(|open| (open.request_id.clone(), open.forward && !open.by_agent))
             .collect::<Vec<_>>();
         if waiting.is_empty() {
             return;
@@ -363,7 +396,8 @@ impl Runtime {
             }
             Ok(()) => {
                 let target = self.open_target(device, path);
-                if let Some(leading) = &leading {
+                let temporary = self.registered_temporary(device, path, target.as_ref());
+                if let Some(leading) = leading.as_ref().filter(|_| !temporary) {
                     match (forward, &target) {
                         (Forward::Checkout, Some(target)) => {
                             self.bring_target_forward(device, target, leading);
@@ -382,12 +416,14 @@ impl Runtime {
                         path: target.path,
                         checkout_id: Some(target.checkout_id),
                         added: true,
+                        temporary,
                     },
                     None => ProjectOpenReceipt::Opened {
                         label: folder_label(path),
                         path: path.to_owned(),
                         checkout_id: None,
                         added: true,
+                        temporary,
                     },
                 };
                 (receipt, None)
@@ -415,7 +451,40 @@ impl Runtime {
         self.trim_settled_opens();
     }
 
+    /// The live registration of the agent in pane `pane` of a caller on
+    /// `device`: a command from a pane no agent is registered in, a shell's,
+    /// is a person's.
+    fn caller_registration(&self, device: &str, pane: &str) -> Option<String> {
+        let (machine, local) = crate::address::split_pane(device, pane);
+        let ledger = self.delivery_state().ok()?;
+        ledger
+            .live_in_pane(machine, local)
+            .map(|record| record.id.clone())
+    }
+
+    /// Whether the registration a settled request brought forward is a
+    /// temporary project: the target's, or, for a device's project not yet
+    /// listed, the one registered at `path` on `device`.
+    fn registered_temporary(&self, device: &str, path: &str, target: Option<&Target>) -> bool {
+        self.snapshot
+            .ui_state
+            .workspace_registrations
+            .iter()
+            .find(|registration| match target {
+                Some(target) => registration.id == target.workspace_id,
+                None => {
+                    registration.device_id == device
+                        && registration.path.trim_end_matches('/') == path.trim_end_matches('/')
+                }
+            })
+            .is_some_and(|registration| registration.temporary.is_some())
+    }
+
     /// The deepest registered checkout on `device` that holds `path`.
+    pub(super) fn project_holds(&self, device: &str, path: &str) -> bool {
+        self.open_target(device, path).is_some()
+    }
+
     fn open_target(&self, device: &str, path: &str) -> Option<Target> {
         self.catalog_workspaces()
             .filter(|workspace| workspace.device_id == device && workspace.registered)

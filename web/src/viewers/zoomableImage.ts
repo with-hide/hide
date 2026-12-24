@@ -66,8 +66,8 @@ export function useZoomableImage(displayId: string | null): ZoomableImage {
     image: {
       draggable: false,
       className: "absolute select-none",
-      // Preflight caps an image at its container's width, and `max-w-none`
-      // is the zero spacing token here, so the drawn size is lifted inline.
+      // Preflight caps an image at its container's width, and the class for no
+      // cap is the zero spacing token here, so the drawn size is lifted inline.
       style: box ? { left: box.left, top: box.top, width: box.width, height: box.height, maxWidth: "none" } : { visibility: "hidden" },
       onLoad: (event) => {
         const drawn = event.currentTarget;

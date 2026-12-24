@@ -1,6 +1,6 @@
 # Views: areas, tabs, opening and comments
 
-- Code: `web/src/ViewAreas.tsx`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
+- Code: `web/src/ViewAreas.tsx`, `web/src/stripClose.ts`, `web/src/SessionPaneCard.tsx`, `web/src/sessionCard.ts`, `hide-core/src/runtime/session_cards.rs`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## View areas
@@ -8,22 +8,23 @@
 The lane's documents, in its viewing column, hold one or more View areas, each with its own tab bar above its own view, split left/right or up/down as often as the limits allow.
 A split divides one area in two along one axis, and either half can split again along either axis, so every arrangement of side-by-side and stacked areas is a tree of halves.
 Each layout keeps its own active area for opening and layout actions.
-The recorded keyboard owner alone gives one Agent or View area the user-accent selected-tab underline.
-Every other area's tab bar uses the card background, and its selected tab keeps a foreground title and secondary background without the underline.
-The keyboard View area has a 2px accent content border outside any native page slot; the other areas reserve the same transparent border.
-The keyboard Agent pane has a 2px accent perimeter and a lightly accent-tinted header, in single, split and zoomed presentations.
-A pane command pressed without pointing at a pane (zoom, split, close, text size, find, the plan chip, ⌘.) acts on the pane the keyboard is on, the one whose header is tinted, even before the core's answer to the click that put it there arrives; with the keyboard on no pane of the tab on screen it acts on the core's focused pane (`keyboardPane` in `web/src/actions.ts`).
-Adjacent terminal panes share a 1 CSS px `--border` hairline, vertical or horizontal, using the leading edge of the second side so nested splits never double it.
-The same hairline marks connected-device panes and their retained layout while disconnected, using each frame's internal leading edges.
-It overlays content without taking terminal space or pointer input, stays below the focus perimeter, and leaves the resize grab and guide unchanged.
-Single and zoomed panes have no internal hairlines; unzoom restores them.
-This reuses the `Component / Agent column` library's second-pane border and the existing `--size-hairline` token across Neutral and Hide, light and dark.
-Menus, search, tools and an inactive app show no canvas input emphasis; returning input restores it without changing selection or geometry.
+The recorded keyboard owner is marked by depth across Agent and View areas, never by a user-accent selected-tab underline, a 2px accent border or an accent-tinted header.
+Every area's tab bar sits on `--pane-canvas` with its selected tab in the foreground title and secondary fill, without an accent underline.
+The keyboard Agent pane and keyboard View area stay unveiled on `--background`; the keyboard Agent pane's head has a foreground title and visible head controls, and while other panes share the screen (not alone, not zoomed, not in focus mode) its head steps up to `--card` with a soft `--primary` line along its top (`--size-tab-indicator` at `--opacity-secondary`, `marked` on `PaneHeadBar`), so the pane is found without reading brightness alone (operator 2026-12-19).
+Every other Agent pane and View area wears one translucent veil (`--pane-veil`, `pointer-events: none`, under the resize grab; `FocusVeil` in `web/src/components/focus-veil.tsx`) while a pane or View area holds the keyboard, so its background reads one step lifted and its text dimmed, and an unfocused terminal draws a hollow box cursor (`cursorInactiveStyle: "outline"`), alike in single, split, zoomed, connected-device panes and View areas. In [Focus mode](areas.md#focus-mode), neither the paired pane nor its View areas wear a veil, whichever holds the keyboard (operator 2026-12-19).
+On a native browser page in the desktop app, the OS-composited Chromium view sits over the View area's slot, so the DOM `--pane-veil` covers the View area's page toolbar and chrome above the slot while the live page itself stays unfiltered, uncaptured, and square at its bottom corners (see [page-behavior.md](../browser-displays/page-behavior.md#page-focus-and-recent-cycling)); the veiled toolbar and unveiled active pane mark where the keyboard is, and when the native page holds the keyboard its toolbar stays unveiled while terminal panes and other View areas wear `--pane-veil`.
+The veil fades briefly over `--motion-pane-veil` as focus moves, and reduced motion turns the transition off.
+A pane command pressed without pointing at a pane (zoom, split, close, text size, find, the plan chip, ⌘.) acts on the pane the keyboard is on, the unveiled one with a foreground header title, even before the core's answer to the click that put it there arrives; with the keyboard on no pane of the tab on screen it acts on the core's focused pane (`keyboardPane` in `web/src/actions.ts`).
+Panes within a tab, split Agent areas, and split View areas within a layout are drawn as `--radius-lg` cards over `--pane-canvas`, separated by `--size-pane-gap` (6px) gaps from each other and from the outer edges of their column, with no 1px `--border` hairlines between adjacent panes; connected-device panes and their retained layout while disconnected use the same card gap and corner radius, and the lane divider separates the viewing column from Agent Views.
+The resize grab and guide stay centred in the gap between adjacent panes or View areas, above the focus veil.
+Single and zoomed panes draw as one card inside the outer `--size-pane-gap` inset; unzoom restores the split cards.
+All four brightness levels (`--pane-canvas`, `--background`, `--sidebar`, `--card`) and `--pane-veil` come from `design/tokens.json` across Neutral and Hide, light and dark.
+Menus, search, tools and an inactive app show no canvas input emphasis (no pane or View area wears the veil, so terminal text stays at full contrast beside another app or while a menu is open); returning input to a pane or View area restores the veil on the other surfaces without changing selection or geometry.
 A View's address and path controls retain that View as the target of Close and New tab while suppressing its canvas emphasis.
-The content stays readable and unfiltered; focus adds no content blur, opacity reduction, capture loop or geometry change.
+The content stays readable and unfiltered; focus moves only the translucent veil on inactive areas, with no content blur, capture loop or geometry change.
 The same rule applies at every lane width, in the narrow single-area presentation and in both themes.
 A View area's tabs use the same continuous shrinking strip as Agent tabs, with the same preferred, title-minimum and icon-identity widths.
-The selected view reads its whole name, wider than the preferred width when the name needs it but never past `--size-tab-selected-max` (240px, the preferred width plus a third), a longer name cut with an ellipsis there and a short one taking only its name, and the other views share what is left: they first give up their close controls, then their titles, each naming itself whole in its tooltip; the selected view gives up width only when the others are down to their marks (PRD lane-desk-pair-view D-30).
+The selected view reads its whole name, a lone tab too, wider than the preferred width when the name needs it but never past `--size-tab-selected-max` (240px, the preferred width plus a third), a longer name cut with an ellipsis there and a short one taking only its name, and the other views share what is left: they first give up their close controls, then their titles, each naming itself whole in its tooltip; the selected view gives up width only when the others are down to their marks (PRD lane-desk-pair-view D-30).
 At marks density a file keeps its existing file-type mark, a diff its comparison mark and a page its globe; the full identity remains in the tooltip and accessible name.
 A saving spinner or unsaved-draft dot stays visible over a file's mark at that density, and the tooltip names saving, unsaved and tab-only draft state.
 Only when even the minimum marks and selected close control outrun the area's width does its own strip scroll, with the selected view kept in sight on selection and resize.
@@ -44,7 +45,7 @@ A View on no desk is held for the panes that opened it: their Views lists (`뷰 
 Each View remembers the sessions that opened it and whether the operator did (PRD session-files D-10, D-26); a session is its terminal or its native session, so a session found again in another pane keeps its Views (D-27).
 The operator's Views are those opened from the Explorer, ⌘K, the file tree, a new tab's address field or an address typed into a page, and by a caller Hide could not bind to a pane (D-29).
 
-From the pane the operator watches, the selected pane of the Workspace on screen, an agent's file, diff or browser open or select lands on its tab's desk; in front when the lane is open, the keyboard staying in the terminal; behind and marked To look at when the lane is closed, which stays closed (B2).
+From the pane the operator watches, the selected pane of the Workspace on screen, an agent's file, diff or browser open or select lands on its tab's desk; in front when the lane is open, the keyboard staying in the terminal; behind and marked To look at when the lane is closed, which stays closed (B2), and when no screen is attached to see it, a Hide Bot desk's too ([A machine with no window of its own](../browser-displays/other-computer.md#a-page-in-another-computers-screen)).
 From any other agent's pane, of the same tab or another, or from a Workspace not on screen, nothing on the screen moves: the View goes on no desk, in that pane's Views list, marked To look at (B1; conductor decision 5).
 A plain shell's pane, which has no agent to list its View, and a shell bound only to the checkout, which no pane vouches for, open behind on the desk in front and never bring it forward (conductor decision 2026-11-19).
 The desktop window's browser gateway, creating a page for a CDP client, brings its page to the front of the desk in front, where it loads.
@@ -54,7 +55,7 @@ A file read remains bound to the original tab and native session: a closed, move
 A desk holds at most 32 Views in its six View areas and depth three (D-23).
 An open that would add a 33rd takes off the View looked at longest ago, never the one in front of any area, nor a document with unsaved work (D-34, B12); an agent's View goes to its pane's list, and the operator's closes, the way closing its last View closes a file (Reopen Closed brings it back).
 Only when nothing can come off is the open refused, with the View notice, and existing content stays as it was.
-Closing a desk tab with its `✕` takes an agent's View off the desk into its pane's list, and closes the operator's (D-07, B11); closing the last one closes the viewing column.
+Closing a desk tab with its `✕` closes the View, an agent's as the operator's: it leaves its pane's Views list too, so focus mode never brings it back (operator decision 2026-12-05, replacing D-07 and B11's move into the list); closing the last one closes the viewing column.
 An agent's `hide view close` closes its View wherever it is, and leaves the viewing column as it was (PRD right-lane B12).
 
 A session's Views close when Hide closes its pane, its tab or its subtree, or archives it (`세션 보관`), and only then; a View another session also opened, and the operator's, stay (D-14, D-27).
@@ -82,6 +83,23 @@ Web owner: the shell draws the snapshot projection of the desk on screen and ask
 Core owner: `hide-core/src/runtime/{view_sessions,view_callers,view_areas,workspace_control,workspace_view}.rs` and `hide-core/src/workspace_views.rs`.
 Regression owners are `runtime/tests/desk_views.rs`, `runtime/tests/unseen_views.rs`, `runtime/view_sessions.rs`, `web/e2e/right-lane.spec.ts` and `desktop/e2e/browser.spec.ts`.
 
+## A session as a View
+
+A session pressed inside another session or its mission opens as a tab of that session's desk, and the session it was pressed in stays where it is (operator decision 2026-12-15, replacing the 2026-12-11 rule that a child's line goes to the child's pane).
+The places are a child's line, under its mission or 작업, in the list beside the desk; a row of a pane head's children chip and a step's agent in its plan chip; a session named in a pane's conversation; and every `터미널` of a mission's map or a plan's steps open as a card on the desk.
+The sidebar, ⌘K, the mission screen and a pane band's Open still go to the session's own tab.
+The tab wears the session's state and its agent's mark before its name, and its body is the session's pane as its own tab draws it (`PaneView`, through `web/src/SessionPaneCard.tsx`): the same head, turn row, terminal and conversation (⌘J), sleep and reconnect, with ↗ (`원래 화면에서 보기`), which goes to its own tab, in place of ✕, the grip, ◧ and the zoom, which arrange that tab.
+A session has one terminal, so it is moved here while the tab is in front and fits this width, and takes its own tab's size back there.
+Opening it gives its terminal the keyboard, and typing there chooses no pane: the pane it was opened beside keeps its place, its sidebar row and the list beside the desk, and ⌘J, ⌘F and the text size act on the session in the tab while ⌘W closes the tab alone, the session running on.
+Escape there is the session's, never the lane's.
+What is pressed inside it, a session, a mission, a pull request or its record, opens on the same desk.
+A session already drawn in an Agent tab on screen is gone to instead of opened; one whose tab comes on screen after it was opened says so in the desk's tab, with a button that goes there.
+In focus mode the other panes of the tab are out of sight, so one of them opens as a tab too.
+The tab belongs to the pane it was opened beside (`owner_pane`), so focus mode keeps that pane at the left with the tab on its strip; that pane's `뷰 N` does not count it.
+The tab follows its session (`hide-core/src/runtime/session_cards.rs`): woken in another pane it shows that one, asleep with no pane it offers `에이전트 깨우기`, on a machine that is away it waits, and once its pane is gone the tab becomes its record.
+A connected device's session opens the same way.
+The tab is not kept across a restart of Hide, and it goes with its desk when that Agent tab closes rather than moving to the desk in front; the session itself runs on, one press away.
+
 ## Opening, preview, and Open to the side
 
 A single click on an Explorer file or a History row opens it in the active area's preview view (italic title), and the next single click replaces that preview in place, so browsing leaves one tab per area rather than a trail.
@@ -97,11 +115,12 @@ It puts a pinned second view in the area beside the active one, trying right, th
 From the only area, Open to the side is a split, so it is offered only where Split right would be, and otherwise stays listed, disabled, with its reason.
 
 While Desk is the screen, ⌘P and ⌘K are the same palettes with their picks opening where Desk shows things (PRD desk-2-ui D-23, D-24; `web/src/deskPalette.ts`):
-with a session open beside Desk ⌘P lists that session's checkout, and with none it lists every project's files at once (hided's `file_index_all`, at most 80), each result led by a muted `project ›`, the project Desk's conversation named last first and then `Other projects`.
-↵ opens the file as the italic preview tab in front of Desk's own desk, as the app's ⌘P does, and ⌘↵ (Ctrl+Enter off macOS) opens it to the side, splitting the front area to its right on Desk's desk and on no Workspace's (PRD desk-own-desk B38, B39); the desk stands beside the session, or at the window's right edge with none, and ⌘P never opens or closes the Explorer column.
+with a session at the room's left ⌘P lists that session's checkout, and with none it lists every project's files at once (hided's `file_index_all`, at most 80), each result led by a muted `project ›`, the project Desk's conversation named last first and then `Other projects`.
+↵ opens the file as the italic preview tab in front of Desk's own desk, as the app's ⌘P does, and ⌘↵ (Ctrl+Enter off macOS) opens it to the side, splitting the front area to its right on Desk's desk and on no Workspace's (PRD desk-own-desk B38, B39); the desk stands at the room's left in a session's place, beside the thread or 개요, and ⌘P never opens or closes the Explorer column.
 Its footer says when the list was cut at 80 matches and how many projects could not be listed.
-In ⌘K the same rows are found, with the missions added, and before anything is typed Desk's ⌘K lists the sessions, the pull requests and the missions, up to eight of each, instead of Related and Recent; ↵ on a session opens it beside Desk and ⌘↵ goes to its tab, and a pull request or a mission opens as a card tab in front of Desk's desk and opens no session.
-Every other screen's ⌘P and ⌘K are unchanged.
+Desk uses the [shared ⌘K palette](navigation.md#what-a-query-finds).
+↵ on a session opens it at the room's left and ⌘↵ (Ctrl+Enter off macOS) goes to its tab.
+A pull request or a mission opens as a card tab in front of Desk's desk and opens no session.
 Both views show one document: an edit in either appears in the other at once, and each keeps its own scroll position, cursor, and selection.
 Closing one of them leaves the document, its text, and its unsaved state in the other; closing the last one goes through the same save and conflict protection every document close has.
 Dragging a tab moves its view and never copies it.
@@ -119,7 +138,7 @@ A drag never moves a view to another Workspace, never turns an Agent tab into a 
 
 ## The View tab menu
 
-A right-click on a View tab, or the menu key while the tab has focus, opens its menu with these items in order: New tab, Keep open, Split, Move, Copy path, Select in File Tree, the OS file manager's reveal, Close view.
+A right-click on a View tab, or the menu key while the tab has focus, opens its menu with these items in order: New tab, Keep open, Split, Move, Copy path, Select in File Tree, the OS file manager's reveal, Close view, Close all views.
 Split and Move open submenus ordered Right, Left, Up, Down; Move appears only when at least one neighbouring area exists.
 Keep open appears only on a preview view.
 Select in File Tree shows the Explorer with the file's row unfolded and selected and opens nothing; the reveal follows [the reveal rule](files.md#explorer-file-management), and a page has neither.
@@ -128,6 +147,9 @@ A Move item appears only toward an area that exists in that direction, and moves
 A Split direction the Workspace cannot make stays listed, disabled, with its reason under it; when every direction has the same refusal, the Split trigger shows that reason once and stays disabled.
 The labels say where the view goes, never "Move to Group".
 Close view closes the view and never the file on disk; the menu has no file deletion and never closes a pane or a tab.
+Close all views closes every tab the pressed strip draws, whatever each shows, as its own close would, in one event (`close_many`, `close_view_displays` in `hide-core/src/runtime/view_areas.rs`; with-hide/hide#3988): an agent's leaves its pane's list too, and the views of another area, and those focus mode folded out of the strip, stay.
+A document with unsaved changes, one typed into a moment ago included, stays open as it is, neither saved nor asked about, as does a run's summary card; closed on its own, such a document follows [a document's close](files.md#file-document-toolbar-and-markdown): its close carries the save, and a save that fails or meets a conflict leaves it open.
+When nothing in the strip can close, the item is disabled with the reason (`web/src/stripClose.ts`, which the press reads too).
 Opening the menu moves no focus and changes nothing, and Escape closes it.
 Next and previous View area focus and View area grow and shrink are chordless registry commands like the Agent area ones, and ⌘↵ on a ⌘P result opens that file to the side, so splits, moves, closes and resizes can all be done from the keyboard once the operator binds the area commands.
 
@@ -176,7 +198,7 @@ A sign-in popup, an image or a PDF, and a page in a plain browser tab have no zo
 A page that cannot load says so in its place with the address and the reason, and Reload tries again; nothing else on screen changes.
 While the palette, a menu or a dialog covers a page, the page is shown as a still picture of itself from its first frame, so the overlay draws over it and the page is never seen on top; a page with no picture yet is blank for a moment until one arrives, and an older picture turns to the page as it is now within a few frames; the page comes back live when the overlay closes.
 A tooltip never turns a page into a picture; a tooltip, such as a tab's or a page toolbar button's, opens on the side of its trigger where the whole of it shows clear of every page, and keeps its usual side when no side is clear.
-While the shell drags something (a tab, a divider, a lane divider, a tree item), every page is shown as its still, so the guide or preview draws over it and a drop lands in the shell rather than the page; the pages come back live at release, and a drag inside a page is the page's own.
+While the shell drags something (a tab, a divider, a lane divider, a column edge, a tree item), every page is shown as its still, so the guide or preview draws over it and a drop lands in the shell rather than the page; the pages come back live at release, and a drag inside a page is the page's own.
 In a plain browser tab the view keeps its address on the toolbar row, level with a document header beside it, and below it reads `Pages open in the Hide desktop app.`; a web address offers Open in browser, and nothing else is drawn in its place.
 [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md) owns which addresses a page may hold, the `file:` boundary, and the page's lifetime.
 
@@ -189,10 +211,11 @@ Two sessions that open the same View both keep it in their strips, and the mark 
 Its hint, above the toolbar mark, says the agent's name, `Opened this · <product>` and `Click to go to its pane`, and the mark's accessible name says the same; the tab's tooltip also identifies its opener, including on background tabs.
 Opening, waiting and unavailable Views retain a path toolbar with the same opener, and a missing or unknown opener creates no invented identity.
 Pressing it brings the agent's pane forward with the keyboard, leaving the View selected; an agent whose pane closed is found again by its session in another pane, and one found nowhere draws its mark dimmed with `(closed)` in the hint and goes nowhere.
-A pane whose agent opened Views that are open, or from whose terminal's links the operator opened them, a shell's included (PRD lane-desk-pair-view D-54), shows `N views` after its PR mark, a list of each View's kind mark, name, when it was last opened (dim, in the row's right-hand columns, right-aligned in one column down the list after the comment count and before the 볼 것 eye, in the short form the sidebar's ages use: `now`, `3m`, `2h`, `61d`; the same stamp the order follows, the newest of two tabs for a row of two, and none for a View stored before opens were stamped), address or path and unsent comment count, counted once however many tabs show it, newest open first, an agent's open again of an older View bringing it back to the top; this list is what the agent keeps, whether or not a View is on a desk, and a row puts that View on the desk of the Agent tab in front, in front of it, opening the lane when it is closed, the chip's count unchanged (PRD lane-desk-pair-view B3, D-04).
+A pane whose agent opened Views that are open, or from whose terminal's links the operator opened them, a shell's included (PRD lane-desk-pair-view D-54), shows `N views` after its PR mark, a list of each View on one line: its kind mark, name, where it is (a file's folder under the pane's checkout, a page's address), its unsent comment count and when it was last opened (dim, in the row's right-hand columns, each right-aligned in one column down the list before the 볼 것 mark, the time in the short form the sidebar's ages use: `now`, `3m`, `2h`, `61d`; the same stamp the order follows, the newest of two tabs for a row of two, and none for a View stored before opens were stamped), its full path or address shown on a rest over the row, counted once however many tabs show it, newest open first, an agent's open again of an older View bringing it back to the top; this list is what the agent keeps, whether or not a View is on a desk, and a row puts that View on the desk of the Agent tab in front, in front of it, opening the lane when it is closed, the chip's count unchanged (PRD lane-desk-pair-view B3, D-04).
 Two tabs are the same View when they show the same file, the same diff, a page at the same address or the same outside file, which has no path and is told apart by its grant (`Shown` in `hide-core/src/view_layout.rs`, which Desk's outputs compare too); a page that names no address yet is the same as no other tab.
-A View the operator has not looked at since the agent opened it ends its row with the `볼 것` mark, the operator's turn, whose hover says `볼 것` (PRD unseen-agent-views B10); a row stands for every tab of its View, so it keeps the mark while any of them is unseen and its press then brings that unseen tab forward.
+A View the operator has not looked at since the agent opened it ends its row with the `볼 것` mark, the operator's turn, whose hover says `아직 안 봄` (PRD unseen-agent-views B10); a row stands for every tab of its View, so it keeps the mark while any of them is unseen and its press then brings that unseen tab forward.
 While any of them is unseen, the icon of `N views` carries a warning dot, so the list need not be opened to know one waits; it is a dot and not a second turn mark, because the agent's own mark already shows the turn mark.
+The row is the one every list of Views draws (`ViewRow` with its values, `ViewLine`, in `web/src/components/desk/output-shelf.tsx`; letter-60070): this list, the `뷰 N` chip of the session at Desk's left ([desk.md](desk.md)), and the `볼 것` line of the tray over a conversation's box ([session-thread/thread.md](session-thread/thread.md#session-thread)); each screen hands it its own Views as those values (`openedLines` here), and a column no row of a list fills is not drawn.
 That mark, in the pane header's first row, is a button of its own beside the record button (`LookButton` in `web/src/components/status-mark.tsx`): pressing it does what pressing the agent's row does, bringing the pane and its newest View to look at forward onto the desk of the pane's Agent tab, the operator's own press opening the lane, so no surface draws a 볼 것 mark that does nothing (D-40, B4); the desk stands beside the tab's panes, every one still in sight, and focus mode is entered only by ◧ (lane-desk-pair-view D-52).
 
 Comments: a page's toolbar Comment button turns Comment mode on, with `Click an element or drag an area · Esc` over the page, an outline on the element under the pointer, and the page's clicks taken as comment targets until Comment or Esc turns it off.

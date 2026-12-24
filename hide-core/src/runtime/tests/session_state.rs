@@ -200,18 +200,17 @@ fn pane_bands_prioritize_connection_then_own_demand_then_raised_descendants() {
             unreceived_by: None,
             path: vec!["Root".into(), format!("Task {id}")],
             checkout: None,
-            human_notice: false,
         })
         .into();
     let raised = header::of(&pane, Some(&agent), None, None);
     let band = raised.band.unwrap();
     assert_eq!(
         (
-            band.kind.as_str(),
+            band.kind,
             band.more,
             band.raised.as_ref().map(|lead| lead.verb)
         ),
-        ("raised", 1, Some(Verb::Approval)),
+        (header::BandKind::Raised, 1, Some(Verb::Approval)),
         "the lead ask and the rest as 외 N건"
     );
     assert_eq!(
@@ -226,19 +225,19 @@ fn pane_bands_prioritize_connection_then_own_demand_then_raised_descendants() {
     agent.state.verb = RequestVerb::Stopped;
     agent.demand = "error".into();
     let read_block = header::of(&pane, Some(&agent), None, None).band.unwrap();
-    assert_eq!(read_block.kind, "raised");
+    assert_eq!(read_block.kind, header::BandKind::Raised);
     agent.state.verb = RequestVerb::Blocked;
     let unread_block = header::of(&pane, Some(&agent), None, None).band.unwrap();
     assert_eq!(
-        (unread_block.kind.as_str(), unread_block.more),
-        ("blocked", 2)
+        (unread_block.kind, unread_block.more),
+        (header::BandKind::Blocked, 2)
     );
     // The root's own approval leads; its raised descendants are 외 N건.
     agent.demand = "question".into();
     agent.state.verb = RequestVerb::Answer;
     agent.blocked = true;
     let own = header::of(&pane, Some(&agent), None, None).band.unwrap();
-    assert_eq!((own.kind.as_str(), own.more), ("approval", 2));
+    assert_eq!((own.kind, own.more), (header::BandKind::Approval, 2));
     agent.user_turn = Some(hide_session::turns::UserTurnFact {
         kind: hide_session::turns::UserTurnKind::Question,
         content: None,
@@ -248,7 +247,7 @@ fn pane_bands_prioritize_connection_then_own_demand_then_raised_descendants() {
             .band
             .unwrap()
             .kind,
-        "answer",
+        header::BandKind::Answer,
         "the native question holds for a reply even after it is read"
     );
     // Its band says what is asked, as the row's ask does, not the label's
@@ -275,7 +274,7 @@ fn pane_bands_prioritize_connection_then_own_demand_then_raised_descendants() {
             .band
             .unwrap()
             .kind,
-        "approval",
+        header::BandKind::Approval,
         "a native plan wait still asks for approval"
     );
     // A device that is away says so in the pane's body, and its pane takes
@@ -284,7 +283,7 @@ fn pane_bands_prioritize_connection_then_own_demand_then_raised_descendants() {
     let notice = offline.notice.unwrap();
     assert_eq!(
         (notice.kind.as_str(), notice.tone, notice.reason.as_deref()),
-        ("device_offline", "muted", Some("mini"))
+        ("device_offline", header::NoticeTone::Muted, Some("mini"))
     );
     assert!(offline.band.is_none());
 }
@@ -335,12 +334,21 @@ fn pane_bands_name_a_block_and_a_stop_and_leave_a_wait_unmarked() {
     let pane = pane("session", "/work/app");
     let band_of = |agent: &SidebarAgentSnapshot| header::of(&pane, Some(agent), None, None).band;
     agent.state.verb = RequestVerb::Blocked;
-    assert_eq!(band_of(&agent).expect("a block has a band").kind, "blocked");
+    assert_eq!(
+        band_of(&agent).expect("a block has a band").kind,
+        header::BandKind::Blocked
+    );
     agent.state.verb = RequestVerb::Stopped;
-    assert_eq!(band_of(&agent).expect("a stop has a band").kind, "stopped");
+    assert_eq!(
+        band_of(&agent).expect("a stop has a band").kind,
+        header::BandKind::Stopped
+    );
     agent.demand = "error".into();
     let read_block = band_of(&agent).expect("a read block keeps its band");
-    assert_eq!((read_block.kind.as_str(), read_block.more), ("blocked", 0));
+    assert_eq!(
+        (read_block.kind, read_block.more),
+        (header::BandKind::Blocked, 0)
+    );
     agent.demand = "none".into();
     agent.state.verb = RequestVerb::Waiting;
     assert!(band_of(&agent).is_none(), "a wait is drawn without a band");
@@ -549,7 +557,10 @@ fn a_read_question_keeps_its_band_until_it_is_answered() {
     agent.unread = true;
     agent.state.verb = RequestVerb::Answer;
     let unread = header::of(&pane, Some(&agent), None, None).band.unwrap();
-    assert_eq!((unread.kind.as_str(), unread.read), ("answer", false));
+    assert_eq!(
+        (unread.kind, unread.read),
+        (header::BandKind::Answer, false)
+    );
     // Reading the pane takes the Answer verb away from the row (Seen), but
     // the question has not been answered.
     agent.unread = false;
@@ -557,8 +568,12 @@ fn a_read_question_keeps_its_band_until_it_is_answered() {
         agent.state.verb = verb;
         let read = header::of(&pane, Some(&agent), None, None).band.unwrap();
         assert_eq!(
-            (read.kind.as_str(), read.read, read.reason.as_deref()),
-            ("answer", true, Some("배포 전에 main에 먼저 머지할까요?")),
+            (read.kind, read.read, read.reason.as_deref()),
+            (
+                header::BandKind::Answer,
+                true,
+                Some("배포 전에 main에 먼저 머지할까요?")
+            ),
             "{verb:?}"
         );
     }
@@ -583,7 +598,10 @@ fn pane_notices_keep_idle_and_ci_wait_quiet_and_distinguish_failed_exits() {
         assert!(result.band.is_none());
         assert!(result.notice.is_none());
     }
-    for (code, kind, tone) in [(0, "terminated", "muted"), (7, "exit", "error")] {
+    for (code, kind, tone) in [
+        (0, "terminated", header::NoticeTone::Muted),
+        (7, "exit", header::NoticeTone::Error),
+    ] {
         let terminal = TerminalPaneSnapshot {
             closed: true,
             exit_code: Some(code),
@@ -746,16 +764,17 @@ fn a_new_conversation_in_the_pane_drops_its_mark() {
 }
 
 #[test]
-fn the_phone_rests_a_read_question_read_and_lists_a_starred_one_in_revisit() {
+fn the_phone_row_carries_a_read_question_read_and_the_operators_star() {
     // needs-you-cleanup B13: ☆ puts a read question off to 다시 볼 것; read
-    // and not put off, it rests read, out of 내 차례 as on the desktop
-    // (operator decision 2026-11-23, replacing B11).
+    // and not put off, it is drawn read (operator decision 2026-11-23,
+    // replacing B11). Where the task stands is its card's, the desktop's and
+    // the phone's alike (`runtime/tests/phone_task_list.rs`).
     let mut runtime = with_read_question();
     let row = &runtime.snapshot.navigator.agents[0];
     let phone =
         crate::agent_state::phone::project(&json!({"navigator": {"agents": [row]}}), "local");
     let listed = phone.agents().next().unwrap();
-    assert_eq!((listed.group.as_str(), listed.read), ("seen", true));
+    assert!(listed.read);
     // Only the operator's ★ draws a star on the phone, and a row without one says nothing of it.
     assert!(!listed.starred);
     assert!(
@@ -770,24 +789,10 @@ fn the_phone_rests_a_read_question_read_and_lists_a_starred_one_in_revisit() {
     let phone =
         crate::agent_state::phone::project(&json!({"navigator": {"agents": [row]}}), "local");
     let listed = phone.agents().next().unwrap();
-    assert_eq!((listed.group.as_str(), listed.read), ("revisit", false));
+    assert_eq!((listed.read, listed.starred), (false, true));
     assert_eq!(
         serde_json::to_value(listed).unwrap()["starred"],
         json!(true)
-    );
-    // A starred row that waits on proven work keeps its group (operator
-    // decision 2026-11-11): the ★ lifts a row only from rest.
-    let mut waiting = serde_json::to_value(row).unwrap();
-    waiting["group"] = json!("working");
-    waiting["activity"] = json!("stopped");
-    waiting["revisit"] = json!({"starred": true, "read_ask": false, "since_unix_ms": 1});
-    let phone =
-        crate::agent_state::phone::project(&json!({"navigator": {"agents": [waiting]}}), "local");
-    let listed = phone.agents().next().unwrap();
-    assert_eq!((listed.group.as_str(), listed.starred), ("working", true));
-    assert_eq!(
-        crate::agent_state::phone::GROUP_ORDER,
-        ["needs_you", "done", "revisit", "working", "seen"]
     );
 }
 
@@ -930,6 +935,7 @@ fn a_summary_lays_an_ended_childs_pull_request_on_its_parents_row() {
         ended_at_unix_ms: Some(1),
         open_missed: 0,
         subtree_open_missed: 0,
+        thread: None,
         missed: Vec::new(),
         asks: Vec::new(),
         last_line: None,
@@ -998,6 +1004,7 @@ fn a_lineage_past_the_walk_is_logged_when_its_only_pull_request_lies_beyond() {
                 ended_at_unix_ms: Some(1),
                 open_missed: 0,
                 subtree_open_missed: 0,
+                thread: None,
                 missed: Vec::new(),
                 asks: Vec::new(),
                 last_line: None,
@@ -1082,4 +1089,30 @@ fn a_published_letter_reaches_the_rows_turn_card_and_a_step_of_it_does_not_move_
     let before = runtime.snapshot.navigator.agents.clone();
     runtime.publish_delivery(std::sync::Arc::new(ledger), false);
     assert_eq!(runtime.snapshot.navigator.agents, before);
+}
+
+/// Work that waits for a save finds the state it was asked with on disk,
+/// one asked while another save runs included.
+#[test]
+fn work_that_waits_for_a_save_finds_its_own_state_on_disk() {
+    fn told(tell: &std::sync::mpsc::Sender<(bool, Option<u32>)>, runtime: &Runtime, saved: bool) {
+        let disk = crate::persistence::load(&runtime.state_path).0;
+        tell.send((saved, disk.agent_sleep_after_hours)).unwrap();
+    }
+    let shared = SharedRuntime::new(runtime());
+    let (tell, saves) = std::sync::mpsc::channel();
+    {
+        let mut guard = shared.lock().unwrap();
+        guard.install_worker_context(shared.weak(), ChangeNotifier::noop());
+        guard.snapshot.ui_state.agent_sleep_after_hours = Some(2);
+        guard.after_saved(move |runtime, saved| {
+            told(&tell, runtime, saved);
+            // The save thread still runs, and wrote the state before this.
+            runtime.snapshot.ui_state.agent_sleep_after_hours = Some(4);
+            runtime.after_saved(move |runtime, saved| told(&tell, runtime, saved));
+        });
+    }
+    let next = || saves.recv_timeout(Duration::from_secs(10));
+    assert_eq!(next(), Ok((true, Some(2))));
+    assert_eq!(next(), Ok((true, Some(4))));
 }

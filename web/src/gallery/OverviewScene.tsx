@@ -26,6 +26,8 @@ import { installKeyboard } from "../keyboard";
 import { Palette } from "../Palette";
 import { requireInterfaceLanguage, type InterfaceLanguage } from "../i18n/locale";
 
+const NO_OPTIONS: SessionSearchOptions = { request_id: null, device_id: null, project_root: null, agent: null, since_unix_ms: null, until_unix_ms: null, status: null, include_titles: false, include_flows: false, cursor: null };
+
 const STATES = ["work", "mission-ask", "focus", "backlog", "backlog-missed", "backlog-add", "backlog-detail", "projects", "history", "usage", "home-record", "record"] as const;
 type OverviewSceneState = (typeof STATES)[number];
 export type OverviewSceneParams = { state: OverviewSceneState; theme: "light" | "dark"; palette: "hide" | "neutral"; language: InterfaceLanguage; scale: number; content?: string };
@@ -62,7 +64,7 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
   // This adapter only serves invented gallery data. Runtime policy is tested
   // against the isolated daemon; no external write is made by this scene.
   const actions = useMemo(() => createActions((event) => {
-    const payload = event.payload as { workspace_id?: string; task_key?: string; query?: string; options?: SessionSearchOptions; session?: WorkSession };
+    const payload = event.payload as { workspace_id?: string; task_key?: string; query?: string; options?: Partial<SessionSearchOptions>; session?: WorkSession };
     if (event.kind === "issue_detail_request") {
       const workspace = world.rest.navigator?.workspaces?.find((row) => row.id === payload.workspace_id);
       const task = workspace?.tasks?.tasks.find((row) => row.key === payload.task_key);
@@ -82,11 +84,11 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
         const matches = recorded.filter((request) => (!options?.since_unix_ms || request.at_unix_ms >= options.since_unix_ms) && request.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map((request) => ({ kind: "request" as const, text: request.text, at_unix_ms: request.at_unix_ms, request_offset: request.offset }));
         return matches.length ? [{ session: record.session, title: record.title, matched: matches[0]!.text, at_unix_ms: matches[0]!.at_unix_ms, cwd: record.cwd, project_root: project, status, matches: matches.slice(0, 5), match_count: matches.length, request_count: recorded.length }] : [];
       });
-      useShellStore.setState({ sessionWorkSearch: { query, options, loading: false, failure: null, next_cursor: null, results } });
+      useShellStore.setState({ sessionWorkSearch: { query, options: { ...NO_OPTIONS, ...options }, loading: false, failure: null, next_cursor: null, results } });
     }
     if (event.kind === "session_record_open" && payload.session) {
       const record = history.find((row) => workKey(row.record.session) === workKey(payload.session!))?.record ?? null;
-      useShellStore.setState({ sessionRecord: { session: payload.session, loading: false, failure: null, record } });
+      useShellStore.setState({ sessionRecord: { session: payload.session, loading: false, failure: null, record, views_omitted: 0 } });
     }
     return true;
   }), [world, history]);
@@ -98,7 +100,7 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
   useLayoutEffect(() => {
     // `mission-ask`: a mission no row carries waits on the operator beside the agents that do (PRD mission-node-simple B14).
     const rest = state === "mission-ask" ? withMissionAsk(structuredClone(world.rest), "local", Date.now()) : structuredClone(world.rest);
-    const sessionRecord = { session: world.recordSession, loading: false, failure: null, record: world.record };
+    const sessionRecord = { session: world.recordSession, loading: false, failure: null, record: world.record, views_omitted: 0 };
     if (state === "record") {
       const project = rest.navigator!.workspaces!.find((row) => row.id === "hide")!;
       const checkout = project.checkouts.find((row) => row.id === "hide:sidebar")!;
@@ -107,14 +109,14 @@ export function OverviewScene({ state, theme, palette, language, scale, content 
       const tab = checkout.tabs[0]!;
       const tabId = tab.id;
       if (!tabId) throw new Error("the record scene's checkout has no tab id");
-      checkout.strip = [{ id: `strip:${tabId}`, kind: "engine", source_id: tabId, label: tab.label ?? tabId, preview: false }];
+      checkout.strip = [{ id: `strip:${tabId}`, kind: "engine", source_id: tabId, label: tab.label ?? tabId, preview: false, agent_identity: null }];
       rest.pane_layouts = [{
         workspace_id: project.id, tab_id: tabId, focused_pane_id: "h-a1", zoomed: false,
         root: { type: "split", direction: "right", ratio: 0.55, first: { type: "pane", pane_id: "h-a1" }, second: { type: "split", direction: "down", ratio: 0.5, first: { type: "pane", pane_id: "h-a1c1" }, second: { type: "pane", pane_id: "h-a1c2" } } },
       }];
       rest.terminal = { headers: Object.fromEntries(checkout.tabs[0]!.panes.map((pane) => [pane.id, { working: pane.id !== "h-a1c2", notice: null, band: null }])) } as never;
       rest.workspace_view = {
-        device_id: "local", path: checkout.path, open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+        device_id: "local", path: checkout.path, open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
         layout: { root: { area: { id: "a1", active: null, displays: [] } }, active_area: "a1", limits: { areas: 6, depth: 3, displays: 32 }, display_count: 0 },
         agent_layout: { root: { area: { id: "g1", active: tabId, displays: [{ id: tabId }] } }, active_area: "g1", canvases: {}, limits: { areas: 6, depth: 3, displays: 16 }, display_count: 1 },
       } as never;

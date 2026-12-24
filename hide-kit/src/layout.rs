@@ -50,6 +50,14 @@ pub fn device_bundle_cache(home: &Path) -> PathBuf {
     hide_home(home).join("cache/device-bundles")
 }
 
+/// The speech model dictation transcribes with (`hide_voice::model`): the
+/// one pinned file once its SHA-256 matched, its download in progress beside
+/// it, and the lock that keeps one download at a time across this account's
+/// daemons. Downloaded on the first request only, never with the app.
+pub fn voice_models(home: &Path) -> PathBuf {
+    hide_home(home).join("cache/voice-models")
+}
+
 /// Four GiB across all pins, including an in-progress installation.
 /// Crossing it refuses the run; it never evicts a CLI another run may use.
 pub const JOURNEY_CLI_CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -212,6 +220,16 @@ pub fn missions_dir(state_dir: &Path) -> PathBuf {
     state_dir.join(MISSIONS_DIR)
 }
 
+/// The pictures of the pages mission nodes' workers opened (mission-136),
+/// one JPEG per kept picture named by its 32 hex digit name; the core's
+/// mission links keep the names and hided's page stills worker owns the
+/// files (`hided/src/page_stills.rs`), deleting any no link keeps.
+pub const PAGE_STILLS_DIR: &str = "page-stills";
+
+pub fn page_stills_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join(PAGE_STILLS_DIR)
+}
+
 /// The mission folder's index: the next mission id and one line per
 /// mission, written last when the folder is first filled, so a folder
 /// without it is a move that did not finish.
@@ -322,9 +340,44 @@ pub fn desk_threads_index(threads_dir: &Path) -> PathBuf {
     threads_dir.join("index.json")
 }
 
+/// The conversation lines and post links older hosts must leave alone.
+pub fn desk_rooms_index(threads_dir: &Path) -> PathBuf {
+    threads_dir.join("rooms.json")
+}
+
+/// The post index before the first move. The post bodies stay in place.
+pub fn desk_posts_backup(threads_dir: &Path) -> PathBuf {
+    threads_dir.join("posts.before-rooms.json")
+}
+
+/// Room numbers share the thread protocol and are exact JavaScript integers.
+/// Their files have their own prefix so a build which only knows the post
+/// index cannot sweep them as orphaned posts.
+pub const DESK_CONVERSATION_BASE: u64 = 1 << 52;
+
+fn desk_thread_stem(number: u64) -> String {
+    if number >= DESK_CONVERSATION_BASE {
+        format!("room-{number}")
+    } else {
+        number.to_string()
+    }
+}
+
+/// The inverse used when sweeping the folder. Only a name the writer
+/// could have made belongs to this store.
+pub fn desk_thread_number(stem: &str) -> Option<u64> {
+    let n = stem.strip_prefix("room-").unwrap_or(stem).parse().ok()?;
+    (desk_thread_stem(n) == stem).then_some(n)
+}
+
 /// One thread's file: its first post, conversation and waiting messages.
 pub fn desk_thread_file(threads_dir: &Path, number: u64) -> PathBuf {
-    threads_dir.join(format!("{number}.json"))
+    threads_dir.join(format!("{}.json", desk_thread_stem(number)))
+}
+
+/// The numbered parts beside a thread body, for the store's checked child directory.
+pub fn desk_thread_parts(number: u64) -> String {
+    format!("{}.parts", desk_thread_stem(number))
 }
 
 /// Hide Bot's bots (PRD Hide Bot 2 D-06, D-09): each bot's name, face,
@@ -359,8 +412,9 @@ pub fn agent_commands(state_dir: &Path) -> PathBuf {
 }
 
 /// The ACP adapters Desk installs from their pinned locks, one folder per
-/// adapter version (`<id>-<version>`). Account-wide like the helper root: an
-/// installed version is the same for every state folder.
+/// adapter version and lock (`<id>-<version>-<lock digest>`). Account-wide
+/// like the helper root: one installed from a lock is the same for every
+/// state folder.
 pub fn desk_adapters(home: &Path) -> PathBuf {
     hide_home(home).join("desk-adapters")
 }
@@ -371,6 +425,13 @@ pub fn desk_adapters(home: &Path) -> PathBuf {
 /// the same for every state folder.
 pub fn agent_definitions(home: &Path) -> PathBuf {
     hide_home(home).join("agents")
+}
+
+/// Where Settings › Agents' 빼기 puts an operator's definition file, inside
+/// [`agent_definitions`] and never read as one (`crate::agent_definitions::remove`):
+/// the file is kept, and put back by its 되돌리기 or by moving it back.
+pub fn agent_definitions_removed(home: &Path) -> PathBuf {
+    agent_definitions(home).join("removed")
 }
 
 /// The Hide global instruction every session started in a Hide pane receives
@@ -437,6 +498,13 @@ pub const PRODUCT_ANALYTICS_ID: &str = "product-analytics-id";
 
 pub fn product_analytics_id(state_dir: &Path) -> PathBuf {
     state_dir.join(PRODUCT_ANALYTICS_ID)
+}
+
+/// The asks of 내 차례 the daemon's notifier already rang, oldest first and
+/// capped, so a line never rings twice for one ask across a restart
+/// (mission-126); its owner is `hided::notifier::Rung`.
+pub fn notices_rung(state_dir: &Path) -> PathBuf {
+    state_dir.join("notices-rung.json")
 }
 
 pub fn usage_store(state_dir: &Path) -> PathBuf {
@@ -1103,9 +1171,53 @@ pub fn pane_incarnations(state_dir: &Path) -> PathBuf {
     pane_records(state_dir).join("next")
 }
 
+/// The folder a state folder's bot rooms listen, log and keep their lines
+/// in, beside the record each is found by (`crate::panes::rooms`). It is
+/// apart from [`holder_panes`], where every record is a pane's to every
+/// build, so a build from before rooms neither counts nor shows one.
+pub fn bot_rooms(state_dir: &Path) -> PathBuf {
+    state_dir.join("bot-rooms")
+}
+
+pub fn bot_room_record(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.json"))
+}
+
+pub fn bot_room_socket(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.sock"))
+}
+
+pub fn bot_room_log(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.log"))
+}
+
+/// What the room's program and hided said in the turn under way: the
+/// operator's words, readable by this account alone.
+pub fn bot_room_lines(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.lines"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thread_sweep_recognises_only_the_stores_own_file_names() {
+        assert_eq!(desk_thread_number("1"), Some(1));
+        assert_eq!(
+            desk_thread_number("room-4503599627370497"),
+            Some(DESK_CONVERSATION_BASE + 1)
+        );
+        for other in [
+            "room-1",
+            "4503599627370497",
+            "01",
+            "rooms",
+            "posts.before-rooms",
+        ] {
+            assert_eq!(desk_thread_number(other), None);
+        }
+    }
 
     /// A daemon `hide connect` started always has `HIDE_STATE_DIR`, naming
     /// the folder that connect chose; only a folder other than the account's

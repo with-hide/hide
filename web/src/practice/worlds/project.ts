@@ -1,8 +1,8 @@
 // Flow 5's world: one invented project with an agent at work beside the
 // right lane, and a second one in the sidebar for the pin to move. It answers
 // the pin (`workspace_pin_set`) as the core does, listing a pinned project first,
-// and the lane opening and closing and showing a tool, as the core's
-// `workspace_view` does, and the Explorer's folds,
+// and the lane opening and closing and showing a tool or the file tree, as the
+// core's `workspace_view` does, and the tree's folds,
 // and sends what the lane's tools read: the project's 현황 and 할 일 with two
 // pull requests waiting on the operator, the checkout's files and the ones
 // the agent changed, the project's cost over the week, and its Memory's
@@ -23,8 +23,8 @@ const ROOT = `/work/${PLACE.project}`;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
-/** What the world can change: the desk, the other project's desk, which projects are pinned in the sidebar, whether the lane is open, which tool its column shows, and the Explorer's open folders. */
-export type ProjectModel = { desk: DeskModel; other: DeskModel; pins: string[]; open: boolean; tool: Tool | null; expanded: string[] };
+/** What the world can change: the desk, the other project's desk, which projects are pinned in the sidebar, whether the lane is open, which tool its column shows, whether the viewing column shows the file tree, and the tree's open folders. */
+export type ProjectModel = { desk: DeskModel; other: DeskModel; pins: string[]; open: boolean; tool: Tool | null; explorer: boolean; expanded: string[] };
 
 /** The project the learner is to pin, the second one listed. */
 export const PIN_TARGET = DOCS.project;
@@ -34,13 +34,16 @@ export const isPinned = (model: ProjectModel, id: string) => model.pins.includes
 /** Whether the lane draws `tool` now. */
 export const showsTool = (model: ProjectModel, tool: Tool) => model.open && model.tool === tool;
 /** Whether the lane is drawn at all: open with a column to show; the documents are none here. */
-export const laneDrawn = (model: ProjectModel) => model.open && model.tool !== null;
+export const laneDrawn = (model: ProjectModel) => model.open && (model.tool !== null || model.explorer);
+
+/** Whether the viewing column draws the file tree now (mission-152). */
+export const showsExplorer = (model: ProjectModel) => model.open && model.explorer;
 
 function initial(): ProjectModel {
   const lead = agent({ pane_id: "lead", identity_label: "Fix the checkout 500", agent_kind: "claude", group: "working", mark: "going", status_code: "working", activity: "working", elapsed: "4m" });
   // The lane comes back on the Project tool, the shape it was left in.
   const docs = agent({ pane_id: "docs", identity_label: "Reword the payments page", agent_kind: "claude", group: "working", mark: "going", status_code: "working", activity: "working", elapsed: "9m" });
-  return { desk: oneTabDesk({ id: "lead", agent: lead, title: "Fix the checkout 500" }), other: oneTabDesk({ id: "docs", agent: docs, title: "Reword the payments page" }), pins: [], open: false, tool: "project", expanded: [`${ROOT}/src`, `${ROOT}/src/payment`] };
+  return { desk: oneTabDesk({ id: "lead", agent: lead, title: "Fix the checkout 500" }), other: oneTabDesk({ id: "docs", agent: docs, title: "Reword the payments page" }), pins: [], open: false, tool: "project", explorer: false, expanded: [`${ROOT}/src`, `${ROOT}/src/payment`] };
 }
 
 // --- The checkout's files --------------------------------------------------------
@@ -73,7 +76,7 @@ function changes(): ChangesSnapshot {
   return {
     root_path: ROOT,
     entries: CHANGED.map(({ file, status, added, removed }) => ({ path: `${ROOT}/${file}`, relative_path: file, previous_relative_path: null, status, added_lines: added, removed_lines: removed })),
-    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null,
+    committed: [], base_branch: "main", selected_path: null, selected_committed: false, diff: null, unavailable_reason: null, stale_reason: null,
   };
 }
 
@@ -90,12 +93,12 @@ function pullRequests(nowMs: number): PullRequest[] {
     {
       number: REVIEW, title: "Add a retry to the payment call", url: prUrl(REVIEW), badge: "review", review: "review_required", is_draft: false, checks: "passing", state: "pending",
       created_at_unix_ms: nowMs - 5 * HOUR_MS, updated_at_unix_ms: nowMs - 2 * HOUR_MS, head_branch: "payment-retry", base_branch: "main", closing_issues: [],
-      work: { author: "teammate", author_is_bot: false, mine: false, merge_state: "blocked", review_requests: [{ kind: "user", name: "you" }], asked_of_me: "direct", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: nowMs - 2 * HOUR_MS },
+      work: { author: "teammate", author_is_bot: false, mine: false, merge_state: "blocked", review_requests: [{ kind: "user", name: "you" }], asked_of_me: "direct", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: nowMs - 2 * HOUR_MS, reviewers: null, reviewers_more: 0, required_approvals: null }, merged_at_unix_ms: null, reference: null,
     },
     {
       number: MERGE, title: "Sort the export by date", url: prUrl(MERGE), badge: "open", review: "approved", is_draft: false, checks: "passing", state: "mergeable",
       created_at_unix_ms: nowMs - DAY_MS, updated_at_unix_ms: nowMs - HOUR_MS, head_branch: "export-sort", base_branch: "main", closing_issues: [],
-      work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: null },
+      work: { author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [], asked_of_me: "none", failed_checks: [], pending_checks: 0, check_counts: checks, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, merged_at_unix_ms: null, reference: null,
     },
   ];
 }
@@ -103,7 +106,7 @@ function pullRequests(nowMs: number): PullRequest[] {
 /** The core's board for them: both in Needs You, one to review and one to merge. */
 function board(nowMs: number): Workspace["agent_scope"]["prs"] {
   const row = (number: number, kind: "review" | "merge", since: number) => ({
-    number, group: "needs_you" as const, fold: null, reason: { kind, since_unix_ms: since }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], issue: null,
+    number, group: "needs_you" as const, fold: null, reason: { kind, since_unix_ms: since }, agents: [], agent_pane: null, checkout_id: null, checkout_ids: [], by_agent: false, issue: null,
   });
   return { rows: [row(REVIEW, "review", nowMs - 2 * HOUR_MS), row(MERGE, "merge", nowMs - HOUR_MS)], groups: [{ group: "needs_you", numbers: [REVIEW, MERGE] }], needs_you: 2 };
 }
@@ -151,10 +154,10 @@ function memory(nowMs: number): MemorySection {
     project: {
       workspace_id: PLACE.project, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
       rows: CARDS.map(([kind, title, daysAgo], index) => ({
-        number: index + 1, title, kind, human_source_count: 1, provided_session_count: 4 - index, pull_count: index, updated_at_unix_ms: nowMs - daysAgo * DAY_MS, verifying: false, promotion: null,
+        number: index + 1, title, kind, human_source_count: 1, provided_session_count: 4 - index, pull_count: index, updated_at_unix_ms: nowMs - daysAgo * DAY_MS, verifying: false, stale: false, promotion: null,
       })),
       questions: [], analysis: "idle", consent_required: false, usable_cards: CARDS.length, checking_card: null, check_resume_at_unix_ms: null,
-      forgotten: null, pending_action: null, expanded: null, search: null,
+      forgotten: null, pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [],
     },
   };
 }
@@ -179,10 +182,10 @@ function snapshot(model: ProjectModel, nowMs: number): WorldSnapshot {
     rest: {
       ...base.rest,
       navigator: { ...navigator, workspaces, changes_root_path: ROOT },
-      ui_state: { ...base.rest.ui_state!, expanded_paths: model.expanded, workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned })) },
-      workspace_view: { ...base.rest.workspace_view!, open: model.open, tool: model.tool },
+      ui_state: { ...base.rest.ui_state!, expanded_paths: model.expanded, workspace_registrations: workspaces.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: row.pinned, primary_checkout_id: null })) },
+      workspace_view: { ...base.rest.workspace_view!, open: model.open, tool: model.tool, explorer: model.explorer, tray: { ...base.rest.workspace_view!.tray, shown: model.explorer } },
       // Hide AI on, so the Memory tool reads as it does for an operator who keeps one.
-      status: { ...base.rest.status, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null } },
+      status: { ...base.rest.status, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } },
     },
     usage: usage(nowMs),
     frames: { listings: listings(), changes: changes(), memory: memory(nowMs), suggestions: hideAiOn(PLACE.project) },
@@ -193,21 +196,30 @@ function snapshot(model: ProjectModel, nowMs: number): WorldSnapshot {
 
 /**
  * The lane after a `workspace_view` patch, as the core applies it: a tool
- * shown opens the lane, a reveal shows the Explorer, and a lane opened with
- * no column comes back on the Explorer. Widths are the core's alone here and change nothing on the
- * screen.
+ * shown opens the lane, the tree or a reveal shows the tree in the viewing
+ * column, the desk button folding takes it away, and a lane opened with no
+ * column comes back on the tree. Widths are the core's alone here and change
+ * nothing on the screen.
  */
 function applyView(model: ProjectModel, p: Record<string, unknown>): ProjectModel | null {
-  let { open, tool } = model;
-  if (typeof p.tool === "string" && (TOOLS as readonly string[]).includes(p.tool)) [tool, open] = [p.tool as Tool, true];
+  let { open, tool, explorer } = model;
+  if (typeof p.tool === "string" && (TOOLS as readonly string[]).includes(p.tool)) {
+    // A tool called into a closed lane opens it on the tool alone.
+    if (!open) explorer = false;
+    [tool, open] = [p.tool as Tool, true];
+  }
   if (p.tool === null) tool = null;
-  if (typeof p.reveal === "string") [tool, open] = ["explorer", true];
+  if (p.explorer === true || typeof p.reveal === "string") {
+    if (!open) tool = null;
+    [explorer, open] = [true, true];
+  }
+  if (p.explorer === false || p.documents === false) explorer = false;
   if (p.open === false) open = false;
   if (p.open === true) {
     open = true;
-    tool ??= "explorer";
+    if (tool === null) explorer = true;
   }
-  return open === model.open && tool === model.tool ? null : { ...model, open, tool };
+  return open === model.open && tool === model.tool && explorer === model.explorer ? null : { ...model, open, tool, explorer };
 }
 
 function apply(model: ProjectModel, event: CoreEvent): ProjectModel | null {

@@ -1,7 +1,7 @@
 // The notices the corner holds (docs/UI_BEHAVIOR.md, Notices): at most three,
 // the oldest info notice leaving first, and a repeated notice replacing itself.
 import { beforeEach, expect, it } from "vitest";
-import { DESK_BOXES_KEPT, useUiStore, type Notice } from "./ui";
+import { useUiStore, type Notice } from "./ui";
 
 const info = (text: string): Notice => ({ level: "info", text, refreshable: false });
 const important = (text: string): Notice => ({ level: "important", text, refreshable: false });
@@ -50,28 +50,4 @@ it("dismisses one notice, the ones a rule names, or all", () => {
   expect(texts()).toEqual(["c"]);
   useUiStore.getState().dismissNotices();
   expect(texts()).toEqual([]);
-});
-
-// PRD hide-bot-threads B16, B24 and review round 1 (second reviewer): a
-// Hide Bot thread box keeps its words and its kept files while the operator
-// is elsewhere, at most DESK_BOXES_KEPT threads, the oldest thread letting go
-// first; each bot's new-post box keeps its own files, never another bot's.
-it("keeps the boxes of the newest Hide Bot threads past the cap, and each bot's new-post files apart", () => {
-  useUiStore.setState({ deskThreadDrafts: {}, deskKept: {}, deskPostKept: {} });
-  const file = { name: "a.png", bytes: 1, path: "/desk/a.png" };
-  const { setDeskThreadDraft, setDeskKept, setDeskPostKept } = useUiStore.getState();
-  setDeskPostKept("b2", [file]);
-  for (let thread = 1; thread <= DESK_BOXES_KEPT + 2; thread += 1) {
-    setDeskThreadDraft(thread, { text: `words ${thread}`, mentions: [] });
-    setDeskKept(thread, [file]);
-  }
-  const drafts = Object.keys(useUiStore.getState().deskThreadDrafts).map(Number);
-  expect(drafts).toHaveLength(DESK_BOXES_KEPT);
-  expect(drafts).not.toContain(1);
-  expect(drafts).not.toContain(2);
-  expect(Object.keys(useUiStore.getState().deskKept)).toHaveLength(DESK_BOXES_KEPT);
-  expect(useUiStore.getState().deskPostKept).toEqual({ b2: [file] });
-  // An emptied box lets go at once.
-  setDeskPostKept("b2", []);
-  expect(useUiStore.getState().deskPostKept).toEqual({});
 });

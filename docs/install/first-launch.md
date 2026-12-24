@@ -89,16 +89,23 @@ To recover:
 ### Desk's agents
 
 Desk (`◆ Desk` in the sidebar) talks to the agents switched on in Settings › Agents over ACP: Claude Code, Codex, Pi, omp, Antigravity and Grok, each started as your terminal starts it, in its own default mode with your own settings, so what it asks before it acts is what it asks there.
-Under Desk's box, `다 허용` (the default) lets Desk allow each of those asks once without a card, and `에이전트대로` shows each as a card with the agent's own choices; a line of `hide` commands is allowed once either way ([UI_BEHAVIOR.md](../UI_BEHAVIOR.md#desk)).
-Claude Code, Codex and Pi speak ACP through an npm package, which Hide downloads for every one of them not yet in place when you turn Desk on, while the selector says `준비 중`.
+Hide Bot uses the agent's permission in Settings › Agents for each request.
+Full access picks allow-once when offered.
+Other requests use the agent's options and the same Hide-only exceptions as in a pane.
+Claude Code, Codex and Pi speak ACP through an npm package, which Hide downloads with the first message to that agent, while the selector says `준비 중`.
 Each adapter is pinned to one version, with every package it needs checked against the integrity in `contracts/desk-adapters/<agent>/package-lock.json`: `@agentclientprotocol/claude-agent-acp` for Claude Code, `@agentclientprotocol/codex-acp` for Codex, and `pi-acp` for Pi.
 Hide runs `npm ci` with the Node and npm your login shell finds, into a staging folder it renames into place only once the adapter's program is there, so an install that fails or stops leaves nothing that looks installed, and `다시 받기` tries again.
-An installed version needs no network afterwards.
+What is installed needs no network until an update of Hide pins another version or another lock (a security fix in a package the adapter uses): that agent then reads as not downloaded, and the next message or waiting turn of it downloads it again.
 omp, Antigravity and Grok speak ACP themselves (`omp --mode acp`, `agy acp`, `grok agent stdio`), so Desk runs your own CLI and downloads nothing for them.
+Any other agent that speaks ACP is added with an agent definition file whose `[acp] run` names how to start it, your own under `~/.hide/agents` or a built-in one ([ADR 0018](../adr/0018-agent-definition-files.md#agent-definition-files)): Hermes is built in (`hermes acp`), and a file such as `run = ["my-agent", "acp"]` adds yours.
+Desk lists such an agent after the six, under its file's name, once its program is on your login shell's `PATH`; it has no switch in Settings › Agents and no sign-in Hide reads, each of its requests is asked, and `hide agent catalog` says whether it opened a session when Hide tried it, with the reason when it did not, or that nothing was tried because its program is not on this machine or Hide Bot is off.
+Each of the six runs the hooks, plugin or extension Hide installed for it as it does in a pane, so a Hide Bot thread's agent gets the global instruction, the guide, Memory and the opener guard a pane's agent gets; Grok's session start adds no context in a pane either ([ADR 0068](../adr/0068-hide-bot-seat-hooks.md#every-agent)).
 
 Desk's npm adapters need Node 22 or later on your login shell's `PATH`.
 Hide does not install Node: without it, or with an older one, the agent selector says the agent needs Node 22 or later, and installing Node from [nodejs.org](https://nodejs.org) or your package manager makes it choosable.
-Pi's adapter also runs your own `pi`, and omp, Antigravity and Grok are their own CLIs, so each is choosable only once it is on that `PATH`.
+Every agent runs your own CLI, the `claude`, `codex`, `pi`, `omp`, `agy` or `grok` your terminal runs, so each is choosable only once it is on that `PATH`; the selector says `CLI 없음` until then.
+An adapter never runs a CLI of its own, so a model your CLI knows is one Desk answers with, and Hide checks no version of it.
+Raising the Claude Code adapter's pin also reads again, in the newest Claude Code, how it says that a call runs on past its result: the messages in `every_message_of_a_call_that_runs_on_names_its_task` and the tools in `followed` (`hide-session/src/turns/wake.rs`), which decide when a resting bot's program closes.
 Every agent uses your own sign-in, the one Settings › Agents shows: you sign in with the agent's own CLI (`claude /login`, `codex login`, `pi /login`, `omp login`, `grok login`, or by starting `agy`), and Desk never asks for a key or a sign-in of its own.
 Desk's agent runs with your account's environment as a new terminal gets it, so a key or setting your agent reads from a variable (`ANTHROPIC_API_KEY`, a provider key your agent's own configuration names) reaches it whether Hide was opened from the Dock or a terminal: on macOS and Linux every variable your login shell exports (read once with the `PATH`, and again when a startup file changes), on Windows the variables System Properties or `setx` keep for your account.
 A variable set only with `launchctl setenv` and in no startup file does not reach it, except the language and proxy variables; nothing named `HERDR_*` or `HIDE_*` does.

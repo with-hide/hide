@@ -3,6 +3,20 @@
 - Code: `scripts/merge-order.py`, `scripts/pull_requests.py`, `scripts/ci-watch.py`, `.claude/skills/merge-green/SKILL.md`, `.github/workflows/pr.yml`, `.github/workflows/release.yml`
 - Index: [CONTRIBUTING.md](../../CONTRIBUTING.md)
 
+## Planning a mission
+
+Follow `hide mission help` for who merges, when to ask for decisions and what can start early.
+For this repository, follow [Merging into main](#merging-into-main) even when the plan authorizes the lead to merge.
+A changed head needs its own evidence.
+Leave deployment, installation and coordinated device updates outside merge approval unless separately authorized.
+Keep the required order for overlapping code paths, including waits on other missions' open pull requests.
+
+Name one person or session for each pull request to [watch CI](pull-requests.md#waiting-for-ci) and start diagnosis on the first failure.
+In the existing mission record, keep the times of the start, pull request, first failure and response if any, human request and decision if any, readiness and merge.
+Record which commit the evidence covers and what is still pending.
+For example, a screen can be ready for a decision while its repeat run is still pending.
+The decision can clear the human step only.
+
 ## Starting work beside open pull requests
 
 Where work starts is decided twice: before it has code, and after its first push, from the conflicts git computes.
@@ -14,6 +28,7 @@ A stack lets the later of two conflicting pull requests resolve the conflict onc
    Work that only might overlap an open pull request starts from main, like work that does not: most pull requests touch `docs/UI_BEHAVIOR.md` or `docs/ARCHITECTURE.md`, so stacking on a guessed overlap would put nearly every pull request in one line.
 2. After the first push, as a draft pull request or a branch, run `python3 scripts/merge-order.py <number>`, or `--branch <name>` before there is a pull request.
    It merges the branch and every open pull request with main in memory (`git merge-tree`) and those results with each other, so a conflict it reports is the one the branch would meet once the other merged.
+   Act on its `Do:` line and nothing else; `Stay as you are` is the usual answer.
    No conflict, or one only in documents and design files (`*.md`, `*.pen`, `site/`), leaves the branch where it is; a documents-only conflict is resolved once, by merging main right before the merge.
    A conflict in code goes to step 3.
 3. For a code conflict with an open pull request A, the script's `Do:` line says which of these applies:
@@ -46,7 +61,7 @@ The queue is the ruleset `main merge queue` (merge commits, all groups green, up
 The repository allows auto-merge because `gh pr merge` adds a pull request to a queue through GitHub's auto-merge request; with it off, the command fails with "Auto merge is not allowed for this repository" and adds nothing.
 It was first turned on 2026-10-05 with every lane on each group and turned off the next day: with the organization's 20 concurrent jobs then, a pull request waited a median 47.6 minutes from ready to merged, of which 12.6 were its own runs.
 In its place a script ran the same checks as a group runs now on the lead's Mac, one at a time under a shared lock, about five minutes each.
-The organization's plan now runs 60 jobs at once; from 2026-11-02 to 2026-11-05 a Linux or Windows job waited a median of no time and 0.8 minutes at the 90th percentile, and a green pull request waited a median 11 and a 90th-percentile 70 minutes for the lead to merge it.
+The organization's plan runs more jobs at once since then ([the limit](../testing/runners-and-shards.md#where-the-macos-runners-went)); from 2026-11-02 to 2026-11-05 a Linux or Windows job waited a median of no time and 0.8 minutes at the 90th percentile, and a green pull request waited a median 11 and a 90th-percentile 70 minutes for the lead to merge it.
 A trial on 2026-11-05 merged one queued pull request 5 minutes 20 seconds after it was added, refused one of three added together for importing a value one merged ahead had removed, and merged the other two 7 minutes 15 seconds after they were added.
 
 The check does not prove a behavior that only the two changes together break, which only the unit and end-to-end suites would see.
@@ -56,6 +71,8 @@ Whoever merges uses the `ship` skill and watches the first completed push run th
 ### Which green pull request merges first
 
 Only the reviewer merges, so one person keeps the order.
+Before a merge, the lead only, and this includes a merge `/ship` is about to make: run `python3 scripts/merge-order.py` with no argument first and add the green pull requests to the merge queue in the order it prints (`gh pr merge <number> --match-head-commit <head>`); a delegated session never merges.
+[`.claude/skills/merge-green/SKILL.md`](../../.claude/skills/merge-green/SKILL.md) is that procedure step by step, for any agent runtime: the queue checks each one on main with the ones ahead of it and merges it, without asking the operator again, and the merged branch's worktree is removed.
 When more than one pull request is green, `python3 scripts/merge-order.py` lists the ones that may merge now, in this order:
 
 1. The one whose merge breaks the fewest open pull requests: it counts the green and running pull requests that would then conflict in code, and leaves out a red one, which has to push again anyway.
@@ -78,7 +95,7 @@ Pull requests run no macOS job unless they change a macOS path (operator decisio
 So main's push run and the nightly are where a macOS-only or a Windows-only break first shows, and the operator accepted that it does.
 The failed jobs must all be jobs of one of those systems and checks that only aggregate their results: for macOS, `desktop e2e`, `os contract (macOS)`, or a `(macos)` leg of `vt`, `omp SDK` or `package`; for Windows, `windows check`, `windows e2e`, `windows desktop`, `windows wsl`, `agy contract (windows)`, or a `(windows)` leg of `relay protocol`, `os contract`, `vt`, `holder restart`, `omp SDK`, `agent journey`, `agent CLIs` or `package`.
 A Linux job failing in the same run keeps the freeze, and so does a run where both macOS and Windows jobs failed.
-Whoever merges records the failed run and opens a development issue for it (`gh issue create --repo with-hide/hide --label development`), and the fix, a revert or a forward fix as above, lands before the next release.
+CI files an issue for a failed test of the Rust, web and desktop end-to-end and Windows unit lanes ([docs/TESTING.md](../../docs/TESTING.md#flaky-tests)); whoever merges records the failed run and, for a failure CI filed nothing for, opens a development issue (`gh issue create --repo with-hide/hide --label development`), and the fix, a revert or a forward fix as above, lands before the next release.
 Windows and macOS checks keep running on main, and their failures remain failures for the owner to resolve.
 
 Before a stable or preview release, the exact tagged commit's full push/main `verify` must pass, Windows and macOS included, and all [release gates](#releases) must pass.
@@ -103,7 +120,7 @@ Public CI keeps the source, installation and update checks; official macOS signi
 
 An official release requires:
 
-- The candidate's phone job uploads that source's bundle to `app.withhide.dev` and confirms the retained protocol union, exact production bytes and CSP before desktop preparation ([the hosted phone release](../../docs/BUILD.md#the-hosted-phone-release)).
+- The candidate's phone job uploads that source's bundle to `app.withhide.dev` and confirms the retained protocol union, exact production bytes and CSP before the candidate's receipt ([the hosted phone release](../../docs/BUILD.md#the-hosted-phone-release)).
   A missing deployment secret or a failed upload stops the candidate; only main CI deploys the phone site, and older protocol folders remain available.
 - The source commit's own `verify` push run on main passed, including its full Rust, web, desktop and package lanes; the publish checks this run, which the candidate's receipt names.
 - The [agent journey](../../docs/VERIFICATION.md#agent-journey) ran on the source in the public candidate's stand-in and fake-model CI lanes, and with every agent signed in on the Mac mini's journey account, which runs it daily on main ([The daily real-login journey](../../docs/VERIFICATION.md#the-daily-real-login-journey)): a release reads that run's newest record and runs it once more on the source, and that run is a release's only evidence of a real login.
@@ -113,7 +130,7 @@ An official release requires:
 - The candidate's Linux and Windows installers pass their installation, packaged-app and local-feed update checks.
   The official macOS app and dmg pass Developer ID signing, notarization, mounting and isolated packaged-app checks, including the app expanded from its update zip.
   Those macOS checks do not measure an installed app replacing itself through its updater.
-- The [release asset gate](../../docs/BUILD.md#release-asset-gate) accepts exactly twenty files, a device kit for every platform of `contracts/device-kits.json` among them, and their matching checksums and update digests; until with-hide/hide-private#501 N3 (release-kits) makes the macOS and Windows kits, it refuses every release.
+- The [release asset gate](../../docs/BUILD.md#release-asset-gate) accepts exactly twenty-three files, a device kit for every platform of `contracts/device-kits.json` among them, with their matching checksums and update digests, and each update file's signature by a key in `scripts/update-signature.mjs`.
 - The operator approves that version after reviewing the evidence and its limits.
 
 The publisher creates the public source tag and adds the verified files to its matching draft without deleting or overwriting assets.

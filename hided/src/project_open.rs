@@ -34,8 +34,10 @@ pub(crate) type Refused = (String, &'static str);
 
 /// Brings the project holding `raw` on `device` in front, registering it
 /// first when no registered checkout holds it, and calls this machine's
-/// windows forward. Blocks for up to `PROJECT_OPEN_WAIT`; runs off the
-/// async runtime.
+/// windows forward. `caller` is the pane the command ran in, when it ran in
+/// one: an agent's adds a temporary project, which no window is called to.
+/// Blocks for up to `PROJECT_OPEN_WAIT`; runs off the async runtime.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     core: &CoreHandle,
     roots: &crate::RootFollower,
@@ -44,6 +46,7 @@ pub(crate) fn run(
     device: &str,
     raw: &str,
     request_id: &str,
+    caller: Option<&str>,
 ) -> Result<Value, Refused> {
     let refused = |code: &str| (code.to_owned(), next_action(code));
     if !valid_path(raw) {
@@ -57,7 +60,7 @@ pub(crate) fn run(
         (raw.to_owned(), Unheld::Register)
     };
     match core
-        .project_open(device, &path, request_id, unheld)
+        .project_open(device, &path, request_id, unheld, caller)
         .map_err(|code| refused(&code))?
     {
         ProjectOpenReceipt::Opened {
@@ -65,11 +68,18 @@ pub(crate) fn run(
             path,
             checkout_id,
             added,
+            temporary,
         } => {
             // No window receives it when none is open; the caller opens one.
-            let _ = window_calls
-                .send(json!({"device_id": device, "path": path, "checkout_id": checkout_id}));
-            Ok(json!({"label": label, "path": path, "added": added, "window": windows > 0}))
+            // A temporary project comes forward on no screen.
+            if !temporary {
+                let _ = window_calls
+                    .send(json!({"device_id": device, "path": path, "checkout_id": checkout_id}));
+            }
+            Ok(json!({
+                "label": label, "path": path, "added": added, "temporary": temporary,
+                "window": windows > 0,
+            }))
         }
         ProjectOpenReceipt::Refused { reason } => Err(refused(&reason)),
         ProjectOpenReceipt::Pending => Err(refused("project_open_unconfirmed")),
@@ -245,7 +255,7 @@ pub(crate) async fn operator_request(mut socket: WebSocket, state: AppState, con
                     return run_add(&core, &roots, &path, &id);
                 }
                 let device = roots.boundary().node().as_str().to_owned();
-                run(&core, &roots, &calls, windows, &device, &path, &id)
+                run(&core, &roots, &calls, windows, &device, &path, &id, None)
             })
             .await;
             match outcome {

@@ -1,7 +1,7 @@
 # Command line conventions
 
 This file covers the `hide` command under `hided/src/`: its words, shape, options and help (`cli.rs`, the `*_cli.rs` modules, `cli_contract.rs`, `guide.rs`), and the retired-words table every reader of a `hide` command shares (`hide-shell/src/retired.rs`).
-Read the repository `AGENTS.md` for architecture and [docs/delivery.md](../docs/delivery.md#the-contract-a-calling-tool-checks) for the contract a calling tool checks.
+Read [hide-core/AGENTS.md](../hide-core/AGENTS.md), Runtime Architecture, for architecture and [docs/delivery.md](../docs/delivery.md#the-contract-a-calling-tool-checks) for the contract a calling tool checks.
 Do not copy those contracts here.
 
 ## One name per thing
@@ -14,7 +14,10 @@ Do not copy those contracts here.
 | Thing | Word | Not, for a new command or option |
 | --- | --- | --- |
 | A machine that runs panes | topic `device`, option `--device <device id>`, printed as `device_id` | `--machine`, retired on every command that took it; `device accept-ssh --device` is the asking machine's id, a key another Hide sends |
-| A program outside Hide's panes that the operator lets use `hide` | topic `bot`, variable `HIDE_BOT` | `access`, the topic's retired word, and `HIDE_ACCESS`, still read beside `HIDE_BOT` |
+| What a Hide app that once ran on a machine left on its account | topic `device leftover` (`show`, `remove`), its `<device>` left out for the machine that runs Hide | `device remove`, which forgets the device; topic `app`, which is another program's window |
+| The position returned for the next search page | `--cursor <cursor>` on `thread search` | `--after`, which names an item on a thread read |
+| Direct talk with Hide Bot or a connection made in a bot overview | topic `bot` (`hide bot list\|send\|reply\|read` and the connection's own `join\|status\|leave`), variable `HIDE_BOT` | `access` and `HIDE_ACCESS` still work. The old `bot request` prints guidance. `connection` is no topic. |
+| A program name shown beside the operator on a local post or reply | `--from <name>` on `bot send` and `bot reply`, with the same naming rules as a new bot connection | `--name`. On `session read`, `--from` is a position and keeps its existing type. |
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |
 | The text an agent starts with | `--brief <text>` | `--task`, retired on `automation add` and `edit` |
 | A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `bot request`; the topic word `request` is the letters' retired spelling |
@@ -23,11 +26,17 @@ Do not copy those contracts here.
 | An answer a command offers the operator to pick (`mission decide`, `thread ask`) | `--option <answer>`, given once per answer | `--choice` |
 | A plan document given on the command line | `--inline <plan>` | `--json <plan>`, retired on `mission plan` and `task set` |
 | A session's own plan and its steps | topic `task`, `node`, option `--plan-node` | a second topic for it; the glossary's `task` is the sidebar's unit of work, and this topic keeps the word it has |
-| A post to Hide Bot and the conversation under it | topic `thread` (`hide thread list\|read\|ask`), its number bare or as `#12` | `thread` for an agent's session or its record, which is `session` |
+| A Hide Bot conversation or work thread | topic `thread` (`hide thread list\|search\|read\|open\|stop\|ask\|answer\|call`), its number bare or as `#12`; an outside connection reads the same with `hide bot list <bot>` and `hide bot read`, the one core command under each side's topic, with the same answer (PRD external-connections D-20, B32) | `thread` for an agent's session or its record, which is `session` |
+| A Hide Bot bot, whose room a post goes to | option `--bot <id\|name>` on `thread search`, `automation add`, `edit` and `bot request`, cleared on an automation by `--no-bot`, and the subject `<bot>` of `bot list` and `bot send`, its id or name as `hide bot list` lists them | a second option word for the same Hide Bot bot |
+| A question whose turn finished nothing, so what the bot writes beside its card is no result | `--no-result` on `thread ask`, a switch of a work thread's | `--only`, `--quiet` |
+| The operator's own words passed to a question another thread asks them | `hide thread answer <#thread:item>`, verb `answer`, the question by the name Hide gave the bot with the operator's message; the words are never an option, since Hide reads them from that message; `hide thread ask` takes the same name in place of a question for one of the bot's own that already asks it, with `--thread <n>`, elsewhere the thread a new question stands in, for the thread whose result asks the same, and no other option | `reply`, which writes words of the caller's own; `send` and `call` |
+| One bot waking another with a message in a thread, counted in that thread's talk (PRD bot-to-bot-talk) | `hide thread call <bot> --body <text> --intent <key>`, verb `call`, the bot by its id as `hide bot list` lists it, one of another device with that device's `--device <device id>`; `--thread <n>` the thread a room conversation speaks in, `--expect <line>` what ends the talk (`받으면 끝`) | `--until`, which is an automation's last day on `automation add` and `edit`; `send` or `reply`, which post a message no bot is woken by |
+| The bots at work, whose agents work on in their rooms when the daemon ends (ADR 0073) | option `--bots` on `stop`, which ends them too | `--all`; `room`, which is a bot's conversation on every screen |
+| Another desktop app window read or acted on through Hide's desktop host | topic `app` (`hide app read\|fill\|click\|scroll\|type\|press\|submit`, `screenshot` for a picture of the window, and `note` for a line about how the app works), options `--app <name>` and `--window <id>`; a place in that picture is `click --xy <x> <y> --screenshot <id>`, the word `browser click` uses for a place, and what the press is for is `--why <words>` | `browser`, which drives Hide's own browser Views; `act` as a topic |
 
 ## Shape
 
-- A command is `hide <topic> <verb> [<subject>] [options]`: the topic is a noun and the verb comes second (`agent profile` is a topic inside a topic, `SUBTOPICS` in `cli_contract.rs`).
+- A command is `hide <topic> <verb> [<subject>] [options]`: the topic is a noun and the verb comes second (`agent profile` and `device leftover` are topics inside a topic, `SUBTOPICS` in `cli_contract.rs`).
   A bare top-level word is for a person at a terminal (`status`, `stop`, `version`, `ps`, `guide`).
 - Every new top-level word hides a folder of the same name from `hide <path>`, so add one only for a new topic, and say it in the pull request.
 - A verb comes from the verb registry `VERBS` in `cli_contract.rs`, one line of meaning each.
@@ -58,6 +67,7 @@ Do not copy those contracts here.
 - `TOPICS` in `cli.rs` is the one list of topics: the first screen, `hide <topic> --help`, `hide help <topic>` and the guide's test of what an agent is taught all read it, so a new topic, or a change of the screen's wording or grouping, is an edit of that list.
 - A topic's help is its own: `hide <topic> --help` prints that topic's commands and no other topic's, and a wrong command prints its reason, then that topic's usage.
 - `--help` is a topic's commands and its `help` verb is its guide: `hide mission --help` lists the mission commands and ends with the line naming `hide mission help`; only `hide agent spawn --help` prints a guide.
+  `hide mission help` gives the role and stage index, `hide mission help <topic>` one part and `hide mission help all` the full guide. Keep the index and the compiled topics in `src/mission_help.rs` together.
 - `hide help <topic> …` is read as `hide <topic> … --help` by the same parser, so the two print the same text; a retired topic word prints the help of the topic it is now, and a word that names no topic is refused with `hide --help`.
 - Usage text and the contract table hold each other: every command and option of the table is in its topic's `--help`, and every `hide` line and `--option` in a usage is in the table.
   A test fails either way, so change both in the same commit.
@@ -79,7 +89,11 @@ Do not copy those contracts here.
   A retired option never stays a current option of its command, unless the retired spelling is the one with a value and the current one the switch of the same name (`--json <plan>` beside a bare `--json` on `mission plan` and `task set`): the contract keeps it as the retired option with the value type it had.
   `hided`'s parser, `hide-session`'s thread reader and `hide-desk`'s step reader all read a command line through `hide_shell::retired::current`, and none keeps its own copy.
 - The contract only grows: the retired command stays an entry marked with the command it is now (`retired_for`), a retired option stays in its command's options, and a retired topic's envelope key stays, because a calling tool looks them up by the word it types and refuses a build where they are gone (`docs/delivery.md`).
-  Format 2 has the one exception: main's `retired_words` row of `workspace info --hook`, a command kept under its own spelling, went with the command, which nothing called; no release's contract had the row.
+  The following exceptions preserve the spelling callers already use.
+  Format 2 dropped the unreleased `retired_words` row for `workspace info --hook` and changed `bot list` and `access list` to list bots, moving the old connection list to `bot status --all`.
+  `bot.modes` retains the values an earlier build could return and `bot.current_modes` lists the kinds that can be joined now.
+  `bot request` and `access request` still take `--name` and `--no-wait`, but the name is optional and the successful answer is now guidance only.
+  Keep both entries, both mode switches and the older refusal codes even though neither command makes a request.
   `cli_contract.rs` writes those entries from the table, each right after the command it is now, and the table's rows as `retired_words`, so a rename changes no entry by hand.
   An argument's name or a value's type does not change outside a release that changes the contract's format.
 - A retired (command, word) is never used again for something else.

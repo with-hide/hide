@@ -1,0 +1,214 @@
+/* The pick overlay (Ask with a hotkey; a pick only ever a whole window or a dragged region; nothing painted over the apps
+   and the label at the pointer, Doop "Hide & Peek 마우스 옆 이름표 (12-17)" A: operator 2026-12-17):
+   - OS theme matching via `.dark` on `<html>`
+   - The label beside the pointer: Hide's face, and over a window that window's picture at the press with its app's icon
+     on its corner, and its app's name; the face alone over no window and while a drag runs; --primary once that window
+     is the pick
+   - Picked window: 2px --primary border around it, drawn inside the screen's edge where it reaches one (--radius-lg on
+     macOS, --radius-md on Windows); a picked region: its dashed edge and a primary PickTag above it
+   - Dragging: the live dashed --primary rectangle + quiet size PickTag
+   Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
+:root {
+  /* The overlay's own measures, named once: a tag's height, Hide's face and the window's picture in the label. */
+  --pick-tag-height: 20px;
+  --pick-face: 18px;
+  --pick-picture-height: 28px;
+  --pick-picture-width: 44px;
+  --pick-icon: 16px;
+  --pick-icon-badge: 13px;
+  /* What a drag dims outside its region: the scrim's dark at about a fifth, the region itself left clear. */
+  --pick-drag-dim: color-mix(in srgb, var(--scrim) 62%, transparent);
+  --pick-drag-fade: 120ms;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  /* Fully clear pixels let a press through to the app under them on macOS, so the whole overlay keeps the faintest fill
+     from its first frame and takes every press. */
+  background: rgb(0 0 0 / 0.01);
+  cursor: crosshair;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--text-caption);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The window under the pointer, which a click picks (operator, 2026-12-17): a lime ring with a soft glow around it,
+   following its corners; no other window is dimmed. */
+#hover {
+  position: fixed;
+  box-sizing: border-box;
+  border: var(--size-selected-edge) solid var(--primary);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 var(--spacing-md) color-mix(in srgb, var(--primary) 45%, transparent);
+  pointer-events: none;
+}
+
+html[data-platform="win32"] #hover {
+  border-radius: var(--radius-md);
+}
+
+#target {
+  position: fixed;
+  box-sizing: border-box;
+  border: var(--size-selected-edge) solid var(--primary);
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+
+html[data-platform="win32"] #target[data-kind="window"] {
+  border-radius: var(--radius-md);
+}
+
+#target[data-kind="region"] {
+  border-style: dashed;
+  border-radius: 0;
+}
+
+/* While a drag runs, what lies outside it dims a little, fading in; the region stays clear in its lime edge. */
+#drag {
+  position: fixed;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: var(--size-selected-edge) solid var(--primary);
+  border-radius: 0;
+  box-shadow: 0 0 0 100vmax var(--pick-drag-dim);
+  animation: drag-dim var(--pick-drag-fade) ease-out;
+}
+
+@keyframes drag-dim {
+  from {
+    box-shadow: 0 0 0 100vmax transparent;
+  }
+}
+
+.pick-tag {
+  position: fixed;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: var(--pick-tag-height);
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pick-tag[hidden] {
+  display: none;
+}
+
+#target-tag {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--shadow-raised);
+}
+
+#drag-label {
+  background: var(--popover);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-raised);
+}
+
+#drag-label {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The label beside the pointer while the overlay is up, over everything else it draws: Hide's face, and over a window
+   that window's picture with its app's icon on its corner and its app's name, which a press there picks and attaches.
+   `translate` moves it and `scale` pops it, so the one never restarts the other. */
+#face {
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs);
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--foreground);
+  /* An edge that holds on a dark app and a light one alike, and a small shadow: the overlay's own one spread a grey cloud
+     across a light app around a label this size. */
+  box-shadow: 0 0 0 1px var(--border), var(--shadow-raised);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: 0 0;
+  animation: face-pop calc(var(--motion-ask-unfold) * 1s) cubic-bezier(0.2, 1.4, 0.5, 1);
+}
+
+#face[hidden],
+#face [hidden] {
+  display: none;
+}
+
+#face[data-named="true"] {
+  padding-right: var(--spacing-md);
+}
+
+/* The window is the pick: the label wears the pick's colour while the pointer is over it. */
+#face[data-picked="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+#face-owl {
+  display: block;
+  width: var(--pick-face);
+  height: var(--pick-face);
+  border-radius: 999px;
+}
+
+#face-look {
+  position: relative;
+  display: flex;
+}
+
+#face-picture {
+  display: block;
+  height: var(--pick-picture-height);
+  max-width: var(--pick-picture-width);
+  object-fit: cover;
+  object-position: top left;
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+#face-icon {
+  display: block;
+  width: var(--pick-icon);
+  height: var(--pick-icon);
+}
+
+/* With the picture in, the app's icon sits on its corner, as the chip it becomes in the small window shows it. */
+#face[data-picture="true"] #face-icon {
+  position: absolute;
+  right: calc(var(--spacing-xxs) * -1);
+  bottom: calc(var(--spacing-xxs) * -1);
+  width: var(--pick-icon-badge);
+  height: var(--pick-icon-badge);
+}
+
+@keyframes face-pop {
+  from {
+    scale: 0.3;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #face {
+    animation: none;
+  }
+}

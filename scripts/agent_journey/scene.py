@@ -192,7 +192,7 @@ def wait(journey, seconds):
 
 
 def hold_a_turn(journey, record):
-    """A turn the fake model holds, so a scene opened from a working agent
+    """A held turn (HELD_PROMPT), so a scene opened from a working agent
     meets one running; False when it never read working."""
     from .journey import HELD_PROMPT, TURN_POLL_SECONDS, WORKING_SECONDS, token
     held = record["held"] = token()

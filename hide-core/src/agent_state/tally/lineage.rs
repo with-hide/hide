@@ -3,6 +3,8 @@
 //! first and publishes only the tied candidates in each priority tier.
 use super::scope::{RowRef, descendants, row_references};
 use crate::model::{DescendantCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -34,6 +36,7 @@ pub fn children_in_order<T: Copy>(
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "FoldedLineage"))]
 pub struct Folded {
     pub tiers: Vec<Vec<Line>>,
     pub overflow: usize,
@@ -43,6 +46,7 @@ pub struct Folded {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "FoldedLineageRow"))]
 pub struct Line {
     pub key: String,
     pub candidates: Vec<String>,
@@ -53,17 +57,29 @@ pub struct Line {
     pub device_id: Option<String>,
 }
 
+/// What a tree's first line asks of the operator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "AgentTreeTurn"))]
+pub enum TurnKind {
+    Question,
+    Review,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentTreeScope"))]
 pub struct Tree {
     pub rows: Vec<TreeRow>,
     pub visible_rows: Vec<TreeRow>,
     pub shown: Vec<String>,
     pub more: usize,
     pub needs_you: bool,
-    pub turn_kind: Option<&'static str>,
+    pub turn_kind: Option<TurnKind>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentTreeRow"))]
 pub struct TreeRow {
     pub pane_id: String,
     pub occurrence: usize,
@@ -172,9 +188,9 @@ pub(super) fn sidebar_tree(agents: &[&SidebarAgentSnapshot], family: &Family<'_>
         .any(|row| row.state.needs_you || row.group == "done");
     let turn_kind = needs_you.then(|| {
         if priority.iter().any(|row| row.state.needs_you) {
-            "question"
+            TurnKind::Question
         } else {
-            "review"
+            TurnKind::Review
         }
     });
     priority.sort_by_key(|row| row.state.attention_rank);
@@ -279,9 +295,9 @@ pub(super) fn checkout_trees(
                         .state
                         .needs_you
                 }) {
-                    "question"
+                    TurnKind::Question
                 } else {
-                    "review"
+                    TurnKind::Review
                 }
             });
             let mut shown = tree

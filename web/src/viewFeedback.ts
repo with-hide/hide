@@ -62,7 +62,7 @@ export function noRecipient(group: ViewFeedbackGroup | null): boolean {
   return !group?.recipient;
 }
 
-/** The words for each reason a Send did not go (`contracts/snapshot-wire-enums.json`: `view_feedback_send_reason`). */
+/** The words for each reason a Send did not go. */
 export const SEND_REASON_KEYS: Readonly<Record<ViewFeedbackSendReason, MessageKey>> = {
   attachments_full: "feedback.reason.attachments_full",
   letter_unsaved: "feedback.reason.letter_unsaved",

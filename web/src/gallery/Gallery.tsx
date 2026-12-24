@@ -7,11 +7,14 @@
 // its own frame document, because those layers are fixed-position and modal:
 // in the page they would cover and lock every other cell.
 
-import { ArrowRightIcon, CopyIcon, FolderIcon, Loader2Icon, PlusIcon, SettingsIcon, TrashIcon } from "lucide-react";
+import { ArrowRightIcon, CopyIcon, FolderIcon, FolderOpenIcon, GitPullRequestIcon, Loader2Icon, PlusIcon, SearchIcon, SettingsIcon, TrashIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { DESK_SCENES } from "./DeskScene";
 import { DESK_THREAD_SCENES } from "./DeskThreadScene";
 import { HIDE_BOT_SCENES } from "./HideBotScene";
+import { BOT_AUTOMATION_SCENES } from "./BotAutomationScene";
+import { HIDE_BOT_TALK_SCENES } from "./HideBotTalkScene";
+import { BOT_TO_BOT_SCENES } from "./BotToBotScene";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../components/ui/alert-dialog";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -21,7 +24,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
-import { RowButton, RowOverlayButton } from "../components/ui/row-button";
+import { RowButton, RowOverlayButton, RowOverlayPress } from "../components/ui/row-button";
 import { Textarea } from "../components/ui/textarea";
 import { Kbd, KbdGroup } from "../components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
@@ -33,7 +36,7 @@ import { Slider } from "../components/ui/slider";
 import { Toast, TOAST_INFO_MS } from "../components/ui/toast";
 import { Switch } from "../components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
+import { ToggleChip, ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS } from "../bots";
 import { cn } from "../lib/utils";
 import { Hint, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip";
@@ -176,8 +179,11 @@ const renderers: Renderers = {
     "Placeholder": () => <Input aria-label="Purpose" placeholder="What this worktree is for" className="w-(--size-settings-control-w)" />,
     "Filled": () => <Input aria-label="Purpose" defaultValue="결제 모듈 리팩터링" className="w-(--size-settings-control-w)" />,
     "Focus": () => <Input aria-label="Purpose" defaultValue="결제 모듈 리팩터링" data-gallery-state="focus" className="w-(--size-settings-control-w)" />,
+    "Sunken search": () => <Input look="sunken" type="search" aria-label="스레드 찾기" placeholder="스레드 찾기" start={<SearchIcon aria-hidden="true" />} className="w-(--size-settings-control-w)" />,
     "Invalid": () => <Input aria-label="Branch" defaultValue="main" aria-invalid className="w-(--size-settings-control-w)" mono />,
     "Disabled": () => <Input aria-label="Branch" defaultValue="feature/login" disabled className="w-(--size-settings-control-w)" mono />,
+    "Start mark": () => <div className="w-(--size-settings-control-w)"><Input aria-label="Filter" placeholder="거르기, 또는 ~/ 로 경로 입력" start={<SearchIcon />} /></div>,
+    "End control": () => <div className="w-(--size-settings-control-w)"><Input aria-label="Location" defaultValue="~/projects" mono end={<Button variant="ghost" size="icon-xs" aria-label="Choose location"><FolderOpenIcon /></Button>} /></div>,
     "Mono": () => <Input aria-label="Path" defaultValue="~/projects/hide" className="w-(--size-settings-control-w)" mono />,
   },
   "Select": {
@@ -216,6 +222,8 @@ const renderers: Renderers = {
     "Disabled": () => <GalleryToggle disabled />,
     "Extra Small": () => <GalleryToggle size="xs" />,
     "Swatch": () => <GallerySwatch />,
+    "Chip": () => <GalleryChips />,
+    "Tint": () => <GalleryTintChips />,
     "Swatch Hover": () => <GallerySwatch state="hover" />,
     "Swatch Focus": () => <GallerySwatch state="focus" />,
   },
@@ -229,6 +237,8 @@ const renderers: Renderers = {
     "Hover": () => <GalleryTabs state="hover" />,
     "Focus": () => <GalleryTabs state="focus" />,
     "Disabled": () => <GalleryTabs disabled />,
+    "Nav": () => <GalleryTabs variant="nav" />,
+    "Nav Focus": () => <GalleryTabs variant="nav" state="focus" />,
   },
   "Badge": {
     "Default": () => <Badge variant="default">live</Badge>,
@@ -429,6 +439,38 @@ function GalleryToggle({ disabled, state, size }: { disabled?: boolean; state?: 
   );
 }
 
+/** The chips Add a project filters its projects to import by: the picked one in the light fill and an edge, the dialog's lime left to its one primary button. */
+function GalleryChips() {
+  return (
+    <ToggleGroup type="single" variant="chip" defaultValue="all" aria-label="Source">
+      {[["all", "전체", 5], ["claude", "Claude", 3], ["codex", "Codex", 2]].map(([value, label, count]) => (
+        <ToggleGroupItem key={value} value={String(value)} variant="chip" className="text-caption">
+          {label}
+          <span className="opacity-(--opacity-secondary)">{count}</span>
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}
+
+function GalleryTintChips() {
+  return (
+    <div className="flex flex-wrap items-center gap-md">
+      <ToggleGroup type="single" variant="tint" defaultValue="review" aria-label="PR filter">
+        {[["review", "리뷰 기다림", 3], ["agent", "에이전트가 연 것", 4], ["other", "다른 사람", 3], ["all", "전체", null]].map(([value, label, count]) => (
+          <ToggleGroupItem key={String(value)} value={String(value)} variant="tint" size="sm" className="px-sm">
+            {label}
+            {count !== null ? <span className="tabular-nums opacity-(--opacity-secondary)">{count}</span> : null}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      {/* The sidebar 태스크 list's PR filter: the PR mark and its count, its name `PR 있는 것` its hint and accessible name. */}
+      <ToggleChip defaultPressed variant="tint" size="xs" aria-label="PR 있는 것 117" className="gap-xxs tabular-nums"><GitPullRequestIcon aria-hidden="true" className="size-(--size-pr-icon)" />117</ToggleChip>
+      <ToggleChip variant="tint" size="xs" aria-label="PR 있는 것 117" className="gap-xxs tabular-nums"><GitPullRequestIcon aria-hidden="true" className="size-(--size-pr-icon)" />117</ToggleChip>
+    </div>
+  );
+}
+
 /** The swatch toggle a bot's settings pick its animal and colour with (PRD Hide Bot 2 B4): pictures and colours, the picked one ringed. */
 function GallerySwatch({ state }: { state?: "hover" | "focus" }) {
   return (
@@ -475,21 +517,24 @@ function GalleryOverlayRow({ state }: { state?: "hover" }) {
       <RowOverlayButton aria-label="Expand card 12" data-gallery-state={state} />
       <div className="pointer-events-none relative flex min-w-0 items-center gap-xs px-xs py-sm">
         <span className="min-w-0 flex-1 truncate text-body text-foreground">답변은 한국어로</span>
+        <RowOverlayPress className="text-caption text-muted-foreground" title="12월 6일 22:10" onClick={() => undefined}>답글 3</RowOverlayPress>
         <Button variant="text" size="inline" className="pointer-events-auto text-caption">Forget</Button>
       </div>
     </div>
   );
 }
 
-function GalleryTabs({ disabled, state }: { disabled?: boolean; state?: "hover" | "focus" }) {
+function GalleryTabs({ disabled, state, variant }: { disabled?: boolean; state?: "hover" | "focus"; variant?: "nav" }) {
+  const nav = variant === "nav";
+  const trigger = nav ? "justify-start" : undefined;
   return (
-    <Tabs defaultValue="general">
-      <TabsList aria-label="Settings section">
-        <TabsTrigger value="general">General</TabsTrigger>
-        <TabsTrigger value="appearance" data-gallery-state={state}>
+    <Tabs defaultValue="general" orientation={nav ? "vertical" : "horizontal"}>
+      <TabsList variant={variant} aria-label="Settings section" className={nav ? "w-(--size-settings-nav-w) flex-col items-stretch" : undefined}>
+        <TabsTrigger value="general" className={trigger}>General</TabsTrigger>
+        <TabsTrigger value="appearance" data-gallery-state={state} className={trigger}>
           Appearance
         </TabsTrigger>
-        <TabsTrigger value="devices" disabled={disabled}>
+        <TabsTrigger value="devices" disabled={disabled} className={trigger}>
           Devices
         </TabsTrigger>
       </TabsList>
@@ -915,12 +960,42 @@ function Desk() {
             ))}
           </Fragment>
         ))}
+        {BOT_TO_BOT_SCENES.map(({ state, label }) => (
+          <Fragment key={`bot-to-bot-${state}`}>
+            <div className="border-t border-border px-md py-sm text-caption text-subtle-foreground">{label}</div>
+            {(["light", "dark"] as const).map((theme) => (
+              <div key={theme} className="border-t border-border">
+                <iframe loading="lazy" title={`${label} ${theme}`} src={`/gallery?scene=bot-to-bot&state=${state}&theme=${theme}`} className="h-(--size-gallery-scene-h) w-full border-0" />
+              </div>
+            ))}
+          </Fragment>
+        ))}
+        {HIDE_BOT_TALK_SCENES.map(({ state, label }) => (
+          <Fragment key={`hide-bot-talk-${state}`}>
+            <div className="border-t border-border px-md py-sm text-caption text-subtle-foreground">{label}</div>
+            {(["light", "dark"] as const).map((theme) => (
+              <div key={theme} className="border-t border-border">
+                <iframe loading="lazy" title={`${label} ${theme}`} src={`/gallery?scene=hide-bot-talk&state=${state}&theme=${theme}`} className="h-(--size-gallery-scene-h) w-full border-0" />
+              </div>
+            ))}
+          </Fragment>
+        ))}
         {HIDE_BOT_SCENES.map(({ state, label }) => (
           <Fragment key={`hide-bot-${state}`}>
             <div className="border-t border-border px-md py-sm text-caption text-subtle-foreground">{label}</div>
             {(["light", "dark"] as const).map((theme) => (
               <div key={theme} className="border-t border-border">
                 <iframe loading="lazy" title={`${label} ${theme}`} src={`/gallery?scene=hide-bot&state=${state}&theme=${theme}`} className="h-(--size-gallery-scene-h) w-full border-0" />
+              </div>
+            ))}
+          </Fragment>
+        ))}
+        {BOT_AUTOMATION_SCENES.map(({ state, label }) => (
+          <Fragment key={`bot-automation-${state}`}>
+            <div className="border-t border-border px-md py-sm text-caption text-subtle-foreground">{label}</div>
+            {(["light", "dark"] as const).map((theme) => (
+              <div key={theme} className="border-t border-border">
+                <iframe loading="lazy" title={`${label} ${theme}`} src={`/gallery?scene=bot-automation&state=${state}&theme=${theme}`} className="h-(--size-gallery-scene-h) w-full border-0" />
               </div>
             ))}
           </Fragment>

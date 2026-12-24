@@ -35,10 +35,14 @@
   --text-subhead: calc(14px * var(--interface-scale, 1));
   --text-title: calc(15px * var(--interface-scale, 1));
   --text-headline: calc(18px * var(--interface-scale, 1));
+  --radius-reply-bar-agent: 3px;
+  --text-mobile-message-name: calc(16px * var(--interface-scale, 1));
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-pane-canvas: var(--pane-canvas);
+  --color-pane-veil: var(--pane-veil);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -66,11 +70,14 @@
   --color-subtle-foreground: var(--subtle-foreground);
   --color-accent: var(--accent);
   --color-message-hover: var(--message-hover);
+  --color-wash-done: var(--wash-done);
+  --color-wash-turn: var(--wash-turn);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-focus: var(--input-focus);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -136,6 +143,8 @@
   --color-mission-stopped: var(--mission-stopped);
   --color-diff-added: var(--diff-added);
   --color-diff-removed: var(--diff-removed);
+  --color-diff-added-fill: var(--diff-added-fill);
+  --color-diff-removed-fill: var(--diff-removed-fill);
   --color-qr-foreground: var(--qr-foreground);
   --color-qr-background: var(--qr-background);
   --color-page-canvas: var(--page-canvas);
@@ -218,11 +227,13 @@
   --text-editor-heading-2: 20px;
   --text-editor-heading-3: 17px;
   --text-editor-heading-4: 15px;
-  --text-editor-heading-5: 15px;
-  --text-editor-heading-6: 15px;
+  --text-editor-heading-5: 13px;
+  --text-editor-heading-6: 13px;
   --text-editor-property: 13px;
   --code-scale: 0.9;
   --code-leading: 1.6;
+  --document-leading: 1.4;
+  --document-leading-cjk: 1.6;
   --text-preview-slant: 12;
   --proposed-conversation-measure: 640px;
   --proposed-conversation-time-rail: 64px;
@@ -233,11 +244,13 @@
   --proposed-conversation-prompt: 12px;
   --proposed-conversation-glyph: 16px;
   --opacity-subtle-fill: 0.08;
-  --opacity-selected-fill: 0.12;
+  --opacity-selected-fill: 0.09;
+  --opacity-dictated-fill: 0.22;
   --opacity-emphasis-fill: 0.16;
   --opacity-disabled: 0.45;
   --opacity-dimmed: 0.5;
   --opacity-secondary: 0.72;
+  --opacity-rail-step: 0.85;
   --opacity-read-status: 0.55;
   --opacity-read-turn: 0.25;
   --opacity-quiet-mark: 0.4;
@@ -254,6 +267,7 @@
   --size-rail-link-glyph: 10px;
   --size-rail-mark: 8px;
   --size-pane-header: 28px;
+  --size-pane-gap: 6px;
   --size-sidebar-min: 220px;
   --size-sidebar-ideal: 292px;
   --size-sidebar-max: 440px;
@@ -263,7 +277,8 @@
   --size-lane-min: 360px;
   --size-lane-ideal: 520px;
   --size-lane-page: 900px;
-  --size-tree-min: 180px;
+  --size-list-min: 165px;
+  --size-list-rail: 40px;
   --size-tree-ideal: 240px;
   --size-lane-panel-min: 360px;
   --size-lane-panel-ideal: 400px;
@@ -271,14 +286,16 @@
   --size-desk-shelf-list: 336px;
   --size-desk-queue-list: 108px;
   --size-desk-attach-thumb: 56px;
-  --size-bot-tile-min: 68px;
-  --size-bot-tile: 84px;
-  --size-bot-face-tile: 40px;
+  --size-bot-tile-min: 56px;
+  --size-bot-tile: 60px;
+  --size-bot-face-tile: 32px;
+  --size-bot-face-phone: 56px;
+  --size-bot-tile-phone-min: 76px;
   --size-desk-head-name: 200px;
   --size-bot-face-large: 44px;
   --size-bot-face-badge-message: 10px;
   --size-selected-edge: 2px;
-  --size-reply-bar-dot-ring: 1.5px;
+  --size-reply-bar-badge-ring: 1.5px;
   --size-desk-composer-text-max: 160px;
   --size-tool-rail: 48px;
   --size-tool-rail-button: 40px;
@@ -296,6 +313,7 @@
   --size-form-control: 36px;
   --size-settings-field: 28px;
   --size-settings-control-w: 200px;
+  --size-number-field-w: 64px;
   --size-agent-permission-w: 144px;
   --size-store-column: 44px;
   --size-store-shared-column: 104px;
@@ -317,7 +335,7 @@
   --size-tree-indent: 12px;
   --size-tree-mark: 16px;
   --size-lineage-rail-x: 8px;
-  --size-lineage-departure-y: 18px;
+  --size-lineage-departure-y: 16px;
   --size-kind-help-dialog: 640px;
   --size-kind-help-picture: 120px;
   --size-kind-help-lines: 40px;
@@ -341,6 +359,10 @@
   --size-editor-quote-rule: 2px;
   --size-editor-measure: 680px;
   --size-editor-property-key: 128px;
+  --size-document-measure-min: 540px;
+  --size-document-measure-max: 840px;
+  --size-document-margin: 80px;
+  --size-document-quote-rule: 4px;
   --ratio-editor-italic-skew: 0.2;
   --size-hint-gap: 4px;
   --size-hint-window-inset: 8px;
@@ -351,7 +373,7 @@
   --size-editor-inset: 12px;
   --size-hint-horizontal-padding: 4px;
   --size-pr-icon: 12px;
-  --size-lineage-elbow-y: 13px;
+  --size-lineage-elbow-y: 11px;
   --size-compact-agent-row-vpad: 5px;
   --size-hide-badge: 11px;
   --size-hide-badge-mark: 9px;
@@ -400,13 +422,19 @@
   --size-mission-popover: 320px;
   --size-device-way-picture: 280px;
   --size-mission-edge: 1.5px;
+  --size-talk-orb: 84px;
+  --size-talk-orb-core: 52px;
   --size-chip-bar: 44px;
   --size-chip-track: 64px;
   --size-chip-track-h: 5px;
   --size-chip-edge-bar: 2px;
+  --size-child-progress: 34px;
+  --size-child-progress-h: 3px;
   --size-mission-card-min: 168px;
+  --size-mission-document-thumb: 96px;
   --size-mission-card-max: 280px;
   --size-flow-title: 196px;
+  --size-mission-repo-name: 80px;
   --size-flow-bar: 8px;
   --size-pr-number: 38px;
   --size-pr-review: 70px;
@@ -419,6 +447,7 @@
   --text-git-detail: 12px;
   --size-search-sheet-w: 570px;
   --size-search-sheet-h: 430px;
+  --size-search-bot-face: 18px;
   --size-gallery-scene-h: 880px;
   --size-settings-sheet-w: 880px;
   --size-settings-nav-w: 200px;
@@ -435,6 +464,7 @@
   --size-control-sm: 24px;
   --size-control-lg: 32px;
   --size-touch-target: 44px;
+  --size-mobile-key: 48px;
   --size-mobile-qr: 168px;
   --size-mobile-scan-frame: 240px;
   --size-mobile-scan-margin: 48px;
@@ -444,6 +474,7 @@
   --size-mobile-attach-thumb: 56px;
   --size-mobile-attach-chip: 200px;
   --size-mobile-sent-photo: 148px;
+  --size-mobile-step-picture: 72px;
   --size-practice-phone-w: 360px;
   --size-practice-phone-h: 560px;
   --size-status-copy: 460px;
@@ -451,6 +482,8 @@
   --size-icon-sm: 12px;
   --size-icon-lg: 20px;
   --size-onboarding-dialog-w: 640px;
+  --size-onboarding-ways-w: 960px;
+  --size-onboarding-way-shot-h: 260px;
   --size-whats-new-dialog-w: 1180px;
   --size-whats-new-stage-w: 760px;
   --size-whats-new-chrome-h: 176px;
@@ -490,6 +523,9 @@
   --motion-status-change: 0.7;
   --motion-row-arrive: 1.4;
   --motion-list-move: 0.5;
+  --motion-ask-unfold: 0.18;
+  --motion-pane-veil: 0.14;
+  --motion-pane-arrive: 1.5;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;
@@ -513,8 +549,7 @@
   --size-overview-graph-child-orb: 28px;
   --size-checkout-header-commit-min: 540px;
   --size-checkout-header-time-min: 800px;
-  --size-practice-bubble: 340px;
-  --size-practice-quest: 280px;
+  --size-practice-bubble: 300px;
   --size-practice-hub: 720px;
   --size-practice-flash-key: 56px;
 }
@@ -522,6 +557,7 @@
 /* The palette: OKLCH ramps named by lightness. Semantic colors below draw from these; no class reaches them. */
 :root {
   --gray-0: #000000;
+  --gray-12: #050608;
   --gray-17: #0e0f12;
   --gray-20: #151619;
   --gray-23: #1c1d20;
@@ -540,9 +576,12 @@
   --gray-85: #cdced0;
   --gray-89: #d9dbdd;
   --gray-91: #e0e1e4;
+  --gray-94: #eaebee;
+  --gray-95: #edeef1;
   --gray-96-5: #f3f3f5;
   --gray-98: #f8f8fa;
   --gray-100: #ffffff;
+  --slate-14: #060a0e;
   --slate-20: #12171b;
   --slate-23: #191d22;
   --slate-26: #20252a;
@@ -560,11 +599,13 @@
   --slate-89: #d7dbe0;
   --slate-91: #dfe1e4;
   --slate-91-5: #e1e3e5;
+  --slate-94: #e9ebee;
   --slate-96: #f0f2f4;
   --slate-96-5: #f1f4f6;
   --slate-97: #f3f5f8;
   --slate-98-5: #f8fafd;
   --amber-83: #ffb756;
+  --yellow-84: #f3c530;
   --orange-57: #bf5200;
   --red-56: #d4212d;
   --red-69: #ff5c58;
@@ -580,6 +621,8 @@
 :root,
 .light {
   --background: var(--gray-100);
+  --pane-canvas: var(--gray-95);
+  --pane-veil: rgba(234, 235, 238, 0.42);
   --foreground: var(--gray-20);
   --card: var(--gray-96-5);
   --card-foreground: var(--foreground);
@@ -607,11 +650,14 @@
   --subtle-foreground: var(--gray-38);
   --accent: rgba(0, 0, 0, 0.04);
   --message-hover: rgba(0, 0, 0, 0.02);
+  --wash-done: rgba(0, 129, 67, 0.05);
+  --wash-turn: rgba(243, 197, 48, 0.12);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-56);
   --destructive-foreground: var(--gray-100);
   --border: var(--gray-91);
   --input: var(--gray-89);
+  --input-focus: var(--gray-70);
   --ring: var(--primary);
   --sidebar: var(--gray-98);
   --sidebar-foreground: var(--foreground);
@@ -677,6 +723,8 @@
   --mission-stopped: var(--status-seen);
   --diff-added: var(--green-53);
   --diff-removed: var(--red-56);
+  --diff-added-fill: rgba(0, 129, 67, 0.15);
+  --diff-removed-fill: rgba(212, 33, 45, 0.15);
   --qr-foreground: #000000;
   --qr-background: #ffffff;
   --page-canvas: #ffffff;
@@ -717,6 +765,8 @@
 
 .dark {
   --background: var(--gray-17);
+  --pane-canvas: var(--gray-12);
+  --pane-veil: rgba(35, 36, 39, 0.45);
   --foreground: var(--gray-96-5);
   --card: var(--gray-23);
   --card-foreground: var(--foreground);
@@ -744,11 +794,14 @@
   --subtle-foreground: var(--gray-82);
   --accent: rgba(255, 255, 255, 0.05);
   --message-hover: rgba(255, 255, 255, 0.025);
+  --wash-done: rgba(112, 227, 152, 0.045);
+  --wash-turn: rgba(255, 183, 86, 0.05);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-69);
   --destructive-foreground: var(--gray-17);
   --border: var(--gray-33);
   --input: var(--gray-35);
+  --input-focus: var(--gray-53);
   --ring: var(--primary);
   --sidebar: var(--gray-20);
   --sidebar-foreground: var(--foreground);
@@ -814,6 +867,8 @@
   --mission-stopped: var(--status-seen);
   --diff-added: var(--green-83);
   --diff-removed: var(--red-69);
+  --diff-added-fill: rgba(112, 227, 152, 0.15);
+  --diff-removed-fill: rgba(255, 92, 88, 0.15);
   --qr-foreground: #000000;
   --qr-background: #ffffff;
   --page-canvas: #ffffff;
@@ -857,6 +912,7 @@
 .palette-hide.light,
 .palette-hide .light {
   --background: var(--slate-98-5);
+  --pane-canvas: var(--slate-94);
   --foreground: var(--slate-20);
   --card: var(--slate-96-5);
   --popover: var(--gray-100);
@@ -869,6 +925,7 @@
   --subtle-foreground: var(--slate-38);
   --border: var(--slate-91-5);
   --input: var(--slate-89);
+  --input-focus: var(--slate-71);
   --sidebar: var(--slate-97);
   --pair-view-band: #e3ebfb;
   --pr-closed: var(--slate-52);
@@ -884,6 +941,7 @@
 .palette-hide.dark,
 .palette-hide .dark {
   --background: var(--slate-20);
+  --pane-canvas: var(--slate-14);
   --foreground: var(--slate-96);
   --card: var(--slate-26);
   --popover: var(--slate-29);
@@ -896,6 +954,7 @@
   --subtle-foreground: var(--slate-84);
   --border: var(--slate-34);
   --input: var(--slate-38);
+  --input-focus: var(--slate-52);
   --sidebar: var(--slate-23);
   --pair-view-band: #212d3f;
   --pr-closed: var(--slate-68);

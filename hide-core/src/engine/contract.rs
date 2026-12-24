@@ -826,6 +826,113 @@ fn a_pane_its_node_ends_for_a_host_is_told_ended_once_and_one_its_engine_ends_is
     let _ = linked.terminate(&kept);
 }
 
+/// A pane whose program exits on its own leaves the engine even when no screen
+/// is attached to it (with-hide/hide#3716), and an attached pane whose program
+/// exits still leaves the engine cleanly while unrelated panes keep running.
+#[test]
+#[ignore = "needs the built pane holder: HIDE_TEST_HOLDER_BIN"]
+fn an_unattached_pane_whose_program_exits_leaves_the_engine_and_an_attached_one_leaves_once() {
+    use std::sync::Arc;
+
+    use hide_node_link::terminal::{TerminalControl, TerminalNode};
+
+    let (_root, [home, state_dir, folder]) = holder_root();
+    let _processes = RecordedProcesses(state_dir.clone());
+    let folder = hide_platform::path::to_wire(&folder).unwrap();
+    let engine_dir = hide_kit::layout::engine_dir(&state_dir);
+    let (node, service, holders) = built_node_and_holders(&home, &state_dir, contract_shell());
+    let place = super::own::Place {
+        engine_dir,
+        home: hide_platform::path::to_wire(&home).unwrap(),
+        node: Arc::clone(&node) as Arc<dyn hide_node_link::NodeLink>,
+        windows: cfg!(windows),
+        definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
+        launches: Arc::default(),
+        switched: false,
+    };
+    let linked = super::own::link_panes(node);
+    let engine = super::own::OwnEngine::open(Arc::clone(&linked), place).expect("the engine opens");
+
+    // Wait for initial restore before creating workspaces.
+    let created = std::cell::RefCell::new(None);
+    until("the opened engine finishes restoring", || {
+        match engine.create_workspace(WAIT, &folder, "exits", true, BTreeMap::new()) {
+            Ok(made) => {
+                *created.borrow_mut() = Some(made);
+                true
+            }
+            Err(EngineError::Refused { code, .. }) if code == "engine_restoring" => false,
+            Err(error) => panic!("workspace creation failed: {error}"),
+        }
+    });
+    let (workspace, _attached_tab, attached) = created.into_inner().unwrap();
+    let (unattached_tab, unattached) = engine
+        .create_tab(
+            WAIT,
+            &workspace,
+            &folder,
+            "unattached",
+            false,
+            BTreeMap::new(),
+        )
+        .unwrap();
+    let (_kept_tab, kept) = engine
+        .create_tab(WAIT, &workspace, &folder, "kept", false, BTreeMap::new())
+        .unwrap();
+    for pane in [&attached, &unattached, &kept] {
+        prompted(&engine, pane);
+    }
+    until("all three panes attach", || service.attached() == 3);
+
+    // Release the unattached pane's screen; only its facts watch stays connected.
+    service.control(TerminalControl::Release {
+        pane: unattached.clone(),
+        message: "released for unattached exit test".to_owned(),
+    });
+    until("the unattached pane releases its screen", || {
+        service.attached() == 2
+    });
+
+    // End the unattached pane's shell directly without re-attaching a screen.
+    let unattached_shell = holders
+        .record(&unattached)
+        .unwrap()
+        .expect("unattached pane has a record")
+        .program
+        .expect("unattached pane has a running shell");
+    hide_platform::process::kill_tree(unattached_shell.pid).unwrap();
+
+    until("the unattached pane leaves the engine", || {
+        !panes(&engine).iter().any(|(pane, _)| pane == &unattached)
+    });
+    let session = engine.session_payload(WAIT).unwrap();
+    assert!(
+        !session
+            .layouts
+            .iter()
+            .any(|layout| layout.tab_id == unattached_tab),
+        "the unattached pane's tab should close with its only pane"
+    );
+
+    // End the attached pane's shell: it still leaves the engine cleanly.
+    let attached_shell = holders
+        .record(&attached)
+        .unwrap()
+        .expect("attached pane has a record")
+        .program
+        .expect("attached pane has a running shell");
+    hide_platform::process::kill_tree(attached_shell.pid).unwrap();
+
+    until("the attached pane leaves the engine", || {
+        !panes(&engine).iter().any(|(pane, _)| pane == &attached)
+    });
+    prompted(&engine, &kept);
+    let left: Vec<String> = panes(&engine).into_iter().map(|(pane, _)| pane).collect();
+    assert_eq!(left, vec![kept.clone()]);
+    engine.stop();
+    let _ = linked.terminate(&kept);
+}
+
 /// What a daemon on the core's own engine finds after the machine went
 /// down: no holder runs, the layout save on disk is older than the last
 /// pane made, and the pane records are as a power loss may leave them.
@@ -1306,7 +1413,7 @@ fn launched_input_reaches_npms_program(shell: &str) {
         assert_eq!(given, words, "{shell} changed a word on its way");
         assert_eq!(
             given.last().map(String::as_str),
-            Some(input.replace('\n', "\u{2028}").as_str()),
+            Some(input),
             "{shell} did not hand the input over as its last word"
         );
     }
@@ -1473,7 +1580,7 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
     let codex = bin.path().join("codex");
     std::fs::write(
         &codex,
-        "#!/bin/sh\nprintf '%s' \"$HOME\" > \"$HIDE_TEST_ARGV.home\"\nfor word in \"$@\"; do printf '%s\\0' \"$word\"; done > \"$HIDE_TEST_ARGV\"\n",
+        "#!/bin/sh\nprintf '%s' \"$HOME\" > \"$HIDE_TEST_ARGV.home\"\nfor word in \"$@\"; do printf '%s\\0' \"$word\"; done > \"$HIDE_TEST_ARGV.part\"\nmv \"$HIDE_TEST_ARGV.part\" \"$HIDE_TEST_ARGV\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1488,16 +1595,6 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
         .create_workspace(WAIT, &built.folder, "c-locale", false, env)
         .expect("a workspace is made");
     prompted(engine, &pane);
-    until_within_showing(
-        &format!("{named} alone holds its terminal"),
-        SHELL_START_WITHIN,
-        || {
-            engine
-                .pane_processes(WAIT, &pane)
-                .is_ok_and(|processes| processes.shell_holds_terminal())
-        },
-        || format!("{:?}", engine.pane_processes(WAIT, &pane)),
-    );
     let input = "한글 첫 지시입니다: '따옴표' \"큰따옴표\" $HOME `tick`\n둘째 줄 -x";
     let form = hide_node_link::protocol::StartForm::Direct {
         program: codex.to_str().unwrap().to_owned(),
@@ -1519,9 +1616,22 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
             prompt,
         })
         .expect("the start is prepared");
-    engine
-        .start_agent(WAIT, &start)
-        .unwrap_or_else(|error| panic!("{named} takes the start: {error:?}"));
+    // As every start into a shell is sent: a program the shell's own startup
+    // or prompt runs for a moment holds the terminal, and the start is asked
+    // again once it has ended (with-hide/hide#3758). The node says whether the
+    // shell reads keys yet, since the line can be longer than a terminal
+    // keeps, and a shell whose terminal it cannot find is refused
+    // (with-hide/hide#4367).
+    let node = hide_node::Local::new(Some(built.home.clone()));
+    crate::agent_start::start_at_shell_checked(
+        engine,
+        Some(&node),
+        "c-locale",
+        crate::agent_start::ShellStart::Plain,
+        &start,
+        &|| Ok(()),
+    )
+    .unwrap_or_else(|error| panic!("{named} takes the start: {error:?}"));
     // Well inside the harness's own bound, so a shell that never runs the
     // start is named, with what its pane shows.
     until_within_showing(
@@ -1949,13 +2059,14 @@ fn a_restart_after_every_holder_is_gone_resumes_claude_and_codex_in_their_own_co
     end_holders_of(&state_dir, &[&claude, &codex]);
 
     let (next, next_panes, _next_service) = open();
+    next.set_codex_daemon(CodexDaemon::Present);
     until_within(
         "each agent is started again",
         crate::agent_start::AGENT_START_DEADLINE,
         || runs("claude").lines().count() == 2 && runs("codex").lines().count() == 2,
     );
     assert_eq!(runs("claude"), format!("\n--resume {CLAUDE}\n"));
-    assert_eq!(runs("codex"), format!("\nresume {CODEX}\n"));
+    assert_eq!(runs("codex"), format!("\n--no-daemon resume {CODEX}\n"));
     until("each resumed agent holds its own conversation", || {
         next.agents(WAIT).is_ok_and(|agents| {
             [(&claude, CLAUDE), (&codex, CODEX)]
@@ -1970,7 +2081,7 @@ fn a_restart_after_every_holder_is_gone_resumes_claude_and_codex_in_their_own_co
         })
     });
     assert!(
-        next.session(WAIT).unwrap().not_resumed.is_empty(),
+        next.session(WAIT).unwrap().not_resumed().is_empty(),
         "both were resumed"
     );
     for pane in [&claude, &codex] {

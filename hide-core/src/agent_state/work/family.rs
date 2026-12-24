@@ -15,9 +15,11 @@
 //! so an unchanged list publishes nothing. A pull request read fresh carries
 //! no read time, so GitHub answering the same again changes no list.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::links::ProjectLinkSummary;
 use crate::links::ledger::{SessionIdentity, SessionRecord};
@@ -32,8 +34,10 @@ pub const PULL_LIMIT: usize = 200;
 /// `lineage_capped`, with a diagnostic.
 pub(crate) const SESSION_LIMIT: usize = 2_000;
 
-/// One pull request of a session's list as every surface draws it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// One pull request of a session's list as every surface draws it; read
+/// back from the wire in a Hide Bot thread's row (`DeskThreadMade`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionPull {
     pub url: String,
     pub number: u32,
@@ -57,6 +61,7 @@ pub struct SessionPull {
 
 /// A session's list, worst first, then the highest number.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionPulls {
     pub pulls: Vec<SessionPull>,
     /// Pull requests past [`PULL_LIMIT`], counted and not listed.
@@ -77,6 +82,7 @@ pub(crate) fn is_zero(count: &usize) -> bool {
 /// per direct child holding that child's whole subtree's, each pull request
 /// once.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrGroup {
     /// `None` for this session's own.
     pub child: Option<SessionIdentity>,
@@ -729,6 +735,7 @@ mod tests {
                     ended_at_unix_ms: Some(1),
                     open_missed: 0,
                     subtree_open_missed: 0,
+                    thread: None,
                     missed: Vec::new(),
                     asks: Vec::new(),
                     last_line: None,

@@ -10,10 +10,18 @@ name = "hide_desk"
 
 [dependencies]
 hide-agent-adapter = { path = "../hide-agent-adapter" }
+# The rooms agents run in, and what hided says to one (docs/adr/0073).
+hide-holder-protocol = { path = "../hide-holder-protocol" }
+hide-kit = { path = "../hide-kit" }
 hide-platform = { path = "../hide-platform" }
 hide-shell = { path = "../hide-shell" }
+# `schemars` describes the shapes the core passes on to the screen
+# (`contracts/snapshot-types.schema.json`).
+schemars = { version = "=1.2.3", features = ["preserve_order"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+shlex = "=1.3.0"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]

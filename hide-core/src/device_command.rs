@@ -12,6 +12,8 @@
 use hide_node_link::device::{FailureAction, SignInWait, SshProblem};
 use serde::{Deserialize, Serialize};
 
+use crate::model::{DeviceHostState, HostConsentState};
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "verb", rename_all = "snake_case")]
 pub enum DeviceCommand {
@@ -33,6 +35,13 @@ pub enum DeviceCommand {
     /// The row's Retry: an attempt that may ask the operator.
     Retry {
         device_id: String,
+    },
+    /// What a desktop app that once ran on the machine left on its account,
+    /// its `hide` command and hook entries, taken off with `remove`. `None`
+    /// is the machine that runs Hide.
+    Leftover {
+        device_id: Option<String>,
+        remove: bool,
     },
     /// The name the device is shown under from now on: its rail tile, its
     /// tabs and its row.
@@ -57,6 +66,7 @@ impl DeviceCommand {
                 ssh_alias, name, ..
             } => valid_value(ssh_alias) && name.as_deref().is_none_or(valid_value),
             Self::Remove { device_id } | Self::Retry { device_id } => valid_value(device_id),
+            Self::Leftover { device_id, .. } => device_id.as_deref().is_none_or(valid_value),
             Self::Rename { device_id, name } => {
                 valid_value(device_id) && device_name(name).is_some()
             }
@@ -135,6 +145,18 @@ pub fn next_action(code: &str) -> &'static str {
         "device_paired" => {
             "A paired machine is renamed by its pairing: run hide device list and name it by the id or name shown there"
         }
+        "device_app_running" => {
+            "Hide's app still runs on that machine: quit it and run hide stop there, then run the command again"
+        }
+        "device_app_own" => {
+            "The Hide that runs there is that app's own; there is no other app to take off"
+        }
+        "device_keeps_its_own" => {
+            "That machine runs its own Hide: run hide device leftover show in a terminal there"
+        }
+        "machine_unavailable" => {
+            "Run hide device retry <device> --wait, then run the command again"
+        }
         "device_files_open" => {
             "Ask the operator to close the device's file tabs, or to remove it in Settings > Devices, which stores their drafts first"
         }
@@ -152,7 +174,7 @@ pub struct Retried {
 
 /// The JSON Schema of [`Retried`], which `hide contract` publishes.
 pub fn retried_schema() -> serde_json::Value {
-    serde_json::to_value(schemars::schema_for!(Retried)).expect("a JSON Schema serializes")
+    crate::schema::answer_schema::<Retried>()
 }
 
 /// One device as `hide device` answers it (B29, B31): where its connection
@@ -268,12 +290,13 @@ fn connection(
             ),
         };
     }
-    if matches!(device.host.consent.as_str(), "none" | "outdated")
-        || matches!(
-            device.host.state.as_str(),
-            "not_allowed" | "identity_changed"
-        )
-    {
+    if matches!(
+        device.host.consent,
+        HostConsentState::None | HostConsentState::Outdated
+    ) || matches!(
+        device.host.state,
+        DeviceHostState::NotAllowed | DeviceHostState::IdentityChanged
+    ) {
         return turn(
             json!({"kind": "allow_and_install"}),
             format!(
@@ -289,16 +312,16 @@ fn connection(
     // is not one, a start the device's system refused among them: its
     // session stays not connected for as long as nobody tries again,
     // whatever kind of link it is.
-    if device.host.state == "connecting"
-        || device.host.state == "ready"
+    if device.host.state == DeviceHostState::Connecting
+        || device.host.state == DeviceHostState::Ready
             && matches!(remote_state, Some("not_connected" | "connecting"))
     {
         return connecting;
     }
     // ssh names its own reason; a link that is not ssh's ends unsupported
     // with none, and it is the same reason.
-    let problem =
-        problem.or((device.host.state == "unsupported").then_some(SshProblem::Unsupported));
+    let problem = problem
+        .or((device.host.state == DeviceHostState::Unsupported).then_some(SshProblem::Unsupported));
     let action = problem.map_or(FailureAction::Retry, SshProblem::action);
     let alias = device.ssh_alias.as_deref().unwrap_or(id);
     let blocked = start_refused.and_then(crate::model::DeviceProblem::of_start_refused);
@@ -321,6 +344,7 @@ fn connection(
         "action": action,
         "cause": problem
             .map(SshProblem::code)
+            .map(str::to_owned)
             .or(blocked.map(crate::model::DeviceProblem::code)),
         // ssh's last line, or what the link ended with, only where it is
         // what to fix: a refused sign-in's or a changed key's names the

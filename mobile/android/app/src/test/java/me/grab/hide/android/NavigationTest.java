@@ -17,6 +17,9 @@ public class NavigationTest {
         assertEquals(Decision.OUTSIDE, NavigationPolicy.decide("https://github.com/with-hide/hide"));
         assertEquals(Decision.OUTSIDE, NavigationPolicy.decide("https://localhost:8443/"));
         assertEquals(Decision.OUTSIDE, NavigationPolicy.decide("https://localhost.evil.example/"));
+        assertEquals(Decision.OUTSIDE, NavigationPolicy.decide("https://my_app.example.com/"));
+        assertEquals(Decision.OUTSIDE, NavigationPolicy.decide("https://user@example.com:443/x"));
+        assertEquals(Decision.OUTSIDE, NavigationPolicy.decide("https://[2001:db8::1]/"));
     }
 
     @Test
@@ -34,6 +37,16 @@ public class NavigationTest {
             "javascript:alert(1)",
             "data:text/html,hi",
             "capacitor://localhost/",
+            "https:",
+            "https:github.com",
+            "https:///x",
+            "https://:443/x",
+            "https://user@/x",
+            "https://@/x",
+            "https://user@:443/x",
+            "https://user:pass@/x",
+            "https://a@b@/x",
+            "https://[]/x",
             "not a url",
             "",
         };

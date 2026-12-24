@@ -798,7 +798,7 @@ fn rename_mission_files(
     Ok(())
 }
 
-/// The link record's rows and listing stamps of each renamed device, and
+/// The link record's rows and listing times of each renamed device, and
 /// the retention its old Project ids kept; answers whether it changed.
 fn rename_links(
     store: &mut crate::links::store::LinkStore,
@@ -807,13 +807,20 @@ fn rename_links(
     pairs: &[(String, String)],
     state_dir: &Path,
 ) -> Result<bool, String> {
-    let listed = |device: &str| format!("{}:{device}", crate::links::worker::LISTED_AT);
     let mut pending = Vec::new();
     for (from, to) in renames {
         let rows = store.has_device(from)?;
-        let stamp = store.meta(&listed(from))?;
-        if rows || stamp.is_some() {
-            pending.push((from, to, rows, stamp));
+        let mut times = Vec::new();
+        for name in [
+            crate::links::worker::REFUSED_SINCE,
+            crate::links::worker::LISTED_AT,
+        ] {
+            if let Some(at) = store.meta(&format!("{name}:{from}"))? {
+                times.push((name, at));
+            }
+        }
+        if rows || !times.is_empty() {
+            pending.push((from, to, rows, times));
         }
     }
     let retention = state_dir.join(SESSION_SEARCH).is_file() && store.retention_pending(pairs)?;
@@ -825,13 +832,13 @@ fn rename_links(
     if retention {
         changed |= store.alias_retention(pairs)? > 0;
     }
-    for (from, to, rows, stamp) in pending {
+    for (from, to, rows, times) in pending {
         if rows {
             store.convert_device(from, to)?;
         }
-        if let Some(stamp) = stamp {
-            store.set_meta(&listed(to), &stamp)?;
-            store.delete_meta(&listed(from))?;
+        for (name, at) in times {
+            store.set_meta(&format!("{name}:{to}"), &at)?;
+            store.delete_meta(&format!("{name}:{from}"))?;
         }
         changed = true;
     }
@@ -964,6 +971,7 @@ mod tests {
         mission.set_node_records(vec![json!({
             "key": "a", "title": "node a", "kind": "change", "status": "planned",
             "remote_folder": [device, "/srv/p-review"],
+            "more": [{"repo": "lib", "remote_folder": [device, "/srv/lib-review"]}],
         })]);
         mission.handover = Some(crate::missions::Handover {
             token: "0123456789abcdef0123".into(),
@@ -1159,6 +1167,12 @@ mod tests {
             .set_meta(
                 &format!("{}:{ALIAS}", crate::links::worker::LISTED_AT),
                 "200",
+            )
+            .unwrap();
+        links
+            .set_meta(
+                &format!("{}:{ALIAS}", crate::links::worker::REFUSED_SINCE),
+                "100",
             )
             .unwrap();
         drop(links);
@@ -1427,6 +1441,12 @@ mod tests {
             Some("200")
         );
         assert_eq!(links.meta(&listed(ALIAS)).unwrap(), None);
+        let refused = |device: &str| format!("{}:{device}", crate::links::worker::REFUSED_SINCE);
+        assert_eq!(
+            links.meta(&refused(MACHINE)).unwrap().as_deref(),
+            Some("100")
+        );
+        assert_eq!(links.meta(&refused(ALIAS)).unwrap(), None);
         // The old search file's retention reaches the Project under its new id.
         let policies = links.policies(&state.join(SESSION_SEARCH)).unwrap();
         assert_eq!(policies.get(&memory_project(MACHINE)), Some(&30));
@@ -1484,6 +1504,11 @@ mod tests {
             assert_eq!(mission["conductor"]["actor"]["device_id"], MACHINE);
             assert_eq!(mission["conductor"]["session"]["device_id"], MACHINE);
         }
+        // A node's check folder follows in its first repository and in each
+        // after it (PRD mission-multi-repo B-30).
+        let record = &read(&folder, "mission-1.json")["missions"][0]["nodes"][0];
+        assert_eq!(record["remote_folder"][0], MACHINE);
+        assert_eq!(record["more"][0]["remote_folder"][0], MACHINE);
         assert_eq!(
             name_devices(state, &node()).unwrap(),
             DeviceNames::default()
@@ -1649,6 +1674,7 @@ mod tests {
             name: "worker".to_owned(),
             profile: None,
             thread: None,
+            proved_terminal: None,
         }
     }
 

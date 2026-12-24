@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DeviceTitle, SidebarHeader } from "./components/sidebar-header";
+import { DeviceTitle, SidebarShortcuts, SidebarTopLine } from "./components/sidebar-header";
 import { TooltipProvider } from "./components/ui/tooltip";
 
 const MENU = {
@@ -10,9 +10,6 @@ const MENU = {
     { id: "mini", label: "mini", link: "ssh" as const, connected: true },
   ],
   frontId: "local",
-  tools: [],
-  toolFront: null,
-  onSelectTool: () => undefined,
   onSelect: () => undefined,
   onAddDevice: () => undefined,
   onShowRail: () => undefined,
@@ -22,8 +19,8 @@ function title({ rail = true, name = { name: "This Mac", note: null as string | 
   return renderToStaticMarkup(createElement(TooltipProvider, null, createElement(DeviceTitle, { rail, title: name, deviceMenu: MENU })));
 }
 
-function header(searchChord: string | null = "⌘K") {
-  return renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord, onSearch: () => undefined })));
+function topLine(searchChord: string | null = "⌘K") {
+  return renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarTopLine, { searchChord, onSearch: () => undefined })));
 }
 
 /** The opening tag of the first element carrying `attribute`. */
@@ -52,7 +49,7 @@ describe("the device title in the window's top row (PRD sidebar-titlebar-refresh
 });
 
 describe("the sidebar's Overview and Missions rows", () => {
-  const rows = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: "⌘K", onSearch: () => undefined, overview: { selected: false, chord: "⇧⌘O", onOpen: () => undefined }, missions: { selected: false, chord: null, onOpen: () => undefined } })));
+  const rows = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarShortcuts, { overview: { selected: false, chord: "⇧⌘O", onOpen: () => undefined }, missions: { selected: false, chord: null, onOpen: () => undefined } })));
 
   it("draw no number, since the one 내 차례 count stands on the device rail, a project's chip and the 태스크 list's band", () => {
     expect(texts(rows, "data-sidebar-overview")).toEqual(["Overview⇧⌘O"]);
@@ -65,7 +62,7 @@ describe("the sidebar's Overview and Missions rows", () => {
 describe("the rows of a device reached over SSH or WSL alone", () => {
   const why = ["Automations can't be used on a device connected over SSH", "Connect it as a server to use it on build-box"];
   const row = (off: string[] | null) =>
-    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: null, onSearch: () => undefined, automations: { selected: false, count: 3, off, onOpen: () => undefined } })));
+    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarShortcuts, { automations: { selected: false, count: 3, off, onOpen: () => undefined } })));
 
   it("keeps its place, dimmed, named with its reason and with no count", () => {
     expect(texts(row(why), "data-sidebar-automations")).toEqual(["Automations"]);
@@ -78,11 +75,11 @@ describe("the rows of a device reached over SSH or WSL alone", () => {
 });
 
 describe("the sidebar's top line: New agent and Search, half each (operator decision 2026-12-02)", () => {
-  const line = (compact: boolean, start = true) =>
-    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarHeader, { searchChord: "⌘K", onSearch: () => undefined, compact, ...(start ? { start: { chord: "⌘N", onOpen: () => undefined } } : {}) })));
+  const line = (start = true) =>
+    renderToStaticMarkup(createElement(TooltipProvider, null, createElement(SidebarTopLine, { searchChord: "⌘K", onSearch: () => undefined, ...(start ? { start: { chord: "⌘N", onOpen: () => undefined } } : {}) })));
 
   it("puts New agent with its chord before Search, and no Add project row", () => {
-    const html = line(false);
+    const html = line(true);
     expect(texts(html, "data-sidebar-start-agent")).toEqual(["New agent⌘N"]);
     expect(texts(html, "data-sidebar-search")).toEqual(["Search⌘K"]);
     expect(html.indexOf("data-sidebar-start-agent")).toBeLessThan(html.indexOf("data-sidebar-search"));
@@ -90,7 +87,7 @@ describe("the sidebar's top line: New agent and Search, half each (operator deci
   });
 
   it("gives Search the whole line where no agent can be started", () => {
-    const html = line(true, false);
+    const html = line(false);
     expect(html).not.toContain("data-sidebar-start-agent");
     expect(texts(html, "data-sidebar-search")).toEqual(["Search⌘K"]);
   });
@@ -98,7 +95,7 @@ describe("the sidebar's top line: New agent and Search, half each (operator deci
 
 describe("the sidebar's Search row (B12)", () => {
   it("is a visible row with the word Search and the chord as bound, and takes no text", () => {
-    const html = header("⌃⇧K");
+    const html = topLine("⌃⇧K");
     expect(texts(html, "data-sidebar-search")).toEqual(["Search⌃⇧K"]);
     expect(tag(html, "data-sidebar-search-chord")).toContain('data-sidebar-search-chord="⌃⇧K"');
     expect(html).not.toContain("<input");
@@ -106,6 +103,6 @@ describe("the sidebar's Search row (B12)", () => {
   });
 
   it("draws no chord when Search has none bound", () => {
-    expect(header(null)).not.toContain("data-sidebar-search-chord");
+    expect(topLine(null)).not.toContain("data-sidebar-search-chord");
   });
 });

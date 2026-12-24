@@ -40,7 +40,7 @@ use tokio::time::Instant;
 
 use hide_kit::layout;
 use hide_peer_protocol::addr::{ssh_alias, without_ssh};
-use hide_peer_protocol::hello::{self, Agreed, Behind, GrantState, Hello, HelloFrame};
+use hide_peer_protocol::hello::{self, Agreed, Behind, GrantState, Hello, HelloFrame, Takes};
 use hide_peer_protocol::pairing::ConfirmState;
 use hide_peer_protocol::stream::{self, Status};
 use hide_peer_protocol::{Candidate, CloseCode, PathKind, PeerAddr, PeerKey, StreamKind};
@@ -114,6 +114,19 @@ pub enum PeerEvent {
         key: PeerKey,
         started: bool,
         reason: Option<String>,
+    },
+    /// How the peer's Hide takes an update and whether it keeps itself
+    /// matched (`hello::PEER_UPDATE`), as it told this machine.
+    UpdatesTold {
+        key: PeerKey,
+        takes: Takes,
+        auto_match: bool,
+    },
+    /// The peer, which holds an active grant here, asks this machine to
+    /// keep itself matched to the machines that open it, or to stop.
+    AutoMatchAsked {
+        key: PeerKey,
+        on: bool,
     },
 }
 
@@ -500,6 +513,40 @@ impl<C: PeerConn> Link<C> {
 
     pub fn answer_update(&self, started: bool, reason: Option<String>) {
         self.tell(HelloFrame::UpdateAnswer { started, reason });
+    }
+
+    /// Whether the peer holds an active grant here: it opens this machine.
+    pub fn opens_here(&self) -> bool {
+        self.inner.inbound.generation() != CLOSED
+    }
+
+    /// Whether the peer updates on an ask while the two are connected and
+    /// tells how its Hide takes an update (`hello::PEER_UPDATE`).
+    pub fn takes_updates(&self) -> bool {
+        self.inner.agreed.has(hello::PEER_UPDATE)
+    }
+
+    /// Tells the peer how this machine's Hide takes an update and whether
+    /// it keeps itself matched; nothing to a peer that did not name
+    /// `hello::PEER_UPDATE`, which would skip it.
+    pub fn tell_updates(&self, takes: Takes, auto_match: bool) {
+        if self.takes_updates() {
+            self.tell(HelloFrame::Updates { takes, auto_match });
+        }
+    }
+
+    /// Asks the peer to keep itself matched to the machines that open it,
+    /// or to stop. Only a side that holds an active grant on a peer that
+    /// named `hello::PEER_UPDATE` may ask.
+    pub fn ask_auto_match(&self, on: bool) -> Result<(), OpenError> {
+        if !self.inner.outbound.pass().holds() {
+            return Err(OpenError::NoGrant(self.granted()));
+        }
+        if !self.takes_updates() {
+            return Err(OpenError::Refused(Status::UnknownKind));
+        }
+        self.tell(HelloFrame::AutoMatch { on });
+        Ok(())
     }
 
     /// Queues a frame for the hello stream. A peer that reads none of them
@@ -1771,6 +1818,27 @@ impl<T: PeerTransport> Inner<T> {
                         started,
                         reason,
                     });
+                }
+                Ok(Some(HelloFrame::Updates { takes, auto_match })) => {
+                    self.emit(PeerEvent::UpdatesTold {
+                        key,
+                        takes,
+                        auto_match,
+                    });
+                }
+                Ok(Some(HelloFrame::AutoMatch { on })) => {
+                    // Only a peer that holds an active grant here may ask,
+                    // as for an update.
+                    if link.inner.inbound.generation() != CLOSED {
+                        self.emit(PeerEvent::AutoMatchAsked { key, on });
+                    } else {
+                        hide_platform::diagnostic!(json!({
+                            "component": "peer",
+                            "event": "auto_match.refused",
+                            "peer": key.short(),
+                            "reason": "the peer holds no active grant here",
+                        }));
+                    }
                 }
                 // Read is heard: the wait above starts over.
                 Ok(Some(HelloFrame::Beat)) => {}

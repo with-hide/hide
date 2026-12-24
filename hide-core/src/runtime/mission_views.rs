@@ -31,6 +31,8 @@
 //! row builder and one reopen serve both, by the links' owner
 //! ([`LinkOwner`]).
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::json;
 
@@ -45,8 +47,8 @@ use crate::view_layout::{Display, DisplayKind, KeptView};
 /// How deep an opener's parents are walked to find the node's worker.
 const LINEAGE_LIMIT: usize = 32;
 
-/// Why a row's View did not open (`Runtime::open_kept_view`), which each
-/// owner words with its own codes.
+/// Why a row's View did not open (`Runtime::open_kept_view`,
+/// `Runtime::desk_open_linked`), which each owner words with its own codes.
 pub(super) enum KeptOpenRefusal {
     /// The row's checkout is not registered any more.
     CheckoutGone,
@@ -168,6 +170,7 @@ fn owner_links<'a>(mission: &'a Mission, owner: &LinkOwner) -> Option<Vec<&'a Vi
 /// request id: open again when the row is no longer closed, refused when
 /// nothing will open, still waiting otherwise.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ViewReopen {
     pub request_id: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -176,6 +179,7 @@ pub struct ViewReopen {
 
 /// Who linked a View to the decision, as its row names it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LinkedViewBy {
     Conductor,
@@ -185,6 +189,7 @@ pub enum LinkedViewBy {
 /// A View linked to a mission's open decision, open or closed, as the
 /// decision's card lists it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct LinkedView {
     pub device_id: String,
     /// The checkout whose View list holds it.
@@ -214,6 +219,12 @@ pub struct LinkedView {
     /// phones pressing it at once each find their own outcome.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reopens: Vec<ViewReopen>,
+    /// The name of the kept picture of a node's page as it last drew
+    /// (`PageStill::name`, mission-136), which hided reads by a `file_bytes`
+    /// read with `still`; none on a decision's row, for a file or diff,
+    /// and for a page that has no picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub still: Option<String>,
 }
 
 impl Runtime {
@@ -248,10 +259,12 @@ impl Runtime {
             at_unix_ms: now,
             worker: false,
             kept: None,
+            still: None,
         };
         let kept = self.view_display(key, view_id).and_then(kept_of);
         let lineage = self.lineage_of(&actor);
         let mut changed = false;
+        let mut linked = false;
         for index in 0..self.missions.book.missions.len() {
             let mission = &self.missions.book.missions[index];
             if !mission.status.open() {
@@ -278,9 +291,16 @@ impl Runtime {
                 ..link.clone()
             };
             changed |= push_view_link(&mut target.views, attempt);
+            linked = true;
         }
         if changed {
             self.save_missions();
+        }
+        // A page linked owes a picture: one already loaded and shown, as one
+        // the worker opens again without a new load, is pictured now, and any
+        // other once it is (`mission_stills.rs`).
+        if linked {
+            self.owe_page_still(key, view_id);
         }
     }
 
@@ -339,6 +359,7 @@ impl Runtime {
                     at_unix_ms: now,
                     worker: false,
                     kept: kept_of(display),
+                    still: None,
                 };
                 if !links.iter().any(|known| known.same_view(&link)) {
                     links.push(link);
@@ -360,6 +381,9 @@ impl Runtime {
                     .map(|link| ViewLink {
                         attempt: 0,
                         worker: true,
+                        // A node's picture stays its node's; a question's
+                        // row keeps none.
+                        still: None,
                         ..link.clone()
                     }),
             );
@@ -470,6 +494,10 @@ impl Runtime {
                         refused: asked.state == ReopenState::Refused,
                     })
                     .collect();
+                let still = match owner {
+                    LinkOwner::Node(_) => link.still.as_ref().map(|still| still.name.clone()),
+                    LinkOwner::Question(_) => None,
+                };
                 let pane_of = |opener: Option<&crate::view_feedback::Opener>| {
                     opener.and_then(|opener| self.view_opener_snapshot(opener).pane_id)
                 };
@@ -487,6 +515,7 @@ impl Runtime {
                         by,
                         pane_id: pane_of(kept.opener.as_ref()),
                         reopens,
+                        still,
                     });
                 };
                 Some(LinkedView {
@@ -501,6 +530,7 @@ impl Runtime {
                     by,
                     pane_id: pane_of(display.opener.as_ref()),
                     reopens,
+                    still,
                 })
             })
             .collect()
@@ -515,7 +545,7 @@ impl Runtime {
 
     /// The open View of the checkout `place` that `display_id` names, else
     /// the one showing what `kept` kept (the most recently looked at).
-    fn kept_display(
+    pub(super) fn kept_display(
         &self,
         place: &WorkspaceKey,
         display_id: Option<&str>,
@@ -606,12 +636,15 @@ impl Runtime {
     /// naming its link by `view` (`ViewLink::token`): an open View takes
     /// its area, and a closed one
     /// opens again from what the link kept, as the View of the agent that
-    /// had it open, if one did (`open_kept_view`). Whether it is open now.
+    /// had it open, if one did (`open_kept_view`). Pressed in a Hide Bot
+    /// thread, it opens on that thread's desk instead (`desk_open_linked`).
+    /// Whether it is open now.
     fn reopen_linked_view(
         &mut self,
         id: &str,
         owner: &LinkOwner,
         view: &str,
+        thread: Option<u64>,
     ) -> Result<(ViewLink, bool), &'static str> {
         let mission = self.missions.book.get(id).ok_or("mission_unknown")?;
         let link = owner_links(mission, owner)
@@ -624,20 +657,24 @@ impl Runtime {
             .cloned()
             .ok_or("mission_view_unknown")?;
         let place = (link.device_id.clone(), link.checkout_path.clone());
-        let open = self
-            .open_kept_view(&place, Some(&link.display_id), link.kept.as_ref())
-            .map_err(|refusal| match refusal {
-                KeptOpenRefusal::CheckoutGone => "mission_view_checkout_gone",
-                KeptOpenRefusal::NotKept => "mission_view_not_kept",
-                KeptOpenRefusal::Page(refusal) => {
-                    crate::diagnostic!(json!({
-                        "component": "missions", "kind": "mission.view_reopen_page_refused",
-                        "mission": id, "owner": owner, "refusal": refusal,
-                    }));
-                    "mission_view_open_refused"
-                }
-                KeptOpenRefusal::Refused => "mission_view_open_refused",
-            })?;
+        let open = match thread {
+            Some(thread) => self
+                .desk_open_linked(thread, &place, &link.display_id, link.kept.as_ref())
+                .map(|()| true),
+            None => self.open_kept_view(&place, Some(&link.display_id), link.kept.as_ref()),
+        }
+        .map_err(|refusal| match refusal {
+            KeptOpenRefusal::CheckoutGone => "mission_view_checkout_gone",
+            KeptOpenRefusal::NotKept => "mission_view_not_kept",
+            KeptOpenRefusal::Page(refusal) => {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.view_reopen_page_refused",
+                    "mission": id, "owner": owner, "refusal": refusal,
+                }));
+                "mission_view_open_refused"
+            }
+            KeptOpenRefusal::Refused => "mission_view_open_refused",
+        })?;
         Ok((link, open))
     }
 
@@ -651,6 +688,7 @@ impl Runtime {
             node,
             view,
             request_id,
+            thread,
         } = payload;
         let owner = match (key, node) {
             (Some(key), None) => LinkOwner::Question(key),
@@ -677,7 +715,7 @@ impl Runtime {
             }));
             return false;
         }
-        let outcome = self.reopen_linked_view(&mission, &owner, &view);
+        let outcome = self.reopen_linked_view(&mission, &owner, &view, thread);
         if let Err(code) = outcome {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.view_reopen_refused",
@@ -935,5 +973,68 @@ mod tests {
         assert!(kept.contains(&"w1") && kept.contains(&"new"));
         assert!(!reopens.has_room("later"));
         assert!(reopens.has_room("w1"));
+    }
+
+    /// A row is the shape the wire contract names (`linkedView` in
+    /// `contracts/hided-ws.schema.json`): every key it writes is one the
+    /// contract lists, the ones it requires are there, and a picture's name
+    /// is one the contract's pattern and the route's check both accept.
+    #[test]
+    fn a_linked_view_row_with_and_without_a_picture_is_the_contracts_linked_view() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contracts/hided-ws.schema.json")).unwrap();
+        let def = &schema["$defs"]["linkedView"];
+        let named: std::collections::BTreeSet<&str> = def["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let required: Vec<&str> = def["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().unwrap())
+            .collect();
+        let pattern =
+            regex::Regex::new(def["properties"]["still"]["pattern"].as_str().unwrap()).unwrap();
+        let name = "0123456789abcdef0123456789abcdef";
+        assert!(pattern.is_match(name) && super::super::mission_stills::valid_name(name));
+        for wrong in ["../index.json", "0123456789ABCDEF0123456789ABCDEF", "abc"] {
+            assert!(!pattern.is_match(wrong) && !super::super::mission_stills::valid_name(wrong));
+        }
+        let row = |still: Option<&str>| LinkedView {
+            device_id: "local".into(),
+            checkout_path: "/repo".into(),
+            display_id: "d1".into(),
+            view: "v1".into(),
+            kind: DisplayKind::Browser,
+            label: "index.html".into(),
+            unseen: true,
+            closed: true,
+            by: LinkedViewBy::Worker,
+            pane_id: Some("w1:p1".into()),
+            reopens: vec![ViewReopen {
+                request_id: "r1".into(),
+                refused: true,
+            }],
+            still: still.map(str::to_owned),
+        };
+        let with = serde_json::to_value(row(Some(name))).unwrap();
+        assert_eq!(with["still"], name);
+        let without = serde_json::to_value(row(None)).unwrap();
+        assert!(without.get("still").is_none(), "{without}");
+        for value in [with, without] {
+            let keys: Vec<&str> = value
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert!(keys.iter().all(|key| named.contains(key)), "{keys:?}");
+            assert!(required.iter().all(|key| keys.contains(key)), "{keys:?}");
+            let kinds = def["properties"]["kind"]["enum"].as_array().unwrap();
+            assert!(kinds.contains(&value["kind"]));
+        }
     }
 }

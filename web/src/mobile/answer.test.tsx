@@ -3,17 +3,16 @@
 // several lines as long as one phone message holds, and a computer before it keeps the one-line reply of 2,000 characters, so a
 // new phone never sends an old computer what it would refuse.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, PhoneAsk, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
+importPhoneApp();
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -43,12 +42,11 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const container = document.createElement("div");
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -58,6 +56,8 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...hello });
   await serve({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed }] }], devices: [], interface_language: "en", color_theme: null });
   await act(async () => root.render(<App />));
+  // Its row stands in 쉬는 중, on the 에이전트 tab (mission-131).
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="agents"]')!.click());
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   const field = () => container.querySelector<HTMLInputElement | HTMLTextAreaElement>("[data-phone-reply]")!;
   const type = (text: string) =>
@@ -81,7 +81,15 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   return { container, socket, serve, field, type, submit, inputs, send, unmount };
 }
 
+// The conversation is the desktop's (`ThreadView`), which draws the rows its viewport reaches: a test window lays out none, so
+// it is given one, as the desktop's conversation tests give it.
+beforeEach(() => {
+  watchResizes();
+  layOutConversation();
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -237,6 +245,25 @@ it("sends the operator to the terminal when the computer refuses a choice becaus
     await act(async () => card.querySelector<HTMLButtonElement>('[data-phone-ask-terminal="refused"]')!.click());
     expect(container.querySelector('[data-phone-view="terminal"]')!.getAttribute("data-state")).toBe("active");
     expect(inputs()).toHaveLength(1);
+  } finally {
+    await unmount();
+  }
+});
+
+it("takes an earlier refusal's line away once a choice is sent", async () => {
+  const { container, serve, type, submit, inputs, unmount } = await openDetail({ answer: true }, agent({ demand: "approval", status_code: "approval", changed_at_unix_ms: 100 }));
+  const line = () => container.querySelector("[data-phone-input-error]");
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "지울게요.", truncated: false, at_ms: 1 }], before: null, running: null });
+    await type("wait");
+    await submit();
+    await serve({ type: "input_result", request_id: String(inputs()[0]!.request_id), ok: false, reason: "in_flight" });
+    expect(line()).not.toBeNull();
+    await serve({ type: "ask", device_id: "local", pane_id: "w1:p1", ask: { kind: "permission", turn: "100", since_ms: 100, command: "rm -rf build", command_truncated: false, answerable: true, choices: [{ id: "allow" }, { id: "deny" }] } });
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-ask-choice="allow"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>("[data-phone-ask-send]")!.click());
+    await serve({ type: "input_result", request_id: String(inputs()[1]!.request_id), ok: true, reason: null });
+    expect(line()).toBeNull();
   } finally {
     await unmount();
   }
@@ -413,8 +440,8 @@ it("says a running call in the owl's one line by its kind, with no second line a
       ],
       running: { kind: "command", since_ms: Date.now() - 42_000 },
     });
-    const foot = container.querySelector<HTMLElement>('[data-phone-row="foot"]')!;
-    expect(foot.querySelector('[data-working-line="other"]')?.textContent).toMatch(/Running a command·42s/);
+    const foot = container.querySelector<HTMLElement>('[data-thread-row="~foot"]')!;
+    expect(foot.querySelector('[data-working-line="other"]')?.textContent).toMatch(/Running a command42s$/u);
     // The owl's line is the foot's only line: no live call line repeats its words under it.
     expect(foot.textContent).toBe(foot.querySelector("[data-working-line]")?.textContent);
     expect(container.querySelector("[data-conversation-live]")).toBeNull();
@@ -443,7 +470,7 @@ it("says a command runs by the clock from its start, never by what it runs", asy
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: 1 }], before: null, running: { kind: "command", since_ms: Date.now() - 42_000 } });
     const line = container.querySelector<HTMLElement>('[data-working-line="other"]')!;
-    expect(line.textContent).toMatch(/Running a command·42s/);
+    expect(line.textContent).toMatch(/Running a command42s$/u);
     // A command ended with no new word: the line goes back to what the turn does after the agent's last word.
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: null });
     expect(container.querySelector('[data-working-line="other"]')).toBeNull();
@@ -464,10 +491,10 @@ it("counts the owl's time from the turn's start the row carries, as the desktop'
   const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", changed_at_unix_ms: Date.now() - 2_000, turn: { phase: "working", started_at_unix_ms: started, left: { background: 0, children: 0, subagents: 0 } } }));
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: Date.now() - 5_000 }], before: null, running: null });
-    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·1m$/u);
+    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/\D1m$/u);
     // A command that began a second ago in the same turn names what runs, and the time stays the turn's.
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "command", since_ms: Date.now() - 1_000 } });
-    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/·1m$/u);
+    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/\D1m$/u);
   } finally {
     await unmount();
   }
@@ -480,10 +507,44 @@ it("times the owl as before for a Mac that sends no turn", async () => {
   const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", working: true, changed_at_unix_ms: Date.now() - 2_000 }));
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: Date.now() - 5_000 }], before: null, running: null });
-    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·2s$/u);
+    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/\D2s$/u);
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "command", since_ms: Date.now() - 42_000 } });
-    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/·42s$/u);
+    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/\D42s$/u);
   } finally {
     await unmount();
+  }
+});
+
+it("keeps the field being written in while the computer is out of reach, its send alone off, and switches it off once it is left", async () => {
+  const { container, field, type, unmount } = await openDetail({ answer: true });
+  // Only a field in the document takes the focus.
+  document.body.append(container);
+  try {
+    const { patch } = await import("./store");
+    const reply = field();
+    await act(async () => reply.focus());
+    await type("half a reply");
+    await act(async () => patch({ connected: false, away: "reconnecting" }));
+    // Switched off, it would lose the focus, and the phone's keyboard with it.
+    expect([field() === reply, reply.disabled, document.activeElement === reply]).toEqual([true, false, true]);
+    expect((container.querySelector("[data-phone-send]") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => reply.blur());
+    expect(reply.disabled).toBe(true);
+    await act(async () => patch({ connected: true }));
+    expect([reply.disabled, reply.value]).toEqual([false, "half a reply"]);
+    // On the terminal, whose field stays as the agent goes: it left the list under the reply and is back with the computer out of
+    // reach. The browser took the focus as the field went off, so nobody writes in it any more.
+    const { setTab } = await import("./connection");
+    await act(async () => setTab("terminal"));
+    const here = field();
+    await act(async () => here.focus());
+    const { groups } = (await import("./store")).usePhone.getState();
+    await act(async () => patch({ groups: [] }));
+    expect([field() === here, here.disabled]).toEqual([true, true]);
+    await act(async () => patch({ groups, connected: false, away: "reconnecting" }));
+    expect([field() === here, here.disabled]).toEqual([true, true]);
+  } finally {
+    await unmount();
+    container.remove();
   }
 });

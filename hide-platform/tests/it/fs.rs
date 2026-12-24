@@ -1361,6 +1361,143 @@ fn a_lock_held_by_another_process_ends_with_that_process() {
     }
 }
 
+/// with-hide/hide#4197: waiting threads on the same lock file or folder are
+/// served in FIFO arrival order so a fresh contender or tight re-acquirer
+/// cannot starve an older waiter.
+#[test]
+fn queued_lock_waiters_are_served_in_fifo_order_without_starvation() {
+    use std::sync::Mutex;
+
+    let outer = folder();
+    let file_path = outer.path().join(".fifo.lock");
+    let open_file = || {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&file_path)
+            .unwrap()
+    };
+
+    for use_dir in [false, true] {
+        let acquire = |wait: Duration, cancelled: &dyn Fn() -> bool| {
+            if use_dir {
+                lock::lock_dir(&open_dir(outer.path()), Mode::Exclusive, wait, cancelled)
+            } else {
+                lock::lock_file(open_file(), Mode::Exclusive, wait, cancelled)
+            }
+            .unwrap()
+        };
+
+        let held = locked(acquire(Duration::ZERO, &never));
+        let order = Mutex::new(Vec::new());
+        let (first_holds, first_holding) = std::sync::mpsc::channel();
+        let (allow_first_drop, first_can_drop) = std::sync::mpsc::channel();
+        let mut first_can_drop = Some(first_can_drop);
+
+        thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for id in 0..5usize {
+                let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+                let first_holds = first_holds.clone();
+                let first_can_drop = if id == 0 { first_can_drop.take() } else { None };
+                let order = &order;
+                handles.push(scope.spawn(move || {
+                    let guard = locked(acquire(Duration::from_secs(20), &|| {
+                        let _ = entered_tx.send(());
+                        false
+                    }));
+                    order.lock().unwrap().push(id);
+                    if let Some(release) = first_can_drop {
+                        let _ = first_holds.send(());
+                        release
+                            .recv_timeout(Duration::from_secs(20))
+                            .expect("main thread releases first waiter");
+                    }
+                    drop(guard);
+                }));
+                entered_rx
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("waiter entered the FIFO queue");
+            }
+
+            // Release the initial holder so waiter 0 acquires next while
+            // waiters 1..5 remain queued in FIFO order.
+            drop(held);
+            first_holding
+                .recv_timeout(Duration::from_secs(20))
+                .expect("waiter 0 acquired the lock");
+
+            // While waiter 0 holds the lock and waiters 1..5 are queued:
+            // 1) a zero-wait newcomer must not cut in;
+            // 2) a fresh waiter joining now must run AFTER waiters 1..5.
+            assert!(matches!(acquire(Duration::ZERO, &never), Waited::TimedOut));
+            let (newcomer_entered_tx, newcomer_entered_rx) = std::sync::mpsc::channel();
+            let order_ref = &order;
+            let newcomer = scope.spawn(move || {
+                let guard = locked(acquire(Duration::from_secs(20), &|| {
+                    let _ = newcomer_entered_tx.send(());
+                    false
+                }));
+                order_ref.lock().unwrap().push(99);
+                drop(guard);
+            });
+            newcomer_entered_rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("newcomer entered the FIFO queue");
+
+            allow_first_drop.send(()).unwrap();
+            for handle in handles {
+                handle.join().unwrap();
+            }
+            newcomer.join().unwrap();
+        });
+
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec![0, 1, 2, 3, 4, 99],
+            "use_dir={use_dir}"
+        );
+    }
+}
+
+/// with-hide/hide#4197: once an exclusive waiter is queued behind an active
+/// shared lock, a new shared lock must wait behind it instead of starving
+/// writers indefinitely.
+#[test]
+fn a_new_shared_lock_does_not_starve_a_queued_exclusive_waiter() {
+    let outer = folder();
+    let path = outer.path().join(".rw.lock");
+    let open = || {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap()
+    };
+    let shared = locked(lock::lock_file(open(), Mode::Shared, Duration::ZERO, &never).unwrap());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            lock::lock_file(open(), Mode::Exclusive, Duration::from_secs(20), &|| {
+                let _ = entered_tx.send(());
+                false
+            })
+            .unwrap()
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("exclusive waiter queued");
+        assert!(matches!(
+            lock::lock_file(open(), Mode::Shared, Duration::ZERO, &never).unwrap(),
+            Waited::TimedOut
+        ));
+        drop(shared);
+        locked(writer.join().unwrap());
+    });
+}
+
 // ---- atomic -------------------------------------------------------------
 
 #[test]
@@ -1405,24 +1542,163 @@ fn a_durable_write_with_no_parent_fails_before_replacement_without_making_state(
     assert_eq!(names(outer.path()), ["kept"]);
 }
 
+/// A file cannot take a folder's name. macOS and Linux answer that with an
+/// error that is no refusal (`EISDIR`), so the outcome stays uncertain;
+/// Windows refuses it (access denied) before any name changes, and does not
+/// wait for the folder to be let go.
 #[test]
-fn a_real_failed_durable_replacement_reports_uncertainty_and_cleans_only_its_temp() {
+fn a_real_failed_durable_replacement_keeps_the_destination_and_cleans_only_its_temp() {
     let outer = folder();
     let target = outer.path().join("directory");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("keep"), b"existing child").unwrap();
 
+    let started = std::time::Instant::now();
     let error = atomic::write_file_durable(&target, b"new", DurableAccess::Private).unwrap_err();
 
     match error {
-        atomic::DurableWriteError::ReplacementUncertain { source, cleanup } => {
+        atomic::DurableWriteError::ReplacementUncertain { source, cleanup } if cfg!(unix) => {
             assert!(source.raw_os_error().is_some());
             assert!(cleanup.is_none());
         }
-        other => panic!("expected uncertain replacement: {other}"),
+        atomic::DurableWriteError::BeforeReplace { source, cleanup } if cfg!(windows) => {
+            assert_eq!(source.kind(), ErrorKind::PermissionDenied);
+            assert!(cleanup.is_none());
+            assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        }
+        other => panic!("unexpected phase: {other}"),
     }
     assert_eq!(read(&target.join("keep")), "existing child");
     assert_eq!(names(outer.path()), ["directory"]);
+}
+
+/// Another program's hold on a file, which a test plays: its release
+/// answers no event of Hide's, so the test lets go after a time.
+#[allow(clippy::disallowed_methods)] // another program's release has no event; the test plays it
+fn hold_on() {
+    thread::sleep(Duration::from_millis(100)); // wait-ok: another program letting go of a file, which no event announces
+}
+
+/// Another program that holds the file open without delete sharing (an
+/// antivirus, an indexer, a backup) makes Windows refuse its replacement for
+/// as long as it holds it. A write waits for it within its bound: it lands
+/// once the file is let go while it waits, and fails before replacing
+/// anything, with the old file kept and no temporary left, when it never
+/// is. Elsewhere a held file is replaced at once.
+#[test]
+fn a_write_waits_for_a_held_file_within_its_bound() {
+    let outer = folder();
+    let path = outer.path().join("p1.json");
+    fs::write(&path, b"old").unwrap();
+    // Read and write sharing, not delete: what a scanner that keeps the
+    // file open answers a rename with.
+    let hold = || {
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0x1 | 0x2);
+        options.open(&path).unwrap()
+    };
+    let write = |bytes: &[u8]| {
+        atomic::write_file_phased(
+            &path,
+            bytes,
+            atomic::WriteOptions::UntilReboot(Access::Private),
+        )
+    };
+
+    // Let go 100 ms after the write began waiting, which its temporary
+    // beside the record shows (renamed or removed when the write ends): its
+    // first tries, within milliseconds, meet the hold, and it lands.
+    let held = hold();
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let release = thread::spawn({
+        let (folder, done) = (outer.path().to_owned(), std::sync::Arc::clone(&done));
+        move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut waiting = false;
+            while !waiting && !done.load(Ordering::SeqCst) && Instant::now() < deadline {
+                waiting = names(&folder).len() > 1;
+                thread::yield_now();
+            }
+            if waiting {
+                hold_on();
+            }
+            drop(held);
+            waiting
+        }
+    });
+    let started = Instant::now();
+    let installed = write(b"after release").unwrap();
+    let took = started.elapsed();
+    done.store(true, Ordering::SeqCst);
+    let seen_waiting = release.join().unwrap();
+    assert_eq!(read(&path), "after release");
+    assert_eq!(identity::file_id(&path).unwrap(), installed);
+    if cfg!(windows) {
+        assert!(seen_waiting, "the write never waited for the held file");
+        assert!(took >= Duration::from_millis(100), "{took:?}");
+    }
+
+    // Held throughout: on Windows the write gives up within its bound.
+    let held = hold();
+    let started = Instant::now();
+    let answered = write(b"never");
+    let waited = started.elapsed();
+    drop(held);
+    if cfg!(windows) {
+        match answered.unwrap_err() {
+            atomic::DurableWriteError::BeforeReplace { source, cleanup } => {
+                assert!(matches!(source.raw_os_error(), Some(5 | 32)), "{source:?}");
+                assert!(cleanup.is_none());
+            }
+            other => panic!("expected failure before replacement: {other}"),
+        }
+        assert!(waited >= Duration::from_millis(500), "{waited:?}");
+        assert!(waited < Duration::from_secs(3), "{waited:?}");
+        assert_eq!(read(&path), "after release");
+    } else {
+        answered.unwrap();
+        assert_eq!(read(&path), "never");
+    }
+    assert_eq!(names(outer.path()), ["p1.json"]);
+}
+
+/// A save exchanges two files and the Explorer renames one, and a scan that
+/// holds the file for a moment refuses neither
+/// (with-hide/hide#3372, with-hide/hide#3283).
+#[test]
+fn an_exchange_and_a_rename_wait_for_a_file_let_go_soon() {
+    let outer = folder();
+    let dir = open_dir(outer.path());
+    fs::write(outer.path().join("draft"), "new").unwrap();
+    fs::write(outer.path().join("file"), "old").unwrap();
+    let while_scanned = |name: &str, change: &dyn Fn() -> std::io::Result<()>| {
+        let mut options = File::options();
+        options.read(true);
+        // Read and write sharing, not delete, as a scanner opens a file.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0x1 | 0x2);
+        let held = options.open(outer.path().join(name)).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                hold_on();
+                drop(held);
+            });
+            change()
+        })
+    };
+    while_scanned("file", &|| {
+        atomic::exchange(&dir, OsStr::new("draft"), OsStr::new("file"))
+    })
+    .unwrap();
+    assert_eq!(read(&outer.path().join("file")), "new");
+    assert_eq!(read(&outer.path().join("draft")), "old");
+    while_scanned("file", &|| {
+        atomic::rename_no_replace(&dir, OsStr::new("file"), &dir, OsStr::new("renamed"))
+    })
+    .unwrap();
+    assert_eq!(names(outer.path()), ["draft", "renamed"]);
 }
 
 /// A durable write never keeps the access of the file it replaces: what it
@@ -2145,6 +2421,124 @@ fn only_a_regular_file_opens_as_one_and_a_link_at_its_name_is_not_followed() {
             ErrorKind::InvalidInput
         );
     }
+}
+
+/// What lies at the physical path opens; a link at the file, or at a folder
+/// above it, a folder and a pipe do not.
+#[test]
+fn a_physical_path_opens_only_with_no_link_at_any_of_its_names() {
+    let outer = folder();
+    let root = identity::canonical(outer.path()).unwrap();
+    let (real, secret) = (root.join("real"), root.join("secret"));
+    for at in [&real, &secret] {
+        fs::create_dir(at).unwrap();
+    }
+    fs::write(real.join("notes.txt"), "notes").unwrap();
+    fs::write(secret.join("notes.txt"), "secret").unwrap();
+    let read = |path: &Path| {
+        let mut contents = String::new();
+        hide_platform::fs::open_physical(path)?.read_to_string(&mut contents)?;
+        Ok::<_, std::io::Error>(contents)
+    };
+    assert_eq!(read(&real.join("notes.txt")).unwrap(), "notes");
+    assert_eq!(read(&real).unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        read(&real.join("gone.txt")).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    // A folder's link needs no privilege on Windows (a junction).
+    let above = root.join("above");
+    link::create_link(&secret, &above).unwrap();
+    let refused = |path: &Path| {
+        hide_platform::fs::is_link_refusal(&read(path).expect_err("a link was followed"))
+    };
+    assert!(refused(&above.join("notes.txt")));
+    let at = root.join("link.txt");
+    if file_link(&secret.join("notes.txt"), &at) {
+        assert!(refused(&at));
+    }
+    assert!(!hide_platform::fs::is_link_refusal(
+        &read(&real.join("gone.txt")).unwrap_err()
+    ));
+    #[cfg(unix)]
+    {
+        let pipe = root.join("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(read(&pipe).unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
+}
+
+/// While the folder above a file is swapped for a link to another folder and
+/// back, over and over, a read gives the file that lies there or nothing.
+#[test]
+fn a_folder_swapped_for_a_link_while_its_file_opens_never_lends_another_file() {
+    use std::sync::atomic::AtomicUsize;
+    let outer = folder();
+    let root = identity::canonical(outer.path()).unwrap();
+    let (real, secret) = (root.join("real"), root.join("secret"));
+    // Many folders deep where a path may be long, since each look at a name
+    // walks them all: an open that checks the name afterwards lends the other
+    // file within a few tries there, and in one folder hardly ever.
+    let deep: PathBuf = std::iter::repeat_n("d", if cfg!(unix) { 200 } else { 1 }).collect();
+    for (at, contents) in [(&real, "notes"), (&secret, "secret")] {
+        fs::create_dir_all(at.join(&deep)).unwrap();
+        fs::write(at.join(&deep).join("notes.txt"), contents).unwrap();
+    }
+    let notes = real.join(&deep).join("notes.txt");
+    let linked = root.join("linked");
+    #[cfg(windows)]
+    let aside = root.join("aside");
+    link::create_link(&secret, &linked).unwrap();
+    let (done, swaps) = (AtomicBool::new(false), AtomicUsize::new(0));
+    // One step where the system has one, so every look at a name can find the
+    // other entry. Windows renames in four, and refuses while a file in the
+    // folder is open.
+    let swap = || {
+        #[cfg(unix)]
+        atomic::exchange(
+            &hide_platform::fs::open_dir(&root).unwrap(),
+            OsStr::new("real"),
+            OsStr::new("linked"),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        {
+            if fs::rename(&real, &aside).is_err() {
+                return;
+            }
+            if fs::rename(&linked, &real).is_ok() {
+                while fs::rename(&real, &linked).is_err() {}
+            }
+            while fs::rename(&aside, &real).is_err() {}
+        }
+        swaps.fetch_add(1, Ordering::Relaxed);
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                swap();
+            }
+        });
+        let (mut asked, mut lent) = (0, None);
+        while lent.is_none() && (asked < 20_000 || swaps.load(Ordering::Relaxed) < 50) {
+            asked += 1;
+            let mut contents = String::new();
+            if let Ok(mut file) = hide_platform::fs::open_physical(&notes)
+                && file.read_to_string(&mut contents).is_ok()
+                && contents != "notes"
+            {
+                lent = Some(contents);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(lent, None);
+    });
 }
 
 #[test]

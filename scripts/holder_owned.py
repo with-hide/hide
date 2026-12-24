@@ -4,9 +4,10 @@ time (docs/TESTING.md, The holder restart lane).
 The restart lane and the holder measurement start a node, the holders it
 starts, CLIs and a private Herdr server. Each one is put in an
 `Owned` the moment it starts: a child the script started as the child it
-started, a holder by the pane record its node wrote (`holders/records/*.json`
-under the state folder, which names the holder and the pane's program with
-the start times `hide_platform::process::start_time` read), and everything
+started, a holder by the record its starter wrote (a pane's in
+`holders/records/*.json` and a bot's room's in `bot-rooms/*.json` under the
+state folder, each naming the holder and its program with the start times
+`hide_platform::process::start_time` read), and everything
 running under any of them by one look at the process table before the end.
 `close` ends each one by itself, so one that cannot be ended does not keep
 the others running, waits until none of them runs, and only then removes the
@@ -37,6 +38,9 @@ if not WINDOWS:
 
 # How long the ends may take to be confirmed.
 END_SECONDS = 20
+
+# Where a state folder's records name holders: its panes' and its bots' rooms.
+RECORD_FOLDERS = ("holders/records", "bot-rooms")
 
 _aborted = threading.Event()
 
@@ -228,7 +232,7 @@ class Owned:
         self.known[int(pid)] = int(birth)
 
     def records(self, state):
-        """A state folder whose pane records name holders to end."""
+        """A state folder whose records name holders to end."""
         self.states.append(Path(state))
 
     def remove(self, folder):
@@ -237,8 +241,7 @@ class Owned:
 
     def _recorded(self):
         found, unreadable = {}, []
-        for state in self.states:
-            folder = state / "holders/records"
+        for folder in (state / name for state in self.states for name in RECORD_FOLDERS):
             if not folder.is_dir():
                 continue
             for path in folder.glob("*.json"):
@@ -257,7 +260,7 @@ class Owned:
         roots, left = dict(self.known), []
         recorded, unreadable = self._recorded()
         roots.update(recorded)
-        left.extend(f"a pane record could not be read: {item}" for item in unreadable)
+        left.extend(f"a holder's record could not be read: {item}" for item in unreadable)
         for child in self.children:
             if child.poll() is None:
                 birth = started(child.pid)

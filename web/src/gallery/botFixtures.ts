@@ -7,7 +7,7 @@ import type { DeskBot } from "../snapshot";
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
 
 function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
-  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
+  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6, ...part };
 }
 
 export const SCENE_BOTS: DeskBot[] = [
@@ -20,4 +20,4 @@ export const SCENE_BOTS: DeskBot[] = [
   bot("b6", "PR 정리", { look: { animal: "fox", color: "charcoal" }, look_picked: true }),
 ];
 
-export const SCENE_TILES: BotTile[] = SCENE_BOTS.map((one) => ({ bot: one, unread: one.id === "b1", turn: one.id === "b2" }));
+export const SCENE_TILES: BotTile[] = SCENE_BOTS.map((one) => ({ bot: one, unread: one.id === "b1", turn: one.id === "b2", working: ["b1", "b2", "b3"].includes(one.id) }));

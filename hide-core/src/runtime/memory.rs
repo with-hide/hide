@@ -2,6 +2,7 @@ use super::*;
 use crate::model::{ArchiveEventSnapshot, SessionsProviderFilter, SessionsSnapshot};
 use crate::node::NodeId;
 use crate::node_access::NodeLink;
+use crate::recover::lock;
 use hide_memory::{MemoryStore, SessionCursorRecord, SessionSourceRecord};
 use hide_node_link::protocol::Call;
 use hide_node_link::sessions::SessionStat;
@@ -114,11 +115,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_sessions_load(generation, &node, &checkout_path, result)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_sessions_load(generation, &node, &checkout_path, result)
                 };
                 drop(runtime);
                 if changed {
@@ -302,18 +301,18 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard)
-                        if archive_load_matches_scope(
-                            generation,
-                            guard.archive_detail_load_generation,
-                            &workspace_id,
-                            &checkout_id,
-                            guard.focused_memory_context().as_ref().map(|focus| {
-                                (focus.workspace_id.as_str(), focus.checkout_id.as_str())
-                            }),
-                        ) =>
-                    {
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    if archive_load_matches_scope(
+                        generation,
+                        guard.archive_detail_load_generation,
+                        &workspace_id,
+                        &checkout_id,
+                        guard
+                            .focused_memory_context()
+                            .as_ref()
+                            .map(|focus| (focus.workspace_id.as_str(), focus.checkout_id.as_str())),
+                    ) {
                         match result {
                             Ok(detail) => {
                                 guard.show_archive_tab(
@@ -329,9 +328,9 @@ impl Runtime {
                                 true
                             }
                         }
+                    } else {
+                        false
                     }
-                    Ok(_) => false,
-                    Err(_) => return,
                 };
                 drop(runtime);
                 if changed {
@@ -536,9 +535,11 @@ pub(super) fn load_sessions(
 fn persisted_unavailable_session_row(source: SessionSourceRecord) -> SessionRowSnapshot {
     SessionRowSnapshot {
         id: source.id,
-        provider_label: hide_agent_adapter::adapter(&source.provider)
-            .map_or(source.provider.as_str(), |row| row.label)
-            .to_owned(),
+        provider_label: hide_agent_adapter::copy_name(&source.provider).unwrap_or_else(|| {
+            hide_agent_adapter::builtin_adapter(&source.provider)
+                .map_or(source.provider.as_str(), |row| row.label)
+                .to_owned()
+        }),
         provider: source.provider,
         locator: source.locator,
         checkout_path: hide_platform::path::to_wire_lossy(Path::new(&source.checkout_path)),

@@ -38,7 +38,8 @@ from pathlib import Path
 # reported, not failed: the table is a recording, and a refresh fixes it.
 SPREAD_WARNING = 1.15
 
-# `playwright test --list`: "  [project] › file.spec.ts:45:1 › [describe › ]title",
+# `playwright test --list`: "  [project] › file.spec.ts:45:1 › [describe › ]title"
+# (45 the line its `test` call starts on, which `scripts/ci-repeat.py` reads),
 # the project only in a config that names one (the desktop suite's `background`
 # and `needs-focus`); a test is in one project, so `file › title` names it. A
 # run's list reporter adds the `e2e/` directory and a leading mark, number and
@@ -52,7 +53,7 @@ SPREAD_WARNING = 1.15
 # its `check`.
 PROJECT = r"(?:\[[^\]]+\] › )?"
 DIRECTORY = r"(?:e2e[\\/])?"
-SPEC = r"(?P<file>[^\s:\\/]+\.spec\.ts):\d+:\d+ › "
+SPEC = r"(?P<file>[^\s:\\/]+\.spec\.ts):(?P<line>\d+):\d+ › "
 LISTED = re.compile(r"^\s+" + PROJECT + DIRECTORY + SPEC + r"(?P<title>.+?)\s*$")
 RUN_LINE = r"\s+\d+\s+" + PROJECT + DIRECTORY + SPEC
 PASSED = re.compile(r"(?:^|\s)(?:✓|ok)" + RUN_LINE + r"(?P<title>.+) \((?P<value>\d+(?:\.\d+)?)(?P<unit>ms|s|m)\)\s*$")
@@ -112,15 +113,25 @@ def shard_tests(tests, table, current, total):
     return [test for test in tests if assigned[test] == current - 1], load
 
 
+def missing_duration_note(tests, table, name):
+    missing = [test for test in tests if test not in table]
+    if not missing:
+        return None
+    # A filtered list can omit valid measurements. Offer same-file entries
+    # for inspection, never as automatic substitutes for renamed tests.
+    files = {test.partition(" › ")[0] for test in missing[:3]}
+    unlisted = sorted(test for test in table.keys() - set(tests) if test.partition(" › ")[0] in files)
+    related = f". Other measurements in those files: {', '.join(unlisted[:3])}" if unlisted else ""
+    return (
+        f"{len(missing)} of {len(tests)} listed tests are not in {name} and weigh its median "
+        f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); refresh it{related}"
+    )
+
+
 def drift(tests, table, load, name, budget=None):
     """What a reader of the plan should know: tests the table `name` lacks, a heavy shard, a suite past its budget."""
-    notes = []
-    missing = [test for test in tests if test not in table]
-    if missing:
-        notes.append(
-            f"{len(missing)} of {len(tests)} listed tests are not in {name} and weigh its median "
-            f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); refresh it"
-        )
+    missing = missing_duration_note(tests, table, name)
+    notes = [missing] if missing else []
     mean = sum(load) / len(load)
     if mean and max(load) > mean * SPREAD_WARNING:
         notes.append(f"the heaviest shard plans {max(load):.0f} s against a mean of {mean:.0f} s; refresh {name}")

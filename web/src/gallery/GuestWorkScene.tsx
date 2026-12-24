@@ -2,7 +2,7 @@
 // machines (PRD device-connect-iroh B10, B49, B68): the sidebar rows of the
 // MacBook's panes here, under the project that holds their folder and under
 // the MacBook's name, the Windows PC's own Needs You and Done rows with its
-// filled chip, and the center showing one of the MacBook's panes with its
+// filled chip and its own mission, Hide Bot and automation lines (mission-135 peer, mission-181), and the center showing one of the MacBook's panes with its
 // tab strip. `menu=open` draws the pane's menu, its four Workspace entries
 // dimmed with the machine to do them on, and `close=ask` the confirmation.
 // It proves the rendered parts; the panes and the rows are the daemon's.
@@ -19,11 +19,12 @@ import type { Device, GuestPanes, PeerWork } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
+import { blankDevice, blankPeer } from "../blankRows";
 
 const key = (letter: string) => letter.repeat(64);
 const PEERS: Peer[] = [
-  { key: key("a"), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", connected: false, path: null },
-  { key: key("c"), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct" },
+  { ...blankPeer(), key: key("a"), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", connected: false, path: null },
+  { ...blankPeer(), key: key("c"), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct" },
 ];
 const PANE = "guest:macbook:pane:w1:p1";
 const GUEST_PANES: GuestPanes[] = [{
@@ -40,8 +41,18 @@ const PEER_WORK: PeerWork[] = [{
     { id: "w1:p1", group: "needs_you", title: "결제 실패 재현", agent_kind: "claude", place: "shop-api · main", mark: "turn", status_code: "question", detail: "어느 브랜치에서 재현할까요?" },
     { id: "w1:p2", group: "done", title: "배포 스크립트 정리", agent_kind: "codex", place: "infra", mark: "unread", status_code: "done", detail: "스크립트 세 개를 하나로 합쳤어요." },
   ],
+  lines_needs_you: 2,
+  lines: [
+    { kind: "mission", id: "mission-7", title: "결제 모듈 정리", changed_at_unix_ms: 1 },
+    { kind: "bot", id: "desk:5:2", title: "README에 한 줄 추가", detail: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?", ask: { bot: "빌드", ask: { kind: "bot", line: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?" }, lost: { at_unix_ms: 1 } }, changed_at_unix_ms: 1 },
+  ],
+  lines_done: 2,
+  done_lines: [
+    { kind: "bot", id: "desk:12", title: "#12 로그인 오류 고치기", place: "Hide", reply: { summary: "로그인 오류를 고쳤고 시험이 통과했어요.", preview: { kind: "text", text: "" } }, mark: "done", changed_at_unix_ms: 1 },
+    { kind: "automation", id: "migrate:1", title: "사진 옮기기", detail: "사진 1,204장을 모두 옮겼어요.", run: { state: "succeeded", attempt: 1, started_at_unix_ms: 1, ended_at_unix_ms: 240_001 }, changed_at_unix_ms: 1 },
+  ],
 }];
-const LOCAL: Device = { agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
+const LOCAL: Device = { ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
 const PROJECT = { id: "shop", label: "shop-api", path: "/work/shop-api", device_id: "local", checkouts: [{ id: "shop-main", path: "/work/shop-api", tabs: [] }] };
 
 export function GuestWorkScene({ params }: { params: URLSearchParams }) {
@@ -67,8 +78,8 @@ export function GuestWorkScene({ params }: { params: URLSearchParams }) {
       <TooltipProvider>
         <div className="flex h-screen w-full bg-background text-foreground" data-gallery-scene="guest-work" data-scene-ready="true">
           <ul className="flex w-(--size-sidebar-ideal) shrink-0 flex-col overflow-auto bg-sidebar px-sm py-sm" data-guest-work-sidebar="true">
-            <PeerWorkRows group="needs_you" actions={actions} />
-            <PeerWorkRows group="done" actions={actions} />
+            <PeerWorkRows group="needs_you" list="sidebar" actions={actions} />
+            <PeerWorkRows group="done" list="sidebar" actions={actions} />
             <li className="px-sm py-xs text-caption text-foreground">shop-api</li>
             <GuestProjectRows projectId="shop" folder="/work/shop-api" layout={NO_CHECKOUT_ROWS} columns={{ head: "var(--spacing-sm)", rows: "var(--spacing-xl)", rail: "var(--spacing-md)" }} actions={actions} />
             <GuestMachineGroups actions={actions} projects={new Set(["shop"])} columns={{ head: "var(--spacing-sm)", rows: "var(--spacing-xl)", rail: "var(--spacing-md)" }} />

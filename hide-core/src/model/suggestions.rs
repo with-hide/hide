@@ -7,11 +7,14 @@ use crate::suggestions::ledger::{ImprovementKind, Signal};
 use crate::suggestions::notebook::Outcome;
 use crate::suggestions::policy::Quantity;
 use crate::suggestions::settings::ApplyMode;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The section: absent until the tool opens a Project, then the opened
 /// Project's suggestions, or `None` once the tool closes it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionsSection"))]
 pub struct SuggestionsSnapshot {
     pub project: Option<ProjectSuggestionsSnapshot>,
 }
@@ -19,6 +22,7 @@ pub struct SuggestionsSnapshot {
 /// One Project's suggestion tab, opened by the same `memory_open` that opens
 /// its Memory tab.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectSuggestions"))]
 pub struct ProjectSuggestionsSnapshot {
     /// The catalog Project the shell named.
     pub workspace_id: String,
@@ -45,6 +49,7 @@ pub struct ProjectSuggestionsSnapshot {
 /// The Hide global instruction, as the 제안 tab shows it: its file, which
 /// `파일 열기` opens, and why sessions are not given it when they are not.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionGlobalSnapshot {
     pub path: String,
     pub unusable: Option<crate::global_instruction::Unusable>,
@@ -54,6 +59,7 @@ pub struct SuggestionGlobalSnapshot {
 /// `local`, D-07): the line, the preview its press is checked against, and
 /// what the last press did.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionLocal"))]
 pub struct SuggestionLocalSnapshot {
     pub line: String,
     /// What `apply` sends back as `preview`, so a file changed since is
@@ -71,6 +77,7 @@ pub struct SuggestionLocalSnapshot {
 /// Why a Project's suggestions cannot be read; the reason is in the
 /// diagnostic log.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionsUnavailable {
     Unregistered,
@@ -79,6 +86,7 @@ pub enum SuggestionsUnavailable {
 
 /// The tab's one line (D-44).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionsStatus {
     /// On, never investigated: `다음에 Hide를 열 때 첫 조사`.
@@ -99,6 +107,7 @@ pub enum SuggestionsStatus {
 
 /// Whether the Hide AI agent can investigate (B19).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionsAi {
     #[default]
@@ -110,6 +119,7 @@ pub enum SuggestionsAi {
 /// The GitHub connection the CI and review signals and the pull request
 /// watch rest on (D-41).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionsGithub {
     #[default]
@@ -119,6 +129,7 @@ pub enum SuggestionsGithub {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionSettings"))]
 pub struct SuggestionSettingsSnapshot {
     pub suggestions_enabled: bool,
     pub quantity: Quantity,
@@ -130,6 +141,7 @@ pub struct SuggestionSettingsSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionSignalSetting"))]
 pub struct SuggestionSignalSnapshot {
     pub signal: Signal,
     pub enabled: bool,
@@ -138,7 +150,9 @@ pub struct SuggestionSignalSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "SuggestionSignalUnavailable"))]
 pub enum SignalUnavailable {
     /// The Project is not a GitHub repository or GitHub does not answer.
     NoGithub,
@@ -150,6 +164,7 @@ pub enum SignalUnavailable {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionDismissedSnapshot {
     pub id: String,
     pub discomfort: Option<String>,
@@ -163,6 +178,7 @@ pub struct SuggestionDismissedSnapshot {
 /// The signal and tag a line the deterministic grouping wrote rests on; the
 /// shell words a row that has no text from it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionBasis"))]
 pub struct SuggestionBasisSnapshot {
     pub signal: Signal,
     pub tag: String,
@@ -170,6 +186,7 @@ pub struct SuggestionBasisSnapshot {
 
 /// The tab's number and the rail's (D-01).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionCountsSnapshot {
     /// What the operator has to do in the 제안 tab: new suggestions and
     /// rows that are the operator's turn.
@@ -181,6 +198,7 @@ pub struct SuggestionCountsSnapshot {
 
 /// Which of the tab's three groups a row is in (D-07).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionGroup {
     /// 고를 것: a new suggestion, and an attempt that stopped for the
@@ -216,6 +234,7 @@ impl SuggestionGroup {
 
 /// A row's mark (D-37).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionState {
     /// 새 제안: the green open circle.
@@ -235,6 +254,7 @@ pub enum SuggestionState {
 /// Where a row comes from: a notebook line, or a Memory card's way into
 /// the repository's documents, which this tab took over (D-02).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionSource {
     Notebook,
@@ -242,6 +262,7 @@ pub enum SuggestionSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionRow"))]
 pub struct SuggestionRowSnapshot {
     /// `s12` for a notebook line, `m72` for a Memory card; every
     /// `suggestion_action` names the row by it.
@@ -306,6 +327,7 @@ impl SuggestionRowSnapshot {
 /// text and its evidence. The document it goes into is the agent's choice,
 /// shown as a branch before it merges.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionMemory"))]
 pub struct SuggestionMemorySnapshot {
     /// The card's text, cut as the Memory list cuts it.
     pub body: Option<String>,
@@ -316,6 +338,7 @@ pub struct SuggestionMemorySnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionHold {
     /// `GitHub 연결 필요` stands where `이슈로 남기기` would: an issue needs
@@ -328,6 +351,7 @@ pub enum SuggestionHold {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionEscalationSnapshot {
     /// The fix level now suggested: 1 a script or a check, 2 a hook.
     pub level: u8,
@@ -338,6 +362,7 @@ pub struct SuggestionEscalationSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionEvidenceKind {
     Session,
@@ -348,6 +373,7 @@ pub enum SuggestionEvidenceKind {
 /// is drawn dimmed and cannot be opened, and a pull request opens by its
 /// `url`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionEvidence"))]
 pub struct SuggestionEvidenceSnapshot {
     pub kind: SuggestionEvidenceKind,
     pub signal: Signal,
@@ -373,9 +399,15 @@ pub struct SuggestionEvidenceSnapshot {
     pub excerpt: Option<String>,
     /// They could not be read again (`근거 확인 불가`).
     pub unreadable: bool,
+    /// The Hide Bot thread a session's evidence is, with the item of the
+    /// words it rests on, which the row's chip names and opens in place of a
+    /// session (PRD bot-thread-analysis D-10, B15); absent for a session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::links::ledger::ThreadSource>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionAttemptPhase {
     /// The agent is being started.
@@ -403,6 +435,7 @@ pub enum SuggestionAttemptPhase {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionAttemptSnapshot {
     pub phase: SuggestionAttemptPhase,
     pub started_at_unix_ms: u64,
@@ -431,6 +464,7 @@ pub struct SuggestionAttemptSnapshot {
 /// A ready branch, as the row and its branch card draw it (PRD
 /// hide-ai-branch-first-apply D-02, B3, B4).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionBranch"))]
 pub struct SuggestionBranchSnapshot {
     pub name: String,
     /// The branch it is compared with and merges into.
@@ -463,6 +497,7 @@ pub struct SuggestionBranchSnapshot {
 /// takes pull requests only, or it has not said (unread, not answered to
 /// this account, or no GitHub).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionBranchPush {
     Allowed,
@@ -472,6 +507,7 @@ pub enum SuggestionBranchPush {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionBranchFileSnapshot {
     /// Repository-relative.
     pub path: String,
@@ -481,6 +517,7 @@ pub struct SuggestionBranchFileSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionWatchSnapshot {
     /// Sessions in a checkout holding the merge, so far.
     pub sessions_seen: usize,

@@ -79,7 +79,7 @@ export function CheckoutUpstream({ header, onCatchUp }: { header: Header | null 
   if (!live || !facts || (header?.state !== "fresh" && header?.state !== "stale")) return null;
   const state = facts.upstream_state;
   const tracked = state === "tracked";
-  const label = state === "tracked" ? t("checkoutGit.sync", { target: facts.upstream, ahead: facts.ahead, behind: facts.behind }) : t(`checkoutGit.upstream.${state}`);
+  const label = state === "tracked" ? t("checkoutGit.sync", { target: facts.upstream, ahead: facts.ahead, behind: facts.behind }) : t(state === "gone" ? "checkoutGit.upstream.gone" : "checkoutGit.upstream.none");
   // Zero counts stay quiet, but the detail still opens to say when the
   // remote was last seen (B7); a failing fetch dims the counts (B5).
   const quiet = !tracked || (!facts.ahead && !facts.behind);
@@ -109,7 +109,10 @@ function openCommit(sha: string, url: string, view: WorkspaceView, actions: Acti
   if (current?.device_id === view.device_id && current.path === view.path && useShellStore.getState().connection === "live" && current.git?.commit_links?.some((link) => link.sha === sha && link.url === url)) actions.openBrowser(url, { device_id: view.device_id, path: view.path });
 }
 
-function CommitHistoryRow({ commit, ci, header, view, host, actions, incoming = false }: { commit: CheckoutCommitRecord; ci: CheckoutCi | null; header: Header; view: WorkspaceView; host: string; actions: Actions; incoming?: boolean }) {
+/** A commit the history lists: one of the read, or HEAD standing in for a read with no list, whose date Git may not know. */
+type ListedCommit = Omit<CheckoutCommitRecord, "commit_unix_seconds"> & { commit_unix_seconds: number | null };
+
+function CommitHistoryRow({ commit, ci, header, view, host, actions, incoming = false }: { commit: ListedCommit; ci: CheckoutCi | null; header: Header; view: WorkspaceView; host: string; actions: Actions; incoming?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
   const elapsed = useElapsed(commit.commit_unix_seconds == null ? null : commit.commit_unix_seconds * 1000);
   const { look: state, current, line } = useCiLook(ci, header, host);

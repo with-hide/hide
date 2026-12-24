@@ -20,12 +20,18 @@ use crate::runtime::missions::AnswerHold;
 use crate::sidebar::SessionSnapshotPayload;
 use serde_json::{Value, json};
 
+#[path = "stills_tests.rs"]
+mod still_owners;
+
+#[path = "thread_conductor_tests.rs"]
+mod thread_conductor;
+
 pub(super) const PROJECT: &str = "/checkouts/fixture";
 
 pub(super) struct Fixture {
     _root: tempfile::TempDir,
     pub(super) runtime: Arc<Mutex<Runtime>>,
-    conductor: Actor,
+    pub(super) conductor: Actor,
     _worker: Worker,
 }
 
@@ -427,6 +433,7 @@ fn only_the_conductor_changes_its_mission() {
         json!({"op": "create", "title": "Fix the bug"}),
     )
     .unwrap();
+    // The refusal names the open mission (PRD bot-thread-conductor D-21).
     assert_eq!(
         command(
             &mut runtime,
@@ -434,7 +441,7 @@ fn only_the_conductor_changes_its_mission() {
             json!({"op": "create", "title": "Another"})
         )
         .unwrap_err(),
-        "mission_already_conducting"
+        crate::coordination::refusal("mission_already_conducting", "mission-1 (planning)")
     );
     assert_eq!(
         command(
@@ -731,6 +738,7 @@ impl Resumed {
             project: Some(PROJECT.into()),
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: Some(format!("t-{}", actor.pane_id)),
             forked: false,
             successor: None,
@@ -932,6 +940,7 @@ fn a_new_conversation_in_the_conductors_pane_takes_its_mission_over() {
             project: Some(PROJECT.into()),
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -2121,6 +2130,7 @@ fn a_ci_result_refused_by_a_full_queue_is_told_once_there_is_room() {
             seq: at as u64 + 1,
             node: format!("docs-{at}"),
             pr: None,
+            repo: None,
             event: WakeEvent::NewHead,
             head: None,
             to: None,
@@ -2136,6 +2146,7 @@ fn a_ci_result_refused_by_a_full_queue_is_told_once_there_is_room() {
             opened_seq: None,
             round: None,
             owed: Vec::new(),
+            handed_back: None,
         })
         .collect();
     let failed = checked(7, "b2", PullRequestChecks::Failed, &["verify"]);
@@ -2639,6 +2650,83 @@ fn merged_fix() -> crate::runtime::mission_cleanup::Target {
         root: PROJECT.into(),
         branch: "fix".into(),
     }
+}
+
+/// Review S12 (PRD mission-multi-repo D-12, D-13): on a device that holds
+/// two clones of the node's repository, cleanup retires the merged branch
+/// in the clone its worker ran in, never the first one listed, and none
+/// when Hide cannot tell which.
+#[test]
+fn a_merged_branch_is_retired_in_the_device_clone_its_worker_ran_in() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    done_with_pull(&mut runtime);
+    let mut read = repository_read(PROJECT, Some("R_1"));
+    read.projects[0].pull_requests = vec![pull(7, "a1", PullRequestBadge::Merged, None)];
+    runtime.github = read;
+    runtime
+        .snapshot
+        .status
+        .remote
+        .push(device_status("connected", Vec::new()));
+    let (first, second) = ("/Users/example/fixture", "/Users/example/fixture-2");
+    let mut clones = repository_read(first, Some("R_1"));
+    clones
+        .projects
+        .extend(repository_read(second, Some("R_1")).projects);
+    runtime.device_github.insert(DEVICE.into(), clones);
+    let mut listed = crate::device_catalog::DeviceWorktrees::default();
+    for root in [first, second] {
+        listed.projects.insert(
+            root.into(),
+            crate::model::ProjectWorktreesSnapshot {
+                root_path: root.into(),
+                worktrees: vec![crate::model::WorktreeSnapshot {
+                    path: format!("{root}.worktrees/fix"),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+    }
+    runtime.device_worktrees.insert(DEVICE.into(), listed);
+    let worker = |runtime: &mut Runtime, project: Option<String>| {
+        let (_, mut record) = far_agent("agent-9", "far");
+        record.project = project;
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        ledger.agents.retain(|row| row.id != "agent-9");
+        ledger.agents.push(record);
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        runtime.missions.book.missions[0].nodes[0].agent_id = Some("agent-9".into());
+    };
+    let on_device = |runtime: &Runtime| -> Vec<String> {
+        runtime
+            .mission_cleanup_targets()
+            .into_iter()
+            .filter(|target| target.machine == DEVICE)
+            .map(|target| target.root)
+            .collect()
+    };
+    worker(&mut runtime, Some(format!("{second}.worktrees/fix")));
+    assert_eq!(on_device(&runtime), [second]);
+    worker(&mut runtime, None);
+    assert!(
+        on_device(&runtime).is_empty(),
+        "two clones and no registration: none guessed"
+    );
+    // The worker's clone gone from the device's list: the other clone is
+    // never taken in its place.
+    worker(&mut runtime, Some(format!("{second}.worktrees/fix")));
+    runtime
+        .device_worktrees
+        .get_mut(DEVICE)
+        .unwrap()
+        .projects
+        .remove(second);
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(first, Some("R_1")));
+    assert!(on_device(&runtime).is_empty(), "{:?}", on_device(&runtime));
 }
 
 /// Operator decision 2026-11-02: with the switch on, a done node's merged
@@ -3339,6 +3427,134 @@ fn a_plain_folder_project_runs_a_mission_of_general_nodes_and_refuses_code_nodes
     );
 }
 
+/// A plain-folder mission's general node whose worker was started in a Git
+/// project (`hide agent spawn --repo`) opens its pull request there: the
+/// mission reads that pull request and its CI from that project's GitHub
+/// read rather than leaving it unread for its Conductor to skip. Workers in
+/// two Git projects leave the mission's own folder, which reads nothing.
+#[test]
+fn a_plain_folder_missions_pull_request_is_read_from_its_workers_project() {
+    const APP: &str = "/checkouts/app";
+    const WORKTREE: &str = "/worktrees/app/deploy";
+    const OTHER: &str = "/checkouts/other";
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.worktree_catalog.projects.clear();
+    runtime.catalog_paths = path_read(PROJECT, Some(hide_project::ProjectKind::Folder));
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "배포"}),
+    )
+    .unwrap();
+    assert!(runtime.missions.book.get("mission-1").unwrap().plain_folder);
+    let general = |key: &str| {
+        json!({"key": key, "title": key, "kind": "general", "preset": "deploy",
+            "criteria": [format!("{key} is deployed")], "gate": null})
+    };
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"nodes": [general("deploy"), general("docs")]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    with_worker_and_reviewer(&mut runtime);
+    // The worker was started in a worktree of the Git project `APP`, and the
+    // reviewer in the Git project `OTHER`.
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    for row in &mut ledger.agents {
+        match row.id.as_str() {
+            "agent-2" => row.project = Some(WORKTREE.into()),
+            "agent-3" => row.project = Some(OTHER.into()),
+            _ => {}
+        }
+    }
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    for (root, worktree) in [(APP, Some(WORKTREE)), (OTHER, None)] {
+        runtime
+            .worktree_catalog
+            .projects
+            .push(crate::model::ProjectWorktreesSnapshot {
+                root_path: root.into(),
+                worktrees: worktree
+                    .map(|path| crate::model::WorktreeSnapshot {
+                        path: path.into(),
+                        ..Default::default()
+                    })
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            });
+    }
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "deploy", "patch": {"status": "working", "agent_id": "agent-2", "pr": 17}}),
+    )
+    .unwrap();
+    let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    let mut read = github(vec![pull(17, head, PullRequestBadge::Open, None)], false);
+    read.projects[0].root_path = APP.into();
+    let mut other = github(vec![pull(4, head, PullRequestBadge::Open, None)], false);
+    other.projects[0].root_path = OTHER.into();
+    read.projects.extend(other.projects);
+    // The read is noted before the runtime keeps it, as a GitHub answer is.
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    runtime.github = read.clone();
+
+    let deploy = |runtime: &Runtime| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        let node = view
+            .nodes
+            .into_iter()
+            .find(|node| node.key == "deploy")
+            .unwrap();
+        let ci = node
+            .criteria
+            .iter()
+            .find(|line| line.kind == crate::mission_criteria::CriterionKind::Ci)
+            .map(|line| line.state);
+        (node.pr_url, ci)
+    };
+    assert_eq!(
+        deploy(&runtime),
+        (
+            Some("https://github.com/acme/project/pull/17".to_owned()),
+            Some(CriterionState::Pass)
+        ),
+        "the pull request and its CI are read from the worker's project"
+    );
+
+    // A second node's worker in another Git project has its node read from
+    // that project, and the first node keeps its own (PRD
+    // mission-multi-repo D-19, P-3).
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "docs", "patch": {"status": "working", "agent_id": "agent-3", "pr": 4}}),
+    )
+    .unwrap();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    let url = |runtime: &Runtime, key: &str| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        view.nodes
+            .into_iter()
+            .find(|node| node.key == key)
+            .and_then(|node| node.pr_url)
+    };
+    assert!(deploy(&runtime).0.is_some());
+    assert!(url(&runtime, "docs").is_some());
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert_eq!(
+        mission
+            .nodes()
+            .map(|node| node.plan.repos.clone())
+            .collect::<Vec<_>>(),
+        [vec!["app".to_owned()], vec!["other".to_owned()]]
+    );
+}
+
 #[test]
 fn a_mission_book_that_cannot_be_read_is_never_written_over() {
     let fixture = conducting();
@@ -3368,9 +3584,8 @@ fn a_mission_book_that_cannot_be_read_is_never_written_over() {
 }
 
 /// A device's catalog never answers an empty model list as if it read one:
-/// each agent that takes a model says its models are read on the core's
-/// machine only, and an unknown or disconnected machine is refused
-/// (PRD software-factory-conductor B10).
+/// each agent that takes a model says its list is unread, and an unknown or
+/// disconnected machine is refused (PRD software-factory-conductor B10).
 #[test]
 fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     let fixture = conducting();
@@ -3406,10 +3621,7 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     for item in items {
         if item["takes_model"] == true {
             assert!(item["models"].is_null(), "{item}");
-            assert_eq!(
-                item["models_unavailable_reason"], "models_read_on_this_machine_only",
-                "{item}"
-            );
+            assert_eq!(item["models_unavailable_reason"], "models_unread", "{item}");
         }
     }
     assert!(items.iter().any(|item| item["takes_model"] == true));
@@ -3418,10 +3630,10 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
 /// The catalog on the core's own machine asks for one read of the model
 /// lists when a list is unread, as the start panel does, and says a read is
 /// pending; once the read lands it names the models and asks no more, and
-/// a caller whose wait is over gets `models_read_timeout` beside the CLI's
-/// default model, so a plan made from it is never empty (mission fixes (b)).
+/// a caller whose wait is over gets `models_read_timeout`, with no default
+/// model named that nobody read (with-hide/hide#3846).
 #[test]
-fn the_catalog_asks_for_one_model_read_and_names_the_default_when_it_times_out() {
+fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let node = crate::node::TEST_NODE;
@@ -3447,23 +3659,16 @@ fn the_catalog_asks_for_one_model_read_and_names_the_default_when_it_times_out()
     assert_eq!(claude["takes_model"], true);
     assert!(claude["models"].is_null());
     assert_eq!(claude["models_unavailable_reason"], "models_unread");
-    assert_eq!(
-        claude["cli_default_model"],
-        hide_ai::ProviderId::CLAUDE.default_model(),
-        "the measured CLI default stands in while the list is unread"
-    );
+    assert!(claude["cli_default_model"].is_null());
 
-    // The caller's wait is over: an unread list says so, beside the default.
+    // The caller's wait is over: an unread list says so.
     let late = runtime.agent_catalog(node, None, true).unwrap();
     assert_eq!(late["models_read_pending"], false);
     assert_eq!(
         item(&late, "claude-code")["models_unavailable_reason"],
         "models_read_timeout"
     );
-    assert_eq!(
-        item(&late, "claude-code")["cli_default_model"],
-        hide_ai::ProviderId::CLAUDE.default_model()
-    );
+    assert!(item(&late, "claude-code")["cli_default_model"].is_null());
     assert!(
         runtime.ai_request().observing,
         "the ask stands until a read lands"
@@ -3763,10 +3968,10 @@ fn candidate_of(agent: &str) -> crate::missions::Candidate {
     }
 }
 
-/// `plan()` with its node `fix`, not started, worked by `agent` on the
-/// model its CLI keeps by default.
+/// `plan()` with its node `fix`, not started, worked by `agent` on a model
+/// it takes.
 fn plan_fix_by(agent: &str) -> Value {
-    let model = crate::missions::cli_default_model(agent);
+    let model = "gpt-5.6-luna";
     json!({"op": "plan", "plan": {"nodes": [
         {"key": "cause", "title": "Find the cause", "kind": "research", "criteria": ["it works"]},
         {"key": "fix", "title": "Fix it", "kind": "change", "criteria": ["it works"], "delivery": "pr",
@@ -3792,6 +3997,7 @@ fn conductor_runs_team(runtime: &mut Runtime) {
             env_keys: Vec::new(),
             empty_env_keys: Vec::new(),
             version: 1,
+            program_words: false,
             install: None,
             folder: None,
             hook: None,
@@ -4166,7 +4372,10 @@ fn a_banner_answer_waits_for_its_question_and_is_kept_once() {
     let view = runtime.snapshot.missions.items[0].answer.clone().unwrap();
     assert_eq!(
         (view.text.as_str(), view.state),
-        ("#1503", crate::runtime::missions::AnswerState::Sending)
+        (
+            "#1503",
+            Some(crate::runtime::missions::AnswerState::Sending)
+        )
     );
     let due = runtime.mission_answers_due();
     assert_eq!(due.len(), 1);
@@ -4179,7 +4388,7 @@ fn a_banner_answer_waits_for_its_question_and_is_kept_once() {
             .as_ref()
             .unwrap()
             .state,
-        crate::runtime::missions::AnswerState::Waiting
+        Some(crate::runtime::missions::AnswerState::Waiting)
     );
     runtime.mission_answer_typing("mission-1", 1);
     runtime.mission_answer_sent("mission-1", 1, Ok(()));
@@ -4456,7 +4665,7 @@ fn an_answer_the_engine_may_have_typed_is_typed_again_only_when_the_operator_sen
             .as_ref()
             .unwrap()
             .state,
-        AnswerState::Sending
+        Some(AnswerState::Sending)
     );
     assert!(
         runtime.missions.book.missions[0]
@@ -4489,7 +4698,7 @@ fn an_answer_the_engine_may_have_typed_is_typed_again_only_when_the_operator_sen
     let view = &runtime.snapshot.missions.items[0];
     assert_eq!(
         (view.answer.as_ref().unwrap().state, view.answer_failed),
-        (AnswerState::Unconfirmed, None)
+        (Some(AnswerState::Unconfirmed), None)
     );
     // Another answer to the same question is still the first one.
     assert!(!runtime.mission_answer_event("mission-1", 1, None, Some("other".into()), false));
@@ -4918,7 +5127,7 @@ fn a_mission_opens_in_its_conductors_slot() {
 
 /// The fixture's `recipient` pane as the node's worker and a third pane,
 /// `reviewer`, as another agent, each registered in the ledger.
-fn with_worker_and_reviewer(runtime: &mut Runtime) {
+pub(super) fn with_worker_and_reviewer(runtime: &mut Runtime) {
     let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
         {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
         {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"recipient-session"},
@@ -4950,6 +5159,7 @@ fn with_worker_and_reviewer(runtime: &mut Runtime) {
             project: None,
             actor: runtime.delivery_observations[pane].actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -6579,7 +6789,7 @@ fn a_git_mission_in_a_repository_with_no_remote_follows_its_branches_into_main()
         None,
         None,
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     )
     .unwrap();
     assert_eq!(listed.base_branch.as_deref(), Some("trunk"));
@@ -7169,7 +7379,7 @@ fn a_plan_of_more_outside_branches_than_one_read_takes_is_read_whole_when_admitt
         None,
         None,
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     )
     .unwrap();
     let root = hide_platform::path::to_wire(&repo).unwrap();
@@ -7462,7 +7672,6 @@ fn a_workers_block_and_person_turn_gather_on_its_missions_row_first_asked_first(
             cause,
             letter_id: None,
             since_unix_ms: Some(since),
-            human_notice: false,
         });
         if cause == Cause::HumanTurn {
             row.declared_human_turn = Some(crate::model::DeclaredHumanTurn {
@@ -7515,7 +7724,9 @@ fn a_workers_block_and_person_turn_gather_on_its_missions_row_first_asked_first(
         .unwrap();
     assert_eq!(human.place, "GitHub");
 
-    // A worker no longer at work on its node asks through the mission no more.
+    // A worker no longer at work on its node asks through the mission no
+    // more, and is no longer held out of the lift (one rule,
+    // `NodeStatus::asks_for_its_worker`).
     command(
         &mut runtime,
         "sender",
@@ -8604,183 +8815,6 @@ fn a_decision_about_several_nodes_is_the_operators_one_card_for_their_raises() {
     );
 }
 
-/// PRD mission-node-simple B5, mission-126 A1: a node that waits on the
-/// operator stands on its mission's own row, never on the Conductor's, so
-/// it is told by notice once, whether the Conductor is there or not.
-#[test]
-fn a_raise_only_the_operator_settles_is_told_to_the_operator_once() {
-    use crate::delivery::worker::HumanNoticeKind;
-    use crate::missions::AttentionReason;
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    runtime.snapshot.navigator.agents = vec![conductor_row()];
-    running(&mut runtime);
-    let now = crate::runtime::unix_milliseconds();
-    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-    assert!(
-        !crate::runtime::mission_health::raise(
-            mission,
-            "fix",
-            AttentionReason::ConductorFailed,
-            None,
-            now
-        )
-        .is_empty()
-    );
-    runtime.save_missions();
-    // A raise only the operator settles reaches them at once.
-    assert_eq!(
-        node_view(&runtime, "fix")
-            .attention
-            .map(|attention| attention.to),
-        Some(crate::missions::AttentionTo::Operator)
-    );
-    let notices = runtime.claim_mission_notices();
-    assert_eq!(
-        notices
-            .iter()
-            .map(|notice| (notice.kind, notice.id.as_str(), notice.about.as_str()))
-            .collect::<Vec<_>>(),
-        [(HumanNoticeKind::MissionAttention, "mission-1", "Fix it")]
-    );
-    assert!(runtime.claim_mission_notices().is_empty(), "told once");
-    runtime.delivery_observations.remove("sender");
-    runtime.snapshot.navigator.agents.clear();
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "not again with no Conductor"
-    );
-    let stored = runtime.missions.book.get("mission-1").unwrap();
-    assert!(
-        stored
-            .node("fix")
-            .unwrap()
-            .attention
-            .as_ref()
-            .unwrap()
-            .notified
-    );
-}
-
-/// PRD hide-external-control B30, D-36, D-46, B41: while an external tool
-/// keeps the mission its agent conducts, the mission asks the tool, in the
-/// tool's cell and its grey number, and not the operator: not in a device's
-/// Needs You, on the phone's list or in a notice. A disconnect hands it to
-/// the operator, who is told then, and the mission still names the tool.
-#[test]
-fn a_mission_a_tool_keeps_asks_the_tools_cell_until_the_tool_lets_go() {
-    use crate::access::{Call, Mode, key_hash};
-    use crate::delivery::worker::HumanNoticeKind;
-    use crate::missions::AttentionReason;
-    use crate::runtime::access::AccessEvent;
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    running(&mut runtime);
-    let (asked, _) = runtime.access_call(Call::Request {
-        name: "nightly".into(),
-        key_sha256: key_hash(&"7".repeat(64)),
-        program: None,
-        id: "00000000000000a7".into(),
-    });
-    let connection = asked.unwrap()["id"].as_str().unwrap().to_owned();
-    assert!(runtime.access_event(AccessEvent::Approve {
-        id: connection.clone(),
-        mode: Mode::Own,
-    }));
-    let conductor = runtime
-        .missions
-        .book
-        .get("mission-1")
-        .unwrap()
-        .conductor
-        .clone();
-    runtime.hide_started.tool_work = vec![crate::coordination::started::ToolWork {
-        connection: connection.clone(),
-        name: "nightly".into(),
-        agent_id: conductor.agent_id.clone().unwrap_or_default(),
-        pane_id: conductor.actor.pane_id.clone(),
-        session: conductor.actor.session.clone(),
-        ended: false,
-    }];
-    // A raise only the operator settles, with no row to lay it on.
-    let now = crate::runtime::unix_milliseconds();
-    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-    assert!(
-        !crate::runtime::mission_health::raise(
-            mission,
-            "fix",
-            AttentionReason::ConductorFailed,
-            None,
-            now
-        )
-        .is_empty()
-    );
-    runtime.save_missions();
-    runtime.delivery_observations.remove("sender");
-    runtime.snapshot.navigator.agents.clear();
-    let reach = |runtime: &mut Runtime| {
-        runtime.snapshot_delta_payload(0);
-        let tool = runtime.snapshot.missions.items[0]
-            .tool
-            .as_ref()
-            .map(|tool| (tool.name.clone(), tool.owns));
-        let asks = runtime
-            .snapshot
-            .navigator
-            .devices
-            .iter()
-            .flat_map(|device| device.agent_scope.mission_asks.clone())
-            .collect::<Vec<_>>();
-        let rest = serde_json::json!({ "missions": &runtime.snapshot.missions });
-        let phone = crate::agent_state::phone::PhoneMissions::project(
-            &rest,
-            crate::node::TEST_NODE,
-            &crate::agent_state::phone::project(&rest, crate::node::TEST_NODE),
-        )
-        .items
-        .len();
-        let notices = runtime
-            .claim_mission_notices()
-            .iter()
-            .map(|notice| notice.kind)
-            .collect::<Vec<_>>();
-        let cells = runtime
-            .snapshot
-            .navigator
-            .tools
-            .iter()
-            .map(|cell| (cell.name.clone(), cell.turn, cell.mission_asks.clone()))
-            .collect::<Vec<_>>();
-        (tool, asks, phone, notices, cells)
-    };
-    assert_eq!(
-        reach(&mut runtime),
-        (
-            Some(("nightly".to_owned(), true)),
-            Vec::new(),
-            0,
-            Vec::new(),
-            vec![("nightly".to_owned(), 1, vec!["mission-1".to_owned()])]
-        ),
-        "the tool keeps its mission, which asks the tool's cell alone"
-    );
-
-    assert!(runtime.access_event(AccessEvent::Revoke {
-        id: connection.clone(),
-    }));
-    assert_eq!(
-        reach(&mut runtime),
-        (
-            Some(("nightly".to_owned(), false)),
-            vec!["mission-1".to_owned()],
-            1,
-            vec![HumanNoticeKind::MissionAttention],
-            Vec::new()
-        ),
-        "a disconnect hands the mission to the operator, who is told, and keeps the tool's name"
-    );
-}
-
 /// PRD mission-node-simple B14, letter 19419, mission-126 A1: a mission
 /// whose node waits on the operator is counted once in its device's Needs
 /// You number, the one the Overview, the device rail and the sidebar read,
@@ -8882,8 +8916,7 @@ fn a_mission_raise_is_counted_once_in_its_devices_needs_you_and_never_on_its_con
 /// PRD mission-node-simple B14, mission-126 A1: a raise that reached the
 /// operator stands on its mission's own row whatever carries the mission:
 /// a resting Conductor's row, a working one, a worker's registration with no
-/// row shown or none at all. No agent row ever carries it, and the operator
-/// is told once by notice.
+/// row shown or none at all. No agent row ever carries it.
 #[test]
 fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
     use crate::missions::AttentionReason;
@@ -8924,7 +8957,6 @@ fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
 
     // A resting Conductor's row carries nothing of it.
     assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
-    assert_eq!(runtime.claim_mission_notices().len(), 1, "told once");
 
     // A working Conductor's row shows its work and carries nothing.
     let mut working = vec![conductor_row()];
@@ -8932,7 +8964,6 @@ fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
     runtime.lay_plan_reviews(crate::node::TEST_NODE, &mut working);
     runtime.snapshot.navigator.agents = working;
     assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
-    assert!(runtime.claim_mission_notices().is_empty(), "not told again");
 
     // The Conductor gone, a worker whose registration stands with no row
     // shown carries nothing either.
@@ -8955,6 +8986,7 @@ fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -9040,7 +9072,7 @@ fn conductor_turn_asking(
 /// notices it sends.
 fn conductor_announced(
     runtime: &mut Runtime,
-    transitions: &mut crate::agent_state::push::Transitions,
+    transitions: &mut crate::agent_state::push::Rings,
 ) -> (
     crate::model::SidebarAgentSnapshot,
     Vec<crate::agent_state::push::Notice>,
@@ -9080,7 +9112,7 @@ fn a_raise_never_rides_on_its_conductors_row_and_its_own_question_stays_there() 
     use crate::agent_state::push::NoticeState;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     running(&mut runtime);
     conductor_turn(&mut runtime, "idle", 1, true);
     conductor_announced(&mut runtime, &mut transitions);
@@ -9340,6 +9372,7 @@ fn a_present_conductor_is_taken_over_once_with_the_operators_handover() {
         runtime.missions.book.get_mut("mission-1").unwrap().nodes[0].attention = Some(Attention {
             reason,
             pr: None,
+            repo: None,
             agent: None,
             key: 1,
             since_unix_ms,
@@ -9568,6 +9601,7 @@ fn a_full_wake_queue_keeps_what_waits() {
         seq: 99,
         node: "a".into(),
         pr: Some(7),
+        repo: None,
         event: WakeEvent::Fix,
         head: None,
         to: Some("agent-2".into()),
@@ -9583,6 +9617,7 @@ fn a_full_wake_queue_keeps_what_waits() {
         opened_seq: None,
         round: None,
         owed: Vec::new(),
+        handed_back: None,
     };
     assert!(crate::runtime::missions::push_wake(mission, worker).is_some());
 }
@@ -9766,11 +9801,11 @@ fn a_node_that_cannot_remember_a_cause_does_not_raise_it() {
     assert_eq!(mission.nodes[0].handled.len(), HANDLED_LIMIT);
 }
 
-const DEVICE: &str = "mini";
-const DEVICE_ROOT: &str = "/Users/example/fixture";
+pub(super) const DEVICE: &str = "mini";
+pub(super) const DEVICE_ROOT: &str = "/Users/example/fixture";
 
 /// `DEVICE`'s link in `state`, its engine session showing `workspaces`.
-fn device_status(
+pub(super) fn device_status(
     state: &str,
     workspaces: Vec<WorkspaceSnapshot>,
 ) -> crate::model::RemoteStatusSnapshot {
@@ -9799,7 +9834,7 @@ fn device_status(
 
 /// GitHub's answer for the project at `root`, of the repository GitHub
 /// gives the id `id`, or of none it has read.
-fn repository_read(root: &str, id: Option<&str>) -> GithubSnapshot {
+pub(super) fn repository_read(root: &str, id: Option<&str>) -> GithubSnapshot {
     let mut project = GithubProjectSnapshot {
         pull_requests_read: true,
         root_path: root.into(),
@@ -9842,6 +9877,7 @@ fn far_agent(id: &str, pane: &str) -> (Actor, crate::coordination::AgentRecord) 
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -10830,6 +10866,7 @@ fn a_warning_raised_while_the_letters_are_full_is_told_once_there_is_room() {
             seq: at as u64 + 1,
             node: format!("docs-{at}"),
             pr: None,
+            repo: None,
             event: WakeEvent::NewHead,
             head: None,
             to: None,
@@ -10845,6 +10882,7 @@ fn a_warning_raised_while_the_letters_are_full_is_told_once_there_is_room() {
             opened_seq: None,
             round: None,
             owed: Vec::new(),
+            handed_back: None,
         })
         .collect();
     runtime.warn_missions(worked + 90 * minute);
@@ -11500,6 +11538,7 @@ fn a_worker_stopped_with_nothing_to_wait_on_warns_its_conductor_once_with_why() 
                 mission.nodes[0].attention = Some(crate::missions::Attention {
                     reason: crate::missions::AttentionReason::WarningStood,
                     pr: None,
+                    repo: None,
                     agent: None,
                     key: 1,
                     since_unix_ms: STOPPED_SINCE + 35 * MINUTE,
@@ -11638,6 +11677,7 @@ fn a_worker_stopped_with_nothing_to_wait_on_warns_its_conductor_once_with_why() 
                 mission.nodes[0].attention = Some(crate::missions::Attention {
                     reason: crate::missions::AttentionReason::WorkerEnded,
                     pr: None,
+                    repo: None,
                     agent: None,
                     key: 1,
                     since_unix_ms: STOPPED_SINCE,
@@ -12178,7 +12218,6 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
         cause: crate::agent_state::escalation::Cause::Draft,
         letter_id: Some(draft.clone()),
         since_unix_ms: Some(1),
-        human_notice: false,
     });
     runtime.snapshot.navigator.agents = vec![conductor_row(), worker];
     assert_eq!(mission_turn(&mut runtime).1, [MissionAskKind::Letters]);
@@ -12696,7 +12735,6 @@ fn the_conductors_close_settles_the_close_hide_was_refused() {
         runtime.mission_view_of("mission-1").unwrap().safety_net,
         None
     );
-    assert!(runtime.claim_mission_notices().is_empty());
     let mission = runtime.missions.book.get("mission-1").unwrap();
     assert!(
         mission
@@ -13114,6 +13152,7 @@ fn a_decisions_closed_view_opens_again_as_its_agents_and_a_press_ends_on_what_op
         name: "worker".into(),
         profile: None,
         thread: None,
+        proved_terminal: None,
     };
     let url = "https://example.test/screens";
     let page = runtime
@@ -13169,6 +13208,7 @@ fn a_decisions_closed_view_opens_again_as_its_agents_and_a_press_ends_on_what_op
             node: None,
             view: view.into(),
             request_id: Some(request.into()),
+            thread: None,
         });
     };
     let shown = |runtime: &Runtime, kind: DisplayKind, address: &str| -> Vec<Display> {
@@ -13310,6 +13350,126 @@ fn a_decisions_closed_view_opens_again_as_its_agents_and_a_press_ends_on_what_op
     );
 }
 
+/// A View linked to a mission's question, pressed in the Hide Bot thread
+/// (`mission_view_reopen` naming it), opens on that thread's desk, open or
+/// closed, and the checkout in front does not move; the same press outside a
+/// thread still opens it in its checkout (operator decision 2026-12-09).
+#[test]
+fn a_linked_view_pressed_in_a_thread_opens_on_that_threads_desk_open_or_closed() {
+    use crate::view_layout::DisplayKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    runtime.workspace_views =
+        Some(WorkspaceViewStore::open(dir.path().join("views.json"), Default::default()).0);
+    runtime.start_test_desk();
+    let thread = runtime.test_thread();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Screens"}),
+    )
+    .unwrap();
+    without_gate(&mut runtime);
+    command(&mut runtime, "sender", plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let key = (crate::node::TEST_NODE.to_owned(), PROJECT.to_owned());
+    let url = "https://example.test/screens";
+    let page = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display(url, 1);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    let report = project_view(&mut runtime, "/checkouts/fixture/report.html");
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "decide", "line": "Merge the screens?", "show": [page, report]}),
+    )
+    .unwrap();
+    let question = runtime.missions.book.missions[0]
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    runtime.refresh_missions();
+    let token = |runtime: &Runtime, kind: DisplayKind| {
+        runtime.snapshot.missions.items[0]
+            .decision_views
+            .iter()
+            .find(|row| row.kind == kind)
+            .unwrap()
+            .view
+            .clone()
+    };
+    let (page_view, report_view) = (
+        token(&runtime, DisplayKind::Browser),
+        token(&runtime, DisplayKind::File),
+    );
+    let front = runtime.front_workspace_key();
+    let press = |runtime: &mut Runtime, view: &str, thread: Option<u64>| {
+        runtime.dispatch_json(&explorer_event(
+            "mission_view_reopen",
+            json!({"mission": "mission-1", "key": question, "view": view, "thread": thread}),
+        ));
+    };
+    let desk_pages = |runtime: &Runtime| -> Vec<String> {
+        runtime
+            .desk_views()
+            .map(|layout| {
+                layout
+                    .displays()
+                    .filter_map(|display| display.url.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let checkout_pages = |runtime: &Runtime| {
+        runtime
+            .front_tray_layout(&key)
+            .map(|layout| {
+                layout
+                    .displays()
+                    .filter(|display| display.url.as_deref() == Some(url))
+                    .count()
+            })
+            .unwrap_or_default()
+    };
+    let close = |runtime: &mut Runtime, view: &str| {
+        runtime
+            .change_front_layout(&key, |layout, _| Ok(((), layout.remove(view).is_some())))
+            .unwrap();
+    };
+    let report_page = hide_platform::path::to_file_url("/checkouts/fixture/report.html", "");
+
+    // The open HTML file opens on the thread's desk as its page.
+    press(&mut runtime, &report_view, Some(thread));
+    assert_eq!(
+        runtime.front_desk_key(),
+        runtime.desk_key(crate::desk::DeskSlot::Thread(thread))
+    );
+    assert_eq!(desk_pages(&runtime), std::slice::from_ref(&report_page));
+
+    // The closed page opens there from what its link kept, not in its checkout.
+    close(&mut runtime, &page);
+    press(&mut runtime, &page_view, Some(thread));
+    assert_eq!(desk_pages(&runtime), [report_page.clone(), url.to_owned()]);
+    assert_eq!(checkout_pages(&runtime), 0);
+    // The closed file does too, and pressed again its page is not doubled.
+    close(&mut runtime, &report);
+    press(&mut runtime, &report_view, Some(thread));
+    assert_eq!(desk_pages(&runtime), [report_page, url.to_owned()]);
+    assert_eq!(runtime.front_workspace_key(), front);
+
+    // Outside a thread, the press opens it again in its checkout as before.
+    press(&mut runtime, &page_view, None);
+    assert_eq!(checkout_pages(&runtime), 1);
+}
+
 /// A View is linked to a decision only by what was recorded when it was
 /// named or opened (operator decision 2026-11-09, after mission-42's card
 /// asked the operator to look at captures it did not link): the Views
@@ -13351,6 +13511,7 @@ fn a_decision_lists_the_views_named_or_opened_for_it_and_nothing_else() {
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -13537,6 +13698,7 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -13616,6 +13778,7 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
             node: node.map(str::to_owned),
             view: page.clone(),
             request_id: None,
+            thread: None,
         })
     };
     let pages = |runtime: &Runtime| {
@@ -13641,6 +13804,382 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
     assert!(press(&mut runtime, None, Some("cause")));
     assert_eq!(pages(&runtime), 1);
     assert_eq!(rows(&mut runtime)[1], (label, false, page.clone()));
+}
+
+/// A page a node's worker opened is pictured each time it draws (mission-136):
+/// a load owes a picture, asked the first moment its window reports it loaded
+/// and shown by a slot (an agent's page loads off screen first), once; a
+/// report that changes nothing asks none, a reload asks again, and a file
+/// asks none. The
+/// row carries the newest picture's name, which replaces the earlier one,
+/// still after the page closed; the kept names are the links' alone.
+#[test]
+fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after_it_closes() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    runtime.workspace_views =
+        Some(WorkspaceViewStore::open(dir.path().join("views.json"), Default::default()).0);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Spike"}),
+    )
+    .unwrap();
+    without_gate(&mut runtime);
+    command(&mut runtime, "sender", plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let worker = crate::runtime::delivery::tests::observed(&runtime, "recipient").actor;
+    register(
+        &mut runtime,
+        crate::coordination::AgentRecord {
+            id: "agent-2".into(),
+            name: Some("agent-2".into()),
+            machine: crate::node::TEST_NODE.into(),
+            host_scope: crate::node::TEST_NODE.into(),
+            native_machine: crate::node::TEST_NODE.into(),
+            session: "agent-2-session".into(),
+            instance: worker.pane_id.clone(),
+            pane: worker.pane_id.clone(),
+            parent: Some("agent-1".into()),
+            origin: None,
+            project: None,
+            actor: worker,
+            ended: false,
+            ended_explicitly: false,
+            terminal_id: None,
+            forked: false,
+            successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
+        },
+    );
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "cause", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    let key = (crate::node::TEST_NODE.to_owned(), PROJECT.to_owned());
+    let page = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/made", 7);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    runtime.link_mission_view(&key, &page, "recipient", 10);
+    let notes = project_view(&mut runtime, "/checkouts/fixture/notes.md");
+    runtime.link_mission_view(&key, &notes, "recipient", 20);
+    let report = |runtime: &mut Runtime, loading: bool, failure: Option<&str>, shown: bool| {
+        let payload = serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": page, "url": "https://example.test/made", "title": "Made",
+            "load": 7, "loading": loading, "failure": failure, "shown": shown,
+        }))
+        .unwrap();
+        runtime.record_browser_state(payload)
+    };
+    let asks = |runtime: &mut Runtime| runtime.take_still_work(None).asks;
+    // Not drawn yet: a page still loading or failed asks nothing.
+    report(&mut runtime, true, None, true);
+    report(&mut runtime, false, Some("refused"), true);
+    assert!(asks(&mut runtime).is_empty());
+    // An agent's page loads off screen: loaded but shown by no slot, it asks
+    // nothing, and the first moment a slot shows it, one picture is asked,
+    // which the report announces.
+    report(&mut runtime, true, None, false);
+    report(&mut runtime, false, None, false);
+    assert!(asks(&mut runtime).is_empty());
+    assert!(report(&mut runtime, false, None, true));
+    let first = asks(&mut runtime);
+    assert_eq!(first.len(), 1);
+    assert_eq!(
+        (first[0].node.as_str(), first[0].display_id.as_str()),
+        ("cause", page.as_str())
+    );
+    // The same shown page reported again asks nothing.
+    report(&mut runtime, false, None, true);
+    assert!(asks(&mut runtime).is_empty());
+    runtime
+        .keep_page_still(&first[0], "a0000000000000000000000000000001", 100)
+        .unwrap();
+    // Hidden and shown again with no new load, it owes no picture.
+    report(&mut runtime, false, None, false);
+    report(&mut runtime, false, None, true);
+    assert!(asks(&mut runtime).is_empty());
+    // A reload while shown draws it again: another picture, which replaces
+    // the first.
+    report(&mut runtime, true, None, true);
+    report(&mut runtime, false, None, true);
+    let second = asks(&mut runtime);
+    assert_eq!(second.len(), 1);
+    runtime
+        .keep_page_still(&second[0], "a0000000000000000000000000000002", 200)
+        .unwrap();
+    // A reload faster than its window's report says only that it started one
+    // more load: it owes a picture too.
+    let state = |runtime: &mut Runtime, loading: bool, shown: bool, loads: u64| {
+        let payload = serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": page, "url": "https://example.test/made", "title": "Made",
+            "load": 7, "loading": loading, "shown": shown, "loads": loads,
+        }))
+        .unwrap();
+        runtime.record_browser_state(payload);
+    };
+    let counted =
+        |runtime: &mut Runtime, loading: bool, loads: u64| state(runtime, loading, true, loads);
+    let fast = |runtime: &mut Runtime, loads: u64| counted(runtime, false, loads);
+    fast(&mut runtime, 3);
+    let third = asks(&mut runtime);
+    assert_eq!(third.len(), 1);
+    runtime
+        .keep_page_still(&third[0], "a0000000000000000000000000000003", 250)
+        .unwrap();
+    fast(&mut runtime, 3);
+    assert!(asks(&mut runtime).is_empty());
+    fast(&mut runtime, 4);
+    let fourth = asks(&mut runtime);
+    assert_eq!(fourth.len(), 1);
+    runtime
+        .keep_page_still(&fourth[0], "a0000000000000000000000000000002", 260)
+        .unwrap();
+    // A picture of an earlier load, kept after the page started another,
+    // pays nothing of the newer one, which is asked once it settles.
+    fast(&mut runtime, 5);
+    let earlier = asks(&mut runtime);
+    assert_eq!(earlier.len(), 1);
+    counted(&mut runtime, true, 6);
+    runtime
+        .keep_page_still(&earlier[0], "a0000000000000000000000000000004", 270)
+        .unwrap();
+    counted(&mut runtime, false, 6);
+    let newer = asks(&mut runtime);
+    assert_eq!(
+        newer.len(),
+        1,
+        "the reload after the picture taken is asked"
+    );
+    runtime
+        .keep_page_still(&newer[0], "a0000000000000000000000000000005", 280)
+        .unwrap();
+    fast(&mut runtime, 6);
+    assert!(asks(&mut runtime).is_empty());
+    // A reload that starts and ends between two reports while a picture is
+    // being taken is asked too, and only its own picture pays it.
+    fast(&mut runtime, 7);
+    let taking = asks(&mut runtime);
+    fast(&mut runtime, 8);
+    let after = asks(&mut runtime);
+    assert_eq!((taking.len(), after.len()), (1, 1));
+    runtime
+        .keep_page_still(&taking[0], "a0000000000000000000000000000006", 290)
+        .unwrap();
+    fast(&mut runtime, 8);
+    assert!(asks(&mut runtime).is_empty(), "its ask is already taken");
+    runtime
+        .keep_page_still(&after[0], "a0000000000000000000000000000002", 300)
+        .unwrap();
+    // The older picture finishing again after the newer was kept (its take
+    // outlived its deadline) is refused, never kept over the newer one.
+    assert_eq!(
+        runtime.keep_page_still(&taking[0], "a0000000000000000000000000000007", 310),
+        Err("still_superseded")
+    );
+    // Hidden and shown again, nothing is owed: the last picture paid it.
+    state(&mut runtime, false, false, 8);
+    fast(&mut runtime, 8);
+    assert!(asks(&mut runtime).is_empty());
+    // The worker opening the same drawn page again pictures it at once.
+    runtime.link_mission_view(&key, &page, "recipient", 30);
+    assert_eq!(asks(&mut runtime).len(), 1);
+    assert_eq!(
+        runtime.keep_page_still(&second[0], "../outside", 300),
+        Err("still_name_invalid")
+    );
+    // Until the book is read no name is known, so a sweep deletes nothing.
+    assert_eq!(runtime.take_still_work(None).names, None);
+    runtime.missions.store = Some(crate::mission_store::MissionStore::new(dir.path()));
+    let kept = runtime.take_still_work(None).names.unwrap();
+    assert_eq!(
+        kept.into_iter().collect::<Vec<_>>(),
+        ["a0000000000000000000000000000002"]
+    );
+
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "cause", "patch": {"status": "done"}}),
+    )
+    .unwrap();
+    let rows = |runtime: &mut Runtime| {
+        runtime.refresh_missions();
+        runtime.snapshot.missions.items[0]
+            .nodes
+            .iter()
+            .find(|node| node.key == "cause")
+            .unwrap()
+            .views
+            .iter()
+            .map(|row| (row.kind, row.closed, row.still.clone()))
+            .collect::<Vec<_>>()
+    };
+    let picture = Some("a0000000000000000000000000000002".to_owned());
+    // Opened again, the page is its node's newest document and keeps its
+    // picture.
+    assert_eq!(
+        rows(&mut runtime),
+        [
+            (crate::view_layout::DisplayKind::File, false, None),
+            (
+                crate::view_layout::DisplayKind::Browser,
+                false,
+                picture.clone()
+            ),
+        ]
+    );
+    // A reload whose picture is still being taken when the page closes.
+    counted(&mut runtime, true, 20);
+    fast(&mut runtime, 20);
+    let closing = asks(&mut runtime);
+    assert_eq!(closing.len(), 1);
+    // Closed, the page's row keeps its picture.
+    runtime
+        .change_front_layout(&key, |layout, _| Ok(((), layout.remove(&page).is_some())))
+        .unwrap();
+    assert_eq!(
+        rows(&mut runtime)[1],
+        (crate::view_layout::DisplayKind::Browser, true, picture)
+    );
+    // Opened again as another View, which draws: the ask names the same
+    // link, later than the closed View's, so its picture is kept and the
+    // closed View's late one is refused rather than kept over it.
+    let reopened = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/made", 8);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    runtime.record_browser_state(
+        serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": reopened, "url": "https://example.test/made", "title": "Made",
+            "load": 8, "loading": false, "shown": true, "loads": 1,
+        }))
+        .unwrap(),
+    );
+    let again = asks(&mut runtime);
+    assert_eq!(again.len(), 1);
+    assert_eq!(
+        (
+            again[0].display_id.as_str(),
+            again[0].link_display_id.as_str()
+        ),
+        (reopened.as_str(), closing[0].link_display_id.as_str())
+    );
+    assert!(again[0].turn > closing[0].turn);
+    runtime
+        .keep_page_still(&again[0], "e0000000000000000000000000000001", 400)
+        .unwrap();
+    assert_eq!(
+        runtime.keep_page_still(&closing[0], "e0000000000000000000000000000002", 410),
+        Err("still_superseded")
+    );
+    assert_eq!(
+        rows(&mut runtime)[1].2.as_deref(),
+        Some("e0000000000000000000000000000001")
+    );
+    // A page of a device this core runs, drawn by this machine's window, is
+    // pictured the same way: its View and its report name the device.
+    let device = ("ubuntu".to_owned(), "/home/me/repo".to_owned());
+    let remote = runtime
+        .change_front_layout(&device, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/there", 3);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    let node = runtime.missions.book.missions[0]
+        .nodes
+        .iter_mut()
+        .find(|node| node.key == "cause")
+        .unwrap();
+    let attempt = node.attempts;
+    node.views.push(crate::missions::ViewLink {
+        device_id: device.0.clone(),
+        checkout_path: device.1.clone(),
+        display_id: remote.clone(),
+        attempt,
+        at_unix_ms: 40,
+        worker: false,
+        kept: None,
+        still: None,
+    });
+    for loading in [true, false] {
+        runtime.record_browser_state(
+            serde_json::from_value(json!({
+                "workspace": {"device_id": device.0, "path": device.1},
+                "display_id": remote, "url": "https://example.test/there", "title": "There",
+                "load": 3, "loading": loading, "shown": true,
+            }))
+            .unwrap(),
+        );
+    }
+    let there = asks(&mut runtime);
+    assert_eq!(there.len(), 1);
+    assert_eq!(
+        (there[0].device_id.as_str(), there[0].display_id.as_str()),
+        ("ubuntu", remote.as_str())
+    );
+    // A mission gone takes its pictures' names with it, which the worker's
+    // sweep then deletes.
+    runtime.missions.book.missions.clear();
+    runtime.save_missions();
+    assert_eq!(
+        runtime.take_still_work(None).names,
+        Some(Default::default())
+    );
+    // Until its files on disk let go of a picture, the worker keeps it too,
+    // so a restart before the save lands finds the picture its file names.
+    let files = tempfile::tempdir().unwrap();
+    let mut on_disk = crate::missions::MissionBook::default();
+    let mut mission = crate::missions::tests::planned_mission();
+    mission.nodes[0].views = vec![crate::missions::ViewLink {
+        device_id: crate::node::TEST_NODE.into(),
+        checkout_path: PROJECT.into(),
+        display_id: "d1".into(),
+        attempt: 0,
+        at_unix_ms: 0,
+        worker: true,
+        kept: None,
+        still: Some(crate::missions::PageStill {
+            name: "c0000000000000000000000000000003".into(),
+            at_unix_ms: 1,
+        }),
+    }];
+    on_disk.missions.push(mission);
+    runtime.install_mission_events(
+        crate::mission_events::MissionEventStore::with_book(
+            files.path().join("histories"),
+            crate::mission_store::MissionFiles::new(files.path().join("missions"), Some(&on_disk)),
+        ),
+        Default::default(),
+    );
+    assert_eq!(
+        runtime.take_still_work(None).names,
+        Some(["c0000000000000000000000000000003".to_owned()].into())
+    );
+    drop(runtime.missions.event_store.take());
+    drop(runtime.missions.store.take());
 }
 
 /// A decision with nothing linked asks the Conductor for something to look
@@ -15036,13 +15575,17 @@ fn asked_gate(runtime: &Runtime) -> Option<(String, Option<String>)> {
         .map(|(question, line)| (line, question.node.clone()))
 }
 
-/// PRD mission-human-gate D-15, B14, B24 (review F1): a replan that changes
-/// or takes away the gate whose question stands takes that question with
-/// it, so the gate waiting behind it asks, and the changed gate asks with
-/// its new words; a question of the Conductor's own stays through a replan
-/// of a gate.
+/// PRD bot-thread-conductor D-19, B21 (PRD mission-human-gate D-15, B14,
+/// B24): a gate that asks the operator, or that they passed, is theirs
+/// whoever conducts. A plan that takes it away, or changes one they passed,
+/// is refused `mission_gate_operator_only` and its question stays, while the
+/// plan's other changes to the same node go through; a gate that asks may
+/// be reworded and asks again in its new words; a gate still ahead is the
+/// plan's as before; and a question of the Conductor's own stays through a
+/// replan of a gate.
 #[test]
-fn a_replan_of_an_asked_gate_takes_its_question_and_the_next_gate_asks() {
+fn a_gate_that_asks_or_passed_stays_through_a_replan() {
+    use crate::runtime::mission_gates::GateState;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     command(
@@ -15058,82 +15601,288 @@ fn a_replan_of_an_asked_gate_takes_its_question_and_the_next_gate_asks() {
     )
     .unwrap();
     command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
-    with_worker_and_reviewer(&mut runtime);
-    checkout_at(&mut runtime, HEAD);
-    met_fix(&mut runtime);
+    // Ahead, before its node works: the plan's to change.
     command(
         &mut runtime,
         "sender",
-        json!({"op": "node", "node": "docs", "patch": {"status": "working", "agent_id": "agent-2"}}),
+        two_gates(
+            json!("the parser on a v1 file"),
+            json!("the guide's first page"),
+        ),
     )
     .unwrap();
+    // The worker's own lines met and its review still open: the gate asks,
+    // and its pass leaves the node at work.
+    with_worker_and_reviewer(&mut runtime);
+    checkout_at(&mut runtime, HEAD);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2", "pr": 7, "reviewer": "agent-3"}}),
+    )
+    .unwrap();
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
     command(
         &mut runtime,
         "recipient",
-        record_of("docs", "c1", json!({})),
+        record_of("fix", "check", json!({"commit": HEAD})),
     )
     .unwrap();
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
-    assert_eq!(
-        asked_gate(&runtime),
-        Some((
-            "Check the parser on a v1 file and tell me".into(),
-            Some("fix".into())
-        ))
+    let fix_asks = Some((
+        "Check the parser on a v1 file and tell me".to_owned(),
+        Some("fix".to_owned()),
+    ));
+    assert_eq!(asked_gate(&runtime), fix_asks);
+    let refused = |runtime: &mut Runtime, plan: Value| {
+        let refused = command(runtime, "sender", plan).unwrap_err();
+        let (code, node) = crate::coordination::split_refusal(&refused);
+        (code.to_owned(), node.map(str::to_owned))
+    };
+    let gate_refusal = (
+        "mission_gate_operator_only".to_owned(),
+        Some("fix".to_owned()),
     );
 
-    // Taken away: its question goes, and the gate behind it asks.
-    command(
-        &mut runtime,
-        "sender",
-        two_gates(Value::Null, json!("the guide page")),
-    )
-    .unwrap();
-    let mission = runtime.missions.book.get("mission-1").unwrap();
-    assert!(mission.question.is_none() && mission.decision.is_none());
-    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    // Taken away while it asks, or moved before the start of a node already
+    // at work (which the plan's own rule refuses too): refused as the
+    // operator's, and its question stays.
     assert_eq!(
-        asked_gate(&runtime),
-        Some((
-            "Check the guide page and tell me".into(),
-            Some("docs".into())
-        ))
+        refused(
+            &mut runtime,
+            two_gates(Value::Null, json!("the guide's first page"))
+        ),
+        gate_refusal
     );
+    assert_eq!(
+        refused(
+            &mut runtime,
+            two_gates(
+                json!({"look": "the parser on a v1 file", "when": "start"}),
+                json!("the guide's first page")
+            )
+        ),
+        gate_refusal
+    );
+    assert_eq!(asked_gate(&runtime), fix_asks);
 
-    // Changed: it asks again with its new words.
-    command(
-        &mut runtime,
-        "sender",
-        two_gates(Value::Null, json!("the guide's first page")),
-    )
-    .unwrap();
+    // The plan's other change to the node goes through with the gate as it
+    // stands, which still asks.
+    let mut retitled = two_gates(
+        json!("the parser on a v1 file"),
+        json!("the guide's first page"),
+    );
+    retitled["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+    command(&mut runtime, "sender", retitled).unwrap();
+    assert_eq!(node_view(&runtime, "fix").title, "Fix the parser");
+    assert_eq!(asked_gate(&runtime), fix_asks);
+
+    // Reworded while it asks: still the node's gate, asking again in its
+    // new words.
+    let mut reworded = two_gates(
+        json!("the parser on a v2 file"),
+        json!("the guide's first page"),
+    );
+    reworded["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+    command(&mut runtime, "sender", reworded).unwrap();
     assert!(asked_gate(&runtime).is_none());
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
     assert_eq!(
         asked_gate(&runtime),
         Some((
-            "Check the guide's first page and tell me".into(),
-            Some("docs".into())
+            "Check the parser on a v2 file and tell me".into(),
+            Some("fix".into())
         ))
     );
 
-    // The Conductor's own question stays through a replan of the gate.
+    // Passed on the card: the operator's pass stands through any replan.
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    assert!(runtime.mission_answer_event("mission-1", key, Some(1), None, false));
+    for plan in [
+        two_gates(Value::Null, json!("the guide's first page")),
+        two_gates(
+            json!("the parser on a v3 file"),
+            json!("the guide's first page"),
+        ),
+    ] {
+        let mut plan = plan;
+        plan["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+        assert_eq!(refused(&mut runtime, plan), gate_refusal);
+        let gate = node_view(&runtime, "fix").gate.unwrap();
+        assert_eq!(
+            (gate.state, gate.look.as_str()),
+            (GateState::Passed, "the parser on a v2 file")
+        );
+    }
+
+    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Working);
+
+    // The Conductor's own question stays through a replan of a gate still
+    // ahead.
     command(
         &mut runtime,
         "sender",
         json!({"op": "decide", "line": "Which name should the guide use?"}),
     )
     .unwrap();
-    command(
-        &mut runtime,
-        "sender",
-        two_gates(Value::Null, json!("the guide's last page")),
-    )
-    .unwrap();
+    let mut later = two_gates(
+        json!("the parser on a v2 file"),
+        json!("the guide's last page"),
+    );
+    later["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+    command(&mut runtime, "sender", later).unwrap();
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
     assert_eq!(
         asked_gate(&runtime),
         Some(("Which name should the guide use?".into(), None))
+    );
+}
+
+/// PRD bot-thread-conductor D-19, B21: a gate that asks or that passed is
+/// not swapped by a replan that changes its node's preset (which would give
+/// the node the new preset's gate), nor taken out with its node, whoever
+/// conducts; a retitle of the node goes through. Giving the node's work up is
+/// `--status dropped`, which leaves its gate unanswered, never passed.
+#[test]
+fn a_replan_neither_swaps_nor_drops_a_gate_that_asks_or_passed() {
+    use crate::mission_criteria::{CriterionKind, CriterionState};
+    use crate::runtime::mission_gates::GateState;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let gated = |key: &str, preset: &str, title: &str| {
+        json!({"key": key, "title": title, "kind": "general", "preset": preset,
+               "criteria": ["it is live"]})
+    };
+    let plan = |nodes: Vec<Value>| json!({"op": "plan", "plan": {"nodes": nodes}});
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Ship the site"}),
+    )
+    .unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        plan(vec![
+            gated("deploy", "deploy", "Deploy"),
+            gated("release", "deploy", "Release"),
+        ]),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    let asked = |runtime: &Runtime| asked_gate(runtime).and_then(|(_, node)| node);
+    assert_eq!(asked(&runtime).as_deref(), Some("deploy"));
+    let refusal = |runtime: &mut Runtime, nodes: Vec<Value>| {
+        let refused = command(runtime, "sender", plan(nodes)).unwrap_err();
+        let (code, node) = crate::coordination::split_refusal(&refused);
+        (code.to_owned(), node.map(str::to_owned))
+    };
+    let operator_only = |node: &str| {
+        (
+            "mission_gate_operator_only".to_owned(),
+            Some(node.to_owned()),
+        )
+    };
+    // The asking gate swapped for the research preset's (none), and the
+    // waiting one left out with its node.
+    assert_eq!(
+        refusal(
+            &mut runtime,
+            vec![
+                gated("deploy", "research", "Deploy"),
+                gated("release", "deploy", "Release")
+            ]
+        ),
+        operator_only("deploy")
+    );
+    assert_eq!(
+        refusal(&mut runtime, vec![gated("deploy", "deploy", "Deploy")]),
+        operator_only("release")
+    );
+    // The same gate named on other work (another preset) is no reword: the
+    // operator would look at something else.
+    let look = node_view(&runtime, "deploy").gate.unwrap().look;
+    let mut same_gate = gated("deploy", "research", "Deploy");
+    same_gate["gate"] = json!({"look": look, "when": "start"});
+    assert_eq!(
+        refusal(
+            &mut runtime,
+            vec![same_gate, gated("release", "deploy", "Release")]
+        ),
+        operator_only("deploy")
+    );
+    assert_eq!(asked(&runtime).as_deref(), Some("deploy"));
+    command(
+        &mut runtime,
+        "sender",
+        plan(vec![
+            gated("deploy", "deploy", "Deploy the site"),
+            gated("release", "deploy", "Release"),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(node_view(&runtime, "deploy").title, "Deploy the site");
+    assert_eq!(asked(&runtime).as_deref(), Some("deploy"));
+
+    // Passed on the card: a preset change is refused as well.
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    assert!(runtime.mission_answer_event("mission-1", key, Some(1), None, false));
+    assert_eq!(
+        node_view(&runtime, "deploy").gate.unwrap().state,
+        GateState::Passed
+    );
+    assert_eq!(
+        refusal(
+            &mut runtime,
+            vec![
+                gated("deploy", "research", "Deploy the site"),
+                gated("release", "deploy", "Release")
+            ]
+        ),
+        operator_only("deploy")
+    );
+
+    // Dropped, the waiting gate's node gives its work up and the gate stays
+    // unanswered.
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "release", "patch": {"status": "dropped"}}),
+    )
+    .unwrap();
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let release = mission.node("release").unwrap();
+    assert_eq!(release.status, NodeStatus::Dropped);
+    assert_eq!(
+        release
+            .criteria
+            .iter()
+            .find(|line| line.kind == CriterionKind::Human)
+            .map(|line| line.state),
+        Some(CriterionState::Open)
+    );
+    assert!(
+        mission
+            .question
+            .as_ref()
+            .is_none_or(|question| question.node.as_deref() != Some("release"))
     );
 }
 
@@ -16017,7 +16766,10 @@ fn an_interrupted_shelved_reopen_restores_its_body_before_the_next_shelf_evictio
                 json!({"op":"create","title":"Cannot open twice"}),
             )
             .unwrap_err();
-            assert_eq!(failure, "mission_already_conducting");
+            assert_eq!(
+                crate::coordination::split_refusal(&failure).0,
+                "mission_already_conducting"
+            );
             "recipient"
         } else {
             "sender"
@@ -16306,8 +17058,8 @@ fn operators_raise() -> Expected {
 
 /// The table every raise reason joins (hide-private docs/missions.md, the
 /// principle of 2026-11-11, question 2): an `AttentionReason` added without
-/// a row here fails to compile, and the contract's list of reasons
-/// (`contracts/snapshot-wire-enums.json`) is what the test walks.
+/// a row here fails to compile, and the contract's list of reasons is what
+/// the test walks.
 fn expected_for(reason: crate::missions::AttentionReason) -> Expected {
     use crate::missions::AttentionReason;
     match reason {
@@ -16378,11 +17130,7 @@ fn five_raised(
 fn one_cause_on_five_nodes_shows_the_operator_one_card_at_most() {
     use crate::missions::AttentionReason;
     const MINUTE: u64 = 60_000;
-    let contract: Value = serde_json::from_str(include_str!(
-        "../../../../contracts/snapshot-wire-enums.json"
-    ))
-    .unwrap();
-    let reasons = contract["mission_attention_reason"].as_array().unwrap();
+    let reasons = crate::schema::words("MissionAttentionReason");
     assert!(!reasons.is_empty());
     // Every row is judged before the test answers, so a defect shows each
     // row it breaks.
@@ -16770,59 +17518,6 @@ fn a_mission_saved_with_raises_at_the_operator_restores_them_at_the_conductor() 
     }
 }
 
-/// The safety net is told by notice once as it comes up, however many nodes
-/// it holds, and not again while it stands; a raise joining it later tells
-/// nothing new (hide-private docs/missions.md: one card per mission).
-#[test]
-fn a_safety_net_is_told_to_the_operator_once() {
-    use crate::delivery::worker::HumanNoticeKind;
-    use crate::missions::AttentionReason;
-    const MINUTE: u64 = 60_000;
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    let now = crate::runtime::unix_milliseconds();
-    five_raised(
-        &mut runtime,
-        AttentionReason::PrClosed,
-        true,
-        now - 10 * MINUTE,
-    );
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "under 20 minutes"
-    );
-    runtime.delivery_observations.remove("sender");
-    runtime.snapshot.navigator.agents.clear();
-    // Begin with A alone; B joins an already announced net, then A resolves.
-    let later = {
-        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-        let later = mission.nodes[1].attention.take().unwrap();
-        for node in &mut mission.nodes[2..] {
-            node.attention = None;
-        }
-        later
-    };
-    let notices = runtime.claim_mission_notices();
-    assert_eq!(
-        notices
-            .iter()
-            .map(|notice| (notice.kind, notice.id.as_str(), notice.about.as_str()))
-            .collect::<Vec<_>>(),
-        [(HumanNoticeKind::MissionAttention, "mission-1", "Node 1")]
-    );
-    runtime.missions.book.get_mut("mission-1").unwrap().nodes[1].attention = Some(later);
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "A+B inherits the notice"
-    );
-    runtime.missions.book.get_mut("mission-1").unwrap().nodes[0].attention = None;
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "B alone was already told"
-    );
-    assert!(runtime.claim_mission_notices().is_empty(), "told once");
-}
-
 /// The operator's own actions on a raised node stay reachable from its
 /// panel for a raise its Conductor holds: `drop` and `leave` settle it and
 /// tell the Conductor (B15-B17).
@@ -17102,6 +17797,7 @@ fn a_closed_missions_map_draws_after_its_ended_workers_registration_was_dropped(
         project: None,
         actor,
         ended: true,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -18178,6 +18874,72 @@ fn a_destination_hide_cannot_find_lands_nothing_and_holds_the_missions_own_close
     assert_eq!(mission_status(&runtime), MissionStatus::Done);
 }
 
+/// PRD mission-multi-repo D-6, review S11: a mission whose nodes land in
+/// two repositories holds its own close while either repository's
+/// destination is lost; the other repository's answer finding its own
+/// destination does not let it go.
+#[test]
+fn a_lost_destination_of_one_repository_holds_the_close_whatever_the_other_answers() {
+    let (_home_folder, home_repo, home) = repository(&["feat/x", "feat/a"]);
+    let (lib_folder, lib_repo, lib) = repository(&["feat/y", "feat/b"]);
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.own_node = Arc::new(hide_node::Local::new(Some(lib_folder.path().to_owned())));
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Two repositories"}),
+    )
+    .unwrap();
+    in_repository(&mut runtime, &home);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"destination": "feat/x",
+            "repos": {"lib": {"path": lib, "destination": "feat/y"}},
+            "nodes": [
+                {"key": "a", "title": "A", "kind": "change", "delivery": "direct", "criteria": ["a works"]},
+                {"key": "b", "title": "B", "kind": "change", "delivery": "direct", "repos": ["lib"],
+                 "criteria": ["b works"]},
+            ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    with_worker_and_reviewer(&mut runtime);
+    for (node, agent, pane) in [("a", "agent-2", "recipient"), ("b", "agent-3", "reviewer")] {
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "node", "node": node, "patch": {"status": "working", "agent_id": agent, "branch": format!("feat/{node}")}}),
+        )
+        .unwrap();
+        command(&mut runtime, pane, record_of(node, "c1", json!({}))).unwrap();
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "node", "node": node, "patch": {"status": "done"}}),
+        )
+        .unwrap();
+    }
+    let device = crate::node::TEST_NODE;
+    let home_host = Host(hide_host::serve::Env::standalone(Some(home_repo.clone())));
+    let lib_host = Host(hide_host::serve::Env::standalone(Some(lib_repo.clone())));
+    merge_into(&home_repo, "feat/x", "feat/a");
+    merge_into(&lib_repo, "feat/y", "feat/b");
+    // Home's destination is gone; lib's answers and finds its own.
+    git_in(&home_repo, &["branch", "-q", "-D", "feat/x"]);
+    runtime.read_outside_through(device, &home, &home_host);
+    runtime.read_outside_through(device, &lib, &lib_host);
+    assert!(runtime.missions.outside.destination_lost("mission-1"));
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    assert_eq!(mission_status(&runtime), MissionStatus::Running);
+    // Home's found again: nothing holds the close.
+    git_in(&home_repo, &["branch", "-q", "feat/x", "feat/a"]);
+    runtime.read_outside_through(device, &home, &home_host);
+    runtime.read_outside_through(device, &lib, &lib_host);
+    assert!(!runtime.missions.outside.destination_lost("mission-1"));
+}
+
 /// A published mission cut to what its record alone decides, as
 /// `scripts/release_state/scenario.py` (`published_mission`) cut what the
 /// release itself published.
@@ -18221,11 +18983,22 @@ fn published(mission: &Value) -> Value {
                 row.insert(name.into(), field(node, name));
             }
             let list = |name: &str| node[name].as_array().cloned().unwrap_or_default();
+            // As `published_mission` cuts it: by repository and number once
+            // the mission works in two or more, by number otherwise.
+            let named = mission["repos"].as_array().map_or(0, |repos| {
+                repos.iter().filter(|repo| repo["worked"] == true).count()
+            }) > 1;
             row.insert(
                 "prs".into(),
                 list("prs")
                     .iter()
-                    .map(|pull| pull["number"].clone())
+                    .map(|pull| {
+                        if named {
+                            json!([pull["repo"], pull["number"]])
+                        } else {
+                            pull["number"].clone()
+                        }
+                    })
                     .collect(),
             );
             row.insert(
@@ -18857,6 +19630,7 @@ fn a_stall_letter_asks_for_a_move_and_a_failed_review_promises_no_stall() {
                 seq: 1,
                 node: "fix".into(),
                 pr: None,
+                repo: None,
                 event,
                 head: None,
                 to: None,
@@ -18872,6 +19646,7 @@ fn a_stall_letter_asks_for_a_move_and_a_failed_review_promises_no_stall() {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         )
     };
@@ -19521,6 +20296,7 @@ fn warn_stopped(runtime: &mut Runtime, node: &str, since: u64, cell_since: Optio
         seq: mission.wake_seq,
         node: node.into(),
         pr: None,
+        repo: None,
         event: WakeEvent::Warning,
         head: None,
         to: None,
@@ -19536,6 +20312,7 @@ fn warn_stopped(runtime: &mut Runtime, node: &str, since: u64, cell_since: Optio
         opened_seq: None,
         round: None,
         owed: Vec::new(),
+        handed_back: None,
     };
     crate::runtime::missions::push_wake(mission, wake).unwrap();
     runtime.save_missions();
@@ -20022,6 +20799,8 @@ fn a_taken_news_notice_leaves_the_held_counts_at_the_take_and_a_stale_pass_never
 /// notice when the doorbell publishes it, once more when it comes of age two
 /// minutes after it first waited, through the runtime's own tick and only
 /// once per due time, and when it goes; an unchanged pass announces nothing.
+/// The screen pulls from a revision it already holds, so the row arrives as
+/// an incremental change of the missions section, not in a first snapshot.
 #[test]
 fn an_idle_mission_screen_hears_of_a_held_notice_at_its_mark_and_when_it_goes() {
     use crate::delivery::doorbell::{Hold, WAITING_MARK_REST_MS};
@@ -20055,8 +20834,28 @@ fn an_idle_mission_screen_hears_of_a_held_notice_at_its_mark_and_when_it_goes() 
             .as_ref()
             .map(|held| (held.count, held.notices))
     };
+    // What the waiting screen pulls on an announcement: the missions
+    // section rides the delta only when it moved since the screen's `have`.
+    let pulled = |runtime: &mut Runtime, have: u64| {
+        let wire: serde_json::Value = serde_json::from_slice(
+            &crate::runtime::serialize_snapshot_delta(&runtime.snapshot_delta_payload(have))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            wire["rest"]["missions"].is_object(),
+            "the missions section is sent"
+        );
+        (
+            wire["revision"].as_u64().unwrap(),
+            wire["rest"]["missions"]["items"][0]["conductor_letters"].clone(),
+        )
+    };
     runtime.refresh_missions_at(now);
     assert_eq!(row(&runtime), None);
+    // The screen is already subscribed: it holds this revision, with no row.
+    let (have, shown) = pulled(&mut runtime, 0);
+    assert_eq!(shown, serde_json::Value::Null, "no row before any hold");
 
     // The mark came due a minute ago, after the screen's last read.
     let since = now - WAITING_MARK_REST_MS - MINUTE;
@@ -20103,28 +20902,13 @@ fn an_idle_mission_screen_hears_of_a_held_notice_at_its_mark_and_when_it_goes() 
         !runtime.tick_async_operations(due + 1),
         "once, until a snapshot read rebuilds the view"
     );
-    // What the waiting screen pulls on that announcement: the missions
-    // section rides the delta only when it moved since the screen's `have`.
-    let pulled = |runtime: &mut Runtime, have: u64| {
-        let wire: serde_json::Value = serde_json::from_slice(
-            &crate::runtime::serialize_snapshot_delta(&runtime.snapshot_delta_payload(have))
-                .unwrap(),
-        )
-        .unwrap();
-        assert!(
-            wire["rest"]["missions"].is_object(),
-            "the missions section is sent"
-        );
-        (
-            wire["revision"].as_u64().unwrap(),
-            wire["rest"]["missions"]["items"][0]["conductor_letters"].clone(),
-        )
-    };
-    let (have, shown) = pulled(&mut runtime, 0);
+    // The screen pulls on that announcement from the revision it holds.
+    assert!(have > 0, "the screen holds an established revision");
+    let (have, shown) = pulled(&mut runtime, have);
     assert_eq!(
         (&shown["count"], &shown["notices"], &shown["reason"]),
         (&json!(0), &json!(1), &json!("approval")),
-        "the row comes at its mark: {shown}"
+        "the row comes at its mark, as a change since the held revision: {shown}"
     );
     assert!(
         !runtime.tick_async_operations(due + 2),
@@ -20174,6 +20958,7 @@ fn what_a_registered_conductor_saw_outlives_a_restart_of_the_core() {
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -20290,9 +21075,9 @@ fn what_a_registered_conductor_saw_outlives_a_restart_of_the_core() {
 
 /// B15: a warning that stood and then became a raise is one unresolved
 /// cell: the card it held at 20 minutes stays when the raise takes over at
-/// 30, counted from the warning's start, and the operator is not told again.
+/// 30, counted from the warning's start.
 #[test]
-fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock_and_notice() {
+fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock() {
     use crate::missions::AttentionReason;
     const MINUTE: u64 = 60_000;
     let fixture = conducting();
@@ -20315,7 +21100,6 @@ fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock_and_notice() {
         Some((start, 1)),
         "the warning holds the card"
     );
-    assert_eq!(runtime.claim_mission_notices().len(), 1, "told once");
     // The warning stood: it becomes a raise on the same node.
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     assert!(
@@ -20334,7 +21118,6 @@ fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock_and_notice() {
         Some((start, 1)),
         "the card stays, counted from the warning's start"
     );
-    assert!(runtime.claim_mission_notices().is_empty(), "not told again");
 }
 
 /// B15: a raise on a node whose failed CI its worker was answering counts
@@ -20566,6 +21349,7 @@ fn a_blocked_childs_cell_the_parent_read_is_not_handed_again_after_a_restart() {
             project: None,
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -21389,6 +22173,7 @@ fn a_checkers_record_ends_its_parents_watch_and_sleeps_it_until_the_next_round()
             project: None,
             actor: actor(&runtime, pane),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -21945,11 +22730,11 @@ fn a_node_workers_brief_ends_with_what_starts_its_checkers_and_its_self_check() 
         "{first}"
     );
     let end = first.rsplit("\n\n").next().unwrap();
-    // Each item and its document, which `hide mission help` section 9
+    // Each item and its document, which `hide mission help worker` section 9
     // lists the same (mission-112 review m4).
     let help = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../hided/assets/mission/help.md"
+        "/../hided/assets/mission/worker.md"
     ))
     .unwrap();
     let nine = help.split("## 9. ").nth(1).unwrap();
@@ -21962,7 +22747,7 @@ fn a_node_workers_brief_ends_with_what_starts_its_checkers_and_its_self_check() 
         "the pull request body: its pull or merge request template filled from the diff, not from intent (such as `.github/pull_request_template.md`)",
     ] {
         assert!(end.contains(words), "{words:?} in {end}");
-        assert!(nine.contains(words), "{words:?} in help.md section 9");
+        assert!(nine.contains(words), "{words:?} in worker.md section 9");
     }
     assert_eq!(brief(&mut runtime, "mission-1:fix"), first);
     assert_eq!(brief(&mut runtime, "mission-1:docs"), "Fix it.");
@@ -22108,6 +22893,7 @@ fn a_workers_unread_conflict_cell_keeps_its_round_failure_too() {
         .unwrap();
     node.woken.push(Woken {
         pr: 7,
+        repo: None,
         why: FixReason::Conflict,
         head: Some(HEAD.into()),
     });
@@ -22624,79 +23410,8 @@ fn a_report_owed_over_a_released_state_folder_is_still_owed_at_the_next_start() 
     }
 }
 
-/// mission-87 c2: an own-mode bot lists and shows the missions its own
-/// agents conduct; one with no work lists none and is refused the mission
-/// it names.
-#[test]
-fn an_own_mode_bot_lists_and_shows_the_missions_its_agents_conduct_only() {
-    use crate::access::{Call, Mode, key_hash};
-    use crate::runtime::access::AccessEvent;
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    running(&mut runtime);
-    let mut bot = |name: &str, digit: &str| {
-        let (asked, _) = runtime.access_call(Call::Request {
-            name: name.into(),
-            key_sha256: key_hash(&digit.repeat(64)),
-            program: None,
-            id: format!("00000000000000{digit}{digit}"),
-        });
-        let id = asked.unwrap()["id"].as_str().unwrap().to_owned();
-        assert!(runtime.access_event(AccessEvent::Approve {
-            id: id.clone(),
-            mode: Mode::Own,
-        }));
-        id
-    };
-    let conducting = bot("conducting", "a");
-    let idle = bot("idle", "b");
-    let conductor = runtime
-        .missions
-        .book
-        .get("mission-1")
-        .unwrap()
-        .conductor
-        .clone();
-    runtime.hide_started.tool_work = vec![crate::coordination::started::ToolWork {
-        connection: conducting.clone(),
-        name: "conducting".into(),
-        agent_id: conductor.agent_id.clone().unwrap_or_default(),
-        pane_id: conductor.actor.pane_id.clone(),
-        session: conductor.actor.session.clone(),
-        ended: false,
-    }];
-    let mut ask = |connection: &str, command: Value| {
-        runtime.mission_command(
-            crate::node::TEST_NODE,
-            &crate::workspace_control::access_caller_id(connection, None),
-            &crate::access::access_context(crate::node::TEST_NODE, connection),
-            serde_json::from_value(command).unwrap(),
-        )
-    };
-    let ids = |answer: Value| {
-        answer["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let list = json!({"op": "list"});
-    let show = json!({"op": "show", "mission": "mission-1"});
-    assert_eq!(
-        ids(ask(&conducting, list.clone()).unwrap().0),
-        ["mission-1"]
-    );
-    assert!(ask(&conducting, show.clone()).is_ok());
-    assert!(ids(ask(&idle, list).unwrap().0).is_empty());
-    assert_eq!(
-        ask(&idle, show).err().as_deref(),
-        Some(crate::access::NOT_OWN_WORK)
-    );
-}
-
 /// The project's repository read as `stored`'s, as its host answered it.
-fn read_as(stored: &str) -> GithubSnapshot {
+pub(super) fn read_as(stored: &str) -> GithubSnapshot {
     let mut project = GithubProjectSnapshot {
         pull_requests_read: true,
         root_path: PROJECT.into(),
@@ -22896,6 +23611,7 @@ fn a_missions_change_requests_carry_their_hosts_reference() {
     runtime.missions.book.missions[0].nodes[fix].attention = Some(Attention {
         reason: AttentionReason::UnplannedPr,
         pr: Some(50),
+        repo: None,
         agent: None,
         key: 1,
         since_unix_ms: 1,
@@ -23028,6 +23744,67 @@ fn a_ready_node_with_no_review_decision_tells_its_conductor_to_merge_it_once_per
         again.len() == 1 && again[0].starts_with("PR #7 is ready on commit f0e1d2c"),
         "{again:?}"
     );
+}
+
+/// A check recorded on a node with no live checker rings the Conductor, who
+/// binds one, even when it already saw an earlier cell of the node that
+/// still stands.
+#[test]
+fn a_check_with_no_checker_rings_a_conductor_that_saw_an_earlier_cell_of_the_node() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"agent_id": "agent-2", "pr": 7}}),
+    )
+    .unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now, Some(now));
+    runtime.take_conductor_cells("mission-1");
+    assert!(runtime.status_rings_due().is_empty());
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": HEAD})),
+    )
+    .unwrap();
+    let rings = runtime.status_rings_due();
+    assert!(
+        rings
+            .iter()
+            .any(|ring| ring.line.contains("no live checker holds it")),
+        "{:?}",
+        rings.iter().map(|ring| &ring.line).collect::<Vec<_>>()
+    );
+}
+
+/// mission-177: a node ready for its merge rings its resting Conductor even
+/// when the Conductor already saw an earlier cell of the node that still
+/// stands, since the merge is its move now; the same head rings once.
+#[test]
+fn a_ready_node_rings_a_conductor_that_saw_an_earlier_cell_of_it() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    merge_owner_mission(&mut runtime, "merge", None);
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now, Some(now));
+    assert_eq!(runtime.take_conductor_cells("mission-1").len(), 1);
+    let rings = |runtime: &mut Runtime| {
+        runtime
+            .status_rings_due()
+            .into_iter()
+            .filter(|ring| ring.line.contains(" is ready on commit "))
+            .count()
+    };
+    assert_eq!(rings(&mut runtime), 0);
+    runtime.drive_mission_health(now + 1);
+    assert_eq!(rings(&mut runtime), 1);
+    assert_eq!(ready_lines(&mut runtime).len(), 1);
+    runtime.drive_mission_health(now + 2);
+    assert_eq!(rings(&mut runtime), 0, "told once per head");
 }
 
 /// A CI that passes after a failure is recorded for its effects, no news
@@ -23345,4 +24122,1140 @@ fn a_scope_pr_node_waiting_on_a_required_approval_is_not_done_but_told_ready() {
             ),
         "{ready:?}"
     );
+}
+
+/// Who first hears of a mission's safety net (mission-144 D1): the seat that
+/// started the Conductor, as the coordination ledger records it.
+#[derive(Clone, Copy, Debug)]
+enum Starter {
+    /// The operator started it in a pane: no parent, no origin.
+    Operator,
+    /// A pane agent spawned it with `--parent`.
+    Parent,
+    /// A pane agent started it with `--beside`: no parent, the agent its
+    /// origin.
+    Beside,
+    /// A Hide Bot thread handed it off: no parent, the thread its origin.
+    Thread,
+    /// Its parent's registration ended with no agent after it.
+    Ended,
+    /// A pane agent spawned it with `--parent`, and a Hide Bot thread is its
+    /// origin too: the parent hears first.
+    Both,
+    /// A fork of a pane agent's session: its origin is the source it was
+    /// forked from, which asked nothing.
+    Fork,
+}
+
+use crate::missions::OperatorAction;
+
+const NET_MINUTE: u64 = 60_000;
+
+/// A registration of `actor` under `id`.
+fn net_registration(id: &str, actor: &Actor) -> crate::coordination::AgentRecord {
+    crate::coordination::AgentRecord {
+        id: id.into(),
+        name: Some(actor.name.clone()),
+        machine: crate::node::TEST_NODE.into(),
+        host_scope: crate::node::TEST_NODE.into(),
+        native_machine: crate::node::TEST_NODE.into(),
+        session: id.into(),
+        instance: "i".into(),
+        terminal_id: None,
+        pane: actor.pane_id.clone(),
+        parent: None,
+        origin: None,
+        project: None,
+        actor: actor.clone(),
+        ended: false,
+        ended_explicitly: false,
+        forked: false,
+        successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
+    }
+}
+
+/// mission-1 running, its Conductor at rest since 40 minutes ago with the
+/// node `cause` raised as long, and the Conductor's registration started by
+/// `starter`; the seat's registration id when it has one.
+fn net_standing(runtime: &mut Runtime, starter: Starter) -> Option<String> {
+    use crate::missions::AttentionReason;
+    runtime.snapshot.navigator.agents = vec![conductor_row()];
+    running(runtime);
+    let now = crate::runtime::unix_milliseconds();
+    let then = now - 40 * NET_MINUTE;
+    runtime.drive_mission_health(then);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    assert!(
+        !crate::runtime::mission_health::raise(
+            mission,
+            "cause",
+            AttentionReason::PrClosed,
+            None,
+            then
+        )
+        .is_empty()
+    );
+    runtime.save_missions();
+    let mut conductor = net_registration(
+        "agent-1",
+        &runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .conductor
+            .actor,
+    );
+    let recipient = runtime.delivery_observations["recipient"].actor.clone();
+    let mut agents = Vec::new();
+    let seat = match starter {
+        Starter::Operator => None,
+        Starter::Parent | Starter::Beside | Starter::Ended | Starter::Fork => {
+            let mut parent = net_registration("agent-2", &recipient);
+            parent.ended = matches!(starter, Starter::Ended);
+            agents.push(parent);
+            Some("agent-2".to_owned())
+        }
+        Starter::Both => {
+            agents.push(net_registration("agent-2", &recipient));
+            runtime.start_test_desk();
+            let thread = runtime.test_new_thread();
+            agents.push(net_registration(
+                "agent-3",
+                &Actor::desk_thread(thread, crate::node::TEST_NODE),
+            ));
+            conductor.origin = Some("agent-3".into());
+            Some("agent-2".to_owned())
+        }
+        Starter::Thread => {
+            runtime.start_test_desk();
+            let thread = runtime.test_new_thread();
+            agents.push(net_registration(
+                "agent-3",
+                &Actor::desk_thread(thread, crate::node::TEST_NODE),
+            ));
+            Some("agent-3".to_owned())
+        }
+    };
+    match starter {
+        Starter::Parent | Starter::Ended | Starter::Both => conductor.parent = seat.clone(),
+        Starter::Beside | Starter::Thread => conductor.origin = seat.clone(),
+        Starter::Fork => {
+            conductor.origin = seat.clone();
+            conductor.forked = true;
+        }
+        Starter::Operator => {}
+    }
+    agents.insert(0, conductor);
+    let ledger = crate::delivery::ledger::Ledger {
+        version: 1,
+        next_id: 4,
+        agents,
+        ..Default::default()
+    };
+    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    seat.filter(|_| !matches!(starter, Starter::Ended | Starter::Fork))
+}
+
+fn net_view(runtime: &Runtime) -> Option<crate::runtime::missions::SafetyNetView> {
+    runtime.mission_view_of("mission-1").unwrap().safety_net
+}
+
+fn net_asks(runtime: &Runtime) -> bool {
+    runtime
+        .mission_view_of("mission-1")
+        .unwrap()
+        .asks
+        .iter()
+        .any(|ask| ask.kind == crate::runtime::mission_asks::MissionAskKind::SafetyNet)
+}
+
+fn net_parent(runtime: &Runtime) -> Option<crate::missions::NetParent> {
+    runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .net_parent
+        .clone()
+}
+
+/// Moves the parent's notice `minutes` back: when it was owed, and when
+/// its letter was kept if it was.
+fn told_minutes_ago(runtime: &mut Runtime, minutes: u64) {
+    let then = crate::runtime::unix_milliseconds() - minutes * NET_MINUTE;
+    let told = runtime
+        .missions
+        .book
+        .get_mut("mission-1")
+        .unwrap()
+        .net_parent
+        .as_mut()
+        .unwrap();
+    told.told_at_unix_ms = then;
+    if let crate::missions::NetLetter::Sent { at_unix_ms, .. } = &mut told.letter {
+        *at_unix_ms = then;
+    }
+}
+
+/// The mission's Conductor present and at rest since `minutes` ago, as the
+/// health pass that first saw it would have kept it.
+fn rested_minutes_ago(runtime: &mut Runtime, minutes: u64) {
+    let rested = crate::runtime::unix_milliseconds() - minutes * NET_MINUTE;
+    runtime
+        .missions
+        .conductor_seen
+        .insert("mission-1".into(), rested);
+    runtime
+        .missions
+        .conductor_rest_seen
+        .insert("mission-1".into(), rested);
+}
+
+/// mission-144 D1, D2, D3: once the net stands, a Conductor's `--parent`
+/// agent, the pane agent that started it `--beside`, and the Hide Bot
+/// thread that handed it off each get one notice and the operator no card
+/// (a parent before an origin, when the registration names both);
+/// the operator's card stands once the net still stands 20 minutes after
+/// that notice, naming the parent told first, and the parent is not told
+/// again in the episode.
+#[test]
+fn a_conductors_parent_hears_of_its_safety_net_first_and_the_operator_twenty_minutes_later() {
+    for starter in [
+        Starter::Parent,
+        Starter::Beside,
+        Starter::Thread,
+        Starter::Both,
+    ] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let seat = net_standing(&mut runtime, starter).unwrap();
+        let now = crate::runtime::unix_milliseconds();
+        assert_eq!(net_view(&runtime), None, "{starter:?}: the parent's turn");
+        assert!(!net_asks(&runtime), "{starter:?}");
+        assert!(runtime.drive_safety_net_parents(now), "{starter:?}");
+        let told = net_parent(&runtime).expect("the parent is told");
+        assert_eq!(
+            (told.agent_id.as_str(), told.told_at_unix_ms, &told.letter),
+            (seat.as_str(), now, &crate::missions::NetLetter::Owed),
+            "{starter:?}"
+        );
+        assert_eq!(told.thread.is_some(), matches!(starter, Starter::Thread));
+        assert!(
+            !runtime.drive_safety_net_parents(now + NET_MINUTE),
+            "{starter:?}: told once"
+        );
+        assert!(runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()), now));
+        assert_eq!(net_view(&runtime), None, "{starter:?}: 0 minutes after");
+        told_minutes_ago(&mut runtime, 19);
+        assert_eq!(net_view(&runtime), None, "{starter:?}: 19 minutes after");
+        told_minutes_ago(&mut runtime, 21);
+        let card = net_view(&runtime).expect("the operator's card");
+        let parent = card.parent_told.expect("the parent told first");
+        assert_eq!(parent.agent_id, seat, "{starter:?}");
+        assert_eq!(card.choices, [OperatorAction::HandBack]);
+        assert!(net_asks(&runtime), "{starter:?}");
+        let told = net_parent(&runtime).unwrap().told_at_unix_ms;
+        assert!(!runtime.drive_safety_net_parents(now));
+        assert_eq!(net_parent(&runtime).unwrap().told_at_unix_ms, told);
+    }
+}
+
+/// mission-144 D1: a Conductor the operator started, one whose parent
+/// ended, a fork (whose origin is the session it was forked from) and one
+/// whose parent's letter was refused reach the operator at 20 minutes as
+/// before, with no parent named.
+#[test]
+fn a_conductor_with_no_parent_or_an_unreachable_one_reaches_the_operator_at_twenty_minutes() {
+    for starter in [Starter::Operator, Starter::Ended, Starter::Fork] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        assert_eq!(net_standing(&mut runtime, starter), None);
+        let now = crate::runtime::unix_milliseconds();
+        let card = net_view(&runtime).expect("the operator's card at once");
+        assert_eq!(card.parent_told, None, "{starter:?}");
+        assert!(net_asks(&runtime));
+        assert!(!runtime.drive_safety_net_parents(now), "{starter:?}");
+        assert_eq!(net_parent(&runtime), None, "{starter:?}");
+    }
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_safety_net_parents(now);
+    assert_eq!(net_view(&runtime), None);
+    runtime.settle_net_letter("mission-1", now, Err("target_unavailable".into()), now);
+    let card = net_view(&runtime).expect("a refused letter asks the operator at once");
+    assert_eq!(card.parent_told, None);
+}
+
+/// mission-144 D2, D4: the operator's hand-back keeps every raise, tells the
+/// Conductor in one cell of its own episode which nodes and which parent
+/// was told first, and starts the net's 20 minutes again, so the card
+/// leaves at once; a stale press is refused; after the Conductor rests 20
+/// minutes more the card is the operator's again, the parent not told twice.
+#[test]
+fn a_hand_back_keeps_the_raises_and_the_card_comes_back_after_another_rest() {
+    use crate::runtime::mission_health::MissionAttentionPayload;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_safety_net_parents(now);
+    runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()), now);
+    told_minutes_ago(&mut runtime, 21);
+    let card = net_view(&runtime).unwrap();
+    let back = |since| MissionAttentionPayload {
+        mission: "mission-1".into(),
+        node: String::new(),
+        action: OperatorAction::HandBack,
+        since_unix_ms: Some(since),
+    };
+    assert_eq!(
+        runtime
+            .mission_attention_act(&back(card.since_unix_ms - 1), now)
+            .unwrap_err(),
+        "mission_attention_moved"
+    );
+    let seq = runtime.missions.book.get("mission-1").unwrap().wake_seq;
+    assert!(
+        runtime
+            .mission_attention_act(&back(card.since_unix_ms), now)
+            .unwrap()
+    );
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert!(
+        mission.node("cause").unwrap().attention.is_some(),
+        "every raise stands"
+    );
+    let wake = mission
+        .wakes
+        .iter()
+        .find(|wake| wake.action == Some(OperatorAction::HandBack))
+        .expect("the Conductor is told");
+    assert_eq!(wake.seq, seq + 1);
+    assert_eq!(wake.opened_seq, Some(wake.seq), "its own episode rings");
+    let handed = wake.handed_back.clone().unwrap();
+    assert_eq!(handed.nodes, ["cause"]);
+    assert_eq!(handed.parent.as_deref(), Some("recipient"));
+    let unit = runtime.mission_unit(mission);
+    let words = crate::runtime::missions::wake_words(mission, wake, &|_| unit);
+    assert!(words.contains("node cause") && words.contains("recipient was told first"));
+    assert_eq!(net_view(&runtime), None, "the card leaves at once");
+    assert_eq!(
+        runtime
+            .mission_attention_act(&back(card.since_unix_ms), now)
+            .unwrap_err(),
+        "mission_attention_moved",
+        "a second press on the card that left"
+    );
+    // The Conductor rests 21 minutes with the raise still standing.
+    let rested = now - 21 * NET_MINUTE;
+    runtime
+        .missions
+        .conductor_seen
+        .insert("mission-1".into(), rested);
+    runtime
+        .missions
+        .conductor_rest_seen
+        .insert("mission-1".into(), rested);
+    let card = net_view(&runtime).expect("the operator's again");
+    assert_eq!(card.since_unix_ms, rested);
+    assert!(card.parent_told.is_some());
+    assert!(!runtime.drive_safety_net_parents(now), "told once");
+}
+
+/// mission-144 D4: `다시 진행` and `이 단계 빼기` on the card's rows clear a
+/// node in one press, on a raise and on a held cell alike, and the
+/// Conductor is told; a stopped worker's cell is lifted with its warning,
+/// a round limit's with a fresh round budget; a row that moved is refused.
+#[test]
+fn the_cards_row_choices_clear_a_raise_and_a_held_cell_in_one_press() {
+    use crate::mission_health::{CellReason, HeldReason};
+    use crate::missions::{NodeStatus, WarningKind};
+    use crate::runtime::mission_health::MissionAttentionPayload;
+    let press = |runtime: &mut Runtime, node: &str, action, since| {
+        let now = crate::runtime::unix_milliseconds();
+        runtime.mission_attention_act(
+            &MissionAttentionPayload {
+                mission: "mission-1".into(),
+                node: node.into(),
+                action,
+                since_unix_ms: Some(since),
+            },
+            now,
+        )
+    };
+    let rows = |runtime: &Runtime| {
+        net_view(runtime)
+            .map(|net| {
+                net.nodes
+                    .into_iter()
+                    .map(|node| (node.key, node.reason, node.since_unix_ms, node.choices))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let resolved = |runtime: &Runtime, node: &str| {
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .wakes
+            .iter()
+            .filter(|wake| wake.node == node && wake.event == WakeEvent::Resolved)
+            .count()
+    };
+    for action in [OperatorAction::Resume, OperatorAction::Drop] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        net_standing(&mut runtime, Starter::Operator);
+        let now = crate::runtime::unix_milliseconds();
+        let stopped = now - 30 * NET_MINUTE;
+        warn_stopped(&mut runtime, "fix", stopped, Some(stopped));
+        let held = rows(&runtime);
+        assert_eq!(held.len(), 2, "{held:?}");
+        let (_, reason, since, choices) = held[1].clone();
+        assert_eq!(
+            (reason, since),
+            (HeldReason::Cell(CellReason::WarningStopped), stopped)
+        );
+        assert_eq!(choices, [OperatorAction::Resume, OperatorAction::Drop]);
+        assert_eq!(
+            press(&mut runtime, "fix", action, since - 1).unwrap_err(),
+            "mission_attention_moved"
+        );
+        assert!(press(&mut runtime, "fix", action, since).unwrap());
+        assert_eq!(rows(&runtime).len(), 1, "{action:?}: one press clears it");
+        assert_eq!(resolved(&runtime, "fix"), 1, "{action:?}");
+        let fix = runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .node("fix")
+            .unwrap();
+        match action {
+            OperatorAction::Resume => assert!(
+                fix.warnings
+                    .iter()
+                    .all(|warning| warning.kind != WarningKind::Stopped)
+            ),
+            _ => assert_eq!(fix.status, NodeStatus::Dropped),
+        }
+        assert_eq!(
+            press(&mut runtime, "fix", action, since).unwrap_err(),
+            "mission_attention_moved",
+            "{action:?}: the row left"
+        );
+        // The raise's row, by its held time.
+        let (_, _, since, choices) = rows(&runtime)[0].clone();
+        assert!(choices.contains(&action));
+        assert!(press(&mut runtime, "cause", action, since).unwrap());
+        assert!(rows(&runtime).is_empty(), "{action:?}");
+        assert_eq!(resolved(&runtime, "cause"), 1);
+    }
+    // A round limit's cell: 다시 진행 gives a fresh budget.
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Operator);
+    let now = crate::runtime::unix_milliseconds();
+    let since = now - 30 * NET_MINUTE;
+    {
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        let limit = crate::mission_health::review_limit(mission);
+        let fix = mission
+            .nodes
+            .iter_mut()
+            .find(|node| node.key == "fix")
+            .unwrap();
+        fix.status = NodeStatus::Working;
+        let review = crate::mission_criteria::Criterion {
+            state: crate::mission_criteria::CriterionState::Fail,
+            rounds: limit,
+            ..crate::mission_criteria::Criterion::new(
+                "review",
+                crate::mission_criteria::CriterionKind::Review,
+            )
+        };
+        fix.criteria.push(review);
+        fix.warnings.push(crate::missions::NodeWarning {
+            kind: WarningKind::ReviewFails,
+            from_unix_ms: since,
+            since_unix_ms: since,
+            told_unix_ms: Some(since),
+            cause: None,
+        });
+    }
+    runtime.save_missions();
+    let held = rows(&runtime);
+    let (_, reason, since, _) = held
+        .iter()
+        .find(|row| row.0 == "fix")
+        .cloned()
+        .expect("held at its round limit");
+    assert_eq!(reason, HeldReason::Cell(CellReason::WarningReviewFails));
+    assert!(press(&mut runtime, "fix", OperatorAction::Resume, since).unwrap());
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let fix = mission.node("fix").unwrap();
+    assert_eq!(
+        fix.round_hold(crate::mission_health::review_limit(mission)),
+        None,
+        "a fresh round budget"
+    );
+    assert!(rows(&runtime).iter().all(|row| row.0 != "fix"));
+}
+
+/// mission-144 D3: the parent's notice is one `report` letter in the ledger
+/// itself, from Hide's `hide:safety-net` identity to the agent that spawned
+/// the Conductor, naming the mission, the Conductor and how to wake it; the
+/// notice is kept as sent, and a second drive sends nothing.
+#[test]
+fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
+    use crate::delivery::store;
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _, _, path) = fixture(root.path());
+    let (conductor_id, parent_id) = {
+        let mut guard = runtime.lock().unwrap();
+        guard
+            .worktree_catalog
+            .projects
+            .push(crate::model::ProjectWorktreesSnapshot {
+                root_path: PROJECT.into(),
+                ..Default::default()
+            });
+        // Both panes as their hooks name them: by their native sessions.
+        let digest = |native: &str| crate::engine::tokens::session_digest(native).unwrap();
+        let observed: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+            {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":2,"lineage_session":digest("sender-native")},
+            {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"idle","state_change_seq":2,"lineage_session":digest("recipient-native")},
+        ]}))
+        .unwrap();
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
+        let sender = guard.delivery_observations["sender"].actor.clone();
+        let recipient = guard.delivery_observations["recipient"].actor.clone();
+        let mut state = crate::delivery::ledger::Ledger {
+            version: 1,
+            next_id: 1,
+            ..Default::default()
+        };
+        let mut register = |actor: &Actor, parent: Option<&str>| {
+            crate::coordination::apply(
+                &mut state,
+                &recipient,
+                &crate::coordination::Mutation::Register {
+                    record: crate::coordination::AgentRecord {
+                        id: String::new(),
+                        session: format!("{}-native", actor.pane_id),
+                        parent: parent.map(str::to_owned),
+                        ..net_registration("", actor)
+                    },
+                    check: false,
+                },
+                1,
+            )
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let parent_id = register(&recipient, None);
+        let conductor_id = register(&sender, Some(&parent_id));
+        store::save(&path, &state).unwrap();
+        guard.publish_delivery(Arc::new(store::load(&path).unwrap()), false);
+        (conductor_id, parent_id)
+    };
+    let (_worker, client) = Worker::spawn(
+        Arc::downgrade(&runtime),
+        ChangeNotifier::noop(),
+        path.clone(),
+    )
+    .unwrap();
+    let now = {
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        guard.install_worker_context(Arc::downgrade(&runtime), ChangeNotifier::noop());
+        let ledger = guard.delivery_state().unwrap();
+        net_standing(&mut guard, Starter::Operator);
+        guard.delivery_ledger = Ok(ledger);
+        guard.hide_started =
+            crate::coordination::started::hide_started(&guard.delivery_state().unwrap());
+        guard
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .conductor
+            .agent_id = Some(conductor_id.clone());
+        let now = crate::runtime::unix_milliseconds();
+        assert!(guard.drive_safety_net_parents(now));
+        assert_eq!(net_parent(&guard).unwrap().agent_id, parent_id);
+        now
+    };
+    super::wait_for("the letter to the parent is settled", || {
+        net_parent(&runtime.lock().unwrap()).unwrap().letter != crate::missions::NetLetter::Owed
+    });
+    let letter = net_parent(&runtime.lock().unwrap()).unwrap().letter;
+    let crate::missions::NetLetter::Sent { letter, .. } = letter else {
+        panic!("sent, not {letter:?}");
+    };
+    let ledger = store::load(&path).unwrap();
+    let from_hide: Vec<_> = ledger
+        .letters
+        .iter()
+        .filter(|kept| kept.sender.pane_id == "hide:safety-net")
+        .collect();
+    assert_eq!(from_hide.len(), 1);
+    let kept = from_hide[0];
+    assert_eq!(kept.id, letter);
+    assert_eq!(kept.kind, "report");
+    assert_eq!(kept.intent, format!("safety-net:mission-1:{now}"));
+    assert_eq!(kept.recipient.pane_id, "recipient");
+    // A report rings an awake recipient and owes no answer; a sleeping one
+    // reads it at its next wake.
+    assert!(kept.rings() && !kept.waiting_answer && !kept.wakes_a_sleeper());
+    assert!(
+        kept.body
+            .contains(&format!("hide letter send {conductor_id} --kind request")),
+        "{}",
+        kept.body
+    );
+    assert!(kept.body.contains("mission-1") && kept.body.contains("node cause"));
+    // The core stopped after the ledger kept the letter and before the
+    // notice was saved as sent, and the held facts moved since: the resend
+    // carries the words and the recipient the notice was written for, and
+    // converges on the same letter.
+    {
+        let mut guard = runtime.lock().unwrap();
+        assert!(!guard.drive_safety_net_parents(now + 60_000));
+        guard
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .net_parent
+            .as_mut()
+            .unwrap()
+            .letter = crate::missions::NetLetter::Owed;
+        let mission = guard.missions.book.get_mut("mission-1").unwrap();
+        assert!(
+            !crate::runtime::mission_health::raise(
+                mission,
+                "fix",
+                crate::missions::AttentionReason::PrClosed,
+                None,
+                now
+            )
+            .is_empty()
+        );
+        net_restart(&mut guard);
+        rested_minutes_ago(&mut guard, 40);
+        guard.drive_safety_net_parents(now + 120_000);
+    }
+    super::wait_for("the resend is settled", || {
+        net_parent(&runtime.lock().unwrap()).unwrap().letter != crate::missions::NetLetter::Owed
+    });
+    assert!(
+        matches!(
+            net_parent(&runtime.lock().unwrap()).unwrap().letter,
+            crate::missions::NetLetter::Sent { letter: ref again, .. } if *again == letter
+        ),
+        "the same letter"
+    );
+    let ledger = store::load(&path).unwrap();
+    assert_eq!(
+        ledger
+            .letters
+            .iter()
+            .filter(|kept| kept.sender.pane_id == "hide:safety-net")
+            .count(),
+        1,
+        "one letter however often it is sent"
+    );
+}
+
+/// mission-144 D2: the episode's notice ends with the mission's close and
+/// with the operator's put-away, and a parent that ended after it was told
+/// strands nothing: the operator's card comes 20 minutes after the notice.
+#[test]
+fn the_parents_notice_ends_with_the_close_or_a_put_away_and_an_ended_parent_strands_nothing() {
+    for end in ["close", "put_away", "parent_ended"] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        net_standing(&mut runtime, Starter::Parent);
+        let now = crate::runtime::unix_milliseconds();
+        runtime.drive_safety_net_parents(now);
+        runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()), now);
+        assert!(net_parent(&runtime).is_some(), "{end}");
+        match end {
+            "close" => {
+                command(
+                    &mut runtime,
+                    "sender",
+                    json!({"op": "close", "end": "cancelled"}),
+                )
+                .unwrap();
+                runtime.drive_safety_net_parents(now);
+                assert_eq!(net_parent(&runtime), None, "{end}");
+            }
+            "put_away" => {
+                told_minutes_ago(&mut runtime, 21);
+                runtime.snapshot_delta_payload(0);
+                assert!(runtime.mission_put_away_event("mission-1"), "{end}");
+                assert_eq!(net_parent(&runtime), None, "{end}");
+                // What was put away tells the parent nothing again, after a
+                // restart too.
+                assert!(!runtime.drive_safety_net_parents(now + 60_000));
+                net_restart(&mut runtime);
+                rested_minutes_ago(&mut runtime, 40);
+                assert!(!runtime.drive_safety_net_parents(now + 120_000));
+                assert_eq!(net_parent(&runtime), None, "{end}: after a restart");
+                // A raise after the put-away begins the next episode.
+                let later = crate::runtime::unix_milliseconds() + 1;
+                let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+                assert!(
+                    !crate::runtime::mission_health::raise(
+                        mission,
+                        "fix",
+                        crate::missions::AttentionReason::PrClosed,
+                        None,
+                        later
+                    )
+                    .is_empty()
+                );
+                runtime.save_missions();
+                assert!(runtime.drive_safety_net_parents(later));
+                assert_eq!(net_parent(&runtime).unwrap().told_at_unix_ms, later);
+            }
+            _ => {
+                let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+                ledger
+                    .agents
+                    .iter_mut()
+                    .find(|record| record.id == "agent-2")
+                    .unwrap()
+                    .ended = true;
+                runtime.delivery_ledger = Ok(Arc::new(ledger));
+                assert_eq!(net_view(&runtime), None, "{end}: still the parent's time");
+                told_minutes_ago(&mut runtime, 21);
+                let card = net_view(&runtime).expect("the operator's card");
+                assert_eq!(card.parent_told.unwrap().agent_id, "agent-2");
+            }
+        }
+    }
+}
+
+/// The core started again over the same book: every mission read back from
+/// its saved encoding, and what the runtime keeps in memory only (when the
+/// Conductor was seen arrive and rest, a send on its way) gone, as at a
+/// start, so the net's own 20 minutes count again from the health pass
+/// that sees the Conductor again.
+fn net_restart(runtime: &mut Runtime) {
+    for mission in &mut runtime.missions.book.missions {
+        let bytes = crate::missions::encode_mission(mission).unwrap();
+        *mission = crate::missions::decode(&bytes)
+            .unwrap()
+            .book
+            .missions
+            .remove(0);
+    }
+    runtime.missions.net_sending = false;
+    runtime.missions.conductor_seen.clear();
+    runtime.missions.conductor_rest_seen.clear();
+}
+
+/// mission-144 D2 (once per episode, review rounds 1 and 2): a notice kept
+/// as sent and read back after a restart tells the parent nothing more. A
+/// start forgets when the Conductor was seen arrive and rest, so the net's
+/// own 20 minutes count again from the pass that sees it again (the core's
+/// standing policy for every clock of the net), and the operator's card
+/// stands once both those 20 minutes and 20 minutes since the letter was
+/// kept have passed.
+#[test]
+fn a_sent_notice_read_back_after_a_restart_tells_the_parent_once_and_the_card_waits_for_both_clocks()
+ {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_safety_net_parents(now);
+    runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()), now);
+    told_minutes_ago(&mut runtime, 15);
+    let told = net_parent(&runtime).unwrap();
+    net_restart(&mut runtime);
+    assert_eq!(
+        net_parent(&runtime),
+        Some(told.clone()),
+        "read back as kept"
+    );
+    // The pass after the start sees the Conductor again, at rest.
+    runtime.drive_mission_health(now);
+    assert!(!runtime.drive_safety_net_parents(now), "told once");
+    assert_eq!(net_view(&runtime), None, "the net counts again from now");
+    told_minutes_ago(&mut runtime, 30);
+    assert_eq!(
+        net_view(&runtime),
+        None,
+        "30 minutes after the letter, but not 20 since the start"
+    );
+    rested_minutes_ago(&mut runtime, 21);
+    let card = net_view(&runtime).expect("both clocks passed");
+    assert_eq!(card.parent_told.unwrap().agent_id, told.agent_id);
+    assert!(net_asks(&runtime));
+    assert!(!runtime.drive_safety_net_parents(now), "still told once");
+}
+
+/// mission-144 D2 (review round 2): the operator's 20 minutes count from
+/// when the parent's letter was kept, never from when it was owed: an owed
+/// letter is no notice, so a slow or stuck send holds the card back, and
+/// one still owed 20 minutes after it was owed counts as refused, so the
+/// card stands then with no parent named and nothing strands.
+#[test]
+fn the_cards_twenty_minutes_count_from_the_letter_kept_and_an_owed_one_counts_as_refused() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    // Owed 19 minutes ago and not sent: no card yet.
+    runtime.drive_safety_net_parents(now - 19 * NET_MINUTE);
+    assert!(matches!(
+        net_parent(&runtime).unwrap().letter,
+        crate::missions::NetLetter::Owed
+    ));
+    assert_eq!(net_view(&runtime), None, "owed 19 minutes");
+    told_minutes_ago(&mut runtime, 21);
+    let card = net_view(&runtime).expect("still owed 21 minutes: refused");
+    assert_eq!(card.parent_told, None, "no parent was told");
+    // The same letter kept 10 minutes ago, 25 minutes after it was owed:
+    // 20 minutes count from the kept letter.
+    told_minutes_ago(&mut runtime, 25);
+    let owed = net_parent(&runtime).unwrap().told_at_unix_ms;
+    assert!(runtime.settle_net_letter(
+        "mission-1",
+        owed,
+        Ok("letter-9".into()),
+        now - 10 * NET_MINUTE
+    ));
+    assert_eq!(net_view(&runtime), None, "10 minutes after the letter");
+    assert_eq!(
+        runtime.mission_view_of("mission-1").unwrap().safety_net,
+        None
+    );
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    if let Some(crate::missions::NetParent {
+        letter: crate::missions::NetLetter::Sent { at_unix_ms, .. },
+        ..
+    }) = &mut mission.net_parent
+    {
+        *at_unix_ms = now - 21 * NET_MINUTE;
+    }
+    let card = net_view(&runtime).expect("20 minutes after the letter");
+    assert_eq!(
+        card.parent_told.unwrap().told_at_unix_ms,
+        now - 21 * NET_MINUTE,
+        "the card says when the letter was kept"
+    );
+}
+
+/// mission-144 D2 (review round 3), in time order: a notice owed 21
+/// minutes has put the card up with no parent named; its letter kept only
+/// then leaves the notice refused and the card standing, after a restart
+/// too; and a pass that finds a notice owed that long settles it refused
+/// rather than sending it late.
+#[test]
+fn a_notice_owed_twenty_minutes_stays_refused_and_a_late_letter_never_takes_the_card_back() {
+    use crate::missions::{NetLetter, NetParent};
+    let now = crate::runtime::unix_milliseconds();
+    let owed = now - 21 * NET_MINUTE;
+    // A notice owed 21 minutes ago whose send is still on its way.
+    let owing = |runtime: &mut Runtime| {
+        runtime
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .net_parent = Some(NetParent {
+            agent_id: "agent-2".into(),
+            name: "recipient".into(),
+            thread: None,
+            told_at_unix_ms: owed,
+            body: "The Conductor you started has rested.".into(),
+            letter: NetLetter::Owed,
+        });
+    };
+    let expired = |runtime: &Runtime| {
+        matches!(
+            net_parent(runtime).unwrap().letter,
+            NetLetter::Refused { ref reason } if reason == "expired"
+        )
+    };
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    owing(&mut runtime);
+    runtime.missions.net_sending = true;
+    let card = net_view(&runtime).expect("owed 21 minutes: the operator's");
+    assert_eq!(card.parent_told, None);
+    // Its letter is kept only now.
+    assert!(runtime.settle_net_letter("mission-1", owed, Ok("letter-9".into()), now));
+    assert!(expired(&runtime), "a late letter leaves the notice refused");
+    assert!(net_view(&runtime).is_some(), "the card stays");
+    net_restart(&mut runtime);
+    rested_minutes_ago(&mut runtime, 40);
+    assert!(net_view(&runtime).is_some(), "after a restart too");
+    assert!(!runtime.drive_safety_net_parents(now), "no second notice");
+    assert!(expired(&runtime));
+
+    // A pass that finds one owed that long settles it, sending nothing.
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    owing(&mut runtime);
+    runtime.drive_safety_net_parents(now);
+    assert!(expired(&runtime), "settled refused by the pass");
+    assert!(net_view(&runtime).is_some());
+}
+
+/// mission-144 D4 and the Conductor's ruling of review round 1: a raise row
+/// on the net's card names its raise by the raise's own time, as the node's
+/// panel does, so after a hand-back its `resume` stands on the unchanged
+/// raise; a `drop` that raise does not offer is refused; a press naming a
+/// time no raise has (a wrong one, or one settled and raised again) is
+/// refused `mission_attention_moved` and tells the Conductor nothing.
+#[test]
+fn a_raise_row_shares_the_node_panels_rule_after_the_card_left() {
+    use crate::missions::AttentionReason;
+    use crate::runtime::mission_health::MissionAttentionPayload;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Operator);
+    let now = crate::runtime::unix_milliseconds();
+    let then = now - 30 * NET_MINUTE;
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    assert!(
+        !crate::runtime::mission_health::raise(
+            mission,
+            "fix",
+            AttentionReason::UnplannedPr,
+            Some(9),
+            then
+        )
+        .is_empty()
+    );
+    runtime.save_missions();
+    let press = |runtime: &mut Runtime, node: &str, action, since| {
+        runtime.mission_attention_act(
+            &MissionAttentionPayload {
+                mission: "mission-1".into(),
+                node: node.into(),
+                action,
+                since_unix_ms: Some(since),
+            },
+            now,
+        )
+    };
+    let card = net_view(&runtime).expect("the operator's card");
+    assert!(
+        press(
+            &mut runtime,
+            "",
+            OperatorAction::HandBack,
+            card.since_unix_ms
+        )
+        .unwrap()
+    );
+    assert_eq!(net_view(&runtime), None, "the card left");
+    let wakes = |runtime: &Runtime| runtime.missions.book.get("mission-1").unwrap().wake_seq;
+    let raised = |runtime: &Runtime, node: &str| {
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .node(node)
+            .unwrap()
+            .attention
+            .clone()
+            .unwrap()
+    };
+    let fix = raised(&runtime, "fix").since_unix_ms;
+    let before = wakes(&runtime);
+    assert_eq!(
+        press(&mut runtime, "fix", OperatorAction::Drop, fix).unwrap_err(),
+        "mission_attention_choice_refused",
+        "an unplanned pull request's raise offers no drop"
+    );
+    let cause = raised(&runtime, "cause").since_unix_ms;
+    assert_eq!(
+        press(&mut runtime, "cause", OperatorAction::Resume, cause - 1).unwrap_err(),
+        "mission_attention_moved"
+    );
+    assert_eq!(wakes(&runtime), before, "a refused press tells no one");
+    assert!(press(&mut runtime, "cause", OperatorAction::Resume, cause).unwrap());
+    assert_eq!(wakes(&runtime), before + 1, "the Conductor is told once");
+    // Raised again: the old row's time names a raise that is gone.
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    assert!(
+        !crate::runtime::mission_health::raise(
+            mission,
+            "cause",
+            AttentionReason::WorkerEnded,
+            None,
+            now
+        )
+        .is_empty()
+    );
+    let before = wakes(&runtime);
+    assert_eq!(
+        press(&mut runtime, "cause", OperatorAction::Resume, cause).unwrap_err(),
+        "mission_attention_moved"
+    );
+    assert_eq!(wakes(&runtime), before);
+}
+
+/// mission-144 D5 (the card's lower line): the parent is named as the
+/// operator's screens title it, its row's label when the notice is owed,
+/// and by its registration name when it has no label; a thread by `#<n>`.
+#[test]
+fn the_parent_told_is_named_by_its_rows_title_else_its_registration() {
+    for labelled in [true, false] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        net_standing(&mut runtime, Starter::Parent);
+        if labelled {
+            let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [
+                {"pane_id": "recipient", "workspace_id": "w1", "tab_id": "w1:t2", "terminal_id": "t-recipient",
+                 "revision": 1, "focused": false, "agent_status": "idle", "agent": "codex",
+                 "name": "recipient", "cwd": PROJECT, "state_change_seq": 1},
+            ]}))
+            .unwrap();
+            let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
+            row.identity_label = "Fix the login flow".into();
+            runtime.snapshot.navigator.agents.push(row);
+        }
+        let now = crate::runtime::unix_milliseconds();
+        runtime.drive_safety_net_parents(now);
+        let told = net_parent(&runtime).unwrap();
+        let name = if labelled {
+            "Fix the login flow".to_owned()
+        } else {
+            runtime.delivery_observations["recipient"]
+                .actor
+                .name
+                .clone()
+        };
+        assert_eq!(told.name, name, "labelled: {labelled}");
+        runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()), now);
+        told_minutes_ago(&mut runtime, 21);
+        assert_eq!(net_view(&runtime).unwrap().parent_told.unwrap().name, name);
+    }
+}
+
+#[test]
+fn a_closed_mission_keeps_its_lines_and_pull_state_without_a_checkout_or_host_read() {
+    use crate::mission_criteria::CriterionState;
+    use crate::model::PrState;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    met_fix(&mut runtime);
+    for (node, status) in [("fix", "done"), ("docs", "dropped")] {
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "node", "node": node, "patch": {"status": status}}),
+        )
+        .unwrap();
+    }
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "close", "end": "merge_wait"}),
+    )
+    .unwrap();
+    assert_eq!(mission_status(&runtime), MissionStatus::MergeWait);
+    // The merged head passed CI after a merge of main moved the checked head.
+    let merged = github(
+        vec![pull(7, OTHER_HEAD, PullRequestBadge::Merged, None)],
+        false,
+    );
+    runtime.github = merged.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &merged);
+    assert_eq!(mission_status(&runtime), MissionStatus::Done);
+    let before = node_view(&runtime, "fix");
+    assert_eq!(before.criteria_met, 4);
+    assert_eq!(before.pr_state, Some(PrState::Merged));
+
+    let saved = crate::missions::encode_mission(&runtime.missions.book.missions[0]).unwrap();
+    runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
+    runtime.github = Default::default();
+    runtime.snapshot.navigator.workspaces.clear();
+    runtime.catalog_paths = Default::default();
+    let after = node_view(&runtime, "fix");
+    assert_eq!(line_state(&runtime, "check"), CriterionState::Pass);
+    assert_eq!(after.criteria_met, before.criteria_met);
+    assert_eq!(after.pr_state, before.pr_state);
+    assert_eq!(after.prs[0].state, Some(PrState::Merged));
+
+    // A later list can still carry the merge but no longer its checks.
+    let mut listed = merged;
+    listed.projects[0].pull_requests[0].checks = PullRequestChecks::None;
+    runtime.github = listed.clone();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &listed);
+    assert_eq!(node_view(&runtime, "fix").criteria_met, before.criteria_met);
+}
+
+#[test]
+fn a_closed_mission_keeps_the_ci_it_finished_with_when_the_pull_closed_unmerged() {
+    for (checks, count) in [
+        (PullRequestChecks::None, 3),
+        (PullRequestChecks::Passing, 4),
+    ] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        running_criteria_mission(&mut runtime);
+        met_fix(&mut runtime);
+        for (node, status) in [("fix", "done"), ("docs", "dropped")] {
+            command(
+                &mut runtime,
+                "sender",
+                json!({"op": "node", "node": node, "patch": {"status": status}}),
+            )
+            .unwrap();
+        }
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "close", "end": "merge_wait"}),
+        )
+        .unwrap();
+        assert_eq!(mission_status(&runtime), MissionStatus::MergeWait);
+        let publish = |runtime: &mut Runtime, pulls| {
+            let read = github(pulls, false);
+            runtime.github = read.clone();
+            runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+        };
+        let mut closed = pull(7, HEAD, PullRequestBadge::Closed, None);
+        closed.checks = checks;
+        publish(&mut runtime, vec![closed.clone()]);
+        assert_eq!(mission_status(&runtime), MissionStatus::Done);
+        assert_eq!(node_view(&runtime, "fix").criteria_met, count);
+        closed.checks = PullRequestChecks::None;
+        for later in [vec![], vec![closed]] {
+            publish(&mut runtime, later);
+            let view = node_view(&runtime, "fix");
+            assert_eq!(view.criteria.len(), count as usize);
+            assert_eq!(view.criteria_met, count);
+            assert_eq!(view.pr_state, Some(crate::model::PrState::Closed));
+        }
+        let mut reopened = pull(7, OTHER_HEAD, PullRequestBadge::Open, None);
+        reopened.checks = PullRequestChecks::Failed;
+        publish(&mut runtime, vec![reopened]);
+        assert_eq!(line_state(&runtime, "ci"), CriterionState::Fail);
+    }
 }

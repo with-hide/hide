@@ -21,6 +21,7 @@
 //!   file of Hide's in their own folder ([`HookSupport::Plugin`]);
 //! - nothing else. What Hide never writes is listed in `docs/agent-hooks.md`.
 
+use schemars::JsonSchema;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -387,7 +388,8 @@ pub const RETIRED_SKILLS: [RetiredSkill; 4] = [
 const SKILL_MARKER_NAME: &str = "hide-skill";
 
 pub fn adapter(id: &str) -> Option<&'static AgentAdapter> {
-    let declaration = hide_agent_adapter::adapter(id)?;
+    // The kit installs for the agent named, never for a copy's base.
+    let declaration = hide_agent_adapter::builtin_adapter(id)?;
     ADAPTERS.iter().find(|row| row.id == declaration.id)
 }
 
@@ -846,8 +848,9 @@ pub struct PieceReport {
 }
 
 /// Why an agent has no switch on this machine.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitAgentAvailability")]
 pub enum Availability {
     /// Installed, and at least one of its pieces (the skill, the hook) works
     /// on this system: the switch works.

@@ -1,6 +1,6 @@
 # The page, its keyboard, popups, size, overlays and states
 
-- Code: `desktop/src/main/browserSync.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
+- Code: `desktop/src/main/browserSync.ts`, `desktop/src/main/pageKeys.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## The page and its limits
@@ -53,7 +53,8 @@ A second connection while that load runs waits for the same load, and a capabili
 A page loaded again this way counts as just seen, so the next check does not close it again.
 When that load fails, the connection is refused with `Display page failed to load`, the View reports `failed`, and the next connection loads it again; so does a load that fails after the five-second wait.
 A display in a background Workspace whose load the core moved while its page was unloaded keeps the stamp the host last saw, so loading it for an agent fails its route until the operator shows the display once.
-A checkout's file page is loaded again only for a file capability, never for Comment, which drives a page on screen; an outside page leaves no record when it unloads, and loads again for the agent that opened it by the grant hided reads from the core's display and passes beside the file purpose, while this window still holds that grant.
+A checkout's file page is loaded again only for a file capability, never for Comment, which drives a page on screen; an outside page leaves no record when it unloads, and loads again for the agent that opened it by the grant hided reads from the core's display and passes beside the file purpose, while its file is awake in this window; an asleep one wakes only when the operator shows it ([Outside pages](file-boundary.md#outside-pages)).
+That load is stamped with its time, as the core stamps an open, so an outside page shown after it stands as the agent left it instead of loading a second time, and a later open loads the file again.
 A web page opened before the app started, which no slot has shown since, is loaded the same way for an agent's connection, at the bounds an off-screen load uses; until then it stays `pending`.
 Each unload is logged as `browser.unloaded {id, reason: idle | cap}` and each load for an agent as `browser.reloaded_for_agent {id}`; neither names the address.
 
@@ -91,7 +92,17 @@ A page the operator opens (a terminal link's URL or HTML file, Open in Browser, 
 A View area's New tab sends no name, since its address field takes the keyboard as it mounts, and neither does a page's own new tab, which leaves the keyboard with the page that asked.
 The host focuses only a visible page in its already-focused candidate window; it never brings a window forward for this command.
 Cycle menu items are immediate command clicks without accelerators, so one physical key cannot also dispatch a menu selection.
-The keyboard area has a strong tab accent and a content boundary outside the native slot; other selected tabs remain readable, with no page blur or recurring capture for focus styling.
+Keyboard ownership follows the depth rule outside [Focus mode](../ui-behavior/areas.md#focus-mode): because the native Chromium view is composited over its DOM slot, when another pane or View area holds the keyboard the View area wears `--pane-veil` across its DOM chrome (the page toolbar above the slot) while the live native page itself stays unfiltered, uncaptured, and square at its bottom corners (no page blur or recurring capture for focus styling); the veiled toolbar and unveiled active pane mark keyboard ownership, and when the native page holds the keyboard its toolbar stays unveiled while terminal panes and other View areas wear `--pane-veil`. In Focus mode, neither the paired pane nor its View areas wear a veil, whichever holds the keyboard.
+
+## Page keys
+
+While a page holds the keyboard, the keys every browser answers in its page do the same there: ⌘R reloads it, ⌘[ and ⌘] go back and forward, and ⌘L takes its address field with the address selected.
+On Windows and Linux they are Chrome's keys there: Ctrl+R or F5, Alt+← and Alt+→, and Ctrl+L or Alt+D (`pressedPageKey` in `desktop/src/main/pageKeys.ts`).
+The host answers them in the page's `before-input-event`, before the page or the app menu sees the key, by what the toolbar's button does (`BrowserViews.act`), so a failed or routed page's reload asks its core again as the button's does.
+⌘L names the page in an `address` event to the shell that placed it, this window's or another computer's screen, whose address field takes it as a press would and then asks for the keyboard with the `address` command; the host moves the keyboard only from the page that still holds it, and a shell with no field for the page, or one older than the event, leaves the page the keyboard.
+Only a first press counts, and only with exactly those modifiers, so a held key reloads once and ⇧⌘R stays the PR list's.
+A chord the operator bound to a command stays that command's, and a key pressed while the shell holds the keyboard is the shell's, so a terminal keeps Ctrl+R and Ctrl+L on Windows and Linux.
+An outside HTML file's page, which has no address field, keeps ⌘L; a popup has none of them, and in a plain browser tab Chrome answers its own keys.
 
 ## Popups
 
@@ -146,9 +157,9 @@ When the palette, a menu, a dialog, a popover, a focused-area, Global Recent Pan
 In that same flush, ahead of the sync that hides the page, the shell asks the host for a fresh capture; the host answers only for a page it still shows (`browser.capture_refused` otherwise), and IPC from one renderer is handled in order, so the capture is taken of the page as it is now and replaces the still and the cached one when it arrives.
 A capture that fails or comes back empty leaves the place blank or the older still, draws no message, and is logged (`browser.capture_failed`, `browser.capture_empty`).
 The page comes back live when the overlay is gone, and its still goes a frame later, so nothing flashes between the two.
-A shell drag (a tab, a divider, a lane divider, a tree item) marks the document root with `data-view-drag` or `data-agent-drag` while it runs (`web/src/shellDrag.ts`), and every page of the front Workspace freezes the same way until the mark is gone, so the drag's guide or preview draws over the pages and its drop never reaches one.
+A shell drag (a tab, a divider, a lane divider, a column edge such as the sidebar's or a list column's, a tree item) marks the document root with `data-view-drag` or `data-agent-drag` while it runs (`web/src/shellDrag.ts`), and every page of the front Workspace freezes the same way until the mark is gone, so the drag's guide or preview draws over the pages and its drop never reaches one; a still whose slot changes size under the drag, as a column's edge moves the area beside it live, keeps the page's proportions from its top-left corner rather than stretching, and the live page comes back at the slot's new size on release.
 A new shell drag sets that mark rather than adding its guide to the overlay selector; a drag inside a page never touches the shell and is the page's own.
-Radix layers and the Recent cycle mount as children of the body, where the sync watches for them.
+Radix layers and the Recent cycle mount as children of the body, while inline layers such as the Start panel (`role="dialog"`) and page note overlay (`data-slot="view-note-overlay"`) mount inside `#root`; `watchShellLayers` watches `document.body` (`childList` and `subtree`) while a page slot or paired computer's screen is mounted and schedules a sync only when a body child or an element matching `OVERLAY_SELECTOR` is added or removed.
 While a layer that can move with its anchor (a popover, a menu) is drawn over a page the sync follows it every frame.
 Pages sit only on the desks of the right lane's viewing column, and the lane is drawn over Agent Views, never under another part of the shell (PRD right-lane D-02; lane-desk-pair-view B35), so a page needs no still for the lane; a lane closed, the desk folded, or the desk behind a stacked tool column hides its slots before they go inert, which hides their pages without closing them (PRD lane-two-columns B3).
 Only the desk of the Agent tab on screen is drawn: a page on another tab's desk or on no desk has no slot here, and its `browser_views` row names where it is (`tray`, null for no desk; lane-desk-pair-view D-37).
