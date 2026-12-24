@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 7's words (`practice/chapters/connect.ts`).
+// The words (`practice/chapters/connect.ts`).
 const en = {
   "practice.connect.title": "Many computers, one team",
   "practice.connect.summary": "See another computer's agents here too",

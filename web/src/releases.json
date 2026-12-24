@@ -611,7 +611,7 @@
         {
           "drawing": "hide-bots",
           "measure": "hide_desk_thread_started",
-          "chapter": "hide-bots",
+          "chapter": "automation",
           "settings": null,
           "text": {
             "en": {
@@ -1625,7 +1625,7 @@
         {
           "drawing": "hide-bots",
           "measure": "hide_desk_bot_created",
-          "chapter": "hide-bots",
+          "chapter": "automation",
           "settings": null,
           "text": {
             "en": {
@@ -3850,7 +3850,7 @@
         {
           "drawing": "pair",
           "measure": "hide_feature_used:focus",
-          "chapter": "focus",
+          "chapter": "agents",
           "text": {
             "en": {
               "title": "Focus mode, for watching an agent beside what it makes",

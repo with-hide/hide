@@ -548,13 +548,9 @@ pub enum PracticeChapter {
     Mission,
     Agents,
     Find,
-    Project,
     Automation,
-    Focus,
     Connect,
     Answer,
-    HideBots,
-    BotThreads,
 }
 
 impl PracticeChapter {
@@ -563,13 +559,9 @@ impl PracticeChapter {
             "mission" => Self::Mission,
             "agents" => Self::Agents,
             "find" => Self::Find,
-            "project" => Self::Project,
             "automation" => Self::Automation,
-            "focus" => Self::Focus,
             "connect" => Self::Connect,
             "answer" => Self::Answer,
-            "hide-bots" => Self::HideBots,
-            "bot-threads" => Self::BotThreads,
             _ => return None,
         })
     }
@@ -801,13 +793,9 @@ impl Event {
                         PracticeChapter::Mission => "mission",
                         PracticeChapter::Agents => "agents",
                         PracticeChapter::Find => "find",
-                        PracticeChapter::Project => "project",
                         PracticeChapter::Automation => "automation",
-                        PracticeChapter::Focus => "focus",
                         PracticeChapter::Connect => "connect",
                         PracticeChapter::Answer => "answer",
-                        PracticeChapter::HideBots => "hide-bots",
-                        PracticeChapter::BotThreads => "bot-threads",
                     },
                 ),
                 (

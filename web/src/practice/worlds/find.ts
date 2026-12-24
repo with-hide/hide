@@ -1,11 +1,11 @@
-// Flow 4's world: one invented project with an agent at work, two
+// The finding chapter's world: one invented project with an agent at work, two
 // finished tasks in the sidebar's 태스크 list, and a session from yesterday
 // that only search still finds, with the pull request it made. It answers
 // ⌘K's session search, the record and the card a desk's card tab shows,
 // the record's Restore session, and the ★ that puts a task in 다시 볼 것.
 
 import type { AgentScope, TaskCardScope } from "../../agentScope";
-import type { AgentRow, AgentState, DetailItem, LinkPanel, PrCard, PullRequest, SessionRecord, SessionWorkSearch, TaskOperation, WorkSession } from "../../snapshot";
+import type { AgentRow, AgentState, ChangeRequestRef, DetailItem, LinkPanel, PrCard, PullRequest, SessionRecord, SessionWorkSearch, TaskOperation, WorkSession } from "../../snapshot";
 import type { CoreEvent, PracticeWorld } from "../world";
 import { agent, applyDesk, cardDesk, closedCard, deskSnapshot, oneTabDesk, shellScreen, type DeskModel, type PracticePane, type PracticePlace } from "./kit";
 
@@ -20,8 +20,10 @@ const LOGIN_TITLE = "Login drops after a minute";
 export const PR_NUMBER = 3;
 const PR_TITLE = "Fix session expiry";
 const PR_URL = `https://example.com/${PLACE.project}/pull/${PR_NUMBER}`;
+/** The reference its host makes, by which the shell knows the record's pull request for the project's own. */
+const PR_REFERENCE: ChangeRequestRef = { repository: { host: "github", authority: "github.com", path: `example/${PLACE.project}` }, number: PR_NUMBER, key: `github.com/example/${PLACE.project}#${PR_NUMBER}`, label: `#${PR_NUMBER}`, url: PR_URL, checks_url: `${PR_URL}/checks`, files_url: `${PR_URL}/files` };
 /** ⌘K's row for that pull request. */
-export const PR_ROW = `[data-palette-row="pr:${PLACE.project}:${PR_NUMBER}"]`;
+const PR_ROW = `[data-palette-row="pr:${PLACE.project}:${PR_NUMBER}"]`;
 /** The pane yesterday's session comes back in when its record's Restore session is pressed. */
 const RESTORED_PANE = "login";
 
@@ -103,12 +105,6 @@ export const findsLogin = (model: FindModel) => {
   return !!wanted && loginMatch(wanted) !== null && wholeWords(wanted, [LOGIN_TITLE, ...LOGIN_REQUESTS.map(([, text]) => text)]);
 };
 
-/** Whether ⌘K's last query lists the pull request, as the shell lists one: by its number, with or without `#`, or by whole words of its title. */
-export const findsPr = (model: FindModel) => {
-  const wanted = model.query?.trim().toLowerCase();
-  return !!wanted && (wanted === `#${PR_NUMBER}` || wanted === String(PR_NUMBER) || wholeWords(wanted, [PR_TITLE]));
-};
-
 /** ⌘K's session search: the words of yesterday's session match a query its title or requests hold. */
 function sessionSearch(query: string, nowMs: number): SessionWorkSearch {
   const matched = loginMatch(query);
@@ -146,7 +142,7 @@ function loginRecord(nowMs: number): SessionRecord {
     folded_asks: [],
     omitted_requests: 0,
     outputs: [output],
-    pr_groups: [{ child: null, name: LOGIN_TITLE, pulls: [{ url: PR_URL, number: PR_NUMBER, title: PR_TITLE, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: at(1), reference: null }] }],
+    pr_groups: [{ child: null, name: LOGIN_TITLE, pulls: [{ url: PR_URL, number: PR_NUMBER, title: PR_TITLE, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: at(1), reference: PR_REFERENCE }] }],
    
     children: [],
   };
@@ -160,7 +156,7 @@ function pullRequest(nowMs: number): PullRequest {
       author: "you", author_is_bot: false, mine: true, merge_state: "clean", review_requests: [{ kind: "user", name: "you" }], asked_of_me: "direct",
       failed_checks: [], pending_checks: 0, check_counts: { total: 3, passed: 3, failed: 0, running: 0, waiting: 0, skipped: 0, unknown: 0 },
       queue: { state: "not_queued" }, review_requested_at_unix_ms: nowMs - 22 * HOUR_MS, reviewers: null, reviewers_more: 0, required_approvals: null,
-    }, merged_at_unix_ms: null, reference: null,
+    }, merged_at_unix_ms: null, reference: PR_REFERENCE,
   };
 }
 
@@ -178,7 +174,7 @@ function linkPanel(nowMs: number): LinkPanel {
     workspace_id: PLACE.project, target: { kind: "pr", number: PR_NUMBER }, loading: false, failure: null,
     pr: {
       number: PR_NUMBER, branch: "fix/session-expiry", title: PR_TITLE, url: PR_URL, created_at_unix_ms: nowMs - 23 * HOUR_MS, closed_at_unix_ms: null, merged_at_unix_ms: null,
-      state: "pending", issues: [], worktrees: [], reference: null,
+      state: "pending", issues: [], worktrees: [], reference: PR_REFERENCE,
     },
     prs: [],
     sessions: [{
