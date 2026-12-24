@@ -37,7 +37,8 @@
         "web/src/mobile/HostList.tsx",
         "web/src/mobile/UsageRings.tsx",
         "web/src/mobile/usageModel.ts",
-        "web/src/mobile/TabBar.tsx"
+        "web/src/mobile/TabBar.tsx",
+        "web/src/components/list-motion.tsx"
       ],
       "sections": [
         "The list's head",

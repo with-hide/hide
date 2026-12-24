@@ -36,7 +36,7 @@ A camera the browser refuses or cannot open says `카메라를 쓸 수 없어요
 
 ## The start sheet
 
-The header's `+`, 에이전트 시작, opens the start sheet in the desktop [Start panel](../start-usage.md#start-panel)'s order: where, one line of words (the device, the project `›` the branch), then the text box, `에이전트에게 무엇을 요청할까요?`, which takes the keyboard, then who, one line of words (the agent with its provider mark, and the model), and 시작.
+The bar's `+`, 에이전트 시작, on every list, opens the start sheet in the desktop [Start panel](../start-usage.md#start-panel)'s order: where, one line of words (the device, the project `›` the branch), then the text box, `에이전트에게 무엇을 요청할까요?`, which takes the keyboard, then who, one line of words (the agent with its provider mark, and the model), and 시작.
 The device word reads the machine as its system does in the phone's language (`이 Mac`) and another device by its name, filled in the other-device colour; the project word says `컴퓨터에서 프로젝트를 먼저 추가하세요` and opens nothing when the machine has no project, and no word shows before the targets arrive.
 Each word opens its own list in a sheet over the start sheet, a row as tall as a finger with a check on the chosen one; the device word opens the project list.
 The project list has a search field, then This Mac's projects, then each device's under its name, each project once with `브랜치 N` when it has more than one checkout; a device that is not connected is dimmed under `<device> · 연결 안 됨` and its projects cannot be chosen, and past 256 places the list keeps the ones used last and ends with one dimmed `외 N개` (en `N more`).
@@ -45,16 +45,16 @@ The branch list has a search field and only the chosen project's checkouts, its 
 A Mac older than the project words sends each place whole, and the sheet lists each as a project of its own named `project · branch`, with no branch word.
 The agent list holds the agents the phone can start with their marks, and the model list `기본` then the chosen agent's catalog, both preselected from the desktop's remembered choice; changing the agent takes the model last chosen for it, and the model word is disabled while the catalog lists none.
 Where the chosen place's machine is connected and lists agent profiles, the agent word and a row of the agent list name the profile a start there runs with (`Claude Code · 회사`), the project's choice or the machine's default as the core picks it, and the row ends in that account's weekly percent left, `—` where it is not known and for another device's accounts, by the desktop [Start panel](../start-usage.md#start-panel)'s rule; a machine that lists none, and an older computer, show the agents' names alone.
-시작 starts the agent there; once it appears in the list the phone opens its detail.
+시작 starts the agent there, and the phone lands on the 에이전트 list, where its row comes in.
 The desktop does not follow a phone start: the visible tab and the keyboard stay where the operator has them, and the new agent only appears in the sidebar and the lists like any other.
 Pressing 시작 again for the same text and choice after a lost answer sends the same request id, and hided starts one agent for it.
 While hided is out of reach the sheet shows the unreachable line and keeps what was written; a refused start shows its reason inside the sheet and keeps the text, which is cleared only by a start that went.
 
 ## Settings
 
-Settings is a page of its own (`web/src/mobile/SettingsScreen.tsx`) that the settings button at the top right of every list opens, beside `+` on the agent list; it has a back arrow and no bottom bar, and it reads top to bottom as the computers this phone is connected to, 알림, 표시, 정보.
+Settings is a page of its own (`web/src/mobile/SettingsScreen.tsx`) that `설정` at the foot of the device sheet opens ([The device sheet](list.md#the-device-sheet-and-every-computer)); it has a back arrow and no bottom bar, and it reads top to bottom as the computers this phone is connected to, 알림, 표시, 정보.
 Each is a group as the desktop's Settings draws one (`Group`, `web/src/components/settings-rows.tsx`): its heading, a card of rows split by hairlines, each row one thing to read or press and a touch target tall, and a group's note under the card; a row carries a line under its name only where the desktop's has one, which on the phone is the notification row's.
-연결된 컴퓨터 lists each paired computer as the device sheet's rows, split by the card's hairlines; a press switches to it, `기기 추가` opens 컴퓨터 추가, and a row's long-press menu offers 기기 지우기, which asks `컴퓨터 이름: 이 폰에서 연결을 지울까요? 다시 연결하려면 새 QR이 필요해요.` before it removes the computer from this phone.
+연결된 컴퓨터 lists each paired computer as the device sheet's rows, split by the card's hairlines; a press switches to it, `기기 추가` opens 컴퓨터 추가, and a row's long-press menu offers 컴퓨터 지우기, which asks `컴퓨터 이름: 이 폰에서 연결을 지울까요? 다시 연결하려면 새 QR이 필요해요.` before it removes the computer from this phone.
 
 In the demo 연결된 컴퓨터 holds three rows, the sample host with its `샘플` mark, `내 컴퓨터 연결하기` and `체험 끝내기`, with the note that nothing goes to a computer under the card.
 

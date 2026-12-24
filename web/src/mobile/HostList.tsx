@@ -126,7 +126,7 @@ export function HostList({ t, active, presence: known, all, machines = [], activ
 }
 
 /** The check at the end of the row that is shown, which says so to assistive technology. */
-function Chosen({ t }: { t: TFunction }) {
+export function Chosen({ t }: { t: TFunction }) {
   return <span className="flex shrink-0 text-primary"><span className="sr-only">{t("mobile.devices.viewing")}</span><CheckIcon aria-hidden="true" className="size-(--size-icon)" /></span>;
 }
 
