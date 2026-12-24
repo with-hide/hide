@@ -341,10 +341,10 @@ pub struct Hide<'a> {
 /// Each day's amount of each machine.
 type DeviceDays = BTreeMap<Date, BTreeMap<String, Sum>>;
 
-/// Whether `agent` is one whose usage this build counts: a supported agent
-/// whose records it reads, which Cursor's are not.
+/// Whether `agent` is one whose usage this build counts: one whose
+/// declaration names where its tokens are read from.
 pub(crate) fn counted_agent(agent: &str) -> bool {
-    Agent::supported().any(|known| known != Agent::Cursor && known.as_str() == agent)
+    Agent::supported().any(|known| known.counts_usage() && known.as_str() == agent)
 }
 
 /// Every machine's records enter the projection: this one's (`device`), a
@@ -560,7 +560,7 @@ fn surface(
     let start = sunday(start)?.max(shift(sunday(today)?, -(weeks - 1) * 7)?);
     let all = range(days, Some((hide, devices)), progress, today, start, None)?;
     let mut filtered = Vec::new();
-    for agent in Agent::supported().filter(|agent| *agent != Agent::Cursor) {
+    for agent in Agent::supported().filter(|agent| agent.counts_usage()) {
         let name = agent.as_str();
         let range = range(days, None, progress, today, start, Some(name))?;
         filtered.push(AgentRange {

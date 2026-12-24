@@ -283,7 +283,7 @@ impl Runtime {
 
     /// Whether the agent in `pane` on `machine` is known to take a paste as
     /// one: an agent kind the composer journey measured taking one, on a
-    /// system where it does (`AgentId::takes_one_paste`). A pane with no agent
+    /// system where it does (`[launch] one_paste`). A pane with no agent
     /// Hide observes, or a device whose system is unknown, is not known to.
     fn takes_one_paste(&self, pane: &str, machine: &str) -> bool {
         let Some(observation) = self.delivery_observations.get(pane) else {
@@ -302,7 +302,10 @@ impl Runtime {
         };
         hide_agent_adapter::adapter(&observation.actor.kind)
             .zip(windows)
-            .is_some_and(|(row, windows)| row.key.takes_one_paste(windows))
+            .is_some_and(|(row, windows)| {
+                row.start
+                    .is_some_and(|start| start.one_paste.include(windows))
+            })
     }
 
     /// The agent `hide agent read` reads: the one `key` names (`Runtime::

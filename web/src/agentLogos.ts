@@ -4,17 +4,15 @@
 // built-in agent has one (`scripts/check-agent-logos.mjs`); an agent with none
 // draws the neutral `>_` mark.
 import { agentAdapter, agentProductName } from "./agentAdapters";
-import claudeMark from "./assets/agent-claude.png";
-import codexMark from "./assets/agent-codex.png";
 import manifest from "./assets/agents/manifest.json";
 
 // A vendor's mark is bundled in the format it publishes: SVG, or PNG where no SVG exists.
-const bundled = import.meta.glob<string>("./assets/agents/*.{svg,png}", { eager: true, query: "?url", import: "default" });
+const bundled = import.meta.glob<string>(["./assets/agents/*.{svg,png}", "./assets/agent-*.png"], { eager: true, query: "?url", import: "default" });
 
-const LOGOS: Record<string, string> = { "claude-code": claudeMark, claude: claudeMark, codex: codexMark };
-for (const [path, url] of Object.entries(bundled)) {
-  const id = /\/([^/]+)\.(?:svg|png)$/.exec(path)?.[1];
-  if (id) LOGOS[id] = url;
+const LOGOS: Record<string, string> = {};
+for (const { id, file } of [...manifest.logos, ...manifest.existing]) {
+  const url = bundled[file.startsWith("../") ? `./assets/${file.slice(3)}` : `./assets/agents/${file}`];
+  if (url) LOGOS[id] = url;
 }
 
 // A mark drawn dark on a transparent ground disappears on the dark theme, and a vendor's mark is never recoloured (docs/BRAND.md), so the manifest names the ones that sit on the plate.

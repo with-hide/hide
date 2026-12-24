@@ -17,6 +17,57 @@ executables = ["codex"]
 packages = ["@openai/codex"]
 home = "~/.codex"
 hooks = "codex"
+# The reasoning efforts it takes, in its own order.
+efforts = ["minimal", "low", "medium", "high", "xhigh"]
+price_provider = "openai"
+
+# Codex's Windows input reader does not surface bracketed paste: it reads the
+# text as a paste burst and, while the burst is buffered, takes an Enter for a
+# newline; a non-character key flushes the burst at once and ends its window, so
+# an arrow right after the text, ahead of the gap, makes the submit's boundary
+# certain however late the console delivers the text. At the end of the composer
+# the arrow moves nothing.
+[input]
+arrow_after = "windows"
+
+# Its own search over its conversation. F3 finds over the full transcript and
+# stays open when pressed again; Enter steps and Ctrl+P goes back (0.157).
+[find]
+open = ["f3"]
+
+# How Hide starts, forks, quits and first types to this agent
+# (docs/adr/0018-agent-definition-files.md).
+[launch]
+# Verified against Codex 0.160. `-m` is the short form; every agent spells a
+# model `--model`.
+model = ["--model", "{}"]
+# Codex app-server's `turn/start`, which Hide AI calls, takes the same
+# `ReasoningEffort` (0.160.1, `codex app-server generate-json-schema`).
+effort = ["-c", "model_reasoning_effort={}"]
+# Its `--help` names `--dangerously-bypass-approvals-and-sandbox` (0.166.0, read
+# 2026-11-01), which it refuses twice ("cannot be used multiple times"), as it
+# does `-a never -s danger-full-access` twice or beside that flag; the
+# operator's shell alias may add the flag again. The two `-c` overrides that
+# flag sets are accepted repeated and beside the flag, its `/status` shows "Full
+# Access", and the prompt input `codex debug prompt-input` renders is the same
+# as the flag's (measured in an empty HOME). One option, both overrides, so
+# Settings › Agents shows the sandbox too.
+full_access = [
+  ["-c", "approval_policy=never", "-c", "sandbox_mode=danger-full-access"],
+]
+# After the word that ends the options.
+prompt = ["--"]
+fork = ["fork", "{session}"]
+# 0.165.0 quits on the first press into an empty composer and asks for none;
+# this is the hint it showed while it did ask (measured 2026-10-29).
+quit = { key = "ctrl+c", again = "again to quit" }
+sleeps_without_session = false
+resume_reports_session = true
+brief_after_session = false
+turn_takes_brief = false
+# Its hook hands `UserPromptSubmit`'s prompt to Hide's helper.
+prompt_hook_records = true
+one_paste = "every"
 
 [resume]
 session = ["resume", "{session}"]
@@ -289,7 +340,6 @@ left_out = ["logout"]
 [switch]
 model = "/model {model}"
 effort = "/model --reasoning={effort}"
-efforts = ["minimal", "low", "medium", "high", "xhigh"]
 model_resets_effort = true
 
 # Esc interrupts a turn, as its working line says (`esc to interrupt`).
@@ -300,9 +350,17 @@ keys = ["esc"]
 # `item_completed` lands after the turn's `task_complete` or `turn_aborted`.
 # A legacy rollout writes no such end, so it draws nothing.
 [session]
+jsonl = true
+turns = true
+tool_failures = true
+native_proof = false
+proof_reference = "path"
+reports_path = false
+goal_command = true
 background_ends = true
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
 [sign_in]
 run = "codex login"
+checked = true

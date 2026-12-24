@@ -97,7 +97,7 @@
     "hide-agent-adapter/agents/qwen.toml": {"max": 4, "reason": "attribution"},
     "hide-agent-adapter/examples/journey_composer.rs": {"max": 1, "reason": "old-value"},
     "hide-agent-adapter/src/definition.rs": {"max": 1, "reason": "attribution"},
-    "hide-agent-adapter/src/lib.rs": {"max": 3, "reason": "attribution"},
+    "hide-agent-adapter/src/lib.rs": {"max": 1, "reason": "attribution"},
     "hide-agent-adapter/tests/fixtures/composer/agy-0-empty.ansi": {"max": 2, "reason": "fixture"},
     "hide-agent-adapter/tests/fixtures/composer/agy-1-typed.ansi": {"max": 2, "reason": "fixture"},
     "hide-agent-adapter/tests/fixtures/composer/agy-2-erased.ansi": {"max": 2, "reason": "fixture"},

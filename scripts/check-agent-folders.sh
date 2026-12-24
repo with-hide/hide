@@ -46,11 +46,8 @@ FOLDER = re.compile(
     r")"
 )
 
-# A module that is one agent's own: its file, or a folder it sits in, is
-# named after the agent.
-AGENT_MODULE = re.compile(
-    r"^(?:claude|codex|pi|omp|grok|antigravity|agy|cursor)(?:[_.-].*)?$"
-)
+# What an agent's own module is named after, from the definition files.
+NAMES = rust_scan.agent_names(pathlib.Path(sys.argv[1]).parent)
 
 # Files that may name an agent's folder, each with why.
 ALLOWED = {
@@ -78,38 +75,6 @@ def rust_files():
         yield relative.as_posix(), path
 
 
-def agent_module(relative: str) -> bool:
-    parts = relative.split("/")
-    names = [pathlib.PurePosixPath(parts[-1]).stem] + parts[:-1]
-    return any(AGENT_MODULE.match(name) for name in names if name not in ("src", "mod"))
-
-
-def without_test_items(kept: str, blanked: str) -> str:
-    """`kept` with every item behind `#[cfg(test)]` blanked: the items are
-    found in `blanked`, where every literal is blanked too, so a brace in a
-    string cannot end one early (`rust_scan.strip_test_items`'s reading)."""
-    out = list(kept)
-    for match in re.finditer(r"#\[cfg\((all\()?test\b[^\]]*\]", blanked):
-        position, depth, end = match.end(), 0, None
-        while position < len(blanked):
-            char = blanked[position]
-            if char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-                if depth == 0:
-                    end = position + 1
-                    break
-            elif char == ";" and depth == 0:
-                end = position + 1
-                break
-            position += 1
-        for index in range(match.start(), end if end is not None else match.start()):
-            if out[index] != "\n":
-                out[index] = " "
-    return "".join(out)
-
-
 LITERAL = re.compile(r'(?<![A-Za-z0-9_])b?r(#*)"(.*?)"\1|b?"((?:\\.|[^"\\])*)"', re.S)
 # A path built from several literals: a chain of `.join("…")` calls, or an
 # array of literals (`[".gemini", "config"]`), read as the names joined
@@ -134,11 +99,11 @@ def main() -> int:
     for relative, path in rust_files():
         if rust_scan.test_file(relative) or relative in tested:
             continue
-        if relative in ALLOWED or agent_module(relative):
+        if relative in ALLOWED or rust_scan.agent_module(relative, NAMES):
             continue
         source = path.read_text(errors="replace")
-        text = without_test_items(
-            rust_scan.strip(source, keep_literals=True), rust_scan.strip(source)
+        text = rust_scan.strip_test_items(
+            rust_scan.strip(source), rust_scan.strip(source, keep_literals=True)
         )
         found = [
             (match.start(), match.group(2) if match.group(2) is not None else match.group(3))

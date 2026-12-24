@@ -2587,9 +2587,12 @@ fn spawn(
                 super::BriefPhase::NotTyped | super::BriefPhase::Sending
             )
         }) {
-            if hide_agent_adapter::adapter(kind).is_some_and(|row| row.key.brief_after_session()) {
+            if hide_agent_adapter::adapter(kind)
+                .and_then(|row| row.start)
+                .is_some_and(|start| start.brief_after_session)
+            {
                 // Its session start drops an Enter typed during it
-                // (`AgentId::brief_after_session`). Unseen within the wait,
+                // (`[launch] brief_after_session`). Unseen within the wait,
                 // the brief goes in anyway and its record still judges it.
                 if let Err(reason) =
                     wait_native_identity(engine.as_ref(), pane, Some(name), kind, answer_by)
@@ -3385,9 +3388,11 @@ fn with_permission(
             crate::agent_permission::full_access(kind)
                 .iter()
                 .filter(|option| {
-                    option
-                        .first()
-                        .is_none_or(|name| overridden_later(kind, name) || !named(name))
+                    // An option whose own words give its name twice is one the
+                    // CLI takes again, the later winning (Codex's `-c`).
+                    option.first().is_none_or(|name| {
+                        option.iter().filter(|word| *word == name).count() > 1 || !named(name)
+                    })
                 })
                 .flat_map(|option| option.iter().map(|word| (*word).to_owned()))
                 .collect()
@@ -3396,14 +3401,6 @@ fn with_permission(
     };
     start.extend(args);
     start
-}
-
-/// Whether `kind`'s CLI takes a full-access option named `name` again with
-/// the later one winning: Codex's `-c` configuration override.
-fn overridden_later(kind: &str, name: &str) -> bool {
-    name == "-c"
-        && hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start)
-            == Some(hide_agent_adapter::LaunchDialect::Codex)
 }
 
 #[cfg(test)]

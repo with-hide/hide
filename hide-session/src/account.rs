@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hide_agent_adapter::{Account, AccountKey, AccountPath, AccountRef, AgentId, NodeEnv, Profile};
+use hide_agent_adapter::{Account, AccountKey, AccountPath, AccountRef, NodeEnv, Profile};
 
 use crate::Agent;
 use crate::refusal::ReadRefusal;
@@ -30,16 +30,7 @@ pub const ACCOUNTS_UNSETTLED: &str = "session_accounts_unsettled";
 
 /// The adapter of a supported agent; retired Cursor keeps no account.
 fn adapter(agent: Agent) -> Option<&'static hide_agent_adapter::AgentAdapter> {
-    let id = match agent {
-        Agent::Claude => AgentId::ClaudeCode,
-        Agent::Codex => AgentId::Codex,
-        Agent::Grok => AgentId::Grok,
-        Agent::Pi => AgentId::Pi,
-        Agent::Omp => AgentId::Omp,
-        Agent::Antigravity => AgentId::Antigravity,
-        Agent::Cursor => return None,
-    };
-    Some(id.adapter())
+    Some(agent.adapter()).filter(|row| row.account_rule().is_some())
 }
 
 /// Where one account keeps one agent's sessions: `place`, a folder below

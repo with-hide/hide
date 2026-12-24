@@ -564,7 +564,7 @@ fn project_session_row(session: ProjectSession) -> SessionRowSnapshot {
     SessionRowSnapshot {
         id: session.id,
         provider: session.agent.as_str().to_owned(),
-        provider_label: session.agent.format().adapter().label.to_owned(),
+        provider_label: session.agent.adapter().label.to_owned(),
         locator: session.locator.to_string_lossy().into_owned(),
         checkout_path: hide_platform::path::to_wire_lossy(&session.checkout_path),
         first_human_request: session.first_human_request,
@@ -596,13 +596,12 @@ pub(super) fn load_session_detail(
         });
     }
     let agent = Agent::from_kind(&row.provider)
-        .filter(|agent| agent.has_session_file())
         .ok_or_else(|| format!("Unsupported session provider: {}", row.provider))?;
     let scope = hide_session::SessionReadScope {
         id: row.id.clone(),
         cwd: row.checkout_path.clone(),
     };
-    let mut parsed = if agent == Agent::Cursor {
+    let mut parsed = if !agent.is_jsonl() {
         let mut parsed = hide_session::ParsedSession::default();
         let mut checkpoint = None;
         let mut read_bytes = 0u64;

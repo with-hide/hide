@@ -309,7 +309,7 @@ impl Placed {
             _home: home,
             home: root,
             cwd,
-            agent: Agent::from_format(sample.format),
+            agent: sample.format,
             path,
             scope,
         }

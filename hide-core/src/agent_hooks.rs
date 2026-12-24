@@ -105,6 +105,7 @@ pub fn kit_hook_status(
     dialect: HookDialect,
 ) -> Option<hide_agent_hooks::HookStatus> {
     use hide_agent_hooks::HookStatus;
+    use hide_kit::agents::HookSupport;
     use hide_kit::{ComponentId, ComponentState};
     let part = |id: ComponentId| {
         kit.components
@@ -112,17 +113,13 @@ pub fn kit_hook_status(
             .find(|part| part.id == id)
             .map(|part| part.state)
     };
-    let state = match dialect {
-        HookDialect::ClaudeCode => part(ComponentId::ClaudeCodeHook)?,
-        HookDialect::Codex => part(ComponentId::CodexHook)?,
-        HookDialect::Pi
-        | HookDialect::Omp
-        | HookDialect::Grok
-        | HookDialect::Cursor
-        | HookDialect::Antigravity => {
+    let id = dialect.adapter().id;
+    let state = match hide_kit::agents::adapter(id).map(|row| row.hook) {
+        Some(HookSupport::Part(component)) => part(component)?,
+        _ => {
             kit.agents
                 .iter()
-                .find(|agent| agent.id == dialect.adapter().id)?
+                .find(|agent| agent.id == id)?
                 .hook
                 .as_ref()?
                 .state

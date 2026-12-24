@@ -299,7 +299,7 @@ pub fn read_pane_thread(
     {
         return Err("label_session_id_invalid".into());
     }
-    if !reads(request.agent.format()) {
+    if !reads(request.agent) {
         return Err("thread_unsupported".into());
     }
     let (path, confirmed) = crate::label_transcript::locate_confirmed(
@@ -354,7 +354,7 @@ fn read_page(
 /// Grok's session summary. One that cannot be read is counted on the page
 /// as `choice_unreadable`, and the records' choice stands.
 fn kept_beside(agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
-    let kept = match agent.format() {
+    let kept = match agent {
         SessionFormat::Grok => path.map(|path| {
             crate::grok::summary(path, &mut 0).map(|summary| (summary.model, summary.effort))
         }),
@@ -386,7 +386,7 @@ fn read_records(
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
     let ends = agent.reports_background_ends();
-    match reader(agent.format()) {
+    match reader(agent) {
         Reader::Unsupported => Err(ReadRefusal::from("thread_unsupported")),
         Reader::Cursor => {
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;

@@ -29,7 +29,7 @@ use std::time::Duration;
 mod ledger;
 #[path = "session_store.rs"]
 mod session_reads;
-pub(crate) use ledger::main_flow;
+pub(crate) use ledger::{goal_command, main_flow};
 pub use session_reads::{ListedSession, MainFlow, SessionFile, SessionPage, named_by_goal};
 
 const SCHEMA_VERSION: i64 = 20;

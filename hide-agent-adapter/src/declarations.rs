@@ -258,6 +258,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://code.claude.com/docs/en/settings-reference",
         },
         id: defs::CLAUDE_CODE.id,
+        definition: &defs::CLAUDE_CODE,
         label: defs::CLAUDE_CODE.name,
         picker_label: "Claude",
         sidebar_label: Some("Claude"),
@@ -290,9 +291,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         turn_end_letters: None,
         tool_letters: None,
         session: Some(SessionFormat::Claude),
-        sleep: Some(LaunchDialect::Claude),
-        fork: Some(LaunchDialect::Claude),
-        resume: Some(LaunchDialect::Claude),
         conversation: Some(SessionFormat::Claude),
         titles: Support::Supported(SessionFormat::Claude),
         thread: Support::Supported(ThreadReading {
@@ -328,8 +326,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Claude),
-        find: Some(FindDialect::ClaudeTranscript),
+        start: Some(defs::CLAUDE_CODE.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::ClaudeUsage),
@@ -366,6 +363,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/core/config.schema.json",
         },
         id: defs::CODEX.id,
+        definition: &defs::CODEX,
         label: defs::CODEX.name,
         picker_label: "Codex",
         sidebar_label: Some("Codex"),
@@ -398,9 +396,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         turn_end_letters: None,
         tool_letters: None,
         session: Some(SessionFormat::Codex),
-        sleep: Some(LaunchDialect::Codex),
-        fork: Some(LaunchDialect::Codex),
-        resume: Some(LaunchDialect::Codex),
         conversation: Some(SessionFormat::Codex),
         titles: Support::Supported(SessionFormat::Codex),
         thread: Support::Supported(ThreadReading {
@@ -425,8 +420,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Codex),
-        find: Some(FindDialect::CodexTranscript),
+        start: Some(defs::CODEX.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::CodexUsage),
@@ -462,6 +456,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://docs.x.ai/build/settings/reference.md",
         },
         id: defs::GROK.id,
+        definition: &defs::GROK,
         label: defs::GROK.name,
         picker_label: "Grok",
         sidebar_label: None,
@@ -498,9 +493,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         turn_end_letters: Some(HookDialect::Grok),
         tool_letters: Some(HookDialect::Grok),
         session: Some(SessionFormat::Grok),
-        sleep: Some(LaunchDialect::Grok),
-        fork: Some(LaunchDialect::Grok),
-        resume: Some(LaunchDialect::Grok),
         conversation: Some(SessionFormat::Grok),
         titles: Support::Supported(SessionFormat::Grok),
         thread: Support::Supported(ThreadReading {
@@ -541,8 +533,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Grok),
-        find: None,
+        start: Some(defs::GROK.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -586,6 +577,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://unpkg.com/@earendil-works/pi-coding-agent@1.0.4/docs/models.md",
         },
         id: defs::PI.id,
+        definition: &defs::PI,
         label: defs::PI.name,
         picker_label: "Pi",
         sidebar_label: None,
@@ -621,9 +613,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Pi),
         session: Some(SessionFormat::Pi),
-        sleep: Some(LaunchDialect::Pi),
-        fork: Some(LaunchDialect::Pi),
-        resume: Some(LaunchDialect::Pi),
         conversation: Some(SessionFormat::Pi),
         titles: Support::Supported(SessionFormat::Pi),
         thread: Support::Supported(ThreadReading {
@@ -646,8 +635,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // but reads one that starts with `@` as a file and exits when there
         // is none, `--` or not (measured 2026-11-02), so its brief is typed.
         input: TYPED_ONLY,
-        start: Some(LaunchDialect::Pi),
-        find: None,
+        start: Some(defs::PI.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -696,6 +684,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             evidence: "https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/coding-agent/src/main.ts",
         },
         id: defs::OMP.id,
+        definition: &defs::OMP,
         label: defs::OMP.name,
         picker_label: "omp",
         sidebar_label: None,
@@ -729,9 +718,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Omp),
         session: Some(SessionFormat::Omp),
-        sleep: Some(LaunchDialect::Omp),
-        fork: Some(LaunchDialect::Omp),
-        resume: Some(LaunchDialect::Omp),
         conversation: Some(SessionFormat::Omp),
         titles: Support::Supported(SessionFormat::Omp),
         thread: Support::Supported(ThreadReading {
@@ -764,8 +750,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
             InputRung::Typed,
         ],
-        start: Some(LaunchDialect::Omp),
-        find: None,
+        start: Some(defs::OMP.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: absent(
@@ -812,6 +797,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             reason: "The API-key environment has not been proven.",
         },
         id: defs::ANTIGRAVITY.id,
+        definition: &defs::ANTIGRAVITY,
         label: defs::ANTIGRAVITY.name,
         picker_label: "Antigravity",
         sidebar_label: Some("Antigravity"),
@@ -858,9 +844,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Antigravity),
         session: Some(SessionFormat::Antigravity),
-        sleep: Some(LaunchDialect::Antigravity),
-        fork: Some(LaunchDialect::Antigravity),
-        resume: Some(LaunchDialect::Antigravity),
         conversation: Some(SessionFormat::Antigravity),
         titles: Support::Supported(SessionFormat::Antigravity),
         thread: Support::Supported(ThreadReading {
@@ -903,8 +886,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         // loopback port that takes a message, but only with a token set by
         // a hidden start flag and a port read from its log: not declared.
         input: TYPED_ONLY,
-        start: Some(LaunchDialect::Antigravity),
-        find: None,
+        start: Some(defs::ANTIGRAVITY.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
                 five_hour: Support::Supported(LimitSource::AntigravityUsage),
@@ -948,6 +930,7 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
         reason: "The API-key environment and auto-update policy have not been proven.",
     },
     id: defs::CURSOR.id,
+    definition: &defs::CURSOR,
     label: defs::CURSOR.name,
     picker_label: "Cursor",
     sidebar_label: None,
@@ -972,9 +955,6 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     turn_end_letters: None,
     tool_letters: None,
     session: Some(SessionFormat::Cursor),
-    sleep: None,
-    fork: None,
-    resume: None,
     conversation: Some(SessionFormat::Cursor),
     titles: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     thread: Support::Supported(ThreadReading {
@@ -990,7 +970,6 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     composer: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     input: TYPED_ONLY,
     start: None,
-    find: None,
     usage: UsageDeclaration {
         limits: LimitDeclaration {
             five_hour: absent(

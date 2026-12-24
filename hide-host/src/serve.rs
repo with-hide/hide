@@ -899,11 +899,7 @@ fn absolute(path: &str) -> HostResult<std::path::PathBuf> {
 
 /// The agents whose session files the core reads by path.
 static SESSION_FILE_AGENTS: std::sync::LazyLock<Vec<hide_session::Agent>> =
-    std::sync::LazyLock::new(|| {
-        hide_session::Agent::supported()
-            .filter(|agent| agent.has_session_file())
-            .collect()
-    });
+    std::sync::LazyLock::new(|| hide_session::Agent::supported().collect());
 
 /// The accounts this node reads sessions in: each agent's default account
 /// under its home and each profile's (`crate::profiles::session_accounts`).
@@ -1797,9 +1793,7 @@ pub fn handle_with_progress(
                 HostError::new(ErrorCode::InvalidPath, "agent_trust_path_invalid")
             })?;
             let folder = folder.as_path();
-            let codex = (agent == Agent::Codex)
-                .then(|| hide_platform::programs::find_cli("codex"))
-                .flatten();
+            let codex = agent.program().and_then(hide_platform::programs::find_cli);
             let tools = Tools {
                 codex: codex.as_ref(),
                 stop: &env.stop,
