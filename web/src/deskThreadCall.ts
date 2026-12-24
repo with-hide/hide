@@ -4,7 +4,8 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskSection, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadsPage, DeskThreadsRead, DeskThreadsSearch, DeskThreadStart, DeskThreadStopped } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadsPage, DeskThreadsRead, DeskThreadsSearch, DeskThreadStart, DeskThreadStopped } from "./snapshot";
+import type { DeskSelection } from "./desk";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
@@ -18,7 +19,7 @@ export type AskWay = "choice" | "direct";
  * (mission-156, the small window's ⌘Enter).
  */
 export type DeskThreadCall =
-  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; pick?: DeskSection["selection"]; open?: boolean; new_conversation?: boolean; /** Talk mode's turn, sent only to a core whose `desk.spoken_posts` says it keeps it. */ spoken?: boolean; /** The bots the person picked with `@`, by id: in a room a new thread led by the first, in a thread each of them, its lead or its guest or a bot brought in as its guest; sent only to a core whose `desk.bot_talk` says so. */ to?: string[] } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; pick?: DeskSelection; open?: boolean; new_conversation?: boolean; /** Talk mode's turn, sent only to a core whose `desk.spoken_posts` says it keeps it. */ spoken?: boolean; /** The bots the person picked with `@`, by id: in a room a new thread led by the first, in a thread each of them, its lead or its guest or a bot brought in as its guest; sent only to a core whose `desk.bot_talk` says so. */ to?: string[] } }
   /** This machine's windows come forward on thread `thread` with nothing sent (the small window's ⌘Enter on an empty box). */
   | { open: { thread: number } }
   /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */

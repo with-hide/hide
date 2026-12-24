@@ -86,7 +86,7 @@ function talk(model: HideBotsModel): DeskThreadRow {
   return {
     number: TALK, bot: ROOM, source: "conversation", opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: last, last_reply_at_unix_ms: model.replied ? last : at + MINUTE, agent: runsOn(model),
     title: "Hide", text: say("earlierPost"), text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: model.replied ? 2 : 1, sessions: 0, state: thinking ? "thinking" : "done", wait: null,
-    unread: false, mark: thinking ? "going" : "quiet", mark_read: false, blocked: null, rev: model.rev,
+    unread: false, mark: thinking ? "going" : "quiet", mark_read: false, blocked: null, rev: model.rev, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: last,
   };
 }
 
@@ -97,7 +97,7 @@ function done(model: HideBotsModel): DeskThreadRow {
     number: DONE, bot: ROOM, opener: { kind: "operator" }, origin: { conversation: TALK, item: ITEM.earlierReply, opened_by: "bot", asked_in: "conversation" }, at_unix_ms: at, last_at_unix_ms: at + 4 * MINUTE, last_reply_at_unix_ms: at + 4 * MINUTE, agent: "claude",
     title: say("thread"), text: say("told"), text_cut: false, files: 1, attachments: [], preview: { kind: "text", text: say("threadReply") }, summary: null,
     replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
-    projects: [{ id: PLACE.project, label: PLACE.label, gone: false }],
+    projects: [{ id: PLACE.project, label: PLACE.label, gone: false }], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: at + 4 * MINUTE,
   };
 }
 
@@ -118,25 +118,25 @@ function sections(model: HideBotsModel): HideBotSections {
     selection: BOT_SELECTION, agents: [BOT_AGENT, CODEX],
     settings: { enabled: true, location: "desk", threads_cap: 4 },
     lane: { view_width: null, session_width: null },
-    bots: bots().map((one) => (one.id === ROOM ? { ...one, threads: listed.length } : one)),
+    bots: bots().map((one) => (one.id === ROOM ? { ...one, threads: listed.length } : one)), spoken_posts: false, bot_talk: false,
   };
   return {
     desk,
     threads: {
       rows: listed, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false,
-      bots: bots().map((one) => ({ bot: one.id, rows_rev: model.rev, conversation: one.id === ROOM ? talk(model) : null, unread: false, turn: false, counts: { asking: 0, reads: 0, active: 0 }, more: false, parts: one.id === ROOM ? parts(model) : [] })),
+      bots: bots().map((one) => ({ bot: one.id, desk: TALK, listed: one.id === ROOM ? listed.length : 0, opened: { room: one.id === ROOM ? listed.length : 0, automation: 0, outside: 0 }, outside: [], outside_unread: false, rows_rev: model.rev, conversation: one.id === ROOM ? talk(model) : null, unread: false, turn: false, counts: { asking: 0, reads: 0, active: 0 }, more: false, parts: one.id === ROOM ? parts(model) : [] })), sources: [], resting: [], reads: [],
     },
-    jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file(model)] } },
-    mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: ROOM, title: one.title, state: one.state })) },
+    jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file(model)], bot_files_more: {} } },
+    mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: ROOM, title: one.title, text: one.text, state: one.state })) },
   };
 }
 
 /** What the conversation's agent `by` said at `at_ms`. */
-const answer = (id: number, by: DeskAgentId, text: string, at_ms: number): DeskItem => ({ kind: "reply", id, agent: by, text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+const answer = (id: number, by: DeskAgentId, text: string, at_ms: number): DeskItem => ({ kind: "reply", id, agent: by, text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
 
 /** The conversation's page, or the thread's, as `read` answers it: the first message as the head, never among the items. */
 function page(model: HideBotsModel, thread: number): DeskThreadPage | null {
-  const message = (item: number, text: string, at: number) => ({ item, text, mentions: [], attachments: [], at_unix_ms: at });
+  const message = (item: number, text: string, at: number) => ({ item, text, author: { kind: "operator" as const }, mentions: [], attachments: [], at_unix_ms: at });
   if (thread === TALK) {
     const row = talk(model);
     const { post } = model;

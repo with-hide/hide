@@ -62,7 +62,7 @@ const shape = (one: HTMLElement | null) => [one?.textContent, one?.querySelector
 
 it("draws a carried mission in two lines for every status, its cells from the counts it carries", async () => {
   for (const { status, nodes, text, cells } of STATES) {
-    const carried: DeskMission = { id: "mission-1", title: "Desk", status, done: nodes.length ? 1 : 0, total: nodes.length, turn: null, delay: null };
+    const carried: DeskMission = { id: "mission-1", title: "Desk", status, done: nodes.length ? 1 : 0, total: nodes.length, turn: null, delay: null, delay_until_unix_ms: null };
     const drawn = await chip(<DeskMissionChip mission={carried} onOpen={() => {}} />);
     // A planning mission with no nodes and a cancelled one draw no cells; the others draw the counts' cells (`done waiting`).
     expect(shape(drawn), `${status} with ${nodes.length} nodes`).toEqual([text, cells?.replace("working", "waiting") ?? null]);
@@ -78,7 +78,7 @@ it("draws a mission the store holds with the nodes' own cells, the same words, a
       useShellStore.setState({ rest: { missions: { items: [held] } } as unknown as SnapshotRest });
       expect(shape(await chip(<StoredMissionChip mission={heldMission()} onOpen={() => {}} />)), `${status} with ${nodes.length} nodes`).toEqual([text, cells]);
     }
-    const carried: DeskMission = { id: "mission-1", title: "Desk", status: "cancelled", done: 1, total: 2, turn: null, delay: null };
+    const carried: DeskMission = { id: "mission-1", title: "Desk", status: "cancelled", done: 1, total: 2, turn: null, delay: null, delay_until_unix_ms: null };
     expect((await chip(<DeskMissionChip mission={carried} onOpen={() => {}} />))?.className).toContain("opacity-(--opacity-dimmed)");
   } finally {
     useShellStore.setState(saved, true);
@@ -86,7 +86,7 @@ it("draws a mission the store holds with the nodes' own cells, the same words, a
 });
 
 it("edges a chip in the warning colour and says `! Needs you` while the operator's turn waits, keeping the progress", async () => {
-  const carried: DeskMission = { id: "mission-1", title: "Desk", status: "running", done: 1, total: 2, turn: "decision", delay: null };
+  const carried: DeskMission = { id: "mission-1", title: "Desk", status: "running", done: 1, total: 2, turn: "decision", delay: null, delay_until_unix_ms: null };
   const drawn = await chip(<DeskMissionChip mission={carried} onOpen={() => {}} />);
   expect([drawn?.textContent, drawn?.className.includes("border-warning"), drawn?.dataset.missionChipTurn]).toEqual(["M1Desk1/2! Needs you", true, "decision"]);
 });
@@ -118,7 +118,7 @@ it("keeps orange and `!` for the operator's work only: a node raised to the Cond
 });
 
 it("keeps the name of a mission whose id has no number and cuts only the name short", async () => {
-  const carried: DeskMission = { id: "m-x", title: "A very long mission name that runs on and on", status: "running", done: 1, total: 2, turn: null, delay: null };
+  const carried: DeskMission = { id: "m-x", title: "A very long mission name that runs on and on", status: "running", done: 1, total: 2, turn: null, delay: null, delay_until_unix_ms: null };
   const drawn = await chip(<DeskMissionChip mission={carried} onOpen={() => {}} />);
   expect([drawn?.textContent, drawn?.querySelector(".truncate")?.textContent]).toEqual(["A very long mission name that runs on and on1/2", "A very long mission name that runs on and on"]);
 });

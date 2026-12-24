@@ -93,7 +93,7 @@ describe("the bot room's panel tabs over a thread's left", () => {
     const actions = createActions(() => true);
     await act(async () => {
       useUiStore.getState().setScreen({ kind: "desk" });
-      useShellStore.setState({ connection: "live", rest: { ...REST, desk_view: DESK_VIEW } as never, desk: DESK, deskThreads: THREADS, deskLive: null, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskMentions: { sessions: [], projects: [], threads: [] } });
+      useShellStore.setState({ connection: "live", rest: { ...REST, desk_view: DESK_VIEW } as never, desk: DESK, deskThreads: THREADS, deskLive: null, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } }, deskMentions: { sessions: [], projects: [], threads: [] } });
       useUiStore.getState().setDeskRoom((now) => openThread(now, 1));
       root.render(<TooltipProvider><DeskScreen actions={actions} /></TooltipProvider>);
     });

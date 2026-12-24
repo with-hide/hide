@@ -63,7 +63,7 @@ describe("the @ menu's session tree (D-84, B48)", () => {
     row("deep", "손자 리뷰", "worker"),
     row("docs", "문서 리뷰"),
   ];
-  const section = { sessions, projects: [{ id: "/work/herdr-ide", name: "herdr-ide", sessions: [] }, { id: "/work/creator", name: "creator", sessions: [] }] };
+  const section = { sessions, projects: [{ id: "/work/herdr-ide", name: "herdr-ide", sessions: [] }, { id: "/work/creator", name: "creator", sessions: [] }], threads: [] };
   const ids = (rows: { session: MentionSession }[]) => rows.map((one) => one.session.id);
 
   it("shows parents only, each with its child count, and opens a parent whose child asks", () => {
@@ -109,7 +109,7 @@ describe("the @ menu's session tree (D-84, B48)", () => {
     expect(found("ROUND")).toEqual([80]);
     expect(found("#8")).toEqual([81, 80]);
     // A core before the first post rode the menu sends none; the title alone finds it.
-    expect(mentionTree({ ...section, threads: [{ number: 7, title: "옛 제목", state: "done" as const }] }, "옛", {}).threads).toHaveLength(1);
+    expect(mentionTree({ ...section, threads: [{ number: 7, title: "옛 제목", state: "done" as const, bot: "hide", text: "" }] }, "옛", {}).threads).toHaveLength(1);
   });
 });
 

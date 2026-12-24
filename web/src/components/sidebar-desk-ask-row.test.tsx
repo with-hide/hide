@@ -30,7 +30,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-const ask = (bot?: string): DeskAsk => ({ id: "a1", thread: 7, ...(bot ? { bot } : {}), title: "1.3.1 서명 확인해 줘", since_unix_ms: Date.now(), ask: { kind: "bot", line: "서명 키를 새로 만들까요?" }, device_id: "local" });
+const ask = (bot?: string): DeskAsk => ({ id: "a1", thread: 7, bot: bot ?? "hide", menu: { replies: 0, unread: false, running: 0 }, title: "1.3.1 서명 확인해 줘", since_unix_ms: Date.now(), ask: { kind: "bot", line: "서명 키를 새로 만들까요?" }, device_id: "local" });
 
 async function render(one: DeskAsk, bots: DeskSection["bots"]) {
   await act(async () => {
@@ -41,13 +41,13 @@ async function render(one: DeskAsk, bots: DeskSection["bots"]) {
 
 // PRD Hide Bot 2 B18 (drawings ③ and ⑥): a bot's ask in 내 차례 wears that bot's face; on a session row's lines
 // (mission-132 ②) its question is line two, and no third line names the bot, whose face says it (operator 2026-12-06).
-it("wears the asking bot's face, says what it asks on line two and names no bot on a third line, Hide Bot's face on a core before many bots", async () => {
+it("wears the asking bot's face, says what it asks on line two and names no bot on a third line, Hide Bot's face where no bot is listed", async () => {
   const lines = () => [...document.querySelectorAll("[data-session-row-detail], [data-session-row-foot]")].map((line) => line.textContent);
   await render(ask("b2"), SCENE_BOTS);
   expect(document.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
   expect(lines()).toEqual(["서명 키를 새로 만들까요?"]);
   expect(document.querySelector("[data-desk-ask-line]")?.closest("[data-session-row-detail]")).not.toBeNull();
-  await render(ask(), undefined);
+  await render(ask(), []);
   expect(document.querySelector("[data-hide-bot-face]")).not.toBeNull();
   expect(lines()).toEqual(["서명 키를 새로 만들까요?"]);
 });
@@ -77,8 +77,8 @@ it("opens its thread asking for the reply box's keyboard", async () => {
   expect(opened).toHaveBeenCalledWith(7);
 });
 
-const threadRowOf = (unread: boolean): DeskThreadRow => ({ number: 7, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: "1.3.1 서명 확인해 줘", text: "1.3.1 서명 확인해 줘", text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, state: "asking", wait: null, unread, mark: "turn", mark_read: !unread, blocked: null, rev: 1 });
-const threadsWith = (row: DeskThreadRow): DeskThreadsSection => ({ rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, reads: 0, active: 0 }, asking: [7], active: [], unread: row.unread, asks: [], unreadable: false });
+const threadRowOf = (unread: boolean): DeskThreadRow => ({ number: 7, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: "1.3.1 서명 확인해 줘", text: "1.3.1 서명 확인해 줘", text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, state: "asking", wait: null, unread, mark: "turn", mark_read: !unread, blocked: null, rev: 1, bot: "hide", projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: 1 });
+const threadsWith = (row: DeskThreadRow): DeskThreadsSection => ({ rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, reads: 0, active: 0 }, asking: [7], active: [], unread: row.unread, asks: [], unreadable: false, sources: [], resting: [], reads: [], bots: [] });
 
 async function renderLine(one: DeskAsk, threads: DeskThreadsSection, props: { rest?: boolean; task?: boolean }, send: (event: { kind: string; payload: unknown }) => boolean) {
   await act(async () => {
@@ -143,7 +143,7 @@ const finished: DeskThreadRow = { ...threadRowOf(true), title: "3장 슬라이�
 const read: DeskThreadLine = { thread: 7, row: finished, since_unix_ms: Date.now(), device_id: "local" };
 const file = (seen: boolean, id = "v1") => ({ id, kind: "page" as const, label: `chapter-${id}.html`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/lecture", path: `/work/lecture/chapter-${id}.html` as string | null, url: null as string | null, project: null });
 // The bot opened them, so 한눈에 lists them too, where opening one finds it.
-const jobsWith = (outputs: ReturnType<typeof file>[]): DeskJobsSection => ({ jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: outputs.map((output) => ({ ...output, project: undefined, pane_id: null, thread: 7, bot: "b2" })) } });
+const jobsWith = (outputs: ReturnType<typeof file>[]): DeskJobsSection => ({ jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: outputs.map((output) => ({ ...output, project: undefined, pane_id: null, thread: 7, bot: "b2", opened_at_unix_ms: null })), bot_files_more: {} } });
 
 async function renderRead(outputs: ReturnType<typeof file>[], send: (event: { kind: string; payload: unknown }) => boolean = () => true, row: DeskThreadRow = finished) {
   const actions = createActions(send as never);

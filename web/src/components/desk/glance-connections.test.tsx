@@ -19,7 +19,7 @@ const connection = (id: string, name: string, minutes = 3.5): AccessConnection =
 const invite = (id: string, name: string, left: number): AccessInvite => ({ id, name, mode: { kind: "bot", bot: "b1" }, created_ms: NOW - 600_000 + left, expires_ms: NOW + left } as AccessInvite);
 const row = (number: number, title: string, minutes: number, from: Partial<DeskThreadRow>): DeskThreadRow => ({
   number, bot: "b1", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: NOW - minutes * 60_000, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [],
-  preview: { kind: "text", text: `${title} 답` }, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...from,
+  preview: { kind: "text", text: `${title} 답` }, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: NOW - minutes * 60_000, ...from,
 });
 const hotkey = row(9, "댓글에 뭐라고 답할지", 12, { source: "hotkey" });
 const hermes = (number: number, title: string, minutes: number) => row(number, title, minutes, { source: "connection", opener: { kind: "connection", id: "c1", name: "Hermes" } });

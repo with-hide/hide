@@ -28,7 +28,7 @@ const job = (extra: Partial<DeskJob>): DeskJob => ({
   id: "intent-1", agent_id: null, pane_id: null, title: "readme", agent_kind: "claude", project: { workspace_id: "w", label: "proj" }, location: { kind: "checkout", label: "main" },
   state: "failed", activity: null, queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
   reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
-  ...extra,
+  outputs_more: false, thread: null, bot: null, ...extra,
 });
 
 // Review round 1 of pull request 3190, R3: 다시 시도 goes back to the queue, which holds only a start that failed there,

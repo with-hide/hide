@@ -47,10 +47,10 @@ const BOT_ROW = { id: BOT, name: "마케팅", default: false, look: { animal: "f
 const DESK = { selection: { agent: "claude", model: null, effort: null }, agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("grok", "Grok", false)], settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [BOT_ROW] } as unknown as DeskSection;
 
 const me = (id: number, text: string, at_ms = Date.now()): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
-const bot = (id: number, text: string, at_ms = Date.now()): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+const bot = (id: number, text: string, at_ms = Date.now()): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
 const row = (number: number, title: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow => ({
   number, bot: BOT, opener: { kind: "operator" }, origin: { conversation: TALK, item: 2, opened_by: "bot", asked_in: "conversation" }, at_unix_ms: number, last_at_unix_ms: number, last_reply_at_unix_ms: number, agent: "claude",
-  title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...extra,
+  title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: number, ...extra,
 });
 
 describe("a bot's lasting conversation", () => {
@@ -67,13 +67,13 @@ describe("a bot's lasting conversation", () => {
 
   const section = (asks: DeskThreadAsk[] = []): DeskThreadsSection => ({
     rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: asks.length, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks, unreadable: false,
-    bots: [{ bot: BOT, rows_rev: 1, conversation: talk.length === 0 ? null : { ...row(TALK, "마케팅"), origin: undefined, source: "conversation", ...talkRow }, unread: false, turn: false, counts: { asking: asks.length, reads: 0, active: 0 }, more: false }],
+    bots: [{ bot: BOT, rows_rev: 1, conversation: talk.length === 0 ? null : { ...row(TALK, "마케팅"), origin: undefined, source: "conversation", ...talkRow }, unread: false, turn: false, counts: { asking: asks.length, reads: 0, active: 0 }, more: false, desk: TALK, parts: [], listed: 0, opened: { room: 0, automation: 0, outside: 0 }, outside: [], outside_unread: false }], sources: [], resting: [], reads: [],
   });
   const page = (number: number): DeskThreadPage => {
     const frame = { agent: "claude" as const, model: null, effort: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [] };
     const [head, ...items] = talk as [Extract<DeskItem, { kind: "user" }>, ...DeskItem[]];
-    if (number === TALK) return { ...frame, row: section().bots![0]!.conversation!, head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms }, items, threads: rows };
-    return { ...frame, agent: rows.find((one) => one.number === number)!.agent, row: rows.find((one) => one.number === number)!, head: { item: 1, text: "첫 장면을 정한다", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" } }, start: { item: 2, text: "같이 정하면 좋겠어요", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" }, agent: "claude" }, items: [bot(2, "처음 10초를 생각해 봤어요")], ...side };
+    if (number === TALK) return { profile: null, ...frame, row: section().bots![0]!.conversation!, head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms, author: { kind: "operator" } }, items, threads: rows };
+    return { ...frame, agent: rows.find((one) => one.number === number)!.agent, row: rows.find((one) => one.number === number)!, head: { item: 1, text: "첫 장면을 정한다", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" } }, start: { item: 2, text: "같이 정하면 좋겠어요", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" }, agent: "claude" }, items: [bot(2, "처음 10초를 생각해 봤어요")], profile: null, ...side };
   };
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   /** Scrolls up by hand, so the conversation stops following its foot. */
@@ -92,7 +92,7 @@ describe("a bot's lasting conversation", () => {
     await settle();
   };
   const open = async () => {
-    useShellStore.setState({ connection: "live", rest: null, desk: DESK, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskMentions: { sessions: [], projects: [], threads: [] } });
+    useShellStore.setState({ connection: "live", rest: null, desk: DESK, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } }, deskMentions: { sessions: [], projects: [], threads: [] } });
     useUiStore.setState({ screen: { kind: "desk" }, deskBoxes: {}, deskRoom: openBot(DESK_ROOM_CLOSED, BOT), deskNarrow: false });
     await draw();
     await act(async () => root.render(<TooltipProvider><DeskScreen actions={actions} /></TooltipProvider>));
@@ -182,12 +182,12 @@ describe("a bot's lasting conversation", () => {
       const stood = right();
 
       rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going", working_line: "댓글 불러오는 중" })];
-      await draw([], { 7: { text: "", started_at_ms: Date.now(), step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await draw([], { 7: { text: "", started_at_ms: Date.now(), step: null, lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: Date.now() } });
       expect(lines()).toEqual(["7"]);
       expect(held()).toEqual(before);
 
       rows = [row(7, "첫 장면 정하기", { state: "asking", mark: "turn", rev: 2 })];
-      await draw([{ id: "desk:7:3", thread: 7, bot: BOT, title: "첫 장면 정하기", since_unix_ms: Date.now(), ask: { kind: "bot", line: "어느 쪽으로 시작할까요?" } }]);
+      await draw([{ id: "desk:7:3", thread: 7, bot: BOT, title: "첫 장면 정하기", since_unix_ms: Date.now(), ask: { kind: "bot", line: "어느 쪽으로 시작할까요?" }, menu: { replies: 0, unread: false, running: 0 } }]);
       expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("어느 쪽으로 시작할까요?");
       expect(held()).toEqual(before);
 
@@ -201,7 +201,7 @@ describe("a bot's lasting conversation", () => {
 
     // Operator 2026-12-22, option A: the bot's step and its session's name in one grey read as two owners.
     it("says its session's work in place of its bot's step, whose dot, time and name stay, and the step again once the session rests", async () => {
-      const turn = { 7: { text: "", started_at_ms: Date.now() - 125_000, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } };
+      const turn = { 7: { text: "", started_at_ms: Date.now() - 125_000, sent_at_ms: Date.now() - 125_000, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } };
       const busy = { state: "thinking", mark: "going", working_line: "명령 실행 중" } as const;
       const session = { job: "j1", pane_id: "w1:p1", title: "코드 리뷰", agent_kind: "claude", mark: "going", started_at_unix_ms: 1 } as const;
       const name = () => find("[data-desk-line='7'] [data-desk-line-open]")?.getAttribute("aria-label");
@@ -222,7 +222,7 @@ describe("a bot's lasting conversation", () => {
 
     it("leaves a session's read question to that session's line, and nothing else the thread says", async () => {
       const session = { job: "j1", pane_id: "w1:p1", title: "코드 리뷰", agent_kind: "claude", mark: "turn", started_at_unix_ms: 1, ask: "question" } as const;
-      const asks = (id: string, ask: DeskThreadAsk["ask"]): DeskThreadAsk => ({ id, thread: 7, bot: BOT, title: "첫 장면 정하기", since_unix_ms: 1, ask });
+      const asks = (id: string, ask: DeskThreadAsk["ask"]): DeskThreadAsk => ({ id, thread: 7, bot: BOT, title: "첫 장면 정하기", since_unix_ms: 1, ask, menu: { replies: 0, unread: false, running: 0 } });
       const read = asks("desk:7:3", { kind: "session", name: "코드 리뷰", pane_id: "w1:p1", line: "어느 파일부터 볼까요?" });
       const words = () => find("[data-desk-line='7'] [data-desk-line-words]")?.textContent;
       const held: Partial<DeskThreadRow> = { state: "asking", mark: "turn", mark_read: true, child_work: { sessions: [session] } };
@@ -457,7 +457,7 @@ describe("a bot's lasting conversation", () => {
     it("returns a stopped message to the conversation before newer writing and leaves the reply alone", async () => {
       talkRow = { state: "thinking", mark: "going" };
       await open();
-      await draw([], { [TALK]: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await draw([], { [TALK]: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 1 } });
       await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { draft: { text: "답글", mentions: [] } }));
       const answer = calls.answer;
       let finish!: (back: unknown) => void;
@@ -482,7 +482,7 @@ describe("a bot's lasting conversation", () => {
       rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going", origin: { conversation: TALK, item: 2, opened_by: "operator", asked_in } })];
       await open();
       await press("[data-desk-line='7'] [data-desk-line-open]");
-      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 1 } });
       const answer = calls.answer;
       calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: true, value: { back: { text: "잘못 보냄", mentions: [], kept: [] }, item: 1, thread_leaves: true } } : answer(call));
       await act(async () => {
@@ -501,7 +501,7 @@ describe("a bot's lasting conversation", () => {
       rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going" })];
       await open();
       await press("[data-desk-line='7'] [data-desk-line-open]");
-      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 1 } });
       const answer = calls.answer;
       calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: false, code: "socket_closed" } : answer(call));
       await press(`${SIDE} [data-desk-composer-stop]`);
@@ -513,7 +513,7 @@ describe("a bot's lasting conversation", () => {
       rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going" })];
       await open();
       await press("[data-desk-line='7'] [data-desk-line-open]");
-      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 1 } });
       await press(`${CENTRE} [data-desk-composer-dimmed]`);
       calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: true, value: { back: null } } : { ok: false, code: "thread_not_found" });
       await press(`${SIDE} [data-desk-composer-stop]`);
@@ -1028,7 +1028,7 @@ describe("a bot's lasting conversation", () => {
 
   // The core picks the message, never one a reply answered before the turn that failed (`Runtime::desk_thread_retry`).
   it("leaves which message goes again on the conversation's 다시 시도 to the core", async () => {
-    talk.push(me(3, "표로 정리"), { kind: "reply", id: 4, agent: "claude", text: "표예요", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] }, { kind: "notice", id: 5, notice: "turn_failed", agent: "claude", detail: null });
+    talk.push(me(3, "표로 정리"), { kind: "reply", id: 4, agent: "claude", text: "표예요", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }, { kind: "notice", id: 5, notice: "turn_failed", agent: "claude", detail: null });
     await open();
     await press(CENTRE + " [data-desk-notice-action='retry']");
     expect(calls.made).toContainEqual({ retry: { thread: TALK } });
@@ -1305,7 +1305,7 @@ describe("a bot's lasting conversation", () => {
     const ANSWER = "안녕하세요! 편하게 말씀해 주세요.";
     talk = [...talk, me(3, "안녕")];
     talkRow = { rev: 2 };
-    await draw([], { [TALK]: { text: ANSWER, started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+    await draw([], { [TALK]: { text: ANSWER, started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 1 } });
     const drawn = () => [...document.body.querySelectorAll<HTMLElement>(`${CENTRE} [data-conversation-text]`)].filter((one) => one.textContent?.includes(ANSWER));
     const before = drawn();
     expect(before).toHaveLength(1);

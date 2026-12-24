@@ -21,13 +21,13 @@ export type MomentRow = Partial<Pick<DeskThreadRow, "lead" | "participants" | "d
 /** What the thread 빌드 answers in holds at `moment`: its row's own parts, its items after the first post, and its line of 내 차례, `read` once the person read it and left it. */
 export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, now: number): { number: number; title: string; said: string; at: number; row: MomentRow; items: DeskItem[]; ask: Omit<DeskThreadAsk, "thread" | "bot" | "title"> | null; read?: true } {
   const at = (minutes: number) => now - minutes * MINUTE;
-  const says = (id: number, minutes: number, text: string, bot = BUILD_BOT): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at(minutes), state: "done", thought_ms: null, mentions: [], missions: [], bot });
+  const says = (id: number, minutes: number, text: string, bot = BUILD_BOT): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at(minutes), state: "done", thought_ms: null, mentions: [], missions: [], bot, steps: {} });
   const mine = (id: number, minutes: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms: at(minutes), mentions: [] });
   const led = (state: DeskThreadRow["state"], bot = BUILD): MomentRow => ({ lead: BUILD_BOT, participants: [{ bot: BUILD_BOT, role: "lead", state }], device_bots: [bot], state });
   const failed = { number: 151, title: "어젯밤 빌드 실패", said: "@빌드 어젯밤 빌드 왜 실패했어?" };
   const again = { number: 152, title: "1.6 빌드 다시 돌리기", said: "@빌드 1.6 빌드 다시 돌려 줘." };
   const card: DeskItem = { kind: "approval", id: 9, card: "command", command: "rm -rf ~/nightly/build-12-1[0-5]", folder: "~/nightly", reason: null, options: CLAUDE_OPTIONS, state: "waiting", chosen: null, refusal: null, bot: BUILD_BOT };
-  const ask = (item: number, of: DeskThreadAsk["ask"], minutes: number): Omit<DeskThreadAsk, "thread" | "bot" | "title"> => ({ id: `desk:0:${item}`, since_unix_ms: at(minutes), ask: of, asker: BUILD_BOT, device_bot: BUILD });
+  const ask = (item: number, of: DeskThreadAsk["ask"], minutes: number): Omit<DeskThreadAsk, "thread" | "bot" | "title"> => ({ id: `desk:0:${item}`, since_unix_ms: at(minutes), menu: { replies: 0, unread: false, running: 0 }, ask: of, asker: BUILD_BOT, device_bot: BUILD });
   switch (moment) {
     case "device-answer":
       return { ...failed, at: at(3), ask: null, row: { ...led("done"), mark: "done", unread: true, replies: 1, summary: "디스크가 꽉 차서 멈췄어요" }, items: [says(2, 2, "맥미니의 디스크가 꽉 차서 02:14에 멈췄어요. 코드 문제는 아니에요. 지난 빌드 폴더 6개가 41GB를 쓰고 있어요. 지우고 다시 돌릴까요?")] };
@@ -52,7 +52,7 @@ export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, no
       const question = "Hide: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?";
       const lost = { at_unix_ms: at(1) };
       return {
-        number: 155, title: "배포 스크립트 고치기", said: "배포 스크립트 고쳐 줘.", at: at(33), ask: { id: "desk:0:9", since_unix_ms: at(1), ask: { kind: "bot", line: question }, lost }, row: { state: "asking", mark: "turn", replies: 0 },
+        number: 155, title: "배포 스크립트 고치기", said: "배포 스크립트 고쳐 줘.", at: at(33), ask: { id: "desk:0:9", since_unix_ms: at(1), menu: { replies: 0, unread: false, running: 0 }, ask: { kind: "bot", line: question }, lost }, row: { state: "asking", mark: "turn", replies: 0 },
         items: [{ kind: "ask", id: 9, question, choices: ["이어서 시키기", "그만하기"], session: null, at_ms: at(1), answer: null, lost }],
       };
     }
@@ -62,13 +62,13 @@ export function deviceMoment(moment: Exclude<DeviceBotMoment, "device-call">, no
       return {
         number: 153, title: "1.6 출시 점검", said: "1.6 출시 점검해 줘.", at: at(8), ask: ask(9, { kind: "approval", card: "command" }, 1),
         row: { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: BUILD_BOT, role: "guest", state: "asking" }], device_bots: [BUILD], state: "asking", mark: "turn", replies: 2 },
-        items: [{ kind: "reply", id: 2, agent: "claude", text: "변경 내역과 서명은 끝났어요. 밤 빌드만 확인하면 돼요.", at_ms: at(6), state: "done", thought_ms: null, mentions: [], missions: [] }, mine(3, 4, "@빌드 어젯밤 것 크기 재 줘."), { kind: "notice", id: 4, notice: "guest_joined", agent: null, detail: BUILD_BOT }, says(5, 3, "재 볼게요."), { ...card, command: "du -sh ~/nightly/build-12-20" }],
+        items: [{ kind: "reply", id: 2, agent: "claude", text: "변경 내역과 서명은 끝났어요. 밤 빌드만 확인하면 돼요.", at_ms: at(6), state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }, mine(3, 4, "@빌드 어젯밤 것 크기 재 줘."), { kind: "notice", id: 4, notice: "guest_joined", agent: null, detail: BUILD_BOT }, says(5, 3, "재 볼게요."), { ...card, command: "du -sh ~/nightly/build-12-20" }],
       };
     case "device-question":
       return {
         number: 154, title: "1.6 출시 점검", said: "1.6 출시 점검해 줘.", at: at(8), ask: ask(6, { kind: "bot", line: "지난 빌드 기록도 지울까요?" }, 1), read: true,
         row: { participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: BUILD_BOT, role: "guest", state: "done" }], device_bots: [BUILD], state: "done", mark: "quiet", replies: 2, summary: "변경 내역과 서명은 끝났어요" },
-        items: [{ kind: "reply", id: 2, agent: "claude", text: "변경 내역과 서명은 끝났어요. 밤 빌드만 확인하면 돼요.", at_ms: at(6), state: "done", thought_ms: null, mentions: [], missions: [] }, mine(3, 4, "@빌드 오래된 빌드 치워 줘."), { kind: "notice", id: 4, notice: "guest_joined", agent: null, detail: BUILD_BOT }, says(5, 3, "빌드 폴더는 치웠어요."), { kind: "ask", id: 6, question: "지난 빌드 기록도 지울까요?", choices: ["지워 줘", "그냥 둬"], session: null, at_ms: at(1), answer: null, bot: BUILD_BOT }],
+        items: [{ kind: "reply", id: 2, agent: "claude", text: "변경 내역과 서명은 끝났어요. 밤 빌드만 확인하면 돼요.", at_ms: at(6), state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }, mine(3, 4, "@빌드 오래된 빌드 치워 줘."), { kind: "notice", id: 4, notice: "guest_joined", agent: null, detail: BUILD_BOT }, says(5, 3, "빌드 폴더는 치웠어요."), { kind: "ask", id: 6, question: "지난 빌드 기록도 지울까요?", choices: ["지워 줘", "그냥 둬"], session: null, at_ms: at(1), answer: null, bot: BUILD_BOT }],
       };
   }
 }

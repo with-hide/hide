@@ -104,7 +104,7 @@ const TRAIL_LINES = (last: "completed" | "in_progress"): DeskTurnLine[] => [
   trailCall("d1", "aside repl --account u0 --title \"하네스 수강생\" 'await page.table()'", last),
 ];
 const TRAIL_ASKED: DeskItem = { kind: "answered", id: 71, agent_id: null, pane_id: "w1:p2", name: "호봇", sent: "화면 잠깐 써도 될까요? Aside의 'table'을 직접 스크롤해서 읽을게요", at_ms: 0 };
-const TRAIL_REPLY: DeskItem = { kind: "reply", id: 72, agent: "claude", text: "하네스 강의 수강생 **52명**을 정리했어요. 이름·수강 시작일·진도율로 표를 만들어 하네스-수강생.xlsx에 저장했습니다.", at_ms: 0, state: "done", thought_ms: 41_000, mentions: [], missions: [], lines: TRAIL_LINES("completed") };
+const TRAIL_REPLY: DeskItem = { kind: "reply", id: 72, agent: "claude", text: "하네스 강의 수강생 **52명**을 정리했어요. 이름·수강 시작일·진도율로 표를 만들어 하네스-수강생.xlsx에 저장했습니다.", at_ms: 0, state: "done", thought_ms: 41_000, mentions: [], missions: [], lines: TRAIL_LINES("completed"), steps: {} };
 const TRAIL_ACTIONS = { onOpen: noop, onAnswer: noop, onCancel: noop, onRequeue: noop, onRetry: noop, onMission: noop, onApproval: noop, onAsk: async () => true, onNoticeAction: noop, onCopy: async () => true, onMention: noop, onHanded: noop };
 
 export function SharedPartsScene({ params }: { params: URLSearchParams }) {

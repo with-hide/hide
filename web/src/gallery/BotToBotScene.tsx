@@ -66,7 +66,7 @@ const PROJECT = { id: "ws-hide", label: "hide", path: "/Users/me/projects/hide" 
 
 const face = (id: string, name: string, look: DeskBot["look"], words: string, role: string | null, extra: Partial<DeskBot> = {}): DeskBot => ({
   id, name, default: id === HIDE, look, look_picked: look !== null, photo: null, agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" },
-  project: { id: PROJECT.id, name: PROJECT.label, gone: false }, words, role, answer_style: "", talk_limit: 6, memory: true, memory_problem: null, threads: 12, running: 0, ...extra,
+  project: { id: PROJECT.id, name: PROJECT.label, gone: false }, words, role, answer_style: "", talk_limit: 6, memory: true, memory_problem: null, threads: 12, running: 0, profile: null, ...extra,
 });
 const BOTS: DeskBot[] = [
   face(HIDE, "Hide", null, "", null),
@@ -74,11 +74,11 @@ const BOTS: DeskBot[] = [
   face(DEV, "개발", { animal: "penguin", color: "teal" }, "코드, PR, 출시 점검을 맡아요.", "코드, PR, 출시 점검을 맡아요"),
 ];
 const DESK: DeskSection = {
-  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: BOTS, bot_talk: true,
+  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: BOTS, bot_talk: true, spoken_posts: false,
 };
 
 const me = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
-const says = (id: number, at_ms: number, text: string, by?: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], ...(by ? { bot: by } : {}) });
+const says = (id: number, at_ms: number, text: string, by?: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, ...(by ? { bot: by } : {}) });
 const name = (id: string) => BOTS.find((one) => one.id === id)!.name;
 const call = (id: number, at_ms: number, by: string, to: string, n: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [], author: { kind: "bot", id: by, name: name(by) }, call: { to, n } });
 
@@ -87,7 +87,7 @@ function row(number: number, bot: string, title: string, at: number, item: numbe
   return {
     number, bot, opener: { kind: "operator" }, ...(item !== null ? { origin: { conversation: TALK[bot]!, item, opened_by: "bot", asked_in: "conversation" } } : {}),
     at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: at, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: { kind: "text", text: extra.summary ?? title }, summary: null,
-    replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [{ id: PROJECT.id, label: PROJECT.label }], ...extra,
+    replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [{ id: PROJECT.id, label: PROJECT.label, gone: false }], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: at, ...extra,
   };
 }
 
@@ -134,7 +134,7 @@ function drawn(state: SceneState, now: number): Drawn {
         lead: DEV, participants: [{ bot: DEV, role: "lead", state: out ? "asking" : "asking" }, { bot: HIDE, role: "caller", state: "done" }], replies: out ? 7 : 2, state: "asking", mark: "turn",
         talk: out ? { used: 6, total: 6, expect: "이번에 같이 내도 되는지", out: true, more: true, starter: HIDE, held: 3 } : { used: 2, total: 6, expect: "이번에 같이 내도 되는지", starter: HIDE },
       });
-      asks.push({ id: "desk:148:9", thread: 148, bot: HIDE, title: "출시 전 점검", since_unix_ms: at(1), ask: { kind: "bot", line: out ? "윈도우 빌드를 이번에 같이 낼까요?" : "윈도우 서명 인증서를 갱신할까요?" }, ...(out ? { more: true } : {}) });
+      asks.push({ id: "desk:148:9", thread: 148, bot: HIDE, title: "출시 전 점검", since_unix_ms: at(1), ask: { kind: "bot", line: out ? "윈도우 빌드를 이번에 같이 낼까요?" : "윈도우 서명 인증서를 갱신할까요?" }, menu: { replies: 0, unread: false, running: 0 }, ...(out ? { more: true } : {}) });
       const sides: Record<number, Side> = {
         147: {
           head: { at: at(18), text: "1.6 공지 문구를 한 줄로 맞춘다.", by: HIDE },
@@ -227,14 +227,14 @@ function section(shown: Drawn, now: number): DeskThreadsSection {
   const rows = [...shown.rows].sort((a, b) => a.at_unix_ms - b.at_unix_ms || a.number - b.number);
   const asking = shown.asks.map((ask) => ask.thread);
   const counts = { asking: asking.length, reads: 0, active: 0 };
-  const conversation = (bot: string) => (shown.talk[bot] ? { ...row(TALK[bot]!, bot, name(bot), now, null), source: "conversation" as const, projects: undefined } : null);
+  const conversation = (bot: string) => (shown.talk[bot] ? { ...row(TALK[bot]!, bot, name(bot), now, null), source: "conversation" as const, projects: [] } : null);
   const listed = (bot: string) => rows.filter((one) => one.bot === bot).length;
   return {
     rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active: [], reads: [], unread: false, asks: shown.asks, resting: shown.resting ?? [], unreadable: false,
     bots: BOTS.map((bot) => ({
-      bot: bot.id, rows_rev: 1, conversation: conversation(bot.id), unread: false, turn: asking.length > 0 && bot.id === HIDE, counts, more: false,
-      parts: listed(bot.id) ? [{ project: { id: PROJECT.id, label: PROJECT.label }, start: true, threads: listed(bot.id), recent: [] }] : [], listed: listed(bot.id), opened: { room: listed(bot.id), automation: 0, outside: 0 }, outside: [],
-    })),
+      bot: bot.id, rows_rev: 1, conversation: conversation(bot.id), desk: TALK[bot.id]!, outside_unread: false, unread: false, turn: asking.length > 0 && bot.id === HIDE, counts, more: false,
+      parts: listed(bot.id) ? [{ project: { id: PROJECT.id, label: PROJECT.label, gone: false }, start: true, threads: listed(bot.id), recent: [] }] : [], listed: listed(bot.id), opened: { room: listed(bot.id), automation: 0, outside: 0 }, outside: [],
+    })), sources: [],
   };
 }
 
@@ -245,7 +245,7 @@ function pageOf(shown: Drawn, number: number, current: DeskThreadsSection): Desk
     const conversation = current.bots?.find((one) => one.bot === talkOf)?.conversation;
     const [head, ...items] = shown.talk[talkOf] ?? [];
     if (!conversation || head?.kind !== "user") return null;
-    return { ...frame, row: conversation, agent: "claude", head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms }, items };
+    return { profile: null, ...frame, row: conversation, agent: "claude", head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms, author: { kind: "operator" } }, items };
   }
   const side = shown.sides[number];
   const own = current.rows.find((one) => one.number === number);
@@ -258,7 +258,7 @@ function pageOf(shown: Drawn, number: number, current: DeskThreadsSection): Desk
     ...frame, row: own, agent: "claude", items: side.items,
     // A thread opened from a message of the room starts from it: its head is that message, which the quote draws.
     head: { item: 100, text: side.head.text, mentions: [], attachments: [], at_unix_ms: side.head.at, author, ...(own.origin?.opened_by === "operator" ? { is_start: true } : {}) },
-    ...(from && (from.kind === "reply" || from.kind === "user") ? { start: { item: from.id, text: from.text, mentions: [], attachments: [], at_unix_ms: from.at_ms, author: from.kind === "reply" ? { kind: "bot" as const, id: own.bot ?? HIDE, name: name(own.bot ?? HIDE) } : { kind: "operator" as const }, agent: from.kind === "reply" ? from.agent : null } } : {}),
+    profile: null, ...(from && (from.kind === "reply" || from.kind === "user") ? { start: { item: from.id, text: from.text, mentions: [], attachments: [], at_unix_ms: from.at_ms, author: from.kind === "reply" ? { kind: "bot" as const, id: own.bot ?? HIDE, name: name(own.bot ?? HIDE) } : { kind: "operator" as const }, agent: from.kind === "reply" ? from.agent : null } } : {}),
   };
 }
 
@@ -285,7 +285,7 @@ export function BotToBotScene({ params }: { params: URLSearchParams }) {
         sessions: crowded ? MANY_SESSIONS.map((label, i) => ({ id: `s${i}`, name: label, agent_kind: i % 3 === 1 ? "codex" : "claude", mark: i === 1 ? "turn" : i < 5 ? "going" : "quiet", detail: null, parent: null, project: MANY_PROJECTS[i % 4]!, branch: "main", last_prompt_at_unix_ms: now - (i + 1) * 9 * MINUTE })) : [],
         projects: crowded ? MANY_PROJECTS.map((label, i) => ({ id: `p${i}`, name: label, sessions: Array.from({ length: i % 4 }, (_, n) => `x${n}`) })) : [{ id: PROJECT.id, name: PROJECT.label, sessions: [] }],
         threads: [...shown.rows].reverse().filter((one) => one.bot === HIDE).map((one) => ({ number: one.number, bot: HIDE, title: one.title, text: one.text, state: one.state })) },
-      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } },
+      deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } },
       rest: {
         ui_state: { interface_language: "ko", agent_logo_mode: "shown" },
         navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: [{ id: PROJECT.id, label: PROJECT.label, path: PROJECT.path, device_id: "local", registered: true, temporary: false, checkouts: [] }] },

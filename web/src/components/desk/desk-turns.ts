@@ -4,13 +4,18 @@
 // stands under the owl. Desk's own items (the operator's words, cards, notices, marker lines) keep their place: one
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
-import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
+import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine, TurnEndReason } from "../../desk";
 import type { DeskAutomationMention, DeskReplyEnd } from "../../snapshot";
 import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
 import { markdownSyntax } from "../../markdownSyntax";
 import { conversationRows, conversationTurns, cutShort, isStep, lastWordsAsAnswer, loneRun, newestStep, trailSummary, type AgentLine, type ConversationRow, type TrailSummary } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
+/** A reply's end as its end line says it; a turn that ended of itself has none. */
+function cutEnd(end: DeskReplyEnd | undefined): DeskTurnSource["end"] {
+  return end && end.reason !== "done" ? { reason: end.reason, worked_ms: end.worked_ms } : null;
+}
+
 export type DeskTurnSource = {
   /** Names its lines and rows: `r<id>` for a kept reply, `live<n>` for the one being written (`useHandedTurns`). */
   key: string;
@@ -29,7 +34,7 @@ export type DeskTurnSource = {
   live: boolean;
   stopped: boolean;
   /** Why a stopped reply ended and how long it worked, as the core wrote it; its end line stands only with it. */
-  end?: DeskReplyEnd | null;
+  end?: { reason: TurnEndReason; worked_ms: number } | null;
 };
 
 /** What a segment's rows need beyond the rule's: the turn they come from and the items its part and letter rows stand for. */
@@ -310,7 +315,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     const next = items[index + 1];
     // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
-    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed, end: item.end ?? null });
+    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed, end: cutEnd(item.end) });
   });
   const turns = [...sources.values(), ...(live ? [live] : [])];
   const placed = placedIds(turns);

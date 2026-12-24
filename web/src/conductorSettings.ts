@@ -13,7 +13,7 @@ export const CAP_LIMIT = 16;
 export const CANDIDATE_LIMIT = 16;
 export const CAP_CHOICES: readonly number[] = Array.from({ length: CAP_LIMIT }, (_, index) => index + 1);
 
-/** The verification strengths, lightest first (`mission_strength`). */
+/** The verification strengths, lightest first. */
 export const STRENGTHS: readonly MissionStrength[] = ["fast", "normal", "thorough"];
 
 /** What the core keeps before the operator changed anything. */

@@ -45,7 +45,7 @@ async function unfold(host: ParentNode): Promise<void> {
 const job: DeskJob = {
   id: "gallery", agent_id: "agent-7", pane_id: "w1:p2", title: "갤러리 캡처 비교", agent_kind: "claude", project: { workspace_id: "w", label: "herdr-ide" }, location: { kind: "worktree", label: "desk-threads" },
   state: "open", activity: "working", queue_position: null, now: "캡처 중", plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
-  reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
+  reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], outputs_more: false, thread: null, bot: null,
 };
 
 const said = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
@@ -2101,7 +2101,7 @@ const deskSessions: DeskMentions = {
     { id: "w1:p9", name: "grab-market 기준선", agent_kind: "claude", mark: "going", detail: null, parent: null, project: "shop", branch: null, last_prompt_at_unix_ms: null },
     { id: "w1:p2", name: "갤러리 캡처 비교", agent_kind: "claude", mark: "going", detail: null, parent: null, project: "herdr-ide", branch: null, last_prompt_at_unix_ms: null },
   ],
-  projects: [{ id: "/shop", name: "shop", sessions: ["w1:p9"] }],
+  projects: [{ id: "/shop", name: "shop", sessions: ["w1:p9"] }], threads: [],
 };
 const key = (box: HTMLTextAreaElement, name: string) => act(async () => { box.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
 
@@ -2567,7 +2567,7 @@ describe("what the agent does, from its sidebar row", () => {
 // Mission-132 thread-chips: a pane's conversation lists this machine's Hide Bot threads on `@` and types the thread's
 // reference, and draws that reference, and a thread's token in the agent's words, as the thread's chip, which opens it.
 const hereRest = { navigator: { devices: [{ id: "mac", kind: "local" }], workspaces: [{ id: "w", device_id: "mac", label: "herdr-ide", path: "/repo", checkouts: [{ id: "c", path: "/repo", tabs: [{ panes: [{ id: "w1:p2" }] }] }] }] } } as unknown as SnapshotRest;
-const deskThreads: DeskMentions = { ...deskSessions, threads: [{ number: 18, bot: "hide", title: "커리큘럼 정리", state: "done" }] };
+const deskThreads: DeskMentions = { ...deskSessions, threads: [{ number: 18, bot: "hide", title: "커리큘럼 정리", state: "done", text: "" }] };
 
 it("lists this machine's Hide Bot threads on `@` and writes the one picked as its reference", async () => {
   const { box, type } = await mount();

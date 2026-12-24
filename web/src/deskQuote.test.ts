@@ -21,8 +21,8 @@ describe("a quoted reply (PRD Hide Bot 2 D-29, B14)", () => {
 });
 
 describe("a new post quoting a thread (인용해 말하기, mission-135)", () => {
-  const reply = (id: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: id, state: "done", thought_ms: null, mentions: [{ pane_id: "w1:p2", name: "fixer", agent_kind: null, mark: null }], missions: [] });
-  const head = { item: 1, text: "이슈 3580, 3589 처리 안 됐어?", mentions: [], attachments: [], at_unix_ms: 5 };
+  const reply = (id: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: id, state: "done", thought_ms: null, mentions: [{ pane_id: "w1:p2", name: "fixer", agent_kind: null, mark: null }], missions: [], steps: {} });
+  const head = { item: 1, text: "이슈 3580, 3589 처리 안 됐어?", mentions: [], attachments: [], at_unix_ms: 5, author: { kind: "operator" as const } };
 
   it("quotes the thread's last reply with words, else its first post, naming the thread", () => {
     const items: DeskItem[] = [reply(2, "앞선 답"), reply(3, "둘 다 아직 열려 있어요. @session(w1:p2 fixer) 확인"), { kind: "user", id: 4, text: "그래?", at_ms: 4, mentions: [] }, reply(5, "  \n")];

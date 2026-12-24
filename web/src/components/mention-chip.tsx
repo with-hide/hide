@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
+import type { DeskMentionKind } from "../snapshot";
 import { Button } from "./ui/button";
 
 /** What an `@` names: a session, a Hide Bot thread or a project. */
-export type MentionKind = "session" | "thread" | "project";
+export type MentionKind = DeskMentionKind;
 
 /** A mention's colour, its kind's; `SessionChip` wears the session one, so a session reads alike wherever it is named. */
 export const MENTION_TONE: Record<MentionKind, string> = {

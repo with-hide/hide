@@ -4,12 +4,12 @@ import { threadRow, threadStateWord, threadToLook } from "./deskThreads";
 import type { DeskThreadRow } from "./snapshot";
 
 function row(number: number, title = `post ${number}`): DeskThreadRow {
-  return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1 };
+  return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, bot: "hide", projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: number };
 }
 
 describe("threadRow", () => {
   it("finds an older thread the window holds through the live rows or its loaded pages", () => {
-    const section = { rows: [row(60)], live_rows: [row(8)] };
+    const section = { rows: [row(60)], live_rows: [row(8)], sources: [], bots: [] };
     expect(threadRow(8, section)?.number).toBe(8);
     expect(threadRow(3, section, [row(3)])?.number).toBe(3);
     expect(threadRow(4, section, [row(3)])).toBeNull();

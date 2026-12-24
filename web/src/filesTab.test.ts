@@ -4,7 +4,7 @@ import { conversationUnseen, fileOpener, madeFiles, madeMarks, nameParts, projec
 import { wireKey } from "./terminalLinks";
 import type { DeskGlanceFile, DeskJobsSection } from "./snapshot";
 
-const NO_JOBS: DeskJobsSection = { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } };
+const NO_JOBS: DeskJobsSection = { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } };
 const file = (over: Partial<DeskGlanceFile>): DeskGlanceFile => ({ id: "v", kind: "doc", label: "a.md", thumb: null, seen: true, pr_state: null, device_id: "mac", checkout: "/repo", path: "/repo/a.md", url: null, pane_id: null, thread: 31, bot: "hide", opened_at_unix_ms: 1000, ...over });
 
 // mission-168, frames 3 and 22 (design.md 파일 tab, Settled 5): what the 파일 tab reads of the core's record of Views.

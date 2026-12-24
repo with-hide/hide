@@ -112,7 +112,7 @@ const ROOM_CSS = `[data-whats-new-scene="hide-bots"] [data-scroll-anchor], [data
 @media (prefers-reduced-motion: reduce) { [data-whats-new-scene="hide-bots"][data-scene-ring="on"] [data-desk-glance-upcoming] [data-auto-row] { animation: none; } .hbs-hand { transition: none; } }`;
 
 function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
-  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
+  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6, ...part };
 }
 
 /** The bot's week as the core counts it. */
@@ -134,7 +134,7 @@ function story(t: Translate) {
   const session: DeskJob = {
     id: "pane:s1", agent_id: null, pane_id: "s1", title: t("whatsNewScene.hideBots.session"), agent_kind: "codex", project: { workspace_id: NOTES.id, label: NOTES.label }, location: { kind: "checkout", label: "main" },
     state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
-    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW, read: true, mission: null, workers: [], bot: INVEST_ID, thread: 9,
+    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW, read: true, mission: null, workers: [], bot: INVEST_ID, thread: 9, outputs_more: false,
   };
   // 08:30 on the reader's own day, so 개요's row reads 오늘 08:30, then 내일 08:30, on the reader's clock.
   const due = new Date();
@@ -313,7 +313,7 @@ function talkAt(at: number, told: Story): { items: DeskItem[]; threads: DeskThre
     items.push(sceneAnswer(4, "codex", told.started, NOW + MINUTE));
     const asking = at >= ASKS;
     threads.push(sceneThread(9, INVEST_ID, told.session.title, NOW, 4, { agent: "codex", sessions: 1, ...(asking ? { state: "asking", mark: "turn", unread: true } : { state: "thinking", mark: "going", working_line: told.reading }) }));
-    if (asking) asks.push({ id: "desk:9:4", thread: 9, bot: INVEST_ID, title: told.session.title, since_unix_ms: BRIEFING_AT + told.shift, ask: { kind: "question", line: told.ask } });
+    if (asking) asks.push({ id: "desk:9:4", thread: 9, bot: INVEST_ID, title: told.session.title, since_unix_ms: BRIEFING_AT + told.shift, ask: { kind: "question", line: told.ask }, menu: { replies: 0, unread: false, running: 0 } });
   }
   if (at >= AUTOMATED) {
     items.push(sceneSaid(5, told.autoPost, BRIEFING_AT, { ...AUTOMATION, name: told.autoName }));

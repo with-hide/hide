@@ -4,12 +4,12 @@
 
 import { useMemo, type ReactNode } from "react";
 import { answeredIn } from "../answeredHere";
-import { checkQuote, checkThread, checkWords } from "../checks";
+import { checkQuote, checkThread, checkWords, type Check } from "../checks";
 import { AnsweredHereMessages } from "../components/desk/answered-here";
 import { useChecksTray, type CheckAnswer, type CheckPresses } from "../components/desk/checks-tray";
 import { deskAskItem } from "../ownAsks";
 import { useInterfaceTranslation } from "../i18n/translator";
-import type { DeskAgent, DeskCheck } from "../snapshot";
+import type { DeskAgent } from "../snapshot";
 import { botRefusalText, focusBotBox } from "./BotBox";
 import { answerBot, boxKey, continueFromPhone, foldAsk, retryFromPhone, talkMoreFromPhone } from "./botThreads";
 import { pressAutomation } from "./connection";
@@ -21,8 +21,8 @@ const NO_AUTOMATIONS: readonly PhoneAutomation[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
 
 /** What a computer that sends no `checks` holds for bot `bot`: its automations' questions, each thread's once, and those that stopped. */
-export function checksOfOlder(automations: readonly PhoneAutomation[], bot: string): DeskCheck[] {
-  const checks = new Map<string, DeskCheck>();
+export function checksOfOlder(automations: readonly PhoneAutomation[], bot: string): Check[] {
+  const checks = new Map<string, Check>();
   for (const automation of automations) {
     if (automation.bot !== bot) continue;
     const thread = automation.thread;

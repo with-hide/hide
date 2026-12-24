@@ -1,26 +1,10 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { callDeskThreads, configureDeskThreadCalls, keptOnRefusal, receiveDeskThreadResult } from "./deskThreadCall";
 import type { BotThreadCall, PhoneBot, PhoneThreadPage, PhoneThreadRow } from "./mobile/protocol";
-import type { DeskThreadBlocked, DeskThreadState, DeskThreadPage } from "./snapshot";
-
-const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")) as {
-  desk_thread_state: string[];
-  desk_thread_blocked: string[];
-};
-
-// Each union's every value, and no other: the compiler refuses a key the union lacks or a value left out.
-const STATES = { asking: true, thinking: true, waiting: true, stopped: true, working: true, done: true } satisfies Record<DeskThreadState, true>;
-const BLOCKED = { agent_off: true, not_installed: true, signed_out: true, node_missing: true, install_failed: true } satisfies Record<DeskThreadBlocked, true>;
+import type { DeskThreadPage } from "./snapshot";
 
 describe("Hide Bot's threads on the wire", () => {
-  it("names a thread's states and why it is blocked exactly as the core writes them", () => {
-    expect(Object.keys(STATES).sort()).toEqual([...contract.desk_thread_state].sort());
-    expect(Object.keys(BLOCKED).sort()).toEqual([...contract.desk_thread_blocked].sort());
-  });
-
   it("shares a durable message address and draft send between desktop and phone", async () => {
     const conversation: PhoneBot["conversation"] = { number: 7, rev: 42 };
     const origin: PhoneThreadRow["origin"] = { conversation: conversation.number, item: 12, opened_by: "operator", asked_in: "thread" };

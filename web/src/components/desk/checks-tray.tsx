@@ -6,12 +6,12 @@
 
 import { ChevronRightIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
-import { checkThread, checkWords, LOST_ANSWERS } from "../../checks";
+import { checkThread, checkWords, LOST_ANSWERS, type Check } from "../../checks";
 import { firstLine } from "../conversation/rows";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { limitStands } from "../../deskLimit";
-import type { DeskAgent, DeskCheck } from "../../snapshot";
+import type { DeskAgent } from "../../snapshot";
 import { useMinuteClock } from "../elapsed";
 import { useAwayAsks } from "../open-asks";
 import { StatusMark } from "../status-mark";
@@ -29,18 +29,18 @@ export type CheckAnswer = { ok: true } | { ok: false; why: string };
 /** What the part's presses reach on a screen. */
 export type CheckPresses = {
   /** A choice of a question, sent to the thread that asks as the operator's answer. */
-  onAnswer: (check: DeskCheck, choice: string) => Promise<CheckAnswer>;
+  onAnswer: (check: Check, choice: string) => Promise<CheckAnswer>;
   /** `직접 쓰기`: the main box answers the question with its next message. */
-  onWrite: (check: DeskCheck) => void;
+  onWrite: (check: Check) => void;
   /** The check's name: its thread, or its place in this conversation for the bot's own. */
-  onOpen: (check: DeskCheck) => void;
+  onOpen: (check: Check) => void;
   /** The session that asks; absent where the screen opens none (the phone, B40), whose press opens the thread. */
   onSession?: (pane: string) => void;
   onMission: (mission: string) => void;
   /** `다시 시도` on a thread that stopped. */
-  onRetry: (check: DeskCheck) => Promise<CheckAnswer>;
+  onRetry: (check: Check) => Promise<CheckAnswer>;
   /** `다른 에이전트로 이어 가기` on a thread its agent's limit stopped: the message it was cut in goes to `agent`. */
-  onContinue: (check: DeskCheck, agent: DeskAgent["id"]) => Promise<CheckAnswer>;
+  onContinue: (check: Check, agent: DeskAgent["id"]) => Promise<CheckAnswer>;
   /** `다시 켜기` on an automation that stopped. */
   onResume: (automation: string) => void;
   /** `3번 더` on a talk's last question. */
@@ -59,7 +59,7 @@ const TOUCH = "min-h-(--size-touch-target)";
 
 /** The part as the tray over the box holds it (`ThreadAsks`' `over`); null with nothing waiting and nothing just put away. */
 export function useChecksTray({ checks, more = 0, conversation, folded, onToggle, answering, agents, missionCard, presses, size = "desk" }: {
-  checks: readonly DeskCheck[];
+  checks: readonly Check[];
   /** How many more wait, newer than these, that the computer did not send this phone. */
   more?: number;
   /** The main conversation itself, whose own questions go by the bot's name and no number. */
@@ -165,7 +165,7 @@ function AwayCheck({ text, phone, onBack }: { text: string; phone: boolean; onBa
 }
 
 /** One of the rest: its question on one line, two on the phone, which a press opens. */
-function CheckRow({ check, own, text, phone, onPress }: { check: DeskCheck; own: boolean; text: string; phone: boolean; onPress: () => void }) {
+function CheckRow({ check, own, text, phone, onPress }: { check: Check; own: boolean; text: string; phone: boolean; onPress: () => void }) {
   const thread = checkThread(check);
   return (
     <RowButton className={cn("items-center gap-sm rounded-none px-md py-xs text-body", phone && TOUCH)} onClick={onPress} data-desk-check-row={check.id}>
@@ -176,7 +176,7 @@ function CheckRow({ check, own, text, phone, onPress }: { check: DeskCheck; own:
   );
 }
 
-function OpenCheck({ check, own, answering, agents, now, missionCard, presses, phone, onAway }: { check: DeskCheck; own: boolean; answering: boolean; agents: readonly DeskAgent[]; now: number; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
+function OpenCheck({ check, own, answering, agents, now, missionCard, presses, phone, onAway }: { check: Check; own: boolean; answering: boolean; agents: readonly DeskAgent[]; now: number; missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode; presses: CheckPresses; phone: boolean; onAway: (() => void) | null }) {
   const { t, i18n } = useInterfaceTranslation();
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);

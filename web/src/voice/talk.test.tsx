@@ -511,7 +511,7 @@ describe("the answers a talk reads", () => {
       close: () => act(async () => root.unmount()),
     };
   }
-  const reply = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+  const reply = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
 
   const user = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
 

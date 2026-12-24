@@ -160,7 +160,7 @@ export function profileRefusalKey(code: string | undefined): string {
 
 const FORM_FIELDS = ["name", "account", "program", "env"] as const;
 
-/** What the screen says for a node's refusal, in its own words (`profile_reason`). */
+/** What the screen says for a node's refusal, in its own words. */
 const REASON_KEYS: Record<NonNullable<AgentProfileAnswer["reason"]>, string> = {
   kind_unknown: "agentProfiles.refuse.kindUnknown",
   profiles_full: "agentProfiles.refuse.profilesFull",
