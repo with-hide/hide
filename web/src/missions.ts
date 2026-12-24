@@ -15,7 +15,7 @@ import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, nodeRepo, resultLine, waitCard, waitCardWords } from "./missionLine";
-import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
+import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHalt, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
 export function missionOf(rest: SnapshotRest | null | undefined, id: string): Mission | null {
@@ -232,6 +232,11 @@ export function missionDelay(mission: Pick<Mission, "status"> & Partial<Pick<Mis
   return missionOpen(mission) ? (mission.delay ?? null) : null;
 }
 
+/** Whether the operator stopped the whole mission and has not gone on: its pill, its row, its chips and its bot thread say stopped, from the core's one state (`MissionView::halt`). Once the Conductor has the words that change the plan, it is running again. */
+export function missionHalted(mission: { halt?: Pick<MissionHalt, "stage"> | null }): boolean {
+  return mission.halt != null && mission.halt.stage.at !== "planning";
+}
+
 /** Whether an open mission waits on the operator's decision: its chips keep their progress and add `!` in the decision colour (needs-you-cleanup D-02). */
 /** Whether a question is about node `key`: the node it stopped or one of the others it names (`Question::names`). */
 export function questionNames(question: { node: string | null; nodes?: string[] } | null | undefined, key: string): boolean {
@@ -385,6 +390,7 @@ export function missionTone(mission: MissionBrief, listed: boolean): CellTone {
  * stalled.
  */
 export function missionStalled(mission: MissionBrief): boolean {
+  if (missionHalted(mission)) return true;
   const cells = missionCells(mission);
   return cells.includes("stopped") && !cells.includes("working");
 }

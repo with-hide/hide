@@ -4,7 +4,7 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { planNowLine } from "../plans";
 import type { TFunction } from "i18next";
-import { attentionReasonText, cardLine, escalationWhy, holdReason, missionOpen, missionPulls, missionResultCounts, nodeRepo, pullKey, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
+import { attentionReasonText, cardLine, escalationWhy, holdReason, missionHalted, missionOpen, missionPulls, missionResultCounts, nodeRepo, pullKey, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
 import { useWorkerEscalation } from "../missionWorkers";
 import type { Mission, MissionAttentionTo, MissionNode, MissionSkip } from "../snapshot";
 import { formatElapsed, useElapsed } from "./elapsed";
@@ -100,7 +100,7 @@ function OpenRows({ mission, onSelect }: { mission: Mission; onSelect: (key: str
   return (
     <>
       {going.length > 0 ? (
-        <SummaryRow name={t("mission.summary.working", { count: going.length })} field="working">
+        <SummaryRow name={t(missionHalted(mission) ? "mission.halt.summary" : "mission.summary.working", { count: going.length })} field="working">
           {going.map(({ node, words }) => {
             const line = words ? `${words.who} · ${words.why}` : (cardLine(mission, node, node.plan ? planNowLine(node.plan, t) : null, t)?.text ?? t(stageWord(node)));
             return (

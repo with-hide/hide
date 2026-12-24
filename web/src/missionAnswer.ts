@@ -81,7 +81,7 @@ export function answerView(mission: AnswerSource, device: string | null, pressed
 }
 
 /** What a waiting answer says it waits for; a wait that ends on its own, and an older core's, keep the plain `차례 기다림`. */
-const HOLD_WORD: Record<MissionAnswerHold, MessageKey> = {
+export const HOLD_WORD: Record<MissionAnswerHold, MessageKey> = {
   working: "mission.banner.hold.working",
   typing: "mission.banner.hold.typing",
   recent: "mission.banner.hold.recent",

@@ -64,7 +64,7 @@ export type {
   MissionAnswerState, MissionAttention, MissionAttentionReason, MissionAttentionTo, MissionBlocked,
   MissionBriefSnapshot, MissionCheckRule, MissionChecker, MissionCriterion, MissionCriterionKind,
   MissionCriterionState, MissionDelivery, MissionEvent, MissionEventKind, MissionEventsSnapshot, MissionFixReason,
-  MissionGate, MissionGateState, MissionGateVia, MissionGateWhen, MissionHeldCellReason, MissionHeldLetters,
+  MissionGate, MissionGateState, MissionGateVia, MissionGateWhen, MissionHalt, MissionHaltPlan, MissionHeldCellReason, MissionHeldLetters,
   MissionHeldNode, MissionHideAction, MissionHideMark, MissionIssue, MissionLanding, MissionLandingAction,
   MissionLettersHeldFor, MissionMapFlow, MissionMergeBy, MissionMergeStep, MissionNetParent, MissionNode,
   MissionNodeKind, MissionNodeLaunch, MissionNodeMerge, MissionNodePr, MissionNodePreset, MissionNodeRepo,
@@ -211,6 +211,8 @@ export type MissionNodeBrief =
 /** What those rules read of a mission, and so what the phone receives of one. */
 export type MissionBrief<N extends MissionNodeBrief = MissionNodeBrief> =
   & Older<Pick<Mission, "id" | "status" | "decision" | "answer" | "answer_failed" | "landing_order" | "created_at_unix_ms" | "closed_at_unix_ms" | "conductor_letters" | "safety_net" | "skipped_alone" | "question" | "asks">, "conductor_letters" | "safety_net" | "skipped_alone" | "asks">
+  /** The operator's stop, which the phone's frame does not carry yet: its steps come stopped (`PhoneNode::work`). */
+  & Pick<Mission, "halt">
   & { conductor: Pick<Mission["conductor"], "present">; nodes: N[] };
 
 /** The flow version this build draws; the core keeps the same number (`FIRST_RUN_VERSION`). */

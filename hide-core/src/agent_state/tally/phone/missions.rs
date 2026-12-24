@@ -724,6 +724,9 @@ struct MissionIn {
     closed_at_unix_ms: Option<u64>,
     #[serde(default)]
     stale: bool,
+    /// Whether the operator stopped the whole mission (`MissionView::halt`).
+    #[serde(default)]
+    halt: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -1361,6 +1364,7 @@ fn phone_mission(
         present: mission.conductor.present,
         takes_answers: mission.conductor.takes_answers,
     };
+    let halted = mission.halt.is_some();
     let mut pictures_room = MISSION_PICTURES;
     let nodes = mission
         .nodes
@@ -1420,7 +1424,20 @@ fn phone_mission(
                 stage: source.stage,
                 attention: source.attention,
                 landing: source.landing,
-                agent_runtime: source.agent_runtime,
+                // A step a stopped mission rests is told as one nothing works
+                // until it is woken, beside its stopped work: a phone from
+                // before the stop then draws the step stopped, and the
+                // mission's row with a still mark and no step at work.
+                agent_runtime: if halted
+                    && source
+                        .work
+                        .as_ref()
+                        .is_some_and(|work| work.state == "stopped")
+                {
+                    Some("asleep".to_owned())
+                } else {
+                    source.agent_runtime
+                },
                 work: source.work,
                 worked_at_unix_ms: source.worked_at_unix_ms.or(source.started_at_unix_ms),
                 worker_agent: source.worker.map(|worker| worker.agent),
@@ -3210,5 +3227,30 @@ mod tests {
                 .skip(1)
                 .all(|node| node.pictures.is_empty())
         );
+    }
+
+    /// A phone from before the operator's stop reads a stopped mission's
+    /// frame by the rules it has (`liveNodes`, `nodePace`,
+    /// `web/src/missions.ts`): a step no one moves, drawn stopped, and never
+    /// one at work.
+    #[test]
+    fn a_stopped_missions_resting_step_reads_as_one_no_one_works() {
+        let step = |halted: bool, work: &str| {
+            let mut value = mission(
+                "mission-1",
+                1,
+                "running",
+                vec![node("a", json!({"work": {"state": work}}))],
+            );
+            if halted {
+                value["halt"] = json!({"key": 1, "since_unix_ms": 1,
+                    "stage": {"at": "stopped"}, "moving": []});
+            }
+            let node = projected(&rest(vec![value], json!({}))).items[0].nodes[0].clone();
+            (node.agent_runtime.unwrap(), node.work.unwrap().state)
+        };
+        assert_eq!(step(true, "stopped"), ("asleep".into(), "stopped".into()));
+        assert_eq!(step(true, "working"), ("running".into(), "working".into()));
+        assert_eq!(step(false, "stopped"), ("running".into(), "stopped".into()));
     }
 }

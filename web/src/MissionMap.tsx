@@ -30,6 +30,7 @@ import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, T
 import { issueName } from "./components/mission-issues";
 import { MissionMapCanvas } from "./MissionMapCanvas";
 import { MissionNodePanel } from "./MissionNodePanel";
+import { HaltBox, HaltButton } from "./MissionHalt";
 import { MissionTurn } from "./MissionTurn";
 import { markWord, MissionNumber, useMissionDeviceName, useNodeRun } from "./missionParts";
 import { branchLine, lineNode, resultLine, waitCard } from "./missionLine";
@@ -49,6 +50,7 @@ import {
   gateWaitedLong,
   openAttention,
   hideWords,
+  missionHalted,
   missionHeadCells,
   missionCounts,
   missionEventsOf,
@@ -126,6 +128,8 @@ function MissionBody({ mission, actions }: { mission: Mission; actions: Actions 
     mission.nodes.map((one) => one.key),
     "[data-mission-node], [data-node-satellites], [data-node-session]",
   );
+  // This window's own press stopped it, so its box takes the keyboard.
+  const [stopped, setStopped] = useState(false);
   const node = selected ? mission.nodes.find((candidate) => candidate.key === selected)! : null;
   // A thread's answer line pressed asks for the node its question was about (mission-149): picked once, then spent.
   const asked = useUiStore((s) => (s.missionPick?.mission === mission.id ? s.missionPick.node : null));
@@ -142,12 +146,20 @@ function MissionBody({ mission, actions }: { mission: Mission; actions: Actions 
       scrollData={{ "data-mission-scroll": "true" }}
       onKeyDown={onKeyDown}
     >
-      <Head mission={mission} actions={actions} />
+      <Head
+        mission={mission} actions={actions}
+        onStop={() => {
+          setStopped(true);
+          actions.haltMission(mission.id);
+        }}
+      />
       {/* A finished mission leads with what it left (B20); its report's line follows, then its Conductor. */}
       {!open ? <ResultTiles mission={mission} /> : null}
       {!open ? <PullList mission={mission} onSelect={select} /> : null}
       {mission.report && !open ? <ReportLine mission={mission} /> : null}
       <ConductorRow mission={mission} actions={actions} />
+      {/* Keyed by the stop, so the box of a new one starts empty. */}
+      <HaltBox key={mission.halt ? "halt" : "none"} mission={mission} actions={actions} focus={stopped} />
       <MissionTurn mission={mission} device={device} actions={actions} onSelect={select} />
       <GatePlan mission={mission} onSelect={select} />
       {device ? <p className="px-md pb-xs text-caption text-muted-foreground" data-mission-stale-note="true">{t("mission.stale", { device })}</p> : null}
@@ -234,7 +246,7 @@ function GatePlan({ mission, onSelect }: { mission: Mission; onSelect: (key: str
  * device that does not answer stops the running time, so no number moves
  * without the record (B35).
  */
-function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
+function Head({ mission, actions, onStop }: { mission: Mission; actions: Actions; onStop: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const running = useElapsed(mission.status !== "done" && mission.status !== "cancelled" && !mission.stale ? mission.started_at_unix_ms : null);
@@ -248,7 +260,11 @@ function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-xs px-md py-sm text-body" data-mission-summary="true">
       <MissionNumber mission={mission} className="text-caption" />
-      {held ? (
+      {missionHalted(mission) ? (
+        <WorkPill tone={PILL_TONE.quiet} data-mission-pill="halted">
+          {t("mission.pill.halted")}
+        </WorkPill>
+      ) : held ? (
         <WorkPill tone={PILL_TONE.quiet} data-mission-pill="held">
           <HeldMark />
           {held}
@@ -287,6 +303,7 @@ function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
             {t("mission.reopen")}
           </Button>
         ) : null}
+        <HaltButton mission={mission} onStop={onStop} />
         <MissionMore mission={mission} actions={actions} />
       </span>
     </div>
@@ -353,6 +370,8 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
   const pace = nodePace(mission, node);
   const doingLine = doing?.state === "waiting" || doing?.state === "asleep" ? nodeWorkWords(doing, t) : null;
   const stopLine = useStopWords(doing);
+  // Under the operator's stop the head says why nothing moves, so its cards say only since when.
+  const quietStop = mission.halt != null && doing?.state === "stopped" && !doing.cause;
   const wait = nodeWait(node);
   const waitLine = useWaitWords(wait);
   // A worker's person's turn is the step's waiting reason, a key and what and where (PRD ask-human D-18, B25); the Conductor's row carries Done.
@@ -397,7 +416,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
     look, word, yours, pace, failed, gate, mergeDue, issues,
     run: worker && run ? { agent: worker.agent, model: worker.model, profile: run.profile, mark: run.mark, from: run.from } : null,
     took,
-    doing: doingLine ? { text: doingLine, state: doing!.state, stopped: false } : stopLine ? { text: stopLine.why, full: stopLine.full, state: doing!.state, stopped: true } : null,
+    doing: doingLine ? { text: doingLine, state: doing!.state, stopped: false } : stopLine && !quietStop ? { text: stopLine.why, full: stopLine.full, state: doing!.state, stopped: true } : null,
     wait: wait && waitLine ? { wait, words: waitLine } : null,
     human: humanLine,
     reason: null,
