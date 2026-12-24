@@ -1,7 +1,7 @@
 // A thread of a bot as a page over its conversation (contract B5; drawings 14-3 and 14-4; PRD Hide Bot 2 B36, B37, B40, B46, B49):
 // the message it started from as a quote, who opened it, its messages and a box to reply (`BotTalk`). Back returns where it was
 // opened from, the conversation where it was read. Its head's second line draws what its sessions made as the core decided it on
-// its row (`made`): `뷰 N`, which opens the thread's 볼 것 as an agent's detail lists and opens its own (`LooksList`, `LookScreen`),
+// its row (`made`): `볼 것 N`, which opens the thread's 볼 것 as an agent's detail lists and opens its own (`LooksList`, `LookScreen`),
 // the missions and the pull requests, which open their phone pages; `작업공간 ↗` and `파일` stay off, as a session opens nothing
 // on the phone (B40). A new thread not sent yet (`BotStart`) is the same page with its quote and its box alone.
 
@@ -58,7 +58,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const made = row?.made;
   const looksUp = usePhone((s) => s.threadLooks?.thread === thread);
   // While its 볼 것 is up, a View its sessions opened, closed or looked at moves the row, and a connection that came back
-  // may have missed it: the list is read again then, and only then, as `뷰 N` asked for the first read.
+  // may have missed it: the list is read again then, and only then, as `볼 것 N` asked for the first read.
   const viewsKey = `${connected}|${(made?.outputs ?? []).map((output) => `${output.id}:${Number(output.seen)}`).join(" ")}`;
   const askedKey = useRef<string | null>(null);
   useEffect(() => {
@@ -148,7 +148,7 @@ export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversat
 }
 
 /**
- * What the thread's sessions made, as the core decided it, under the head's title in the pane head's order (`MadeParts`): `뷰 N`
+ * What the thread's sessions made, as the core decided it, under the head's title in the pane head's order (`MadeParts`): `볼 것 N`
  * with the 볼 것 mark, the desktop's face in the phone's chip, opening the thread's 볼 것; each mission the phone holds as the
  * desktop's chip (`MissionChipOf`) and the pull requests its PR list holds as the desktop's PR mark (`AgentPrMark`), at the phone's
  * size as the replies draw them, opening their pages. What the phone does not hold is not drawn, as it opens nothing.
@@ -158,7 +158,7 @@ function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMa
   const notices = usePhone((s) => s.notices ?? NO_NOTICES);
   const prs = usePhone((s) => s.prs?.items ?? null);
   const views = made.outputs ?? [];
-  const unseen = views.some((output) => !output.seen);
+  const unseen = views.filter((output) => !output.seen).length;
   const held = useMemo(() => (made.missions ?? []).flatMap((id) => missions?.find((one) => one.id === id) ?? []), [made.missions, missions]);
   const pulls = useMemo(() => (made.pulls ?? []).filter((pull) => prs?.some((pr) => pr.url === pull.url)), [made.pulls, prs]);
   const openPull = (pull: SessionPull) => {
@@ -169,7 +169,7 @@ function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMa
   return (
     <MadeParts
       views={views.length > 0 ? (
-        <LooksChip count={views.length} unseen={unseen} onPress={() => openThreadLooks(thread)} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} />
+        <LooksChip unseen={unseen} onPress={() => openThreadLooks(thread)} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} />
       ) : null}
       work={held.map((mission) => <MissionChipOf key={mission.id} mission={mission} listed={missionListed(notices, mission.id)} lines={1} size="phone" onOpen={openMission} />)}
       pr={pulls.length > 0 ? <AgentPrMark agent={null} pulls={pulls} size="phone" onOpen={openPull} /> : null}

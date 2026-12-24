@@ -213,7 +213,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         {detail ? (
           <AgentLine agent={agent ?? null} state={!sleep}>
             {agent && !sleep ? <DetailChildrenChip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
-            {hasLooks ? <LooksChip count={detail.looks!.rows.length} unseen={unseen > 0} on={tab === "looks"} onPress={() => setTab("looks")} data-phone-view="looks" data-state={tab === "looks" ? "active" : "inactive"} /> : null}
+            {hasLooks ? <LooksChip unseen={unseen} on={tab === "looks"} onPress={() => setTab("looks")} data-phone-view="looks" data-state={tab === "looks" ? "active" : "inactive"} /> : null}
             <DetailLinks agentKey={detail.key} />
           </AgentLine>
         ) : null}

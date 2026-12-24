@@ -5,7 +5,7 @@ import type { LookRow, PhoneItem } from "./protocol";
 
 /**
  * The Views under each reply, by its item, oldest opened first: the first reply that ended at or after the View was opened. One opened
- * since the last reply stands under none yet (the tray and `뷰 N` hold it), nor does one from before the page's first item while
+ * since the last reply stands under none yet (the tray and `볼 것 N` hold it), nor does one from before the page's first item while
  * older ones are left to read (`older`), whose reply is not here.
  */
 export function looksByReply(items: readonly PhoneItem[], rows: readonly LookRow[], older: boolean): Map<number, LookRow[]> {
