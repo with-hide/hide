@@ -6,8 +6,8 @@
 
 import type { ReactNode } from "react";
 import { ArrowUpIcon, ChevronDownIcon, Loader2Icon } from "lucide-react";
-import { AgentLogo } from "../components/agent-logo";
-import { DefaultWords, agentItemName, itemLeftWord } from "../components/agent-picker";
+import { AgentMark } from "../AgentMark";
+import { AgentItemLabel, DefaultWords, agentItemName, itemLeftWord } from "../components/agent-picker";
 import { useMinuteClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
@@ -15,7 +15,7 @@ import { defaultEffort, defaultModel, modelLabel, type ProviderKind } from "../a
 import { itemName } from "../agentProfiles";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { START_KINDS, startAccount, type StartAccount, type StartChoice, type StartSelection } from "./start";
+import { START_KINDS, startAccount, type StartChoice, type StartSelection } from "./start";
 import { usePhone } from "./store";
 
 /** A word of the sheet's lines that opens a choice: a quiet press as tall as a finger, its name cut to one line. */
@@ -80,12 +80,12 @@ function AgentChoice({ selection, choice, disabled, onChange, name }: { selectio
   const usage = usePhone((s) => s.usage);
   const now = useMinuteClock();
   const { kind, model, effort, efforts, catalog } = selection;
-  // An agent as its row says it: with the profile a start here runs with, where the machine lists any.
-  const nameOf = (id: string, label: string, account: StartAccount | null) => (account ? itemName(t, agentItemName(id as ProviderKind, true), account.profile) : label);
+  // An agent as the desktop's menu says it: with the profile a start here runs with, where the machine lists any.
   const agents = START_KINDS.map((row) => {
     const account = startAccount(selection.target, row.id, usage, now);
-    return { id: row.id, name: nameOf(row.id, row.label, account), trailing: account ? itemLeftWord(t, account.left) : undefined };
+    return { id: row.id, label: account ? agentItemName(row.id, true) : row.label, profile: account?.profile ?? null, trailing: account ? itemLeftWord(t, account.left) : undefined };
   });
+  const chosen = agents.find((row) => row.id === kind);
   const listed = catalog?.state === "ready" ? catalog.models : [];
   // A remembered model the list does not have stays the one sent, so it is listed too.
   const models = model !== null && !listed.includes(model) ? [...listed, model] : listed;
@@ -99,14 +99,14 @@ function AgentChoice({ selection, choice, disabled, onChange, name }: { selectio
     <div className="-ml-xs flex min-w-0 flex-1 flex-wrap items-center">
       <ChoiceMenu
         mark={`${name}-kind`}
-        label={agents.find((row) => row.id === kind)?.name ?? kind}
+        label={chosen ? itemName(t, chosen.label, chosen.profile) : kind}
         value={kind}
         disabled={disabled}
         className="shrink-0"
-        rows={agents.map((row) => ({ id: row.id, trailing: row.trailing, children: <><AgentLogo agent={row.id} /><span className="min-w-0 truncate">{row.name}</span></> }))}
+        rows={agents.map((row) => ({ id: row.id, trailing: row.trailing, children: <AgentItemLabel kind={row.id} label={row.label} profile={row.profile} className="min-w-0 truncate" /> }))}
         onPick={(id) => onChange({ ...choice, kind: id as ProviderKind, model: undefined, effort: undefined })}
       >
-        <AgentLogo agent={kind} />
+        <AgentMark kind={kind} profile={chosen?.profile ?? null} className="size-(--size-icon-lg)" />
       </ChoiceMenu>
       {catalog ? (
         <ChoiceMenu
