@@ -13,7 +13,7 @@ use crate::delivery::Actor;
 use crate::delivery::doorbell::{Hold, Patience};
 use crate::delivery::ledger::Ledger;
 use crate::engine::fake::FakeEngine;
-use crate::mission_halt::{HaltStage, SETTLE_MS};
+use crate::mission_halt::{HaltStage, QUEUED_WAIT_MS, SETTLE_MS};
 use crate::missions::{Mission, NodeStatus};
 use crate::runtime::mission_halt::{HaltMoving, HaltPlan, HaltStageView, HaltView};
 use crate::runtime::missions::{AnswerHold, AnswerState, NodeWork};
@@ -718,7 +718,7 @@ fn only_a_question_of_the_turn_that_took_the_words_holds_the_rest() {
         next_millisecond(); // the turn begins later than the typing
         team.becomes(CONDUCTOR, "working");
         team.tick(0);
-        let HaltStage::Planning { since_unix_ms } = team.halt().stage else {
+        let HaltStage::Planning { since_unix_ms, .. } = team.halt().stage else {
             panic!("the turn took the words");
         };
         team.becomes(CONDUCTOR, "done");
@@ -782,17 +782,34 @@ fn typed_words_no_turn_takes_go_again_on_the_operators_press() {
     assert_eq!(team.restart().view().unwrap().unsent, view.unsent);
 }
 
-/// Words `지금 보내기` put into a turn of the Conductor's: they are not
-/// called unconfirmed while that turn runs, and count as its when its own
-/// prompt hook says it has them; the rest go on once that turn, or one that
-/// takes them from its queue, ends.
+/// Words `지금 보내기` put into a turn of the Conductor's are not called
+/// unconfirmed while that turn runs, and are the Conductor's once its own
+/// prompt hook says it has them. The rest go on when the turn that took them
+/// ends: that one, if a tool of it ended since, else the turn they wait for
+/// in the agent's own queue, however late its Stop hooks let it begin.
 #[test]
-fn words_typed_into_a_running_turn_are_taken_in_it() {
+fn words_typed_into_a_running_turn_hold_the_rest_until_a_turn_took_them() {
     use crate::delivery::typed::RECORD_WAIT_MS;
-    for prompted in [true, false] {
+    let turn = |team: &mut Team, status: &'static str| {
+        next_millisecond(); // each move comes later than the one before
+        team.becomes(CONDUCTOR, status);
+        let now = crate::runtime::memory::now_ms();
+        let observation = team.runtime.delivery_observations.get_mut(CONDUCTOR);
+        observation.unwrap().turn_moved(now);
+        team.tick(0);
+    };
+    let digest = |text: &str| hide_agent_hooks::delivery::prompt_digest(text);
+    let conductor = actor(CONDUCTOR);
+    for (prompted, tool, begins) in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+        (true, false, false),
+    ] {
+        let case = format!("prompted {prompted}, tool {tool}, begins {begins}");
         let mut team = Team::new(["idle"; 4]);
         team.stop();
-        team.becomes(CONDUCTOR, "working");
+        turn(&mut team, "working");
         team.go_on("Only the token table");
         next_millisecond(); // the typing comes later than the turn's start
         let line = team.words_typed();
@@ -800,34 +817,40 @@ fn words_typed_into_a_running_turn_are_taken_in_it() {
         let words = team.halt().telling().expect("still on their way");
         assert!(!words.unconfirmed, "its turn runs");
         if prompted {
-            let digest = |text: &str| hide_agent_hooks::delivery::prompt_digest(text);
-            let conductor = actor(CONDUCTOR);
-            team.runtime
-                .halt_words_prompted(&conductor, &digest("Only the token table"));
-            assert!(team.halt().telling().is_some(), "another prompt");
-            team.runtime
-                .halt_words_prompted(&actor(TABLE), &digest(&line));
-            assert!(team.halt().telling().is_some(), "another agent's");
+            for (agent, prompt) in [
+                (&conductor, "Only the token table"),
+                (&actor(TABLE), line.as_str()),
+            ] {
+                team.runtime.halt_words_prompted(agent, &digest(prompt));
+                assert!(team.halt().telling().is_some(), "{prompt}");
+            }
             team.runtime.halt_words_prompted(&conductor, &digest(&line));
-            assert!(team.halt().telling().is_none());
+            assert!(team.halt().telling().is_none(), "{case}");
         }
-        next_millisecond(); // the turn ends later than the typing
-        team.becomes(CONDUCTOR, "done");
-        let rested = crate::runtime::memory::now_ms();
-        team.runtime
-            .delivery_observations
-            .get_mut(CONDUCTOR)
-            .unwrap()
-            .turn_moved(rested);
-        team.tick(0);
-        assert!(team.mission().halt.is_some(), "a queued prompt may begin");
-        if prompted {
-            team.tick(SETTLE_MS + 1_000);
-            assert!(team.mission().halt.is_none(), "that turn took them");
-        } else {
+        if tool {
+            team.runtime.halt_words_absorbed(&conductor);
+        }
+        turn(&mut team, "done");
+        if !prompted {
             team.tick(RECORD_WAIT_MS + 1_000);
             assert!(team.halt().telling().unwrap().unconfirmed);
+            continue;
         }
+        assert_eq!(team.mission().halt.is_none(), tool, "{case}");
+        if tool {
+            continue;
+        }
+        team.tick(QUEUED_WAIT_MS - 10_000);
+        assert!(team.mission().halt.is_some(), "a slow Stop hook: {case}");
+        if begins {
+            turn(&mut team, "working");
+            team.tick(10 * QUEUED_WAIT_MS);
+            assert!(team.mission().halt.is_some(), "it changes the plan");
+            turn(&mut team, "done");
+        } else {
+            team.tick(QUEUED_WAIT_MS + 1_000);
+        }
+        assert!(team.mission().halt.is_none(), "{case}");
     }
 }
 

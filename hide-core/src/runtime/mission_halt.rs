@@ -40,7 +40,7 @@ use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
 use crate::labels::analysis::LabelEnd;
 use crate::mission_halt::{
-    Halt, HaltFailure, HaltStage, HaltedAgent, HaltedState, Next, SETTLE_MS, Seen, Step,
+    Halt, HaltFailure, HaltStage, HaltedAgent, HaltedState, Next, QUEUED_WAIT_MS, Seen, Step,
 };
 use crate::missions::{Answer, AnswerFailure, Mission, MissionStatus, NodeStatus};
 use crate::model::{InterfaceLanguage, SidebarAgentSnapshot, TurnEnd, TurnPhase, TurnWait};
@@ -719,7 +719,10 @@ impl Runtime {
         let Some(since_unix_ms) = halt.telling().map(|words| words.at_unix_ms) else {
             return false;
         };
-        halt.stage = HaltStage::Planning { since_unix_ms };
+        halt.stage = HaltStage::Planning {
+            since_unix_ms,
+            queued: false,
+        };
         self.missions.answers_held.remove(id);
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.words_taken", "mission": id,
@@ -730,21 +733,55 @@ impl Runtime {
     }
 
     /// The Conductor `actor`'s own prompt hook ran for a prompt of `digest`:
-    /// when that is the line with the operator's words, it has them, whether
-    /// a turn of its own takes them or the one that ran when they were typed.
+    /// when that is the line with the operator's words, it has them. Whether
+    /// a turn of their own takes them or the one that runs shows after
+    /// (`HaltStage::Planning::queued`).
     pub(super) fn halt_words_prompted(&mut self, actor: &Actor, digest: &str) {
-        let Some((id, key)) = self.missions.book.missions.iter().find_map(|mission| {
+        let Some((id, key, at)) = self.missions.book.missions.iter().find_map(|mission| {
             let words = mission.halt.as_ref()?.telling()?;
             (mission.conductor.actor.same_identity(actor)
                 && words_lines(&words.text)
                     .iter()
                     .any(|line| hide_agent_hooks::delivery::matches_prompt_digest(line, digest)))
-            .then(|| (mission.id.clone(), words.key))
+            .then(|| (mission.id.clone(), words.key, words.at_unix_ms))
         }) else {
             return;
         };
-        if self.halt_words_taken(&id, key) {
-            self.request_republish();
+        let runs = self.turn_runs(&actor.pane_id) && !self.turn_began_since(&actor.pane_id, at);
+        if !self.halt_words_taken(&id, key) {
+            return;
+        }
+        if runs {
+            self.halt_words_queued(&id, true);
+        }
+        self.request_republish();
+    }
+
+    /// A tool of `actor`'s running turn ended: the agent takes with its
+    /// result what was typed meanwhile, the operator's words among it.
+    pub(super) fn halt_words_absorbed(&mut self, actor: &Actor) {
+        let Some(id) = self.missions.book.missions.iter().find_map(|mission| {
+            let queued = matches!(
+                mission.halt.as_ref()?.stage,
+                HaltStage::Planning { queued: true, .. }
+            );
+            (queued && mission.conductor.actor.same_identity(actor)).then(|| mission.id.clone())
+        }) else {
+            return;
+        };
+        self.halt_words_queued(&id, false);
+    }
+
+    fn halt_words_queued(&mut self, id: &str, now_queued: bool) {
+        if let Some(HaltStage::Planning { queued, .. }) = self
+            .missions
+            .book
+            .get_mut(id)
+            .and_then(|mission| mission.halt.as_mut())
+            .map(|halt| &mut halt.stage)
+        {
+            *queued = now_queued;
+            self.save_missions();
         }
     }
 
@@ -826,6 +863,14 @@ impl Runtime {
         true
     }
 
+    /// Whether a turn of the agent in `pane` runs now.
+    pub(super) fn turn_runs(&self, pane: &str) -> bool {
+        self.delivery_observations
+            .get(pane)
+            .and_then(|observation| observation.projected)
+            .is_some_and(|turn| turn.phase == TurnPhase::Working)
+    }
+
     /// Whether the agent in `pane` took input into a turn since `at`: one
     /// Hide saw begin, or the last request of its session's own record.
     fn turn_began_since(&self, pane: &str, at: u64) -> bool {
@@ -842,15 +887,16 @@ impl Runtime {
             .any(|began| began >= at)
     }
 
-    /// Whether the turn of the agent in `pane` that ran at `at` ended since
-    /// and began no other within `SETTLE_MS`, as one that takes a prompt it
-    /// had queued would: it took what was typed into it at `at`.
-    fn turn_ended_after(&self, pane: &str, at: u64, now: u64) -> bool {
+    /// Whether the turn of the agent in `pane` that ran at `at` ended since,
+    /// having taken what was typed into it then: at once, or, with that
+    /// `queued` for a turn of its own, once none began in time.
+    fn turn_ended_after(&self, pane: &str, at: u64, queued: bool, now: u64) -> bool {
+        let wait = if queued { QUEUED_WAIT_MS } else { 0 };
         self.delivery_observations
             .get(pane)
             .and_then(|observation| observation.projected)
             .and_then(|turn| turn.rested_at_unix_ms)
-            .is_some_and(|rested| rested >= at && now.saturating_sub(rested) >= SETTLE_MS)
+            .is_some_and(|rested| rested >= at && now.saturating_sub(rested) >= wait)
     }
 
     /// The words did not reach the Conductor for `why`, with nothing typed:
@@ -882,16 +928,26 @@ impl Runtime {
             return;
         };
         halt.unsent = halt.untaken();
-        halt.stage = HaltStage::Planning { since_unix_ms: now };
+        halt.stage = HaltStage::Planning {
+            since_unix_ms: now,
+            queued: false,
+        };
         halt.failed = None;
         self.letter_wakes.touch();
         self.show_input_queue();
     }
 
-    /// What the plan of mission `mission`, going on with words since
-    /// `since`, waits on; none once the Conductor's turn that took them
+    /// What the plan of mission `mission`, going on with words, waits on;
+    /// none once the Conductor's turn that took them
     /// ended normally with nothing asked, when the rest go on.
-    fn halt_plan(&self, mission: &Mission, halt: &Halt, since: u64, now: u64) -> Option<HaltPlan> {
+    fn halt_plan(&self, mission: &Mission, halt: &Halt, now: u64) -> Option<HaltPlan> {
+        let HaltStage::Planning {
+            since_unix_ms: since,
+            queued,
+        } = halt.stage
+        else {
+            return None;
+        };
         if mission.end_asked_at_unix_ms.is_some() {
             return Some(HaltPlan::End);
         }
@@ -926,7 +982,7 @@ impl Runtime {
         // The turn the words, or the answer to what it asked, began, or the
         // one they came into.
         if !self.turn_began_since(&actor.pane_id, since)
-            && !self.turn_ended_after(&actor.pane_id, since, now)
+            && !self.turn_ended_after(&actor.pane_id, since, queued, now)
         {
             return Some(HaltPlan::Conductor);
         }
@@ -990,8 +1046,8 @@ impl Runtime {
         else {
             return false;
         };
-        if let HaltStage::Planning { since_unix_ms } = halt.stage
-            && self.halt_plan(mission, halt, since_unix_ms, now).is_none()
+        if matches!(halt.stage, HaltStage::Planning { .. })
+            && self.halt_plan(mission, halt, now).is_none()
         {
             self.end_halt(id, now, true);
             return true;
@@ -1300,9 +1356,9 @@ impl Runtime {
                     hold: hold.filter(|_| !thread && !typing && !words.unconfirmed),
                 }
             }
-            HaltStage::Planning { since_unix_ms } => HaltStageView::Planning {
+            HaltStage::Planning { .. } => HaltStageView::Planning {
                 waits_on: self
-                    .halt_plan(mission, halt, *since_unix_ms, super::memory::now_ms())
+                    .halt_plan(mission, halt, super::memory::now_ms())
                     .unwrap_or(HaltPlan::Conductor),
             },
         };

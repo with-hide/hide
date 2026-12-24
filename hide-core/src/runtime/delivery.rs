@@ -2970,6 +2970,9 @@ impl Runtime {
                     if !own {
                         return Err("session_mismatch".into());
                     }
+                    if *point == hide_node_link::panes::PullPoint::Tool {
+                        self.halt_words_absorbed(&actor);
+                    }
                 } else if own {
                     self.note_prompt_submitted(&actor.pane_id);
                     if let Some(digest) = prompt_digest {
@@ -6536,10 +6539,19 @@ pub(crate) mod tests {
             guard.interface_language(),
         );
         let context = authority(&conductor).context;
-        for (prompt, session, taken) in [
-            ("Only the token table", "hook-session", false),
-            (line.as_str(), "another-session", false),
-            (line.as_str(), "hook-session", true),
+        // A tool that ends after them says the running turn took them.
+        use hide_node_link::panes::PullPoint;
+        for (prompt, session, point, stands) in [
+            (
+                "Only the token table",
+                "hook-session",
+                PullPoint::Prompt,
+                None,
+            ),
+            (line.as_str(), "another-session", PullPoint::Prompt, None),
+            (line.as_str(), "hook-session", PullPoint::Prompt, Some(true)),
+            ("", "another-session", PullPoint::Tool, Some(true)),
+            ("", "hook-session", PullPoint::Tool, Some(false)),
         ] {
             drop(guard.prepare_delivery(
                 crate::node::TEST_NODE,
@@ -6549,16 +6561,19 @@ pub(crate) mod tests {
                 Command::Pull {
                     prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest(prompt)),
                     session: Some(session.into()),
-                    point: hide_node_link::panes::PullPoint::Prompt,
+                    point,
                     bundle: true,
                 },
             ));
             let stage = &guard.missions.book.missions[0].halt.as_ref().unwrap().stage;
-            assert_eq!(
-                matches!(stage, HaltStage::Planning { since_unix_ms: 5 }),
-                taken,
-                "{prompt} of {session}"
-            );
+            let queued = match stage {
+                HaltStage::Planning {
+                    since_unix_ms: 5,
+                    queued,
+                } => Some(*queued),
+                _ => None,
+            };
+            assert_eq!(queued, stands, "{prompt} of {session} at {point:?}");
         }
         drop(guard);
         drop(worker);

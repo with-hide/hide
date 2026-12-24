@@ -75,7 +75,14 @@ pub enum HaltStage {
     /// The Conductor has the words, or was asked to end the mission, and
     /// changes the plan; everyone else still rests until its turn ended
     /// normally with nothing asked.
-    Planning { since_unix_ms: u64 },
+    Planning {
+        since_unix_ms: u64,
+        /// The words went into a turn that ran and none of its tools ended
+        /// since, so the agent may keep them for a turn of their own: that
+        /// turn is owed. An agent takes what came meanwhile after a tool.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queued: bool,
+    },
 }
 
 impl Halt {
@@ -193,6 +200,11 @@ pub enum HaltFailure {
 /// writes its turn's end within a second or two of the key, and the screen
 /// is read within one more.
 pub(crate) const SETTLE_MS: u64 = 6_000;
+/// How long the turn the operator's words are owed (`Planning::queued`) may
+/// take to begin after the one they went into ended: the agent's own Stop
+/// hooks run in between. Past it the ended turn took them after all, its
+/// last tool having ended right before they came.
+pub(crate) const QUEUED_WAIT_MS: u64 = 60_000;
 /// How many times one press of the operator interrupts an agent: the first
 /// key of an agent with messages of its own waiting takes those back into
 /// its input and leaves the turn running, and the second ends it.

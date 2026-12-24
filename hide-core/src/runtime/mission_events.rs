@@ -1121,6 +1121,12 @@ impl Runtime {
             self.announce_missions();
             return;
         }
+        // An answer put into a running turn may wait for a turn of its own.
+        let runs = self
+            .missions
+            .book
+            .get(id)
+            .is_some_and(|mission| self.turn_runs(&mission.conductor.actor.pane_id));
         let Some(mission) = self.missions.book.get_mut(id) else {
             return;
         };
@@ -1146,10 +1152,13 @@ impl Runtime {
                 event.source = Some(AnswerSource::Banner);
                 settle_answered(mission, now);
                 // The turn this answer begins changes the plan now.
-                if let Some(crate::mission_halt::HaltStage::Planning { since_unix_ms }) =
-                    mission.halt.as_mut().map(|halt| &mut halt.stage)
+                if let Some(crate::mission_halt::HaltStage::Planning {
+                    since_unix_ms,
+                    queued,
+                }) = mission.halt.as_mut().map(|halt| &mut halt.stage)
                 {
                     *since_unix_ms = now;
+                    *queued = runs;
                 }
                 event
             }
