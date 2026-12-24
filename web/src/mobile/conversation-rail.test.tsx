@@ -76,10 +76,10 @@ it("draws one conversation on the phone with the desktop's messages, faces and a
   const expected = ["step down", "step up down", "new up down", "letter up down", "letter up down", "done up"];
   expect(rail(desk)).toEqual(expected);
   expect(rail(mobile)).toEqual(expected);
-  expect(heads(mobile)).toEqual(heads(desk));
-  expect(heads(mobile)).toHaveLength(2);
-  // The writers' faces are the desktop's: mine and the agent's logo.
-  expect(mobile.querySelectorAll("[data-my-face]")).toHaveLength(desk.querySelectorAll("[data-my-face]").length);
+  // Mine is a bubble at the right on the phone, as in a bot's conversation, with no face or name; the desktop's keeps both.
+  expect([heads(desk), heads(mobile)]).toEqual([["Me", "Claude Code"], ["Claude Code"]]);
+  const mine = (host: HTMLElement) => [host.querySelectorAll('[data-desk-message-mine] [data-desk-thread-words]').length, host.querySelectorAll("[data-my-face]").length];
+  expect([mine(desk), mine(mobile)]).toEqual([[0, 1], [1, 0]]);
   // The letters, the new session and the end are the rail's own nodes on both, never a band or a line of the phone's.
   for (const node of ['[data-rail-mark="letter"][data-conversation-letter]', '[data-rail-mark="new"][data-desk-hide-part="spawn"]', '[data-rail-mark="done"][data-conversation-end="done"]']) {
     expect(mobile.querySelectorAll(node).length, node).toBe(desk.querySelectorAll(node).length);

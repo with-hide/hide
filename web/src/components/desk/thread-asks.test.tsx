@@ -228,3 +228,35 @@ it("offers 답하기 on a question the box answers, and none on one answered whe
   await act(async () => buttons[0]!.click());
   expect(onAnswer).toHaveBeenCalledWith(ASK);
 });
+
+// Operator, 2026-12-24, on a phone: beside its words, its time and its presses a question had a third of the width and was cut.
+it("gives a question the phone's whole width under its presses, alone and unfolded, put away and gone alike, and leaves the desktop's one line", async () => {
+  const [onAnswer, onSet, onGo] = [vi.fn(), vi.fn(), vi.fn()];
+  const { element, root } = host();
+  const next: AskLine = { id: "missed-2-0", text: "다음 버전으로 넘겨도 될까요?", at_unix_ms: 2_000 };
+  const draw = (asks: AskLine[], tucked = false) => act(async () => root.render(<TooltipProvider><ThreadAsks tucked={tucked} asks={asks} onGo={onGo} onSet={onSet} onAnswer={onAnswer} gone={new Set([next.id])} views={null} running={null} /></TooltipProvider>));
+  const q = (place: string) => element.querySelector<HTMLElement>(place)!;
+  /** Whether the question stands on a floor of its own, under every press of its row. */
+  const floors = (id: string) => {
+    const row = q(`[data-desk-thread-ask-row="${id}"]`);
+    const words = row.querySelector<HTMLElement>("[data-desk-thread-ask-words]")!;
+    return words.parentElement === row && [...row.querySelectorAll("button")].every((press) => !!(press.compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING));
+  };
+  await draw([ASK]);
+  expect([floors(ASK.id), q("[data-desk-thread-ask-words]").className.includes("line-clamp-3")]).toEqual([true, true]);
+  await act(async () => q("[data-desk-thread-ask]").click());
+  await act(async () => q("[data-desk-thread-ask-answer]").click());
+  expect([onGo.mock.calls.length, onAnswer.mock.calls.length]).toEqual([1, 1]);
+
+  await draw([ASK, next]);
+  await act(async () => q("[data-desk-thread-asks-head]").click());
+  // Unfolded, the head does not say the first question a second time.
+  expect([floors(ASK.id), floors(next.id), q("[data-desk-thread-asks-head]").textContent]).toEqual([true, true, expect.not.stringContaining(ASK.text)]);
+  expect([q(`[data-desk-thread-ask="${next.id}"]`), q(`[data-desk-thread-ask-gone="${next.id}"]`)]).toEqual([null, expect.any(HTMLElement)]);
+  await act(async () => q(`[data-desk-thread-ask-dismiss="${ASK.id}"]`).click());
+  expect(onSet).toHaveBeenCalledWith(ASK.id, "dismissed");
+  expect([floors(ASK.id), q(`[data-desk-thread-ask-undo="${ASK.id}"]`)]).toEqual([true, expect.any(HTMLElement)]);
+
+  await draw([next], true);
+  expect(floors(next.id)).toBe(false);
+});

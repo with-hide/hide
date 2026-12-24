@@ -6,12 +6,10 @@
 // on the phone (B40). A new thread not sent yet (`BotStart`) is the same page with its quote and its box alone.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ViewsChipFace } from "../components/desk/output-shelf";
 import { OpeningWords, OriginQuote } from "../components/desk/origin-quote";
 import { MadeParts } from "../components/made-parts";
 import { MissionChipOf } from "../components/mission-chip";
 import { AgentPrMark } from "../components/pr-mark";
-import { Button } from "../components/ui/button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { missionListed } from "../notices";
 import type { SessionPull } from "../snapshot";
@@ -22,8 +20,7 @@ import { openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
 import { FindButton } from "./FindBar";
 import { PageHead } from "./layout";
-import { LooksList, LookScreen } from "./Looks";
-import { PhoneChip } from "./parts";
+import { LooksChip, LooksList, LookScreen } from "./Looks";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
 import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePhone } from "./store";
 import { automationOfThread } from "../autoCard";
@@ -150,9 +147,6 @@ export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversat
   );
 }
 
-/** `뷰 N` sits inside a press area of a touch target's height, as an agent's detail's chips do, so the row stays light. */
-const VIEWS_PRESS = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
-
 /**
  * What the thread's sessions made, as the core decided it, under the head's title in the pane head's order (`MadeParts`): `뷰 N`
  * with the 볼 것 mark, the desktop's face in the phone's chip, opening the thread's 볼 것; each mission the phone holds as the
@@ -160,7 +154,6 @@ const VIEWS_PRESS = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-non
  * size as the replies draw them, opening their pages. What the phone does not hold is not drawn, as it opens nothing.
  */
 function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMade }) {
-  const { t } = useInterfaceTranslation();
   const missions = usePhone((s) => s.missions);
   const notices = usePhone((s) => s.notices ?? NO_NOTICES);
   const prs = usePhone((s) => s.prs?.items ?? null);
@@ -176,11 +169,7 @@ function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMa
   return (
     <MadeParts
       views={views.length > 0 ? (
-        <Button variant="ghost" className={VIEWS_PRESS} aria-label={unseen ? `${t("desk.views.chip", { count: views.length })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count: views.length })} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} onClick={() => openThreadLooks(thread)}>
-          <PhoneChip className="text-subtle-foreground">
-            <ViewsChipFace count={views.length} unseen={unseen} icon="size-(--size-icon) shrink-0" />
-          </PhoneChip>
-        </Button>
+        <LooksChip count={views.length} unseen={unseen} onPress={() => openThreadLooks(thread)} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} />
       ) : null}
       work={held.map((mission) => <MissionChipOf key={mission.id} mission={mission} listed={missionListed(notices, mission.id)} lines={1} size="phone" onOpen={openMission} />)}
       pr={pulls.length > 0 ? <AgentPrMark agent={null} pulls={pulls} size="phone" onOpen={openPull} /> : null}

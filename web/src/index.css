@@ -157,6 +157,16 @@
   }
 }
 
+/* `확인할 것` unfolding over a bot's box on the phone, from its one line up to its height, the talk giving way with it. */
+@theme inline {
+  --animate-checks-unfold: checks-unfold calc(var(--motion-press-fade) * 1s) var(--ease-glide) 1;
+}
+@keyframes checks-unfold {
+  from {
+    max-height: 0;
+  }
+}
+
 /*
  * The small ask window's card opening from where Hide's face stood beside the pointer, its top left corner
  * (`FACE_OFFSET` in `desktop/static/pick.js`), each time it stops being folded.

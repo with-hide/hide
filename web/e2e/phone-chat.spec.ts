@@ -1,0 +1,211 @@
+// A session's conversation and a bot's as one chat app on the built phone page, against a fake computer behind the relay
+// (docs/ui-behavior/phone-app.md, The phone app; mission-184): the head in two lines with its switch, my words at the right in both,
+// the way back to the end, `확인할 것` on one line until it is pressed, and nothing that moves when the box is pressed or a message
+// comes while older ones are read.
+
+import { expect, type Locator, type Page } from "@playwright/test";
+import { pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { screenshot } from "./wire";
+
+const PHONE = { width: 393, height: 852 };
+test.use({ viewport: PHONE, deviceScaleFactor: 2, locale: "ko-KR", hasTouch: true, isMobile: true });
+
+/** Forty messages in turn, mine odd, which fill several screens. */
+const spoken = () => Array.from({ length: 40 }, (_, index) => ({
+  id: index + 1, who: index % 2 === 0 ? ("you" as const) : ("agent" as const), truncated: false, at_ms: Date.now() - (60 - index) * 60_000,
+  text: index % 2 === 0 ? `${index + 1}번째 부탁이에요.` : `${index + 1}번째 답이에요. 살펴보고 고친 다음 테스트까지 돌려 봤어요. 바뀐 동작은 없어요.`,
+}));
+
+const box = async (part: Locator) => (await part.boundingBox())!;
+const left = (scroller: Locator) => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+
+/** A finger pulls the conversation down by `by`, back to older messages: what the reader does, not a move of the page's own. */
+async function readUp(scroller: Locator, by: number) {
+  await scroller.evaluate((element, distance) => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -distance, bubbles: true }));
+    element.scrollTop -= distance;
+  }, by);
+  await expect.poll(() => left(scroller)).toBeGreaterThan(300);
+}
+
+/** The way back to the end shows once the end is out of sight, takes the reader there, and goes. */
+async function comesBack(page: Page, scroller: Locator) {
+  const down = page.locator("[data-thread-latest]");
+  await expect(down).toBeVisible();
+  const at = await box(down);
+  expect([at.width, at.height]).toEqual([44, 44]);
+  await down.tap();
+  await expect.poll(() => left(scroller)).toBeLessThanOrEqual(1);
+  await expect(down).toHaveCount(0);
+}
+
+test("a session's head is two lines with the conversation and the terminal at its right, and its talk reads as a chat (c1)", async ({ page, relay }) => {
+  relay.state.conductor = relay.state.missionAsk = true;
+  relay.state.spoken = spoken();
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+  const head = page.locator("[data-phone-detail] header");
+  const [title, line, back, talk, terminal] = [head.locator("[data-phone-head-title]"), head.locator("[data-phone-head-line]"), head.locator("[data-phone-back]"), head.locator('[data-phone-view="conversation"]'), head.locator('[data-phone-view="terminal"]')];
+  const middle = async (part: Locator) => { const at = await box(part); return at.y + at.height / 2; };
+  await expect(line.locator("[data-phone-detail-mission]")).toBeVisible();
+  for (const part of [back, talk, terminal]) expect(Math.abs((await middle(part)) - (await middle(title)))).toBeLessThan(4);
+  expect((await box(talk)).x).toBeGreaterThan((await box(title)).x + (await box(title)).width);
+  // Two lines and their room, half of what four floors took.
+  expect((await box(head)).height).toBeLessThan(90);
+  expect((await box(line)).height).toBeLessThan(28);
+  await screenshot(page, "phone-chat-session");
+
+  // My words stand at the right, 16 px from the edge, and the agent's at the left, as a bot's conversation has them.
+  const mine = await box(page.locator('[data-desk-message="me"] [data-desk-thread-words]').last());
+  const answer = await box(page.locator('[data-desk-message="agent"] [data-desk-thread-line="agent"]').last());
+  expect([Math.round(PHONE.width - mine.x - mine.width), mine.x > PHONE.width * 0.28, answer.x < 20]).toEqual([16, true, true]);
+
+  await terminal.tap();
+  await expect(page.locator("[data-phone-scrollback]")).toBeVisible();
+  await talk.tap();
+  await expect(page.locator("[data-phone-conversation]")).toBeVisible();
+});
+
+test("reading further up a session keeps its place as a message comes, and one press goes back to the end (c2)", async ({ page, relay }) => {
+  relay.state.spoken = spoken();
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+  const scroller = page.locator("[data-desk-thread-conversation]");
+  await expect(page.getByText("40번째 답이에요.")).toBeInViewport();
+  await expect(page.locator("[data-thread-latest]")).toHaveCount(0);
+  await readUp(scroller, 900);
+  await expect(page.locator("[data-thread-latest]")).toBeVisible();
+  const read = scroller.locator("[data-thread-row]").filter({ hasText: "번째 답이에요" }).nth(1);
+  const [words, before] = [await read.textContent(), await box(read)];
+  await relay.tell({ type: "conversation", device_id: "test-device", pane_id: "pane-one", state: "ok", mode: "append", before: null, messages: [{ id: 41, who: "agent", text: "41번째 답이에요. 방금 왔어요.", truncated: false, at_ms: Date.now() }] } as never);
+  await expect.poll(() => scroller.evaluate((element) => element.scrollHeight)).toBeGreaterThan(0);
+  await expect(page.locator("[data-phone-conversation]")).toHaveAttribute("data-phone-conversation", "41");
+  expect((await box(scroller.locator("[data-thread-row]").filter({ hasText: words! }))).y).toBeCloseTo(before.y, 0);
+  await screenshot(page, "phone-chat-reading-up");
+  await comesBack(page, scroller);
+  await expect(page.getByText("41번째 답이에요.")).toBeInViewport();
+});
+
+test("pressing a session's box moves nothing over it, and the last line stays in view above the keyboard (c2, c3)", async ({ page, relay }) => {
+  relay.state.spoken = spoken();
+  relay.state.tray = true;
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+  const [last, tray, field] = [page.getByText("40번째 답이에요."), page.locator("[data-phone-over-box] [data-desk-thread-asks]"), page.locator("[data-phone-reply]")];
+  await expect(tray).toBeVisible();
+  await expect(last).toBeInViewport();
+  const before = [await box(last), await box(tray)];
+  await field.tap();
+  await expect(field).toBeFocused();
+  expect([await box(last), await box(tray)]).toEqual(before);
+  await page.setViewportSize({ width: PHONE.width, height: 480 });
+  for (const part of [last, tray, field]) await expect(part).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeFocused();
+});
+
+test("a bot's 확인할 것 is one line until it is pressed, and neither it nor the box moves the talk under a finger (c2, c3)", async ({ page, relay }) => {
+  relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = relay.state.checks = true;
+  relay.state.interfaceLanguage = "ko";
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').tap();
+  const scroller = page.locator('[data-phone-bot-room="hide"] > div.overflow-auto');
+  const [last, checks, head, field] = [page.locator('[data-desk-message-hold="29"]').first(), page.locator("[data-desk-checks]"), page.locator("[data-desk-checks-head]"), page.locator('[data-phone-bot-input="bot:hide"]')];
+  await expect(last).toBeInViewport();
+  await expect(head).toContainText("확인할 것 4");
+  expect((await box(checks)).height).toBe(44);
+  await screenshot(page, "phone-chat-bot-folded");
+  const folded = [await box(last), await box(checks)];
+  await field.tap();
+  await expect(field).toBeFocused();
+  expect([await box(last), await box(checks)]).toEqual(folded);
+
+  // The talk goes with the list as it opens, its last line over it, and the box pressed again moves nothing.
+  await head.tap();
+  await expect(page.locator("[data-desk-check-question]")).toHaveText("다크 모드도 찍을까요?");
+  await page.waitForFunction(() => document.querySelector("[data-desk-checks-list]")!.getAnimations().length === 0);
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await screenshot(page, "phone-chat-bot-open");
+  const open = [await box(last), await box(checks)];
+  await field.tap();
+  expect([await box(last), await box(checks)]).toEqual(open);
+  expect(open[1]!.height).toBeLessThan(PHONE.height * 0.4);
+  await page.setViewportSize({ width: PHONE.width, height: 480 });
+  for (const part of [last, field]) await expect(part).toBeInViewport({ ratio: 1 });
+
+  await page.setViewportSize(PHONE);
+  await head.tap();
+  await expect(page.locator("[data-desk-checks-list]")).toHaveCount(0);
+  await readUp(scroller, 900);
+  await comesBack(page, scroller);
+  await expect(last).toBeInViewport();
+});
+
+const LONG = Array.from({ length: 6 }, (_, at) => `${at + 1}줄째 답이에요`).join("\n");
+
+// The keyboard and a long answer leave little: what stands over the box gives way first, and the talk keeps its last line in view.
+// Reviewed at 480 px with the list open, where two lines of an answer had left no talk at all.
+for (const width of [393, 360]) {
+  test(`at ${width} by 480 a long answer shrinks what stands over a bot's box, never the talk to nothing (c3)`, async ({ page, relay }) => {
+    relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = relay.state.checks = true;
+    relay.state.interfaceLanguage = "ko";
+    await page.setViewportSize({ width, height: PHONE.height });
+    await pairRelay(page, relay);
+    await page.locator('[data-phone-bot="hide"] button').tap();
+    const scroller = page.locator('[data-phone-bot-room="hide"] > div.overflow-auto');
+    const [last, checks, field, bar, write] = [page.locator('[data-desk-message-hold="29"] p, [data-desk-message-hold="29"] .cm-line').last(), page.locator("[data-desk-checks]"), page.locator('[data-phone-bot-input="bot:hide"]'), page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar]'), page.locator('[data-desk-check-act="write"]')];
+    await page.locator("[data-desk-checks-head]").tap();
+    await page.setViewportSize({ width, height: 480 });
+    for (const words of ["한 줄", LONG]) {
+      await field.fill(words);
+      await expect.poll(async () => (await box(scroller)).height).toBeGreaterThanOrEqual(140);
+      expect((await box(checks)).height).toBeGreaterThanOrEqual(44);
+      for (const part of [last, bar]) await expect(part).toBeInViewport({ ratio: 1 });
+    }
+    await screenshot(page, `phone-chat-480-long-${width}`);
+
+    // Answering a question puts it over the words under the same press's cursor, and the list goes back to its one line for them.
+    await field.fill("");
+    await write.scrollIntoViewIfNeeded();
+    await write.tap();
+    await expect(page.locator("[data-desk-checks-list]")).toHaveCount(0);
+    await expect(field).toBeFocused();
+    await field.fill(LONG);
+    for (const part of [last, bar]) await expect(part).toBeInViewport({ ratio: 1 });
+    await screenshot(page, `phone-chat-480-answering-${width}`);
+
+    // A reader further up stays where they read as the list opens, an answer starts and the words grow.
+    await field.fill("");
+    await page.locator("[data-desk-checks-head]").tap();
+    await readUp(scroller, 700);
+    const place = () => scroller.evaluate((element) => element.scrollTop);
+    const read = await place();
+    await write.scrollIntoViewIfNeeded();
+    await write.tap();
+    await field.fill(LONG);
+    expect(await place()).toBe(read);
+  });
+
+  test(`at ${width} by 480 a long answer to a session's or a thread's question keeps the last line and the box in view (c3)`, async ({ page, relay }) => {
+    relay.state.spoken = spoken();
+    relay.state.tray = relay.state.answer = true;
+    relay.state.bots = relay.state.botRoom = true;
+    await page.setViewportSize({ width, height: PHONE.height });
+    await pairRelay(page, relay);
+    await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+    await page.locator('[data-phone-view="conversation"]').tap();
+    const answer = page.locator("[data-desk-thread-ask-answer]");
+    const written = async (last: Locator, field: Locator, foot: Locator) => {
+      await page.setViewportSize({ width, height: 480 });
+      await answer.tap();
+      await expect(field).toBeFocused();
+      await field.fill(LONG);
+      for (const part of [last, foot]) await expect(part).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width, height: PHONE.height });
+    };
+    await written(page.getByText("40번째 답이에요."), page.locator("[data-phone-reply]"), page.locator("[data-phone-send]"));
+    await page.locator('[data-phone-back="true"]').tap();
+    await page.locator('[data-phone-bot="hide"] button').tap();
+    await page.locator('[data-phone-bot-room="hide"] [data-desk-line="42"] [data-desk-line-open]').tap();
+    await written(page.getByText("끝나면 여기 알려 드릴게요."), page.locator('[data-phone-bot-input="thread:42"]'), page.locator('[data-phone-bot-box="thread:42"] [data-desk-agent-bar]'));
+  });
+}
