@@ -138,7 +138,12 @@ test.describe("a mission's page", () => {
     // A keyboard put away and called back by a press on the field, which kept the cursor all along.
     await page.setViewportSize({ width: 360, height: 780 });
     await scroller.evaluate((element) => { element.scrollTop = 0; });
-    await field.tap();
+    // The press is over before the keyboard rises: Chromium tells of it after the finger's own events.
+    const pressed = await field.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("click", () => done(), { once: true })) }));
+    // Pressed where it stands: a locator's own press would scroll the page to it first.
+    const at = (await field.boundingBox())!;
+    await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+    await pressed.evaluate(({ done }) => done);
     await page.setViewportSize({ width: 360, height: 420 });
     await under();
     await seen().toBe(true);
