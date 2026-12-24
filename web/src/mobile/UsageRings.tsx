@@ -8,7 +8,7 @@ import { agentProductName } from "../agentAdapters";
 import { formatAgo, useClockText, useMinuteClock } from "../components/elapsed";
 import { GaugeRing } from "../components/gauge-ring";
 import { Button } from "../components/ui/button";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "../components/ui/sheet";
 import { USAGE_TEXT, UsageWindows } from "../components/usage-windows";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -48,11 +48,9 @@ export function UsageRings({ computers, grouped }: { computers: readonly UsageCo
           })}
         </Button>
       </SheetTrigger>
-      <SheetContent side="bottom" returnFocusTo={() => trigger.current} aria-describedby={undefined} className="phone-safe-bottom phone-sheet-list rounded-t-xl" data-phone-usage-sheet="true">
-        <SheetTitle className="px-xl pt-xl text-headline">{t("usage.title")}</SheetTitle>
-        <div className="flex min-h-0 flex-col overflow-y-auto px-xl pb-xl">
-          {read.map((computer) => <ComputerUsage key={computer.key} name={computer.name} agents={computer.agents} readAt={computer.readAt} now={now} grouped={grouped} />)}
-        </div>
+      <SheetContent side="bottom" returnFocusTo={() => trigger.current} aria-describedby={undefined} data-phone-usage-sheet="true">
+        <SheetHeader><SheetTitle>{t("usage.title")}</SheetTitle></SheetHeader>
+        {read.map((computer) => <ComputerUsage key={computer.key} name={computer.name} agents={computer.agents} readAt={computer.readAt} now={now} grouped={grouped} />)}
       </SheetContent>
     </Sheet>
   );
@@ -69,7 +67,7 @@ function useReadAgo(at: number | null): string | null {
 function ComputerUsage({ name, agents, readAt, now, grouped }: { name: string; agents: UsageAgent[]; readAt: number | null; now: number; grouped: boolean }) {
   const ago = useReadAgo(readAt);
   return (
-    <section className={cn("flex flex-col", grouped && "pt-lg")} data-phone-usage-computer={name}>
+    <section className={cn("flex flex-col", grouped && "[&+&]:pt-lg")} data-phone-usage-computer={name}>
       <p className={cn("flex min-w-0 items-baseline gap-xs pt-xs pb-md", grouped ? "text-subhead" : "text-body")}>
         <span className={cn("min-w-0 truncate", grouped ? "font-semibold text-foreground" : "text-muted-foreground")}>{headName(name)}</span>
         {ago ? <span className="shrink-0 text-body text-muted-foreground" data-phone-usage-read="true">· {ago}</span> : null}

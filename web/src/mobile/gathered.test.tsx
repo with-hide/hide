@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ListScreen } from "./App";
+import { ListScreen } from "./ListScreen";
 import { TabBar } from "./TabBar";
 import { forgetReadHosts, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
