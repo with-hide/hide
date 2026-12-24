@@ -179,8 +179,8 @@ pub struct LaunchFile {
     /// terminal again, and ends it only when it does not quit. No signal does
     /// that: Codex CLI 0.165.0 ended by SIGHUP, SIGINT or SIGTERM leaves every
     /// mode on (measured 2026-10-29), and a Windows prompt reads a bracketed
-    /// paste left on as keys (herdrdev/herdr#5371). Ctrl+D is never the key,
-    /// because a shell that already holds the terminal ends on it.
+    /// paste left on as keys. Ctrl+D is never the key, because a shell that
+    /// already holds the terminal ends on it.
     pub quit: OrFalse<QuitFile>,
     /// An agent that has reported no conversation yet can still sleep, waking
     /// as a new one in the same pane.
