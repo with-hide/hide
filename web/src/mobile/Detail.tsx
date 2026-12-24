@@ -257,7 +257,7 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   // Each chip sits inside a press area of a touch target's height, so a row of them stays light.
   const chip = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
   return (
-    <div className="flex min-w-0 shrink-0 flex-wrap gap-x-sm gap-y-lg" data-phone-detail-links="true">
+    <div className="flex max-w-full min-w-0 shrink-0 flex-wrap gap-x-sm gap-y-xl" data-phone-detail-links="true">
       {links.missions.map(({ mission, node, turn }) => {
         const { done, total } = progress(mission);
         return (
@@ -312,7 +312,8 @@ const HEAD_INSET = "ml-[calc(var(--size-touch-target)-var(--spacing-md)+var(--sp
 /**
  * The head's second line, the head's width: where the agent stands, the state's word in its mark's colour and how long ago it
  * changed (`state`, not while it sleeps, which the page says), its chips (`children`), then its project · branch, which gives way
- * first and is cut with `…`. Chips no line holds, on a small phone at a large text size, go to a line of their own.
+ * first and is cut with `…`. A chip takes no more height than the words, its press reaching past the line, so one that comes or goes
+ * moves nothing under the head; those the line cannot hold go on under it, as far apart as two presses are tall.
  */
 function AgentLine({ agent, state, children }: { agent: PhoneAgent | null; state: boolean; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
@@ -320,11 +321,10 @@ function AgentLine({ agent, state, children }: { agent: PhoneAgent | null; state
   // An agent asking the operator reads as their turn, not as the core's idle; one that waits for its children or for replies says so.
   const word = agent && state ? (waiting ?? (agent.mark === "turn" ? t("agents.mark.turn") : statusText(t, agent.status_code))) : null;
   return (
-    <div className={cn("-mt-xs flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs text-body text-muted-foreground", HEAD_INSET)} data-phone-head-line="" data-phone-status={word ?? undefined}>
+    <div className={cn("-mt-xs flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xl text-body text-muted-foreground [&_button]:-my-md", HEAD_INSET)} data-phone-head-line="" data-phone-status={word ?? undefined}>
       {agent && word ? <span className={cn("shrink-0", STATE_TONE[agent.mark])}>{word}</span> : null}
       {agent && word ? <Elapsed since={agentSince(agent)} className="shrink-0 font-mono" /> : null}
-      {/* No taller than the words beside them, so a chip that comes or goes moves nothing under the head. */}
-      <span className="-my-xs flex max-w-full flex-wrap items-center gap-x-sm gap-y-lg empty:hidden">{children}</span>
+      {children}
       {/* Where a few letters of it have no room it goes whole: they wrap under the empty first piece, out of the one line that shows. */}
       {agent ? (
         <span className="-my-xs flex h-(--size-control-sm) min-w-0 flex-1 basis-0 flex-wrap content-start overflow-hidden">
