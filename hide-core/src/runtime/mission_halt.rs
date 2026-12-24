@@ -713,7 +713,10 @@ impl Runtime {
         }) else {
             return false;
         };
-        let queued = self.turn_runs(pane) && !self.turn_began_since(pane, since_unix_ms);
+        // They went into a turn that ran then: it runs still, or came to
+        // rest since, before what shows that they arrived.
+        let queued = !self.turn_began_since(pane, since_unix_ms)
+            && (self.turn_runs(pane) || self.turn_rested_since(pane, since_unix_ms).is_some());
         let Some(halt) = self
             .missions
             .book
@@ -736,9 +739,8 @@ impl Runtime {
     }
 
     /// The Conductor `actor`'s own prompt hook ran for a prompt of `digest`:
-    /// when that is the line with the operator's words, it has them. Whether
-    /// a turn of their own takes them or the one that runs shows after
-    /// (`HaltStage::Planning::queued`).
+    /// when that is the line with the operator's words, it has them
+    /// (`halt_words_taken`).
     pub(super) fn halt_words_prompted(&mut self, actor: &Actor, digest: &str) {
         let Some((id, key)) = self.missions.book.missions.iter().find_map(|mission| {
             let words = mission.halt.as_ref()?.telling()?;
@@ -862,11 +864,17 @@ impl Runtime {
     /// what was `queued` into it once no turn of its own began in time.
     fn turn_ended_after(&self, pane: &str, at: u64, queued: bool, now: u64) -> bool {
         let wait = if queued { QUEUED_WAIT_MS } else { 0 };
+        self.turn_rested_since(pane, at)
+            .is_some_and(|rested| now.saturating_sub(rested) >= wait)
+    }
+
+    /// When the turn of the agent in `pane` came to rest, if at `at` or later.
+    fn turn_rested_since(&self, pane: &str, at: u64) -> Option<u64> {
         self.delivery_observations
             .get(pane)
             .and_then(|observation| observation.projected)
             .and_then(|turn| turn.rested_at_unix_ms)
-            .is_some_and(|rested| rested >= at && now.saturating_sub(rested) >= wait)
+            .filter(|rested| *rested >= at)
     }
 
     /// The words did not reach the Conductor for `why`, with nothing typed:
