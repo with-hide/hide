@@ -4090,9 +4090,7 @@ fn provider(kind: Option<&str>) -> Option<Agent> {
     let agent = Agent::from_kind(kind?)?;
     // History readers survive retirement from active launch and hook support.
     let adapter = agent.adapter();
-    adapter
-        .titles
-        .or(adapter.conversation)
+    adapter.titles.or(adapter.conversation)
 }
 
 /// The worker's one reader thread: reads run one at a time, in the order

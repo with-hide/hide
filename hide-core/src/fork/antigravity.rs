@@ -136,11 +136,7 @@ pub(super) fn fork_typed(
 /// into as before and logged. Bounded by `deadline` and
 /// `ERASE_LIMIT`.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code: agy redraws between erases
-fn clear_composer(
-    engine: &dyn Engine,
-    pane_id: &str,
-    deadline: Instant,
-) -> Result<(), String> {
+fn clear_composer(engine: &dyn Engine, pane_id: &str, deadline: Instant) -> Result<(), String> {
     use hide_agent_adapter::composer::Verdict;
     let composer = hide_agent_adapter::AgentId::Antigravity
         .adapter()
@@ -181,11 +177,7 @@ fn clear_composer(
             }
             Verdict::Holds => {
                 engine
-                    .send_keys(
-                        CONTROL_WAIT,
-                        pane_id,
-                        &["backspace"; ERASE_BATCH],
-                    )
+                    .send_keys(CONTROL_WAIT, pane_id, &["backspace"; ERASE_BATCH])
                     .map_err(failed("pane.send_keys"))?;
                 sent += ERASE_BATCH;
                 thread::sleep(FORK_POLL);

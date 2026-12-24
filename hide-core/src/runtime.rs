@@ -243,8 +243,7 @@ use crate::sidebar::{SessionSnapshotPayload, project_agents};
 use crate::{environment, files, live, persistence, session_sync, workspace};
 
 fn conversation_agent_kind(kind: &str) -> bool {
-    hide_session::Agent::from_kind(kind)
-        .is_some_and(|agent| agent.adapter().conversation.is_some())
+    hide_session::Agent::from_kind(kind).is_some_and(|agent| agent.adapter().conversation.is_some())
 }
 
 /// Which engine workspace each tab belongs to, from each workspace's tab order.

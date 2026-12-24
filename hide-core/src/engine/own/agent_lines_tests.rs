@@ -56,10 +56,13 @@ fn written() -> String {
                 let native =
                     crate::runtime::agent_choice::launch_arguments(kind, &choice, &permission);
                 let mut write = |command: &str, first: Vec<String>, last: Vec<String>| {
-                    let args = native
-                        .clone()
-                        .map(|native| [first, native, last].concat());
-                    lines(&mut out, kind, &format!("{command} {access} {chosen}"), args);
+                    let args = native.clone().map(|native| [first, native, last].concat());
+                    lines(
+                        &mut out,
+                        kind,
+                        &format!("{command} {access} {chosen}"),
+                        args,
+                    );
                 };
                 write("start", vec![], vec![]);
                 write(
@@ -110,10 +113,7 @@ fn values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
     let start = row.start.unwrap();
     let mut value = |name: &str, value: String| writeln!(out, "{kind} {name}: {value}").unwrap();
     value("efforts", format!("{:?}", row.efforts()));
-    value(
-        "full access options",
-        format!("{:?}", start.full_access),
-    );
+    value("full access options", format!("{:?}", start.full_access));
     for given in [&["--", "x"][..], &["-i", "x"], &["--prompt-interactive=x"]] {
         let words: Vec<String> = given.iter().map(|word| (*word).to_owned()).collect();
         value(
@@ -126,7 +126,10 @@ fn values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
         start.closes_pane_when_sleeping().to_string(),
     );
     value("quit key", format!("{:?}", start.quit.map(|quit| quit.key)));
-    value("quit again", format!("{:?}", start.quit.map(|quit| quit.again)));
+    value(
+        "quit again",
+        format!("{:?}", start.quit.map(|quit| quit.again)),
+    );
     value(
         "sleeps without a session",
         start.sleeps_without_session.to_string(),
@@ -135,10 +138,7 @@ fn values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
         "resume reports the session",
         start.resume_reports_session.to_string(),
     );
-    value(
-        "brief after session",
-        start.brief_after_session.to_string(),
-    );
+    value("brief after session", start.brief_after_session.to_string());
     value(
         "takes one paste, macos and windows",
         format!(
@@ -148,11 +148,10 @@ fn values(out: &mut String, row: &hide_agent_adapter::AgentAdapter) {
         ),
     );
     value("turn takes brief", start.turn_takes_brief.to_string());
-    value(
-        "prompt hook records",
-        start.prompt_hook_records.to_string(),
-    );
-    let switch = &hide_agent_adapter::definition::builtin(kind).unwrap().switch;
+    value("prompt hook records", start.prompt_hook_records.to_string());
+    let switch = &hide_agent_adapter::definition::builtin(kind)
+        .unwrap()
+        .switch;
     value("switch", format!("{switch:?}"));
     session_values(out, row);
 }

@@ -899,9 +899,7 @@ fn absolute(path: &str) -> HostResult<std::path::PathBuf> {
 
 /// The agents whose session files the core reads by path.
 static SESSION_FILE_AGENTS: std::sync::LazyLock<Vec<hide_session::Agent>> =
-    std::sync::LazyLock::new(|| {
-        hide_session::Agent::supported().collect()
-    });
+    std::sync::LazyLock::new(|| hide_session::Agent::supported().collect());
 
 /// The accounts this node reads sessions in: each agent's default account
 /// under its home and each profile's (`crate::profiles::session_accounts`).

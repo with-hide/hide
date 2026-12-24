@@ -95,9 +95,7 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
         can_start: row.start.is_some(),
         can_resume: row.start.is_some(),
         efforts: row.efforts(),
-        can_pick_model: row
-            .start
-            .is_some_and(|start| !start.model.is_empty()),
+        can_pick_model: row.start.is_some_and(|start| !start.model.is_empty()),
         program: row.executables[0],
         full_access: row.start.map(|start| start.full_access.options()),
         hook_kind: match row.hook {

@@ -315,7 +315,8 @@ impl SessionFormat {
     /// Whether the agent's records write one model call several times as it
     /// grows, so a later record of a call replaces what was counted for it.
     pub fn repeats_calls(self) -> bool {
-        self.adapter().usage.tokens == usage::Support::Supported(usage::TokenSource::ClaudeTranscript)
+        self.adapter().usage.tokens
+            == usage::Support::Supported(usage::TokenSource::ClaudeTranscript)
     }
     /// Whether Hide counts the agent's tokens from its records.
     pub const fn counts_usage(self) -> bool {
@@ -505,7 +506,6 @@ impl Launch {
     pub fn choice_arguments(&self, choice: &LaunchChoice) -> Result<Vec<String>, String> {
         self.arguments(choice.model.as_deref(), choice.effort.as_deref())
     }
-
 
     /// The launch arguments for a model and an effort, refused with the
     /// reason when either is not something this CLI declares.

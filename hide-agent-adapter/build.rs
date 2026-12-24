@@ -103,14 +103,21 @@ fn launch(
         None => "FullAccess::NotAsked".to_owned(),
     };
     let quit = match launch.quit.into_value() {
-        Some(quit) => format!("Some(Quit {{ key: {:?}, again: {:?} }})", quit.key, quit.again),
+        Some(quit) => format!(
+            "Some(Quit {{ key: {:?}, again: {:?} }})",
+            quit.key, quit.again
+        ),
         None => "None".to_owned(),
     };
     Ok(format!(
         "Some(Launch {{ model: &{:?}, effort: &{:?}, efforts: &{:?}, full_access: {full_access}, prompt: &{:?}, resume: &{resume:?}, fork: &{:?}, quit: {quit}, sleeps_without_session: {}, resume_reports_session: {}, brief_after_session: {}, turn_takes_brief: {}, prompt_hook_records: {}, one_paste: Systems::{:?} }})",
         launch.model,
         launch.effort,
-        if launch.effort.is_empty() { &[] } else { efforts },
+        if launch.effort.is_empty() {
+            &[]
+        } else {
+            efforts
+        },
         launch.prompt,
         launch.fork,
         launch.sleeps_without_session,
@@ -137,10 +144,8 @@ fn input(input: file::Input) -> String {
 /// form but for the reference's path.
 fn session(session: Option<file::Session>) -> String {
     match session {
-        Some(session) => format!("Some({session:?})").replace(
-            "proof_reference: ",
-            "proof_reference: ProofReference::",
-        ),
+        Some(session) => format!("Some({session:?})")
+            .replace("proof_reference: ", "proof_reference: ProofReference::"),
         None => "None".to_owned(),
     }
 }

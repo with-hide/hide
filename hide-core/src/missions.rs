@@ -3052,8 +3052,7 @@ pub(crate) fn check_worker(
     let Some(start) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
         return Err("agent_unknown".into());
     };
-    if model
-        .is_some_and(|model| start.model.is_empty() || !hide_agent_adapter::valid_model(model))
+    if model.is_some_and(|model| start.model.is_empty() || !hide_agent_adapter::valid_model(model))
     {
         return Err("model_invalid".into());
     }

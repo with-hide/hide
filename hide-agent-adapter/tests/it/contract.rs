@@ -270,8 +270,8 @@ fn absence_evidence_rejects_absolute_and_parent_paths_even_when_the_file_exists(
 /// declaration. An installed hook does not imply its output reaches the model.
 #[test]
 fn context_and_title_support_require_matching_routes_or_documented_absences() {
-    use hide_agent_adapter::usage::Support;
     use hide_agent_adapter::ContextRoute;
+    use hide_agent_adapter::usage::Support;
 
     let fixtures: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/support.json")).unwrap();

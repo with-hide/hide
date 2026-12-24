@@ -2590,7 +2590,7 @@ fn spawn(
             if hide_agent_adapter::adapter(kind)
                 .and_then(|row| row.start)
                 .is_some_and(|start| start.brief_after_session)
-             {
+            {
                 // Its session start drops an Enter typed during it
                 // (`[launch] brief_after_session`). Unseen within the wait,
                 // the brief goes in anyway and its record still judges it.

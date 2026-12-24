@@ -265,8 +265,8 @@ pub fn cost(day: &Daily, table: Option<&Table>, now: u64) -> Result<Cost, &'stat
     if day.totals.missing_cost_calls == 0 {
         return Ok(cost);
     }
-    let Some(provider) = hide_agent_adapter::adapter(&day.agent)
-        .and_then(|row| row.definition.price_provider)
+    let Some(provider) =
+        hide_agent_adapter::adapter(&day.agent).and_then(|row| row.definition.price_provider)
     else {
         cost.unpriced = day.totals.missing_cost_calls > 0;
         return Ok(cost);

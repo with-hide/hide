@@ -306,7 +306,11 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
         }
     };
     words("model", &launch.model, 1)?;
-    words("effort", &launch.effort, usize::from(!launch.effort.is_empty()))?;
+    words(
+        "effort",
+        &launch.effort,
+        usize::from(!launch.effort.is_empty()),
+    )?;
     if !launch.effort.is_empty() && efforts.is_empty() {
         return Err(format!("{name}: launch.effort needs efforts"));
     }
@@ -318,7 +322,9 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     }
     if let Some(access) = launch.full_access.value() {
         if access.is_empty() {
-            return Err(format!("{name}: launch.full_access is empty; false says none"));
+            return Err(format!(
+                "{name}: launch.full_access is empty; false says none"
+            ));
         }
         for option in access {
             words("full_access", option, 0)?;
@@ -1101,8 +1107,14 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         }
     }
     if let Some(efforts) = &file.efforts {
-        let taken = file.launch.as_ref().is_some_and(|launch| !launch.effort.is_empty())
-            || file.switch.as_ref().is_some_and(|switch| switch.effort.is_some());
+        let taken = file
+            .launch
+            .as_ref()
+            .is_some_and(|launch| !launch.effort.is_empty())
+            || file
+                .switch
+                .as_ref()
+                .is_some_and(|switch| switch.effort.is_some());
         check_efforts(name, efforts, taken)?;
     }
     let efforts = file.efforts.unwrap_or_default();
@@ -1121,7 +1133,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if let Some(provider) = &file.price_provider
         && !id_is_valid(provider)
     {
-        return Err(format!("{name}: price_provider {provider:?} is not a provider's id"));
+        return Err(format!(
+            "{name}: price_provider {provider:?} is not a provider's id"
+        ));
     }
     if origin == Origin::User && file.interrupt.is_some() {
         return Err(format!(
@@ -2155,7 +2169,8 @@ mod tests {
         const LAUNCH: &str = "[launch]\nmodel = [\"--model\", \"{}\"]\neffort = []\nfull_access = [[\"--yes\"]]\nprompt = [\"--\"]\nfork = [\"--fork\", \"{session}\"]\nquit = { key = \"ctrl+c\", again = \"again\" }\nsleeps_without_session = false\nresume_reports_session = true\nbrief_after_session = false\nturn_takes_brief = false\nprompt_hook_records = false\none_paste = \"every\"\n";
         const SESSION: &str = "[session]\njsonl = true\nturns = true\ntool_failures = true\nnative_proof = true\nproof_reference = \"id\"\nreports_path = false\n";
         let builtin = |rest: &str| {
-            let head = "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n";
+            let head =
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n";
             read("x.toml", &format!("{head}{rest}"), Origin::Builtin)
         };
         for whole in [LAUNCH, SESSION] {
@@ -2192,7 +2207,11 @@ mod tests {
             "title_command = \"/name\"\n",
             "price_provider = \"openai\"\n",
         ] {
-            let field = table.trim_start_matches('[').split([']', ' ']).next().unwrap();
+            let field = table
+                .trim_start_matches('[')
+                .split([']', ' '])
+                .next()
+                .unwrap();
             assert_eq!(
                 read(
                     "x.toml",
