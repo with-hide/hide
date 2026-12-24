@@ -141,10 +141,9 @@ impl Runtime {
     }
 
     /// Pin or Unpin on a session's row (with-hide/hide#3587): a root
-    /// session's pane stands first in its project, in the order pins were
-    /// made, on every screen and the phone. Pinning a pinned row keeps its
-    /// place; a delegated child is not pinned, since it stands under its
-    /// root.
+    /// session's pane stands first in its project in the sidebar, in the
+    /// order pins were made. Pinning a pinned row keeps its place; a
+    /// delegated child is not pinned, since it stands under its root.
     pub(super) fn set_session_pinned(&mut self, pane: &str, pinned: bool) -> bool {
         let pins = &self.snapshot.ui_state.pinned_sessions;
         if !pinned {
