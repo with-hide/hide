@@ -1,7 +1,9 @@
 //! One admitted creation through durable reserve, start and cancellation.
-//! The same bounded intent retains its request, placement and capacity while
-//! an answer is unknown. Resolution is caller driven, never a retry timer.
+//! The same bounded intent retains its request and placement while an answer
+//! is unknown, without holding a start admission slot past the start worker.
+//! Resolution is caller driven, never a retry timer.
 
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
@@ -10,7 +12,26 @@ use hide_node_link::holders::{HolderRequest, HolderReservation, HolderStart, Pan
 use super::{EngineError, OwnEngine, Shared, holder_error, starts};
 use crate::engine::Placement;
 
-pub(super) type Ticket = Arc<Intent>;
+/// Stored in `Shared::pending` while a creation is in flight or unresolved.
+/// Never owns a [`starts::Turn`], so an unresolved pane holds back only its
+/// own pane (with-hide/hide#3646) and never leaks a start slot (#4197).
+pub(super) type Pending = Arc<Intent>;
+
+/// An admitted creation carrying its active [`starts::Turn`]. Dropping the
+/// ticket when the start worker returns releases the start slot whatever the
+/// outcome, while `Pending` may stay in `Shared::pending` if unresolved.
+pub(super) struct Ticket {
+    intent: Arc<Intent>,
+    _turn: starts::Turn,
+}
+
+impl Deref for Ticket {
+    type Target = Intent;
+
+    fn deref(&self) -> &Self::Target {
+        &self.intent
+    }
+}
 
 pub(super) struct Intent {
     pub start: HolderStart,
@@ -19,7 +40,6 @@ pub(super) struct Intent {
     placement_done: Condvar,
     retiring: AtomicBool,
     reserved: OnceLock<HolderReservation>,
-    _turn: starts::Turn,
     placements: Vec<Arc<dyn Placement>>,
     parent: Option<String>,
     unresolved: Mutex<Unresolved>,
@@ -298,20 +318,36 @@ pub(super) fn run(
         && error.reply_unknown()
     {
         ticket.unresolve(error);
+        if ticket.state().drawn {
+            ticket.log_unresolved();
+        }
         return result;
     }
-    if result.is_err()
-        && !ticket.accepted()
-        && let Err(error) = cancel(holders, &ticket)
-    {
-        let error = EngineError::Unanswered(format!(
-            "the failed start's cancellation is unresolved: {error}"
-        ));
-        ticket.unresolve(&error);
-        return Err(error);
+    let Err(failed) = result else {
+        return retire(holders, &ticket, shared);
+    };
+    // No holder runs, whatever becomes of the record: a cancel that did not
+    // land (another program holds the record's file) or a retirement that did
+    // not answer is tried again as an unpublished creation's is
+    // ([`OwnEngine::resolve_unpublished`]), and the caller hears why the
+    // holder did not start rather than an unknown outcome.
+    let settled = if ticket.accepted() {
+        Ok(())
+    } else {
+        cancel(holders, &ticket)
+    };
+    match settled {
+        // One that does not answer is kept as unresolved by the call itself.
+        Ok(()) => drop(retire(holders, &ticket, shared)),
+        Err(error) => {
+            ticket.unresolve(&error);
+            ticket.state().drawn = false;
+            // The placement names a pane that never ran.
+            drop(ticket.withdraw());
+            ticket.log_unresolved();
+        }
     }
-    retire(holders, &ticket, shared)?;
-    result
+    Err(failed)
 }
 
 impl OwnEngine<'_> {
@@ -332,12 +368,8 @@ impl OwnEngine<'_> {
         place: bool,
         parent: Option<&str>,
     ) -> Result<Ticket, EngineError> {
-        let mut turn = self
-            .shared
-            .starts
-            .reserve()
-            .map_err(|error| self.held_back(error))?;
-        turn.enter().map_err(|error| self.held_back(error))?;
+        let mut turn = self.shared.starts.reserve()?;
+        turn.enter()?;
         let mut pending = self
             .shared
             .pending
@@ -351,14 +383,13 @@ impl OwnEngine<'_> {
         }
         // request() only issues a local number; it never sends or blocks.
         let request = self.shared.holders.request().map_err(holder_error)?;
-        let ticket = Arc::new(Intent {
+        let intent = Arc::new(Intent {
             start,
             request,
             state: Mutex::default(),
             placement_done: Condvar::new(),
             retiring: AtomicBool::new(false),
             reserved: OnceLock::new(),
-            _turn: turn,
             placements: if place {
                 self.gates
                     .iter()
@@ -371,9 +402,12 @@ impl OwnEngine<'_> {
             unresolved: Mutex::default(),
             resolving: AtomicBool::new(false),
         });
-        pending.insert(ticket.start.pane.clone(), Arc::clone(&ticket));
+        pending.insert(intent.start.pane.clone(), Arc::clone(&intent));
         drop(pending);
-        Ok(ticket)
+        Ok(Ticket {
+            intent,
+            _turn: turn,
+        })
     }
 
     pub(super) fn reserve_admitted(
@@ -418,17 +452,17 @@ impl OwnEngine<'_> {
     }
 
     pub(super) fn cancel_start(&self, ticket: Ticket) -> Result<(), EngineError> {
-        match cancel(&*self.shared.holders, &ticket) {
-            Ok(()) => retire(
-                &*self.shared.holders,
-                &ticket,
-                &Arc::downgrade(&self.shared),
-            ),
+        self.cancel_intent(&ticket.intent)
+    }
+
+    fn cancel_intent(&self, intent: &Intent) -> Result<(), EngineError> {
+        match cancel(&*self.shared.holders, intent) {
+            Ok(()) => retire(&*self.shared.holders, intent, &Arc::downgrade(&self.shared)),
             Err(error) => {
                 let error = EngineError::Unanswered(format!(
                     "the pane cancellation is unresolved: {error}"
                 ));
-                ticket.unresolve(&error);
+                intent.unresolve(&error);
                 Err(error)
             }
         }
@@ -454,64 +488,29 @@ impl OwnEngine<'_> {
             .values()
             .cloned()
             .collect();
-        for ticket in pending {
-            if ticket.unresolved().is_none()
-                || (!ticket.retiring.load(Ordering::Acquire) && ticket.state().drawn)
+        for intent in pending {
+            if intent.unresolved().is_none()
+                || (!intent.retiring.load(Ordering::Acquire) && intent.state().drawn)
             {
                 continue;
             }
             // Another caller is resolving it now.
-            if ticket.resolving.swap(true, Ordering::AcqRel) {
+            if intent.resolving.swap(true, Ordering::AcqRel) {
                 continue;
             }
-            let result = if ticket.retiring.load(Ordering::Acquire) {
+            let result = if intent.retiring.load(Ordering::Acquire) {
                 retire(
                     &*self.shared.holders,
-                    &ticket,
+                    &intent,
                     &Arc::downgrade(&self.shared),
                 )
             } else {
-                self.cancel_start(Arc::clone(&ticket))
+                self.cancel_intent(&intent)
             };
-            ticket.resolving.store(false, Ordering::Release);
+            intent.resolving.store(false, Ordering::Release);
             if result.is_err() {
-                ticket.log_unresolved();
+                intent.log_unresolved();
             }
-        }
-    }
-
-    /// `error`, an admission's refusal, naming the panes whose creation's
-    /// unknown outcome holds their places. What the node said of each goes
-    /// to the log (`engine.creation_unresolved`), not into the refusal.
-    fn held_back(&self, error: EngineError) -> EngineError {
-        let EngineError::Refused { code, message } = error else {
-            return error;
-        };
-        let held: Vec<Ticket> = self
-            .shared
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .filter(|ticket| ticket.unresolved().is_some())
-            .cloned()
-            .collect();
-        if held.is_empty() {
-            return EngineError::Refused { code, message };
-        }
-        let panes: Vec<&str> = held
-            .iter()
-            .map(|ticket| {
-                ticket.log_unresolved();
-                ticket.start.pane.as_str()
-            })
-            .collect();
-        EngineError::Refused {
-            code,
-            message: format!(
-                "{message}; the starts of {} have not been confirmed ended",
-                panes.join(", ")
-            ),
         }
     }
 
@@ -556,9 +555,9 @@ impl OwnEngine<'_> {
             })
             .cloned()
             .collect();
-        for ticket in pending {
-            if ticket.claim_cancel(true) {
-                self.cancel_start(ticket)?;
+        for intent in pending {
+            if intent.claim_cancel(true) {
+                self.cancel_intent(&intent)?;
             }
         }
         Ok(())

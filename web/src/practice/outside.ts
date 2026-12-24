@@ -19,14 +19,13 @@ function reporting<T extends object>(target: T, path: string, report: Report): T
     get(object, name, receiver) {
       const value: unknown = Reflect.get(object, name, receiver);
       if (typeof name !== "string") return value;
-      if (typeof value === "function") {
-        return (...args: unknown[]) => {
-          // A subscription (`onStatus`, `onWindowChrome`) listens and sends nothing out.
-          if (!name.startsWith("on")) report("host", `${path}${name}`);
-          return (value as (...rest: unknown[]) => unknown).apply(object, args);
-        };
-      }
-      return value !== null && typeof value === "object" ? reporting(value, `${path}${name}.`, report) : value;
+      return value !== null && (typeof value === "object" || typeof value === "function") ? reporting(value, `${path}${name}.`, report) : value;
+    },
+    apply(call, self, args) {
+      const name = path.slice(0, -1);
+      // A subscription (`onStatus`, `onWindowChrome`) listens and sends nothing out.
+      if (!name.split(".").at(-1)!.startsWith("on")) report("host", name);
+      return Reflect.apply(call as (...rest: unknown[]) => unknown, self, args);
     },
   });
 }

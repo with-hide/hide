@@ -1,7 +1,6 @@
 import { emptyScope } from "../test/legacyAgentScope";
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { wireWords } from "../test/wireWords";
 import tokensText from "../../design/tokens.json?raw";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import {
@@ -33,7 +32,8 @@ import {
   unstoredDeviceDrafts,
 } from "./settings";
 import { redact } from "./redact";
-import type { Device, DeviceHost, DeviceProblem, Kit, KitComponent, KitProblem, RemoteStatus } from "./snapshot";
+import type { Device, DeviceHost, DeviceProblem, Kit, KitComponent, KitProblem, KitWhy, RemoteStatus } from "./snapshot";
+import { blankDevice, blankRemoteStatus } from "./blankRows";
 
 // The English strings are what the sheet shipped with; the rules read the same under them.
 const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
@@ -51,7 +51,7 @@ const hostLine = (host: DeviceHost | undefined) => hostLineIn(host, t);
 const kitPartLine = (part: KitComponent) => kitPartLineIn(part, t);
 const kitPartText = (part: Pick<KitComponent, "state" | "why">) => kitPartTextIn(part, t);
 
-const device = (patch: Partial<Device>): Device => ({ agent_scope: emptyScope(),
+const device = (patch: Partial<Device>): Device => ({ ...blankDevice(), agent_scope: emptyScope(),
   id: "studio",
   label: "Studio",
   kind: "remote",
@@ -65,7 +65,7 @@ const device = (patch: Partial<Device>): Device => ({ agent_scope: emptyScope(),
 
 describe("where settings live and what a device reported", () => {
   it("says one state at a time, and one plain reason only while the device is not connected (operator review 2026-11-23)", () => {
-    const connecting: RemoteStatus = { target_id: "studio", state: "connecting", message: null };
+    const connecting: RemoteStatus = { target_id: "studio", state: "connecting", message: null, session: null, files: { root_path: null, state: "", entries: [], message: null, generation: 0 }, catalog: { state: "unavailable", refused: [] } };
     // An attempt that stopped on a reason reads as not connected, though the link still says it is trying.
     const stopped = device({ problem: "unsupported", message: "This Hide build has no helper for this device's system." });
     expect(deviceLine(stopped, connecting).text).toBe("not connected");
@@ -83,10 +83,10 @@ describe("where settings live and what a device reported", () => {
   });
 
   it("draws every ssh failure as one of three states: sign in, the server key, or cannot connect (operator decision 2026-10-30)", () => {
-    const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")) as { device_problem: DeviceProblem[] };
-    const headlines = new Set(contract.device_problem.map((problem) => deviceProblemLine(problem, "studio")?.headline));
+    const problems = wireWords<DeviceProblem>("DeviceProblem");
+    const headlines = new Set(problems.map((problem) => deviceProblemLine(problem, "studio")?.headline));
     expect(headlines).toEqual(new Set(["Sign-in needed", "Sign-in refused", "Server key changed", "Couldn't connect"]));
-    expect(contract.device_problem.filter(retrySignsIn)).toEqual(["sign_in_needed", "sign_in_refused"]);
+    expect(problems.filter(retrySignsIn).sort()).toEqual(["sign_in_needed", "sign_in_refused"]);
     expect(deviceProblemLine("host_key_changed", "studio")).toEqual({ headline: "Server key changed", note: null, command: "ssh studio" });
     // ssh's last line is said under it, so the state adds no sentence of its own.
     expect(deviceProblemLine("cannot_connect", "studio")).toEqual({ headline: "Couldn't connect", note: null, command: null });
@@ -196,7 +196,7 @@ describe("settings rules", () => {
 
   it("tells pending, failed and connected devices apart and offers Retry only when it is a new attempt", () => {
     expect(deviceLine(device({ state: "ready" }), undefined).tone).toBe("ok");
-    const waiting = { target_id: "studio", state: "not_connected", message: null };
+    const waiting = { ...blankRemoteStatus(), target_id: "studio", state: "not_connected", message: null };
     expect(deviceLine(device({}), waiting).tone).toBe("pending");
     expect(canRetryDevice(device({}), waiting)).toBe(false);
     const failed = { ...waiting, state: "unreachable" };
@@ -208,7 +208,7 @@ describe("settings rules", () => {
 
   it("reads an attempt that ended as not connected, with Retry, as the core and hide device list do", () => {
     // A link not connected is waited on only while an attempt runs: the helper's link is being made, or it is made and the session has not answered.
-    const waiting = { target_id: "studio", state: "not_connected", message: null };
+    const waiting = { ...blankRemoteStatus(), target_id: "studio", state: "not_connected", message: null };
     const host = (state: DeviceHost["state"]): DeviceHost => ({ consent: "granted", helper_root: null, cli_dir: null, contract: 1, bound_identity: null, granted_at_unix_ms: null, state, message: null, platform: null, helper_path: null });
     expect(deviceState(device({ host: host("connecting") }), waiting).state).toBe("connecting");
     expect(deviceState(device({ host: host("ready") }), waiting).state).toBe("connecting");
@@ -221,8 +221,8 @@ describe("settings rules", () => {
   });
 
   it("words the terminal engine's connection from the core's state", () => {
-    expect(engineLine({ state: "socket_missing" })).toEqual({ text: "The terminal engine is not running.", tone: "warn" });
-    expect(engineLine({ state: "connected" }).text).toBe("Connected");
+    expect(engineLine({ state: "socket_missing", message: null })).toEqual({ text: "The terminal engine is not running.", tone: "warn" });
+    expect(engineLine({ state: "connected", message: null }).text).toBe("Connected");
     expect(engineLine(undefined).text).toBe("unavailable");
   });
 
@@ -242,7 +242,7 @@ describe("settings rules", () => {
         idle_secs: 600,
       },
       connection: "live",
-      engine: { state: "connected", received_version: "0.9.1" },
+      engine: { state: "connected", message: null },
       environment: [],
       diagnostics: [{ kind: "ws.url", message: `opened #token=${token} with key=abc123`, occurred_at: 0 }],
       lastError: { kind: "provider.failed", message: 'ghp_Q9zR2wK7mN5pT8vS3uX6yL4gH1jV0qB {"password":"q7Z"} someone@example.invalid' },
@@ -310,7 +310,7 @@ describe("unstoredDeviceDrafts (S5.5 B26, B44)", () => {
 
 describe("the install kit rows (PRD device-parity B7, B8, B27)", () => {
   const part = (id: KitComponent["id"], state: KitComponent["state"]): KitComponent => ({ id, label: id, state, why: null, location: null, repairs: false });
-  const kit = (problems: KitProblem[], unavailable: Kit["unavailable"] = null) => ({ unavailable, busy: false, components: [], agents: [], offers_reinstall: problems.length > 0, problems, shares_account_with: null });
+  const kit = (problems: KitProblem[], unavailable: Kit["unavailable"] = null) => ({ unavailable, busy: false, components: [], agents: [], offers_reinstall: problems.length > 0, problems, shares_account_with: null, refused: null, checking: false, check_failed: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, profiles: null, store: null, store_new_session: [] });
 
   it("words each part's state", () => {
     expect(kitPartLine(part("coordination_retirement", "removed"))).toEqual({ text: "Removed", tone: "warn" });
@@ -318,16 +318,16 @@ describe("the install kit rows (PRD device-parity B7, B8, B27)", () => {
   });
 
   it("mentions only what the core says Reinstall repairs, and a part that is not on the machine says so once", () => {
-    const withReason = (id: KitComponent["id"], state: KitComponent["state"], cause: string): KitComponent => ({ ...part(id, state), why: { cause } });
+    const withReason = (id: KitComponent["id"], state: KitComponent["state"], cause: KitWhy["cause"]): KitComponent => ({ ...part(id, state), why: { cause } });
     expect(kitProblems(kit([]))).toEqual([]);
-    const broken = [{ label: "Codex hook", state: "failed" as const, why: { cause: "unreadable" } }, { label: "Grok hook", state: "removed" as const }];
+    const broken = [{ label: "Codex hook", state: "failed" as const, why: { cause: "unreadable" as const } }, { label: "Grok hook", state: "removed" as const, why: null }];
     expect(kitProblems(kit(broken)).map((problem) => problem.label)).toEqual(["Codex hook", "Grok hook"]);
     expect(kitProblems(kit(broken, "standalone"))).toEqual([]);
     expect(kitPartText(withReason("codex_hook", "absent", "agent_absent"))).toBe("Not on this machine");
     expect(kitPartText(withReason("codex_hook", "failed", "unreadable"))).toBe("Failed: Hide could not read what is there.");
     expect(kitPartText({ state: "outdated", why: { cause: "other_build", value: "/opt/hide/bin/hide-agent-hooks" } })).toBe("Outdated: It runs another Hide build: /opt/hide/bin/hide-agent-hooks");
     // A cause a newer helper named, or one sent without the value its sentence needs, leaves the state alone.
-    expect(kitPartText({ state: "failed", why: { cause: "from_a_newer_helper" } })).toBe("Failed");
+    expect(kitPartText({ state: "failed", why: { cause: "from_a_newer_helper" as never } })).toBe("Failed");
     expect(kitPartText({ state: "outdated", why: { cause: "other_build" } })).toBe("Outdated");
   });
 

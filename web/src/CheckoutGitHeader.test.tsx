@@ -24,8 +24,8 @@ it("removes retained upstream claims offline, restores them live, and names the 
   await clientI18n.changeLanguage("en");
   const header: CheckoutGitHeader = { state: "fresh", reason: null, ci: null, facts: {
     head_sha: "a".repeat(40), subject: "Fixture", commit_unix_seconds: 1,
-    changed_files: 5, conflicts: 2, upstream: "origin/main", upstream_state: "tracked", ahead: 3, behind: 1, last_fetch_unix_ms: 1,
-  } };
+    changed_files: 5, conflicts: 2, upstream: "origin/main", upstream_state: "tracked", ahead: 3, behind: 1, last_fetch_unix_ms: 1, recent_commits: [], incoming_commits: [], unpushed_commits: [],
+  }, observed: null, recent_ci: [], remote: null, commit_links: [], commit_pages: false, catch_up: null };
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -52,7 +52,7 @@ it("removes retained upstream claims offline, restores them live, and names the 
 const sha = (character: string) => character.repeat(40);
 
 function facts(overrides: Partial<NonNullable<CheckoutGitHeader["facts"]>>): NonNullable<CheckoutGitHeader["facts"]> {
-  return { head_sha: sha("a"), subject: "Local work", commit_unix_seconds: 1, changed_files: 0, conflicts: 0, upstream: "origin/main", upstream_state: "tracked", ahead: 0, behind: 0, last_fetch_unix_ms: 5, ...overrides };
+  return { head_sha: sha("a"), subject: "Local work", commit_unix_seconds: 1, changed_files: 0, conflicts: 0, upstream: "origin/main", upstream_state: "tracked", ahead: 0, behind: 0, last_fetch_unix_ms: 5, recent_commits: [], incoming_commits: [], unpushed_commits: [], ...overrides };
 }
 
 async function render(node: React.ReactNode) {
@@ -68,7 +68,7 @@ async function render(node: React.ReactNode) {
 it("opens the upstream detail at 0/0 and says when the remote was checked, dimming a failing fetch", async () => {
   useShellStore.setState({ connection: "live" });
   const now = Date.now();
-  const header: CheckoutGitHeader = { state: "fresh", reason: null, ci: null, facts: facts({}), remote: { auto: true, observed: null } };
+  const header: CheckoutGitHeader = { state: "fresh", reason: null, ci: null, facts: facts({}), remote: { auto: true, observed: null }, observed: null, recent_ci: [], commit_links: [], commit_pages: false, catch_up: null };
   const { container, root } = await render(<CheckoutUpstream header={header} onCatchUp={vi.fn()} />);
   try {
     const detail = container.querySelector<HTMLButtonElement>("[data-checkout-upstream]")!;
@@ -106,7 +106,7 @@ it("lists commits not pulled above local ones and opens a pushed commit's GitHub
     }),
     remote: { auto: true, observed: { freshness: "fresh", read_at_unix_ms: Date.now() } },
     commit_links: [sha("b"), sha("c")].map((commit) => ({ sha: commit, url: `https://github.com/example/fixture/commit/${commit}` })),
-    commit_pages: true,
+    commit_pages: true, observed: null, catch_up: null,
   };
   useShellStore.setState({ connection: "live", rest: { workspace_view: { ...view, git: header } } as never });
   const openBrowser = vi.fn();
@@ -135,7 +135,7 @@ it("keeps the last CI answer and ↑↓ counts dimmed with their age when a read
   const view = { device_id: "device", path: "/repo" } as WorkspaceView;
   const failed = { freshness: "failed" as const, read_at_unix_ms: Date.now() - 6 * 60_000 };
   const ci = { sha: sha("a"), state: "passing" as const, observed: failed, url: `https://github.com/example/fixture/commit/${sha("a")}` };
-  const header: CheckoutGitHeader = { state: "fresh", reason: null, ci, recent_ci: [ci], facts: facts({ behind: 2 }), observed: { freshness: "fresh", read_at_unix_ms: Date.now() } };
+  const header: CheckoutGitHeader = { state: "fresh", reason: null, ci, recent_ci: [ci], facts: facts({ behind: 2 }), observed: { freshness: "fresh", read_at_unix_ms: Date.now() }, remote: null, commit_links: [], commit_pages: false, catch_up: null };
   useShellStore.setState({ connection: "live", rest: { workspace_view: { ...view, git: header } } as never });
   const { container, root } = await render(<CheckoutCommit header={header} view={view} actions={{} as Actions} title time={false} />);
   try {
@@ -164,7 +164,7 @@ it("keeps the last CI answer and ↑↓ counts dimmed with their age when a read
 it("offers 받기 only with nothing to send, says why not when both sides have commits, and shows a run and its refusal", async () => {
   useShellStore.setState({ connection: "live" });
   const onCatchUp = vi.fn();
-  const header: CheckoutGitHeader = { state: "fresh", reason: null, ci: null, facts: facts({ behind: 59 }), remote: { auto: true, observed: null } };
+  const header: CheckoutGitHeader = { state: "fresh", reason: null, ci: null, facts: facts({ behind: 59 }), remote: { auto: true, observed: null }, observed: null, recent_ci: [], commit_links: [], commit_pages: false, catch_up: null };
   const { container, root } = await render(<CheckoutUpstream header={header} onCatchUp={onCatchUp} />);
   const open = async (next: CheckoutGitHeader) => {
     await act(async () => root.render(<TooltipProvider><CheckoutUpstream header={next} onCatchUp={onCatchUp} /></TooltipProvider>));

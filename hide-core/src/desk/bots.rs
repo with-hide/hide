@@ -134,8 +134,21 @@ pub(crate) struct Bot {
     pub project: Option<BotProject>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
+    /// How it answers (`답변 스타일`, mission-181): the operator's own words,
+    /// added to the default its sessions are told and winning where they
+    /// differ; empty is the default alone, as a book an older Hide wrote
+    /// reads. Only this bot is told it, never another or the `@` menu.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answer_style: String,
     #[serde(default)]
     pub memory: bool,
+    /// How many times bots may call each other in a talk that starts in its
+    /// room (PRD bot-to-bot-talk 3, 봇 설정), 0 to
+    /// [`TALK_LIMIT_MAX`](crate::desk::thread_store::talk::TALK_LIMIT_MAX);
+    /// none is the default, so a book an older Hide wrote reads as it, and
+    /// an older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk_limit: Option<u8>,
     #[serde(default)]
     pub at_ms: u64,
     /// Its delete started and has not finished: its threads, Memory and
@@ -166,6 +179,22 @@ impl Bot {
         self.id == DEFAULT_BOT
     }
 
+    /// Its count of calls between bots in a talk of its room (PRD
+    /// bot-to-bot-talk 3): its own, else the default.
+    pub(crate) fn talk_limit(&self) -> u8 {
+        self.talk_limit
+            .unwrap_or(crate::desk::thread_store::talk::TALK_LIMIT_DEFAULT)
+    }
+
+    /// Its role as another bot and the `@` menu read it: its words' first
+    /// sentence (PRD bot-to-bot-talk 3).
+    pub(crate) fn role(&self) -> Option<String> {
+        crate::desk::thread_store::talk::role_line(
+            &self.words,
+            crate::desk::thread_store::talk::ROLE_CHARS,
+        )
+    }
+
     /// Its face as every screen draws it: the one picked, else its name's.
     pub(crate) fn face(&self) -> DeskBotLook {
         self.look
@@ -178,6 +207,7 @@ impl Bot {
             Some(self.id.as_str()),
             Some(self.name.as_str()),
             Some(self.words.as_str()),
+            Some(self.answer_style.as_str()),
             self.model.as_deref(),
             self.effort.as_deref(),
             self.profile.as_deref(),
@@ -460,7 +490,9 @@ impl BotList {
                 selection: DeskSelection::default(),
                 project: None,
                 words: String::new(),
+                answer_style: String::new(),
                 memory: false,
+                talk_limit: None,
                 at_ms: 0,
                 deleting: false,
                 threads: Vec::new(),
@@ -495,7 +527,7 @@ impl BotList {
     /// a bot an older or newer build named or one a delete has not reached,
     /// is the default bot's, so a thread is never left without a room.
     pub(crate) fn owner<'a>(&'a self, bot: Option<&'a str>) -> &'a str {
-        bot.filter(|bot| self.get(bot).is_some())
+        bot.filter(|bot| self.get(bot).is_some() || crate::desk::thread_store::away::is_away(bot))
             .unwrap_or(DEFAULT_BOT)
     }
 
@@ -544,8 +576,10 @@ impl BotList {
                     bot.id.clone()
                 };
             }
-            if bot.words.len() > DESK_BOT_WORDS_BYTES {
-                bot.words = crate::desk::cut_text(&bot.words, DESK_BOT_WORDS_BYTES);
+            for words in [&mut bot.words, &mut bot.answer_style] {
+                if words.len() > DESK_BOT_WORDS_BYTES {
+                    *words = crate::desk::cut_text(words, DESK_BOT_WORDS_BYTES);
+                }
             }
         }
         let mut live = 0;

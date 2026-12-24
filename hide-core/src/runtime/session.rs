@@ -1,4 +1,5 @@
 use super::*;
+use crate::recover::lock;
 use std::time::Duration;
 
 /// The most tabs Hide can have created and not yet seen leave the engine. A tab
@@ -3480,7 +3481,7 @@ impl Runtime {
         });
         let notify = !already_focused
             || !engine_agrees
-            || !self.view_focus_settled_on(ViewFocusSlot::Pane, &pane_id)
+            || !self.pane_focus_settled_on(&pane_id)
             || self.pane_focus_in_flight.is_some();
         let same_pending = self
             .pending_pane_focus
@@ -3936,20 +3937,13 @@ impl Runtime {
                     .map(|checkout| (checkout.id.clone(), tab_id.to_owned()))
             })
     }
-    /// Rule 11: whether repeating this view-state change would converge on
-    /// what the core already holds, so the engine needs no second notification.
-    /// True when nothing is asked for, or what was asked last is this very
-    /// target.
-    pub(super) fn view_focus_settled_on(&self, slot: ViewFocusSlot, target_id: &str) -> bool {
-        match slot {
-            ViewFocusSlot::Tab => self
-                .newest_tab_ask()
-                .is_none_or(|tab_id| tab_id == target_id),
-            ViewFocusSlot::Pane => self
-                .pending_pane_focus
-                .as_ref()
-                .is_none_or(|pending| pending.target_id == target_id),
-        }
+    /// Rule 11: whether focusing `pane_id` again would converge on what the
+    /// core already holds, so the engine needs no second notification. True
+    /// when nothing is asked for, or what was asked last is this very pane.
+    fn pane_focus_settled_on(&self, pane_id: &str) -> bool {
+        self.pending_pane_focus
+            .as_ref()
+            .is_none_or(|pending| pending.target_id == pane_id)
     }
     /// The name of the engine this machine's session comes from, for a
     /// diagnostic that says which engine moved something; `None` before an
@@ -4124,6 +4118,7 @@ impl Runtime {
                         .unwrap_or_default();
                     self.draw_created_tab(super::drawn_ahead::ProvisionalTab {
                         workspace_id: Some(workspace_id),
+                        opened: None,
                         tab_id: tab_id.to_owned(),
                         pane_id: pane_id.clone(),
                         cwd: path.clone(),
@@ -4703,15 +4698,12 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_explorer_operation_result(
-                        id,
-                        &worker_target,
-                        &operation,
-                        result,
-                    ),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_explorer_operation_result(
+                    id,
+                    &worker_target,
+                    &operation,
+                    result,
+                );
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -5604,6 +5596,7 @@ impl Runtime {
                 {
                     self.draw_created_tab(super::drawn_ahead::ProvisionalTab {
                         workspace_id,
+                        opened: None,
                         tab_id: tab_id.clone(),
                         pane_id: pane_id.clone(),
                         cwd: cwd.clone(),
@@ -6698,6 +6691,13 @@ impl Runtime {
             if !temporary {
                 self.reset_terminal_projection(target_pane_id);
             }
+            // The worker read this session itself, so one the engine
+            // published earlier can still be applied after it: the project's
+            // first tab stays until a session lists it on its own.
+            let opened = outcome
+                .created_pane_id
+                .as_deref()
+                .and_then(|pane_id| Self::opened_project_tab(&outcome.session, pane_id));
             self.ingest_session_with_catalog(
                 Ok(outcome.session),
                 Some(session_sync::PrecomputedCatalog {
@@ -6707,6 +6707,9 @@ impl Runtime {
                     paths: outcome.paths,
                 }),
             );
+            if let Some(tab) = opened {
+                self.hold_created_tab(tab);
+            }
         } else {
             self.push_diagnostic(
                 "workspace.session.refresh_pending",

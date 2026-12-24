@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::super::Runtime;
 use super::jobs::CardIndex;
-use super::parent::Read;
+use super::parent::{Fold, Read};
 use super::seat::SeatOrder;
 use super::seats::{Close, Seat};
 use super::worker::Order;
@@ -136,6 +136,12 @@ pub(super) struct Threads {
     /// pass read them, so a mission that starts or stops asking composes
     /// the threads again; in memory only.
     mission_calls: Vec<(u64, String, u64)>,
+    /// The threads an automation's run went on in as the last pass read
+    /// them ([`Runtime::refresh_desk_runs`]).
+    waking: HashSet<u64>,
+    /// The automations stopped for a person as the section last drew them
+    /// ([`Runtime::refresh_desk_runs`]).
+    stopped_automations: Vec<(String, crate::model::DeskCheck)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -246,6 +252,8 @@ impl Default for Threads {
             made: BTreeMap::new(),
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
+            waking: HashSet::new(),
+            stopped_automations: Vec::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -305,8 +313,31 @@ impl Threads {
         self.line(number).is_some_and(ThreadLine::is_conversation)
     }
 
+    /// Whether the last reply of `line` went back to its bot's conversation,
+    /// which keeps its receipt.
+    pub(super) fn returned(&self, line: &ThreadLine) -> bool {
+        super::conversation::number(line.bot.as_deref())
+            .ok()
+            .and_then(|room| self.body(room))
+            .is_some_and(|room| {
+                room.conversation.results.iter().any(|result| {
+                    result.thread == line.number && Some(result.reply) == line.last_reply
+                })
+            })
+    }
+
+    /// Whether the last reply of `line` is still to go back.
+    pub(super) fn owes_result(&self, line: &ThreadLine) -> bool {
+        line.reporting && line.last_reply.is_some() && !self.returned(line)
+    }
+
     pub(super) fn unreadable(&self) -> bool {
         self.unreadable.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_unreadable(&mut self, why: Option<String>) {
+        self.unreadable = why;
     }
 
     pub(super) fn line(&self, number: u64) -> Option<&ThreadLine> {
@@ -321,6 +352,46 @@ impl Threads {
         self.lines.values()
     }
 
+    /// The turn of message `item` of hidden seat `number` went with a stop
+    /// ([`ThreadLine::settle_asked`]).
+    pub(super) fn settle_asked(&mut self, number: u64, item: u64) {
+        if let Some((line, body)) = self.parts_mut(number) {
+            line.settle_asked(body, Some(item));
+        }
+    }
+
+    /// The question thread `number` waits with is over with no answer, its
+    /// card saying so. Whether one was.
+    pub(super) fn close_ask(&mut self, number: u64) -> bool {
+        let Some((line, body)) = self.parts_mut(number) else {
+            return false;
+        };
+        let Some(ask) = line
+            .ask
+            .as_ref()
+            .map(|ask| ask.item)
+            .and_then(|item| line.take_ask(body, item))
+        else {
+            return false;
+        };
+        if let Some(crate::model::DeskItem::Ask { replaced, .. }) = body
+            .conversation
+            .items
+            .iter_mut()
+            .find(|item| item.id() == ask.item)
+        {
+            *replaced = true;
+        }
+        self.changed(number);
+        true
+    }
+
+    /// The lines a person's lists read: every thread but a guest's seat
+    /// (`ThreadLine::listed`, PRD bot-to-bot-talk scene 4).
+    pub(super) fn listed(&self) -> impl DoubleEndedIterator<Item = &ThreadLine> {
+        self.lines.values().filter(|line| line.listed())
+    }
+
     pub(super) fn recorded_bot(&self, thread: u64) -> Option<&str> {
         self.line(thread).map(recorded_bot)
     }
@@ -330,7 +401,9 @@ impl Threads {
     /// id never falls back to it as it does for display.
     pub(super) fn history(&self, bot: &str) -> impl DoubleEndedIterator<Item = &ThreadLine> {
         self.lines().filter(move |line| {
-            (line.source.is_none() || line.is_conversation()) && recorded_bot(line) == bot
+            (line.source.is_none() || line.is_conversation())
+                && line.listed()
+                && recorded_bot(line) == bot
         })
     }
 
@@ -363,7 +436,7 @@ impl Threads {
     pub(super) fn admit_post(&self, by_bot: bool) -> Result<(), &'static str> {
         let mut waiting = 0;
         let mut bots = 0;
-        for line in self.lines().filter(|line| {
+        for line in self.listed().filter(|line| {
             !line.is_conversation() && line.line_since_ms.is_some() && line.last_reply.is_none()
         }) {
             waiting += 1;
@@ -381,8 +454,7 @@ impl Threads {
     }
 
     pub(super) fn newest(&self) -> Option<u64> {
-        self.lines
-            .values()
+        self.listed()
             .rev()
             .find(|line| !line.is_conversation())
             .map(|line| line.number)
@@ -460,8 +532,8 @@ impl Threads {
         }
         // The line's question and the body's answers settle as one
         // (`ThreadLine::settle_ask`), whatever a stop left between their
-        // writes.
-        let settled = line.settle_ask(&mut body);
+        // writes, and a turn whose index was never written is cut.
+        let settled = line.settle_ask(&mut body) | line.settle_read(&mut body);
         let number = body.number;
         self.bodies.insert(number, body);
         if settled {
@@ -550,6 +622,12 @@ impl Threads {
         }
         self.next_rev += 1;
         self.revs.insert(number, self.next_rev);
+    }
+
+    /// Only what a start reads of a line moved, which no screen shows: the
+    /// index is saved and no `rev` moves.
+    pub(super) fn save_line(&self) {
+        self.save_index();
     }
 
     /// Only a line moved (`seen`, the seat line): the index is saved.
@@ -751,6 +829,13 @@ impl Threads {
         }
     }
 
+    /// The wait for what the threads hold now to be on disk; none when it is.
+    pub(super) fn unsaved(&self) -> Option<crate::latest_file::Written> {
+        let pending = self.store.as_ref().is_some_and(ThreadStore::index_pending);
+        // Handed again, so a writer a failed write stopped tries once more.
+        pending.then(|| self.save_index_written()).flatten()
+    }
+
     /// [`Self::save_index`], with the wait for it to reach the disk.
     pub(super) fn save_index_written(&self) -> Option<crate::latest_file::Written> {
         if self.unreadable.is_some() {
@@ -806,7 +891,8 @@ impl Threads {
     }
 
     /// Bot `bot`'s source conversation from `source`, if it has one: the
-    /// one thread every message from there joins (mission-156, E2).
+    /// thread a message from there that names none joins (mission-156, E2),
+    /// of Hide & Peek's many the one that moved last.
     pub(super) fn by_source(
         &self,
         bot: &str,
@@ -814,7 +900,8 @@ impl Threads {
     ) -> Option<u64> {
         self.lines
             .values()
-            .find(|line| line.source == Some(source) && recorded_bot(line) == bot)
+            .filter(|line| line.source == Some(source) && recorded_bot(line) == bot)
+            .max_by_key(|line| (line.last_at_ms, line.number))
             .map(|line| line.number)
     }
 
@@ -990,8 +1077,7 @@ impl Threads {
     /// grows past it and says so.
     pub(super) fn sweep(&mut self, works: impl Fn(&ThreadLine) -> bool) -> bool {
         let over = self
-            .lines
-            .values()
+            .listed()
             .filter(|line| !line.is_conversation())
             .count()
             .saturating_sub(MAX_THREADS);
@@ -999,16 +1085,23 @@ impl Threads {
             self.over_cap = false;
             return false;
         }
-        let gone: Vec<u64> = self
-            .lines
-            .values()
-            // A source conversation is one per bot and source, so it never
-            // makes the index grow and never goes (mission-156, E2).
-            .filter(|line| !line.lasting() && !works(line))
+        let swept: Vec<&ThreadLine> = self
+            .listed()
+            // The bot's lasting conversation is one per bot and never goes;
+            // its Hide & Peek conversations, many, leave as any thread.
+            .filter(|line| !line.is_conversation() && !works(line))
             .take(over)
-            .map(|line| line.number)
             .collect();
-        let stays_over = gone.len() < over;
+        // A guest's seat is no thread of its own: it goes with the thread it
+        // takes part in, never alone (PRD bot-to-bot-talk scene 4).
+        let gone: Vec<u64> = swept
+            .iter()
+            .flat_map(|line| {
+                std::iter::once(line.number)
+                    .chain(line.guest.as_ref().and_then(|guest| guest.seat_line()))
+            })
+            .collect();
+        let stays_over = swept.len() < over;
         if stays_over && !self.over_cap {
             crate::diagnostic!(json!({
                 "component": "desk",
@@ -1041,7 +1134,7 @@ impl Threads {
 }
 
 /// The name of thread `thread`'s ask on `item` (`DeskThreadAsk::id`).
-fn ask_id(thread: u64, item: u64) -> String {
+pub(super) fn ask_id(thread: u64, item: u64) -> String {
     format!("desk:{thread}:{item}")
 }
 
@@ -1114,6 +1207,25 @@ pub(super) struct Facts {
     pub(super) asks: bool,
     /// Its sessions that still run (`Runtime::desk_running_by_thread`).
     pub(super) running: u32,
+    /// Its bots' own states while two take part (PRD bot-to-bot-talk 5,
+    /// 둘이 동시에 일함): its lead's before its guest's facts joined these,
+    /// its guest's seat's, and the calling room bot's conversation's
+    /// (`Runtime::desk_join_participants`).
+    pub(super) bots: super::talk::BotStates,
+    /// Its guest's seat waits in the seat line or to go on (PRD
+    /// bot-to-bot-talk 5): the thread waits while it does.
+    pub(super) guest_waits: bool,
+    /// Its guest's seat puts up a 내 차례 line of its own the operator has
+    /// still to take (a card that waits): the thread's turn as its own line
+    /// would be, though the line is named after the guest's seat.
+    pub(super) guest_calls: bool,
+    /// Its guest's seat has work, which keeps the thread's words and its
+    /// row as its own work would.
+    pub(super) guest_work: bool,
+    /// Work a bot of another device left running after its turn goes on
+    /// there (PRD bot-other-device): the thread reads at work, while its
+    /// result returns once the turn ended, as any thread's does.
+    pub(super) behind: bool,
 }
 
 /// Whether a thread has work (D-18): the one predicate the sweep, a body in
@@ -1130,7 +1242,9 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.line_since_ms.is_some()
         || line.queued > 0
         || line.stopped.is_some()
+        || line.cut_turn().is_some()
         || line.open_ask().is_some()
+        || facts.guest_work
 }
 
 /// Session `spawned` of a thread as the pass reads it for its reply bar
@@ -1238,6 +1352,39 @@ pub(super) fn thread_mark(
     }
 }
 
+/// The mark thread `line` wears, and whether it is drawn read: its state's
+/// ([`thread_mark`]), but for a question the operator read. That one steps
+/// back under a reply to read that came after it, as a session's read
+/// question does under a turn that ended (`docs/status-model/questions.md`,
+/// A question laid on a row stays read): the thread wears the mark it would
+/// without the question, and once that is read rests on the dimmed turn
+/// again. `calls_now` says a 내 차례 line of it, its guest's included, is
+/// still the operator's to take, which nothing steps over; `lists` whether
+/// 읽을 것 takes the thread at all: while it does not, no reply of it is one
+/// to read, so its mark and its group are what they are without it.
+fn standing_mark(
+    line: &ThreadLine,
+    facts: &Facts,
+    calls_now: bool,
+    lists: bool,
+    finished: bool,
+) -> (crate::agent_state::RowMark, bool) {
+    use crate::agent_state::RowMark;
+    let state = desk_thread_state(line, facts);
+    let unread = lists && line.unread();
+    if state != DeskThreadState::Asking || calls_now {
+        return (thread_mark(state, unread, finished), false);
+    }
+    let under = Facts {
+        asks: false,
+        ..*facts
+    };
+    match thread_mark(desk_thread_state(line, &under), unread, finished) {
+        mark @ (RowMark::Done | RowMark::Unread) => (mark, false),
+        _ => (RowMark::Turn, true),
+    }
+}
+
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// working for a mission it records that plans or runs, stopped, working
 /// (a session it started at work), done. It asks while it puts up a 내 차례 line, read
@@ -1249,7 +1396,12 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Asking
     } else if facts.turn && !facts.loading {
         DeskThreadState::Thinking
-    } else if facts.loading || line.line_since_ms.is_some() || line.can_go() || facts.owes {
+    } else if facts.loading
+        || line.line_since_ms.is_some()
+        || line.can_go()
+        || facts.owes
+        || facts.guest_waits
+    {
         DeskThreadState::Waiting
     } else if line.stopped == Some(crate::desk::thread_store::ThreadStopped::Failed)
         && line.reply_unread()
@@ -1259,13 +1411,25 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         // Its row stands for the mission on the lists (mission-147), which
         // runs on whatever stopped the thread's own agent.
         DeskThreadState::Working
-    } else if line.stopped.is_some() || line.paused {
+    } else if line.stopped.is_some() || line.paused || line.cut_turn().is_some() {
         DeskThreadState::Stopped
-    } else if facts.spawned_working {
+    } else if facts.spawned_working || facts.behind {
         DeskThreadState::Working
     } else {
         DeskThreadState::Done
     }
+}
+
+/// Whether thread `line` rests with its result to return: nothing of it goes
+/// on but what a bot of another device left running ([`Facts::behind`]),
+/// whatever it asks the operator.
+pub(super) fn result_returns(line: &ThreadLine, facts: &Facts) -> bool {
+    let facts = Facts {
+        asks: false,
+        behind: false,
+        ..*facts
+    };
+    desk_thread_state(line, &facts) == DeskThreadState::Done
 }
 
 fn blocked_words(
@@ -1304,22 +1468,21 @@ fn blocked_words(
     )
 }
 
-/// Whether thread `row` is a line to read (mission-132 bot-reads): a session
-/// whose parent is its bot, it stands there as a session's finished turn
-/// does, with a reply no window has read while it asks nothing and nothing
-/// of it is at work, its mark the one to read (`thread_mark`); a thread that
-/// asks stands in Needs You instead, and one at work among the working.
-fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
-    use crate::agent_state::RowMark;
-    ask.is_none() && matches!(row.mark, RowMark::Done | RowMark::Unread)
+/// Whether a 내 차례 line of a thread is still the operator's to take: its
+/// own (`ask`) not read, or its guest's.
+fn calls_now(facts: &Facts, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
+    facts.guest_calls || ask.is_some_and(|(_, read)| read.is_none())
 }
 
-/// When thread `row`'s line to read stands by: its last reply, or the end of
-/// a mission it has to read when that is later (mission-147).
-fn read_since(row: &DeskThreadRow) -> u64 {
-    row.last_reply_at_unix_ms
-        .unwrap_or(row.last_at_unix_ms)
-        .max(row.ended_at_unix_ms.unwrap_or_default())
+/// Whether thread `row` is a line to read (mission-132 bot-reads): a session
+/// whose parent is its bot, it stands there as a session's finished turn
+/// does, with a reply no window has read, its mark the one to read
+/// ([`standing_mark`]), the one decision its row, the lists and its bot's
+/// dot read; a thread that asks stands in Needs You instead, and
+/// one at work among the working.
+fn reads_as_finished(row: &DeskThreadRow) -> bool {
+    use crate::agent_state::RowMark;
+    matches!(row.mark, RowMark::Done | RowMark::Unread)
 }
 
 /// The one place threads are counted (operator decision 2026-12-10, thread
@@ -1366,6 +1529,12 @@ impl Runtime {
         for (place, number) in self.desk_seat_line().into_iter().enumerate() {
             facts.entry(number).or_default().wait = u32::try_from(place + 1).ok();
         }
+        // A card of a bot of another device stands in the thread itself.
+        for line in self.desk.threads.lines() {
+            if !line.away.is_empty() && self.desk_away_approval(line).is_some() {
+                facts.entry(line.number).or_default().approval = true;
+            }
+        }
         // What their sessions do is the last pass's read (review S2), never
         // a read of the ledger for each caller.
         for (&number, spawned) in &self.desk.threads.spawned {
@@ -1400,7 +1569,7 @@ impl Runtime {
         for line in self.desk.threads.lines() {
             let known = facts.get(&line.number).copied();
             if known.is_none()
-                && line.ask.is_none()
+                && line.waiting_asks().next().is_none()
                 && line.verdict.is_none()
                 && line.queued == 0
                 && self.desk_pending_result(line).is_none()
@@ -1415,6 +1584,7 @@ impl Runtime {
                 facts.entry(line.number).or_default().asks = true;
             }
         }
+        self.desk_join_participants(&mut facts);
         facts
     }
 
@@ -1972,7 +2142,9 @@ impl Runtime {
 
     pub(super) fn desk_thread_row_of(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
         let ask = self.desk_thread_ask(line, facts);
-        self.desk_thread_row_with_ask(line, facts, ask.as_ref(), self.desk_threads_call())
+        let calls = self.desk_threads_call();
+        let lists = calls && !self.automation_wakes(line.number);
+        self.desk_thread_row_with_ask(line, facts, ask.as_ref(), (calls, lists))
     }
 
     /// Whether Hide Bot's threads call the operator. Off, Hide Bot calls no
@@ -2002,14 +2174,22 @@ impl Runtime {
         })
     }
 
+    /// Thread `line`'s row with the pick of its 내 차례 line made (`ask`),
+    /// whether the threads call the operator (`calls`) and whether 읽을 것
+    /// takes this one (`lists`): never while they do not call, nor while an
+    /// automation's run goes on in it, whose reply is read when the run ends
+    /// with it (`desk_automation_read`).
     fn desk_thread_row_with_ask(
         &self,
         line: &ThreadLine,
         facts: &Facts,
         ask: Option<&(DeskThreadAsk, Option<u64>)>,
-        calls: bool,
+        (calls, lists): (bool, bool),
     ) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
+        let calls_now = calls_now(facts, ask);
+        let finished = self.desk_thread_finished(line);
+        let (mark, read) = standing_mark(line, facts, calls_now, lists, finished);
         DeskThreadRow {
             number: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
@@ -2031,8 +2211,11 @@ impl Runtime {
                         .closed_at_unix_ms
                 })
                 .max(),
+            operator_at_unix_ms: line.operator_at(),
             last_reply_at_unix_ms: line.last_reply_at_ms,
-            agent: line.agent,
+            agent: line
+                .agent
+                .or_else(|| self.desk_away_runs(line).and_then(|(agent, ..)| agent)),
             title: shown_title(line, self.agent_summary()),
             text: line.text.clone(),
             text_cut: line.text_cut,
@@ -2055,6 +2238,12 @@ impl Runtime {
             ending: self.desk_thread_ending_of(line.number, facts),
             work: self.desk_thread_running_work(line.number),
             state,
+            answering: self
+                .desk
+                .seats
+                .of(line.number)
+                .and_then(|seat| self.desk.seats.get(seat))
+                .is_some_and(|seat| seat.turn.is_some()),
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),
@@ -2062,10 +2251,11 @@ impl Runtime {
                 .then_some(line.line_since_ms)
                 .flatten(),
             unread: line.unread(),
-            mark: thread_mark(state, line.unread(), self.desk_thread_finished(line)),
-            mark_read: state == DeskThreadState::Asking
-                && !(calls && ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
+            mark,
+            // Off, Hide Bot calls no one: what a thread asks is drawn read.
+            mark_read: mark == crate::agent_state::RowMark::Turn && (read || !calls),
             blocked: self.desk_thread_blocked(line),
+            limit: self.desk_line_limit(line),
             made: self
                 .desk
                 .threads
@@ -2091,6 +2281,11 @@ impl Runtime {
                 .map(|(_, id)| id.to_owned())
                 .collect(),
             rev: self.desk.threads.rev(line.number),
+            lead: line.lead.clone(),
+            participants: self.desk_thread_participants(line, facts, state),
+            talk: super::talk::row_talk(line),
+            device_bots: self.desk_thread_device_bots(line),
+            reconnecting: self.desk_thread_reconnecting(line),
         }
     }
 
@@ -2107,7 +2302,7 @@ impl Runtime {
         let threads = &self.desk.threads;
         // A deleted bot's threads leave every list at once (B28).
         let shown: Vec<&ThreadLine> = threads
-            .lines()
+            .listed()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
             .collect();
         // The center list's rows are counted among the threads a person
@@ -2126,10 +2321,13 @@ impl Runtime {
         let mut reads = Vec::new();
         let mut active = Vec::new();
         let calls = self.desk_threads_call();
+        let waking = self.automation_waking();
         for line in shown.iter().copied() {
             let facts = fact(line.number);
             let ask = self.desk_thread_ask(line, facts);
-            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref(), calls);
+            let lists = calls && !waking.contains(&line.number);
+            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref(), (calls, lists));
+            let calls_now = calls_now(facts, ask.as_ref());
             states.push((line.number, row.state));
             // Off, its ask and its unread reply stand on no list.
             let ask = ask.filter(|_| calls);
@@ -2137,22 +2335,26 @@ impl Runtime {
             // does, in one alone (operator decision 2026-12-10, thread #85):
             // its 내 차례 line (`asks`) and its line to read come before its
             // work, an asking thread's state being none of the working ones.
-            if !line.is_conversation() && reads_as_finished(&row, ask.as_ref()) {
-                if calls {
-                    reads.push((read_since(&row), row.number));
-                }
-            } else if !line.is_conversation()
-                && matches!(
-                    row.state,
-                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
-                )
-            {
+            // A bot's lasting conversation is the bot's own work and stands
+            // there as a thread does, under the bot's name (operator
+            // 2026-12-18): talked to in its room, the bot is at work, and a
+            // reply that came while no window showed it is a line to read.
+            let to_read = reads_as_finished(&row);
+            // One group alone: a thread to read or whose turn is the
+            // operator's rests no read question beside it.
+            let rests = !to_read && !calls_now;
+            if to_read {
+                reads.push((row.read_since_unix_ms(), row.number));
+            } else if matches!(
+                row.state,
+                DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+            ) {
                 active.push(row.number);
             }
             match ask {
                 Some((ask, None)) => asks.push(ask),
-                Some((ask, Some(_))) => resting.push(ask),
-                None => {}
+                Some((ask, Some(_))) if rests => resting.push(ask),
+                Some(_) | None => {}
             }
             if line.is_conversation() {
                 conversations.push(row);
@@ -2162,6 +2364,23 @@ impl Runtime {
                 sources.push(row);
                 continue;
             }
+            // A guest's card stands in the thread it takes part in, with the
+            // guest's face, answered on its own seat (PRD bot-to-bot-talk 5).
+            if let Some(seat) = line
+                .guest
+                .as_ref()
+                .and_then(|guest| threads.line(guest.line))
+                && let Some((mut ask, rest)) = self
+                    .desk_thread_ask(seat, fact(seat.number))
+                    .filter(|_| calls)
+            {
+                ask.asker = seat.lead.clone();
+                match rest {
+                    None => asks.push(ask),
+                    Some(_) if rests => resting.push(ask),
+                    Some(_) => {}
+                }
+            }
             if at >= newest {
                 rows.push(row);
             } else if has_work(line, facts) || row.unread || row.state == DeskThreadState::Asking {
@@ -2169,8 +2388,37 @@ impl Runtime {
             }
             at += 1;
         }
+        // A bot's Hide & Peek conversations, the one that moved last first;
+        // past [`DESK_HOTKEY_ROWS`] a bot's older ones at rest leave the
+        // section, still threads its room reads by number.
         sources.sort_by(|a: &DeskThreadRow, b: &DeskThreadRow| {
-            (&a.bot, a.source).cmp(&(&b.bot, b.source))
+            (&a.bot, a.source, std::cmp::Reverse(a.last_at_unix_ms)).cmp(&(
+                &b.bot,
+                b.source,
+                std::cmp::Reverse(b.last_at_unix_ms),
+            ))
+        });
+        let mut kept: HashMap<String, usize> = HashMap::new();
+        let mut sources_more: BTreeMap<String, u32> = BTreeMap::new();
+        sources.retain(|row| {
+            if row.source != Some(crate::model::DeskThreadSource::Hotkey) {
+                return true;
+            }
+            let held = kept.entry(row.bot.clone()).or_default();
+            *held += 1;
+            let stays = *held <= crate::model::DESK_HOTKEY_ROWS
+                || row.unread
+                || matches!(
+                    row.state,
+                    DeskThreadState::Asking
+                        | DeskThreadState::Thinking
+                        | DeskThreadState::Waiting
+                        | DeskThreadState::Working
+                );
+            if !stays {
+                *sources_more.entry(row.bot.clone()).or_default() += 1;
+            }
+            stays
         });
         // Past the cap, rows that only read unread or ask leave first,
         // oldest first; a row with work never leaves.
@@ -2192,10 +2440,20 @@ impl Runtime {
             self.desk.thread_states = by_number;
             self.desk.thread_states_rev += 1;
         }
-        let asking: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
+        // The threads that ask, each once: a guest's card is its thread's.
+        let mut asked = HashSet::new();
+        let asking: Vec<u64> = asks
+            .iter()
+            .map(|ask| ask.in_thread.unwrap_or(ask.thread))
+            .filter(|thread| asked.insert(*thread))
+            .collect();
         let reads: Vec<u64> = reads.into_iter().map(|(_, number)| number).collect();
         let counts = desk_thread_counts(&asking, &reads, &active, |_| true);
-        let mut bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
+        let mut bots = self.desk_bot_threads(&asking, &reads, &active, newest);
+        let mut checks = self.desk_checks(&facts);
+        for bot in &mut bots {
+            bot.checks = checks.remove(&bot.bot).unwrap_or_default();
+        }
         for row in conversations {
             if let Some(bot) = bots.iter_mut().find(|bot| bot.bot == row.bot) {
                 bot.conversation = Some(row);
@@ -2218,11 +2476,12 @@ impl Runtime {
             more: newest > 0,
             // Any thread's, a row left out of the section included (review
             // round 2, O4).
-            unread: shown.iter().copied().any(ThreadLine::unread),
+            unread: !reads.is_empty(),
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
             sources,
+            sources_more,
             sweep_rev: threads.sweep_rev(),
             counts,
             asking,
@@ -2233,16 +2492,22 @@ impl Runtime {
             unreadable: threads.unreadable(),
             bots,
         };
+        self.desk.threads.waking = waking;
+        self.desk.threads.stopped_automations = self.desk_automation_stops();
         // Arm a deadline only on the transition to a finished row. A
         // child's work may last much longer than its parent's last words.
         let now = crate::links::now_ms();
         let threads = &mut self.desk.threads;
-        for &(number, state) in &states {
-            if state == DeskThreadState::Done
-                && threads.line(number).is_some_and(|line| {
-                    line.reporting && line.last_reply.is_some() && !line.last_reply_cut
-                })
-            {
+        for &(number, _) in &states {
+            if threads.line(number).is_some_and(|line| {
+                threads.owes_result(line)
+                    && !line.last_reply_cut
+                    && result_returns(line, facts.get(&number).unwrap_or(&none))
+                    && !threads.body(number).is_some_and(|body| {
+                        let reply = line.last_reply.unwrap_or_default();
+                        body.conversation.only_asked(reply)
+                    })
+            }) {
                 threads
                     .results_due
                     .entry(number)
@@ -2275,9 +2540,19 @@ impl Runtime {
                 .holds(&super::preload::DeskBox::Thread(number))
                 || self.desk.threads.line(number).is_some_and(|line| {
                     line.is_conversation()
-                        || (line.reporting && line.last_reply.is_some())
+                        || self.desk.threads.owes_result(line)
                         || has_work(line, fact(number))
+                        || super::talk::owes(line)
                 })
+                // A guest's seat keeps its words while its thread does,
+                // which hands it words (PRD bot-to-bot-talk 3).
+                || self.desk.threads.line(number).and_then(ThreadLine::host_here).is_some_and(|host| {
+                    self.desk.threads.line(host).is_some_and(|line| {
+                        has_work(line, fact(host)) || super::talk::owes(line)
+                    })
+                })
+                || self.automation_wakes(number)
+                || self.desk_left_at_work(number)
         };
         let kept: Vec<u64> = self
             .desk
@@ -2287,6 +2562,23 @@ impl Runtime {
             .filter(|number| keep(*number))
             .collect();
         self.desk.threads.evict(|number| kept.contains(&number));
+        self.desk_asked_moved();
+        self.desk
+            .at_work
+            .store(self.desk_at_work(), std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether a bot is at work on this machine: a turn under way, a card
+    /// that waits, or work a turn left running that its agent's record names
+    /// (ADR 0007, Lifetime). A seat at rest is none, whatever its process.
+    fn desk_at_work(&self) -> bool {
+        let mut seats = self.desk.seats.iter();
+        seats.any(|(_, seat)| seat.busy() || seat.running.named())
+    }
+
+    /// The flag of [`Self::desk_at_work`] hided reads for its idle exit.
+    pub(crate) fn bots_at_work(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.desk.at_work)
     }
 
     /// The newest threads but `thread`, which a new session of it is told
@@ -2297,7 +2589,7 @@ impl Runtime {
     pub(super) fn desk_bot_records_project(&self, bot: &str, id: &str) -> bool {
         self.desk
             .threads
-            .lines()
+            .listed()
             .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
     }
 
@@ -2392,7 +2684,13 @@ impl Runtime {
             {
                 hide_desk::Recent::default()
             }
-            Some(line) => self.desk_bot_recent_threads(recorded_bot(line), Some(thread)),
+            // A thread runs as its seat's bot as recorded, which recalls its
+            // own room's threads, a guest the room it comes from (PRD
+            // bot-to-bot-talk); a deleted bot's recalls none.
+            Some(line) => self.desk_bot_recent_threads(
+                line.seat_bot().unwrap_or(crate::desk::bots::DEFAULT_BOT),
+                Some(thread),
+            ),
             None => hide_desk::Recent::default(),
         }
     }
@@ -2504,40 +2802,16 @@ impl Runtime {
         if own && question.as_ref().is_some_and(|(_, read)| read.is_none()) {
             return question;
         }
-        if facts.approval {
-            let seat = self.desk.seats.of(line.number)?;
-            let approval = self.desk.seats.get(seat)?.approvals.first()?;
-            let kind = DeskThreadAskKind::Approval {
-                card: approval.card,
-            };
-            return Some((
-                self.desk_thread_ask_line(line, facts, approval.item, approval.since_ms, kind),
-                None,
-            ));
+        if let Some(ask) = self.desk_thread_approval(line, facts) {
+            return Some((ask, None));
         }
-        if (line.queued > 0 || self.desk_pending_result(line).is_some() || self.desk_owes(line))
-            && let Some(blocked) = self.desk_thread_blocked(line)
-            && let Some(words) = blocked_words(blocked, self.interface_language())
-        {
-            // Keep the first waiting message's key as further words queue.
-            let item = self
-                .desk
-                .threads
-                .body(line.number)
-                .and_then(|b| b.queued.first())
-                .map(|m| m.id)
-                .or_else(|| self.desk_pending_result(line))
-                .unwrap_or(line.at_ms);
-            let kind = DeskThreadAskKind::Bot { line: words.into() };
-            return Some((
-                self.desk_thread_ask_line(line, facts, item, line.at_ms, kind),
-                None,
-            ));
+        if let Some(ask) = self.desk_thread_blocked_ask(line, facts) {
+            return Some((ask, None));
         }
         // A mission its session conducts asks: the thread's line is where
         // that call stands in 내 차례 (with-hide/hide#3802), until the
         // mission asks nothing, answered on the mission.
-        if let Some((since, kind)) = self.desk_thread_mission_ask(line) {
+        if let Some((since, kind)) = self.desk_thread_mission_asks(line).into_iter().next() {
             return Some((
                 self.desk_thread_ask_line(line, facts, since, since, kind),
                 None,
@@ -2552,6 +2826,67 @@ impl Runtime {
             return Some((ask, None));
         }
         question
+    }
+
+    /// The card that waits in thread `line`: one of its own seat, else one
+    /// of a bot of another device that works for it. Its guest's stands on
+    /// the guest seat's line (`in_thread`), so a card waiting there leaves
+    /// this thread's other asks standing (PRD bot-to-bot-talk 5).
+    pub(super) fn desk_thread_approval(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<DeskThreadAsk> {
+        if facts.approval
+            && let Some(approval) = self
+                .desk
+                .seats
+                .of(line.number)
+                .and_then(|seat| self.desk.seats.get(seat)?.approvals.first())
+        {
+            let kind = DeskThreadAskKind::Approval {
+                card: approval.card,
+            };
+            return Some(self.desk_thread_ask_line(
+                line,
+                facts,
+                approval.item,
+                approval.since_ms,
+                kind,
+            ));
+        }
+        let (bot, item, since_ms, card) = self.desk_away_approval(line)?;
+        let kind = DeskThreadAskKind::Approval { card };
+        Some(DeskThreadAsk {
+            device_bot: self.desk_line_device_bot(line, Some(&bot)),
+            asker: Some(bot),
+            ..self.desk_thread_ask_line(line, facts, item, since_ms, kind)
+        })
+    }
+
+    /// What holds up work that waits in thread `line` and only the operator
+    /// ends: its agent signed out, off or not installed.
+    pub(super) fn desk_thread_blocked_ask(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<DeskThreadAsk> {
+        if line.queued == 0 && self.desk_pending_result(line).is_none() && !self.desk_owes(line) {
+            return None;
+        }
+        let blocked = self.desk_thread_blocked(line)?;
+        let words = blocked_words(blocked, self.interface_language())?;
+        // Keep the first waiting message's key as further words queue.
+        let item = self
+            .desk
+            .threads
+            .body(line.number)
+            .and_then(|b| b.queued.first())
+            .map(|m| m.id)
+            .or_else(|| self.desk_pending_result(line))
+            .unwrap_or(line.at_ms);
+        let kind = DeskThreadAskKind::Bot { line: words.into() };
+        Some(self.desk_thread_ask_line(line, facts, item, line.at_ms, kind))
     }
 
     /// The missions thread `line` records that ask the operator now, by
@@ -2581,32 +2916,35 @@ impl Runtime {
         asking
     }
 
-    /// What thread `line`'s line says while a mission it records asks: the
-    /// one that asked first, by when it asked, with its decision's words,
-    /// none for a gate, a merge or a raise.
-    pub(super) fn desk_thread_mission_ask(
+    /// What each mission thread `line` records asks the operator now, the
+    /// one that asked first first, by when it asked, with its decision's
+    /// words, none for a gate, a merge or a raise.
+    pub(super) fn desk_thread_mission_asks(
         &self,
         line: &ThreadLine,
-    ) -> Option<(u64, DeskThreadAskKind)> {
-        let (since, id) = *self.desk_thread_asking_missions(line).first()?;
-        let mission = self
-            .snapshot
-            .missions
-            .items
-            .iter()
-            .find(|one| one.id == id)?;
-        let decision = mission
-            .asks
-            .first()
-            .is_some_and(|ask| ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision);
-        Some((
-            since,
-            DeskThreadAskKind::Mission {
-                mission: mission.id.clone(),
-                title: mission.title.clone(),
-                line: mission.decision.clone().filter(|_| decision),
-            },
-        ))
+    ) -> Vec<(u64, DeskThreadAskKind)> {
+        self.desk_thread_asking_missions(line)
+            .into_iter()
+            .filter_map(|(since, id)| {
+                let mission = self
+                    .snapshot
+                    .missions
+                    .items
+                    .iter()
+                    .find(|one| one.id == id)?;
+                let decision = mission.asks.first().is_some_and(|ask| {
+                    ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision
+                });
+                Some((
+                    since,
+                    DeskThreadAskKind::Mission {
+                        mission: mission.id.clone(),
+                        title: mission.title.clone(),
+                        line: mission.decision.clone().filter(|_| decision),
+                    },
+                ))
+            })
+            .collect()
     }
 
     /// The missions Hide Bot's threads call the operator for now: every
@@ -2675,6 +3013,20 @@ impl Runtime {
         self.compose_desk_threads();
     }
 
+    /// Composes the threads again when an automation's run began or ended in
+    /// one, or an automation stopped for a person or goes on again: 읽을 것
+    /// takes no reply of a run that goes on, `확인할 것` holds a stopped one,
+    /// and how a run ends (answered, failed, stopped, its time skipped) is
+    /// the automations' record, no event of Hide Bot's. Run as every publish
+    /// reads the automations, before their lines are laid.
+    pub(in crate::runtime) fn refresh_desk_runs(&mut self) {
+        if self.automation_waking() != self.desk.threads.waking
+            || self.desk_automation_stops() != self.desk.threads.stopped_automations
+        {
+            self.compose_desk_threads();
+        }
+    }
+
     /// Composes the threads again when what the missions they record ask
     /// moved (with-hide/hide#3802): a mission's question is no event of
     /// Hide Bot's, so the threads would not read it otherwise. Run after
@@ -2703,7 +3055,7 @@ impl Runtime {
     /// operator folded, nor a card that waits or a session's call, which
     /// stand before it. The one pick its 내 차례 line, its `확인할 것`, a
     /// fold and its agent's list read.
-    fn desk_thread_held_question(
+    pub(super) fn desk_thread_held_question(
         &self,
         line: &ThreadLine,
         facts: &Facts,
@@ -2744,7 +3096,7 @@ impl Runtime {
     }
 
     /// The line of thread `line` an ask named after `item` stands as.
-    fn desk_thread_ask_line(
+    pub(super) fn desk_thread_ask_line(
         &self,
         line: &ThreadLine,
         facts: &Facts,
@@ -2752,9 +3104,15 @@ impl Runtime {
         since_unix_ms: u64,
         ask: DeskThreadAskKind,
     ) -> DeskThreadAsk {
-        let screen = matches!(ask, DeskThreadAskKind::Bot { .. })
-            .then(|| line.ask.as_ref().and_then(|own| own.screen.clone()))
+        // Its agent's own question, when the line is one: a line that only
+        // words what holds the thread up (`desk_thread_blocked_ask`) names
+        // no card of its agent's.
+        let own = matches!(ask, DeskThreadAskKind::Bot { .. })
+            .then(|| line.waiting_ask(item))
             .flatten();
+        let asker = own
+            .and_then(|own| own.by.clone())
+            .or_else(|| line.lead.clone());
         DeskThreadAsk {
             id: ask_id(line.number, item),
             thread: line.number,
@@ -2773,7 +3131,12 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
-            screen,
+            screen: own.and_then(|own| own.screen.clone()),
+            more: super::talk::more_stands(line),
+            device_bot: self.desk_line_device_bot(line, asker.as_deref()),
+            asker,
+            in_thread: line.host_here(),
+            lost: own.and_then(|own| own.lost),
         }
     }
 
@@ -2821,7 +3184,9 @@ impl Runtime {
     /// session's ask or letter. A fold of one that no longer does is finished,
     /// and goes first at the cap.
     pub(super) fn desk_thread_question_stands(&self, line: &ThreadLine, item: u64) -> bool {
-        line.ask.as_ref().is_some_and(|own| own.item == item)
+        line.waiting_ask(item).is_some()
+            || line.stop_since() == Some(item)
+            || self.automation_stopped_at(line.number) == Some(item)
             || line
                 .verdict
                 .as_ref()
@@ -2839,10 +3204,27 @@ impl Runtime {
     /// first, and the boxes written in open theirs last, in the room the
     /// messages left (mission-132, `preload.rs`).
     pub(super) fn desk_dispatch(&mut self) -> bool {
-        if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
-            return false;
+        let settled = self.desk_handing_settle()
+            | self.desk_given_back_settle()
+            | self.desk_ended_runs_leave();
+        // Nor does anything go before the bots of the rooms this Hide took
+        // over have their seats (`take_over.rs`).
+        if !self.desk.stored.settings.enabled
+            || self.desk.worker.is_none()
+            || !self.desk.taken.0.is_empty()
+        {
+            return settled;
         }
-        let mut changed = self.desk_preloads_settle();
+        let mut changed = settled | self.desk_preloads_settle();
+        // What a talk between bots owes a guest or a room's bot is handed
+        // before anything goes (PRD bot-to-bot-talk 3).
+        changed |= self.desk_talk_hand_owed();
+        changed |= self.desk_talk_hand_rooms();
+        // Work of a bot of another device that went is asked about once its
+        // thread holds no other question (PRD bot-other-device).
+        changed |= self.desk_away_ask_lost();
+        // So is a turn an end of Hide cut (`cut.rs`).
+        changed |= self.desk_cut_asks();
         changed |= self.desk_fit_seats();
         changed |= self.desk_tell_refusals();
         // A line that can no longer go (its messages taken out) leaves the
@@ -2861,6 +3243,23 @@ impl Runtime {
                 self.desk.threads.line_changed(number);
                 changed = true;
             }
+        }
+        // A turn that waits for an adapter not in place fetches it, whatever
+        // it waits with: a message placed before the agents were looked at or
+        // before an update moved the pin, or what its sessions owe it. A
+        // failed fetch is not `NotFetched`, so this never fetches in a loop.
+        let unfetched: Vec<_> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| self.desk_goes(line))
+            .filter(|line| self.desk.threads.body(line.number).is_some())
+            .filter_map(|line| Some((line.number, self.desk_next_agent(line)?)))
+            .filter(|(_, agent)| self.desk_agent_state(*agent) == DeskAgentState::NotFetched)
+            .collect();
+        for (number, agent) in unfetched {
+            self.desk_fetch_adapter(number, agent);
+            changed = true;
         }
         let mut wanting: Vec<_> = self
             .desk
@@ -3060,8 +3459,13 @@ impl Runtime {
             return false;
         }
         // A divider whose turn ended before a restart stands before the
-        // next message (mission-163).
-        self.desk_place_due_topic(number);
+        // next message (mission-163), but after the turn a restart cut that
+        // goes on.
+        let next = self.desk.threads.body(number);
+        let next = next.and_then(|body| body.queued.first()).map(|one| one.id);
+        if next.is_none_or(|item| self.desk_lost_answer(number, item) != Some(Some(0))) {
+            self.desk_place_due_topic(number);
+        }
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
@@ -3070,6 +3474,15 @@ impl Runtime {
             .iter()
             .position(|message| message.once)
             .or_else(|| (!line.paused && !body.queued.is_empty()).then_some(0));
+        // Nobody can say any more whether the agent took it into its last
+        // turn: the line stops, and the operator says whether it goes.
+        if at.is_some_and(|at| body.queued[at].handing) {
+            if let Some(line) = self.desk.threads.line_mut(number) {
+                line.paused = true;
+            }
+            self.desk.threads.changed(number);
+            return true;
+        }
         // A hotkey message runs on what the small window showed when it was
         // sent, and its conversation moves there only now, at its own turn.
         let pick = at.and_then(|at| body.queued[at].hotkey.as_ref()?.pick.clone());
@@ -3081,6 +3494,15 @@ impl Runtime {
         };
         // The agent the operator chose for it opens with this turn.
         let Some(agent) = line.runs_next().0 else {
+            return false;
+        };
+        if let Some((item, run)) = at.and_then(|at| {
+            let message = &body.queued[at];
+            Some((message.id, message.author.run()?.0.to_owned()))
+        }) {
+            self.desk_run_starts(number, item, &run);
+        }
+        let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
         // What its sessions owe it is read with the operator's message, or
@@ -3122,6 +3544,15 @@ impl Runtime {
             return true;
         };
         self.desk_fold_told(number, &fold.read);
+        // An end of Hide cut the turn that had some of it already.
+        let before = self.desk.threads.body(number);
+        let fold = match before.is_some_and(|body| body.given.meets(&fold.read)) {
+            true => Fold {
+                text: super::cut::given_again(&fold.text),
+                ..fold
+            },
+            false => fold,
+        };
         let sent = match (&message, answer) {
             (_, Some(answer)) => format!("{}\n{answer}", fold.text),
             (Some(message), None) => format!("{}\n{}", fold.text, message.text),
@@ -3172,6 +3603,10 @@ impl Runtime {
                 intent: None,
                 hotkey: None,
                 turn: None,
+                spoken: false,
+                call: None,
+                placed: false,
+                handing: false,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
@@ -3195,10 +3630,37 @@ impl Runtime {
     pub(super) fn desk_threads_sweep(&mut self) {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
+        // A thread an automation still wakes sleeps most of the time, so it
+        // would go first: it stays while its automation does (round-3
+        // decision 15).
+        let woken = self.automation_threads();
+        // The hidden seats of a thread that goes are told so (PRD
+        // bot-other-device), read before its line is gone.
+        let away: Vec<(u64, Vec<super::away::SeatGone>)> = self
+            .desk
+            .threads
+            .listed()
+            .map(|line| (line.number, super::away::seats_of(line)))
+            .filter(|(_, seats)| !seats.is_empty())
+            .collect();
+        let owing: BTreeSet<u64> = self
+            .desk
+            .threads
+            .listed()
+            .filter(|line| self.desk.threads.owes_result(line))
+            .map(|line| line.number)
+            .collect();
         self.desk.threads.sweep(|line| {
-            (line.reporting && line.last_reply.is_some())
+            owing.contains(&line.number)
                 || has_work(line, facts.get(&line.number).unwrap_or(&none))
+                || woken.contains(&line.number)
         });
+        let gone = away
+            .into_iter()
+            .filter(|(number, _)| self.desk.threads.line(*number).is_none())
+            .flat_map(|(_, seats)| seats)
+            .collect();
+        self.desk_away_seats_gone(gone);
     }
 
     /// The `@` menu's threads (D-14): each bot's newest
@@ -3212,7 +3674,7 @@ impl Runtime {
         let mut taken: HashMap<&str, usize> = HashMap::new();
         self.desk
             .threads
-            .lines()
+            .listed()
             .rev()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
             .filter_map(|line| {
@@ -3273,14 +3735,17 @@ impl Runtime {
             .get(self.desk.seats.granted(grant)?)?
             .turn
             .as_ref()?
-            .order
+            .kept
+            .message
+            .as_ref()?
+            .turn
     }
 
     /// A hotkey message of `thread` starts its turn: the window it was
     /// asked over is its conversation's now, and one sent without a window
     /// leaves the conversation with none, so no act goes to an earlier
     /// message's window (review N3).
-    fn desk_hotkey_started(&mut self, thread: u64, ask: crate::model::DeskHotkeyAsk) {
+    pub(super) fn desk_hotkey_started(&mut self, thread: u64, ask: crate::model::DeskHotkeyAsk) {
         self.desk.picked.retain(|(kept, _)| *kept != thread);
         if let Some(picked) = ask.picked {
             self.desk_keep_picked(thread, picked);
@@ -3517,9 +3982,12 @@ mod tests {
             reporting: false,
             head_is_start: false,
             moving: false,
+            took_back: None,
+            named: Vec::new(),
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,
+            operator_at_ms: None,
             agent: Some(AdapterId::CLAUDE),
             model: None,
             effort: None,
@@ -3547,16 +4015,30 @@ mod tests {
             last_reply_at_ms: None,
             last_reply_cut: false,
             seen: 0,
+            run_read: 0,
+            bot_told: 0,
+            run: None,
+            turn: None,
+            unheard: None,
             verdict: None,
+            relayed: None,
             ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,
             paused: false,
             stopped: None,
+            limit: None,
             ask: None,
+            earlier_asks: Vec::new(),
             folded: Vec::new(),
             ends: Default::default(),
+            lead: None,
+            guest: None,
+            host: None,
+            talk: None,
+            away: Vec::new(),
+            asked: None,
         }
     }
 
@@ -3705,6 +4187,55 @@ mod tests {
         assert_eq!(desk_thread_state(&thread, &asks), DeskThreadState::Asking);
     }
 
+    /// The [`crate::model::DESK_HOTKEY_ROWS`] cap on a bot's Hide & Peek
+    /// conversations in `sources`: newest first, past it the oldest at rest
+    /// leave the list, one that asks stays however old, and each that left
+    /// is still a thread of the room.
+    #[test]
+    fn past_the_hide_and_peek_list_cap_the_oldest_at_rest_leave_it_and_one_that_asks_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = super::super::tests::runtime(root.path());
+        let total = crate::model::DESK_HOTKEY_ROWS as u64 + 2;
+        for number in 1..=total {
+            let mut thread = ThreadLine {
+                bot: Some("hide".into()),
+                source: Some(crate::model::DeskThreadSource::Hotkey),
+                last_at_ms: number * 1000,
+                ..line(number)
+            };
+            if number == 1 {
+                thread.replies = 1;
+                thread.last_reply = Some(2);
+                thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                    reply: 2,
+                    line: "Which build?".into(),
+                    question: true,
+                });
+            }
+            runtime.desk.threads.lines.insert(number, thread);
+        }
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_ref().unwrap();
+        let listed = section
+            .sources
+            .iter()
+            .filter(|row| row.source == Some(crate::model::DeskThreadSource::Hotkey))
+            .map(|row| row.number)
+            .collect::<Vec<_>>();
+        let mut expected = (3..=total).rev().collect::<Vec<_>>();
+        expected.push(1);
+        assert_eq!(listed, expected);
+        // The list says what it left out.
+        assert_eq!(
+            section.sources_more,
+            std::collections::BTreeMap::from([("hide".to_owned(), 1)])
+        );
+        assert!(
+            runtime.desk.threads.line(2).is_some(),
+            "still a thread of the room"
+        );
+    }
+
     /// Review round 1: a thread whose only fact is the question it holds
     /// has no facts of the runtime, and still reads asking.
     #[test]
@@ -3838,6 +4369,9 @@ mod tests {
                 conversation: crate::desk::Conversation::default(),
                 queued: Vec::new(),
                 settled_ask: 0,
+                heard: Vec::new(),
+                turn: None,
+                given: Default::default(),
             };
             let source =
                 (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);
@@ -3853,11 +4387,11 @@ mod tests {
         threads
     }
 
-    /// Mission-156, E2: a bot's source conversation is one thread that every
-    /// message from its place joins, so the cap never takes it, however
-    /// old; the next oldest without work leaves in its place.
+    /// Hide & Peek's history (2026-12-17): a bot keeps many Hide & Peek
+    /// conversations, so past the cap the oldest without work leaves as any
+    /// thread does.
     #[test]
-    fn past_the_thread_cap_a_source_conversation_stays() {
+    fn past_the_thread_cap_a_hide_and_peek_conversation_leaves_as_any_thread() {
         let mut threads = full_threads(Some(2));
         assert_eq!(
             threads.by_source("hide", crate::model::DeskThreadSource::Hotkey),
@@ -3868,11 +4402,8 @@ mod tests {
             None
         );
         assert!(threads.sweep(|line| line.bot.is_some()));
-        assert!(threads.line(2).is_some(), "the hotkey conversation stays");
-        assert!(
-            threads.line(4).is_none(),
-            "the next oldest without work left"
-        );
+        assert!(threads.line(2).is_none(), "the oldest without work left");
+        assert!(threads.line(4).is_some());
     }
 
     #[test]

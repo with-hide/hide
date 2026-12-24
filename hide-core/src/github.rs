@@ -2245,8 +2245,11 @@ fn parse_issue_detail(output: &str) -> Result<crate::tasks::TaskDetail, String> 
     })
 }
 
-#[derive(Clone, Copy)]
-enum SearchKind {
+/// What a search found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SearchKind {
     Pr,
     Issue,
 }
@@ -2263,13 +2266,6 @@ impl SearchKind {
         match self {
             Self::Pr => SEARCH_PR_FIELDS,
             Self::Issue => SEARCH_ISSUE_FIELDS,
-        }
-    }
-
-    fn wire(self) -> &'static str {
-        match self {
-            Self::Pr => "pr",
-            Self::Issue => "issue",
         }
     }
 }
@@ -2426,7 +2422,7 @@ fn parse_search(
             ));
         }
         results.push(crate::model::GithubSearchResult {
-            kind: kind.wire().into(),
+            kind,
             repository,
             number: hit.number,
             title: hit.title,
@@ -4232,7 +4228,7 @@ mod tests {
         assert_eq!(
             merge(&refused(blocked)),
             Err(crate::code_host::WriteFailure {
-                reason: "not_mergeable",
+                reason: crate::model::PrWriteFailure::NotMergeable,
                 detail: blocked.to_owned(),
                 read_again: false,
             })
@@ -4249,15 +4245,15 @@ mod tests {
             read_again(merge(&refused(
                 "Head branch was modified. Review and try the merge again."
             ))),
-            ("head_moved", true)
+            (crate::model::PrWriteFailure::HeadMoved, true)
         );
         assert_eq!(
             read_again(merge(&refused("Pull request has merge conflicts"))),
-            ("conflict", false)
+            (crate::model::PrWriteFailure::Conflict, false)
         );
         assert_eq!(
             read_again(merge(&refused("dial tcp: connection refused"))),
-            ("unreachable", false)
+            (crate::model::PrWriteFailure::Unreachable, false)
         );
 
         let named = |words: &[&str]| {
@@ -4291,7 +4287,10 @@ mod tests {
             ),
             named,
         );
-        assert_eq!(update(&late).unwrap_err().reason, "failed");
+        assert_eq!(
+            update(&late).unwrap_err().reason,
+            crate::model::PrWriteFailure::Failed
+        );
         let conflicted = Answering::refusing(
             (
                 GithubFailureCategory::NetworkOrRateLimit,
@@ -4299,10 +4298,16 @@ mod tests {
             ),
             named,
         );
-        assert_eq!(read_again(update(&conflicted)), ("conflict", true));
+        assert_eq!(
+            read_again(update(&conflicted)),
+            (crate::model::PrWriteFailure::Conflict, true)
+        );
         // A repository `gh` cannot name takes no write.
         let unnamed = refused("HTTP 404: Not Found");
-        assert_eq!(update(&unnamed).unwrap_err().reason, "failed");
+        assert_eq!(
+            update(&unnamed).unwrap_err().reason,
+            crate::model::PrWriteFailure::Failed
+        );
         assert_eq!(unnamed.asked().len(), 1);
     }
 
@@ -6495,17 +6500,12 @@ mod tests {
         let prs = parse_search(SEARCH_PRS_OUTPUT, SearchKind::Pr, &["cli/cli".to_owned()]).unwrap();
         assert_eq!(
             prs.iter()
-                .map(|hit| (
-                    hit.kind.as_str(),
-                    hit.number,
-                    hit.state.as_str(),
-                    hit.pr_state
-                ))
+                .map(|hit| (hit.kind, hit.number, hit.state.as_str(), hit.pr_state))
                 .collect::<Vec<_>>(),
             vec![
-                ("pr", 10253, "open", Some(PrState::Draft)),
-                ("pr", 14054, "closed", Some(PrState::Closed)),
-                ("pr", 13949, "merged", Some(PrState::Merged)),
+                (SearchKind::Pr, 10253, "open", Some(PrState::Draft)),
+                (SearchKind::Pr, 14054, "closed", Some(PrState::Closed)),
+                (SearchKind::Pr, 13949, "merged", Some(PrState::Merged)),
             ],
             "the go-gh hit is another repository's"
         );
@@ -6519,12 +6519,8 @@ mod tests {
         .unwrap();
         assert_eq!(issues.len(), 1, "GitHub names ignore case");
         assert_eq!(
-            (
-                issues[0].kind.as_str(),
-                issues[0].pr_state,
-                issues[0].number
-            ),
-            ("issue", None, 14046)
+            (issues[0].kind, issues[0].pr_state, issues[0].number),
+            (SearchKind::Issue, None, 14046)
         );
         assert_eq!(
             parse_search("[]", SearchKind::Pr, &["cli/cli".to_owned()]).unwrap(),
@@ -6574,9 +6570,9 @@ mod tests {
         let repositories = vec!["acme/a".to_owned(), "acme/b".to_owned()];
         let found = search_with(run, &repositories, "reader  --limit").unwrap();
         assert_eq!(found.len(), 40);
-        let kinds: Vec<_> = found.iter().map(|hit| hit.kind.as_str()).collect();
-        assert_eq!(kinds[..20], ["pr"; 20][..], "pull requests first");
-        assert_eq!(kinds[20..], ["issue"; 20][..]);
+        let kinds: Vec<_> = found.iter().map(|hit| hit.kind).collect();
+        assert_eq!(kinds[..20], [SearchKind::Pr; 20][..], "pull requests first");
+        assert_eq!(kinds[20..], [SearchKind::Issue; 20][..]);
         let calls = calls.into_inner();
         assert_eq!(
             calls,

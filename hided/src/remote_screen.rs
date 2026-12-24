@@ -33,11 +33,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use axum::Router;
-use axum::body::Body;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
@@ -188,7 +187,7 @@ struct AssetKey {
 
 #[derive(Default)]
 struct AssetCache {
-    entries: HashMap<AssetKey, (String, Bytes)>,
+    entries: HashMap<AssetKey, (HeaderMap, Bytes)>,
     order: VecDeque<AssetKey>,
     bytes: usize,
 }
@@ -198,29 +197,30 @@ struct AssetCache {
 const ENTRY_COST: usize = 256;
 
 impl AssetCache {
-    fn get(&self, key: &AssetKey) -> Option<(String, Bytes)> {
+    fn get(&self, key: &AssetKey) -> Option<(HeaderMap, Bytes)> {
         self.entries.get(key).cloned()
     }
 
-    /// What `key` with `kind` and `body` holds of the cache's bound.
-    fn cost(key: &AssetKey, kind: &str, body: &Bytes) -> usize {
-        body.len() + key.build.len() + key.path.len() + kind.len() + ENTRY_COST
+    /// What `key` with `headers` and `body` holds of the cache's bound.
+    fn cost(key: &AssetKey, headers: &HeaderMap, body: &Bytes) -> usize {
+        let headers: usize = headers.values().map(|value| value.len()).sum();
+        body.len() + key.build.len() + key.path.len() + headers + ENTRY_COST
     }
 
-    fn put(&mut self, key: AssetKey, kind: String, body: Bytes) {
-        let cost = Self::cost(&key, &kind, &body);
+    fn put(&mut self, key: AssetKey, headers: HeaderMap, body: Bytes) {
+        let cost = Self::cost(&key, &headers, &body);
         if cost > ASSET_CACHE || self.entries.contains_key(&key) {
             return;
         }
         self.bytes += cost;
-        self.entries.insert(key.clone(), (kind, body));
+        self.entries.insert(key.clone(), (headers, body));
         self.order.push_back(key);
         while self.bytes > ASSET_CACHE {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
-            if let Some((kind, body)) = self.entries.remove(&oldest) {
-                self.bytes -= Self::cost(&oldest, &kind, &body);
+            if let Some((headers, body)) = self.entries.remove(&oldest) {
+                self.bytes -= Self::cost(&oldest, &headers, &body);
             }
         }
     }
@@ -838,8 +838,8 @@ async fn guest_file(
     // Assets carry their content in their names; the page itself is read
     // each time, so a host's new build is drawn from its own page.
     let cached = path.starts_with("/assets/");
-    if cached && let Some((kind, body)) = lock(&screens.assets).get(&key) {
-        return asset_response(&kind, body);
+    if cached && let Some((headers, body)) = lock(&screens.assets).get(&key) {
+        return (headers, body).into_response();
     }
     let Some(_place) = screens.asset_place(host).await else {
         return unavailable("not_connected");
@@ -849,27 +849,28 @@ async fn guest_file(
         Err(reason) => return unavailable(reason),
     };
     match fetch(io, &path).await {
-        Ok((status, kind, body)) if status == StatusCode::OK => {
+        Ok((status, headers, body)) if status == StatusCode::OK => {
             if cached {
-                lock(&screens.assets).put(key, kind.clone(), body.clone());
+                lock(&screens.assets).put(key, headers.clone(), body.clone());
             }
-            asset_response(&kind, body)
+            (headers, body).into_response()
         }
         Ok((status, ..)) => status.into_response(),
         Err(()) => unavailable("not_connected"),
     }
 }
 
-fn asset_response(kind: &str, body: Bytes) -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, kind)
-        .body(Body::from(body))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
+/// The headers a host's file keeps on its way to the desktop: its type, and
+/// the policy the host's own build wrote for that page. A guest's policy in
+/// its place would refuse what a newer host's page loads.
+const PAGE_HEADERS: [HeaderName; 3] = [
+    header::CONTENT_TYPE,
+    header::CONTENT_SECURITY_POLICY,
+    header::X_CONTENT_TYPE_OPTIONS,
+];
 
 /// One GET over a host's screen stream.
-async fn fetch<IO>(io: IO, path: &str) -> Result<(StatusCode, String, Bytes), ()>
+async fn fetch<IO>(io: IO, path: &str) -> Result<(StatusCode, HeaderMap, Bytes), ()>
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
@@ -893,12 +894,10 @@ where
         .map_err(drop)?
         .map_err(drop)?;
     let status = response.status();
-    let kind = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_owned();
+    let headers: HeaderMap = PAGE_HEADERS
+        .into_iter()
+        .filter_map(|name| Some((name.clone(), response.headers().get(name)?.clone())))
+        .collect();
     let body = tokio::time::timeout(
         ASSET_WITHIN,
         Limited::new(response.into_body(), MAX_ASSET).collect(),
@@ -908,7 +907,7 @@ where
     .map_err(drop)?
     .to_bytes();
     drop(driver);
-    Ok((status, kind, body))
+    Ok((status, headers, body))
 }
 
 /// `GET /peer-screen/<device>/ws?key=<host key>`: the desktop app's socket
@@ -933,7 +932,10 @@ pub async fn guest_socket(
         Err(reason) => return unavailable(reason),
     };
     let screens = Arc::clone(&state.remote_screens);
-    ws.on_upgrade(move |socket| join_view(socket, link, device, screens))
+    // The microphone is this machine's: its daemon transcribes, never the
+    // host the view shows (`voice`).
+    let voice = state.voice.connection();
+    ws.on_upgrade(move |socket| join_view(socket, link, device, screens, voice))
 }
 
 /// The close a desktop's view socket gets when the host's view could not be
@@ -945,7 +947,13 @@ fn host_gone(reason: &str) -> Message {
     }))
 }
 
-async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: Arc<RemoteScreens>) {
+async fn join_view(
+    mut socket: WebSocket,
+    link: Link,
+    device: String,
+    screens: Arc<RemoteScreens>,
+    mut voice: crate::voice::Connection,
+) {
     let mut view = [0_u8; 12];
     getrandom::getrandom(&mut view).expect("getrandom");
     let view = hex::encode(view);
@@ -979,12 +987,22 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: A
         tokio::select! {
             frame = socket.recv() => match frame {
                 Some(Ok(Message::Text(text))) => {
-                    if to_host.send(tungstenite::Message::Text(text.as_str().into())).await.is_err() {
+                    if let Some(replies) = crate::voice::text_here(&mut voice, &text) {
+                        if !send_all(&mut socket, replies).await {
+                            break "closed";
+                        }
+                    } else if to_host.send(tungstenite::Message::Text(text.as_str().into())).await.is_err() {
                         break "host_gone";
                     }
                 }
                 Some(Ok(Message::Binary(bytes))) => {
-                    if to_host.send(tungstenite::Message::Binary(bytes)).await.is_err() {
+                    let voiced = crate::server::split_bytes_frame(&bytes)
+                        .and_then(|(header, audio)| voice.audio(&header, audio));
+                    if let Some(replies) = voiced {
+                        if !send_all(&mut socket, replies).await {
+                            break "closed";
+                        }
+                    } else if to_host.send(tungstenite::Message::Binary(bytes)).await.is_err() {
                         break "host_gone";
                     }
                 }
@@ -999,6 +1017,11 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: A
                 }
                 None => break "host_gone",
             },
+            frame = voice.next() => {
+                if socket.send(Message::Text(frame.into())).await.is_err() {
+                    break "closed";
+                }
+            }
             frame = from_bulk.next() => match frame.and_then(Result::ok).and_then(to_desktop) {
                 Some(frame) => {
                     if socket.send(frame).await.is_err() {
@@ -1012,6 +1035,16 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: A
     if ended == "host_gone" {
         let _ = socket.send(host_gone("host_gone")).await;
     }
+}
+
+/// Sends each of `frames` to the desktop; false once it is gone.
+async fn send_all(socket: &mut WebSocket, frames: Vec<String>) -> bool {
+    for frame in frames {
+        if socket.send(Message::Text(frame.into())).await.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 /// The guest's record of a view it holds open, taken out as the view ends
@@ -1550,14 +1583,10 @@ mod tests {
         let big = Bytes::from(vec![0_u8; ASSET_CACHE / 2 + 1]);
         cache.put(
             asset(1, "b1", "/assets/a.js"),
-            "text/javascript".into(),
+            HeaderMap::new(),
             big.clone(),
         );
-        cache.put(
-            asset(1, "b1", "/assets/b.js"),
-            "text/javascript".into(),
-            big,
-        );
+        cache.put(asset(1, "b1", "/assets/b.js"), HeaderMap::new(), big);
         assert!(cache.bytes <= ASSET_CACHE);
         assert!(cache.get(&asset(1, "b1", "/assets/a.js")).is_none());
         assert!(cache.get(&asset(1, "b1", "/assets/b.js")).is_some());
@@ -1598,7 +1627,7 @@ mod tests {
         for n in 0..limit + 100 {
             cache.put(
                 asset(1, "b1", &format!("/assets/{n}.js")),
-                "text/javascript".into(),
+                HeaderMap::new(),
                 Bytes::new(),
             );
         }
@@ -1620,12 +1649,12 @@ mod tests {
         let mut cache = AssetCache::default();
         cache.put(
             asset(1, "b1", "/assets/app.js"),
-            "text/javascript".into(),
+            HeaderMap::new(),
             Bytes::from_static(b"one"),
         );
         cache.put(
             asset(2, "b1", "/assets/app.js"),
-            "text/javascript".into(),
+            HeaderMap::new(),
             Bytes::from_static(b"two"),
         );
         assert_eq!(

@@ -28,6 +28,16 @@ export const appPushAvailable = () => {
   return bridge?.isPluginAvailable?.("HidePush") === true;
 };
 
+/**
+ * The app's own speech recognition and voice (`HideSpeech`): only an app whose Capacitor reports it, so an app built before
+ * dictation draws no 🎤 in a bot's box and is asked nothing about it.
+ */
+export const appSpeechAvailable = () => {
+  if (!appHost()) return false;
+  const bridge = (window as unknown as { Capacitor?: { isPluginAvailable?: (name: string) => boolean } }).Capacitor;
+  return bridge?.isPluginAvailable?.("HideSpeech") === true;
+};
+
 /** Whether this page may register or ask for a service worker: a browser tab can, the app never does. */
 export const serviceWorkerAllowed = () => !appHost() && "serviceWorker" in navigator;
 

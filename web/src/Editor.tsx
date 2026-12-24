@@ -1,6 +1,8 @@
 import { OpenerMark } from "./ViewComments";
 import { downloadFailureText, readFailureText } from "./fileFailure";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { projectCrumbs } from "./filesTab";
 import type { Actions } from "./actions";
 import { adoptNodeDrafts, allBuffers, bufferDecision, bufferFor, claimLegacyBuffer, deleteBuffer, draftStorageHold, flushBuffer, identity, MAX_STORED_BYTES, queueBuffer, tabBufferKey, type BufferKey } from "./buffers";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -236,7 +238,14 @@ export function DocumentKeeper({ tabId, actions }: { tabId: string; actions: Act
 }
 
 /** Where a file on Desk's desk comes from: its checkout's folder and the project the catalog names it by (PRD desk-own-desk B2). */
-export type DeskFilePlace = { root: string; project: string };
+export type DeskFilePlace = {
+  root: string;
+  project: string;
+  /** Whether the file is on this computer, so the head offers to open it in another app. */
+  here: boolean;
+  /** Which other thread opened the file, at the head's end (`FileOpenedBy`). */
+  opener: ReactNode;
+};
 
 /**
  * One open display (S7 B4): its header and its document or diff. `placeKey`
@@ -297,9 +306,10 @@ function crumbs(path: string, home: string | null = null): string {
   return absolutePathRoot(path) ? home ?? path : path.split("/").filter(Boolean).join(" › ");
 }
 
-/** A file's path row: an image pasted into a terminal by what it is (`displayName`), else its path from the checkout in front; on Desk's desk, where no checkout is in front, its project leads (`project › path`). */
+/** A file's path row: an image pasted into a terminal by what it is (`displayName`), else its path from the checkout in front; on Desk's desk, where no checkout is in front, its project leads (`project › path`, `projectCrumbs`). */
 function filePathLine(display: ViewDisplaySnapshot, root: string | null, t: TFunction<"translation">, project: string | null = null): string {
   if (display.pasted) return displayName(display, t);
+  if (project && root) return projectCrumbs(project, root, display.path);
   const path = root ? relativeTo(display.path, root) : display.path;
   const line = crumbs(path, display.home_relative ?? null);
   return project && !absolutePathRoot(path) ? `${project} › ${line}` : line;
@@ -351,6 +361,7 @@ function EditorHeader({
         <bdi dir="ltr">{file ? filePathLine(display, root, t, place?.project) : display.committed ? t("documents.branchDiffPath", { path: crumbs(path) }) : t("documents.workingDiffPath", { path: crumbs(path) })}</bdi>
       </span>
       </Hint>
+      {place?.opener}
       {document?.dirty ? (
         <span className="text-warning" data-editor-dirty="true">
           {t("documents.unsaved")}
@@ -362,7 +373,7 @@ function EditorHeader({
       {file && workspace && isHtmlFile(display.path) ? (
         <DocumentFormSwitch formatted={false} hint={t("documents.pageHint")} unavailable={document?.dirty ? t("documents.pageUnsaved") : null} onChange={() => actions.showViewAs(workspace, display.id, "page")} />
       ) : null}
-      {display.kind === "diff" || (file && editable) ? (
+      {display.kind === "diff" || (file && editable && !(place && isMarkdown && tab.markdown_live)) ? (
         <Hint label={t("documents.wrapLines")}>
           <Button
             variant="ghost"
@@ -379,7 +390,8 @@ function EditorHeader({
       {file && place === undefined && (document?.document_kind === "image" || document?.document_kind === "pdf") && !isVideoPath(display.path) ? (
         <RegionCommentButton displayId={display.id} kind={document.document_kind} />
       ) : null}
-      {file ? (
+      {/* A bot room's head keeps to frame 3's tools; ⌘F finds there as anywhere. */}
+      {file && !place ? (
         <Hint label={t("documents.findHint")} shortcut={commandLabel("find_in_pane")}>
           <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={!editable} onClick={() => actions.requestEditorFind(display.id)}>
             {t("documents.find")}
@@ -393,8 +405,26 @@ function EditorHeader({
           </Button>
         </Hint>
       ) : null}
+      {file && place ? <DeskFileTools path={display.path} here={place.here} actions={actions} /> : null}
       {display.opener ? <OpenerMark opener={display.opener} actions={actions} /> : null}
     </div>
+  );
+}
+
+/** A bot room's file head's ends (frame 3): copy its path, and open it in another app while it is on this computer. */
+export function DeskFileTools({ path, here, actions }: { path: string; here: boolean; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <>
+      <Hint label={t("workspace.menu.copyPath")}>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("workspace.menu.copyPath")} onClick={() => void actions.copyText(path, "file path")} data-desk-file-copy="true"><CopyIcon /></Button>
+      </Hint>
+      {here ? (
+        <Hint label={t("panes.menu.openDefaultApp")}>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("panes.menu.openDefaultApp")} onClick={() => actions.openInApp(path)} data-desk-file-app="true"><ExternalLinkIcon /></Button>
+        </Hint>
+      ) : null}
+    </>
   );
 }
 

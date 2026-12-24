@@ -1098,3 +1098,99 @@ async fn an_unauthenticated_phone_burst_cannot_evict_the_device_or_hide_peer_lef
     .await;
     fixture.stop().await;
 }
+
+fn forwarded(fixture: &Fixture) -> Vec<u64> {
+    fixture
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.event == "forwarded_bytes")
+        .map(|event| event.size.expect("a count"))
+        .collect()
+}
+
+fn envelope(connection: u32, payload: usize) -> Vec<u8> {
+    Frame {
+        kind: Kind::Transport,
+        connection,
+        payload: &vec![7; payload],
+    }
+    .encode()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn forwarded_bytes_count_what_reached_a_peer_and_nothing_else() {
+    let mut fixture = Fixture::start(Limits::default()).await;
+    let mut device = fixture.socket("192.0.2.1").await;
+    let hello = register(&mut device, &DeviceKey::from_seed(&[30; 32])).await;
+    let mut phone = fixture.socket("192.0.2.2").await;
+    let connection = join(&mut phone, &hello.room, &mut device).await;
+    let up = envelope(connection, 100);
+    phone
+        .send(Message::Binary(up.clone().into()))
+        .await
+        .unwrap();
+    assert_eq!(binary(&mut device).await, up);
+    let down = envelope(connection, 300);
+    device
+        .send(Message::Binary(down.clone().into()))
+        .await
+        .unwrap();
+    assert_eq!(binary(&mut phone).await, down);
+    // A frame for a phone that left reaches nobody, so it is not counted.
+    send(&mut device, ClientMessage::Close { connection }).await;
+    assert_eq!(
+        control(&mut device).await,
+        ServerMessage::PeerLeft { connection }
+    );
+    device
+        .send(Message::Binary(envelope(connection, 500).into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        control(&mut device).await,
+        ServerMessage::PeerLeft { connection }
+    );
+    fixture.stop().await;
+    // One number for the hour the restart cut short.
+    assert_eq!(forwarded(&fixture), [(up.len() + down.len()) as u64]);
+}
+
+#[tokio::test]
+async fn forwarded_bytes_are_logged_every_period_and_start_again() {
+    let mut fixture = Fixture::start(Limits {
+        forwarded_report: Duration::from_millis(50),
+        ..Limits::default()
+    })
+    .await;
+    let mut device = fixture.socket("192.0.2.1").await;
+    let hello = register(&mut device, &DeviceKey::from_seed(&[31; 32])).await;
+    let mut phone = fixture.socket("192.0.2.2").await;
+    let connection = join(&mut phone, &hello.room, &mut device).await;
+    let frame = envelope(connection, 100);
+    phone
+        .send(Message::Binary(frame.clone().into()))
+        .await
+        .unwrap();
+    assert_eq!(binary(&mut device).await, frame);
+    // The line that carries the frame, then one for a period with nothing.
+    timeout(Duration::from_secs(15), async {
+        loop {
+            let counts = forwarded(&fixture);
+            if let Some(at) = counts.iter().position(|size| *size > 0)
+                && counts.len() > at + 1
+            {
+                assert_eq!(counts[at], frame.len() as u64);
+                assert!(counts[at + 1..].iter().all(|size| *size == 0));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await; // wait-ok: the next forwarded_bytes line
+        }
+    })
+    .await
+    .expect("no count was logged while serving");
+    fixture.stop().await;
+    assert_eq!(forwarded(&fixture).iter().sum::<u64>(), frame.len() as u64);
+}

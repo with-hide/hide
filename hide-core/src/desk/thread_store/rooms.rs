@@ -136,6 +136,7 @@ pub(in crate::desk) fn restore(
     bots: &BotList,
     selection: &DeskSelection,
     restored: &mut ThreadsRestored,
+    left: &mut LeftRooms,
 ) -> Result<(), String> {
     let mut rooms = read_capped(&layout::desk_rooms_index(dir), INDEX_READ_CAP)?
         .map(|bytes| decode::<Rooms>(&bytes))
@@ -183,6 +184,7 @@ pub(in crate::desk) fn restore(
             restored.marked = true;
             continue;
         }
+        left.take_over(&line);
         let fresh = links.values().any(|link| {
             link.moving
                 && link
@@ -207,9 +209,11 @@ pub(in crate::desk) fn restore(
                     line.at_ms = body.head.at_ms;
                     line.summarize(&body);
                 }
-                if line.settle_ask(&mut body) {
+                if line.settle_start(&mut body, left) {
                     restored.rebuilt.push(n);
                 }
+                // A line kept before the time was: its body still says it.
+                line.operator_at_ms = line.operator_at_ms.or_else(|| body.operator_at());
                 bodies.insert(n, body);
             }
             Ok(None) if fresh => {
@@ -217,7 +221,9 @@ pub(in crate::desk) fn restore(
             }
             Ok(None) => {
                 restored.rebuilt.push(n);
-                bodies.insert(n, ThreadBody::lost(&mut line));
+                let mut body = ThreadBody::lost(&mut line);
+                line.settle_start(&mut body, left);
+                bodies.insert(n, body);
             }
             Err(reason) => unreadable(n, &reason),
         }
@@ -469,6 +475,69 @@ mod tests {
         }
     }
 
+    /// A line kept before the operator's last word was: the conversation's
+    /// body still says it, and a thread they opened answers with when it
+    /// last moved, one an automation opened with nothing.
+    #[test]
+    fn a_line_kept_before_the_operators_last_word_was_still_says_when_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = layout::desk_threads_dir(root.path());
+        fs::create_dir_all(&dir).unwrap();
+        let mut own = ThreadLine::new(5, Some(AdapterId::CLAUDE), "post", &[]);
+        own.number = 1;
+        own.last_at_ms = 40;
+        let mut automation = own.clone();
+        automation.number = 2;
+        automation.opener = ThreadOpener::Automation {
+            id: "a1".into(),
+            name: "Reviews".into(),
+            day: "12-22".into(),
+            run: None,
+        };
+        let posts = ThreadIndex {
+            next_number: 3,
+            lines: vec![own, automation],
+            ..Default::default()
+        };
+        write(&layout::desk_threads_index(&dir), &ThreadFile::index(posts)).unwrap();
+        let start = || crate::desk::restore(root.path()).threads_restored;
+        let room = layout::DESK_CONVERSATION_BASE;
+        let mut body = start().bodies.remove(&room).unwrap();
+        for (at_ms, author) in [
+            (70, ThreadOpener::default()),
+            (
+                90,
+                ThreadOpener::Operator {
+                    from: Some("Muse".into()),
+                },
+            ),
+        ] {
+            let id = body.conversation.next_id();
+            body.conversation.push(DeskItem::User {
+                id,
+                text: "words".into(),
+                at_ms,
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                author,
+                intent: None,
+                spoken: false,
+                call: None,
+            });
+        }
+        write(
+            &layout::desk_thread_file(&dir, room),
+            &ThreadFile::Body(Box::new(body)),
+        )
+        .unwrap();
+        let got = start();
+        let at = |number: u64| {
+            let line = got.index.lines.iter().find(|line| line.number == number);
+            line.unwrap().operator_at()
+        };
+        assert_eq!((at(1), at(2), at(room)), (Some(40), None, Some(70)));
+    }
+
     #[test]
     fn removed_posts_leave_holes_and_a_lost_tail_never_reuses_a_linked_id() {
         let root = tempfile::tempdir().unwrap();
@@ -667,6 +736,10 @@ mod tests {
                         session: None,
                         screen: None,
                         screen_host: None,
+                        call: None,
+                        by: None,
+                        lost: None,
+                        automation: None,
                     })
                 }
                 3 => line.line_since_ms = Some(17),

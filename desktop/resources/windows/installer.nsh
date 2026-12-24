@@ -3,7 +3,8 @@
 ;
 ; Removing hide from Settings > Apps stops its daemon, which runs from the
 ; build's copy under ~\.hide rather than this folder, so the installer's own
-; stop of every process under $INSTDIR does not reach it. It then takes out
+; stop of every process under $INSTDIR does not reach it, and ends the bots at
+; work, which nobody could see or stop once Hide is gone. It then takes out
 ; what a paired PC put in: the login item (a Task Scheduler task), its
 ; keep-alive marker and the builds under ~\.hide\core (`hide always-on
 ; remove`), and the firewall rules for same-network machines, which need an
@@ -16,7 +17,7 @@
 ; removed: the daemon keeps answering until the new app replaces it.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
-    nsExec::Exec '"$INSTDIR\resources\hide.exe" stop'
+    nsExec::Exec '"$INSTDIR\resources\hide.exe" stop --bots'
     Pop $0
     nsExec::Exec '"$INSTDIR\resources\hide.exe" always-on remove'
     Pop $0

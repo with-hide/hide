@@ -10,12 +10,13 @@ import { emptyScope } from "../test/legacyAgentScope";
 import type { AsyncOperation, Checkout, PaneRow, Tab } from "./snapshot";
 import { useShellStore } from "./store";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankPane } from "./blankRows";
 
 vi.mock("./terminals", () => ({ mountTerminalPreview: () => false }));
-const pane = (id: string): PaneRow => ({ id, device_id: "local", device_pane_id: id, engine_label: id, terminal_title: null, cwd: "/fixture", status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false, identity_label: null });
-const tab = (id: string, panes: string[]): Tab => ({ id, workspace_id: "w1", checkout_id: "checkout", label: id, empty: false, delegated: false, panes: panes.map(pane), sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: panes[0] } });
+const pane = (id: string): PaneRow => ({ ...blankPane(), id, device_id: "local", device_pane_id: id, engine_label: id, terminal_title: null, cwd: "/fixture", status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false, identity_label: null });
+const tab = (id: string, panes: string[]): Tab => ({ id, workspace_id: "w1", checkout_id: "checkout", label: id, empty: false, delegated: false, panes: panes.map(pane), sidebar: { number: 1, manual_name: null, named_by_operator: false, focused_pane_id: panes[0]!, program: null }, agent: null });
 const tabs = [tab("t1", ["p1", "p2"]), tab("t2", ["p3"]), tab("t3", ["p4"])];
-const checkout: Checkout = { id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "t1", strip: [], next_tab_label: "4", tabs, agent_scope: emptyScope() };
+const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "t1", strip: [], next_tab_label: "4", tabs, agent_scope: emptyScope() };
 const layout: AgentLayout = { root: { area: { id: "a1", active: "t1", displays: tabs.map(tab => ({ id: tab.id! })) } }, active_area: "a1", canvases: {}, group_id: "group", limits: { areas: 6, depth: 3, displays: 64 }, display_count: 3 };
 function Controls() {
   const move = usePaneMove()!;
@@ -76,7 +77,7 @@ describe("pane move gesture", () => {
     expect(events.map(event => event.kind)).toEqual(["pane_move_preview"]);
     expect(container.querySelector('[data-pane-move-preview-tab="t2"]')).not.toBeNull();
     const request = events[0]!.payload as { request_id: string };
-    await act(async () => useShellStore.setState({ rest: { status: { pane_move_preview: { request_id: request.request_id, tab_id: "t2", phase: "ready", panes: [{ pane_id: "p3", text: "existing terminal content" }] } } } }));
+    await act(async () => useShellStore.setState({ rest: { status: { pane_move_preview: { request_id: request.request_id, tab_id: "t2", phase: "ready", panes: [{ pane_id: "p3", text: "existing terminal content" }], message: null } } } }));
     expect(container.textContent).toContain("existing terminal content");
     await act(async () => { window.dispatchEvent(new Event("blur")); });
     expect(events.map(event => event.kind)).toEqual(["pane_move_preview", "pane_move_preview_cancel"]);
@@ -103,14 +104,14 @@ describe("pane move gesture", () => {
   it("stops asking once the core has published an answer for the move", async () => {
     await act(async () => element('[data-menu-move]').click());
     const request = moves()[0]!.payload as { request_id: string };
-    const done: AsyncOperation = { id: request.request_id, kind: "pane.move", target_id: "p1", scope_id: "t1", phase: "completed", stage: "move", message: null, retryable: false };
+    const done: AsyncOperation = { id: request.request_id, kind: "pane.move", target_id: "p1", scope_id: "t1", phase: "completed", stage: "move", message: null, retryable: false, started_at_unix_ms: 0, deadline_at_unix_ms: null };
     await act(async () => useShellStore.setState({ rest: { status: { async_operations: [done] } } }));
     await act(async () => { vi.advanceTimersByTime(30_000); });
     expect(events.filter(event => event.kind === "pane_move_check")).toHaveLength(0);
     expect(container.querySelector("[data-pane-move-status]")).toBeNull();
   });
   it("settles a published unknown reservation by itself after mounting without local request state", async () => {
-    const unknown: AsyncOperation = { id: "retained-move", kind: "pane.move", target_id: "p1", scope_id: "t1", related_scope_ids: ["t1", "t2"], phase: "unknown", stage: "move", message: null, retryable: false };
+    const unknown: AsyncOperation = { id: "retained-move", kind: "pane.move", target_id: "p1", scope_id: "t1", related_scope_ids: ["t1", "t2"], phase: "unknown", stage: "move", message: null, retryable: false, started_at_unix_ms: 0, deadline_at_unix_ms: null };
     await act(async () => useShellStore.setState({ rest: { status: { async_operations: [unknown] } } }));
     expect(element('[data-busy]').textContent).toBe("true:false");
     expect(events.filter(event => event.kind === "pane_move_check")).toEqual([{ schema_version: 2, kind: "pane_move_check", payload: { request_id: unknown.id } }]);
@@ -132,7 +133,7 @@ describe("pane move gesture", () => {
   it("uses the keyboard menu's same new-tab intent and permits a fresh request after definite refusal", async () => {
     await act(async () => element('[data-menu-move]').click());
     const first = moves()[0]!.payload as { request_id: string };
-    const refused: AsyncOperation = { id: first.request_id, kind: "pane.move", target_id: "p1", scope_id: "t1", phase: "failed", stage: "move", message: null, retryable: true };
+    const refused: AsyncOperation = { id: first.request_id, kind: "pane.move", target_id: "p1", scope_id: "t1", phase: "failed", stage: "move", message: null, retryable: true, started_at_unix_ms: 0, deadline_at_unix_ms: null };
     await act(async () => useShellStore.setState({ rest: { status: { async_operations: [refused] } } }));
     await act(async () => element('[data-menu-move]').click());
     expect(moves()).toHaveLength(2);

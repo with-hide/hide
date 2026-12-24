@@ -17,6 +17,7 @@ use crate::links::ledger::{
 };
 use crate::links::worker::LinkClient;
 use crate::model::{BacklogFailure, BacklogItemSnapshot, BacklogPhase};
+use crate::model::{ReadPhase, WritePhase};
 use crate::node_access::NodeLink;
 use hide_ai::CancelToken;
 use hide_node_link::protocol::Call;
@@ -984,7 +985,7 @@ impl Runtime {
             workspace_id: owner.workspace_id.clone(),
             device_id: owner.device_id.clone(),
             task_key: task_key.clone(),
-            phase: "working".into(),
+            phase: WritePhase::Working,
             failure: None,
         };
         let client = self.links_work.client.clone();
@@ -1003,7 +1004,7 @@ impl Runtime {
                 Ok(()) => {
                     self.persist_local_issues();
                     self.refresh_issue_rows(node.as_deref());
-                    snapshot.phase = "done".into();
+                    snapshot.phase = WritePhase::Done;
                     self.release_backlog(
                         client,
                         owner,
@@ -1018,7 +1019,7 @@ impl Runtime {
                     crate::diagnostic!(
                         serde_json::json!({"component":"backlog","kind":"backlog.undo_failed","reason":reason})
                     );
-                    snapshot.phase = "failed".into();
+                    snapshot.phase = WritePhase::Failed;
                     snapshot.failure = Some(BacklogFailure::Refused);
                 }
             }
@@ -1032,7 +1033,7 @@ impl Runtime {
         let place = match self.github_place(node.as_deref(), &workspace.path) {
             Ok(place) => place,
             Err(_) => {
-                snapshot.phase = "failed".into();
+                snapshot.phase = WritePhase::Failed;
                 snapshot.failure = Some(BacklogFailure::NoGithubRemote);
                 self.snapshot.issue_work.undo = Some(snapshot);
                 return true;
@@ -1089,15 +1090,15 @@ impl Runtime {
                         runtime.forget_created_issue(node.as_deref(), &project, reference);
                         let client = runtime.links_work.client.clone();
                         runtime.release_backlog(client, owner, BacklogTarget::Github(reference.clone()));
-                        ("done", None)
+                        (WritePhase::Done, None)
                     }
                     Err(failure) => {
                         crate::diagnostic!(serde_json::json!({"component":"backlog","kind":"backlog.close_failed","failure":failure}));
-                        ("failed", Some(*failure))
+                        (WritePhase::Failed, Some(*failure))
                     }
                 };
                 if shown && let Some(slot) = runtime.snapshot.issue_work.undo.as_mut() {
-                    slot.phase = phase.0.into();
+                    slot.phase = phase.0;
                     slot.failure = phase.1;
                 }
                 true
@@ -1108,7 +1109,7 @@ impl Runtime {
                 serde_json::json!({"component":"backlog","kind":"backlog.worker_unavailable","code":code})
             );
             if let Some(slot) = self.snapshot.issue_work.undo.as_mut() {
-                slot.phase = "failed".into();
+                slot.phase = WritePhase::Failed;
                 slot.failure = Some(BacklogFailure::Unavailable);
             }
         }
@@ -1205,7 +1206,7 @@ impl Runtime {
         // flight or a turn already read is not blanked by a second open. Only
         // a failed read is tried again.
         if let Some(slot) = self.origin_slot(&owner) {
-            if slot.phase != "failed" {
+            if slot.phase != ReadPhase::Failed {
                 return false;
             }
         } else if self.snapshot.issue_work.origins.len() >= ORIGIN_LIMIT {
@@ -1228,7 +1229,7 @@ impl Runtime {
             workspace_id: owner.workspace_id.clone(),
             device_id: owner.device_id.clone(),
             task_key: owner.task_key.clone(),
-            phase: "reading".into(),
+            phase: ReadPhase::Reading,
             session: None,
             session_title: None,
             missed_text: None,
@@ -1243,7 +1244,7 @@ impl Runtime {
         }
         let Some(client) = self.links_work.client.clone() else {
             if let Some(slot) = self.origin_slot(&owner) {
-                slot.phase = "failed".into();
+                slot.phase = ReadPhase::Failed;
             }
             return true;
         };
@@ -1272,7 +1273,7 @@ impl Runtime {
                 serde_json::json!({"component":"backlog","kind":"backlog.worker_unavailable","code":code})
             );
             if let Some(slot) = self.origin_slot(&owner) {
-                slot.phase = "failed".into();
+                slot.phase = ReadPhase::Failed;
             }
         }
         true
@@ -1301,7 +1302,7 @@ impl Runtime {
                 crate::diagnostic!(
                     serde_json::json!({"component":"backlog","kind":"backlog.origin_failed","code":code})
                 );
-                slot.phase = "failed".into();
+                slot.phase = ReadPhase::Failed;
             }
         }
         true
@@ -1526,7 +1527,7 @@ fn read_origin(
         workspace_id: owner.workspace_id.clone(),
         device_id: owner.device_id.clone(),
         task_key: owner.task_key.clone(),
-        phase: "ready".into(),
+        phase: ReadPhase::Ready,
         session: None,
         session_title: None,
         missed_text: None,

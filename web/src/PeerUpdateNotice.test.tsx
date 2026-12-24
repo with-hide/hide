@@ -8,12 +8,13 @@ import type { UpdatePhase, UpdateStatus } from "./host";
 import type { PairingView, Peer } from "./pairing";
 import { PeerUpdateNotice } from "./PeerUpdateNotice";
 import { useShellStore } from "./store";
+import { blankPeer } from "./blankRows";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(() => { document.body.innerHTML = ""; });
 
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", connected: false, path: null, reason: null, update: null, ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "ab".repeat(32), device_id: "macbook", name: "MacBook", opens: null, opened_by: "active", connected: false, path: null, reason: null, update: null, ...over });
 const idle: PairingView = { offer: null, asks: [], join: null, requests: [] };
 const status = (phase: UpdatePhase, more: Partial<UpdateStatus> = {}): UpdateStatus => ({ phase, prerelease: false, installOnQuit: true, dismissed: null, required: false, ...more });
 const notice = () => document.querySelector<HTMLElement>("[data-peer-update-notice]");

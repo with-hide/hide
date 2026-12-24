@@ -43,6 +43,7 @@ test("the home folder is asked about once, added when confirmed, and listed and 
     const project = page.locator("[data-project]").filter({ has: page.getByRole("button", { name: "home", exact: true }) });
     // A project inside home, which the home project's search leaves to its own.
     await registerFolder(page, daemon, path.join(home, "work/app"));
+    await expect(page.locator("[data-project]").filter({ has: page.getByRole("button", { name: "app", exact: true }) })).toBeVisible();
 
     // B1: home is asked about, in its own words, and nothing is registered.
     const add = (confirmed: boolean) => ({ path: toPage(home), label: "account", initialize_git: false, ...(confirmed ? { confirmed_outside_home: toPage(home) } : {}) });
@@ -57,7 +58,6 @@ test("the home folder is asked about once, added when confirmed, and listed and 
     const dialog = page.locator("[data-add-project]");
     await dialog.locator("[data-add-project-browse]").click();
     await dialog.locator("[data-folder-browser-field]").fill("~");
-    await dialog.locator("[data-folder-browser-field]").press("Enter");
     await expect(dialog.locator("[data-folder-browser-target]")).toHaveAttribute("data-folder-browser-target", home);
     await dialog.locator("[data-folder-browser-submit]").click();
     const question = dialog.locator("[data-registration-confirm]");

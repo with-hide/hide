@@ -37,6 +37,8 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 # The holder node example gives a pane an agent's built-in screen rules.
 hide-agent-adapter = { path = "../hide-agent-adapter" }
+# The same example keeps a Hide Bot's agent at work in a room.
+hide-desk = { path = "../hide-desk" }
 tempfile = "=3.27.0"
 
 [target.'cfg(unix)'.dependencies]

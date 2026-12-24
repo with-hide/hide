@@ -72,7 +72,7 @@ describe("the pane menu's Fork agent items", () => {
     paneMenuItems({ id: "w1:p1", children: null, lineage_path: [], fork, sleep_action } as unknown as PaneRow, "reviewer").filter((item) => item.id === "fork_agent" || item.id === "fork_agent_side");
 
   it("offers both placements on a pane the core can fork", () => {
-    expect(forkItems({ available: true })).toMatchObject([
+    expect(forkItems({ available: true, reason: null })).toMatchObject([
       { id: "fork_agent", label: "Fork agent", unavailable: null },
       { id: "fork_agent_side", label: "Fork agent to the side", unavailable: null },
     ]);

@@ -24,6 +24,8 @@ async function standInHost(page: Page) {
         if (host.current) listener(host.current);
         return () => listeners.splice(listeners.indexOf(listener), 1);
       },
+      // The conversation Hide's window hands it (`작은 창에서 이어가기`), which this flow never sends.
+      onContinue: () => () => undefined,
       drawn: () => undefined,
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
@@ -34,6 +36,8 @@ async function standInHost(page: Page) {
       move: (phase: string) => host.calls.push(`move:${phase}`),
       activity: () => undefined,
       openSettings: () => host.calls.push("openSettings"),
+      probePaths: async (paths: string[]) => paths.map(() => null),
+      openPath: () => host.calls.push("openPath"),
     };
   });
   return {
@@ -120,12 +124,15 @@ test("a question from the small window joins the hotkey conversation, answers th
     expect(prompt).toContain("<asked-over>");
     expect(prompt).toContain('"Ship 1.4.4 at seven?"');
 
-    // Hide's window: no line in the bot's conversation, its hotkey talk in 개요's 외부 대화, which opens it with its picture.
+    // Hide's window: no line in the bot's conversation, its hotkey talk a row of 개요's 바깥에서 온 대화, whose press lists
+    // it in the 스레드 tab, which opens it with its picture (mission-168, frame 17).
     await expect(page.locator("[data-desk-line]")).toHaveCount(0);
-    await page.locator('[data-desk-glance-line="outside"]').click();
-    const source = page.locator('[data-desk-outside-place="hotkey"]');
-    await expect(source).toContainText("Hide & Peek");
-    await source.locator("[data-desk-thread-row]").click();
+    await page.locator('[data-desk-glance-part="outside"] [data-desk-outside-place="hotkey"] [data-desk-outside-open]').click();
+    const source = page.locator('[data-room-panel="threads"] [data-desk-threads-list] [data-desk-thread-row]');
+    await expect(page.locator("[data-desk-threads-filter]")).toHaveText("Hide & Peek");
+    await expect(source).toHaveCount(1);
+    await expect(source).toContainText("From Hide & Peek");
+    await source.click();
     const thread = page.locator("[data-hide-bot-thread]");
     await expect(thread).toContainText("What does this ask?");
     await expect(thread.locator('[data-desk-attachment-open="Slack · whole app.jpg"], [role="img"][aria-label="Slack · whole app.jpg"]')).toHaveCount(1);
@@ -144,8 +151,7 @@ test("a question from the small window joins the hotkey conversation, answers th
 
     // ⌘Enter on an empty box sends nothing and brings Hide's window to the conversation drawn there, though it shows
     // a thread the operator just started now.
-    // The hotkey conversation stands at the right, so the bot's own box is folded under it until pressed.
-    await page.locator("[data-desk-chat-column] [data-desk-composer-unfold]").click();
+    // The hotkey conversation stands at the right, so the bot's own box is dimmed beside it until it takes the cursor.
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").fill("An ordinary post");
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
     const ordinary = page.locator("[data-desk-line]");

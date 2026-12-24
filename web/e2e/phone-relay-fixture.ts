@@ -19,8 +19,8 @@ import { pr, project as prProject } from "../src/mobile/prFixture";
  * by one, whatever size and pace hided picks (`hided/src/mobile/looks.rs` holds and tests its own). */
 export const LOOK_CHUNK = 30_000;
 const LOOK_WINDOW = 3;
-/** A View the fixture's agent opened: bytes sent in chunks, or a `look_result` state alone (a page's with its address and why). */
-export type FixtureLook = { id: string; kind: LookRow["kind"]; name: string } & ({ mode: LookHead["mode"]; bytes: Buffer } | { result: LookResultState; url?: string; reason?: LookPageReason });
+/** A View the fixture's agent opened: bytes sent in chunks, a change list whose every file answers with `hunks`, or a `look_result` state alone (a page's with its address and why). */
+export type FixtureLook = { id: string; kind: LookRow["kind"]; name: string } & ({ mode: LookHead["mode"]; bytes: Buffer } | { changes: Omit<Extract<ServerFrame, { type: "look_changes" }>, "type" | "request_id" | "view_id">; hunks: string } | { result: LookResultState; url?: string; reason?: LookPageReason });
 
 /** The tray's agent (mission-135 tray-phone): the question its session asks, a child session and a subagent still running. */
 const TRAY_AGENT: Partial<PhoneAgent> = {
@@ -118,6 +118,10 @@ export async function startPhoneRelay(port = 0) {
     macName: null as string | null,
     /** The listed agent's pane, so the two rooms' rows read apart. */
     pane: agent.pane_id,
+    /** How many agents rest in 쉬는 중, every second one asleep, all folded (`more`) as the core sends them. */
+    resting: 0,
+    /** How many agents work, in place of the one `working` lists. */
+    workers: 0,
     /**
      * The phone's screens (mission-131): the hello says the computer offers connections between Hides (`deviceConnect`) and sends
      * automations, one of them listed (`automations`); Hide Bot is on with its bot (`bots`); a second agent works (`working`); the
@@ -138,6 +142,8 @@ export async function startPhoneRelay(port = 0) {
     botTalk: false,
     /** The computer takes another agent for a thread's next turn and `새 주제로 시작` (`switch` in its hello, mission-163). */
     switch: false,
+    /** The computer folds a thread's question card in its core (`ask_fold` in its hello, `bot_ask_fold`). */
+    askFold: false,
     /**
      * Files (mission-135 phone-files): the hello says the computer takes a reply's files (`attachments`) and a bot post's, and reads a
      * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
@@ -153,7 +159,11 @@ export async function startPhoneRelay(port = 0) {
      * The tray over a conversation's box (mission-135 tray-phone): the agent's session asks a question, has two Views not looked at
      * and a child session and a subagent running, and thread 42 asks, has its Views and runs its agent's work in the background.
      */
-    tray: false };
+    tray: false,
+    /** The computer takes a reply of several lines, as every one from 1.2.12 on does (`answer` in its hello); and how many more phones it has. */
+    answer: false, otherPhones: 0,
+    /** What the answer to opening a View waits on, so a spec sees the phone's own copy of it stand first. */
+    lookHeld: null as Promise<void> | null };
   // What the phone uploaded, by stage: its name and bytes once it ended.
   const uploads = new Map<string, { name: string; parts: Buffer[]; ended: boolean }>();
   const room = botRoom(() => state.agentsOff, () => state.botFiles, (stage) => {
@@ -179,9 +189,16 @@ export async function startPhoneRelay(port = 0) {
   };
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
     { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.tray ? TRAY_AGENT : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
-    state.working
+    state.workers > 0
+      ? { group: "working", count: state.workers, rows: Array.from({ length: state.workers }, (_, at) => ({ kind: "agent", ...agent, pane_id: `${state.pane}-work-${at}`, root_pane_id: `${state.pane}-work-${at}`, group: "working", mark: "going", title: `Work ${at + 1}`, status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 })) }
+      : state.working
       ? { group: "working", count: 1, rows: [{ kind: "agent", ...agent, pane_id: `${state.pane}-work`, root_pane_id: `${state.pane}-work`, group: "working", mark: "going", title: "Tidy the install guide", status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 }] }
       : { group: "working", count: 2, rows: [] },
+    ...(state.resting > 0 ? [{ group: "seen" as const, count: state.resting, rows: [], more_asleep: Math.floor(state.resting / 2), more: Array.from({ length: state.resting }, (_, at) => {
+      const pane = `${state.pane}-rest-${at}`;
+      const asleep = at % 2 === 1;
+      return { kind: "agent" as const, ...agent, pane_id: pane, root_pane_id: pane, group: "seen", mark: asleep ? "asleep" : "quiet", title: `${state.macName ?? "Task"} ${at + 1}`, status_code: asleep ? "sleeping" : "idle", demand: "none", line: { text: "The release notes are written and checked", mode: "kept", tone: "subtle" }, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - (at + 1) * 60_000, standing: `4|${String(at).padStart(4, "0")}|${state.pane}` } as PhoneAgent & { kind: "agent" };
+    }) }] : []),
   ] });
   // One mission that waits on the Conductor's question, as the core's `missions` frame lists it; finished, it keeps a raise it asks.
   const missions = (): ServerFrame => ({ type: "missions", failed: false, items: [{
@@ -230,8 +247,8 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}) });
-      await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0 });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.answer ? { answer: true } : {}), ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}), ...(state.look && "changes" in state.look ? { look_code: true } : {}) });
+      await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: state.otherPhones });
       await send(id, groups());
       await send(id, missions());
       if (state.automations) await send(id, { type: "automations", zone: "UTC", items: [{ id: "nightly", name: "Nightly build", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: Date.now() + 3_600_000, running: false, unseen: 0, records: [] }] });
@@ -252,10 +269,12 @@ export async function startPhoneRelay(port = 0) {
     } else if (data.type === "thread_looks" && (state.threadMade || state.tray)) {
       const views: LookRow[] = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
       await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
-    } else if (data.type === "look_open" && state.look) {
-      const look = state.look;
+    } else if ((data.type === "look_open" || data.type === "look_code") && state.look) {
+      await state.lookHeld;
+      const look = "changes" in state.look && data.type === "look_code" ? { ...state.look, mode: "diff" as const, bytes: Buffer.from(state.look.hunks) } : state.look;
       const request_id = String(data.request_id);
       if ("result" in look) { await send(id, { type: "look_result", request_id, view_id: look.id, state: look.result, ...(look.url ? { url: look.url } : {}), ...(look.reason ? { reason: look.reason } : {}) }); return; }
+      if (!("bytes" in look)) { await send(id, { type: "look_changes", request_id, view_id: look.id, ...look.changes }); return; }
       const parts: string[] = [];
       for (let at = 0; at < look.bytes.length; at += LOOK_CHUNK) parts.push(look.bytes.subarray(at, at + LOOK_CHUNK).toString("base64"));
       await send(id, { type: "look_head", request_id, view_id: look.id, mode: look.mode, size: look.bytes.length, total: look.bytes.length, truncated: false, chunks: parts.length });
@@ -318,6 +337,7 @@ export async function startPhoneRelay(port = 0) {
       if ((call.send || call.topic) && result.ok) await send(id, bots());
     }
     else if (data.type === "bot_select" && state.botRoom) { room.select(data.select as BotSelect); await send(id, bots()); }
+    else if (data.type === "bot_ask_fold" && state.botRoom) { room.fold(String(data.id), String(data.status)); await send(id, bots()); }
     else if (data.type === "wake_agent") { state.sleeping = false; await send(id, { type: "sleep_result", request_id: String(data.request_id), sleep_id: `${agent.device_id}|${agent.pane_id}`, ok: true, reason: null }); await send(id, groups()); }
   };
   relay.on("connection", (ws) => {
@@ -407,3 +427,13 @@ export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof sta
   await page.getByRole("button", { name: /^(Connect|연결)$/ }).click();
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
 }
+
+/** What the phone keeps on its disk (`keptStore.ts`): how many records its Views and its last lists take, and every word of them, so one left in the clear anywhere is found. */
+export const keptOnDisk = (page: Page) => page.evaluate(async () => {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open("hide-phone-looks"); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
+  const read = async (names: string[]) => (await Promise.all(names.map((name) => new Promise<unknown[]>((resolve) => { const all = database.transaction(name).objectStore(name).getAll(); all.onsuccess = () => resolve(all.result); })))).flat();
+  const [looks, lists] = [await read(["heads", "bodies"]), await read(["lists"])];
+  database.close();
+  const words = (value: unknown): string => value instanceof ArrayBuffer || value instanceof Uint8Array ? new TextDecoder("latin1").decode(value) : value && typeof value === "object" ? Object.values(value).map(words).join("\n") : String(value);
+  return { looks: looks.length, lists: lists.length, words: words([looks, lists]) };
+});

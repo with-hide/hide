@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{
     AgentLogoMode, ColorTheme, DeviceRegistration, LinkOpen, OverviewGraphChoices,
     PRACTICE_CHAPTER_LIMIT, PRACTICE_STEP_LIMIT, PaneCompletion, PaneReadRecord, PaneTurnRowMode,
-    PracticeProgress, RightPanelSection, SidebarLens, SidebarProject, TaskView, ThemePreference,
-    UiStateSnapshot, WorkspaceRegistration, default_accent_hex, default_font_size,
+    PracticeProgress, RightPanelSection, SidebarLens, SidebarProject, SidebarSections, TaskView,
+    ThemePreference, UiStateSnapshot, WorkspaceRegistration, default_accent_hex, default_font_size,
     default_pane_text_scale, default_panel_visible, default_sidebar_width,
     default_terminal_font_size, practice_chapter_id_valid,
 };
@@ -92,6 +92,13 @@ struct StoredUiState {
     /// Kept as JSON so a value this build cannot read loads as every project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sidebar_project: Option<serde_json::Value>,
+    #[serde(default)]
+    task_pr_only: bool,
+    /// Kept as JSON and read via [`SidebarSections::read_stored`], so a section
+    /// name this build does not know or an invalid entry is dropped and the
+    /// rest of the store still loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidebar_sections: Option<serde_json::Value>,
     /// Kept as JSON and read chapter by chapter (`read_practice`), so a
     /// chapter this build cannot read is dropped and the rest still load.
     #[serde(default)]
@@ -375,7 +382,12 @@ pub enum LoadDisposition {
     /// each named field took its default.
     Unrecognized(Vec<UnrecognizedField>),
     Missing,
-    Corrupt,
+    /// The file was there and could not be used: why and where the original
+    /// is, and whether it was set aside, rather than left in its place.
+    Unread {
+        message: String,
+        set_aside: bool,
+    },
 }
 
 /// The cards of an older build's 보기 slots, and of an earlier move this
@@ -467,6 +479,8 @@ pub enum UnrecognizedField {
     SidebarLens,
     /// The project the sidebar's lists are narrowed to; every project was used.
     SidebarProject,
+    /// The sidebar sections' order, fold or hidden state; recognized entries loaded.
+    SidebarSections,
     /// Practice-mode progress; the chapters that read loaded.
     Practice,
     /// A card of an older build's 보기 slot; the cards that read move.
@@ -582,20 +596,40 @@ where
 /// so they do not belong on the snapshot wire.
 pub type PaneTerminalSizes = BTreeMap<String, (u16, u16)>;
 
-pub fn load(path: &Path) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition) {
-    match fs::read(path) {
-        Ok(bytes) => decode(&bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Missing,
-        ),
-        Err(_) => (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Corrupt,
-        ),
+type LoadedState = (UiStateSnapshot, PaneTerminalSizes, LoadDisposition);
+
+fn defaults(disposition: LoadDisposition) -> LoadedState {
+    (
+        UiStateSnapshot::default(),
+        PaneTerminalSizes::new(),
+        disposition,
+    )
+}
+
+/// The core state the core starts with and saves over from then on: a file
+/// it cannot read is kept first (`latest_file::read_or_set_aside`), and the
+/// core starts with the defaults.
+pub fn load(path: &Path) -> LoadedState {
+    let read = crate::latest_file::read_or_set_aside(path, u64::MAX, decode);
+    match read {
+        Ok(Some(stored)) => stored,
+        Ok(None) => defaults(LoadDisposition::Missing),
+        Err(unread) => defaults(LoadDisposition::Unread {
+            message: unread.to_string(),
+            set_aside: unread.kept.is_ok(),
+        }),
     }
+}
+
+/// The choices the panes' agents were started with, for the engine, which
+/// reads them before the core starts and leaves a file it cannot read to the
+/// core's [`load`].
+pub(crate) fn pane_launches(path: &Path) -> BTreeMap<String, crate::model::PaneLaunch> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| decode(&bytes).ok())
+        .map(|(state, _, _)| state.pane_launches)
+        .unwrap_or_default()
 }
 
 /// The machines `path`'s core state registers as nodes that dial this core
@@ -609,13 +643,8 @@ pub fn dialing_nodes(path: &Path) -> Result<Vec<String>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
-    let (state, _, disposition) = decode(&bytes);
-    if disposition == LoadDisposition::Corrupt {
-        return Err(format!(
-            "{}: not a core state this build reads",
-            path.display()
-        ));
-    }
+    let (state, _, _) = decode(&bytes)
+        .map_err(|_| format!("{}: not a core state this build reads", path.display()))?;
     Ok(state
         .device_registrations
         .into_iter()
@@ -650,20 +679,21 @@ fn read_practice(value: serde_json::Value) -> (BTreeMap<String, PracticeProgress
     (practice, dropped)
 }
 
-fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition) {
-    let Ok(stored) = serde_json::from_slice::<StoredUiState>(bytes) else {
-        return (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Corrupt,
-        );
-    };
+/// The state `bytes` hold, or why they are none of this build: the place of
+/// the fault alone, since the parser's own words can quote the file.
+fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
+    let stored: StoredUiState = serde_json::from_slice(bytes).map_err(|error| {
+        format!(
+            "could not be decoded at line {}, column {}",
+            error.line(),
+            error.column()
+        )
+    })?;
     if stored.schema_version != UI_STATE_SCHEMA_VERSION {
-        return (
-            UiStateSnapshot::default(),
-            PaneTerminalSizes::new(),
-            LoadDisposition::Corrupt,
-        );
+        return Err(format!(
+            "has schema version {}, expected {UI_STATE_SCHEMA_VERSION}",
+            stored.schema_version
+        ));
     }
     let mut unrecognized = Vec::new();
     let theme = match stored.theme.as_deref() {
@@ -703,7 +733,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
     };
     let sidebar_lens = match stored.sidebar_lens.as_deref() {
         None => SidebarLens::default(),
-        Some(value) => SidebarLens::parse(value).unwrap_or_else(|| {
+        Some(value) => SidebarLens::parse_stored(value).unwrap_or_else(|| {
             unrecognized.push(UnrecognizedField::SidebarLens);
             SidebarLens::default()
         }),
@@ -737,6 +767,20 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
         stored.moving_cards,
         &mut unrecognized,
     );
+    let sidebar_sections = match stored.sidebar_sections {
+        None => SidebarSections::default(),
+        Some(value) => match SidebarSections::read_stored(value) {
+            Ok((sections, false)) => sections,
+            Ok((sections, true)) => {
+                unrecognized.push(UnrecognizedField::SidebarSections);
+                sections
+            }
+            Err(()) => {
+                unrecognized.push(UnrecognizedField::SidebarSections);
+                SidebarSections::default()
+            }
+        },
+    };
     let overview_graph = match stored.overview_graph {
         None => OverviewGraphChoices::default(),
         Some(value) => match OverviewGraphChoices::read_stored(value) {
@@ -820,7 +864,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
     } else {
         LoadDisposition::Unrecognized(unrecognized)
     };
-    (
+    Ok((
         UiStateSnapshot {
             resolved_sessions: stored.resolved_sessions,
             revisit_sessions: stored.revisit_sessions,
@@ -853,6 +897,8 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             sidebar_lens,
             task_view,
             sidebar_project,
+            task_pr_only: stored.task_pr_only,
+            sidebar_sections,
             practice,
             practice_invite_closed: stored.practice_invite_closed,
             moving_cards,
@@ -955,7 +1001,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
         },
         stored.pane_terminal_sizes,
         disposition,
-    )
+    ))
 }
 
 /// The folders whose chain of folders from the volume's root this process has
@@ -1050,6 +1096,11 @@ pub fn save(
         sidebar_project: state.sidebar_project.as_ref().map(|project| {
             serde_json::to_value(project).expect("the sidebar's project serializes")
         }),
+        task_pr_only: state.task_pr_only,
+        sidebar_sections: Some(
+            serde_json::to_value(&state.sidebar_sections)
+                .expect("the sidebar's section layout serializes"),
+        ),
         practice: Some(
             serde_json::to_value(&state.practice).expect("practice progress serializes"),
         ),
@@ -1144,6 +1195,7 @@ pub fn save(
     };
     let bytes = serde_json::to_vec_pretty(&stored)
         .map_err(|_| "UI state could not be encoded".to_owned())?;
+    crate::latest_file::may_save(path).map_err(|why| format!("{} {why}", path.display()))?;
     hide_platform::fs::atomic::write_file_durable(
         path,
         &bytes,
@@ -1163,6 +1215,10 @@ pub fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode(bytes: &[u8]) -> LoadedState {
+        super::decode(bytes).expect("a core state of this build")
+    }
 
     /// Each folder whose whole chain a save made durable, once per time.
     pub(super) static CHAINS_ESTABLISHED: Mutex<Vec<FileId>> = Mutex::new(Vec::new());
@@ -1238,7 +1294,7 @@ mod tests {
         assert_eq!(loaded.records[&id].archived_at_unix_ms, 7);
     }
 
-    /// with-hide/hide#3587: a session's pin and its place among the pins are
+    /// issue 3587: a session's pin and its place among the pins are
     /// read back after a relaunch, and a store from before pins loads none.
     #[test]
     fn a_session_pin_survives_saving_and_reading_the_ui_state_back() {
@@ -1594,20 +1650,6 @@ mod tests {
             !std::fs::read_to_string(&path)
                 .unwrap()
                 .contains("sessions_mode_by_project")
-        );
-    }
-
-    /// AC4, SC3. A damaged store loads empty and says so through the
-    /// disposition the runtime turns into a diagnostic. Nothing is silently
-    /// treated as read.
-    #[test]
-    fn read_records_load_empty_from_a_corrupt_store() {
-        let (state, _sizes, disposition) =
-            decode(b"{\"schema_version\":1,\"pane_read_records\":\"not-a-map\"}");
-        assert_eq!(disposition, LoadDisposition::Corrupt);
-        assert!(
-            state.pane_read_records.is_empty(),
-            "a damaged record is emptied, never read"
         );
     }
 
@@ -1982,7 +2024,7 @@ mod tests {
     /// store's counts and the rest of the core state still load (mission-151).
     #[test]
     fn a_stored_wait_this_build_cannot_read_is_left_out_and_the_rest_loads() {
-        use crate::waits::{AgentWait, WaitTarget};
+        use crate::waits::{OwnedWait, WaitOwner, WaitTarget};
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("state.json");
         let mut state = UiStateSnapshot {
@@ -1994,15 +2036,17 @@ mod tests {
             WaitTarget::Memory(crate::waits::MemoryAsk::default()),
         ] {
             let id = state.waits.allocate();
-            state.waits.waits.push(AgentWait {
+            state.waits.waits.push(OwnedWait {
                 id,
-                agent_id: "agent-1".into(),
-                actor: crate::delivery::Actor {
-                    pane_id: "w1:p1".into(),
-                    name: "a".into(),
-                    kind: "claude".into(),
-                    device_id: "here".into(),
-                    session: None,
+                owner: WaitOwner::Agent {
+                    agent_id: "agent-1".into(),
+                    actor: crate::delivery::Actor {
+                        pane_id: "w1:p1".into(),
+                        name: "a".into(),
+                        kind: "claude".into(),
+                        device_id: "here".into(),
+                        session: None,
+                    },
                 },
                 device: "here".into(),
                 project: None,
@@ -2011,9 +2055,27 @@ mod tests {
                 created_at_unix_ms: 1,
                 until_unix_ms: 2,
                 branch_ahead: None,
+                passed_head: None,
                 ended: None,
             });
         }
+        // A wait an automation holds keeps its owner across a restart.
+        let id = state.waits.allocate();
+        state.waits.waits.push(OwnedWait {
+            id,
+            owner: WaitOwner::Automation {
+                automation: "auto-1".into(),
+            },
+            device: "here".into(),
+            project: None,
+            folder: Some("/work".into()),
+            target: WaitTarget::Run(crate::waits::RunAsk::read("true", None, None).unwrap()),
+            created_at_unix_ms: 1,
+            until_unix_ms: crate::waits::NO_DEADLINE,
+            branch_ahead: None,
+            passed_head: None,
+            ended: None,
+        });
         save(&path, &state, &PaneTerminalSizes::new()).expect("persist the waits");
         let (restored, _sizes, disposition) = load(&path);
         assert_eq!(disposition, LoadDisposition::Loaded);
@@ -2033,9 +2095,9 @@ mod tests {
             .iter()
             .map(|wait| wait.id.as_str())
             .collect();
-        assert_eq!(ids, ["wait-1"]);
+        assert_eq!(ids, ["wait-1", "wait-3"]);
         assert_eq!(
-            partial.waits.next, 2,
+            partial.waits.next, 3,
             "a later wait never takes the left-out id"
         );
         assert_eq!(partial.task_view, TaskView::Project);
@@ -2065,6 +2127,7 @@ mod tests {
                 device_id: "mini".to_owned(),
                 workspace_id: "remote:mini:project:p".to_owned(),
             }),
+            task_pr_only: true,
             sessions_expanded_agent_pane_ids: vec!["w1:p1".to_owned()],
             ..UiStateSnapshot::default()
         };
@@ -2074,7 +2137,13 @@ mod tests {
         assert_eq!(restored.sidebar_lens, SidebarLens::Tasks);
         assert_eq!(restored.task_view, TaskView::Project);
         assert_eq!(restored.sidebar_project, state.sidebar_project);
+        assert!(restored.task_pr_only);
         assert_eq!(restored.sessions_expanded_agent_pane_ids, ["w1:p1"]);
+
+        let retired_prs = br#"{"schema_version":1,"sidebar_lens":"prs","expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#;
+        let (migrated_state, _sizes, migrated_disposition) = decode(retired_prs);
+        assert_eq!(migrated_disposition, LoadDisposition::Loaded);
+        assert_eq!(migrated_state.sidebar_lens, SidebarLens::Tasks);
 
         let older = br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#;
         let (older_state, _sizes, older_disposition) = decode(older);
@@ -2082,7 +2151,65 @@ mod tests {
         assert_eq!(older_state.sidebar_lens, SidebarLens::Projects);
         assert_eq!(older_state.task_view, TaskView::Status);
         assert_eq!(older_state.sidebar_project, None);
+        assert!(!older_state.task_pr_only);
+        assert_eq!(older_state.sidebar_sections, SidebarSections::default());
         assert!(older_state.moving_cards.is_empty());
+    }
+
+    /// Mission-170: sidebar section order, folded and hidden choices survive a
+    /// relaunch; unknown section names and a hand-edited hidden `list` are
+    /// dropped with a diagnostic while the rest of the store loads.
+    #[test]
+    fn sidebar_sections_survive_a_relaunch_and_repair_unrecognized_entries() {
+        use crate::model::SidebarSection;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        let sections = SidebarSections {
+            order: vec![
+                SidebarSection::List,
+                SidebarSection::Shortcuts,
+                SidebarSection::Bots,
+            ],
+            folded: vec![SidebarSection::Shortcuts, SidebarSection::List],
+            hidden: vec![SidebarSection::Bots],
+        };
+        let state = UiStateSnapshot {
+            sidebar_sections: sections.clone(),
+            ..UiStateSnapshot::default()
+        };
+        save(&path, &state, &PaneTerminalSizes::new()).expect("persist sidebar sections");
+        let (restored, _sizes, disposition) = load(&path);
+        assert_eq!(disposition, LoadDisposition::Loaded);
+        assert_eq!(restored.sidebar_sections, sections);
+
+        // Hand-edited store with an unknown section and `list` in `hidden`.
+        let repaired_json = br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null,"sidebar_sections":{"order":["bots","future","list"],"folded":["bots","future"],"hidden":["list","shortcuts"]}}"#;
+        let (repaired, _sizes, disposition) = decode(repaired_json);
+        assert_eq!(
+            disposition,
+            LoadDisposition::Unrecognized(vec![UnrecognizedField::SidebarSections])
+        );
+        assert_eq!(
+            repaired.sidebar_sections.order,
+            vec![
+                SidebarSection::Bots,
+                SidebarSection::List,
+                SidebarSection::Shortcuts
+            ]
+        );
+        assert_eq!(repaired.sidebar_sections.folded, vec![SidebarSection::Bots]);
+        assert_eq!(
+            repaired.sidebar_sections.hidden,
+            vec![SidebarSection::Shortcuts]
+        );
+
+        let bad_json = br#"{"schema_version":1,"expanded_paths":[],"selected_path":null,"selected_pane_id":null,"sidebar_sections":"invalid"}"#;
+        let (fallback, _sizes, disposition) = decode(bad_json);
+        assert_eq!(
+            disposition,
+            LoadDisposition::Unrecognized(vec![UnrecognizedField::SidebarSections])
+        );
+        assert_eq!(fallback.sidebar_sections, SidebarSections::default());
     }
 
     /// PRD lane-desk-pair-view D-18, B34, B35: an older build's 보기 slots,
@@ -2460,18 +2587,6 @@ mod tests {
             let saved = serde_json::to_string(settings).unwrap();
             assert!(!saved.contains("warn_"), "{saved}");
             assert!(!saved.contains("other_vendor"), "{saved}");
-        }
-    }
-
-    #[test]
-    fn corrupt_and_unknown_schema_states_fall_back_without_blocking() {
-        for source in [
-            b"not json".as_slice(),
-            br#"{"schema_version":99,"expanded_paths":[],"selected_path":null,"selected_pane_id":null}"#,
-        ] {
-            let (state, _sizes, disposition) = decode(source);
-            assert_eq!(disposition, LoadDisposition::Corrupt);
-            assert!(state.expanded_paths.is_empty());
         }
     }
 

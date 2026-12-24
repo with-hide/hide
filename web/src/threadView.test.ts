@@ -9,14 +9,14 @@ function page(texts: string[], parts: ThreadPage["parts"] = {}, sessions: Thread
 }
 
 function thread(extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
-  return { generation: 2, state: "ready", pane_id: "w1:p1", machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: null, input: null, queue: null, choice: {}, ...extra };
+  return { generation: 2, state: "ready", pane_id: "w1:p1", machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: null, input: null, queue: null, choice: {}, newer: "loading", leftover: null, ...extra };
 }
 
 describe("a thread's conversation", () => {
   it("is the kept pages, oldest first, then the live page", () => {
     const history: SessionThreadHistorySection = {
       generation: 2,
-      pages: [page(["처음"], { a: { kind: "plan" } }), page(["둘째"], { b: { kind: "letter", to: "agent-7", body: "hi" } }, { "agent-7": { pane_id: "w1:p2", machine: "mac" } }, 100)],
+      pages: [page(["처음"], { a: { kind: "plan" } }), page(["둘째"], { b: { kind: "letter", to: "agent-7", body: "hi", letter_kind: null, reply_to: null } }, { "agent-7": { pane_id: "w1:p2", machine: "mac" } }, 100)],
     };
     const spawned = { kind: "spawn" as const, name: "review", intent: null, agent_id: "agent-42" };
     const shown = threadConversation(thread({ tail: page(["지금"], { b: spawned }, { "agent-42": { pane_id: "w1:p3", machine: "mac" } }, 200) }), history);
@@ -86,11 +86,11 @@ describe("a thread's screen", () => {
       call("f", "hide file open shots/dark.png"),
     ],
     parts: {
-      a: { kind: "letter", to: "agent-7", body: "봐줘\n자세한 건 아래" },
+      a: { kind: "letter", to: "agent-7", body: "봐줘\n자세한 건 아래", letter_kind: null, reply_to: null },
       b: { kind: "spawn", name: "review", intent: null, agent_id: "agent-42" },
       p1: { kind: "plan" },
       p2: { kind: "plan" },
-      d: { kind: "view", view: "diff", target: "notes.md" },
+      d: { kind: "view", view: "diff", target: "notes.md", view_id: null },
       m: { kind: "mission", mission: "mission-3" },
       gone: { kind: "mission", mission: "mission-9" },
       f: { kind: "view", view: "file", target: "shots/dark.png", view_id: "v3" },

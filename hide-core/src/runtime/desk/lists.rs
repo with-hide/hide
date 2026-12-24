@@ -40,7 +40,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::JoinHandle;
 
 use hide_agent_adapter::{AccountPath, NodeEnv, Place, Profile};
 use hide_desk::AdapterId;
@@ -49,7 +48,8 @@ use hide_desk::session::OpenError;
 
 use super::worker::{OpenSessions, Order, launch_for};
 use crate::agent_commands::{ReadMark, ReadMarks};
-use crate::desk::DeskPlaces;
+use crate::desk::{DeskPlaces, DeskPlatform};
+use crate::recover::Resident;
 
 /// What the worker hands the thread.
 pub(super) enum Wanted {
@@ -214,29 +214,28 @@ impl Schedule {
 pub(super) struct Reader {
     wanted: Option<Sender<Wanted>>,
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Resident>,
 }
 
 impl Reader {
     /// Starts the thread; `open` is the agents whose seats have a session
     /// open, which the seats' runners keep.
     pub(super) fn start(
-        places: DeskPlaces,
+        platform: Arc<dyn DeskPlatform>,
         orders: Sender<Order>,
         open: OpenSessions,
     ) -> std::io::Result<Self> {
         let (wanted, received) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = Thread {
-            places,
+        let mut thread = Thread {
+            places: platform.places(),
+            platform,
             orders,
             open,
             stop: Arc::clone(&stop),
             schedule: Schedule::default(),
         };
-        let thread = std::thread::Builder::new()
-            .name("hide-core-desk-lists".into())
-            .spawn(move || thread.run(&received))?;
+        let thread = Resident::spawn("hide-core-desk-lists", move || thread.run(&received))?;
         Ok(Self {
             wanted: Some(wanted),
             stop,
@@ -264,6 +263,7 @@ impl Drop for Reader {
 }
 
 struct Thread {
+    platform: Arc<dyn DeskPlatform>,
     places: DeskPlaces,
     orders: Sender<Order>,
     open: OpenSessions,
@@ -272,7 +272,7 @@ struct Thread {
 }
 
 impl Thread {
-    fn run(mut self, received: &Receiver<Wanted>) {
+    fn run(&mut self, received: &Receiver<Wanted>) {
         loop {
             if self.stop.load(Ordering::SeqCst) {
                 return;
@@ -327,7 +327,12 @@ impl Thread {
             return;
         }
         let cwd = hide_desk::adapter::work_dir(&self.places.desk);
-        let result = read_ahead::read(agent, &launch, &cwd, &self.stop, Bounds::DEFAULT);
+        let result = match self.platform.house() {
+            Ok(house) => {
+                read_ahead::read(agent, &house, &launch, &cwd, &self.stop, Bounds::DEFAULT)
+            }
+            Err(error) => Err(Unread::Failed(error)),
+        };
         if matches!(result, Err(Unread::Stopped)) {
             return;
         }

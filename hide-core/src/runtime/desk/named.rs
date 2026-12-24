@@ -435,6 +435,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
     }
 

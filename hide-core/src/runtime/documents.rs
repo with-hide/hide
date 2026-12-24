@@ -21,8 +21,11 @@ use super::view_areas::ViewPlacement;
 use super::workspace_view::WorkspaceKey;
 use super::*;
 use crate::files::{DocumentPlace, DocumentRoot, OpenFailure, SaveOutcome};
-use crate::model::{EditorConflictSnapshot, EditorOpeningSnapshot, EditorSaveSnapshot};
+use crate::model::{
+    EditorConflictSnapshot, EditorOpeningSnapshot, EditorSaveSnapshot, EditorSaveState,
+};
 use crate::node_access::{LinkError, NodeLink};
+use crate::recover::lock;
 use crate::workspace_views::Place;
 
 #[derive(Default)]
@@ -456,10 +459,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_document_open(&tab_id, generation, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_document_open(&tab_id, generation, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1109,10 +1109,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_document_save(&worker_tab, request, outcome),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_document_save(&worker_tab, request, outcome);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1285,10 +1282,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_save_settle(&worker_tab, unsettled, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_save_settle(&worker_tab, unsettled, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1447,7 +1441,11 @@ impl Runtime {
         let save = self.document_saves.get(tab_id).and_then(|slot| {
             if slot.unsettled.is_some() {
                 Some(EditorSaveSnapshot {
-                    state: if slot.checking { "checking" } else { "unknown" }.to_owned(),
+                    state: if slot.checking {
+                        EditorSaveState::Checking
+                    } else {
+                        EditorSaveState::Unknown
+                    },
                     message: Some(match &slot.waiting {
                         Some(reason) => format!(
                             "The last save's result is unknown; waiting to read the file back: {reason}"
@@ -1457,12 +1455,12 @@ impl Runtime {
                 })
             } else if slot.running {
                 Some(EditorSaveSnapshot {
-                    state: "saving".to_owned(),
+                    state: EditorSaveState::Saving,
                     message: None,
                 })
             } else if let Some(reason) = &slot.held {
                 Some(EditorSaveSnapshot {
-                    state: "waiting".to_owned(),
+                    state: EditorSaveState::Waiting,
                     message: Some(format!(
                         "{reason}; the save goes out when the helper is ready"
                     )),
@@ -1470,11 +1468,11 @@ impl Runtime {
             } else {
                 slot.refused.as_ref().map(|unsaved| {
                     let (state, message) = match unsaved {
-                        Unsaved::Refused(message) => ("refused", message),
-                        Unsaved::NotYet(message) => ("not_applied", message),
+                        Unsaved::Refused(message) => (EditorSaveState::Refused, message),
+                        Unsaved::NotYet(message) => (EditorSaveState::NotApplied, message),
                     };
                     EditorSaveSnapshot {
-                        state: state.to_owned(),
+                        state,
                         message: Some(message.clone()),
                     }
                 })

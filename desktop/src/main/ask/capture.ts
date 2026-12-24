@@ -180,6 +180,14 @@ export function windowImage(pictures: WindowPictures | null, window: { id: strin
   return cut && toImage(cut.image, cut.shown, "window", takenAt, element ? area(cut.shown) >= area(element) - 1 : true);
 }
 
+/** The pointer's label's picture of `window` (`pick.js`): `windowImage`'s cut at `height` pixels tall, as a JPEG `data:` URL; null when the press took none of it. */
+export function windowThumb(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, height: number): string | null {
+  const cut = windowCut(pictures, window, frame, pixelsPerUnit);
+  if (!cut) return null;
+  const image = cut.image.getSize().height > height ? cut.image.resize({ height, quality: "good" }) : cut.image;
+  return `data:image/jpeg;base64,${image.toJPEG(JPEG_QUALITY).toString("base64")}`;
+}
+
 /** `windowImage`'s cut of the window's picture, at its own pixels and not yet scaled to the long edge, and the part of the screen it shows. */
 function windowCut(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, element?: AdRect): { image: NativeImage; shown: Rect } | null {
   const number = windowNumber(window.id);

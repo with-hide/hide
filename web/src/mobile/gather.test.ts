@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gatherGroups, groupFolds, groupLines, hostLine, listScopeOf, type KindRows } from "./gather";
+import { gatherGroups, groupLines, hostLine, listScopeOf, rowsShown, type KindRows } from "./gather";
 import type { PhoneBotAsk } from "./protocol";
 import type { AgentGroup, GroupRow, PhoneAgent } from "./protocol";
 
@@ -77,7 +77,7 @@ describe("gatherGroups", () => {
 describe("groupLines", () => {
   const face = { id: "deploy", name: "Deploy", default: false, look: null };
   const ask = (id: string, since: number): PhoneBotAsk => ({ id, thread: 1, bot: "deploy", title: id, since_unix_ms: since, ask: { kind: "bot", line: "?" } });
-  const asks = (kind: "desk_asks" | "desk_rests", group: "needs_you" | "seen", ...rows: PhoneBotAsk[]): { own: KindRows } => ({ own: { kind, group, rows: rows.map((one) => ({ ask: one, bot: face })) } });
+  const asks = (kind: "desk_asks" | "desk_rests", group: "needs_you" | "seen", ...rows: PhoneBotAsk[]): { own: KindRows } => ({ own: { kind, group, rows: rows.map((one) => ({ ask: one, bot: face, room: face.id })) } });
   const drawn = ({ runs }: ReturnType<typeof groupLines<GroupRow, { own: KindRows }>>) => runs.map((run) => ("rows" in run ? run.rows.map((r) => (r.kind === "agent" ? r.pane_id : r.sleep_id)) : run.own.own.rows.map((one) => ("ask" in one ? one.ask.id : ""))));
 
   it("stands 내 차례's items by when each row's request began, newest first, and keeps neighbours in one run", () => {
@@ -92,10 +92,10 @@ describe("groupLines", () => {
     expect(drawn(groupLines("seen", rows, [asks("desk_rests", "seen", ask("same", 200), ask("mid", 100))], (r) => r))).toEqual([["same"], ["rest"], ["mid"], ["older"]]);
   });
 
-  it("folds an item that stands among the folded rows with them, as the desktop's 쉬는 중 does, and counts it in the fold", () => {
+  it("folds an item that stands among folded rows with them, and counts it in the fold", () => {
     const rest = (pane: string, at: number) => row(pane, null, { group: "seen", turn: { started_at_unix_ms: at } as PhoneAgent["turn"] });
     const owns = [asks("desk_rests", "seen", ask("read", 150))];
-    // 쉬는 중 with every row folded (the core's `more`): the read question folds too, and 더 보기 counts three.
+    // 쉬는 중 folded whole: the read question folds too.
     const closed = groupLines("seen", [rest("a", 200), rest("b", 100)], owns, (r) => r, 0);
     expect(drawn(closed)).toEqual([]);
     expect(closed.folded).toBe(3);
@@ -107,9 +107,7 @@ describe("groupLines", () => {
     const one = groupLines("seen", [rest("a", 200), rest("b", 100)], [asks("desk_rests", "seen", ask("new", 300), ask("read", 150))], (r) => r, 1);
     expect(drawn(one)).toEqual([["new"], ["a"]]);
     expect(one.folded).toBe(2);
-    // 쉬는 중 always folds, as the desktop's does: a read question with no agent row beside it folds alone.
-    expect(groupFolds("seen", [])).toBe(true);
-    expect(groupFolds("needs_you", [])).toBe(false);
+    // A read question with no agent row beside it folds alone.
     const alone = groupLines("seen", [], owns, (r: GroupRow) => r, 0);
     expect(drawn(alone)).toEqual([]);
     expect(alone.folded).toBe(1);
@@ -120,6 +118,20 @@ describe("groupLines", () => {
   });
 });
 
+describe("rowsShown", () => {
+  it("opens and folds 쉬는 중 whole by the phone's own choice, whatever the computer folded", () => {
+    for (const seen of [{ group: "seen", rows: [], more: [1, 2] }, { group: "seen", rows: [1], more: [2] }, { group: "seen", rows: [] }] as const) {
+      expect([rowsShown(seen, true, false), rowsShown(seen, false, true)]).toEqual([undefined, 0]);
+    }
+  });
+
+  it("keeps the first rows of another group an older computer folded until its fold was opened", () => {
+    const working = { group: "working", rows: [1, 2, 3], more: [4] } as const;
+    expect([rowsShown(working, true, false), rowsShown(working, false, true)]).toEqual([3, undefined]);
+    expect(rowsShown({ group: "working", rows: [1] }, false, false)).toBeUndefined();
+  });
+});
+
 describe("hostLine", () => {
   it("names why another computer's rows are not there", () => {
     expect(hostLine(undefined)).toBe("connecting");
@@ -127,6 +139,12 @@ describe("hostLine", () => {
     expect(hostLine({ online: false, lastSeen: 1 })).toBe("offline");
     expect(hostLine({ online: false, lastSeen: null, protocolMismatch: 6 })).toBe("update");
     expect(hostLine({ online: true, lastSeen: 1, gathered: [] })).toBeNull();
+  });
+
+  it("says nothing of a short loss whose rows still stand, and then what the open computer's own line says", () => {
+    const lost = (away: "retrying" | "reconnecting" | "unreachable") => hostLine({ online: false, lastSeen: 1, away, gathered: [] });
+    expect([lost("retrying"), lost("reconnecting"), lost("unreachable")]).toEqual([null, "connecting", "offline"]);
+    expect(hostLine({ online: false, lastSeen: 1, away: "retrying" })).toBe("connecting");
   });
 });
 

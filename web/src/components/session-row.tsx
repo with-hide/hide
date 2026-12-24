@@ -1,5 +1,6 @@
 import type { HTMLAttributes, KeyboardEvent, ReactNode } from "react";
 import { cn } from "../lib/utils";
+import { DeviceChip } from "./device-chip";
 import { Hint } from "./ui/tooltip";
 
 /**
@@ -105,6 +106,15 @@ const SIZE: Record<SessionRowSize, { body: string; mark: string; head: string; d
 /** A row's project, bot or tool name at the head of its third line: muted, cut first, never wider than it needs. */
 export function RowPlace({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string | undefined>) {
   return <span aria-hidden="true" className="pointer-events-none min-w-0 shrink truncate text-muted-foreground" {...data}>{children}</span>;
+}
+
+/**
+ * A row's device chip at the end of its third line. A short line is shared in order, not by share: how a run ended and
+ * the place keep what they can, and the chip takes only what is left, from its mark and a letter up to its whole name.
+ * It grows into that room rather than shrinking out of it: a shrink is shared, and a share of a pixel cuts a word.
+ */
+export function RowDevice({ label, ...rest }: { label: string; "aria-hidden"?: "true" } & Record<`data-${string}`, string | undefined>) {
+  return <span className="pointer-events-none flex min-w-0 max-w-max shrink-0 grow basis-xxxl" {...rest}><DeviceChip label={label} className="max-w-full" /></span>;
 }
 
 /**

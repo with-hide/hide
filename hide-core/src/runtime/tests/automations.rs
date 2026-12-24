@@ -300,6 +300,27 @@ fn a_run_whose_folder_never_registers_is_tried_three_times_then_fails_with_the_a
     assert_eq!(shown["next_run_at_unix_ms"], due);
 }
 
+/// An answer whose weekly line could not be read says nothing about the limit:
+/// the scheduled time starts its run.
+#[test]
+fn a_time_whose_weekly_usage_could_not_be_read_starts_the_run() {
+    use crate::usage::model::{Cause, Cell, WindowOutcome};
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = automations_runtime(&state);
+    let (id, due) = add(&mut runtime, "Issues");
+    let mut row = usage("claude", Some(100.0), due + DAY_MS);
+    let Cell::Reading { value, .. } = &mut row.limits else {
+        unreachable!()
+    };
+    value.windows[0].outcome = WindowOutcome::Unreadable {
+        cause: Cause::FormatChanged,
+    };
+    runtime.ingest_usage(vec![row]);
+
+    assert!(runtime.tick_automations(due));
+    assert_eq!(run_row(&records(&mut runtime, &id)[0]).0, json!("starting"));
+}
+
 /// B23: an account read signed out stops nothing by itself, since the read
 /// guesses from what `/usage` printed: the scheduled time and [만들고 지금
 /// 실행] both start their run.
@@ -1030,6 +1051,7 @@ fn lay_start(
         project: Some(REPO.into()),
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -1400,7 +1422,7 @@ fn an_opened_conversation_typed_into_sleeps_and_closes_once_the_screen_looks_awa
     harness.show(&opened, |row| {
         answered(row);
         row.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "sleeping".into(),
+            state: crate::model::SleepState::Sleeping,
             reason: None,
             since_unix_ms: 0,
             progress: None,
@@ -1582,7 +1604,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Briefing,
             schedule: AutomationSchedule::Repeat,
-            runner: crate::product_analytics::AutomationRunner::Agent,
+            bot: None,
         }]
     );
     harness.once_in("Webhooks", 30);
@@ -1591,7 +1613,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Once,
-            runner: crate::product_analytics::AutomationRunner::Agent,
+            bot: None,
         }]
     );
     let id = harness.run_now();
@@ -1600,7 +1622,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Repeat,
-            runner: crate::product_analytics::AutomationRunner::Agent,
+            bot: None,
         }]
     );
     harness.tick(1);

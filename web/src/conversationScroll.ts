@@ -13,6 +13,9 @@ const kept = new Map<string, ScrollPlace>();
 /** An explicit jump (find, quote or question), distinct from a browser's layout-driven scrolling. */
 export const CONVERSATION_NAVIGATE = "conversation-navigate";
 
+/** The conversation laid its messages out at a new height, before it is painted: the end or the held place is kept in that same frame. */
+export const CONVERSATION_RESIZED = "conversation-resized";
+
 export function scrollToItem(item: HTMLElement, options: ScrollIntoViewOptions): void {
   item.dispatchEvent(new Event(CONVERSATION_NAVIGATE, { bubbles: true }));
   item.scrollIntoView(options);

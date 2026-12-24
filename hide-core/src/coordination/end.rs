@@ -21,8 +21,10 @@
 //! The close is the engine's own, on the agent's machine, as a spawn closes
 //! the panes of its unstarted attempts: it enters no Reopen Closed, and a
 //! tab it empties leaves the screen as one the engine closed. The
-//! conversation is archived before the close and taken back when the pane
-//! is still there after a close that failed.
+//! conversation is archived, and the archive on disk, before the close: a
+//! daemon that dies at any moment of an end finds it again. A conversation
+//! the disk refuses closes nothing, and one whose pane is still there after
+//! a close that failed is taken back.
 
 use super::executor::{RecordedPane, close_pane, context, mutate, recorded_pane, registrations};
 use super::{AgentRecord, Mutation, SpawnRecord, agent_view};
@@ -31,6 +33,8 @@ use crate::delivery::{
     Actor,
     worker::{Authority, Client},
 };
+use crate::latest_file::DISK_WAIT;
+use crate::recover::lock;
 use crate::runtime::session_archive::EndPlan;
 use crate::session_archive::AdmitRefusal;
 use serde_json::{Value, json};
@@ -136,15 +140,8 @@ fn end_start(
         close_start_pane(client, &ledger, &ended, owed)?
     };
     drop(line);
-    let node = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .node()
-        .as_str()
-        .to_owned();
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    let node = lock(&runtime).node().as_str().to_owned();
     crate::diagnostic!(json!({
         "component": "coordination", "kind": "spawn.ended", "spawn": ended.id,
         "pane": json!(pane),
@@ -192,8 +189,8 @@ fn close_start_pane(
 
 /// Closes the pane `record` ran in while it is still the registration's,
 /// and keeps the conversation that ran there. The engine reads the pane
-/// from its topology, and its close ends the pane on its node within
-/// `END_ANSWER_WAIT`, which the CLI's wait for an end covers.
+/// from its topology; the save of the conversation and the pane's close on its
+/// node take at most `END_ANSWER_WAIT`, which the CLI's wait for an end covers.
 fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, ConversationEnd), String> {
     let machine = record.actor.device_id.as_str();
     let on_device = crate::address::pane_device(&record.actor.pane_id).is_some();
@@ -227,15 +224,14 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
         Err(error) => return Err(close_failed(record, &error.to_string())),
     };
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let lock = || runtime.lock().map_err(|_| "delivery_unavailable");
     // The agent's conversation runs on in its own background session, which
     // the pane may be showing to the operator: the pane is left as it is,
     // and the answer says why (with-hide/hide#4066).
-    if lock()?.in_background(&record.actor) {
+    if lock(&runtime).in_background(&record.actor) {
         logged("left", Some("in_background"));
         return Ok((PaneEnd::Background, ConversationEnd::None));
     }
-    let plan = lock()?.end_pane_plan(&record.actor.pane_id, record.actor.session.as_deref());
+    let plan = lock(&runtime).end_pane_plan(&record.actor.pane_id, record.actor.session.as_deref());
     let keep = match plan {
         EndPlan::OtherAgent => {
             logged("left", Some("other_conversation"));
@@ -258,9 +254,14 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
         EndPlan::Own(keep) => keep.map_err(|why| why.code()),
     };
     // Kept before the close (`Runtime::archive_ended`).
+    let admit = |ended| -> Result<_, AdmitRefusal> {
+        let mut runtime = lock(&runtime);
+        let kept = runtime.archive_ended(ended)?;
+        Ok((kept, runtime.state_saved()))
+    };
     let kept = match keep {
         Err(reason) => Err((ConversationEnd::None, reason)),
-        Ok(ended) => lock()?.archive_ended(*ended).map_err(|refusal| {
+        Ok(ended) => admit(*ended).map_err(|refusal| {
             let (conversation, reason, fault) = match refusal {
                 AdmitRefusal::Full => (ConversationEnd::ArchiveFull, "archive_full", None),
                 AdmitRefusal::Fault(fault) => {
@@ -274,6 +275,21 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
             (conversation, reason)
         }),
     };
+    // The engine forgets a closed pane in a file and on a thread of its own,
+    // so the close waits until the disk holds the conversation.
+    let kept = match kept {
+        Ok((kept, saved)) if saved.recv_timeout(DISK_WAIT) == Ok(true) => Ok(kept),
+        Ok((kept, _)) => {
+            if let Some(id) = &kept {
+                lock(&runtime).withdraw_ended(id);
+            }
+            return Err(close_failed(
+                record,
+                "its conversation could not be saved, so its pane was not closed",
+            ));
+        }
+        Err(refusal) => Err(refusal),
+    };
     if let Err(detail) = close_pane(engine.as_ref(), pane) {
         match recorded_pane(engine.as_ref(), recorded, pane) {
             // The close failed after the pane left (its release): it closed.
@@ -285,7 +301,7 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
             // The pane runs on with its conversation, which is not archived.
             Ok(RecordedPane::Same | RecordedPane::Unrecorded) => {
                 if let Ok(Some(id)) = &kept {
-                    lock()?.withdraw_ended(id);
+                    lock(&runtime).withdraw_ended(id);
                 }
                 return Err(close_failed(record, &detail));
             }
@@ -301,8 +317,8 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
     Ok((PaneEnd::Closed, conversation))
 }
 
-/// The refusal for a close the engine did not take: the registration has
-/// ended, and the same command closes the pane once the engine answers.
+/// The refusal for a pane that was not closed: the registration has ended,
+/// and the same command closes the pane once what refused it has passed.
 fn close_failed(record: &AgentRecord, detail: &str) -> String {
     crate::diagnostic!(json!({
         "component": "coordination", "kind": "agent.end_pane_failed",

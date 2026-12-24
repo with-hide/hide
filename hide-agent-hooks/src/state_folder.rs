@@ -3,6 +3,7 @@
 //! `hide_kit::layout` names it for the kit and the daemon, and a hook finds
 //! the daemon it asks by it (`crate::route::state_dir`).
 
+use schemars::JsonSchema;
 use std::path::{Path, PathBuf};
 
 /// The folder under HOME that holds everything Hide owns.
@@ -20,7 +21,8 @@ pub fn default_state_dir(home: &Path) -> PathBuf {
 /// The environment variable that moves the state folder away from
 /// [`default_state_dir`], named so the operator can be told which one to
 /// change or unset.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, JsonSchema)]
+#[schemars(rename = "KitStateVariable")]
 pub enum StateVariable {
     #[serde(rename = "HIDE_STATE_DIR")]
     HideStateDir,

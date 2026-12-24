@@ -16,7 +16,10 @@ use hide_kit::{Availability, ComponentId, KitReport, Scope};
 
 use super::Runtime;
 use super::hosts::HostPhase;
-use crate::model::{CodexDaemonOffSnapshot, KitAgentSnapshot, KitSnapshot, KitUnavailable};
+use crate::model::{
+    CodexDaemonOffSnapshot, DeviceHostState, HostConsentState, KitAgentSnapshot, KitSnapshot,
+    KitUnavailable,
+};
 use crate::node_access::NodeLink;
 
 /// How often this Mac's kit is read again while Settings is on screen, so a
@@ -230,6 +233,58 @@ impl Runtime {
             }));
         }
         self.settle_first_run_apply();
+    }
+
+    pub(crate) fn set_local_kit_running(&mut self, running: bool) {
+        self.local_kit_running = running;
+    }
+
+    /// Whether `device_id`'s sole kit worker (`KitPump` or `DeviceKitWorker`)
+    /// is running and can answer a read-only `KitJob::Status` request now.
+    pub(crate) fn can_refresh_codex_kit(&self, device_id: &str) -> bool {
+        let runnable = self.kit_states.get(device_id).is_none_or(|kit| {
+            matches!(
+                kit.unavailable,
+                None | Some(crate::model::KitUnavailable::Unreadable)
+            )
+        });
+        if !runnable {
+            return false;
+        }
+        if device_id == self.node.as_str() {
+            self.local_kit_running
+        } else {
+            self.device_kit_declined(device_id).is_none()
+                && matches!(
+                    self.device_hosts.get(device_id).map(|host| &host.phase),
+                    Some(super::hosts::HostPhase::Ready { .. })
+                )
+        }
+    }
+
+    /// Whether a Codex start on `device_id` with cached capability `known`
+    /// should ask that machine's kit worker for a fresh read at `now`:
+    /// `Unknown` refreshes whenever the kit worker can answer; `Unsupported`
+    /// refreshes once [`crate::codex_launch::UNSUPPORTED_RECHECK_INTERVAL`]
+    /// has elapsed since the last confirmed capability read on `device_id`.
+    pub(crate) fn needs_codex_recheck(
+        &self,
+        device_id: &str,
+        known: crate::codex_launch::CodexDaemon,
+        now: Instant,
+    ) -> bool {
+        self.can_refresh_codex_kit(device_id)
+            && crate::codex_launch::needs_recheck(
+                known,
+                self.codex_capability_checked_at.get(device_id).copied(),
+                now,
+            )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_codex_capability_checked_at(&mut self, device_id: &str, at: Instant) {
+        self.codex_capability_checked_at
+            .insert(device_id.to_owned(), at);
     }
 
     /// The worker exists: the launch pass is its first job (B1, B10).
@@ -459,6 +514,10 @@ impl Runtime {
     /// lands while an install is queued for that machine keeps it busy.
     pub(crate) fn ingest_kit_report(&mut self, device_id: &str, report: &KitReport) -> bool {
         self.start_pass_finished(device_id);
+        if report.codex_daemon.is_some() {
+            self.codex_capability_checked_at
+                .insert(device_id.to_owned(), Instant::now());
+        }
         self.diagnose_unknown_kit_agents(device_id, report);
         // What an older layout left (the standalone hcoord plugin, folders
         // `~/.hide` replaced) is no part either (PRD hide-home-layout D-13).
@@ -1449,11 +1508,7 @@ impl Runtime {
             DeviceKitCall {
                 work: DeviceKitWork::Remove,
                 channel: Arc::clone(&channel),
-                cli_dir: registration
-                    .host_consent
-                    .as_ref()
-                    .and_then(|consent| consent.cli_dir.clone())
-                    .unwrap_or_else(|| self.host_cli_dir.clone()),
+                cli_dir: self.device_cli_dir(registration),
                 retirement_projects: Vec::new(),
                 daemon_off_run: None,
                 connect_attempt: None,
@@ -1475,6 +1530,16 @@ impl Runtime {
     /// connection installs.
     pub(super) fn device_kit_removing(&self, device_id: &str) -> bool {
         self.device_kit_removing.contains(device_id)
+    }
+
+    /// Where `hide` goes on a device. A node that dials in has no consent, so
+    /// it links `hide` where a device would by default, in its own home.
+    pub(super) fn device_cli_dir(&self, registration: &crate::model::DeviceRegistration) -> String {
+        registration
+            .host_consent
+            .as_ref()
+            .and_then(|consent| consent.cli_dir.clone())
+            .unwrap_or_else(|| self.host_cli_dir.clone())
     }
 
     /// The device's next kit call, or `None` when its worker should stop:
@@ -1505,12 +1570,7 @@ impl Runtime {
             self.device_kit_running.remove(device_id);
             return None;
         };
-        // A node that dials in has no consent, so it links `hide` where a
-        // device would by default, in its own home.
-        let cli_dir = registration
-            .host_consent
-            .and_then(|consent| consent.cli_dir)
-            .unwrap_or_else(|| self.host_cli_dir.clone());
+        let cli_dir = self.device_cli_dir(&registration);
         let Some(job) = self.device_kit_pending.remove(device_id) else {
             // The store's work runs once no kit job waits.
             let Some(store) = self.take_device_store_job(device_id) else {
@@ -1882,10 +1942,10 @@ impl Runtime {
     /// Why Hide's kit does not run on a device now, if it does not.
     pub(super) fn device_kit_declined(&self, device_id: &str) -> Option<KitDeclined> {
         let host = self.host_snapshot(device_id);
-        match (host.consent.as_str(), host.state.as_str()) {
-            ("none", _) => Some(KitDeclined::NoConsent),
-            ("outdated", _) => Some(KitDeclined::ConsentOutdated),
-            (_, "unsupported") => Some(KitDeclined::Unsupported),
+        match (host.consent, host.state) {
+            (HostConsentState::None, _) => Some(KitDeclined::NoConsent),
+            (HostConsentState::Outdated, _) => Some(KitDeclined::ConsentOutdated),
+            (_, DeviceHostState::Unsupported) => Some(KitDeclined::Unsupported),
             _ => None,
         }
     }
@@ -1918,7 +1978,7 @@ impl Runtime {
 
     /// What a Codex start on this machine passes about the shared daemon,
     /// from its kit's last report (PRD overview-request-view D-20).
-    pub(super) fn codex_daemon(&self, device_id: &str) -> crate::codex_launch::CodexDaemon {
+    pub(crate) fn codex_daemon(&self, device_id: &str) -> crate::codex_launch::CodexDaemon {
         self.kit_states
             .get(device_id)
             .map(crate::codex_launch::CodexDaemon::from_kit)
@@ -1965,6 +2025,7 @@ impl Runtime {
         if device_id == self.node.as_str() {
             self.desk_catalog_moved();
             self.compose_added_agents();
+            self.desk_bots_ready();
         }
         true
     }

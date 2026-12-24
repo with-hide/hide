@@ -33,10 +33,7 @@ fn set_up(fixture: &Fixture, folder: &str) {
 /// fixture's `~/.local/bin` (the only folder a test searches) and its own
 /// folder under the home.
 fn install(fixture: &Fixture, program: &str, folder: &str) {
-    executable(
-        &fixture.home().join(".local/bin").join(program),
-        "#!/bin/sh\n",
-    );
+    installed(&fixture.programs(), program);
     set_up(fixture, folder);
 }
 
@@ -131,7 +128,7 @@ fn switching_on_an_agent_that_is_not_installed_here_records_nothing() {
 #[test]
 fn a_program_on_the_home_bin_folder_is_the_agent_being_installed() {
     let fixture = Fixture::new();
-    executable(&fixture.home().join(".local/bin/grok"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "grok");
 
     let report = status(&fixture.target);
 
@@ -683,7 +680,7 @@ fn an_operators_own_hide_skill_is_left_alone() {
 fn an_agents_own_folder_is_not_created_for_its_skill() {
     let fixture = Fixture::new();
     std::fs::remove_dir_all(fixture.home().join(".claude")).unwrap();
-    executable(&fixture.home().join(".local/bin/claude"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "claude");
 
     apply(&fixture.target, &Scope::automatic());
 
@@ -805,7 +802,7 @@ fn a_switch_off_that_left_hides_stub_behind_does_not_read_as_off() {
 fn an_agent_found_only_by_its_program_reports_its_folder_as_not_made_yet() {
     let fixture = Fixture::new();
     std::fs::remove_dir_all(fixture.home().join(".claude")).unwrap();
-    executable(&fixture.home().join(".local/bin/claude"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "claude");
 
     let report = apply(&fixture.target, &Scope::automatic());
 
@@ -820,7 +817,7 @@ fn a_claude_folder_made_after_a_pass_gets_its_hook_and_skill_on_the_next_pass() 
     // first started there.
     let fixture = Fixture::new();
     std::fs::remove_dir_all(fixture.home().join(".claude")).unwrap();
-    executable(&fixture.home().join(".local/bin/claude"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "claude");
 
     let report = apply(&fixture.target, &Scope::automatic());
     let claude = agent(&report, "claude-code");
@@ -920,10 +917,7 @@ fn a_folder_the_agent_makes_is_not_the_agent_being_installed() {
         assert!(record(&fixture).get("agents").is_none(), "{id}");
 
         // Its program is what makes it installed.
-        executable(
-            &fixture.home().join(".local/bin").join(program),
-            "#!/bin/sh\n",
-        );
+        installed(&fixture.programs(), program);
         assert_eq!(
             agent(&status(&fixture.target), id).availability,
             Availability::Available,
@@ -938,7 +932,7 @@ fn an_agent_whose_program_is_gone_keeps_what_hide_put_down_until_it_is_switched_
     install(&fixture, "grok", ".grok");
     apply(&fixture.target, &Scope::agents(["grok"], []));
     assert!(shared_skill(&fixture).is_file());
-    std::fs::remove_file(fixture.home().join(".local/bin/grok")).unwrap();
+    std::fs::remove_file(program_file(&fixture.programs(), "grok")).unwrap();
     let tree = home_tree(fixture.home());
 
     let report = apply(&fixture.target, &Scope::automatic());
@@ -1045,7 +1039,8 @@ fn a_report_from_a_build_that_predates_chosen_reads_as_no_choice() {
 /// A stand-in login shell that puts `~/.grok/bin` on its `PATH`, as Grok's
 /// installer does in `~/.zshrc`, and counts how often it is asked. Its `PATH`
 /// is that folder alone, so this process's own `PATH` stays out of the
-/// search as in every other test.
+/// search as in every other test. Windows has no login shell to ask.
+#[cfg(unix)]
 fn grok_login_shell(fixture: &Fixture) -> PathBuf {
     let shell = fixture.root.join("bin/login-shell");
     program(
@@ -1055,6 +1050,7 @@ fn grok_login_shell(fixture: &Fixture) -> PathBuf {
     shell
 }
 
+#[cfg(unix)]
 #[test]
 fn a_program_on_the_login_shells_path_is_installed_and_the_shell_is_asked_again_only_after_its_files_change()
  {
@@ -1097,15 +1093,13 @@ fn a_program_on_the_login_shells_path_is_installed_and_the_shell_is_asked_again_
 /// version is asked of the copy the login shell finds, run with the `PATH`
 /// it was found on (the nvm copy is a script that runs nvm's `node`), and a
 /// refusal names the copy it judged.
+#[cfg(unix)]
 #[test]
 fn the_hook_is_judged_by_the_copy_the_login_shell_runs_not_an_older_one_in_an_install_folder() {
     let mut fixture = Fixture::new();
     // Started before the pass, so the version probe's bound does not wait on
     // the system's first-start check of a new file (`stand_ins`).
-    program(
-        &fixture.home().join(".local/bin/claude"),
-        "#!/bin/sh\necho '2.1.100 (Claude Code)'\n",
-    );
+    answering(&fixture.programs(), "claude", "2.1.100 (Claude Code)");
     program(
         &fixture.home().join(".nvm/bin/claude"),
         "#!/bin/sh\nexec hide-fixture-node \"$@\"\n",
@@ -1152,10 +1146,7 @@ fn an_agent_older_than_its_minimum_version_gets_no_hook_plugin_or_extension() {
         ("antigravity", "agy", ".gemini/config"),
     ];
     for (_, name, folder) in agents {
-        program(
-            &fixture.home().join(".local/bin").join(name),
-            "#!/bin/sh\necho '0.0.1'\n",
-        );
+        answering(&fixture.programs(), name, "0.0.1");
         set_up(&fixture, folder);
     }
 
@@ -1175,48 +1166,46 @@ fn an_agent_older_than_its_minimum_version_gets_no_hook_plugin_or_extension() {
             }),
             "{id}"
         );
+        // The row says what to update and how: omp's and agy's installers
+        // leave their program in `~/.local/bin`, while a Grok or Pi there
+        // came from no way their vendors document, so it gets no
+        // command. No vendor leaves a batch file there on Windows.
+        let command = match id {
+            _ if cfg!(windows) => None,
+            "omp" => Some("omp update"),
+            "antigravity" => Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+            _ => None,
+        };
+        let update = agent(&refused, id).update.clone().unwrap();
+        // As paths, since Windows takes either separator.
+        assert_eq!(
+            Path::new(&update.path),
+            program_file(&fixture.programs(), name),
+            "{id}"
+        );
         let reason = hook.reason.unwrap();
-        let path = format!(".local/bin/{name}");
         let label = crate::agents::adapter(id).unwrap().label;
-        for part in [label, "0.0.1", path.as_str(), minimum] {
+        for part in [label, "0.0.1", update.path.as_str(), minimum] {
             assert!(reason.contains(part), "{id}: {reason}");
         }
         assert!(
             !Path::new(&hook.location.unwrap()).exists(),
             "{id}: Hide's file was written"
         );
-        // The row says what to update and how: omp's and agy's installers
-        // leave their program in `~/.local/bin`, while a Grok or Pi there
-        // came from no way their vendors document, so it gets no
-        // command.
-        let command = match id {
-            "omp" => Some("omp update"),
-            "antigravity" => Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
-            _ => None,
-        };
         assert_eq!(
-            agent(&refused, id).update,
-            Some(crate::AgentUpdate {
-                installed: "0.0.1".to_owned(),
-                minimum: minimum.to_owned(),
-                path: fixture
-                    .home()
-                    .join(".local/bin")
-                    .join(name)
-                    .display()
-                    .to_string(),
-                command: command.map(str::to_owned),
-            }),
+            (
+                update.installed.as_str(),
+                update.minimum.as_str(),
+                update.command.as_deref()
+            ),
+            ("0.0.1", minimum, command),
             "{id}"
         );
     }
 
     for (id, name, _) in agents {
         let minimum = crate::agents::adapter(id).unwrap().minimum;
-        program(
-            &fixture.home().join(".local/bin").join(name),
-            &format!("#!/bin/sh\necho '{name} {minimum}'\n"),
-        );
+        answering(&fixture.programs(), name, &format!("{name} {minimum}"));
     }
     // A read after the update judges the new copy, which the core turns
     // into the next automatic pass (`Runtime::install_updated_agents`); that
@@ -1242,10 +1231,7 @@ fn an_agent_older_than_its_minimum_version_gets_no_hook_plugin_or_extension() {
 #[test]
 fn an_agent_too_old_reports_its_update_while_off_and_only_while_refused_when_on() {
     let fixture = Fixture::new();
-    program(
-        &fixture.home().join(".local/bin/omp"),
-        "#!/bin/sh\necho 'omp 18.7.0'\n",
-    );
+    answering(&fixture.programs(), "omp", "omp 18.7.0");
     set_up(&fixture, ".omp/agent");
     let report = apply(&fixture.target, &Scope::agents(["omp"], []));
     assert_eq!(
@@ -1253,10 +1239,7 @@ fn an_agent_too_old_reports_its_update_while_off_and_only_while_refused_when_on(
         ComponentState::Installed
     );
 
-    program(
-        &fixture.home().join(".local/bin/omp"),
-        "#!/bin/sh\necho 'omp 18.6.0 (old)'\n",
-    );
+    answering(&fixture.programs(), "omp", "omp 18.6.0 (old)");
     let current = status(&fixture.target);
     assert_eq!(agent(&current, "omp").update, None);
 
@@ -1268,7 +1251,12 @@ fn an_agent_too_old_reports_its_update_while_off_and_only_while_refused_when_on(
             update.minimum.as_str(),
             update.command.as_deref()
         ),
-        ("18.6.0", "18.7.0", Some("omp update"))
+        (
+            "18.6.0",
+            "18.7.0",
+            // No vendor leaves a batch file there on Windows.
+            (!cfg!(windows)).then_some("omp update")
+        )
     );
 }
 
@@ -1621,7 +1609,7 @@ fn grok_gets_its_own_hook_file_beside_the_others_and_only_inside_its_own_folder(
 #[test]
 fn grok_without_its_own_folder_gets_no_folder_and_its_row_says_why() {
     let fixture = Fixture::new();
-    executable(&fixture.home().join(".local/bin/grok"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "grok");
     let report = apply(&fixture.target, &Scope::agents(["grok"], []));
     let hook = agent(&report, "grok").hook.clone().unwrap();
     assert_eq!(hook.state, ComponentState::Absent, "{hook:?}");
@@ -1661,7 +1649,10 @@ fn pi_switched_on_gets_hides_extension_beside_herdrs_and_reads_installed() {
         std::fs::read_to_string(pi_extension(&fixture)).unwrap(),
         hide_agent_hooks::pi_extension::PI.text(
             hide_agent_hooks::route::HookTarget::new(
-                &fixture.target.kit_dir.join("hide-agent-hooks"),
+                &fixture
+                    .target
+                    .kit_dir
+                    .join(format!("hide-agent-hooks{}", std::env::consts::EXE_SUFFIX)),
                 &crate::layout::state_dir_from_process(fixture.home()),
             )
             .and_then(|target| target.of_install(&fixture.target.install))
@@ -1737,7 +1728,7 @@ fn switching_pi_off_removes_only_an_unedited_extension() {
 #[test]
 fn pi_without_its_own_folder_gets_no_folder_made_and_says_why() {
     let fixture = Fixture::new();
-    executable(&fixture.home().join(".local/bin/pi"), "#!/bin/sh\n");
+    installed(&fixture.programs(), "pi");
 
     let report = apply(&fixture.target, &Scope::agents(["pi"], []));
 
@@ -1747,7 +1738,7 @@ fn pi_without_its_own_folder_gets_no_folder_made_and_says_why() {
     // The screen words the cause with the folder; the sentence above is the log's.
     let why = hook.why.unwrap();
     assert_eq!(why.cause, crate::PartCause::NotCreatedYet);
-    assert!(why.value.unwrap().ends_with(".pi/agent"));
+    assert!(Path::new(&why.value.unwrap()).ends_with(".pi/agent"));
     assert!(!fixture.home().join(".pi/agent").exists());
 }
 

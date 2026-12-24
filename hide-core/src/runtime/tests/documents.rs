@@ -8,6 +8,7 @@
 //! file work is real, and it can hold a request or lose an answer.
 
 use super::*;
+use crate::model::EditorSaveState;
 use crate::model::{ViewDisplayState, ViewNodeSnapshot};
 use crate::node_access::{LinkAnswer, LinkError, NodeLink};
 use crate::view_layout::{DisplayKind, Edge};
@@ -477,6 +478,7 @@ fn a_diff_shown_in_a_devices_checkout_behind_brings_it_forward_with_its_device()
         name: "worker".into(),
         profile: None,
         thread: None,
+        proved_terminal: None,
     };
     let mut runtime = f.shared.lock().unwrap();
     runtime.install_remote_control(RemoteControlContext::new(
@@ -838,8 +840,8 @@ fn a_save_whose_answer_was_lost_before_it_landed_is_read_back_as_not_saved_yet()
     assert!(document.dirty);
     assert_eq!(document.contents_utf8.as_deref(), Some("new\n"));
     assert_eq!(
-        document.save.map(|save| save.state).as_deref(),
-        Some("not_applied"),
+        document.save.map(|save| save.state),
+        Some(EditorSaveState::NotApplied),
         "the tab says the save has not reached the file"
     );
     assert_eq!(f.device.saves().len(), 1, "never resent");
@@ -864,7 +866,8 @@ fn an_unknown_save_waits_for_the_device_and_blocks_the_next_save_until_read_back
     f.save("a.txt", "new\n");
     f.wait_for_document("a.txt", "the refused read-back", |document| {
         document.save.as_ref().is_some_and(|save| {
-            save.state == "unknown" && save.message.as_deref().unwrap_or("").contains("waiting")
+            save.state == EditorSaveState::Unknown
+                && save.message.as_deref().unwrap_or("").contains("waiting")
         })
     });
 
@@ -910,12 +913,8 @@ fn drafts_saved_while_a_save_runs_collapse_to_the_newest() {
     f.save("a.txt", "second\n");
     f.save("a.txt", "third\n");
     assert_eq!(
-        f.document("a.txt")
-            .unwrap()
-            .save
-            .map(|save| save.state)
-            .as_deref(),
-        Some("saving")
+        f.document("a.txt").unwrap().save.map(|save| save.state),
+        Some(EditorSaveState::Saving)
     );
     f.device.release();
     f.wait_for_document("a.txt", "the last save", |document| {
@@ -993,8 +992,8 @@ fn a_save_while_the_helper_connects_waits_and_goes_out_when_it_is_ready() {
     assert!(shown.dirty);
     assert_eq!(shown.contents_utf8.as_deref(), Some("second\n"));
     assert_eq!(
-        shown.save.map(|save| save.state).as_deref(),
-        Some("waiting")
+        shown.save.map(|save| save.state),
+        Some(EditorSaveState::Waiting)
     );
     assert!(
         f.device.saves().is_empty(),
@@ -1030,8 +1029,8 @@ fn a_save_waiting_for_a_helper_that_fails_is_not_sent_and_keeps_the_draft() {
     assert!(shown.dirty);
     assert_eq!(shown.contents_utf8.as_deref(), Some("mine\n"));
     assert_eq!(
-        shown.save.map(|save| save.state).as_deref(),
-        Some("refused")
+        shown.save.map(|save| save.state),
+        Some(EditorSaveState::Refused)
     );
     assert_eq!(f.last_error().as_deref(), Some("file.save_unavailable"));
     f.shared.lock().unwrap().settle_device_saves(DEVICE);
@@ -1084,7 +1083,7 @@ fn withdrawing_consent_drops_a_save_waiting_for_the_helper() {
                 .unwrap_or_default()
                 .contains("no longer allowed")
         )),
-        Some(("refused".to_owned(), true)),
+        Some((EditorSaveState::Refused, true)),
         "the save no longer waits and the tab says why"
     );
     assert_eq!(f.last_error().as_deref(), Some("file.save_unavailable"));
@@ -1643,7 +1642,7 @@ fn studio_connecting(runtime: &mut Runtime) {
         session: None,
         files: RemoteFileListSnapshot::idle(),
         catalog: crate::model::DeviceCatalogSnapshot {
-            state: "ready".to_owned(),
+            state: crate::model::DeviceCatalogState::Ready,
             ..Default::default()
         },
         unreachable_since_unix_ms: None,
@@ -1757,14 +1756,15 @@ fn a_device_workspaces_displays_wait_for_its_helper_after_a_restart() {
         assert!(runtime.snapshot.editor.tabs.is_empty());
 
         helper_ready(&mut runtime, &f.device);
-        runtime.snapshot.status.remote[0].catalog.state = "resolving".to_owned();
+        runtime.snapshot.status.remote[0].catalog.state =
+            crate::model::DeviceCatalogState::Resolving;
         assert!(
             !runtime.restore_front_when_ready(),
             "the device's checkouts are not in their Projects yet"
         );
         let listing = Some("Waiting for studio to list its projects".to_owned());
         assert_eq!(view_displays(&mut runtime)[1].2, listing);
-        runtime.snapshot.status.remote[0].catalog.state = "ready".to_owned();
+        runtime.snapshot.status.remote[0].catalog.state = crate::model::DeviceCatalogState::Ready;
         f.device.hold();
         assert!(runtime.restore_front_when_ready());
         assert_eq!(

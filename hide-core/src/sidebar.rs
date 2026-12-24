@@ -322,11 +322,15 @@ pub struct SessionPanePayload {
     /// Authoritative failed terminal incarnation, independent of agent activity.
     #[serde(default)]
     pub failed_terminal_id: Option<String>,
+    /// `ProjectedPane::conversation_kept`.
+    #[serde(default)]
+    pub conversation_kept: bool,
     #[serde(default)]
     pub foreground_process: Option<String>,
-    /// The engine read the shell alone in the foreground of this pane.
+    /// Why the engine reads the pane as running nothing of an agent
+    /// (`ProjectedPane::no_agent`).
     #[serde(skip)]
-    pub(crate) shell_foreground: bool,
+    pub(crate) no_agent: Option<crate::session_sync::NoAgent>,
     pub pane_id: String,
     #[serde(default)]
     pub tokens: BTreeMap<String, Value>,
@@ -1432,6 +1436,7 @@ mod tests {
                         start_claim: None,
                         terminal_id: None,
                         failed_terminal_id: None,
+                        conversation_kept: false,
                         id: (*id).to_owned(),
                         engine_label: None,
                         terminal_title: None,
@@ -1688,7 +1693,10 @@ mod tests {
         assert_eq!(stopped.ask_subject.as_ref(), Some(&subject));
         assert_eq!(stopped.detail, None, "no sentence of the turn before");
         let line = stopped.state.line.as_ref().expect("the row says why");
-        assert_eq!((line.mode, line.text.as_str()), ("request", ""));
+        assert_eq!(
+            (line.mode, line.text.as_str()),
+            (crate::agent_state::turn::LineMode::Request, "")
+        );
         assert_eq!(line.subject.as_ref(), Some(&subject));
         let ask = stopped.state.ask.as_ref().expect("in 내 차례");
         assert_eq!(
@@ -3920,7 +3928,11 @@ mod tests {
                     );
                     // No sentence of its own: the question behind is its line.
                     let line = rested.state.line.as_ref().expect(&case);
-                    assert_eq!((line.mode, line.text.as_str()), ("news", ""), "{case}");
+                    assert_eq!(
+                        (line.mode, line.text.as_str()),
+                        (crate::agent_state::turn::LineMode::News, ""),
+                        "{case}"
+                    );
                     assert!(sent.is_empty(), "a finish is never a notice: {case}");
                 } else {
                     assert_eq!(

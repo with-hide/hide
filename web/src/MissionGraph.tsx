@@ -11,7 +11,7 @@ const NO_DEFECTS: GraphEdge[] = [];
 // The desktop and phone share the nodes, dependency layout, report sink and edge styling.
 type GraphCard<N> = { key: string; node: N | null };
 
-type GraphNode = Pick<MissionNodeBrief, "key" | "depends_on" | "status" | "kind" | "blocked" | "agent_runtime" | "work" | "repos"> & Pick<MissionNode, "base_pr"> & { prs: { number: number; repo?: string }[] };
+type GraphNode = Pick<MissionNodeBrief, "key" | "title" | "depends_on" | "status" | "kind" | "blocked" | "agent_runtime" | "work" | "repos"> & Pick<MissionNode, "base_pr"> & { prs: { number: number; repo?: string }[] };
 
 export function MissionGraph<N extends GraphNode>({ mission, flow, selected, onSelect, defects = NO_DEFECTS, drawNode, report }: {
   mission: Pick<Mission, "status"> & { nodes: N[] };

@@ -8,7 +8,7 @@ import { installShownTalk } from "./windowThread";
 
 afterEach(() => useUiStore.setState({ screen: null, remoteScreen: null, deskRoom: DESK_ROOM_CLOSED } as never));
 
-const room = (next: Partial<DeskRoomWindow>) => useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 5, ...next } });
+const room = (next: Partial<DeskRoomWindow>) => useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, tab: "threads", thread: 5, shown: true, ...next } });
 
 // The core reads the conversations a window names, so the window names one only while it draws its messages.
 it("names the thread and the conversation the window draws, and again to a new connection", () => {
@@ -25,6 +25,9 @@ it("names the thread and the conversation the window draws, and again to a new c
   // Over a narrow room's conversation only the thread is read.
   useUiStore.setState({ deskNarrow: true });
   useUiStore.setState({ deskNarrow: false });
+  // Nor under a panel widened over it with ⤢ (mission-168 review).
+  room({ wide: true });
+  room({ wide: false });
   useUiStore.setState({ remoteScreen: "mini" });
   useUiStore.setState({ remoteScreen: null });
   useUiStore.setState({ screen: { kind: "workspace" } } as never);
@@ -32,5 +35,5 @@ it("names the thread and the conversation the window draws, and again to a new c
   useShellStore.setState({ connection: "connecting" } as never);
   useShellStore.setState({ connection: "live" } as never);
   remove();
-  expect(sent).toEqual([[null, 99], [5, 99], [5, null], [5, 99], [null, 99], [5, 99], [5, null], [5, 99], [null, null], [5, 99], [null, null], [5, 99], [5, 99]]);
+  expect(sent).toEqual([[null, 99], [5, 99], [5, null], [5, 99], [null, 99], [5, 99], [5, null], [5, 99], [5, null], [5, 99], [null, null], [5, 99], [null, null], [5, 99], [5, 99]]);
 });

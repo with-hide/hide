@@ -1,5 +1,7 @@
 //! The operator only receives delegated work that its parent cannot handle.
 //! Doorbell and watch workers own the clocks; this reads their decisions.
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -10,6 +12,7 @@ use crate::delivery::ledger::{Ledger, State};
 use crate::model::SidebarAgentSnapshot;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
     ParentBlocked,
@@ -27,6 +30,7 @@ pub enum Cause {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentEscalation"))]
 pub struct Escalation {
     pub cause: Cause,
     pub letter_id: Option<String>,
@@ -216,7 +220,9 @@ impl RaisedAsk {
 /// What the operator does about one raised descendant, in the order a root
 /// shows them: an approval first, then an answer, a confirmation, a draft.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "RaiseVerb"))]
 pub enum Verb {
     Approval,
     Answer,
@@ -243,6 +249,7 @@ impl Cause {
 /// since when. `what` is absent when no label line or letter says it; the
 /// shell then words the verb's own fallback.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RaisedAsk {
     pub verb: Verb,
     pub what: Option<String>,
@@ -599,13 +606,16 @@ pub(crate) fn lay_unanswered(rows: &mut [SidebarAgentSnapshot], ledger: Option<&
 /// The one mark a folded parent wears for its descendants (PRD D-40): the
 /// raised ones if any, else the working ones, else none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct DescendantMark {
     pub kind: MarkKind,
     pub count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "DescendantMarkKind"))]
 pub enum MarkKind {
     Raised,
     Working,
@@ -1487,8 +1497,12 @@ mod tests {
         .expect("the middle pane's head says it");
         let raised = band.raised.expect("as the root's does");
         assert_eq!(
-            (band.kind.as_str(), band.more, raised.subject),
-            ("raised", 1, Some(human_turn("agent-4.10")))
+            (band.kind, band.more, raised.subject),
+            (
+                crate::agent_state::header::BandKind::Raised,
+                1,
+                Some(human_turn("agent-4.10"))
+            )
         );
         assert!(
             rows[0].human_below.is_empty(),
@@ -1634,7 +1648,10 @@ mod tests {
         assert_eq!(rows[0].mark, super::super::tally::RowMark::Turn);
         let state = super::super::turn::row_state(&rows[0]);
         assert_eq!(state.ask.map(|ask| ask.verb), Some(Verb::Approval));
-        assert_eq!(state.mark_tone.kind, "warning");
+        assert_eq!(
+            state.mark_tone.kind,
+            crate::agent_state::turn::ToneKind::Warning
+        );
     }
 
     // B3, B6: a blocked menu stays an approval; a draft names and opens the

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::latest_file::{LatestFile, read_capped};
+use crate::latest_file::{LatestFile, read_or_set_aside};
 use crate::model::{
     DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection, DeskSettings,
     DeskTurnLine,
@@ -17,6 +17,7 @@ use crate::model::{
 
 pub(crate) mod bots;
 pub(crate) mod carry;
+pub(crate) mod left_rooms;
 pub(crate) use carry::{Carry, Summary};
 pub(crate) mod thread_store;
 
@@ -35,9 +36,24 @@ pub trait DeskPlatform: Send + Sync {
     /// Binds the capability to the process that started, so it is valid
     /// while that process runs and never for another.
     fn bind(&self, credential: &DeskCredential, pid: u32, started: u64) -> Result<(), String>;
+    /// Gives the process of a room this Hide took over the capability it had
+    /// under the earlier one again: at the same reference, which its
+    /// environment names by `nonce`, acting as the same `hide:desk:<grant>`,
+    /// and bound to it at once. Asked only for a room this Hide holds a
+    /// connection to (`left_rooms`), never for a record alone.
+    fn issue_again(
+        &self,
+        grant: u64,
+        nonce: &str,
+        pid: u32,
+        started: u64,
+    ) -> Result<DeskCredential, String>;
     /// Ends the capability: the process ended or is about to.
     fn revoke(&self, credential: &DeskCredential);
     fn places(&self) -> DeskPlaces;
+    /// Where the processes run: this state folder's bot rooms, and the
+    /// holder program that comes with this build (docs/adr/0073).
+    fn house(&self) -> Result<hide_desk::host::House, String>;
 }
 
 /// The context a Desk capability carries: Hide's own `hide:desk` identity on
@@ -148,10 +164,11 @@ const MAX_CALL_WORD_BYTES: usize = 256;
 const MAX_CALL_DIFF_BYTES: usize = 8 * 1024;
 
 /// The inputs a call keeps, the ones a line names it by (`subjectOf` and
-/// `commandOf` in `web/src/desk.ts`): a command, a term, a place.
-const CALL_INPUTS: [&str; 14] = [
+/// `commandOf` in `web/src/desk.ts`): a command, under `command` whichever
+/// word its agent used (`hide_session::calls::with_command`), a term, a
+/// place.
+const CALL_INPUTS: [&str; 13] = [
     "command",
-    "cmd",
     "pattern",
     "query",
     "q",
@@ -184,8 +201,12 @@ pub(crate) fn cut_text(text: &str, max: usize) -> String {
 /// its first place and the files it changed) and each cut, so one line costs
 /// a few KiB at most. What came out of it is not kept: an opened run shows
 /// one head line per call, and the output stays in the agent's own record. `at_ms` is when the turn first saw
-/// it, which a running command's clock counts from.
-pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Value {
+/// it, which a running command's clock counts from; none for one made while no
+/// Hide was there to see it.
+pub(crate) fn kept_call(
+    call: &serde_json::Value,
+    at_ms: impl Into<Option<u64>>,
+) -> serde_json::Value {
     use serde_json::{Map, Value, json};
     let text = |key: &str| call.get(key).and_then(Value::as_str);
     let mut kept = Map::new();
@@ -209,11 +230,11 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
             kept.insert(key.into(), json!(cut_text(value, MAX_CALL_WORD_BYTES)));
         }
     }
-    match call.get("rawInput") {
+    match call.get("rawInput").map(hide_session::calls::with_command) {
         Some(Value::String(input)) => {
             kept.insert(
                 "rawInput".into(),
-                json!(cut_text(input, MAX_CALL_TEXT_BYTES)),
+                json!(cut_text(&input, MAX_CALL_TEXT_BYTES)),
             );
         }
         Some(Value::Object(input)) => {
@@ -227,19 +248,12 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
                 if !CALL_INPUTS.contains(&key.to_lowercase().as_str()) {
                     continue;
                 }
-                let value = match value {
-                    Value::String(value) => value.clone(),
-                    // Codex's `command` is the words of the line, as an array.
-                    Value::Array(words) => words
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    _ => continue,
+                let Value::String(value) = value else {
+                    continue;
                 };
                 let value = cut_text(&value, left);
                 left = left.saturating_sub(key.len() + value.len());
-                inputs.insert(key.clone(), Value::String(value));
+                inputs.insert(key, Value::String(value));
             }
             if !inputs.is_empty() {
                 kept.insert("rawInput".into(), Value::Object(inputs));
@@ -281,7 +295,9 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
     if !content.is_empty() {
         kept.insert("content".into(), Value::Array(content));
     }
-    kept.insert("_meta".into(), json!({"hide": {"at_ms": at_ms}}));
+    if let Some(at_ms) = at_ms.into() {
+        kept.insert("_meta".into(), json!({"hide": {"at_ms": at_ms}}));
+    }
     Value::Object(kept)
 }
 
@@ -850,6 +866,12 @@ impl TurnLines {
         true
     }
 
+    /// How many lines were placed in the turn so far, those dropped since
+    /// among them.
+    pub(crate) fn placed(&self) -> usize {
+        self.cut as usize + self.lines.len()
+    }
+
     /// Whether the turn made a call or showed a thought, not only came with
     /// the conversation's items.
     pub(crate) fn worked(&self) -> bool {
@@ -904,6 +926,17 @@ pub(crate) struct ThreadResult {
     pub item: u64,
     pub text: Option<String>,
     pub attempted: bool,
+    /// The bot automations the thread's turn changed (its reply's
+    /// `changed_automations`, round-3 정한 것 3), taken with the result while
+    /// its body is loaded, so the main bot's reply that tells it carries
+    /// them however long the thread's body stays in memory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+    /// A bot's call to the room's bot from a thread it opened (PRD
+    /// bot-to-bot-talk 3), whose `text` is the whole prompt, rather than a
+    /// result: its thread still owes its result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub call: bool,
 }
 
 /// The conversation as Desk keeps it.
@@ -989,6 +1022,90 @@ fn decode_items(values: Vec<serde_json::Value>) -> Vec<DeskItem> {
 }
 
 impl Conversation {
+    /// Whether it says that letter `id` went from it.
+    pub(crate) fn handed(&self, id: &str) -> bool {
+        self.items.iter().any(
+            |item| matches!(item, DeskItem::Handed { letter_id: Some(sent), .. } if sent == id),
+        )
+    }
+
+    /// Whether a question card stands after the last reply: the turn that
+    /// leaves its reply now put it up.
+    pub(crate) fn carded(&self) -> bool {
+        self.items
+            .iter()
+            .rev()
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
+            .any(|item| matches!(item, DeskItem::Ask { .. }))
+    }
+
+    /// Whether the turn that left `reply` put up a question card and left
+    /// nothing else to tell: no words, or its agent said so as it asked
+    /// (`no_result`). A reply with a file or an automation of its turn on it
+    /// always tells something.
+    pub(crate) fn only_asked(&self, reply: u64) -> bool {
+        let mut turn = self
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| item.id() != reply);
+        let Some(DeskItem::Reply {
+            text,
+            files,
+            automation_drafts,
+            changed_automations,
+            ..
+        }) = turn.next()
+        else {
+            return false;
+        };
+        if !(files.is_empty() && automation_drafts.is_empty() && changed_automations.is_empty()) {
+            return false;
+        }
+        let silent = text.trim().is_empty();
+        // The turn's last card says it: one asked again without the word takes
+        // back what the first said.
+        turn.take_while(|item| !matches!(item, DeskItem::Reply { .. } | DeskItem::User { .. }))
+            .find_map(|item| match item {
+                DeskItem::Ask { no_result, .. } => Some(silent || *no_result),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
+    /// Whether the operator's answer to a question card began the turn that
+    /// left `reply`.
+    pub(crate) fn follows_answer(&self, reply: u64) -> bool {
+        let turn = self
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| item.id() != reply)
+            .skip(1)
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }));
+        let messages: Vec<u64> = turn
+            .filter(|item| matches!(item, DeskItem::User { .. }))
+            .map(DeskItem::id)
+            .collect();
+        self.items.iter().any(|item| {
+            matches!(item, DeskItem::Ask { answer: Some(answer), .. }
+                if messages.contains(&answer.message))
+        })
+    }
+
+    /// A card after the last reply is of a turn that left none, silent or cut
+    /// by an end of Hide: what it said of that reply (`no_result`) says
+    /// nothing of the next one's.
+    pub(crate) fn spend_no_result(&mut self) {
+        for item in self.items.iter_mut().rev() {
+            match item {
+                DeskItem::Reply { .. } => break,
+                DeskItem::Ask { no_result, .. } => *no_result = false,
+                _ => {}
+            }
+        }
+    }
+
     /// The files the operator's message `item` carried, which `다시 시도`
     /// sends again; none for any other item.
     pub(crate) fn attachments_of(&self, item: u64) -> Vec<crate::model::DeskAttachment> {
@@ -1207,6 +1324,15 @@ pub(crate) struct Stored {
         deserialize_with = "named_leniently"
     )]
     pub named: Vec<NamedSession>,
+    /// The bots each device this one opens last told (PRD
+    /// bot-other-device), at most the devices it is paired with, 32 bots
+    /// each. An older Hide reads past the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_bots: Vec<crate::runtime::PeerBots>,
+    /// The hidden seats of other devices whose thread here is gone, until
+    /// each device has heard it. An older Hide reads past the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seats_gone: Vec<crate::runtime::SeatGone>,
     /// Migration input only. Older builds left unowned tabs under `views`.
     /// Never opened on directly, omitted once drained.
     #[serde(
@@ -1973,31 +2099,54 @@ pub(crate) struct Restored {
     pub bots_restored: bots::BotsRestored,
     pub threads: thread_store::ThreadStore,
     pub threads_restored: thread_store::ThreadsRestored,
+    /// The rooms this Hide took over, each of a thread whose turn goes on.
+    pub taken: Vec<left_rooms::TakenRoom>,
+    /// The highest grant an agent an earlier Hide left acts under.
+    pub grant: u64,
 }
 
 /// Reads Desk's stores under `state_dir`, off the lock.
 pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     use hide_kit::layout;
     let store = DeskStore::new(layout::desk_store(state_dir));
-    let mut stored = store.restore();
+    let read = store.read();
+    let unread = read.is_none();
+    let mut stored = read.unwrap_or_default();
     let bots_path = layout::desk_bots_store(state_dir);
     let bots_restored = bots::restore(&bots_path, &stored);
+    if unread && let Some(copy) = &bots_restored.list.copy {
+        // `desk.json` holds a copy of the default bot's agent. Unread or
+        // gone, it is no older Hide's change to it
+        // (`Runtime::desk_bot_copy_matched`): it counts as what this build
+        // last wrote there.
+        stored.settings.default_agent = copy.copied;
+    }
+    // Before any thread is read: a turn that goes on in its room is settled
+    // as nothing.
+    let mut left = left_rooms::LeftRooms::find(state_dir, stored.settings.enabled);
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
     let threads_dir = layout::desk_threads_dir(state_dir);
-    let mut threads_restored = thread_store::restore(
-        &threads_dir,
-        &layout::desk_store(state_dir),
-        &layout::desk_store_backup(state_dir),
-        &mut stored,
-        bots_restored.list.first_thread,
-    );
+    let mut threads_restored = match &bots_restored.unreadable {
+        // Read against a list that lacks them, the made bots' conversations
+        // and threads would lose their lines at the next save.
+        Some(reason) => thread_store::ThreadsRestored::unread(reason.clone()),
+        None => thread_store::restore(
+            &threads_dir,
+            &layout::desk_store(state_dir),
+            &layout::desk_store_backup(state_dir),
+            &mut stored,
+            bots_restored.list.first_thread,
+            &mut left,
+        ),
+    };
     if threads_restored.unreadable.is_none()
         && let Err(reason) = thread_store::rooms::restore(
             &threads_dir,
             &bots_restored.list,
             &stored.selection,
             &mut threads_restored,
+            &mut left,
         )
     {
         crate::diagnostic!(
@@ -2005,7 +2154,16 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
         );
         threads_restored.unreadable = Some(reason);
     }
+    let (taken, grant) = left.at_work(|number| {
+        threads_restored
+            .index
+            .lines
+            .iter()
+            .find(|line| line.number == number)
+    });
     Restored {
+        taken,
+        grant,
         folder: layout::desk_dir(state_dir),
         files: layout::desk_attachments(state_dir),
         folder_canonical: bots::canonical_folder(&layout::desk_dir(state_dir)),
@@ -2039,21 +2197,25 @@ impl DeskStore {
     }
 
     /// The last run's Desk, read before the runtime lock is taken. A file
-    /// that cannot be read starts Desk empty and says why in the log.
-    pub(crate) fn restore(&self) -> Stored {
-        match read_capped(&self.path, READ_CAP)
-            .and_then(|bytes| bytes.map(|b| decode(&b)).transpose())
-        {
-            Ok(stored) => stored.unwrap_or_default(),
-            Err(message) => {
+    /// that cannot be read is kept, says why in the log and is none, as one
+    /// that is not there is.
+    fn read(&self) -> Option<Stored> {
+        match read_or_set_aside(&self.path, READ_CAP, decode) {
+            Ok(stored) => stored,
+            Err(unread) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk",
                     "kind": "desk_store.restore_failed",
-                    "message": message,
+                    "message": unread.to_string(),
                 }));
-                Stored::default()
+                None
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore(&self) -> Stored {
+        self.read().unwrap_or_default()
     }
 
     pub(crate) fn save(&self, stored: Stored) {
@@ -2502,6 +2664,7 @@ mod tests {
                 name: "Desk".into(),
                 profile: None,
                 thread: None,
+                proved_terminal: None,
             },
             1,
         );
@@ -2676,6 +2839,7 @@ mod tests {
             name: "release-state-session".into(),
             profile: None,
             thread: Some(1),
+            proved_terminal: None,
         };
         for folder in folders {
             let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
@@ -2782,6 +2946,8 @@ mod tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
+            call: None,
         }
     }
 
@@ -3251,6 +3417,10 @@ mod tests {
     /// nothing of any other update; a fact the reader adds or renames fails
     /// here before Desk alone draws it blank.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture puts native paths into a session file's JSON unescaped"
+    )]
     fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
         let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
         let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
@@ -3341,6 +3511,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         }
     }
 
@@ -3512,6 +3686,29 @@ mod tests {
         assert_eq!(kept["_meta"]["hide"]["at_ms"], 42);
     }
 
+    /// A live call keeps its shell command under `command`, whichever word
+    /// its agent's adapter sent it under, as a session's thread does
+    /// (`hide_session::calls::with_command`): the screen reads that one word.
+    #[test]
+    fn a_kept_call_keeps_its_command_line_under_command_whatever_its_agent_named_it() {
+        for input in [
+            serde_json::json!({"command": "git status", "description": "Show changes"}),
+            serde_json::json!({"cmd": "git status", "workdir": "app"}),
+            serde_json::json!({"CommandLine": "git status", "Cwd": "/p"}),
+            serde_json::json!({"command": ["git", "status"]}),
+        ] {
+            let kept = kept_call(
+                &serde_json::json!({"toolCallId": "t1", "kind": "execute", "rawInput": input}),
+                1,
+            );
+            assert_eq!(
+                kept["rawInput"],
+                serde_json::json!({"command": "git status"}),
+                "{input}"
+            );
+        }
+    }
+
     #[test]
     fn a_kept_call_stays_within_one_line_however_large_the_call_is() {
         let long = "x".repeat(100_000);
@@ -3573,6 +3770,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3613,6 +3814,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3653,6 +3858,10 @@ mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         let carried = conversation.carried().unwrap();
         assert!(carried.contains("hide thread read 1 --before 2"));
@@ -3837,6 +4046,7 @@ mod tests {
                 refusal: None,
                 runs: Vec::new(),
                 plan_runs: Vec::new(),
+                bot: None,
             }]
         );
         // What this build writes, an older one reads past: no value it
@@ -3857,6 +4067,7 @@ mod tests {
                         refusal: None,
                         runs: Vec::new(),
                         plan_runs: Vec::new(),
+                        bot: None,
                     }],
                     ..Conversation::default()
                 },
@@ -3906,6 +4117,7 @@ mod tests {
             refusal: None,
             runs: Vec::new(),
             plan_runs: Vec::new(),
+            bot: None,
         };
         assert!(card.text_bytes() > MAX_OPTIONS * MAX_OPTION_ID_BYTES);
         let mut stored = Stored::default();
@@ -4408,6 +4620,8 @@ mod restart_tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
+            call: None,
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4426,6 +4640,8 @@ mod restart_tests {
             attachments: Vec::new(),
             author: Default::default(),
             intent: None,
+            spoken: false,
+            call: None,
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4479,6 +4695,10 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
+            call: None,
+            placed: false,
+            handing: false,
         };
         let mut stored = Stored::default();
         stored
@@ -4516,6 +4736,10 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
+            call: None,
+            placed: false,
+            handing: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4529,6 +4753,10 @@ mod restart_tests {
             intent: None,
             hotkey: None,
             turn: None,
+            spoken: false,
+            call: None,
+            placed: false,
+            handing: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

@@ -221,7 +221,10 @@ fn only_the_operator_opening_its_tile_or_reconnecting_may_start_an_off_distribut
     {
         let runtime = shared.lock().unwrap();
         assert_eq!(wakes(&attempts), [Wake::NotAllowed]);
-        assert_eq!(runtime.host_snapshot("wsl-ubuntu").state, "unavailable");
+        assert_eq!(
+            runtime.host_snapshot("wsl-ubuntu").state,
+            crate::model::DeviceHostState::Unavailable
+        );
         assert!(
             runtime.helper_link_wait("wsl-ubuntu").is_none(),
             "an off distribution is not 'reconnecting'"
@@ -373,7 +376,7 @@ fn add_device_lists_distributions_with_what_keeps_one_from_connecting() {
             .dispatch_json(&event("ssh_hosts_list", serde_json::json!({})))
     );
     super::wait(&shared, "the list", |runtime| {
-        runtime.snapshot().status.ssh_hosts.state == "ready"
+        runtime.snapshot().status.ssh_hosts.state == crate::model::SshHostsState::Ready
     });
     let runtime = shared.lock().unwrap();
     let listed: Vec<_> = runtime
@@ -387,7 +390,7 @@ fn add_device_lists_distributions_with_what_keeps_one_from_connecting() {
                 row.name.as_str(),
                 row.default,
                 row.added_as.as_deref(),
-                row.problem.as_deref(),
+                row.problem,
             )
         })
         .collect();
@@ -395,8 +398,13 @@ fn add_device_lists_distributions_with_what_keeps_one_from_connecting() {
         listed,
         [
             ("Ubuntu", true, Some("WSL Ubuntu"), None),
-            ("Fresh", false, None, Some("setup_unfinished")),
-            ("Legacy", false, None, Some("wsl1")),
+            (
+                "Fresh",
+                false,
+                None,
+                Some(crate::model::WslProblem::SetupUnfinished)
+            ),
+            ("Legacy", false, None, Some(crate::model::WslProblem::Wsl1)),
         ]
     );
 }
@@ -476,7 +484,8 @@ fn the_first_run_row_reaches_the_distribution_only_once_connect_is_pressed() {
             .dispatch_json(&event("machine_profiles_list", serde_json::json!({})))
     );
     super::wait(&shared, "the device listing", |runtime| {
-        runtime.snapshot().status.machine_profiles.state == "ready"
+        runtime.snapshot().status.machine_profiles.state
+            == crate::model::MachineProfilesState::Ready
     });
     {
         let runtime = shared.lock().unwrap();

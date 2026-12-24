@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::Engine;
+use crate::recover::lock;
 use serde_json::json;
 
 use crate::checkout_owner::open::create_tab_in;
@@ -17,10 +18,16 @@ use crate::live::{
 };
 use crate::runtime::Runtime;
 
-pub fn spawn_agent_fork(context: LiveContext, request: ForkRequest) -> Result<(), String> {
+pub fn spawn_agent_fork(context: LiveContext, mut request: ForkRequest) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-agent-fork".to_owned())
         .spawn(move || {
+            request.codex_daemon = crate::codex_launch::refresh_for_pane(
+                &context.runtime,
+                &request.parent_pane_id,
+                request.agent.kind(),
+                request.codex_daemon,
+            );
             // Includes pane creation and the start acknowledgment, so this
             // input wait never extends the engine's start deadline.
             let input_deadline =
@@ -35,7 +42,7 @@ pub fn spawn_agent_fork(context: LiveContext, request: ForkRequest) -> Result<()
                         // (`launch::holds`), on this machine.
                         profile: &|start| {
                             let runtime = context.runtime.upgrade().ok_or("runtime stopped")?;
-                            let mut runtime = runtime.lock().map_err(|_| "runtime unavailable")?;
+                            let mut runtime = lock(&runtime);
                             let machine = runtime.node().to_string();
                             runtime
                                 .hold_profile_start(&machine, start)
@@ -157,7 +164,7 @@ fn fork_execution_current(context: &LiveContext, request: &ForkRequest) -> Resul
     {
         return Ok(());
     }
-    let runtime = runtime.lock().map_err(|_| "runtime unavailable")?;
+    let runtime = lock(&runtime);
     if !runtime.fork_request_is_current(request, &context.engine)
         || !Arc::ptr_eq(&runtime.own_node(), &context.node)
     {
@@ -601,6 +608,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a Windows shell marks no first prompt, so its start asks for no pane token"
+    )]
     fn a_native_fork_gets_its_own_unfocused_tab_and_failed_start_closes_only_its_pane() {
         for agent in [
             crate::fork::ForkableAgent::Pi,
@@ -829,6 +840,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a Windows shell marks no first prompt, so its start asks for no pane token"
+    )]
     fn a_grok_fork_resumes_its_proven_session_as_a_new_one_in_its_own_tab() {
         let id = "0199b000-0000-7000-8000-0000000000f0";
         for case in [

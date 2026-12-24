@@ -1,4 +1,5 @@
 use super::*;
+use crate::worktree_cleanup::{DiskCleanupPhase, InUseCode};
 
 #[test]
 fn worktree_refresh_keeps_derived_checkout_purpose_with_its_agent() {
@@ -1999,17 +2000,17 @@ fn a_cleanup_confirmation_only_selects_what_the_review_allows_and_runs_once() {
     };
     let mut blocked = row("/w/blocked");
     blocked.exclusion = Some("not merged".into());
-    blocked.exclusion_code = Some("not_merged");
+    blocked.exclusion_code = Some(crate::worktree_cleanup::CleanupResultCode::NotMerged);
     let mut busy = row("/w/busy");
     busy.in_use = Some(InUse {
-        code: "port",
+        code: InUseCode::Port,
         name: None,
         port: Some(5173),
     });
     let review = |usage_error: Option<&str>| CleanupSnapshot {
         id: 7,
         workspace_id: workspace_id.clone(),
-        phase: "review".into(),
+        phase: DiskCleanupPhase::Review,
         usage_ready: true,
         usage_error: usage_error.map(str::to_owned),
         rows: vec![row("/w/free"), blocked.clone(), busy.clone()],
@@ -2029,11 +2030,17 @@ fn a_cleanup_confirmation_only_selects_what_the_review_allows_and_runs_once() {
     );
     runtime.cleanup = Some(review(None));
     assert!(!runtime.dispatch_json(&confirm(&["/w/blocked", "/w/busy", "/w/elsewhere"])));
-    assert_eq!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_eq!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     // No engine here, so the worker cannot start; what matters is that the
     // accepted confirmation moved the phase away from `review` at once.
     assert!(runtime.dispatch_json(&confirm(&["/w/free", "/w/free"])));
-    assert_ne!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_ne!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     assert!(
         !runtime.dispatch_json(&confirm(&["/w/free"])),
         "the same intent does not run twice"
@@ -2060,7 +2067,7 @@ fn a_cleanup_in_flight_takes_no_dismissal_and_no_second_review() {
     runtime.cleanup = Some(CleanupSnapshot {
         id: 3,
         workspace_id: workspace_id.clone(),
-        phase: "review".into(),
+        phase: DiskCleanupPhase::Review,
         ..Default::default()
     });
     runtime.cleanup_worker = Some(3);
@@ -2079,7 +2086,7 @@ fn a_cleanup_in_flight_takes_no_dismissal_and_no_second_review() {
     runtime.cleanup = Some(CleanupSnapshot {
         id: 3,
         workspace_id: workspace_id.clone(),
-        phase: "review".into(),
+        phase: DiskCleanupPhase::Review,
         usage_ready: true,
         rows: vec![crate::worktree_cleanup::CleanupRow {
             path: "/w/free".into(),
@@ -2091,7 +2098,10 @@ fn a_cleanup_in_flight_takes_no_dismissal_and_no_second_review() {
         "cleanup_confirm",
         serde_json::json!({"id": 3, "paths": ["/w/free"]}),
     )));
-    assert_eq!(runtime.cleanup.as_ref().unwrap().phase, "review");
+    assert_eq!(
+        runtime.cleanup.as_ref().unwrap().phase,
+        DiskCleanupPhase::Review
+    );
     runtime.cleanup_worker_finished(3);
     assert!(runtime.dispatch_json(&event("cleanup_dismiss", serde_json::json!({}))));
     assert!(runtime.cleanup.is_none());
@@ -4245,6 +4255,96 @@ fn a_repository_the_reader_stopped_answering_for_does_not_stop_the_removal() {
     assert_eq!(phase(&moved).as_deref(), Some("failed"));
 }
 
+/// A removal refused for files the row last saw has the worktrees read again,
+/// so a caller that deleted those files is not refused for them on its retry:
+/// deleting an untracked file moves no Git file, and nothing else asks.
+#[test]
+fn a_removal_refused_for_what_the_row_last_saw_has_the_worktrees_read_again() {
+    use crate::model::{ProjectWorktreesSnapshot, WorktreeCatalogSnapshot, WorktreeSnapshot};
+
+    let mut runtime = runtime();
+    let mut left = WorktreeSnapshot {
+        path: "/repo.worktrees/left".to_owned(),
+        branch: Some("left".to_owned()),
+        head_sha: Some("abc".to_owned()),
+        dirty: true,
+        changed_file_count: 2,
+        ..WorktreeSnapshot::default()
+    };
+    left.deletion_gate = crate::worktrees::deletion_gate(&left, false, 0);
+    runtime.ingest_worktrees(
+        WorktreeCatalogSnapshot {
+            projects: vec![ProjectWorktreesSnapshot {
+                root_path: "/repo".to_owned(),
+                worktrees: vec![left],
+                ..ProjectWorktreesSnapshot::default()
+            }],
+        },
+        0,
+    );
+    let before = runtime.worktrees_request();
+    let refused = runtime
+        .start_git_worktree_removal(
+            RemoveWorktreePayload {
+                device_id: None,
+                checkout_path: "/repo.worktrees/left".to_owned(),
+                delete_branch: false,
+                discard_changes: false,
+                expected_ignored_repositories: Vec::new(),
+                close_descendant_pane_ids: Vec::new(),
+            },
+            None,
+        )
+        .err()
+        .map(|refused| refused.kind);
+    assert_eq!(refused, Some("worktree.remove_discard_unconfirmed"));
+    assert_eq!(
+        runtime.worktrees_request().generation,
+        before.generation + 1
+    );
+}
+
+/// The check before a removal looks into the ignored folders itself, so it
+/// can find a repository the catalog's row does not name. The refusal has
+/// every worktree measured again, so the next confirmation names it.
+#[test]
+fn a_removal_the_check_refused_has_the_catalog_read_again() {
+    let mut runtime = runtime();
+    runtime.snapshot.worktree_removal = Some(crate::model::WorktreeRemovalSnapshot {
+        device_id: None,
+        id: 1,
+        repository_root: "/repo".into(),
+        checkout_path: "/repo.worktrees/open".into(),
+        expected_head_sha: Some("abc".into()),
+        expected_branch: Some("open".into()),
+        protected_base_branch: Some("main".into()),
+        branch: Some("open".into()),
+        delete_branch: false,
+        force_delete_branch: false,
+        discard_changes: false,
+        expected_ignored_repositories: Vec::new(),
+        phase: "checking".into(),
+        notice: None,
+    });
+    let before = runtime.worktrees_request();
+    assert!(runtime.ingest_worktree_preflight_result(
+        1,
+        Vec::new(),
+        Err(crate::worktree_control::RemovalFailure::new(
+            crate::model::WorktreeRemovalNotice::ChangedWhileClosing,
+            "ignored repositories would be deleted: out/nested",
+        ))
+    ));
+    assert_eq!(
+        runtime.snapshot().worktree_removal.as_ref().unwrap().phase,
+        "failed"
+    );
+    assert_eq!(
+        runtime.worktrees_request().generation,
+        before.generation + 1
+    );
+}
+
 /// A finished removal takes its row out in the same frame, without making
 /// every project's Git state stale; a catalog read that started before the
 /// removal settled still lists the worktree and cannot bring the row back,
@@ -4696,6 +4796,7 @@ fn tab_with_pane(pane_id: &str) -> TabSnapshot {
             start_claim: None,
             terminal_id: None,
             failed_terminal_id: None,
+            conversation_kept: false,
             id: pane_id.to_owned(),
             engine_label: None,
             terminal_title: None,
@@ -4857,7 +4958,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
         id: 7,
         workspace_id: "w".into(),
         repository_root: "/repo".into(),
-        phase: "loading".into(),
+        phase: DiskCleanupPhase::Loading,
         ..Default::default()
     });
     assert!(
@@ -4865,7 +4966,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
             id: 7,
             workspace_id: "w".into(),
             repository_root: "/repo".into(),
-            phase: "ready".into(),
+            phase: DiskCleanupPhase::Review,
             merge_proofs: [head.clone()].into(),
             merge_base: Some("main".into()),
             ..Default::default()
@@ -4877,7 +4978,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
         id: 7,
         workspace_id: "w".into(),
         repository_root: "/repo".into(),
-        phase: "ready".into(),
+        phase: DiskCleanupPhase::Review,
         ..Default::default()
     });
     runtime.refresh_worktree_projection();
@@ -4888,7 +4989,7 @@ fn a_merge_the_cleanup_review_proved_by_branch_marks_the_sidebar_too() {
         id: 7,
         workspace_id: "w".into(),
         repository_root: "/repo".into(),
-        phase: "ready".into(),
+        phase: DiskCleanupPhase::Review,
         merge_proofs: [head].into(),
         merge_base: Some("develop".into()),
         ..Default::default()

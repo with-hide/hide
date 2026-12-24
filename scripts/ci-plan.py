@@ -157,12 +157,15 @@ PEER_LINK_CONTRACT = "contracts/peer-link.json"
 # in its source (`include_str!`), so a change to it is a change to that crate,
 # and the packaging scripts read it too (READERS, MACOS_LANE_INPUTS).
 APP_IDENTITY_CONTRACT = "contracts/app-identity.json"
-# What `cargo deny` reads (`scripts/verify-cargo.sh deny`): a pull request
-# that changes one has every crate's license and the advisory database
-# checked in its Rust lane. The nightly checks too, and finds an advisory
-# published against a crate main already has; main's push run does not, so a
-# new advisory never stops merges (CONTRIBUTING.md, CI gates).
-DENY_PATHS = ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh")
+# What `cargo deny` (`scripts/verify-cargo.sh deny`) and the npm audit
+# (`scripts/audit-shipped-packages.py`) read: a pull request that changes one
+# has every crate's license and the advisory database checked in its Rust
+# lane, and the npm packages that ship in `checks`. The nightly checks too, and
+# finds an advisory published against a package main already has; main's push
+# run does not, so a new advisory never stops merges (CONTRIBUTING.md, CI
+# gates).
+DENY_PATHS = ("Cargo.lock", "deny.toml", "scripts/install-cargo-deny.sh",
+              "pnpm-lock.yaml", "pnpm-workspace.yaml", "scripts/audit-shipped-packages.py")
 # The WSL device lane (`wsl-device.yml`) connects a real WSL 2 distribution
 # through `wsl.exe`, and the runner's own OpenSSH Server and an sshd in that
 # distribution over Windows' own `ssh.exe`: the crates the links cross (the
@@ -185,10 +188,12 @@ WSL_CRATE_FILES = (
 # The vt lane builds the terminal parser, whose Zig build differs by system,
 # and runs the pane holder's tests, since the holder links the parser and its
 # tests start it on all three systems (docs/TESTING.md, The pane holder); the
-# holder's version folders and a state folder's pane records are hide-kit
-# code those tests check.
+# holder's version folders, a state folder's pane records and its bots' rooms
+# are hide-kit code those tests check, and an agent held in a room
+# (`hide-holder/tests/it/desk/`) hide-desk's.
 VT_CRATES = {"hide-vt", "hide-holder", "hide-holder-protocol"}
-VT_CRATE_FILES = ("hide-kit/src/holders.rs", "hide-kit/src/panes.rs")
+VT_CRATE_FILES = ("hide-kit/src/holders.rs", "hide-kit/src/panes.rs", "hide-kit/src/panes/rooms.rs", "hide-desk/src/host.rs",
+                  "hide-desk/src/rpc.rs", "hide-desk/src/session.rs", "hide-desk/src/read_ahead.rs")
 # The node's holder code and the node the holder restart lane drives
 # (`holder-restart.yml`); with the holder's crates and VT_CRATE_FILES, the
 # crate paths that plan it.
@@ -267,12 +272,11 @@ READERS = (
     # The contracts a test holds the code to; the code does not read them.
     # hide-core's memory_hook test reads the WebSocket schema, and hided's
     # desktop notices test holds a handed notice's codes and length to it.
-    # The web shell's types are generated from it by hand (`gen:types`) and
-    # committed, so no web lane reads it.
-    ("contracts/hided-ws.schema.json", {"rust"}, {"hide-core", "hided"}),
-    # hide-core's `model::wire_enum_tests`, and web/src/userTurn.test.ts,
-    # prMark.test.ts.
-    ("contracts/snapshot-wire-enums.json", {"rust", "checks"}, {"hide-core"}),
+    # The web shell's types are generated from it (`gen:types`) and committed,
+    # and web/scripts/gen-types.test.mjs holds them to it.
+    ("contracts/hided-ws.schema.json", {"rust", "checks"}, {"hide-core", "hided"}),
+    # hide-core's `schema` test, and web/scripts/gen-types.test.mjs.
+    ("contracts/snapshot-types.schema.json", {"rust", "checks"}, {"hide-core"}),
     # hide-core's `agent_state::notice_table` tests, and
     # web/src/noticeSurfaces.test.ts.
     ("contracts/notice-surfaces.json", {"rust", "checks"}, {"hide-core"}),
@@ -321,7 +325,7 @@ MACOS_LANE_INPUTS = {
             "desktop/playwright.config.ts", "desktop/vitest.config.ts", "desktop/scripts/build.mjs",
             # global-setup.ts -> fused-electron.ts applies the shipped fuses.
             "desktop/scripts/fuses.mjs", "desktop/scripts/fuses.d.mts",
-            "web/src/*", "web/public/*", "web/index.html", "web/e2e/*", "web/vite.config.ts",
+            "web/src/*", "web/test/*", "web/public/*", "web/index.html", "web/e2e/*", "web/vite.config.ts",
             "contracts/agent-adapters.json",
         ),
         # The app never loads the phone page; web specs run only in web-e2e.
@@ -338,7 +342,7 @@ MACOS_LANE_INPUTS = {
             "contracts/conpty.json", "contracts/device-kits.json", APP_IDENTITY_CONTRACT, "scripts/fetch-conpty.py",
             "scripts/verify-cargo.sh", "scripts/verify-web.sh", "scripts/toolchain-env.sh", "scripts/package-e2e.sh", "scripts/package-e2e-report.py",
             "hided/build.rs", "hided/src/cli.rs", "hide-kit/*", "hide-agent-hooks/*",
-            "desktop/src/main/updater*", "scripts/check-release-assets.mjs", "desktop/e2e/packaged-*",
+            "desktop/src/main/updater*", "desktop/src/main/signedFeed*", "scripts/check-release-assets.mjs", "scripts/update-signature.*", "desktop/e2e/packaged-*",
         ),
     },
 }
@@ -919,7 +923,8 @@ def windows_lanes(status, name, crates, root=ROOT, change=None):
     path = PurePosixPath(name)
     lanes, _, _ = classify(path, status, crates, root) if status in ("A", "M", "D") else (None, None, None)
     rust = (name == "Cargo.lock" or (lanes is not None and (
-        path.parts[0] in crates or path.parts[:2] == ("vendor", "portable-pty"))))
+        path.parts[0] in crates
+        or path.parts[:2] in (("vendor", "portable-pty"), ("vendor", "whisper-rs-sys")))))
     if rust:
         return own - set(RUST_WINDOWS_OFF), why
     return own, why
@@ -980,6 +985,7 @@ POLICY_ONLY = (
     # The contribution intake: forms, the approved list and the gate that reads it.
     ".github/ISSUE_TEMPLATE/*", ".github/DISCUSSION_TEMPLATE/*", ".github/APPROVED_CONTRIBUTORS",
     "scripts/tests/*",
+    "scripts/run-script-tests.py",
     # Scripts only `policy`, another workflow or nobody runs.
     "scripts/check-capability-readers-off-lock.sh",
     "scripts/check-harness-ignore-anchor.sh",
@@ -987,6 +993,7 @@ POLICY_ONLY = (
     "scripts/check-iroh-stays-behind-the-seam.py",
     "scripts/check-code-host-seam.py",
     "scripts/check-timed-waits.py", "scripts/timed-waits-baseline.json",
+    "scripts/check-poisoned-locks.py",
     "scripts/check-ai-prompt-language.py", "scripts/check-pr-screenshots.py",
     "scripts/check-agent-screen-rules.py", "scripts/check-device-kits-single-source.py",
     "scripts/check-agent-folders.sh", "scripts/check-docs.py",
@@ -1189,6 +1196,7 @@ NAMED_LANES = (
     ("web/eslint-rules/*", {"checks"}),
     ("web/scripts/check-e2e-test-size.mjs", {"checks"}),
     ("web/scripts/gen-types.mjs", {"checks", "web-e2e"}),
+    ("web/scripts/gen-types.test.mjs", {"checks"}),
     # `vite build` in `checks` and in the web and desktop e2e builds (Linux,
     # Windows, macOS), and its `test` block is vitest's in `checks` and
     # `windows check`.
@@ -1207,6 +1215,8 @@ NAMED_LANES = (
     ("desktop/scripts/fuses.mjs", {"checks", "windows-desktop"}),
     ("desktop/scripts/fuses.d.mts", {"checks", "windows-desktop"}),
     ("desktop/scripts/installers.mjs", {"checks"}),
+    # Bundled into the desktop host, whose updater checks an update with it; the packaged update test signs its feed with it.
+    ("scripts/update-signature.*", {"checks", "windows-desktop"}),
     ("desktop/scripts/macos-signing.mjs", {"checks"}),
     ("desktop/scripts/release-binaries.mjs", {"checks"}),
     ("desktop/scripts/smoke-windows-installer.mjs", {"checks"}),
@@ -1318,6 +1328,9 @@ def classify(path, status, crates, root):
     if parts[:2] == ("vendor", "portable-pty"):
         # The root manifest patches it in for the holder, its one user.
         crate = crates.get("hide-holder")
+    if parts[:2] == ("vendor", "whisper-rs-sys"):
+        # The root manifest patches it in for hide-voice, its one user.
+        crate = crates.get("hide-voice")
     if path.as_posix() == DEVICE_KIT_CONTRACT:
         crate = crates.get("hide-node")
     if path.as_posix() == PEER_LINK_CONTRACT:
@@ -1372,7 +1385,9 @@ def classify(path, status, crates, root):
             # The phone app's static sources: only its own build reads them
             # (`web/scripts/build-phone.mjs`), and the desktop app never does.
             return {"checks", "web-e2e"}, f"phone app sources: {path}", set()
-        if parts[1] in ("src", "public") or path.as_posix() == "web/index.html":
+        # `web/test/` holds what the unit tests share: the gallery imports it, and
+        # Tailwind's web-root scan reads it, as they do `web/src`.
+        if parts[1] in ("src", "public", "test") or path.as_posix() == "web/index.html":
             lanes = {"checks", "web-e2e"}
             # The user docs build their live parts from the shell's own components; a unit
             # test is not among them.

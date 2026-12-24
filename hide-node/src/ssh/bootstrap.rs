@@ -317,8 +317,13 @@ pub(crate) enum Stop {
 /// The most lines a login file may print before the script answers; they
 /// are skipped (a greeting a login file prints).
 const MAX_GREETING_LINES: usize = 256;
-/// How long one step of the install may take, every file of it together.
-pub(crate) const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the install may go with nothing moving: one answer, or one
+/// [`INSTALL_CHUNK`] of a file. No bound covers the files together, since a
+/// file cut off starts over on the next connection: a link too slow for one
+/// file within such a bound would send that file again forever.
+const INSTALL_STALL: Duration = Duration::from_secs(180);
+/// How much of a file is sent under one [`INSTALL_STALL`].
+const INSTALL_CHUNK: usize = 256 * 1024;
 /// How long a step that is not a file has to answer.
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -502,8 +507,8 @@ pub(crate) fn install(
     payload: &Payload,
     unpacks: bool,
 ) -> Result<Installed, EstablishError> {
-    let deadline = Instant::now() + INSTALL_TIMEOUT;
     use hide_node_link::device::InstallStop::{Local, Refused};
+    let stalled = || Instant::now() + INSTALL_STALL;
     let failed = |stop, reason: String| EstablishError::install(stop, reason);
     let root = match helper_root.strip_prefix("~/") {
         Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
@@ -523,7 +528,7 @@ pub(crate) fn install(
             "The helper install root is not a plain path".to_owned(),
         ));
     }
-    let resolved = match step(pipe, &format!("root\t{root}\n"), deadline)?.as_slice() {
+    let resolved = match step(pipe, &format!("root\t{root}\n"), stalled())?.as_slice() {
         [kind, resolved] if kind == "root" && hide_platform::path::is_wire_absolute(resolved) => {
             resolved.clone()
         }
@@ -545,10 +550,10 @@ pub(crate) fn install(
     for (relative, file) in &files {
         asked.push_str(&format!("{relative}\t{}\n", file.digest));
     }
-    send(pipe, asked.as_bytes(), deadline)?;
+    send(pipe, asked.as_bytes(), stalled())?;
     let mut held = std::collections::BTreeSet::new();
     loop {
-        match read_step(pipe, deadline)?.as_slice() {
+        match read_step(pipe, stalled())?.as_slice() {
             [kind, relative] if kind == "held" => {
                 held.insert(relative.clone());
             }
@@ -589,12 +594,14 @@ pub(crate) fn install(
                 wire.len()
             )
             .as_bytes(),
-            deadline,
+            stalled(),
         )?;
-        send(pipe, wire, deadline)?;
+        for chunk in wire.chunks(INSTALL_CHUNK) {
+            send(pipe, chunk, stalled())?;
+        }
         upload.bytes += file.bytes.len() as u64;
         upload.wire += wire.len() as u64;
-        match read_step(pipe, deadline)?.as_slice() {
+        match read_step(pipe, stalled())?.as_slice() {
             [kind] if kind == "ok" => {
                 upload.sent += 1;
                 fresh |= index == 0;

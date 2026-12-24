@@ -2355,7 +2355,7 @@ fn view_authority_a_pane_click_moves_focus_and_a_stale_layout_does_not_undo_it()
 /// A registered checkout's session: tab `t1` holds `w-order:a` and
 /// `w-order:b` side by side, tab `t2` holds `w-order:c`, and `t1` is shown
 /// with the engine's keyboard on `focused`.
-fn split_tab_payload(checkout_path: &str, focused: &str) -> SessionSnapshotPayload {
+pub(super) fn split_tab_payload(checkout_path: &str, focused: &str) -> SessionSnapshotPayload {
     let rect = |pane_id: &str, x: u32, width: u32| serde_json::json!({"pane_id": pane_id, "rect": {"x": x, "y": 0, "width": width, "height": 24}});
     let panes = ["w-order:a", "w-order:b", "w-order:c"]
         .map(|pane_id| serde_json::json!({"pane_id": pane_id, "cwd": checkout_path}));
@@ -2436,15 +2436,21 @@ fn a_key_that_moves_the_keyboard_tells_the_engine_and_a_stale_layout_does_not_un
     );
 }
 
-/// A key into a pane of a tab not shown, which only a client and never a
-/// drawn pane sends, brings no tab forward, so a turn finished there stays
-/// unread, and tells the engine nothing.
+/// A key into a pane of a tab not shown (a phone's, or one that left the page
+/// after the press that left the tab) moves nothing: the keyboard stays, no
+/// tab comes forward then or with the engine's next session, so a turn
+/// finished there stays unread, and the engine is told nothing.
 #[test]
 fn a_key_into_a_pane_of_a_tab_not_shown_brings_no_tab_forward_and_tells_the_engine_nothing() {
     let checkout_path = "/private/tmp/hide-key-other-tab";
     let (mut runtime, checkout_id) = live_tab_order_runtime(checkout_path);
     runtime.ingest_session(Ok(split_tab_payload(checkout_path, "w-order:a")));
-    assert!(runtime.ingest_terminal_reports(vec![typed_into("w-order:c")]));
+    assert!(!runtime.ingest_terminal_reports(vec![typed_into("w-order:c")]));
+    runtime.ingest_session(Ok(split_tab_payload(checkout_path, "w-order:a")));
+    assert_eq!(
+        runtime.snapshot().focused.pane_id.as_deref(),
+        Some("w-order:a")
+    );
     assert_eq!(runtime.snapshot().tab.id.as_deref(), Some("w-order:t1"));
     assert_eq!(
         checkout_active_tab_id(&runtime, &checkout_id).as_deref(),
@@ -4573,7 +4579,7 @@ fn tab_rename_keeps_the_committed_name_on_failure_and_ignores_old_receipts() {
     runtime.rename_tab(request("first", "변경할 이름"));
     assert_eq!(
         runtime.snapshot.status.tab_rename.as_ref().unwrap().phase,
-        "failed"
+        crate::model::RenamePhase::Failed
     );
     assert_eq!(
         runtime.snapshot.status.tab_rename.as_ref().unwrap().label,
@@ -4611,8 +4617,8 @@ fn tab_rename_keeps_the_committed_name_on_failure_and_ignores_old_receipts() {
     runtime.ingest_tab_rename_result("slow", Ok(()));
     let receipt = runtime.snapshot.status.tab_rename.as_ref().unwrap();
     assert_eq!(
-        (&*receipt.request_id, &*receipt.phase, &*receipt.label),
-        ("newer", "failed", "Retry me")
+        (&*receipt.request_id, receipt.phase, &*receipt.label),
+        ("newer", crate::model::RenamePhase::Failed, "Retry me")
     );
     runtime.live = None;
 }

@@ -271,8 +271,9 @@ pub(crate) fn for_size(ledger: &mut Ledger, holds: &dyn Holds) -> Result<Option<
     ledger
         .agents
         .retain(|agent| !agents.gone.contains(&agent.id));
-    // The count above is exact; this raises if it ever is not.
-    ledger.check()?;
+    // The count above is exact, so the ledger, up to 16 MiB of it, is not
+    // encoded again to learn its size.
+    ledger.validate()?;
     Ok(Some(Made {
         bytes: size,
         freed,
@@ -529,6 +530,7 @@ pub(crate) mod tests {
             project: None,
             actor,
             ended,
+            ended_explicitly: false,
             forked: false,
             successor: None,
             end: None,
@@ -977,8 +979,9 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(ledger.size().unwrap() > FILE_LIMIT);
-        for_size(&mut ledger, &Held::default()).unwrap();
+        let made = for_size(&mut ledger, &Held::default()).unwrap().unwrap();
         assert!(ledger.size().unwrap() <= FILE_LIMIT);
+        assert_eq!(ledger.size().unwrap(), made.bytes - made.freed);
         assert!(!holds_spawn(&ledger, 3000) && !holds_spawn(&ledger, 3001));
         assert!(holds_spawn(&ledger, 3002));
         assert_eq!(ledger.spawns.len(), spawns + 1 - 2);
@@ -1012,8 +1015,9 @@ pub(crate) mod tests {
             NOW,
             &Held::default(),
         );
-        for_size(&mut ledger, &Held::default()).unwrap();
+        let made = for_size(&mut ledger, &Held::default()).unwrap().unwrap();
         assert!(ledger.size().unwrap() <= FILE_LIMIT);
+        assert_eq!(ledger.size().unwrap(), made.bytes - made.freed);
         assert!(holds_agent(&ledger, 100_000) && answer.unwrap()["id"] == "agent-100000");
         assert!(!holds_agent(&ledger, 3) && holds_agent(&ledger, 8));
         assert_eq!(ledger.spawns.len(), spawns);
@@ -1140,6 +1144,7 @@ pub(crate) mod tests {
         long_letter(&mut ledger);
         let made = for_size(&mut ledger, &Held::default()).unwrap().unwrap();
         assert!(ledger.size().unwrap() <= FILE_LIMIT);
+        assert_eq!(ledger.size().unwrap(), made.bytes - made.freed);
         let kept = |id: &str| ledger.letters.iter().any(|letter| letter.id == id);
         assert!(!kept(&early) && !kept(&middle));
         assert!(kept(&late) && kept(&open));

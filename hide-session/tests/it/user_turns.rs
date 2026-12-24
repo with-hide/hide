@@ -896,15 +896,17 @@ fn a_claude_session_moved_to_the_background_reads_back_once_it_is_resumed() {
         answer
             .turns
             .as_ref()
-            .is_some_and(TurnTracker::continued_elsewhere)
+            .and_then(|turns| turns.continued_in().map(str::to_owned))
     };
+    let background = Some("9bacd703-550f-4984-91d3-91ad5f869d0d".to_owned());
     let read = session.read();
-    assert!(moved(&read), "the move is read");
+    assert_eq!(moved(&read), background, "the move is read");
     session.resume(&read);
     session.append(&json!({"type":"cost-state","sessionId":"bg-session"}));
     let read = session.read();
-    assert!(moved(&read), "a resumed read keeps it");
+    assert_eq!(moved(&read), background, "a resumed read keeps it");
     session.resume(&read);
     session.append(&start("SessionStart:resume", "2026-12-16T14:23:43.048Z"));
-    assert!(!moved(&session.read()), "the resume in the pane ends it");
+    let read = session.read();
+    assert_eq!(moved(&read), None, "the resume in the pane ends it");
 }

@@ -240,9 +240,9 @@ test("practice first ends the wizard over the empty Home and opens the practice 
   expect(beside.bounds.width).toBe(Math.min(work.width, Math.max(1280, Math.round(main.width * 0.85))));
   expect(beside.bounds.x + beside.bounds.width).toBe(main.x + main.width);
   expect(beside.bounds.y + beside.bounds.height).toBe(main.y + main.height);
-  // Back to Hide closes it and leaves the main window.
+  // End practice closes it and leaves the main window, which outlives its page by a moment.
   await clickClosingItsPage(practice.locator("[data-practice-leave]"));
-  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  await expect.poll(() => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
   await page.reload();
   await expect(page.locator("[data-main-screen], [data-workspace-screen]").first()).toBeVisible({ timeout: 30_000 });
   await expect(wizard).toHaveCount(0);

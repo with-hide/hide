@@ -536,7 +536,7 @@ fn scoped_remote_base_reaches_real_git_facts_and_obsolete_read_is_discarded() {
             .find(|row| row.target_id == DEVICE)
             .unwrap()
             .catalog
-            .state = "ready".into();
+            .state = crate::model::DeviceCatalogState::Ready;
     }
     let change = |request: &str, choice: serde_json::Value| {
         // This worktree-only fixture has no pane catalog reader. Admit the
@@ -552,7 +552,7 @@ fn scoped_remote_base_reaches_real_git_facts_and_obsolete_read_is_discarded() {
             .iter_mut()
             .find(|row| row.target_id == DEVICE)
             .unwrap();
-        status.catalog.state = "ready".into();
+        status.catalog.state = crate::model::DeviceCatalogState::Ready;
         status.session.as_mut().unwrap().workspaces[0].branches = branches;
         runtime.dispatch_json(&serde_json::to_vec(&serde_json::json!({"schema_version": SCHEMA_VERSION, "kind": "project_settings_set", "payload": {"device_id": DEVICE, "root": repo.root, "request_id": request, "patch": {"base_branch": choice}}})).unwrap());
     };

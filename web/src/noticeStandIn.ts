@@ -12,7 +12,7 @@ type Cell = string | null;
 const kinds = (table as unknown as { kinds: { kind: string; shows: Record<string, Cell> }[] }).kinds;
 
 /** Item `kind` at `place` in `group`, alerting as its kind's row of the notice table says (`contracts/notice-surfaces.json`). */
-export function noticeItem(kind: string, place: NoticePlace, group: Notice["group"]): Notice {
+export function noticeItem(kind: Notice["kind"], place: NoticePlace, group: Notice["group"]): Notice {
   const row = kinds.find((one) => one.kind === kind);
   if (!row) throw new Error(`no kind ${kind} in the notice table`);
   const shows = row.shows;
@@ -26,7 +26,7 @@ type Device = NonNullable<Navigator["devices"]>[number];
 export function deviceTile(navigator: Navigator, device: Device): NoticeTile {
   if (device.peer_key) {
     const told = navigator.peer_work?.find((work) => work.key === device.peer_key);
-    return { device: device.id, needs_you: (told?.needs_you ?? 0) + (told?.lines_needs_you ?? 0), done: told?.done ?? 0 };
+    return { device: device.id, needs_you: (told?.needs_you ?? 0) + (told?.lines_needs_you ?? 0), done: (told?.done ?? 0) + (told?.lines_done ?? 0) };
   }
   return { device: device.id, needs_you: device.agent_scope.groups.needs_you, done: device.agent_scope.groups.done };
 }

@@ -37,8 +37,9 @@
 # conflict (`scripts/ci-plan.py`, MERGE_GROUP_LANES; CONTRIBUTING.md, Merging
 # into main). No other run plans the last two.
 #
-# Runner placement is a capacity decision. This organization's plan runs 60
-# jobs at once and five of them on macOS across every repository, and on
+# Runner placement is a capacity decision. This organization's plan caps the
+# jobs it runs at once, across every repository, and those on macOS far lower
+# (docs/testing/runners-and-shards.md names both numbers), and on
 # 2026-09-28 one run held all five for 26 minutes, so a second pull request
 # waited up to 70 minutes before its lanes started. A pull request therefore
 # takes a macOS runner only when it changes a macOS path (`scripts/ci-plan.py`,
@@ -72,7 +73,7 @@
 # `nightly.yml` runs the macOS web `@platform` tests, the macOS mailbox lane
 # and the performance lane, which no `pr.yml` run starts.
 # Everything else runs on Linux: the Rust suite, the unit suites, the invariant
-# checks, the whole web end-to-end, dealt out to nine shards by `web-e2e.yml`,
+# checks, the whole web end-to-end, dealt out to fifteen shards by `web-e2e.yml`,
 # and the remote mailbox lane over private SSH (`remote-mailbox`, and on a
 # Linux ARM64 runner `remote-mailbox-arm`).
 # `nightly.yml` runs the web end-to-end's `@platform` tests on macOS, and the
@@ -86,10 +87,10 @@
 # lane calls too).
 #
 # Short jobs are merged because each job costs a runner start, a checkout and a
-# place in the queue: one `checks` job runs the web shell's and the desktop
-# app's typecheck, lint and unit suites, and `web-e2e.yml` fetches zsh in its
-# build job and deals the shards from a fixed list. docs/TESTING.md counts the
-# jobs of a run.
+# place in the queue, and a lane is split only where it is the line a run ends
+# on: `checks` runs the web unit suite beside every other web and desktop
+# check, and `web-e2e.yml` deals the shards from a fixed list. docs/TESTING.md
+# counts the jobs of a run.
 #
 # A flaky test does not fail a lane. CI retries a failed test once, Playwright
 # for the end-to-end suites and cargo-nextest for the Rust workspace; a test
@@ -186,9 +187,9 @@ jobs:
       # head, where the script suite and the structural checks already passed.
       body-only: ${{ steps.plan.outputs.body-only }}
       # Whether the Rust lane checks every crate's license and the advisory
-      # database: `true` for a pull request that changes the lockfile or what
-      # the check is held to, and for the nightly (`scripts/ci-plan.py`,
-      # DENY_PATHS).
+      # database, and `checks` the npm packages that ship: `true` for a pull
+      # request that changes a lockfile or what the check is held to, and for
+      # the nightly (`scripts/ci-plan.py`, DENY_PATHS).
       deny: ${{ steps.plan.outputs.deny }}
       # Where `vt`, `omp SDK contract` and `compile (macos)` run their macOS
       # job: the repository variable HIDE_MACOS_CI_RUNNER, a JSON `runs-on`
@@ -238,7 +239,7 @@ jobs:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.lanes), 'policy')
     runs-on: ubuntu-latest
-    # About 4 minutes of checks plus the zsh install's 6-minute backstop,
+    # About 3 minutes of checks plus the zsh install's 6-minute backstop,
     # with a margin; a cache hit installs in seconds.
     timeout-minutes: 12
     steps:
@@ -261,12 +262,20 @@ jobs:
         with:
           packages: zsh
           minutes: 3
+      - name: Install the pinned toolchain once
+        # Several script tests ask cargo for the workspace's crates, and run
+        # beside each other: the first `cargo` call makes rustup install the
+        # version `rust-toolchain.toml` pins, and several at once race its
+        # download (`rust.yml` and `repeat-run.yml` do the same).
+        if: github.event_name != 'merge_group' && needs.plan.outputs.body-only != 'true'
+        timeout-minutes: 5
+        run: rustc --version
       # A merge group runs the structural checks below and not the script
-      # suite, which takes about two minutes and checks the scripts each pull
-      # request already ran it on; main's push run runs it on the merge.
+      # suite, which checks the scripts each pull request already ran it on;
+      # main's push run runs it on the merge.
       - name: Test the repository scripts, the lane plan included
         if: github.event_name != 'merge_group' && needs.plan.outputs.body-only != 'true'
-        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+        run: python3 scripts/run-script-tests.py
       - name: Structural checks
         if: needs.plan.outputs.body-only != 'true'
         run: |
@@ -278,6 +287,7 @@ jobs:
           python3 scripts/check-iroh-stays-behind-the-seam.py
           python3 scripts/check-code-host-seam.py
           python3 scripts/check-timed-waits.py --base HEAD^1
+          python3 scripts/check-poisoned-locks.py
           python3 scripts/check-ai-prompt-language.py
           python3 scripts/check-agent-screen-rules.py --base HEAD^1
           python3 scripts/check-device-kits-single-source.py
@@ -315,8 +325,8 @@ jobs:
           python3 scripts/check-pr-screenshots.py --pr-body "$RUNNER_TEMP/pr-body.md" --range HEAD^1..HEAD
 
   # The Rust workspace (`rust.yml`): the planned crates' tests built once and
-  # run on three runners, the real-shell tests on the build, and formatting,
-  # Clippy, the shared feature set and the license check beside the build
+  # run on five runners, the real-shell tests on one of their own, and
+  # formatting, Clippy, the shared feature set and the license check beside the build
   # (docs/TESTING.md, "The Rust lane's shards"). One job held all of it,
   # 14 to 18 minutes and the longest Linux line of a run: about 4.5 minutes of
   # build, 3 of lint and 13 of tests on one runner (main run 44905662162).
@@ -334,12 +344,19 @@ jobs:
       packages: ${{ needs.plan.outputs.rust-packages }}
       deny: ${{ needs.plan.outputs.deny }}
 
+  # Two jobs side by side: the web shell's unit suite, which alone takes most
+  # of the lane, and every other check. One job held them in a row and ended
+  # 13.6 minutes into a run (median of 33, 2026-12-22).
   checks:
-    name: web and desktop checks
+    name: web and desktop checks (${{ matrix.part }})
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.lanes), 'checks')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [web unit, static and desktop]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -357,25 +374,34 @@ jobs:
       - name: Install dependencies
         id: install
         run: bash scripts/verify-web.sh install
-      - name: Web shell typecheck, lint, unit test, and build
+      - name: Web shell unit test
+        if: matrix.part == 'web unit'
+        run: bash scripts/verify-web.sh web test
+      - name: Web shell typecheck, build, and lint
         # build includes typecheck; run it once, before the other checks.
+        if: matrix.part == 'static and desktop'
         run: |
           bash scripts/verify-web.sh web build
           bash scripts/verify-web.sh web lint
-          bash scripts/verify-web.sh web test
       - name: Desktop app typecheck, lint, and unit test
         # The menu is built from the web registry, so the plan brings this
         # lane for a registry change too. It stands on its own, so it runs
         # whatever the step above answered, but not after a failed install.
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static and desktop' && steps.install.outcome == 'success' }}
         run: |
           bash scripts/verify-web.sh desktop typecheck
           bash scripts/verify-web.sh desktop lint
           bash scripts/verify-web.sh desktop test
       - name: iOS app host unit test
         # The app bundle assembler: its digest and content-policy checks.
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static and desktop' && steps.install.outcome == 'success' }}
         run: bash scripts/verify-web.sh mobile test
+      - name: Check the npm packages that ship for high advisories
+        # Beside the Rust lane's cargo-deny and planned with it: for a changed
+        # lockfile, and nightly, whose failure is filed as an issue.
+        if: ${{ !cancelled() && matrix.part == 'static and desktop' && steps.install.outcome == 'success' && needs.plan.outputs.deny == 'true' }}
+        timeout-minutes: 5
+        run: python3 scripts/audit-shipped-packages.py
 
   # The Android app host (`mobile/android`, docs/BUILD.md, The Android app): its JVM unit
   # tests and a debug build on the runner's own Android SDK. Its instrumented tests need an
@@ -506,6 +532,23 @@ jobs:
       grep: "@platform"
       table: web/e2e/shard-durations-windows.json
 
+  # The daemon, the web shell and the phone app the two Linux web lanes run on,
+  # `web-e2e` and the web specs of `repeat`, made once. It is
+  # no lane of its own: a plan with a changed spec always has `web-e2e`
+  # (scripts/tests/test_ci_plan.py), so it runs with that lane, and its failure
+  # skips it, which `verify` fails.
+  web-build:
+    name: web build
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.lanes), 'web-e2e')
+    uses: ./.github/workflows/web-e2e.yml
+    permissions:
+      contents: read
+    with:
+      lane: linux
+      runner: ubuntu-latest
+      shards: 0
+
   # The web shell is the same code on every operating system, so the whole
   # suite runs once, on Linux, where runners are plentiful. What differs by
   # system is the daemon and the pane holders under it, and the `@platform` tests cover
@@ -513,7 +556,9 @@ jobs:
   # `nightly.yml` on macOS.
   web-e2e:
     name: web e2e
-    needs: plan
+    # The builds failing skips this lane, and `verify` fails a planned lane
+    # that was skipped.
+    needs: [plan, web-build]
     if: contains(fromJSON(needs.plan.outputs.lanes), 'web-e2e')
     uses: ./.github/workflows/web-e2e.yml
     secrets:
@@ -523,15 +568,12 @@ jobs:
     with:
       lane: linux
       runner: ubuntu-latest
-      # Sized by when the lane ends, like the Windows lane: the median per
-      # test from twenty successful main runs (2026-11-20..21) puts the 478
-      # Linux tests at 3929.6 s, and the daemon build (194 s), a shard's setup
-      # (80 s) and its step's own listing and report (37 s) come before and
-      # after them whatever the count. Nine shards plan 437 s each and end
-      # near 748 s, inside the 762 s that keeps the lane within the Rust
-      # lane's 13 minutes of a run's start; eight plan 491 s and end near
-      # 802 s (docs/TESTING.md, "Balancing the e2e shards").
-      shards: 9
+      # The fewest that end inside 12 minutes of a run's start, since this lane
+      # is the longest line of a common run (docs/TESTING.md, "Balancing the
+      # e2e shards"; scripts/tests/test_e2e_shard.py holds the count to the
+      # measurements).
+      shards: 15
+      built-by: linux
 
   # The remote mailbox crate-boundary lane (hided/tests/it/remote_delivery.rs,
   # docs/TESTING.md), in `remote-mailbox.yml`. It has its own job because it was
@@ -577,18 +619,19 @@ jobs:
       runner: ubuntu-24.04-arm
 
   # Every test the pull request adds or changes, run many times with no retry
-  # (`repeat.yml`, docs/TESTING.md, "Flaky tests"): a new test that fails one
-  # run in ten passes its own pull request nine times in ten, and a failed run
-  # here fails `verify`. The plan names the tests (`scripts/ci-repeat.py`); on
-  # Linux, the web specs through `web-e2e.yml`, the packages' unit test files
-  # under Vitest, and the Rust modules under nextest. A hand run of
-  # `repeat.yml` is the way to another system.
-  repeat:
-    name: repeat changed tests
+  # (docs/TESTING.md, "The repeat lane"): a new test that fails one run in ten
+  # passes its own pull request nine times in ten, and a failed run here fails
+  # `verify`. The plan names the tests (`scripts/ci-repeat.py`); on Linux, the
+  # web specs through `web-e2e.yml`, the packages' unit test files under
+  # Vitest, and the Rust modules under nextest. A hand run of `repeat.yml` is
+  # the way to another system. `repeat-count` chooses how many times, beside
+  # `web-build`, and `repeat` runs them on those builds.
+  repeat-count:
+    name: choose the repeat
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.lanes), 'repeat')
-    uses: ./.github/workflows/repeat.yml
-    # `issues: read`: the lane reads the open `quarantine` issues to leave out
+    uses: ./.github/workflows/repeat-count.yml
+    # `issues: read`: the count reads the open `quarantine` issues to leave out
     # the known flaky tests the pull request did not change.
     permissions:
       contents: read
@@ -598,6 +641,20 @@ jobs:
       units: ${{ needs.plan.outputs.repeat-units }}
       rust: ${{ needs.plan.outputs.repeat-rust }}
       rust-files: ${{ needs.plan.outputs.repeat-rust-files }}
+
+  repeat:
+    name: repeat changed tests
+    # `web-build` is skipped for a change that plans no web lane, and a
+    # changed unit or Rust test is repeated all the same. A failed count or
+    # build skips this lane, and `verify` fails a planned lane that was skipped.
+    needs: [plan, web-build, repeat-count]
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.lanes), 'repeat') && needs.repeat-count.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.web-build.result) }}
+    uses: ./.github/workflows/repeat-run.yml
+    permissions:
+      contents: read
+    with:
+      choice: ${{ toJSON(needs.repeat-count.outputs) }}
+      built-by: linux
 
   # The OS contract's Linux and Windows legs (see os-contract.yml), for any
   # change to what differs by system; its Windows leg only when `plan` says

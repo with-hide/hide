@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::{Engine, EngineError, Wait};
+use crate::recover::lock;
 
 use crate::live::{CONTROL_WAIT, LiveContext, failed, fetch_session};
 use crate::recent_closed::reopen::{
@@ -79,10 +80,7 @@ pub fn spawn_close_capture(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let (changed, effects) = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_close_capture_result(&request, result),
-                Err(_) => return,
-            };
+            let (changed, effects) = lock(&runtime).ingest_close_capture_result(&request, result);
             drop(runtime);
             if changed {
                 context.notifier.notify();
@@ -123,15 +121,15 @@ fn run_close_effects(context: &LiveContext, engine: &dyn Engine, effects: Vec<Cl
             .map_err(|failure| {
                 if let Some(shell) = &failure.shell_in_tab
                     && let Some(runtime) = context.runtime.upgrade()
-                    && let Ok(mut guard) = runtime.lock()
                 {
+                    let mut guard = lock(&runtime);
                     guard.note_shell_in_tab(&effect.key, shell);
                 }
                 failure.message
             })
             .and_then(|(shell, payload)| {
                 let runtime = context.runtime.upgrade().ok_or("runtime stopped")?;
-                let mut guard = runtime.lock().map_err(|_| "runtime unavailable")?;
+                let mut guard = lock(&runtime);
                 guard.ingest_close_replacement(&effect, &shell, payload)?;
                 context.notifier.notify();
                 Ok(())
@@ -147,10 +145,7 @@ fn run_close_effects(context: &LiveContext, engine: &dyn Engine, effects: Vec<Cl
         let Some(runtime) = context.runtime.upgrade() else {
             return;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => guard.ingest_close_effect_result(&effect, result),
-            Err(_) => return,
-        };
+        let changed = lock(&runtime).ingest_close_effect_result(&effect, result);
         drop(runtime);
         if changed {
             context.notifier.notify();
@@ -470,11 +465,9 @@ pub fn spawn_close_status_checks(
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => {
-                    guard.ingest_close_status_results(connection_generation, &requests, result)
-                }
-                Err(_) => false,
+            let changed = {
+                let mut guard = lock(&runtime);
+                guard.ingest_close_status_results(connection_generation, &requests, result)
             };
             drop(runtime);
             if changed {

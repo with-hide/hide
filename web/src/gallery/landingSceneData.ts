@@ -8,7 +8,7 @@
 
 import type { PrBoard, TaskCardScope } from "../agentScope";
 import type { NodeUsage, TaskCost } from "../generated/hided-ws";
-import type { AgentRow, Checkout, LinkSummaries, Device, EditorDocumentSnapshot, EditorTabSnapshot, MemoryRow, PrState, ProjectMemory, PullRequest, SidebarLens, SnapshotRest, ViewDisplaySnapshot, Workspace } from "../snapshot";
+import type { AgentRow, Checkout, LinkSummaries, Device, EditorDocumentSnapshot, EditorSnapshot, EditorTabSnapshot, MemoryRow, PrState, ProjectMemory, PullRequest, SidebarLens, SnapshotRest, ViewDisplaySnapshot, Workspace } from "../snapshot";
 import type { MobileState } from "../mobileSettings";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import { overviewWorld, type OverviewWorld } from "./overviewSceneData";
@@ -116,7 +116,7 @@ function storyPull(row: AgentRow, [number, title, state]: [number, string, PrSta
     review: state === "pending" ? "review_required" as const : "approved" as const,
     head_branch: `agents/${number}`, closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: state === "merged" ? 0 : null,
   };
-  const request = { verb: "working" as const, verb_since_unix_ms: 0, line: undefined, request: null, later_by: null, ...row.request, pull_requests: [pull] };
+  const request = { verb: "working" as const, verb_since_unix_ms: 0, line: undefined, request: null, later_by: null, request_summary: null, recent_turns: [], ...row.request, pull_requests: [pull] };
   return { ...row, request, pulls: { pulls: [listedPull(number, title, state, null, pull.url)] } };
 }
 
@@ -184,7 +184,7 @@ function renameCheckout(checkout: Checkout): Checkout {
   return {
     ...checkout,
     ...(branch ? { branch, label: branch } : {}),
-    ...(purpose ? { purpose: { text: purpose, origin: "operator" as const } } : {}),
+    ...(purpose ? { purpose: { text: purpose, origin: "token" as const } } : {}),
     worktree: branch && checkout.worktree ? { ...checkout.worktree, branch } : checkout.worktree,
     pull_request: checkout.pull_request ? { ...checkout.pull_request, title: purpose ?? checkout.pull_request.title } : checkout.pull_request,
   };
@@ -265,14 +265,14 @@ export function withoutHideAi(scene: { rest: SnapshotRest; agents: AgentRow[] })
     const ask = question && row.group === "needs_you" ? { verb: "answer" as const, what: question, more: 0 } : null;
     return { ...row, identity_label: title, mark, request: row.request ? { ...row.request, request: null } : row.request, state: { ...row.state, line, ask, session: { ...row.state.session, line: null } } };
   });
-  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false } } as SnapshotRest["status"] };
+  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } as SnapshotRest["status"] };
   return { rest, agents };
 }
 
 const NOW_SKEW = 90_000;
 
 const MACHINE = (platform: string): NonNullable<Device["host"]> => ({ consent: "granted", helper_root: "~/.hide/host-helper", cli_dir: "~/.local/bin", contract: 3, bound_identity: "SHA256:example", granted_at_unix_ms: 1, state: "ready", message: null, platform, helper_path: "~/.hide/host-helper/current/hided" });
-const KIT: NonNullable<Device["kit"]> = { unavailable: null, busy: false, components: [{ id: "cli", label: "hide command", state: "installed", why: null, location: "~/.local/bin/hide", repairs: false }], agents: [], offers_reinstall: false, problems: [], shares_account_with: null };
+const KIT: NonNullable<Device["kit"]> = { unavailable: null, busy: false, components: [{ id: "cli", label: "hide command", state: "installed", why: null, location: "~/.local/bin/hide", repairs: false }], agents: [], offers_reinstall: false, problems: [], shares_account_with: null, codex_daemon: null, codex_daemon_on: null, codex_daemon_off: null, checking: false, check_failed: null, refused: null, profiles: null, store: null, store_new_session: [] };
 
 /** The sidebar of the attention shot with two more machines registered beside the core's, and one paired phone. */
 export function landingDevices(nowMs: number, width: number): { rest: SnapshotRest; agents: AgentRow[]; mobile: MobileState } {
@@ -340,19 +340,19 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
   const pulls: PullRequest[] = listed.map(({ pull, state }) => ({
     number: pull.number, title: pull.title, url: pull.url, badge: pull.badge, review: pull.review ?? null, is_draft: false, checks: pull.checks,
     head_branch: pull.head_branch, base_branch: "main", closing_issues: [], state, created_at_unix_ms: nowMs - 40 * 60_000, updated_at_unix_ms: nowMs - 2 * 60_000,
-    ...(state === "merged" ? { merged_at_unix_ms: nowMs - 9 * 60_000 } : {}),
+    work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "not_queued" }, review_requested_at_unix_ms: null, reviewers: [], reviewers_more: 0, required_approvals: null }, reference: null, merged_at_unix_ms: state === "merged" ? nowMs - 9 * 60_000 : null,
   }));
   const groups = (["needs_you", "working", "merged"] as const).map((group) => ({ group, numbers: listed.filter((item) => item.group === group).map((item) => item.pull.number) }));
   const prs: PrBoard = {
     rows: listed.map(({ pull, state, group, agent }) => ({
       number: pull.number, group, fold: null,
       reason: group === "needs_you" ? { kind: "merge" } : group === "merged" ? { kind: "merged", since_unix_ms: nowMs - 9 * 60_000 } : state === "failed" ? { kind: "failed", since_unix_ms: nowMs - 12 * 60_000 } : { kind: "working", since_unix_ms: nowMs - 6 * 60_000 },
-      agents: [{ pane_id: agent, occurrence: 0 }], agent_pane: agent, checkout_id: main.id, checkout_ids: [main.id], issue: null,
+      agents: [{ pane_id: agent, occurrence: 0 }], agent_pane: agent, checkout_id: main.id, checkout_ids: [main.id], by_agent: true, issue: null,
     })),
     groups,
     needs_you: groups[0]!.numbers.length,
   };
-  const github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs - 60_000 };
+  const github = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowMs - 60_000, unread_queries: [], host: null };
   // A pane's header reads the title its agent row carries.
   const titled = { ...tab, panes: tab.panes.map((pane) => ({ ...pane, identity_label: scene.agents.find((row) => row.pane_id === pane.id)?.identity_label ?? pane.identity_label })) };
   // Two worktrees nobody works in any more: one with changes not committed, one with commits not pushed.
@@ -370,11 +370,11 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
     navigator: { ...navigator, devices, focused_workspace_id: project.id, focused_checkout_id: main.id, workspaces },
     pane_layouts: [{ workspace_id: project.id, tab_id: tab.id!, focused_pane_id: HERO_PANES[1], zoomed: false, root: { type: "split", direction: "right", ratio: 0.5, first: { type: "pane", pane_id: HERO_PANES[0] }, second: { type: "pane", pane_id: HERO_PANES[1] } } }],
     workspace_view: {
-      agent_layout: { root: { area: { id: "g1", active: tab.id, displays: [{ id: tab.id! }] } }, active_area: "g1", canvases: {}, limits: { areas: 4, depth: 3, displays: 64 }, display_count: 1 },
-      device_id: "local", path: main.path, open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: HERO_LANE_WIDTH, explorer: false, panel_width: HERO_LANE_WIDTH, lane_called: 0, lane_calls: 0, lane_called_side: "view",
-      layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: 0 },
+      agent_layout: { root: { area: { id: "g1", active: tab.id, displays: [{ id: tab.id!, focused: 0 }] } }, active_area: "g1", canvases: {}, limits: { areas: 4, depth: 3, displays: 64 }, display_count: 1, group_id: null, groups: [], drafts: [], start_receipts: [], can_undo_group: false, waiting: 0 },
+      device_id: "local", path: main.path, open: true, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: "project", document_width: HERO_LANE_WIDTH, explorer: false, panel_width: HERO_LANE_WIDTH, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+      layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: 0 }, resumed: false, pair_mode: { on: false },
     },
-    terminal: { headers: { a1: { working: true, notice: null, band: null } } },
+    terminal: { headers: { a1: { working: true, notice: null, band: null, progress: null } } },
   };
   return { rest, agents: scene.agents };
 }
@@ -431,7 +431,7 @@ export function landingSpecPdf(): Uint8Array {
  * is the desktop host's to draw, so the scene hands the shell a still of it
  * (`landing-invoices-<theme>.svg`).
  */
-export function landingBrowser(nowMs: number, width: number, step: BrowserStep): { rest: SnapshotRest; agents: AgentRow[]; editor: { tabs: EditorTabSnapshot[]; active_tab_id: string | null }; documents: Record<string, EditorDocumentSnapshot> } {
+export function landingBrowser(nowMs: number, width: number, step: BrowserStep): { rest: SnapshotRest; agents: AgentRow[]; editor: EditorSnapshot; documents: Record<string, EditorDocumentSnapshot> } {
   const scene = landingWorkspace(nowMs, width);
   const navigator = scene.rest.navigator!;
   const project = navigator.workspaces!.find((row) => row.id === "hide")!;
@@ -448,12 +448,12 @@ export function landingBrowser(nowMs: number, width: number, step: BrowserStep):
     pane_layouts: [{ workspace_id: project.id, tab_id: tab.id!, focused_pane_id: BROWSER_PANE, zoomed: false, root: { type: "pane", pane_id: BROWSER_PANE } }],
     workspace_view: {
       ...scene.rest.workspace_view!,
-      tray: { tab_id: "t1", shown: true, count: 0 }, tool: null, document_width: 820,
+      tray: { tab_id: "t1", shown: true, count: 0, floats: false }, tool: null, document_width: 820,
       layout: { root: { area: { id: "v1", active: step === 1 ? SPEC_DISPLAY : BROWSER_DISPLAY, displays } }, active_area: "v1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: displays.length },
     },
-    terminal: { headers: { [BROWSER_PANE]: { working: step < 3, notice: null, band: null } } },
+    terminal: { headers: { [BROWSER_PANE]: { working: step < 3, notice: null, band: null, progress: null } } },
   };
-  return { rest, agents: scene.agents, editor: { tabs: [file], active_tab_id: null }, documents: { [file.id]: document } };
+  return { rest, agents: scene.agents, editor: { tabs: [file], active_tab_id: null, document: null, archive_detail: null, opening: [] }, documents: { [file.id]: document } };
 }
 
 const MINUTE = 60_000;
@@ -612,15 +612,15 @@ export function landingMap(nowMs: number): OverviewWorld {
  */
 export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory {
   const card = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
-    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, verifying: false, promotion,
+    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, verifying: false, promotion, stale: false,
   });
   const rows = [
     card(13, "Use pnpm, never npm", "rule", 6, 4, 2, 40 * MINUTE),
     card(14, "Exports stay in UTC; the invoice PDF shows local time", "decision", 4, 2, 1, 2 * 60 * MINUTE),
     card(16, "An empty invoice list exports a header row, not an empty file", "decision", 2, 1, 1, 25 * MINUTE),
     card(11, "Above 10,000 rows the export times out; page it", "lesson", 3, 2, 1, DAY),
-    card(10, "Release notes wait for a person to read them", "rule", 5, 3, 2, 2 * DAY, { state: "running", agent: { name: "memory-promote-m10", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null }),
-    card(9, "Run the export tests before opening a pull request", "rule", 8, 6, 2, 3 * DAY, { state: "merged", agent: null, pr_number: 474, target_path: "CONTRIBUTING.md", github_failure: null }),
+    card(10, "Release notes wait for a person to read them", "rule", 5, 3, 2, 2 * DAY, { state: "running", agent: { name: "memory-promote-m10", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
+    card(9, "Run the export tests before opening a pull request", "rule", 8, 6, 2, 3 * DAY, { state: "merged", agent: null, pr_number: 474, target_path: "CONTRIBUTING.md", github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
     card(7, "Invoices live in the billing schema, not public", "fact", 7, 5, 0, 4 * DAY),
   ];
   return {
@@ -629,7 +629,7 @@ export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory
     questions: [{ kind: "promote", number: 13, title: rows[0]!.title, human_session_count: 2, pulled_session_count: 4 }],
     analysis: "idle", consent_required: false, usable_cards: rows.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null,
     expanded: null,
-    search: null,
+    search: null, preparing_hooks: false, action_failure: null, archived: [],
   };
 }
 

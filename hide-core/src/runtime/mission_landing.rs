@@ -8,6 +8,8 @@
 //! answered it (`pr_seen`), and a direct change's branch as Hide last read it
 //! in main (`in_main`), which `mission_outside` reads off the lock.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::missions::{Delivery, Mission, MissionStatus, Node, NodeKind, NodeState, NodeStatus};
@@ -16,7 +18,9 @@ use crate::missions::{Delivery, Mission, MissionStatus, Node, NodeKind, NodeStat
 /// goes there (research, a verify node, a change with no pull request or
 /// branch to follow), one not done, and a pull request closed unmerged.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionLanding"))]
 pub enum NodeLanding {
     /// In main, and how Hide knows.
     Landed { proof: LandingProof },
@@ -30,6 +34,7 @@ pub enum NodeLanding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub enum LandingProof {
     /// GitHub answered its pull request merged.
@@ -43,7 +48,9 @@ pub enum LandingProof {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionLandingAction"))]
 pub enum LandingAction {
     Merge,
     Join,
@@ -54,6 +61,7 @@ pub enum LandingAction {
 /// card's destination and its `머지할 차례` band (D-53), and what the
 /// operator's turn reads. Only for a change delivered by pull request.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNodeMerge"))]
 pub struct NodeMerge {
     pub by: MergeBy,
     /// Why the plan has the operator merge this node; none when the
@@ -70,14 +78,18 @@ pub struct NodeMerge {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionMergeBy"))]
 pub enum MergeBy {
     Operator,
     Conductor,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionMergeStep"))]
 pub enum MergeStep {
     /// Not merged, and not the operator's to do now.
     Ahead,
@@ -326,6 +338,7 @@ fn unlanded(node: Node<'_>) -> bool {
 /// node below (`stacked_below`), its branch and its current pull request,
 /// which `hide mission show` and the map name.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionNodeStack"))]
 pub struct NodeStack {
     pub on: String,
     /// The branch the stacked node starts from and its pull request's base;

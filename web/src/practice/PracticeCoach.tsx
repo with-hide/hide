@@ -1,25 +1,25 @@
-// The practice layer over the real shell: everything but the step's target
-// dimmed, a ring around the target, a light bubble that says what happens, and
-// the chapter's quest card. It reads the world and presses what the learner
-// would press; the shell beneath answers the same way it answers the operator.
+// The practice layer over the real shell: a ring around the step's target, the
+// rest a little dimmed, one card beside it that says what to do, and the bar
+// that says where the learner is and leads out. It reads the world and presses
+// what the learner would press; the shell beneath answers the same way it
+// answers the operator.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { keySystem } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import { clientI18n } from "../i18n/translator";
 import type { MessageKey } from "../i18n/catalogs";
-import { commandLabel, screenShortcuts } from "../shortcutLabels";
+import { commandLabel, fieldLabel, screenShortcuts } from "../shortcutLabels";
 import { hostChord, isCycleCommand, releaseModifier, type CommandId } from "../shortcuts";
 import { useShellStore } from "../store";
 import { terminalFor, typeText } from "../terminals";
 import { useUiStore, type Overlay } from "../ui";
-import type { PracticeChapter, PracticeDrag, PracticeMenu, PracticePick, PracticeStep, PracticeTyping } from "./chapter";
+import type { PracticeChapter, PracticeDrag, PracticeFieldKey, PracticeMenu, PracticePick, PracticeStep, PracticeTyping } from "./chapter";
+import { placeCard, type Box, type Point } from "./cardPlace";
 import { FIRST_CHAPTER } from "./channel";
 import { COACH_CSS } from "./coachStyle";
 import type { CoreEvent, PracticeWorld } from "./world";
 import { composingKey } from "../keys";
-
-type Rect = { x: number; y: number; w: number; h: number };
-type Point = { x: number; y: number };
 
 /** `id`'s chord on this host with the operator's bindings, or null where the host has none (⌥1 in a browser tab). */
 function chordOf(id: CommandId) {
@@ -71,7 +71,7 @@ async function pressTarget(selector: string | undefined, pace: number, follow: (
   const at = middle(marked);
   follow(at);
   await pause(POINT_MS * pace);
-  // The bubble may sit over the target; the press lands on the target's own topmost element there.
+  // The card may stand in a corner of a target that fills the window; the press lands on the target's own topmost element there.
   pressAt(document.elementsFromPoint(at.x, at.y).find((hit) => marked.contains(hit)) ?? marked, at);
   window.setTimeout(() => follow(null), 250 * pace);
 }
@@ -128,6 +128,8 @@ function dragPane(drag: PracticeDrag, pace: number, follow: (point: Point | null
 const READ_MS = 700;
 /** How long each letter typed into a field waits, so the field is seen answering as it is typed. */
 const LETTER_MS = 90;
+/** The longest a field's words take to type at the learner's pace: a long sentence types faster, never past this. */
+const TYPING_MS = 3_000;
 
 /**
  * Types `typing.text` as the learner would, where they have written nothing.
@@ -143,6 +145,20 @@ function typeInto(typing: PracticeTyping, pace: number): Promise<void> {
     typeText(typing.pane, "\r");
     resolve();
   }, READ_MS * pace));
+}
+
+/**
+ * Presses a box's own chord as the learner would: the step's words go into the field `chord.input` marks when it holds
+ * none, and after a moment there the field modifier with the key, which the box's own handler hears.
+ */
+async function pressFieldKey(chord: PracticeFieldKey, pace: number): Promise<void> {
+  const field = document.querySelector<HTMLElement>(chord.input);
+  if (!field) throw new Error(`Practice step presses a key in ${chord.input}, which is not on screen`);
+  if (chord.words && !fieldText(field).trim()) await typeInField(chord.input, clientI18n.t(chord.words as MessageKey) as string, pace);
+  field.focus();
+  await pause(READ_MS * pace);
+  const mac = keySystem() === "mac";
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: chord.key, code: chord.key, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
 }
 
 /** The words a step types: its text, or its catalog key read in the learner's language. */
@@ -163,10 +179,11 @@ async function typeInField(selector: string, text: string, pace: number): Promis
     ? (words: string) => Object.getOwnPropertyDescriptor(field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(field, words)
     : (words: string) => { field.textContent = words; };
   field.focus();
+  const letter = Math.min(LETTER_MS * pace, TYPING_MS / Math.max(1, text.length));
   for (let at = 0; at <= text.length; at += 1) {
     write(text.slice(0, at));
     field.dispatchEvent(new Event("input", { bubbles: true }));
-    await pause(LETTER_MS * pace);
+    await pause(letter);
   }
 }
 
@@ -273,7 +290,7 @@ function markReach(): number {
 }
 
 /** One box around every element `selector` matches. */
-function rectOf(selector: string | null | undefined): Rect | null {
+function rectOf(selector: string | null | undefined): Box | null {
   const elements = selector ? [...document.querySelectorAll(selector)] : [];
   const boxes = elements.map((element) => element.getBoundingClientRect()).filter((box) => box.width && box.height);
   if (!boxes.length) return null;
@@ -282,7 +299,7 @@ function rectOf(selector: string | null | undefined): Rect | null {
   return { x, y, w: Math.max(...boxes.map((box) => box.right)) - x, h: Math.max(...boxes.map((box) => box.bottom)) - y };
 }
 
-const same = (a: Rect | null, b: Rect | null) => a === b || (!!a && !!b && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5);
+const same = (a: Box | null, b: Box | null) => a === b || (!!a && !!b && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5);
 
 const MODIFIERS = "⇧⌘⌥⌃";
 
@@ -301,10 +318,11 @@ function Keys({ id }: { id: CommandId }) {
   return <span className="pc-keys">{keyParts(commandLabel(id)).map((part, index) => <span key={index} className="pc-kc">{part}</span>)}</span>;
 }
 
-/** A sentence with the command's keycaps where the catalog puts `{{keys}}`. */
-function WithKeys({ text, id }: { text: string; id: CommandId }) {
+/** A sentence with the command's keycaps, or a field's own chord's (`label`), where the catalog puts `{{keys}}`. */
+function WithKeys({ text, id, label }: { text: string; id?: CommandId; label?: string }) {
   const [before, after] = text.split(KEYS_MARK);
-  return <>{before}<Keys id={id} />{after}</>;
+  const keys = id ? <Keys id={id} /> : <span className="pc-keys">{keyParts(label ?? "").map((part, index) => <span key={index} className="pc-kc">{part}</span>)}</span>;
+  return <>{before}{keys}{after}</>;
 }
 const KEYS_MARK = "\u0001";
 
@@ -367,6 +385,13 @@ const typesOnly = (step: PracticeStep) => !step.done && !step.shown && fieldOfSt
 /** Whether a step waits for something to happen, rather than being a look the learner presses on from. */
 const acts = (step: PracticeStep) => !!(step.done || step.shown) || typesOnly(step);
 
+/** What the card's button says it does in the learner's place: write and send, write, or whatever else the step asks. */
+function insteadOf(step: PracticeStep): string {
+  const typing = step.gesture && "type" in step.gesture ? step.gesture.type : null;
+  if (!typing) return "practice.instead.do";
+  return "pane" in typing || typing.send ? "practice.instead.send" : "practice.instead.type";
+}
+
 export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, onNext, onRestart, onRewind, onHub, onLeave }: Props) {
   const { t } = useInterfaceTranslation();
   const say = (key: string, values?: Record<string, unknown>) => t(key as MessageKey, values as never) as string;
@@ -374,14 +399,15 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
   // Past the last step the chapter is over: the end card says so before the next chapter starts.
   const [ended, setEnded] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
-  const [ring, setRing] = useState<Rect | null>(null);
-  const [zones, setZones] = useState<(Rect | null)[]>([]);
+  const [ring, setRing] = useState<Box | null>(null);
+  const [zones, setZones] = useState<(Box | null)[]>([]);
   const [hand, setHand] = useState<Point | null>(null);
   const [examples, setExamples] = useState<Point[]>([]);
   // A palette (⌘P, ⌘K) or a held chord's switcher (⌃⇥) the shell opened is drawn in full: nothing the
   // coach points with (dim, zones, ring, chord, marks, hand) is drawn over it, and the bubble moves beside it.
   const palette = useUiStore(shellLayerOpen);
-  const [layerBox, setLayerBox] = useState<Rect | null>(null);
+  const [layerBox, setLayerBox] = useState<Box | null>(null);
+  const [about, setAbout] = useState<Box | null>(null);
   const step = chapter.steps[index]!;
   const field = fieldOfStep(step);
   // Whether the step's field holds words now, so the bubble says what ⏎ does there.
@@ -475,11 +501,13 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
 
   // The ring and the zones follow what they mark every frame: panes resize, buttons appear, tabs open.
   const bubble = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 340, h: 180 });
+  const [size, setSize] = useState({ w: 300, h: 160 });
   useLayoutEffect(() => {
     let frame = requestAnimationFrame(function follow() {
       const marked = rectOf(step.target);
       setRing((before) => (same(before, marked) ? before : marked));
+      const whole = rectOf(step.about);
+      setAbout((before) => (same(before, whole) ? before : whole));
       if (step.shown ? rectOf(step.shown) : typesOnly(step) && wordsIn(fieldOfStep(step)!, step)) done();
       setZones((before) => {
         const now = step.zones ? ZONES.map((zone) => rectOf(zone.selector)) : [];
@@ -507,6 +535,11 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
   // A gesture that takes a while plays once: ⏎ pressed again on its step waits for it. The world
   // can finish the step before the gesture's last pause, and ⏎ on the step after is that step's.
   const playing = useRef<PracticeStep | null>(null);
+  /** The step whose typed words its button sent, which ⏎ does not send again until the step comes up anew. */
+  const sent = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    sent.current = null;
+  }, [index]);
   const play = useCallback((gesture: Promise<void>) => {
     const playedFor = step;
     playing.current = playedFor;
@@ -537,14 +570,22 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
       // The learner's own words in a prompt are sent as they are, for the world to judge; the example goes only into an
       // empty one. A field that holds words never reaches here: ⏎ there is the palette's, and the palette hides the button.
       if ("pane" in typing && promptWords(chapter.world, current.current, typing.pane)) return typeText(typing.pane, "\r");
+      // Words a button sends go once: ⏎ again waits for the world's answer rather than writing them a second time.
+      if ("send" in typing && typing.send) {
+        if (sent.current === index) return;
+        sent.current = index;
+        const button = typing.send;
+        return play(typeInto(typing, pace).then(() => pressTarget(button, pace, setHand)));
+      }
       return play(typeInto(typing, pace));
     }
     if (step.gesture && "menu" in step.gesture) return play(chooseFromMenu(step.gesture.menu, "menu", pace, setHand));
     if (step.gesture && "pick" in step.gesture) return play(chooseFromMenu(step.gesture.pick, "press", pace, setHand));
     if (step.gesture && "drag" in step.gesture) return dragPane(step.gesture.drag, pace, setHand);
+    if (step.gesture && "fieldKey" in step.gesture) return play(pressFieldKey(step.gesture.fieldKey, pace));
     if ((step.gesture && "click" in step.gesture) || pressed) return play(pressTarget(step.target, pace, setHand));
     if (step.command) pressCommand(step.command, pace);
-  }, [advance, chapter.world, over, pace, play, pressed, scene, step]);
+  }, [advance, chapter.world, index, over, pace, play, pressed, scene, step]);
 
   useEffect(() => {
     if (index >= resume) return undefined;
@@ -608,22 +649,21 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
   }, [back, ended, field, finish, goBack, perform, step]);
 
   const words = (part: string) => say(`practice.${chapter.id}.${step.id}.${part}`);
-  // A step that types into a palette says how to type, not the palette's chord, which would close it; past its words, nothing.
+  // The learner's own way to do the step, said only where the card's words and its button do not: a chord, the right
+  // click, or how to fill an open palette's field, over which the card has no button.
   const via: ReactNode = pressed ? say("practice.via.press")
-    : field ? (palette && filled ? null : say("practice.via.typeField"))
+    : field ? (palette && !filled ? say("practice.via.typeField") : null)
     : step.command && step.gesture && "click" in step.gesture ? <WithKeys id={step.command} text={say("practice.via.buttonOrKey", { keys: KEYS_MARK })} />
     : step.command ? <WithKeys id={step.command} text={say("practice.via.key", { keys: KEYS_MARK })} />
     : step.gesture && "drag" in step.gesture ? say("practice.via.drag")
-    : step.gesture && "type" in step.gesture ? say("practice.via.type")
     : step.gesture && "menu" in step.gesture ? say("practice.via.menu")
-    : step.gesture && "pick" in step.gesture ? say("practice.via.pick") : null;
-  const go = last ? say("practice.finish") : step.wait && !over ? say("practice.waiting") : step.wait ? say("practice.next") : acts(step) ? say("practice.try") : say("practice.next");
-  // The quest card sits in the lower left; the bubble moves clear of it, then of an open palette or menu.
-  const place = besideLayer(clearOf(bubblePlace(ring, step.side, size), rectOf(chapter.quest ? "[data-practice-quest]" : null), size), layerBox, size);
+    : step.gesture && "fieldKey" in step.gesture ? <WithKeys label={fieldLabel(step.gesture.fieldKey.key)} text={say("practice.via.key", { keys: KEYS_MARK })} /> : null;
+  const go = last ? say("practice.finish") : step.wait && !over ? say("practice.waiting") : step.wait || !acts(step) ? say("practice.next") : say(insteadOf(step));
+  const place = placeCard(size, about ?? ring, layerBox ? [layerBox] : [], { w: window.innerWidth, h: window.innerHeight });
   const title = say(`practice.${chapter.id}.title`);
 
   return (
-    // The guide is not part of the screen it teaches, so a press on its bubble or card is no press on the screen: the
+    // The guide is not part of the screen it teaches, so a press on its card or bar is no press on the screen: the
     // keyboard stays in the pane that held it, so a chord the step presses (⌘W, ⌃⇥) acts there, as the learner's own
     // key does afterwards, and a popover or menu the screen has open stays open, as the next step may point into it.
     <div className="pc-layer" data-practice-layer data-keyboard-stays="true" onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.preventDefault()} data-practice-step={step.id} data-practice-index={index} data-practice-steps={chapter.steps.length} data-practice-ended={ended || undefined} data-practice-settling={settling || undefined} data-practice-waiting={(step.wait && !over && !ended) || undefined} data-practice-scene={(scene && !ended) || undefined}>
@@ -643,78 +683,32 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
           {hand ? <svg className="pc-hand" style={{ left: hand.x - 3, top: hand.y - 2 }} width="24" height="24" viewBox="0 0 18 18" aria-hidden="true"><path d="M1 1l6 15 2.2-6.3L15.5 7.5z" /></svg> : null}
         </>
       )}
+      {/* The one place that says where the learner is and leads out, a stuck step included; the chapter list keeps where it stopped. */}
       <div className="pc-mode">
         <button type="button" onClick={onHub} data-practice-hub-open>{say("practice.hub")}</button>
-        <span>{say("practice.mode", { number: chapter.number, title })}</span>
-        <button type="button" className="pc-leave" onClick={onLeave} data-practice-leave>{say("practice.leave")}</button>
+        <b>{title}</b>
+        <span className="pc-steps" role="img" aria-label={say("practice.count", { index: index + 1, total: chapter.steps.length })}>
+          {chapter.steps.map((row, at) => <i key={row.id} className={at <= index ? "on" : ""} />)}
+        </span>
+        <button type="button" onClick={onLeave} data-practice-leave>{say("practice.leave")}</button>
       </div>
       {ended || scene ? null : <div ref={bubble} key={step.id} className="pc-bubble" style={{ left: place.x, top: place.y }}>
-        {place.arrow ? <div className="pc-arrow" style={place.arrow} /> : null}
-        <div className="pc-kick"><span>{words("kick")}</span><span>{say("practice.count", { index: index + 1, total: chapter.steps.length })}</span></div>
-        <h3>{words("title")}</h3>
-        <p><Emphasis text={palette && step.afterClose ? say("practice.palette.line") : words("text")} /></p>
+        <h3 className="break-keep">{words("title")}</h3>
+        <p className="break-keep"><Emphasis text={palette && step.afterClose ? say("practice.palette.line") : words("text")} /></p>
         {via && !(palette && step.afterClose) ? <div className="pc-via">{via}</div> : null}
-        <div className="pc-row">
-          {/* Leaving is always where the eye is, a stuck step included; it goes back to the real Hide, and the chapter list keeps where it stopped. */}
-          <button type="button" className="pc-exit" onClick={onLeave} data-practice-exit>{say("practice.exit")}</button>
-          <div className="pc-dots">{chapter.steps.map((row, at) => <i key={row.id} className={at === index ? "on" : at < index ? "done" : ""} />)}</div>
-          {/* While a palette is up every key and press is its own; a press out here would close it. */}
-          {back && !palette ? <button type="button" className="pc-back" onClick={goBack} data-practice-back>{say("practice.back")}</button> : null}
-          {palette ? null : <button type="button" className="pc-go" onClick={perform} data-practice-go>{go} <span className="pc-kc">⏎</span></button>}
-        </div>
+        {/* While a palette is up every key and press is its own; a press out here would close it. */}
+        {palette ? null : (
+          <div className="pc-row">
+            {back ? <button type="button" className="pc-back" onClick={goBack} data-practice-back>{say("practice.back")}</button> : null}
+            <button type="button" className="pc-go" onClick={perform} data-practice-go>{go} <span className="pc-kc">⏎</span></button>
+          </div>
+        )}
       </div>}
-      {chapter.quest && !ended && !scene ? <QuestCard chapter={chapter} index={index} title={title} say={say} onRestart={onRestart} /> : null}
     </div>
   );
 }
 
-type Placement = { x: number; y: number; arrow: CSSProperties | null };
-
-function bubblePlace(ring: Rect | null, side: PracticeStep["side"], size: { w: number; h: number }): Placement {
-  const { w, h } = size;
-  const clampX = (x: number) => Math.max(16, Math.min(window.innerWidth - w - 16, x));
-  const clampY = (y: number) => Math.max(40, Math.min(window.innerHeight - h - 16, y));
-  if (!ring || side === "center") return { x: clampX(window.innerWidth / 2 - w / 2 - 120), y: clampY(window.innerHeight * 0.68), arrow: null };
-  const anchor = ring.y + Math.min(ring.h / 2, 140) + (ring.h > 400 ? -60 : 0);
-  if (side === "right" || side === "left") {
-    const x = clampX(side === "right" ? ring.x + ring.w + 22 : ring.x - w - 22);
-    const y = clampY(anchor - h / 2);
-    const arrowY = Math.max(20, Math.min(h - 30, anchor - y - 8));
-    return { x, y, arrow: side === "right" ? { left: -8, top: arrowY } : { right: -8, top: arrowY, boxShadow: "var(--size-hairline) var(--size-hairline) 0 var(--practice-line)" } };
-  }
-  if (side === "bottom") {
-    const x = clampX(ring.x + ring.w / 2 - w / 2);
-    return { x, y: clampY(ring.y + ring.h + 22), arrow: { left: Math.max(16, Math.min(w - 32, ring.x + ring.w / 2 - x - 8)), top: -8 } };
-  }
-  return { x: clampX(ring.x + 60), y: clampY(ring.y + Math.min(ring.h * 0.3, 260)), arrow: null };
-}
-
-/** The bubble lifted above the quest card it would cover, or set beside it when there is no room above; its arrow goes, since it no longer points from where it was. */
-function clearOf(place: Placement, card: Rect | null, size: { w: number; h: number }): Placement {
-  if (!card) return place;
-  const { w, h } = size;
-  const covers = place.x < card.x + card.w && place.x + w > card.x && place.y < card.y + card.h && place.y + h > card.y;
-  if (!covers) return place;
-  const above = card.y - h - 16;
-  if (above >= 40) return { x: place.x, y: above, arrow: null };
-  return { x: Math.min(window.innerWidth - w - 16, card.x + card.w + 16), y: place.y, arrow: null };
-}
-
-/** The bubble moved beside an open palette or menu it would cover, on whichever side has room. */
-function besideLayer(place: Placement, palette: Rect | null, size: { w: number; h: number }): Placement {
-  if (!palette) return place;
-  const { w, h } = size;
-  const covers = place.x < palette.x + palette.w && place.x + w > palette.x && place.y < palette.y + palette.h && place.y + h > palette.y;
-  if (!covers) return place;
-  const left = palette.x - w - 22;
-  const x = left >= 16 ? left : Math.min(window.innerWidth - w - 16, palette.x + palette.w + 22);
-  return { x, y: Math.max(40, Math.min(window.innerHeight - h - 16, palette.y)), arrow: null };
-}
-
 type Say = (key: string, values?: Record<string, unknown>) => string;
-
-/** The chapter's tasks, as its quest card lists them, with the index of each one's step. */
-const tasksOf = (chapter: PracticeChapter) => chapter.steps.flatMap((step, at) => (step.quest ? [{ step, at }] : []));
 
 /** A task's chord as keycaps, where this host has one. */
 function TaskKeys({ step }: { step: PracticeStep }) {
@@ -723,9 +717,9 @@ function TaskKeys({ step }: { step: PracticeStep }) {
 
 type EndProps = { chapter: PracticeChapter; next: PracticeChapter | null; title: string; say: Say; onFinish: () => void; onRestart: () => void; onHub: () => void };
 
-/** The chapter finished: what it taught, from its quest card, and where to go next; ⏎ is the next chapter, or the list after the last. */
+/** The chapter finished: the tasks it taught and where to go next; ⏎ is the next chapter, or the list after the last. */
 function EndCard({ chapter, next, title, say, onFinish, onRestart, onHub }: EndProps) {
-  const tasks = chapter.quest ? tasksOf(chapter) : [];
+  const tasks = chapter.steps.filter((step) => step.quest);
   const toHub = say("practice.toHub");
   const upNext = next ? say("practice.upNext", { number: next.number, title: say(`practice.${next.id}.title`) }) : null;
   const go = next ? say("practice.toChapter", { number: next.number }) : toHub;
@@ -739,7 +733,7 @@ function EndCard({ chapter, next, title, say, onFinish, onRestart, onHub }: EndP
         </div>
         {tasks.length ? (
           <ul className="pc-learned">
-            {tasks.map(({ step }) => <li key={step.id}>{say(`practice.${chapter.id}.${step.id}.quest`)}<TaskKeys step={step} /></li>)}
+            {tasks.map((step) => <li key={step.id}>{say(`practice.${chapter.id}.${step.id}.quest`)}<TaskKeys step={step} /></li>)}
           </ul>
         ) : null}
         {upNext ? <p className="pc-up">{upNext}</p> : null}
@@ -788,30 +782,5 @@ function ChoiceCard({ chapter, next, say, onNext, onRestart, onHub, onLeave }: C
         </div>
       </div>
     </>
-  );
-}
-
-function QuestCard({ chapter, index, title, say, onRestart }: { chapter: PracticeChapter; index: number; title: string; say: Say; onRestart: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const listed = tasksOf(chapter);
-  const done = listed.filter((row) => row.at < index).length;
-  return (
-    <div className="pc-quest" data-practice-quest>
-      <div className="pc-qh">
-        <small>{t("practice.questHead", { number: chapter.number })}</small>
-        <b>{title}</b>
-        <div className="pc-bar"><i style={{ width: `${(done / listed.length) * 100}%` }} /></div>
-      </div>
-      <ol>
-        {listed.map(({ step }, row) => (
-          <li key={step.id} className={row < done ? "done" : row === done ? "cur" : ""}>
-            <span className="pc-ck" />
-            {say(`practice.${chapter.id}.${step.id}.quest`)}
-            <TaskKeys step={step} />
-          </li>
-        ))}
-      </ol>
-      <div className="pc-qf"><span>{done}/{listed.length}</span><button type="button" onClick={onRestart}>{t("practice.questRestart")}</button></div>
-    </div>
   );
 }

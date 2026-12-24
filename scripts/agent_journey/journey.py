@@ -66,9 +66,16 @@ TOOL_LETTER = ("this agent takes a letter only at a tool call its model makes wh
                "or a bell whose turn can take it")
 LETTER_BODY = "Reply with exactly the token on the next line of this letter.\n"
 LETTER_PROMPT = "Reply with exactly the token on the second line of the letter attached to this prompt."
-# The prompt of the turn a busy letter waits behind: the fake model holds a
-# turn whose prompt carries its hold mark (fake_model.HOLD_MARK).
-HELD_PROMPT = "Reply with exactly {} (journey-hold)"
+# The prompt of the turn a busy letter waits behind, which has to outlast the
+# second or two the journey takes to see it working and send the letter. The
+# fake model holds a turn whose prompt carries its hold mark
+# (fake_model.HOLD_MARK); a real one holds nothing, so the prompt asks for an
+# answer that takes it several seconds to write: the token alone took Claude
+# Code under a second and Grok 1.3 s (with-hide/hide#4034). The numbers stop
+# short of 429, which on a screen reads as a provider's refusal
+# (provider_limit.USAGE_LIMIT).
+HELD_PROMPT = ("(journey-hold) Write the numbers from 1 to 300 in order, separated by spaces, "
+               "then on the last line exactly {}")
 # How long a held turn takes to read working on the row.
 WORKING_SECONDS = 30
 # How long a scene cell waits for Hide to have checked the agent's composer
@@ -179,12 +186,20 @@ def long_brief(value):
     a command line and an option parser can take apart: it starts with `-`,
     holds tabs and hundreds of lines, and is as long as a brief may be, its
     request last, so a start that cut it, read it as options or submitted it
-    twice shows in the agent's record (cells.record_verdict)."""
-    head = "-JOURNEY brief, not an option\tof the agent\n\n## Notes\n"
+    twice shows in the agent's record (cells.record_verdict).
+    It says what it is and numbers its filler, so a model reads an ordinary
+    request: with one note about `hide` commands repeated two hundred times,
+    Grok 4.7 in the measured clone of this repository refused the token in
+    3 of 6 starts ("I can't reply with that exact token") and failed the
+    daily real-login `start` of 2026-12-19 (with-hide/hide#4176); this one
+    it answered in 8 of 8."""
+    head = ("-JOURNEY brief: the first prompt of Hide's start check, as long as a brief may be.\n"
+            "The numbered notes only fill it to that length; none of them asks for anything.\n\n## Notes\n")
     tail = f"\n\n## Request\n{prompt(value)}\n"
-    line = "- Note:\tkeep `hide agent show` and `--brief-file` as they are; nothing to change here.\n"
     room = BRIEF_CAP - len((head + tail).encode())
-    notes = (line * (room // len(line.encode()) + 1)).encode()[:room].decode()
+    # Each line is longer than 40 bytes, so these fill the room before the cut.
+    lines = (f"- Note {n}:\tfiller line {n} of the length check.\n" for n in range(1, room // 40 + 2))
+    notes = "".join(lines).encode()[:room].decode()
     text = head + notes + tail
     assert len(text.encode()) == BRIEF_CAP, len(text.encode())
     return text
@@ -612,8 +627,10 @@ class Journey:
         turn, read, observed = self.wait_turn(0, first)
         native = self.engine_agent() or {}
         self.reference = native.get("agent_session") or self.reference
+        # What Hide's reader read, as launch_brief keeps it: Grok's screen
+        # showed none of its refusal (with-hide/hide#4176).
         self.record["start"] = {"activities": observed, "turn": turn, "engine_agent": native,
-                                "row": self.daemon.row(self.pane)}
+                                "row": self.daemon.row(self.pane), "read": read}
         checks = [spawned, turn, cells.emitter_verdict(self.reference)]
         if self.brief_start:
             spawn_record = self.spawn_record("journey-" + self.name)
@@ -791,8 +808,8 @@ class Journey:
         return sent["value"]["id"]
 
     def letter_busy(self):
-        """A letter sent with --now while the agent works on a turn the
-        fake model holds: that turn keeps its own answer, and the letter
+        """A letter sent with --now while the agent works on a held turn
+        (HELD_PROMPT): that turn keeps its own answer, and the letter
         goes in once, after it, through a declared delivery path."""
         if not cells.measurable(self.table, self.id, "letter_busy"):
             return
@@ -830,7 +847,6 @@ class Journey:
                                         + ": ".join(filter(None, cells.refusal(record["sent"])))),
                         self.evidence("letter_busy", record))
             return
-        record["sent_at_ms"] = int(time.time() * 1000)
         turn, read, record["activities"] = self.wait_turn(since, value, seconds=LETTER_SECONDS)
         record["turn"] = turn
         shown = self.shown(letter, record, lambda shown: shown.get("state") == "delivered", CONFIRM_SECONDS)
@@ -847,7 +863,10 @@ class Journey:
         verdict = cells.with_turn(cells.busy_letter_verdict(
             shown, read, self.session, held, value, declared=self.row["busy_letter"],
             input_rungs=self.row["input"] if self.own_rungs else ["typed"],
-            rungs=record["rungs"], responses=record["responses"], sent_at=record["sent_at_ms"],
+            # Hide's own time for the letter: the command that sent it answers
+            # later, and the held turn can end in between (with-hide/hide#4034).
+            sent_at=record["sent"]["value"]["created_at_unix_ms"], activities=record["activities"],
+            rungs=record["rungs"], responses=record["responses"],
             stops=record["stops"], observed_at=record["observed_at_ms"]), turn)
         self.settle("letter_busy", verdict, self.evidence("letter_busy", record))
 

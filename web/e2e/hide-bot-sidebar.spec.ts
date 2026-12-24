@@ -153,7 +153,7 @@ test("a thread's line shows Hide AI's words and its mark under the message it st
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
     await expect(files.locator('[data-desk-attachment-kind="file"]')).toContainText("계약서.pdf");
 
-    // The message's words are there to select and copy: a drag over them, a press on them, its time or its files opens no thread.
+    // The message's words are there to select and copy: a drag over them, a press on them or its files opens no thread.
     const words = message.locator("[data-desk-user-words]");
     const box = (await words.boundingBox())!;
     await page.mouse.move(box.x + 1, box.y + box.height / 2);
@@ -164,7 +164,6 @@ test("a thread's line shows Hide AI's words and its mark under the message it st
     await page.keyboard.press("ControlOrMeta+c");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("어제 머지된 PR 요약해 줘");
     await words.click();
-    await message.locator("[data-desk-message-head] time").click();
     await files.locator('[data-desk-attachment-kind="file"]').click();
     await files.locator("[data-desk-attachment-open]").click();
     await expect(page.locator("[data-image-preview]")).toBeVisible();

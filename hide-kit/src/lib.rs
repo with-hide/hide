@@ -31,6 +31,7 @@ pub mod current;
 mod device;
 pub mod holders;
 mod hooks;
+pub mod https;
 pub mod layout;
 pub mod legacy;
 mod local;
@@ -47,6 +48,7 @@ pub mod store;
 mod targets;
 mod why;
 
+use schemars::JsonSchema;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -60,9 +62,13 @@ pub use agent_update::AgentUpdate;
 pub use agents::{
     AgentAdapter, AgentReport, Availability, Feature, HookSupport, PieceReport, SkillDir,
 };
+pub use cli::stands_in_for;
 pub use coordination_retirement::preflight as retirement_preflight;
 pub use current::CURRENT;
-pub use device::{device_target, guest_target, kept_elsewhere_target, remove_guest};
+pub use device::{
+    AppPiece, app_folders, app_pieces, device_target, guest_target, kept_elsewhere_target,
+    remove_app, remove_guest,
+};
 pub use legacy::{BuildPlace, build_of, is_build_name};
 pub use local::{STANDALONE_REASON, bundled_kit_dir, holds_package_runtime, local_target};
 pub use record::kit_state_dir;
@@ -91,8 +97,11 @@ pub(crate) use why::Reason;
 pub use why::{PartCause, PartWhy};
 
 /// One part of the kit.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitComponentId")]
 pub enum ComponentId {
     /// The `hide` command, installed in the account's command folder.
     Cli,
@@ -138,8 +147,9 @@ impl ComponentId {
 }
 
 /// What one part is on the machine now.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitComponentState")]
 pub enum ComponentState {
     /// This build's part is in place.
     Installed,
@@ -903,7 +913,7 @@ pub enum CodexDaemonOff {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CodexDaemonOffFailure {
     /// No Codex program was found on the machine.

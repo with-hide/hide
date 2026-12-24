@@ -92,9 +92,9 @@ function picturesPage(): ThreadPage {
 
 /** What the agent row says of its sleep in each sleeping scene. */
 const SLEEPS: Partial<Record<SceneState, AgentSleep>> = {
-  sleeping: { state: "sleeping", since_unix_ms: Date.now() - 5 * 60 * 60_000, progress: "e2e 기다리는 방식 바꾸는 중" },
-  waking: { state: "waking", since_unix_ms: Date.now() - 5 * 60 * 60_000 },
-  "wake-failed": { state: "failed", since_unix_ms: Date.now() - 5 * 60 * 60_000, reason: "agent_wake.not_resumed" },
+  sleeping: { state: "sleeping", since_unix_ms: Date.now() - 5 * 60 * 60_000, progress: "e2e 기다리는 방식 바꾸는 중", reason: null },
+  waking: { state: "waking", since_unix_ms: Date.now() - 5 * 60 * 60_000, reason: null, progress: null },
+  "wake-failed": { state: "failed", since_unix_ms: Date.now() - 5 * 60 * 60_000, reason: "agent_wake.not_resumed", progress: null },
 };
 
 type SceneState = (typeof DESK_THREAD_SCENES)[number]["state"];
@@ -152,8 +152,8 @@ function conductorPage(now: number, mission: string): ThreadPage {
     parts: {
       p1: { kind: "plan" },
       s1: { kind: "spawn", name: "1b-thread", intent: null, agent_id: "agent-1b" },
-      l1: { kind: "letter", to: "agent-1a", body: "리뷰 지적 2개 반영해서 다시 올려줘" },
-      v1: { kind: "view", view: "file", target: "shots/thread-dark.png" },
+      l1: { kind: "letter", to: "agent-1a", body: "리뷰 지적 2개 반영해서 다시 올려줘", letter_kind: null, reply_to: null },
+      v1: { kind: "view", view: "file", target: "shots/thread-dark.png", view_id: null },
       m1: { kind: "mission", mission },
       m2: { kind: "mission", mission },
       p2: { kind: "plan" },
@@ -206,7 +206,7 @@ function rowsPage(): ThreadPage {
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "🦉 Hide 진행: ■ 1a-desk-room (exited) · hide inbox" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "■ 1a-desk-room (exited)", notice: { name: "1a-desk-room", stopped: true, reason: "exited" } } } },
     ],
     parts: {
-      l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request" },
+      l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request", reply_to: null },
       r1: { kind: "letter", to: "agent-1a", body: "확인했어요. 고마워요.", letter_kind: "reply", reply_to: "letter-41" },
       // A reply whose answer was cut and whose letter the ledger no longer keeps: Hide cannot name its addressee.
       r2: { kind: "letter", to: null, body: "지난주 건도 반영했어요.", letter_kind: "reply", reply_to: "letter-12" },
@@ -360,7 +360,7 @@ function turnEndPage(now: number): ThreadPage {
 }
 
 function thread(pane: string, page: ThreadPage | null, extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
-  return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, queue: null, choice: {}, ...extra };
+  return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, queue: null, choice: {}, newer: "loading", leftover: null, ...extra };
 }
 
 export function DeskThreadScene({ params }: { params: URLSearchParams }) {

@@ -2,18 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { DeskOutput } from "./desk";
 import type { DetailItem, Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "./snapshot";
 import { listKey, pickKey, shownLine, staleListKeys, threadList, urgentSessions, type ListSession, type ThreadListInput } from "./threadList";
+import { blankMission } from "./blankRows";
 
 // A Hide Bot thread's list (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I, frames 1, 4, 5;
 // mission-141 decisions D-A, D-B, D-C). The expected groups are the design's, written out here, not read back from the module.
 
 const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
 const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "작업 중", ended: false, agent: "claude", rank: 2, ...extra });
-const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null });
 const tab = (id: string, kind: ViewDisplaySnapshot["kind"], path = ""): ViewDisplaySnapshot => ({ id, tab_id: null, path, label: id, kind, committed: null, preview: false, state: "open", reason: null, ...(kind === "file" ? { origin: { device_id: "mac", path: "/repo" } } : {}) });
 
 function mission(id: string, conductor: string, workers: string[] = []): Mission {
   const nodes = workers.map((pane, index) => ({ key: `n${index}`, pane_id: pane }) as MissionNode);
-  return { id, title: id, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: conductor, name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes, merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null } as Mission;
+  return { ...blankMission(), id, title: id, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: conductor, name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes, merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null } as Mission;
 }
 
 function input(extra: Partial<ThreadListInput> = {}): ThreadListInput {

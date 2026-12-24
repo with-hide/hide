@@ -4,6 +4,12 @@ fn main() {
     // `hide ... | head` closes our stdout early; end quietly, not with a panic.
     hide_platform::stdio::exit_quietly_when_stdout_closes();
     let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    // The command a Windows kit puts in the account's command folder hands
+    // the call, as given, to the installation's own `hide` before anything
+    // here reads where this program sits (`command_shim`).
+    if let Some(code) = hided::command_shim::run(&raw) {
+        std::process::exit(code);
+    }
     // A pane's start of an agent with a profile runs the agent in this
     // process's place, so nothing else runs first (`agent_exec`).
     if let Some(code) = hided::agent_exec::run(&raw) {

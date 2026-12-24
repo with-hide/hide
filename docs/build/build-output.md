@@ -97,7 +97,9 @@ The git call log is now a recorder the core's tests turn on at run time (`hide_h
 The Rust lane runs it for a pull request that changes `Cargo.lock`, `deny.toml` or the installer, and nightly.
 Main's push run does not: the advisory database changes with no commit of ours, and a new advisory against a crate main already has is the nightly's to report, not a reason to stop merges.
 A new license is added to `deny.toml` in the pull request that brings its crate.
-An advisory is fixed by moving the crate; when the fix is behind a pin and the fault reaches no code Hide calls, it is listed under `ignore` with that reason and what removes the entry.
+The npm packages that ship are held to the same rule by `python3 scripts/audit-shipped-packages.py`, a step of the web and desktop checks planned with it (`pnpm-lock.yaml`, `pnpm-workspace.yaml` or the script changed, and nightly): no high or critical advisory in what a workspace member's `dependencies` reach, or in Electron.
+A build tool belongs in `devDependencies`, which it does not judge.
+An advisory is fixed by moving the crate or the package; when the fix is behind a pin and the fault reaches no code Hide calls, it is listed under `ignore`, or for an npm package under `auditConfig.ignoreGhsas` in `pnpm-workspace.yaml`, with that reason and what removes the entry.
 
 ### One integration test binary per crate
 
@@ -114,6 +116,11 @@ nextest still runs each test in a process of its own.
 `[profile.release]` links with thin LTO in sixteen codegen units, where it used one.
 The release jobs build from a clean target, so the build is most of their time, and sixteen units let rustc optimize one crate on several cores.
 Turning LTO off with one unit was also measured and was slower on macOS (19.2 min), so thin LTO stays.
+
+`hide` and `hided` are two programs of one package, and each runs its own thin LTO over everything it links, so `hide` must not reach the daemon.
+It did until 2026-12-21, through `hide serve` running the daemon in its own process: `hide` was as large as `hided` and its link was the last 15 minutes of a Windows release build.
+`hide serve` and `hide dev` now run the `hided` beside them.
+One cold release build each on a Windows x64 laptop with four jobs went from 65.8 to 46.9 minutes, and the `hide` program's own compile from 40.6 to 4.1.
 
 Three clean builds of `hided`, `hide` and `hide-agent-hooks` per profile on hosted runners, from the same source, gave these medians:
 

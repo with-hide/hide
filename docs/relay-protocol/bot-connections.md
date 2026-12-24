@@ -12,7 +12,7 @@ Nothing in a bot session reaches the phone command set (`client_kind: "phone"`),
 
 The core publishes `BotRelayDemand` through `bot_relay_demand`; `is_live` covers the standing connections that joined by the relay and unexpired invites, and `keeps_running` adds the ones that joined on this computer.
 In `hided/src/mobile/mod.rs`, `phone_roads_needed` decides the phones' demand and `phone_roads_wanted` adds networking.
-`relay_socket_needed` combines phone and bot demand for key preparation, and `relay_socket_wanted` adds networking for the socket, including its release.
+`relay_socket_needed` combines phone demand, bot demand and a revoked phone that has not heard so (`Phones::owes_goodbye`) for key preparation, and `relay_socket_wanted` adds networking for the socket, including its release.
 
 ### Bot invite code
 

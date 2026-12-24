@@ -22,6 +22,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use hide_platform::fs::Access;
+use hide_platform::fs::atomic::open_when_free;
+use hide_platform::fs::identity::{self, FileId, Stamp};
 use hide_platform::fs::lock::{Lock, Mode, Waited, lock_file};
 use serde::{Deserialize, Serialize};
 
@@ -350,14 +352,40 @@ pub fn check_pane(pane: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The record at `path`; `None` when there is no file.
+/// What one record file held at the instant its open handle was read:
+/// its filesystem identity and stamp paired with the parsed record or why it
+/// could not be read.
+pub struct StampedRead {
+    pub id: FileId,
+    pub stamp: Stamp,
+    pub read: Result<PaneRecord, Unreadable>,
+}
+
+/// The record at `path`; `None` when there is no file. One another program
+/// on Windows holds without sharing it, an antivirus's scan, is waited for
+/// as its write waits (`hide_platform::fs::atomic`).
 pub fn read(path: &Path) -> Result<Option<PaneRecord>, Unreadable> {
-    let bytes = match read_bounded(path) {
-        Ok(bytes) => bytes,
-        Err(Unreadable::Io(error)) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let mut file = match open_when_free(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Unreadable::Io(error)),
     };
+    let bytes = read_bounded_file(&mut file, path)?;
     parse(&bytes).map(Some)
+}
+
+/// Reads the record at `path` together with the identity and stamp of the
+/// exact open file read; `None` when no file exists there.
+pub fn read_stamped(path: &Path) -> Result<Option<StampedRead>, Unreadable> {
+    let mut file = match open_when_free(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Unreadable::Io(error)),
+    };
+    let id = identity::file_id_of(&file).map_err(Unreadable::Io)?;
+    let stamp = identity::stamp_of(&file).map_err(Unreadable::Io)?;
+    let read = read_bounded_file(&mut file, path).and_then(|bytes| parse(&bytes));
+    Ok(Some(StampedRead { id, stamp, read }))
 }
 
 /// A record from its bytes.
@@ -393,15 +421,17 @@ pub fn parse(bytes: &[u8]) -> Result<PaneRecord, Unreadable> {
     Ok(record)
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, Unreadable> {
+fn read_bounded_file(file: &mut std::fs::File, path: &Path) -> Result<Vec<u8>, Unreadable> {
     use std::io::Read;
-    let file = std::fs::File::open(path).map_err(Unreadable::Io)?;
     let mut bytes = Vec::new();
     file.take(MAX_RECORD as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(Unreadable::Io)?;
     if bytes.len() > MAX_RECORD {
-        let length = std::fs::metadata(path).map_or(bytes.len() as u64, |meta| meta.len());
+        let length = file
+            .metadata()
+            .or_else(|_| std::fs::metadata(path))
+            .map_or(bytes.len() as u64, |meta| meta.len());
         return Err(Unreadable::TooLarge(length));
     }
     Ok(bytes)
@@ -527,6 +557,37 @@ mod tests {
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(value["format"], 1);
         assert!(value.get("reservation").is_none());
+    }
+
+    /// Another program on Windows holds the record without sharing it, as an
+    /// antivirus does while it scans: both reads wait for it as a write does,
+    /// rather than failing a start at once (with-hide/hide#3847).
+    #[cfg(windows)]
+    #[test]
+    #[allow(clippy::disallowed_methods)] // the hold plays another program, whose release has no event
+    fn a_held_record_is_read_once_its_holder_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("p.json");
+        std::fs::write(&path, serde_json::to_vec(&record()).unwrap()).unwrap();
+        let held = || {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100)); // wait-ok: the read under test to meet the hold and begin its own wait, which says nothing
+                drop(file);
+            })
+        };
+        let holder = held();
+        assert_eq!(read(&path).unwrap(), Some(record()));
+        holder.join().unwrap();
+        let holder = held();
+        let stamped = read_stamped(&path).unwrap().unwrap();
+        assert_eq!(stamped.read.unwrap(), record());
+        holder.join().unwrap();
     }
 
     #[test]

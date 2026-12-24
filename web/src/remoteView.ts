@@ -10,7 +10,7 @@
 // again, so the page opens it at once rather than after a reconnect wait.
 
 import type { Clipboard } from "./clipboard";
-import type { BrowserBridge } from "./host";
+import type { BrowserBridge, LiveSpeechBridge } from "./host";
 import { readDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
 import { readStoredSet } from "./shortcuts";
 
@@ -134,6 +134,8 @@ export type RemoteBridge = {
    * so an older page ignores it.
    */
   browser?: BrowserBridge;
+  /** On-device live speech words on this Mac while dictating in another machine's screen; absent elsewhere. */
+  liveSpeech?: LiveSpeechBridge;
 };
 
 /** A pane of another machine's work a page shows: that machine's device id and its node's own id for the pane (`navigator.guest_panes`). */

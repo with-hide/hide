@@ -20,9 +20,10 @@ import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { deskAskLine, deskReadSince } from "../ownAsks";
-import { threadWorkWords } from "../deskThreads";
-import { BotFace } from "./BotFace";
+import { AskPlace } from "../components/desk/bot-talk";
+import { askBotLine, deskAskLine, deskReadSince } from "../ownAsks";
+import { threadRowName, threadWorkWords } from "../deskThreads";
+import { BotFace, ThreadBotFace } from "./BotFace";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag, MissionRowChip } from "./parts";
 import { OtherRowMissions } from "./rowMissions";
@@ -63,7 +64,7 @@ export function BotSection({ tiles, dim }: { tiles: readonly BotTileItem[]; dim:
   const chip = computerChip(tiles.flatMap(({ host }) => (host ? [{ host }] : [])));
   return (
     <section aria-label={t("mobile.bots.title")} className={cn("px-lg pt-sm", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-bot-section={tiles.length}>
-      {unreadable ? <p role="status" className="px-sm pb-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
+      {unreadable ? <p role="status" className="px-sm pt-xs pb-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
       <ul className="flex gap-xxs overflow-x-auto overscroll-x-contain">
         {tiles.map(({ host, here, bot }) => {
           const computer = host ? chip(host) : undefined;
@@ -90,7 +91,7 @@ function BotTile({ bot, computer, room, onOpen }: { bot: BotTileOf; computer: st
   return (
     <li className="flex shrink-0" data-phone-bot={bot.id} data-phone-bot-host={room} data-phone-bot-dot={dot ?? undefined}>
       <Button variant="ghost" aria-label={computer ? `${name}, ${computer}` : name} className={botTileClass("phone")} onClick={onOpen}>
-        <BotTileBody face={<BotFace bot={bot} size="tile" />} name={bot.name} dot={dot}>
+        <BotTileBody face={<BotFace bot={bot} size="tile" />} name={bot.name} dot={dot} size="phone">
           {computer ? <DeviceTag label={computer} computer /> : null}
         </BotTileBody>
       </Button>
@@ -116,20 +117,20 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
   const since = useElapsed(ask.since_unix_ms);
   return (
     <li className="relative" data-phone-bot-ask={ask.id} data-phone-bot-ask-rest={rest ? "true" : undefined}>
-      <RowOverlayButton aria-label={`${ask.title} · ${bot.name} · ${deskAskLine(ask, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <RowOverlayButton aria-label={`${ask.title} · ${askBotLine(ask, bot, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
       {/* The desktop's line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
           title and time, what it asks, and in the gathered view the computer's letters; no line names the bot, whose face says it. */}
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
-          mark={<><StatusMark mark="turn" read={rest} /><BotFace bot={bot} size="mark" /></>}
+          mark={<><StatusMark mark="turn" read={rest} /><ThreadBotFace thread={ask.thread} bot={bot} /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>
             <RowMissionChips ids={missions} room={room} onMission={onMission} />
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={<span className={cn("min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
-          foot={computer ? <DeviceTag label={computer} computer /> : null}
+          foot={computer || ask.device_bot ? <>{computer ? <DeviceTag label={computer} computer /> : null}{ask.device_bot ? <AskPlace bot={ask.device_bot} /> : null}</> : null}
         />
       </div>
     </li>
@@ -174,15 +175,14 @@ export function BotReadRow({ row, bot, work = false, computer, room, onMission, 
   const { t } = useInterfaceTranslation();
   const since = useElapsed(work ? row.moved_at_unix_ms ?? row.last_at_unix_ms : deskReadSince(row));
   const reply = work ? null : threadLine(row, t);
-  // A bot's lasting conversation has no number for people: its row's title is the bot's name.
-  const title = row.source === "conversation" ? row.title : `#${row.number} ${row.title}`;
+  const title = threadRowName(row);
   return (
     <li className="relative" {...{ [work ? "data-phone-bot-work" : "data-phone-bot-read"]: row.number }}>
       <RowOverlayButton aria-label={[title, bot.name, work ? threadWorkWords(row, t) : reply, computer].filter(Boolean).join(", ")} hover={false} className="active:bg-accent" onClick={onOpen} />
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
-          mark={<><ThreadMark row={row} /><BotFace bot={bot} size="mark" /></>}
+          mark={<><ThreadMark row={row} /><ThreadBotFace thread={row.number} bot={bot} /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
             <RowMissionChips ids={row.missions} room={room} onMission={onMission} />

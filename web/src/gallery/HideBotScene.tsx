@@ -7,7 +7,7 @@ import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { DeskScreen } from "../DeskScreen";
-import { SidebarHeader } from "../components/sidebar-header";
+import { SidebarTopLine } from "../components/sidebar-header";
 import { SidebarBots } from "../components/sidebar-bots";
 import { SCENE_TILES } from "./botFixtures";
 import { SidebarDeskAskRow, SidebarDeskThreadRow } from "../components/sidebar-desk-ask-row";
@@ -15,14 +15,14 @@ import { ThreadDeleteDialog } from "../components/desk/thread-row-menu";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { DEFAULT_BOT, openBot, openPage, openSettings, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
+import { DEFAULT_BOT, openBot, openPage, openSettings, openThread, DESK_ROOM_CLOSED, selectTab } from "../deskRoom";
 import { botBox, EMPTY_BOX } from "../deskBoxes";
 import type { DeskQuote } from "../deskQuote";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { BotsTab } from "../settings/BotsTab";
 import type { BotWeek } from "../generated/hided-ws";
-import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskOutput, DeskSection, DeskThreadChildSession, DeskThreadMade, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskOutput, DeskOutsidePlace, DeskSection, DeskThreadChildSession, DeskThreadMade, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { NOTHING_UNDER_WAY } from "../pairing";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
@@ -61,13 +61,19 @@ export const HIDE_BOT_SCENES = [
   { state: "projects-none", label: "개요 C: a bot with no start folder works as well; its threads stand under 프로젝트 없음" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
-  { state: "overview-first", label: "개요 ②: a first bot with no start folder; its projects part says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134)" },
-  { state: "overview-zero", label: "개요 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134)" },
-  { state: "overview-connections", label: "개요 › 외부 대화: Hermes connected with no talk yet, its last use beside it, and a code that waits for its AI (PRD external-connections B1, B5)" },
-  { state: "overview-busy", label: "개요: a bot at work; automations with their ⋯, a row per project, files, then 최근 7일 (mission-134, contract B19)" },
+  { state: "files-tab", label: "파일 탭 (Doop 22 P1, 3, 23): 프로젝트 3, creator unfolded with 시작 폴더 and its tree, hide-app folded with its threads' number, old-site's folder gone (폴더 없음), 프로젝트 추가, 볼 것 with each file's mark, two screenshots cut in the middle, and #n; 구성안.md open under its project path, 서식/원문, copy and the thread that opened it (mission-168)" },
+  { state: "files-looks", label: "파일 탭 볼 것 (operator 2026-12-20): the conversation's page (대화) and a thread's page not looked at first, each with the 볼 것 dot, then the ones looked at dimmed" },
+  { state: "files-folded", label: "파일 탭, its list folded (operator 2026-12-20): the rail's unfold, the folder and 볼 것 with its count and dot, the open file taking the width" },
+  { state: "files-dot", label: "스레드 탭 in front while the conversation opened a page not looked at: 파일's mark carries the 볼 것 dot (operator 2026-12-20)" },
+  { state: "files-none", label: "파일 탭, no project (Doop 22): 시작 폴더 정하기 and 볼 것 alone (mission-168)" },
+  { state: "overview-first", label: "파일 탭 ②: a first bot with no start folder; with nothing open the tab says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134, mission-168)" },
+  { state: "overview-zero", label: "파일 탭 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134, mission-168)" },
+  { state: "overview-connections", label: "개요 탭의 바깥에서 온 대화: Hermes connected with no talk yet, its last use beside it, and a code that waits for its AI (PRD external-connections B1, B5; mission-168 frame 17)" },
+  { state: "overview-busy", label: "개요 탭 (Doop 17): 지금 n, the next automation's card, 바깥에서 온 대화 with Hermes and a waiting code, 최근 7일 at the foot (mission-168)" },
+  { state: "automations-tab", label: "자동화 탭 (Doop 8): 자동화 n, ＋ 새 자동화, a card per automation with its switch, last run and thread, next time, 지금 실행 and ⋯; the paused one dimmed (mission-168)" },
   { state: "overview-week", label: "개요 › 최근 7일: the week's amount, days, four figures, by model, by project and the costliest threads (mission-134, Doop dneUQ8rc5r)" },
   { state: "overview-now", label: "개요 at its top (contract B19): the head's one pill, ● 2 ● 1 ● 2, and the same threads unfolded in 내 차례, 읽을 것 and 작업 중, the core's groups in the sidebar's order" },
-  { state: "overview-idle", label: "개요: a bot with no session in seven days; automations with only ＋, 최근 7일 dimmed with example figures (mission-134)" },
+  { state: "overview-idle", label: "개요 with nothing going on: 최근 스레드, the three that moved last and 모두 n (operator 2026-12-22); no session in seven days; 다음 자동화 with its line and ＋, 최근 7일 dimmed with example figures (mission-134)" },
 ] as const;
 
 type SceneState = (typeof HIDE_BOT_SCENES)[number]["state"];
@@ -80,7 +86,7 @@ function row(number: number, now: number, text: string, extra: Partial<DeskThrea
   return {
     number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: extra.preview ? at : undefined, agent: "claude",
     title: text.split("\n")[0]!, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
-    ...extra,
+    bot: "hide", projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: at, ...extra,
   };
 }
 
@@ -88,15 +94,24 @@ function row(number: number, now: number, text: string, extra: Partial<DeskThrea
 const READ_THREAD = 4;
 const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리해줘", { unread: true, mark: "done", replies: 1, preview: { kind: "text", text: "3장을 12장으로 줄였어요" } });
 const WORK_ROWS = (now: number) => [
+  // The bot answering in its room: its conversation is the bot's own work, named by the bot alone (operator 2026-12-18).
+  row(ROOM_CONVERSATION, now, "Hide", { state: "thinking", mark: "going", sessions: 0, source: "conversation", bot: "hide", last_at_unix_ms: now - MINUTE, moved_at_unix_ms: now - MINUTE }),
   row(41, now, "로그인 화면 다크 모드 깨지는 거 고쳐 줘", { state: "thinking", mark: "going", sessions: 0 }),
   row(42, now, "1.4.3 릴리스 노트 PR 올려 줘", { state: "working", mark: "waiting", sessions: 1, running: 1, replies: 1 }),
   // A thread that handed a mission off stands for it, wearing its chip (mission-147).
   row(44, now, "Hide mission 다중 레포 지원 PRD", { state: "working", mark: "waiting", sessions: 1, running: 3, replies: 2, row_missions: [WORK_MISSION] }),
 ];
+/** Of the sidebar's lines above, an automation repeats the one to read, and the bot follows one at work up once (operator 2026-12-23). */
+const LINE_AUTOMATIONS = (now: number) => [
+  { id: "a-slides", name: "3장 슬라이드 정리", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: now + 60 * MINUTE, thread: { number: READ_THREAD, bot: "hide", state: "done" } },
+  { id: "a-notes", name: "릴리스 노트 PR 확인", schedule: { kind: "once", date: "2026-12-24", time: "09:00" }, next_run_at_unix_ms: now + 60 * MINUTE, thread: { number: 42, bot: "hide", state: "working" } },
+] as Automation[];
+/** The default bot's lasting conversation, numbered past every thread as the core numbers it. */
+const ROOM_CONVERSATION = 4503599627370496;
 /** The mission thread 44 handed off, which its row in 작업 중 stands for (mission-147). */
 const WORK_MISSION = "mission-145";
 const workMission = (now: number): Mission => ({ ...missionFixture("running", now).mission, id: WORK_MISSION, title: "mission 여러 repo · 작업마다 repo 지정", device_id: "local" });
-const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
+const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide", opened_at_unix_ms: null };
 
 /** Thread 43's last reply as `인용해 말하기` quotes it over the conversation's box (mission-135). */
 const ROOM_QUOTE = (now: number): DeskQuote => ({ item: 9, who: "Hide", at_ms: new Date(now).setHours(20, 41, 0, 0), line: "다크 모드도 찍을까요, 라이트만 볼까요?", thread: 43 });
@@ -124,13 +139,13 @@ const talkRow = (at: number, bot: string): DeskThreadRow => ({ ...row(TALK, at, 
 function talkPage(list: readonly DeskThreadRow[], bot: string): DeskThreadPage | null {
   const said = list.flatMap((one): DeskItem[] => [
     { kind: "user", id: askItem(one.number), text: one.text, at_ms: one.at_unix_ms, mentions: [], attachments: one.attachments },
-    { kind: "reply", id: answerItem(one.number), agent: "claude", text: "스레드에서 볼게요.", at_ms: one.at_unix_ms + MINUTE / 2, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: answerItem(one.number), agent: "claude", text: "스레드에서 볼게요.", at_ms: one.at_unix_ms + MINUTE / 2, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
   ]);
   const [head, ...items] = said;
   if (head?.kind !== "user") return null;
   return {
-    row: talkRow(head.at_ms, bot), agent: "claude", model: null, effort: null, head: { item: head.id, text: head.text, mentions: [], attachments: head.attachments ?? [], at_unix_ms: head.at_ms }, items, more: false,
-    queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [],
+    row: talkRow(head.at_ms, bot), agent: "claude", model: null, effort: null, head: { item: head.id, text: head.text, mentions: [], attachments: head.attachments ?? [], at_unix_ms: head.at_ms, author: { kind: "operator" } }, items, more: false,
+    queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [], profile: null,
   };
 }
 
@@ -149,18 +164,18 @@ function answerReads(list: readonly DeskThreadRow[], bot: string, opened: (() =>
  * The section a core would send for `list`: each thread in the one group the core puts it in (its 내 차례 line, then a
  * reply to read, then work; `compose_desk_threads` in `hide-core/src/runtime/desk/threads.rs`), as the scene's stand-in for it.
  */
-function section(posts: DeskThreadRow[], asks: DeskThreadAsk[] = [], bot: string = DEFAULT_BOT, parts: DeskBotPart[] = []): DeskThreadsSection {
+function section(posts: DeskThreadRow[], asks: DeskThreadAsk[] = [], bot: string = DEFAULT_BOT, parts: DeskBotPart[] = [], outside: DeskOutsidePlace[] = []): DeskThreadsSection {
   const list = posts.map((one) => ({ ...one, origin: { conversation: TALK, item: answerItem(one.number), opened_by: "bot" as const, asked_in: "conversation" as const } }));
   const asking = asks.map((ask) => ask.thread);
   const reads = list.filter((one) => !asking.includes(one.number) && (one.mark === "done" || one.mark === "unread")).map((one) => one.number);
   const active = list.filter((one) => ["thinking", "waiting", "working"].includes(one.state) && !reads.includes(one.number)).map((one) => one.number);
   const counts = { asking: asking.length, reads: reads.length, active: active.length };
   return {
-    bots: [{ bot, conversation: list.length === 0 ? null : talkRow(list[0]!.at_unix_ms, bot), unread: list.some((one) => one.unread), turn: asking.length > 0, counts, more: false, parts, listed: list.length, outside: [] }],
+    bots: [{ bot, conversation: list.length === 0 ? null : talkRow(list[0]!.at_unix_ms, bot), unread: list.some((one) => one.unread), turn: asking.length > 0, counts, more: false, parts, listed: list.length, outside, desk: TALK, rows_rev: 1, opened: { room: list.length, automation: 0, outside: 0 }, outside_unread: false }],
     rows: list, more: true, live_rows: [], live_more: 0, sweep_rev: 0,
     counts,
     asking, active, reads,
-    unread: list.some((one) => one.unread), asks, unreadable: false,
+    unread: list.some((one) => one.unread), asks, unreadable: false, sources: [], resting: [],
   };
 }
 
@@ -168,7 +183,7 @@ const DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
   settings: { enabled: true, location: "desk", threads_cap: null },
-  lane: { view_width: null, session_width: null },
+  lane: { view_width: null, session_width: null }, bots: [], spoken_posts: false, bot_talk: false,
 };
 
 /** The thread open at the right, as the core's `read` answers it: its first post is the head, never an item (letter-54547). */
@@ -176,11 +191,11 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
   const at = (minutes: number) => now - minutes * MINUTE;
   const first = "테스트는 mention 세션에 이어서 맡겼어요. ";
   const items: DeskItem[] = [
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "두 세션을 띄울게요. 버튼 정리는 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(14), state: "done", thought_ms: null },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "두 세션을 띄울게요. 버튼 정리는 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(14), state: "done", thought_ms: null, steps: {} },
     ...cards.map((card, index): DeskItem => ({ kind: "job", id: 3 + index, job_id: card.id })),
     { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), mentions: [] },
     { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: first + "끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null,
-      ...(state === "compaction" ? { compactions: [{ at: new TextEncoder().encode(first).length, before: 0, at_ms: at(5) }] } : {}),
+      steps: {}, ...(state === "compaction" ? { compactions: [{ at: new TextEncoder().encode(first).length, before: 0, at_ms: at(5) }] } : {}),
     },
     ...(state === "connection" ? [
       { kind: "ask", id: 22, question: "2번 장소에 예약 문의 메일을 보낼까요?", choices: [], session: null, at_ms: at(5), answer: { choice: null, text: "응 보내줘", at_ms: at(4), message: 23, author: HERMES } } as DeskItem,
@@ -189,19 +204,19 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
     // The operator's answer to the mission, where it was given, and the bot's reply after it (mission-149).
     ...(state === "mission-done" ? [
       { kind: "mission_answer", id: 22, mission: "mission-140", question: THREAD_QUESTION, answer: THREAD_ANSWER, option: 1, key: 2, at_ms: at(4) } as DeskItem,
-      { kind: "reply", mentions: [], missions: [], agent: "claude", id: 23, text: "미션이 답을 받았어요. 에이전트가 연 파일만 보이게 바꾸는 중이에요.", at_ms: at(3), state: "done", thought_ms: null } as DeskItem,
+      { kind: "reply", mentions: [], missions: [], agent: "claude", id: 23, text: "미션이 답을 받았어요. 에이전트가 연 파일만 보이게 바꾸는 중이에요.", at_ms: at(3), state: "done", thought_ms: null, steps: {} } as DeskItem,
     ] : []),
     ...(state === "asking" || state === "connection" ? [{ kind: "approval", id: 24, card: "command", command: "npm run build", folder: "~/projects/hide-app/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
   ];
   return {
     row: opened, agent: opened.agent, model: null, effort: null,
-    head: { item: 1, text: opened.text, mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms },
+    head: { item: 1, text: opened.text, mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms, author: { kind: "operator" } },
     start: { item: answerItem(opened.number), text: "스레드에서 볼게요.", mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms + MINUTE / 2, author: { kind: "bot", id: DEFAULT_BOT, name: "Hide" }, agent: "claude" },
     items: state === "waiting" ? [] : items, more: false,
     queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null,
     spawned: state === "waiting" ? [] : cards.map((card) => ({ job_id: card.id, pane_id: card.pane_id, card })),
     cards: state === "waiting" ? [] : cards, records: [], gone_threads: [],
-    ...(CONTEXT[state] ? { context: CONTEXT[state] } : {}),
+    profile: null, ...(CONTEXT[state] ? { context: CONTEXT[state] } : {}),
   };
 }
 
@@ -219,6 +234,8 @@ function projectRow(project: (typeof PROJECTS)[number]) {
 const CASE_PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator" }, { id: "ws-hide-app", label: "hide-app", path: "/Users/me/projects/hide-app" }];
 const CREATOR = { id: "ws-creator", label: "creator" };
 const APP = { id: "ws-hide-app", label: "hide-app" };
+/** A project the bot's threads worked in whose folder Hide no longer lists. */
+const OLD = { id: "ws-old-site", label: "old-site" };
 type ProjectCase = {
   bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS;
   /** 개요's parts in the order the core sends them for these rows (`overview.rs`), `null` for `프로젝트 없음`. */
@@ -229,6 +246,10 @@ type ProjectCase = {
   /** 개요's `최근 7일` detail stands at the right. */ weekOpen?: boolean;
   /** The bot's outside connection and a code made for it that waits (PRD external-connections B1, B5). */ connections?: boolean;
   /** Its threads in 내 차례, 읽을 것 and 작업 중 (`NOW_ROWS`). */ now?: boolean;
+  /** 파일 in front with what the bot's threads opened, and one file open on the conversation's desk (mission-168). */ files?: boolean;
+  /** 볼 것 holds the conversation's page and a thread's page not looked at yet (operator 2026-12-20). */ looks?: boolean;
+  /** 파일's list folded to its rail. */ folded?: boolean;
+  /** 스레드 in front instead of 파일, which carries the 볼 것 dot. */ dot?: boolean;
 };
 
 /**
@@ -243,13 +264,13 @@ const NOW_ROWS: Partial<DeskThreadRow>[] = [
   { state: "working", mark: "waiting", replies: 4, preview: { kind: "text", text: "전후 스크린샷을 찍는 중이에요" }, summary: "전후 스크린샷 대기" },
 ];
 const nowAsks = (rows: readonly DeskThreadRow[], bot: string): DeskThreadAsk[] => [
-  { id: `desk:${rows[0]!.number}:3`, thread: rows[0]!.number, bot, title: rows[0]!.title, since_unix_ms: rows[0]!.at_unix_ms, ask: { kind: "question", line: "PRD 초안에 반영할지 확인해 주세요" } },
-  { id: `desk:${rows[1]!.number}:2`, thread: rows[1]!.number, bot, title: rows[1]!.title, since_unix_ms: rows[1]!.at_unix_ms, ask: { kind: "session", name: "release-check", pane_id: "p-release", line: "계정 선택을 직접 하시겠어요?" } },
+  { id: `desk:${rows[0]!.number}:3`, thread: rows[0]!.number, bot, title: rows[0]!.title, since_unix_ms: rows[0]!.at_unix_ms, ask: { kind: "question", line: "PRD 초안에 반영할지 확인해 주세요" }, menu: { replies: 0, unread: false, running: 0 } },
+  { id: `desk:${rows[1]!.number}:2`, thread: rows[1]!.number, bot, title: rows[1]!.title, since_unix_ms: rows[1]!.at_unix_ms, ask: { kind: "session", name: "release-check", pane_id: "p-release", line: "계정 선택을 직접 하시겠어요?" }, menu: { replies: 0, unread: false, running: 0 } },
 ];
 
 function creatorBot(project: DeskBot["project"]): DeskBot {
   const selection = { agent: "claude" as const, model: "opus", effort: "high" };
-  return { id: "creator", name: "크리에이터", default: false, look: { animal: "frog", color: "sage" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection, project, words: "", memory: true, memory_problem: null, threads: 4, running: 0 };
+  return { id: "creator", name: "크리에이터", default: false, look: { animal: "frog", color: "sage" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection, project, words: "", memory: true, memory_problem: null, threads: 4, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6 };
 }
 const HIDE: DeskBot = { ...creatorBot(null), id: "hide", name: "Hide", default: true, look: null, look_picked: false };
 
@@ -271,6 +292,17 @@ function projectCase(state: SceneState): ProjectCase | null {
         bot: creatorBot({ id: APP.id, name: "hide-app", gone: false }), listed: CASE_PROJECTS,
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [APP]]], parts: [APP, CREATOR],
       };
+    case "files-tab":
+    case "files-looks":
+    case "files-folded":
+    case "files-dot":
+      return {
+        ...(state === "files-tab" ? {} : { looks: true as const, folded: state === "files-folded", dot: state === "files-dot" }),
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, files: true,
+        rows: [["썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["다음 영상 구성안 잡아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["예고편 30초 만들기", [CREATOR, APP]], ["옛 엔진 로그 봐 줘", [OLD]]], parts: [CREATOR, APP, OLD],
+      };
+    case "files-none":
+      return { bot: HIDE, listed: CASE_PROJECTS, files: true, rows: [["블로그 글 초안 써줘", []], ["이번 주 할 일 정리", []]], parts: [] };
     case "projects-new":
       return { bot: { ...creatorBot({ id: APP.id, name: "hide-app", gone: false }), id: "new", name: "새 봇", look: { animal: "rabbit", color: "lavender" }, threads: 0 }, listed: CASE_PROJECTS, rows: [], parts: [APP] };
     case "projects-none":
@@ -285,10 +317,11 @@ function projectCase(state: SceneState): ProjectCase | null {
     case "overview-zero":
       return { bot: { ...creatorBot(null), id: "research", name: "리서치", look: { animal: "otter", color: "teal" }, threads: 0 }, listed: state === "overview-zero" ? [] : CASE_PROJECTS, rows: [], parts: [] };
     case "overview-busy":
+    case "automations-tab":
     case "overview-week":
     case "overview-connections":
       return {
-        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: true, week: true, automations: true, weekOpen: state === "overview-week", connections: state === "overview-connections",
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: true, week: true, automations: true, weekOpen: state === "overview-week", connections: state === "overview-connections" || state === "overview-busy", now: state === "overview-busy",
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]], parts: [CREATOR, APP, null],
       };
     case "overview-now":
@@ -297,7 +330,7 @@ function projectCase(state: SceneState): ProjectCase | null {
         rows: [["이거 인수인계 받아서 진행해보자", [CREATOR]], ["왜 계속 노란색이지?", [CREATOR]], ["대화 배경색이 헷갈리거든", [APP]], ["hide-ai 봇 스레드 대화분석", [APP]], ["1.4.2 릴리즈 총정리", [APP]]], parts: [CREATOR, APP],
       };
     case "overview-idle":
-      return { bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, rows: [["지난달 강의 자료 정리", [CREATOR]]], parts: [CREATOR] };
+      return { bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["지난달 강의 자료 정리", [CREATOR]], ["수강생 쿠폰 새소식 초안 다듬기", [CREATOR]]], parts: [CREATOR] };
     default:
       return null;
   }
@@ -322,13 +355,25 @@ function caseWeek(bot: string, now: number): BotWeek {
   };
 }
 
-/** The busy bot's automations: one each morning on weekdays that ran, one paused (mission-134). */
+/**
+ * Where the busy bot's talk from outside came from, as the core lists them (`desk_threads.bots[].outside`; mission-168
+ * frame 17): Hide & Peek's conversation and Hermes', each with its newest thread's title (`last_words`).
+ */
+function caseOutside(now: number): DeskOutsidePlace[] {
+  return [
+    { place: "hotkey", threads: 1, last_at_unix_ms: now - 12 * MINUTE, last_words: "댓글에 뭐라고 답할지" },
+    { place: "connection", id: HERMES.id, name: HERMES.name, threads: 4, last_at_unix_ms: now - 60 * MINUTE, last_words: "이번 주 조회수 보내 줘" },
+  ];
+}
+
+/** The busy bot's automations: one each morning on weekdays whose last run posted in a thread, one at work now, one paused (mission-134, mission-168 frame 8). */
 function caseAutomations(bot: DeskBot, now: number): Automation[] {
   const hour = 60 * MINUTE;
-  const run = (number: number, ago: number, state: "succeeded" | "failed") => ({ kind: "run" as const, number, trigger: "scheduled" as const, due_unix_ms: now - ago * hour, started_at_unix_ms: now - ago * hour, ended_at_unix_ms: now - ago * hour + 9 * MINUTE, state, attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: true });
+  const run = (number: number, ago: number, state: "succeeded" | "failed", thread: number | null = null) => ({ kind: "run" as const, number, trigger: "scheduled" as const, due_unix_ms: now - ago * hour, started_at_unix_ms: now - ago * hour, ended_at_unix_ms: now - ago * hour + 9 * MINUTE, state, attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: true, ...(thread === null ? {} : { thread: { number: thread, bot: bot.id, state: "done" } }) });
   const base = { agent: { kind: "claude" as const }, folder: { path: "/Users/me/creator", default: false, worktree: false }, running: false, done: false, unseen: 0, bot: { id: bot.id, name: bot.name } };
   return [
-    { ...base, id: "a-brief", name: "아침 브리핑", task: "어제 올라온 강의 질문을 모아 정리해 줘.", schedule: { kind: "weekdays", time: "09:00" }, reads_as: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: now + 15 * hour, records: [run(3, 9, "succeeded"), run(2, 33, "failed"), run(1, 57, "succeeded")] },
+    { ...base, id: "a-brief", name: "아침 브리핑", task: "어제 올라온 강의 질문을 모아 정리해 줘.", schedule: { kind: "weekdays", time: "09:00" }, reads_as: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: now + 15 * hour, records: [run(3, 9, "succeeded", 53), run(2, 33, "failed"), run(1, 57, "succeeded")] },
+    { ...base, id: "a-comments", name: "새 댓글 확인", task: "새 댓글을 주제별로 나눠 줘.", schedule: { kind: "daily", time: "14:00" }, reads_as: { kind: "daily", time: "14:00" }, next_run_at_unix_ms: now + 20 * hour, running: true, records: [run(4, 24, "succeeded")] },
     { ...base, id: "a-weekly", name: "주간 회고 초안", task: "이번 주 스레드를 읽고 회고 초안을 써 줘.", schedule: { kind: "weekly", days: ["fri"], time: "17:00" }, reads_as: { kind: "weekly", days: ["fri"], time: "17:00" }, next_run_at_unix_ms: null, paused: { reason: "operator", at_unix_ms: now - 20 * hour }, records: [] },
   ] as Automation[];
 }
@@ -367,10 +412,39 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
     { ...jobs.conductor!, bot, thread: 53, project: at(APP), mission: { ...MISSION, id: "mission-131", title: "데모 정리", done: 2, total: 4 } },
   ];
   const file = (id: string, name: string, pane: string, minutes: number): DeskGlanceFile =>
-    ({ ...OUTPUTS.notes, id, label: name, seen: true, device_id: "local", checkout: "/Users/me/creator", path: `/Users/me/creator/${name}`, pane_id: pane, bot, opened_at_unix_ms: now - minutes * MINUTE });
+    ({ thread: null, ...OUTPUTS.notes, id, label: name, seen: true, device_id: "local", checkout: "/Users/me/creator", path: `/Users/me/creator/${name}`, pane_id: pane, bot, opened_at_unix_ms: now - minutes * MINUTE });
   const files = [file("deck", "deck-1-4.html", cards[1]!.pane_id!, 4), file("plan", "part3/plan.md", cards[0]!.pane_id!, 15), file("outline", "part3/outline.md", cards[0]!.pane_id!, 22), file("notes", "notes.md", cards[0]!.pane_id!, 40)];
   return { cards, files };
 }
+
+/**
+ * 파일's case (mission-168, Doop frames 3 and 22): the files the bot's threads opened, the start folder's tree as the
+ * core lists it, and 구성안.md open on the conversation's desk under its project.
+ */
+function caseFiles(drawn: readonly DeskThreadRow[], bot: string, project: boolean, now: number, looks = false) {
+  const root = "/Users/me/creator";
+  const made = (id: string, name: string, thread: number, minutes: number, kind: DeskOutput["kind"] = "doc"): DeskGlanceFile =>
+    ({ ...OUTPUTS.notes, id, kind, label: name.split("/").at(-1)!, seen: true, device_id: "local", checkout: project ? root : null, path: `${project ? root : "/Users/me/.hide/bots/hide"}/${name}`, url: null, pane_id: null, thread, bot, opened_at_unix_ms: now - minutes * MINUTE });
+  const files = [made("plan", "기획/구성안.md", drawn[1]!.number, 12), made("thumb", "썸네일-후보.html", drawn[0]!.number, 40, "page")];
+  // Two screenshots of one day, whose names differ only at their end.
+  // The conversation's own page and a thread's page, neither looked at yet (operator 2026-12-20).
+  if (looks) files.push({ ...made("talk-page", "withhide-소개.html", TALK, 3, "page"), seen: false }, { ...made("ad-page", "광고-2차-시안.html", drawn[0]!.number, 8, "page"), seen: false });
+  if (project) files.push(made("shot-1", "CleanShot 2026-12-18 at 04.12.png", drawn[2]!.number, 50, "image"), made("shot-2", "CleanShot 2026-12-18 at 06.40.png", drawn[2]!.number, 55, "image"));
+  if (!project) return { files, view: null };
+  const path = `${root}/기획/구성안.md`;
+  const listing = (folder: string, entries: [string, boolean][]) => ({ kind: "file_list", root_path: folder, truncated: false, entries: entries.map(([name, is_directory]) => ({ name, path: `${folder}/${name}`, is_directory })) });
+  const listings = {
+    [root]: listing(root, [["기획", true], ["댓글", true], ["영상", true], ["썸네일", true], ["README.md", false]]),
+    [`${root}/기획`]: listing(`${root}/기획`, [["구성안.md", false], ["자막-규칙.md", false]]),
+  };
+  const tab = { id: "t-plan", device_id: "local", workspace_id: CREATOR.id, checkout_id: `${CREATOR.id}:main`, path, label: "구성안.md", kind: "file", diff_committed: null, markdown_live: true, wrap: true, dirty: false, preview: false };
+  const display = { id: "d-plan", tab_id: tab.id, path, label: "구성안.md", kind: "file", committed: null, preview: false, state: "open", reason: null, origin: { device_id: "local", path: root } };
+  const document = { path, language: "markdown", document_kind: "markdown", contents_utf8: PLAN, revision: "sha256:0", dirty: false, readonly_reason: null, conflict: null, save: null };
+  const desk = { device_id: "local", path: "hide:desk", thread: TALK, opened: 1, in_front_since: 1, layout: { root: { area: { id: "a1", active: display.id, displays: [display] } }, active_area: "a1", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } } };
+  return { files, view: { desk, listings, expanded: Object.keys(listings), editor: { tabs: [tab], active_tab_id: null }, documents: { [tab.id]: document } } };
+}
+
+const PLAN = "# 다음 영상 구성안\n\n“자고 일어나면 봇이 뭘 해 놓을 수 있나요?”라는 질문에서 시작해요. 처음 10초는 아침에 받은 결과 화면으로 엽니다.\n\n## 1. 처음 10초\n\n- 알림 온 폰 화면 → 밤새 정리된 댓글 표\n- “이걸 제가 자는 동안 봇이 했어요” 한 줄\n\n## 2. 본론 (6분 안쪽)\n\n| 시간 | 장면 |\n| --- | --- |\n| 0:30 | 자동화 만들기 `매일 14:00` |\n| 2:10 | 결과가 스레드로 쌓이는 모습 |\n| 4:00 | Hermes로 조회수 묻기 |\n";
 
 const OPEN: Partial<Record<SceneState, number>> = { thread: 42, "mission-asks": 42, "mission-net": 42, "mission-merge": 42, "mission-done": 42, running: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
 
@@ -410,7 +484,7 @@ const WORKSPACE_MARKS: Readonly<Record<string, DeskJob["mark"]>> = { mention: "g
 
 /** A thread's pull request, as a session's row lists it. */
 function pull(number: number, state: SessionPull["state"], title: string): SessionPull {
-  return { url: `https://github.com/with-hide/hide/pull/${number}`, number, title, state, own: true, holders: [], stale: false, last_read_at_unix_ms: null };
+  return { url: `https://github.com/with-hide/hide/pull/${number}`, number, title, state, own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null };
 }
 
 /**
@@ -511,7 +585,7 @@ function threadMissionScene(state: SceneState, now: number): Mission | null {
       ],
     };
   }
-  const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null }] } : {}) }));
+  const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null, repo: "", reference: null }] } : {}) }));
   if (state === "mission-merge") return { ...mission, status: "merge_wait", nodes, landing_order: [nodes[0]!.key], decision: null, question: null, asks: [], answer: null };
   // Delivered, the mission forgot the answer; the thread's conversation keeps it (`THREAD_ANSWER`).
   return { ...mission, status: "done", nodes, decision: null, question: null, asks: [], closed_at_unix_ms: now - 60_000, answer: null };
@@ -572,8 +646,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, mark: "quiet" as const, blocked: "signed_out" as const } : one));
   }, [now, state]);
   const asks: DeskThreadAsk[] = useMemo(() => [
-    { id: "desk:43:22", thread: 43, title: "갤러리 캡처 라이트·다크로 비교해 줘", since_unix_ms: now - 4 * MINUTE, ask: { kind: "approval", card: "command" } },
-    { id: "desk:44:9", thread: 44, title: "어제 머지된 PR 요약해 줘", since_unix_ms: now - 12 * MINUTE, ask: { kind: "question", line: "주간 노트에도 옮겨 둘까요?" } },
+    { id: "desk:43:22", thread: 43, bot: "hide", title: "갤러리 캡처 라이트·다크로 비교해 줘", since_unix_ms: now - 4 * MINUTE, menu: { replies: 0, unread: false, running: 0 }, ask: { kind: "approval", card: "command" } },
+    { id: "desk:44:9", thread: 44, bot: "hide", title: "어제 머지된 PR 요약해 줘", since_unix_ms: now - 12 * MINUTE, menu: { replies: 0, unread: false, running: 0 }, ask: { kind: "question", line: "주간 노트에도 옮겨 둘까요?" } },
   ], [now]);
 
   useLayoutEffect(() => {
@@ -586,7 +660,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       const shown = childWorkCase(now);
       answerReads(shown.rows, DEFAULT_BOT, null, null);
       useShellStore.setState({
-        connection: "live", agents: [], desk: DESK, deskThreads: section(shown.rows), deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
+        connection: "live", agents: [], desk: DESK, deskThreads: section(shown.rows), deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } }, deskLive: null,
         rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: [] }, missions: { items: shown.missions } },
         access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
         pairing: NOTHING_UNDER_WAY,
@@ -604,18 +678,21 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       const bots = shown.bot.id === "hide" ? [HIDE] : [HIDE, shown.bot];
       const work = shown.work ? caseWork(jobs, now, shown.bot.id) : { cards: [], files: [] };
       const weeks = shown.week ? [caseWeek(shown.bot.id, now)] : [];
+      const filed = shown.files ? caseFiles(drawn, shown.bot.id, shown.parts.length > 0, now, shown.looks === true) : null;
       useShellStore.setState({
         connection: "live", agents: [],
-        desk: { ...DESK, bots, lane: DESK.lane },
-        deskThreads: section(drawn, asked, shown.bot.id, caseParts(shown, drawn)), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files } }, deskLive: null,
-        rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) } },
+        desk: { ...DESK, bots, lane: shown.folded ? { ...DESK.lane, list_folded: true } : DESK.lane },
+        deskThreads: section(drawn, asked, shown.bot.id, caseParts(shown, drawn), shown.now ? caseOutside(now) : []), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: [...work.files, ...(filed?.files ?? [])] } }, deskLive: null,
+        rest: { ui_state: { interface_language: "ko", ...(filed?.view ? { expanded_paths: filed.view.expanded } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) }, ...(filed?.view ? { desk_view: filed.view.desk } : {}) },
+        ...(filed?.view ? { listings: filed.view.listings, editor: filed.view.editor, documents: filed.view.documents } : {}),
         access: shown.connections ? caseAccess(shown.bot.id, now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
         pairing: NOTHING_UNDER_WAY,
         usage: { nodes: [{ bots: weeks, projects_failed: false, agents: [] }] },
         automations: { items: shown.automations ? caseAutomations(shown.bot, now) : [] },
       } as never);
       const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
-      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openPage(front, "week") : shown.connections ? openPage(front, "outside") : front } as never);
+      const tab = state === "automations-tab" ? selectTab(front, "automations") : shown.dot ? selectTab(front, "threads") : state === "overview-first" || state === "overview-zero" || shown.files ? selectTab(front, "files") : front;
+      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openPage(front, "week") : tab } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");
       return () => void configureDeskThreadCalls(null);
@@ -645,7 +722,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     };
     // The thread's mission (with-hide/hide issue 3802), named on its row as the core records it.
     const asked = threadMissionScene(state, now);
-    const withMade = (many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList)
+    const withMade = (many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label, gone: false })) } : row)) : shownList)
       .map((row) => (asked && row.number === thread
         ? { ...row, made: { ...madeOf(row.number), missions: [asked.id] }, missions: [asked.id], asking_missions: asked.asks?.length ? [asked.id] : [] }
         : { ...row, made: madeOf(row.number) }));
@@ -654,6 +731,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files } }, deskLive: null,
       agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
+      ...(state === "needs-you" ? { automations: { items: LINE_AUTOMATIONS(now), unseen: 0 } } : {}),
       // The running tray's rows draw their agents' logos, as the operator's sidebar does with logos shown.
       rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : asked ? { missions: { items: [asked] } } : state === "needs-you" ? { missions: { items: [workMission(now)] } } : {}) },
       access: connected ? caseAccess("hide", now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
@@ -678,7 +756,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
 
   const body = state === "needs-you" ? (
     <aside className="flex h-full w-(--size-sidebar-ideal) flex-col border-r border-sidebar-border bg-sidebar" data-hide-bot-scene-sidebar="true">
-      <SidebarHeader searchChord={null} onSearch={noop} />
+      <SidebarTopLine searchChord={null} onSearch={noop} />
       <SidebarBots tiles={SCENE_TILES} selected={null} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       <ul className="py-xs">
         {[...asks].sort((a, b) => a.since_unix_ms - b.since_unix_ms).map((ask) => <SidebarDeskAskRow key={ask.thread} ask={{ ...ask, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />)}
@@ -686,7 +764,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         {asks[0] ? <SidebarDeskAskRow key="rest" ask={{ ...asks[0], thread: -1, device_id: "local" }} rest inset="var(--spacing-md)" actions={actions} /> : null}
         {/* A finished reply no window has read, its line to read with the View its bot opened (mission-132 bot-reads). */}
         <SidebarDeskThreadRow line={{ thread: READ_THREAD, row: readRow(now), since_unix_ms: now - 12 * MINUTE, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />
-        {/* Threads at work, each its one row of 작업 중 (operator 2026-12-11): its agent thinking, and only its session working. */}
+        {/* Threads at work, each its one row of 작업 중 (operator 2026-12-11): its agent thinking, and only its session working; its bot's face marked while an automation keeps it. */}
         {WORK_ROWS(now).map((work) => <SidebarDeskThreadRow key={work.number} line={{ thread: work.number, row: work, since_unix_ms: work.last_at_unix_ms, device_id: "local" }} work inset="var(--spacing-md)" actions={actions} />)}
       </ul>
     </aside>

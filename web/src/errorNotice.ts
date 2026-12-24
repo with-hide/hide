@@ -29,9 +29,11 @@ export function freshError(state: Shell, previous: Shell) {
  * - a View action or open the core refused (S7 B19);
  * - a Reopen that ended the agent and could not start it again, which the operator answers by Reopening
  *   again: nothing is left on the pane to carry it, since the Not connected chip is read from the agent's row;
- * - a close with children that closed nothing (a limit, an unresolved close) or left some open.
+ * - a close with children that closed nothing (a limit, an unresolved close) or left some open;
+ * - a saved state the core could not read and set aside as it started, which the operator can put back from
+ *   `stateDir`, the folder the daemon says it keeps its state in.
  */
-export function errorNotice(error: { kind: string; message: string } | null | undefined): Notice | null {
+export function errorNotice(error: { kind: string; message: string } | null | undefined, stateDir = "~/.hide/state"): Notice | null {
   if (!error) return null;
   // Each line is worded by its kind; the core's sentence stays in the log (docs/LOCALIZATION.md, Translation boundary).
   // A notice that offers a status check, or reports typed keys or an agent lost, stays until dismissed; the rest leave on their own.
@@ -40,6 +42,7 @@ export function errorNotice(error: { kind: string; message: string } | null | un
   if (error.kind.startsWith("remote.control.")) return said(coreErrorText(error, translate, "coreError.notice.remoteFailed"), error.kind === "remote.control.close_status_unknown");
   if (isViewRefusal(error)) return said(coreErrorText(error, translate, "coreError.view.failed"));
   if (error.kind.startsWith("pane_reopen.")) return said(coreErrorText(error, translate, "coreError.notice.reopenNotRestarted"), false, true);
+  if (error.kind === "ui_state.set_aside") return said(translate("coreError.notice.stateSetAside", { folder: shortHome(stateDir) }), false, true);
   // A close with children that closed nothing, or left some open, says why and what to do; the rest
   // (already closing, a target already gone) has nothing to act on and stays in the log.
   if (error.kind.startsWith("tree_close.") && coreErrorKey(error.kind)) return said(coreErrorText(error, translate), error.kind === "tree_close.status_unknown");
@@ -65,6 +68,11 @@ export function frameKeysNotice(frame: { payload?: unknown; message?: string }):
   return errorNotice({ kind, message: frame.message ?? "" });
 }
 
+/** `folder` with an account's home on macOS or Linux as `~`; any other folder, one on Windows included, as it is. */
+function shortHome(folder: string): string {
+  return folder.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/)/, "~");
+}
+
 /** Raises the notice for each new failure the core publishes, and drops one that was about another device. */
 export function watchErrorNotices(): () => void {
   return useShellStore.subscribe((state, previous) => {
@@ -74,7 +82,7 @@ export function watchErrorNotices(): () => void {
       useUiStore.getState().dismissNotices();
     }
     const fresh = freshError(state, previous);
-    const notice = errorNotice(fresh);
+    const notice = errorNotice(fresh, state.daemon?.state_dir);
     if (notice) useUiStore.getState().showNotice(notice);
     // A refused View action, a file whose read failed or a refused page showed nothing, so the keyboard stays
     // where it is rather than waiting for a move that will not land and taking a later, unrelated one.

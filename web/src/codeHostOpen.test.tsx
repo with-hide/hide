@@ -14,6 +14,7 @@ import type { ChangeRequestRef, Checkout, Device, GithubStatus, SnapshotRest, Wo
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankDevice, blankWorkspace } from "./blankRows";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 const savedShell = useShellStore.getState();
@@ -26,7 +27,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const LOCAL: Device = { id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
+const LOCAL: Device = { ...blankDevice(), id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
 
 /** A reference as the core's GitHub unit makes it (docs/ARCHITECTURE.md, Code hosts): the key folds the path's case. */
 function reference(path: string, number: number): ChangeRequestRef {
@@ -35,8 +36,8 @@ function reference(path: string, number: number): ChangeRequestRef {
 }
 
 function project(id: string, repository: string, status: GithubStatus | undefined): Workspace {
-  const checkout: Checkout = { id: `${id}-main`, workspace_id: id, path: `/work/${id}`, label: id, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), github: status };
-  return { id, label: id, path: `/work/${id}`, device_id: "local", registered: true, temporary: false, pinned: false, is_git: true, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout], home_issues: { repository, issues: [], overflow: false } } as Workspace;
+  const checkout: Checkout = { ...blankCheckout(), id: `${id}-main`, workspace_id: id, path: `/work/${id}`, label: id, branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), ...(status ? { github: status } : {}) };
+  return { ...blankWorkspace(), id, label: id, path: `/work/${id}`, device_id: "local", registered: true, temporary: false, pinned: false, is_git: true, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout], home_issues: { repository, issues: [], overflow: false } } as Workspace;
 }
 
 it("opens a GitHub project's repository page from its sidebar mark", async () => {
@@ -45,7 +46,7 @@ it("opens a GitHub project's repository page from its sidebar mark", async () =>
   const tokens = (JSON.parse(tokensText) as { tokens: Record<string, { value: number }> }).tokens;
   for (const name of ["--size-sidebar-ideal", "--size-sidebar-min", "--size-sidebar-max"]) document.documentElement.style.setProperty(name, `${tokens[name]?.value}px`);
   initializeInterfaceI18n("en");
-  const status: GithubStatus = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, repository: { name: "acme/app", url: "https://github.com/acme/app" } };
+  const status: GithubStatus = { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1, repository: { name: "acme/app", url: "https://github.com/acme/app" }, unread_queries: [], host: null };
   const app = project("app", "acme/app", status);
   useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false });
   useShellStore.setState({ connection: "live", agents: [], rest: legacyRest({ navigator: { devices: [LOCAL], workspaces: [app], focused_device_id: "local", focused_checkout_id: app.checkouts[0]!.id } }, []) });

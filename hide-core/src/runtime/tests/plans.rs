@@ -299,8 +299,12 @@ fn a_plan_put_up_for_review_waits_on_the_operator_until_the_agent_approves_it() 
             .band
             .unwrap();
     assert_eq!(
-        (band.kind.as_str(), band.reason, band.subject),
-        ("answer", None, Some(AskSubject::PlanReview { steps: 3 }))
+        (band.kind, band.reason, band.subject),
+        (
+            crate::agent_state::header::BandKind::Answer,
+            None,
+            Some(AskSubject::PlanReview { steps: 3 })
+        )
     );
     // A working agent asks nothing yet.
     let mut working = vec![resting_row()];
@@ -538,6 +542,7 @@ fn another_agents_plan_is_read_but_never_changed_and_an_unknown_agent_is_named()
         project: None,
         actor: runtime.delivery_observations["recipient"].actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -601,6 +606,7 @@ fn registered(runtime: &mut Runtime) -> (Actor, Actor) {
             project: None,
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

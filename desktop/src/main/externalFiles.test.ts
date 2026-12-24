@@ -3,9 +3,12 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import judgement from "../../../contracts/outside-judgement.json";
+import kinds from "../../../contracts/outside-kinds.json";
+import { HTML_EXTENSIONS } from "../../../web/src/address";
 import {
   ExternalFiles, MAX_ASLEEP_FILES, MAX_AWAKE_FILES, MAX_EXTERNAL_TEXT_BYTES, MAX_REMEMBERED_FILES, MAX_WAKES_JUDGING, PAGE_SLOTS, UNNAMED_GRANT_GRACE_MS, WAKE_JUDGE_MS,
-  agentOpen, clickedRoute, externalPartition, externalRoute, outsideFilesPath, outsideFilesStore, parseRemembered, type LetGo,
+  agentOpen, clickedRoute, externalPartition, externalRoute, outsideFilesPath, outsideFilesStore, parseHandedOver, parseRemembered, type LetGo,
 } from "./externalFiles";
 
 // The physical spelling `fs.realpath` answers, as the shell's probe sends it.
@@ -53,6 +56,39 @@ describe("externalRoute", () => {
     fs.mkdirSync(path.join(root, "folder"), { recursive: true });
     expect(await externalRoute(path.join(root, "folder"), false)).toEqual({ action: "system", reason: "folder" });
     expect(await externalRoute(file("blob.bin", new Uint8Array([1, 0, 2, 0])), false)).toEqual({ action: "system", reason: "binary" });
+  });
+
+  // hided judges the file again on every read it makes for a phone or another computer's screen, by these same cases
+  // (`a_file_is_judged_as_the_window_judges_it` in hided/src/outside_files.rs), so the two never disagree.
+  it("judges a file as hided does: every case of the shared contract", async () => {
+    for (const { name, kind, bytes, shown, fill = 0 } of judgement.cases) {
+      const contents = Buffer.concat([Buffer.alloc(fill, "a"), Buffer.from(bytes)]);
+      const route = await externalRoute(file(`judged/${name}`, contents), kind !== "html");
+      expect(route.action === "grant" && route.kind === kind, `${kind} ${name} ${contents.subarray(0, 16).toString("latin1")}`).toBe(shown);
+    }
+  });
+
+  it("judges an agent's first open as hided does with no window open, extension and bytes alike", async () => {
+    const files = remembered();
+    for (const { name, bytes, answer, page = false } of judgement.opens) {
+      const opened = await agentOpen(files, file(`first/${name}`, Buffer.from(bytes)), page);
+      expect("grant" in opened ? opened.grant.kind : opened.refused, `${name} ${page ? "as its page" : ""}`).toBe(answer);
+    }
+    expect(HTML_EXTENSIONS).toEqual(kinds.html);
+    // Every extension of the table goes where the table says, so neither side can keep a list of its own.
+    for (const [listed, answer] of [[kinds.image, "image"], [kinds.video, "video"], [kinds.audio, "unsupported_kind"], [kinds.installer, "unsupported_kind"], [judgement.text_extensions, "text"]] as const) {
+      for (const extension of listed) {
+        const opened = await agentOpen(files, file(`first/table.${extension}`, "words"), false);
+        expect("grant" in opened ? opened.grant.kind : opened.refused, extension).toBe(answer);
+      }
+    }
+    // Its first bytes are text, so what refuses the second is its size alone; the rest is a hole on the disk.
+    const large = file("first/large.txt", "words\n".repeat(2_000));
+    fs.truncateSync(large, kinds.max_file_bytes);
+    expect(await agentOpen(files, large, false)).toMatchObject({ grant: { kind: "text" } });
+    fs.truncateSync(large, kinds.max_file_bytes + 1);
+    expect(await agentOpen(files, large, false)).toEqual({ refused: "unsupported_kind" });
+    fs.rmSync(large);
   });
 
   it("still grants a file it cannot read, so its tab says it cannot be opened (B16)", async () => {
@@ -224,6 +260,20 @@ describe("ExternalFiles", () => {
     const { id } = files.grant(note, "text")!;
     expect(await files.readPart(id, null, 1024)).toEqual({ bytes: new Uint8Array(Buffer.from("# todo")), total: 6 });
     expect(await files.readPart(id, "secret.md", 1024)).toEqual({ failure: "outside_folder" });
+  });
+
+  it("gives nothing of an awake file that turned into something its viewer does not show", async () => {
+    const files = remembered();
+    const shot = file("turned/shot.png", "png");
+    const note = file("turned/note.md", "words");
+    const [image, text] = [files.grant(shot, "image")!, files.grant(note, "text")!];
+    fs.writeFileSync(shot, MACH_O);
+    fs.writeFileSync(note, "%PDF-1.7\n");
+    // Judged by the file's first bytes whatever part was asked for.
+    expect(await files.readPart(image.id, null, 1024)).toEqual({ failure: "changed" });
+    expect(await files.readPart(text.id, null, 2)).toEqual({ failure: "changed" });
+    fs.writeFileSync(note, "words again");
+    expect(await files.readPart(text.id, null, 5)).toEqual({ bytes: new Uint8Array(Buffer.from("words")), total: 11 });
   });
 
   it("lets an HTML page's files come from its folder alone, links resolved, while the grant lasts (D-03)", () => {
@@ -452,6 +502,61 @@ describe("ExternalFiles asleep and awake", () => {
     const log = vi.fn();
     expect(remembered({ log, store: memory({ unreadable: "not JSON" }) }).live()).toEqual([]);
     expect(log).toHaveBeenCalledWith("external.remembered_unreadable", {});
+  });
+});
+
+// hided's answer to the window's registration, `places` in hided/src/outside_files.rs.
+describe("ExternalFiles taking over the files hided granted while no window was open", () => {
+  const grants = ["a", "b", "c"].map((letter) => letter.repeat(32)) as [string, string, string];
+  const answer = (files: unknown) => parseHandedOver({ outside_files: files }, (wire) => wire);
+
+  it("holds each asleep under hided's grant, shows it when its tab is shown, and opens the file again by the same grant", async () => {
+    const log = vi.fn();
+    const clock = { now: 1 };
+    const files = remembered({ log, now: () => clock.now });
+    const notes = file("handed/notes.txt", "opened with no window");
+    files.adopt(answer([{ id: grants[0], kind: "text", path: notes, seen: 5 }]));
+    expect(files.live()).toEqual([grants[0]]);
+    expect(files.get(grants[0])).toMatchObject({ name: "notes.txt", awake: null });
+    files.keep(new Set([grants[0]]));
+    // One handed over while its open was under way outlives a sync sent before the core had its tab, and other files opened
+    // meanwhile; a later sync that still names no tab lets go of it.
+    files.adopt(answer([{ id: grants[1], kind: "text", path: file("handed/late.txt", "x"), seen: 5 }]));
+    files.keep(new Set([grants[0]]));
+    expect(files.live()).toEqual(grants.slice(0, 2));
+    clock.now += UNNAMED_GRANT_GRACE_MS;
+    const other = files.grant(file("handed/other.txt", "x"), "text")!;
+    expect(files.live()).toEqual([...grants.slice(0, 2), other.id]);
+    files.keep(new Set([grants[0], other.id]));
+    expect(files.live()).toEqual([grants[0], other.id]);
+    expect(await files.read(grants[0])).toEqual({ bytes: new Uint8Array(Buffer.from("opened with no window")) });
+    expect(await agentOpen(files, notes, false)).toMatchObject({ grant: { id: grants[0] } });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("handed");
+  });
+
+  it("leaves a file it remembers as it is, however often it is handed over", async () => {
+    const files = remembered();
+    const mine = files.grant(file("handed/mine.txt", "mine"), "text")!;
+    files.adopt(answer([{ id: mine.id, kind: "text", path: file("handed/other.txt", "other"), seen: 5 }]));
+    expect(files.get(mine.id)).toMatchObject({ name: "mine.txt" });
+    expect(files.get(mine.id)?.awake).not.toBeNull();
+  });
+
+  it("forgets the files seen longest ago past the cap and tells the window, whose tabs of them close", () => {
+    const forgot = vi.fn();
+    const files = remembered({ forgot });
+    const many = Array.from({ length: MAX_REMEMBERED_FILES + 1 }, (_, n) => ({ id: n.toString(16).padStart(32, "0"), kind: "text", path: path.join(root, `many-${n}.txt`), seen: n }));
+    files.adopt(answer(many));
+    expect(files.live()).toHaveLength(MAX_REMEMBERED_FILES);
+    expect(forgot).toHaveBeenCalledWith([many[0]!.id]);
+  });
+
+  it("takes only whole entries, spells their paths this system's way, and nothing from a daemon that answers nothing", () => {
+    const entry = { id: grants[0], kind: "text", path: "/x/y.txt", seen: 1 };
+    const native = (wire: string) => (wire === entry.path ? path.join(root, "y.txt") : null);
+    expect(parseHandedOver({ outside_files: [entry, { ...entry, path: "/no/such/spelling" }, { ...entry, id: "short" }, { ...entry, kind: "app" }, null] }, native))
+      .toEqual([{ ...entry, path: path.join(root, "y.txt") }]);
+    for (const nothing of [null, {}, { outside_files: "x" }]) expect(parseHandedOver(nothing, native)).toEqual([]);
   });
 });
 

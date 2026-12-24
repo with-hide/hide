@@ -1,6 +1,7 @@
 import { itemName, missingItemName } from "../agentProfiles";
 import { Status, type Tone } from "../components/settings-rows";
-import { percentOf, providerReason, resetTime, type AiItem } from "../hideAi";
+import { percentOf, providerReason, type AiItem } from "../hideAi";
+import { resetTime } from "../usage";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { coreMachineAway, machineName } from "../screenMachine";

@@ -51,6 +51,17 @@ fn an_agent_folds_only_its_own_sessions_question_and_its_prompt_reads_only_its_o
         .lock()
         .unwrap()
         .install_worker_context(Arc::downgrade(&runtime), ChangeNotifier::noop());
+    // The record and its questions are there before the worker opens it, as
+    // after an earlier run: a connection of the test's own beside the
+    // worker's first open can hold it off as `links_store_busy`, and the
+    // worker tries again only at its next listing (with-hide/hide#3390).
+    let store = {
+        let runtime = runtime.lock().unwrap();
+        hide_kit::layout::links_store(runtime.state_path.parent().unwrap())
+    };
+    drop(crate::links::store::LinkStore::open(&store).unwrap());
+    asked(&store, "sender-session", "missed-1-0", true);
+    asked(&store, "recipient-session", "missed-2-0", false);
     let worker = super::super::links::spawn_worker(&runtime, ChangeNotifier::noop()).unwrap();
     let node = crate::node::TEST_NODE;
     let pane = sender.pane_id.clone();
@@ -83,21 +94,15 @@ fn an_agent_folds_only_its_own_sessions_question_and_its_prompt_reads_only_its_o
         .unwrap()
         .asks_give_scope(node, &pane, "sender-session")
         .unwrap();
-    let GiveScope::Record { session, store } = &give else {
+    let GiveScope::Record {
+        session,
+        store: read,
+    } = &give
+    else {
         panic!("a pane's questions are read from its record");
     };
     assert_eq!(*session, codex("sender-session"));
-    let store = store.clone();
-    // The worker opens the record, and makes its tables, as it starts.
-    wait_for("the link record", || {
-        rusqlite::Connection::open(&store).is_ok_and(|connection| {
-            connection
-                .query_row("SELECT count(*) FROM ledger_missed", [], |_| Ok(()))
-                .is_ok()
-        })
-    });
-    asked(&store, "sender-session", "missed-1-0", true);
-    asked(&store, "recipient-session", "missed-2-0", false);
+    assert_eq!(*read, store);
 
     let given = give.context().unwrap();
     assert!(given.contains("- missed-1-0 "), "{given}");

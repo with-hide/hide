@@ -9,8 +9,7 @@ import type { AgentRow, PaneRow, SleepCause } from "./snapshot";
 import { markWords } from "./agentRow";
 import { sleepingCaption } from "./sleeping-session";
 import { INTERFACE_LANGUAGES } from "./i18n/locale";
-import * as fs from "node:fs";
-import * as path from "node:path";
+import { wireWords } from "../test/wireWords";
 
 const HOUR = 60 * 60 * 1000;
 const now = 100 * HOUR;
@@ -82,7 +81,7 @@ describe("the Sleep idle agents setting and the pane menu", () => {
 
   it("counts only this machine's sleeping agents", () => {
     const row = (pane_id: string, device_id: string, sleeping: boolean) =>
-      (legacyAgentRow({ pane_id, device_id, ...(sleeping ? { sleep: { state: "sleeping", since_unix_ms: 0 } } : {}) })) as AgentRow;
+      (legacyAgentRow({ pane_id, device_id, ...(sleeping ? { sleep: { state: "sleeping", reason: null, since_unix_ms: 0, progress: null } } : {}) })) as AgentRow;
     expect(sleepingCount([row("w1:p1", "mac", true), row("w1:p2", "mac", false), row("remote:mini:pane:w1:p1", "mini", true)], "mac")).toBe(1);
   });
 
@@ -90,7 +89,7 @@ describe("the Sleep idle agents setting and the pane menu", () => {
     const pane = (sleep_action?: PaneRow["sleep_action"]) =>
       ({ id: "w1:p1", sleep_action, children: null, lineage_path: [] }) as unknown as PaneRow;
     const sleepItem = (row: PaneRow) => paneMenuItems(row, "reviewer").find((item) => item.id === "sleep_agent");
-    expect(sleepItem(pane({ available: true }))).toMatchObject({ label: "Sleep agent", unavailable: null });
+    expect(sleepItem(pane({ available: true, reason: null }))).toMatchObject({ label: "Sleep agent", unavailable: null });
     expect(sleepItem(pane({ available: false, reason: "working" }))).toMatchObject({ unavailable: "This agent is working" });
     expect(sleepItem(pane({ available: false, reason: "a_newer_reason" as never }))).toMatchObject({ unavailable: "This agent cannot sleep now" });
     expect(sleepItem(pane())).toBeUndefined();
@@ -99,7 +98,7 @@ describe("the Sleep idle agents setting and the pane menu", () => {
 
 describe("an agent Hide slept for memory", () => {
   // Every cause the core can send has its own words in every language.
-  const causes: SleepCause[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")).sleep_cause;
+  const causes = wireWords<SleepCause>("SleepCause");
 
   it("says memory was low on its moon's hover, and on a closed-pane sleeper's", async () => {
     expect(causes).toEqual(["memory_pressure"]);

@@ -1,6 +1,6 @@
 # The phone companion
 
-- Code: `web/src/settings/PhoneRows.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts`
+- Code: `web/src/settings/PhoneRows.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/link.ts`, `web/src/mobile/keptList.ts`, `web/src/mobile/demoSocket.ts`
 - Index: [devices.md](../devices.md)
 
 ## Mobile companion
@@ -11,8 +11,9 @@ No Hide account, login, payment or Tailscale setup appears in this connection fl
 
 The phone app is the one at `app.withhide.dev`, which the iOS and Android apps carry; a computer serves no phone page of its own.
 Inside the iOS and Android apps, a computer that named its tailnet door in its last hello is tried there first for up to 3 s, and otherwise, or when that fails, the same session goes by the relay; a door that failed is not tried again for 10 minutes, or until the phone is back online or in the foreground, and the phone shows nothing of which road it took.
-The hosted start page shows the paired-device list; choosing a device opens the bundle matching its phone protocol at `/p/<n>/`, and until it opens the page shows the blinking owl over the device name, `연결 중…` and 다른 기기 고르기 (`DeviceConnecting`, `web/src/mobile/HostList.tsx`).
-With exactly one saved device that has not refused this phone, the start page skips the list and opens that device as if its row had been chosen, so the phone app opens on it at launch (`hostToOpen`, `web/src/mobile/hosts.ts`); two or more devices, or one marked 연결 해제됨, keep the list.
+The hosted start page shows the paired-device list; choosing a device opens the bundle matching its phone protocol at `/p/<n>/`, drawing nothing on the way, so the app opens straight on the last list it kept ([A lost connection](#a-lost-connection)).
+Only when that takes a second, or the phone must ask the relay for the protocol first (one last seen at another), does the page show the blinking owl over the device name, `연결 중…` and 다른 기기 고르기 (`DeviceConnecting`, `web/src/mobile/HostList.tsx`).
+With any saved device that has not refused this phone, the start page skips the list and opens one as if its row had been chosen: the only one, or, of two or more, the one reached last, which gathers the others into 모든 기기 (`hostToOpen`, `web/src/mobile/hosts.ts`); the list stands only when every one is marked 연결 해제됨.
 That device's own screen reaches the list through the header's device sheet and the Settings tab, which keep 기기 추가; the demo stays on the list and the first screen only.
 Every way back to the list, 다른 기기 고르기 on the `연결 중…`, version and refusal screens and leaving the demo, lands on a list that does not open the device again: the start page's own `연결 중…` shows it in place, and the others open it at `/?list=1`; an address that names a device (a link or a notification tap), a pairing link and 기기 추가 (`/?add=1`) go where they did.
 A QR opens the shared device-first page described below, with an escaped, wrapping device name, a short line about viewing and replying to agents, 연결, the encryption assurance and five-minute expiry guidance.
@@ -33,8 +34,32 @@ The browser holds at most sixteen devices: a full browser says so above `QR 스�
 기기 지우기 is a device row's menu, opened by a long press (or a right-click or the menu key), never a button on the row; it asks for confirmation before removing that browser's saved connection and its notification subscription; scanning a fresh QR connects it again.
 A device that refused this phone's credential (`revoked`) stays listed as a dimmed row marked 연결 해제됨, with the one line 7일 동안 쓰지 않았거나 이 기기에서 해제했어요 and 다시 연결, which opens the QR scanner, and 기기 지우기 in its long-press menu.
 The browser keeps that device's name and room but not the refused credential, opens no status check, reconnect or notification worker for it, and a link to it shows the revoked guidance without dialing; a fresh QR from the same device clears the mark.
-When a device is unreachable, the list stays dimmed and the list, detail and start sheet say `<device>의 Hide가 꺼져 있거나 잠자고 있어요 · 다시 시도 중`, with no Tailscale wording.
-The existing automatic reconnect resumes when the device answers.
+### A lost connection
+
+Most losses end by themselves in a second or two, so one is said by how long it lasts, the same on every screen (`web/src/mobile/link.ts`, read through `outOfReach` and `quietRetry` in `store.ts`).
+
+| Out of reach for | What the phone shows |
+| --- | --- |
+| up to 5 s | a small dot that breathes beside the screen's title (`LinkDot`), in the connection dot's place where the title has one; nothing else changes, and no field or button goes off |
+| 5 s | the last content dimmed under `<device>에 다시 연결하는 중`, with what needs the device off |
+| 30 s | the same under `<device>의 Hide가 꺼져 있거나 잠자고 있어요 · 다시 시도 중`, with no Tailscale wording |
+
+On a list screen the line has a place of one line's height between the head and the first row, there with or without it and as large as the text, so no row moves as it comes and goes; a line too long for the screen's width takes room only for what wraps.
+A field being written in stays open under its keyboard with its send off, and goes off with the rest only once it is left.
+The count starts at the loss, or as a computer is opened, and a retry that fails in between starts nothing over; it runs only while the page is looked at, so coming back to the app starts at the dot.
+A press that needs the device while only the dot shows says it was not sent and keeps what was written.
+A device that answers that its phones are off is said to be off at once.
+Another computer's rows on 모든 기기 follow the same steps: they stand, then dim with its name and `연결 중…` under the list, then leave with 연결 안 됨.
+
+The app opens on the last list the phone kept of the device, drawn at once at the first step: its agents, missions, pull requests, automations, bots, counts and usage, and how many other phones are connected, in the language and colour theme it last sent.
+Its own frames then change the values in place, and nothing but a list that itself changed moves a row; only a device with nothing kept shows `연결 중…` over an empty list.
+A row of it opens on the look it will have, its conversation being read or, for a connected device's agent, its terminal, and the answer fills that in under a reply already being written, whose field stays the one it was begun in, with its keyboard and caret.
+Until the device answers, that field takes several lines, as every Hide from 1.2.12 on does; only an older one's answer makes it one line.
+What the device does not send again once it has sent its first lists goes; its usage alone stays until a reading, or why there is none, comes, since a Hide that has just started does not know it yet.
+A page the address or a notification asked for waits for the device's own list, since the kept one may be from before it, and a kept list closes no notification.
+The list is kept encrypted for seven days and goes with the pairing ([What the phone keeps](../../adr/0059-mobile-companion/files-and-input.md#what-the-phone-keeps)).
+
+### Hosted devices and notifications
 
 The first hosted pairing offers the home-screen hint until dismissed, once per browser storage, and keeps the existing 알림 켜기 action, denied-permission line and Safari-tab installation line.
 Each saved device owns its own notification subscription; tapping a notification selects that device and opens its agent even when another device was last shown, on 볼 것 while the agent has a View to look at, as its 볼 것 row does.
@@ -46,6 +71,8 @@ The list, conversation, reply, quick keys, start and wake behavior is the same o
 A phone is one more device: Settings has no page of its own for phones, and Settings › Devices lists them in a group `폰` after `컴퓨터` (operator review 2026-11-23; mission-127, Doop ① ② ⑦; `web/src/settings/PhoneRows.tsx`, the rules in `web/src/mobileSettings.ts`).
 The group has nothing to turn on and no way to choose: every phone pairs with the relay's one QR, without a login, account or payment step.
 For phones, the relay link runs only while one is paired or the QR window wants a code; with neither, and no bot connection or invite that wants it ([Bot connections from another computer](../../relay-protocol/bot-connections.md)), no relay link remains and retry cannot create one.
+A phone that was let go while it was away, by `연결 해제` or the seven-day rule, is the one exception: the link waits up to seven days for it, over a restart too, so it is refused as revoked when it next opens and shows the device as 연결 해제됨 rather than 연결 안 됨 (operator decision 2026-12-22).
+That link ends as the last such phone hears it, keeps no Hide running, opens nothing for the phone, and shows nothing in Settings.
 The QR window's asking and the relay link being up are two facts: closed and opened again before the link it kept up has ended, the window gets its code on that link at once, and once that link has begun to end, from the next one, so it never stays at `연결 중…` while a link is up (`Mobile::release_relay`, `hided/tests/it/mobile_relay.rs`).
 A phone an older Hide paired through Tailscale can no longer connect: its row says `QR을 다시 찍어 주세요` in the warning colour in place of its line, with `QR 보기` in the state's place, which opens the QR window, and keeps ⋯; it counts toward no limit and leaves by the seven-day revoke or `연결 해제`.
 Each paired phone is one row drawn as every device is (`DeviceListRow`, Settings: Language, Devices and Agents): a phone icon, its name, a line under it with when it was last seen while it is away, whether notifications are on or off, and the days left before the seven-day revoke once it has been away a day, one state (`● 연결됨` or `● 연결 안 됨`), and ⋯ with `이름 바꾸기`, `연결 정보…` and, after a line, `연결 해제…`.
@@ -71,7 +98,7 @@ Each connected computer that may open this one is told once too: its window show
 ### Settings > Bots
 
 The phone shows the same [post authors](../external-connections.md#who-wrote-a-post) in a bot room, its threads and waiting messages.
-A local program's post reads `나 · Muse에서` with the source dimmed, a connection has the `외부 연결` chip, and a plain post reads `나`.
+A local program's post is the operator's bubble under `나 · Muse에서` with the source dimmed, a connection has the `외부 연결` chip, and a plain post is a bubble with no name.
 Manage connections on the computer in that bot's overview.
 
 ### Phone demo mode
@@ -83,12 +110,13 @@ The start page that lists the paired devices ends with `체험해 보기` and on
 The entry is a plain row of the page, not a hidden switch, and it is there whether or not a device is paired.
 The sample host is a socket the phone's connection opens in place of the relay's, so the store and every screen read the frames a real host sends and no screen branches on it.
 It sends the lists, a conversation per agent, 볼 것 and the content of its Views, the start sheet's catalog and a card per pull request, and answers each request the way a Mac would, a moment later.
-The list shows 내 차례, 읽을 것, 다시 볼 것 (one starred task), 작업 중 and 쉬는 중 in the core's order with a parent's children under it and 쉬는 중 folded behind `더 보기`, the first agent as the release mission's Conductor with its chip, and a working agent with its pull request's mark; an agent's detail shows its conversation, and a reply gets a sample answer in the same conversation.
+The list shows 내 차례, 읽을 것, 다시 볼 것 (one starred task), 작업 중 and 쉬는 중 in the core's order with a parent's children under it, the first agent as the release mission's Conductor with its chip, and a working agent with its pull request's mark; an agent's detail shows its conversation, and a reply gets a sample answer in the same conversation.
 The start sheet and the pull request's `맡기기` sheet add a sample row to 작업 중, which opens as a started agent's detail does; an answer to the mission's decision clears it, and `머지` takes the pull request off the list.
 볼 것 holds one HTML page, drawn in the sandboxed frame, and one image.
 An agent's 터미널 shows a sample pane in the terminal's colours: the request, the file it read and changed with the diff, the command it ran with its output, and its question or that it is still at work; the agent's own words follow the phone's language, and file names, commands and their output are code text.
 The release mission's steps wait on each other, two side by side and two not begun after them, so its page shows the rail.
 The sample agents are of a kind Hide has no adapter for, and no step names a worker, so a sample screen draws the neutral terminal mark and no vendor's name or logo (a store screenshot of the demo shows no other company's mark); the start sheet's agent word and list, which name the agents the phone can start with their marks, are the one place a product name or mark appears.
+The sample host sends no usage, so the list's head draws no usage ring: a ring is an agent product's logo.
 The sample text is the app's own and is worded in all four languages (`web/src/i18n/resources/mobileDemo.ts`), and it is worded again when the phone's language changes; pull request titles, branches and file names are code text and stay as written.
 The demo opens no WebSocket and makes no request, so it works offline once the page is loaded; a first visit on the web with no network cannot load the page, while the iOS app carries it.
 It writes no host entry, credential or notification subscription, offers no notification row, and a visit leaves only the phone's own language and theme choice, which the demo shares with the real app.

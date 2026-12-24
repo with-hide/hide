@@ -4,16 +4,16 @@ import type { MemoryDocument, MemoryRow, ProjectMemory } from "./snapshot";
 
 const row = (number: number): MemoryRow => ({
   number, title: `card ${number}`, kind: "rule", human_source_count: 0, provided_session_count: 0,
-  pull_count: 0, updated_at_unix_ms: 0, verifying: false, promotion: null,
+  pull_count: 0, updated_at_unix_ms: 0, verifying: false, promotion: null, stale: false,
 });
 
 const project = (overrides: Partial<ProjectMemory>): ProjectMemory => ({
   workspace_id: "p", unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
   rows: [1, 2, 3, 4, 5, 6, 7].map(row), questions: [], analysis: "idle", consent_required: false, usable_cards: 2, checking_card: null, check_resume_at_unix_ms: null, forgotten: null,
-  pending_action: null, expanded: null, search: null, ...overrides,
+  pending_action: null, expanded: null, search: null, preparing_hooks: false, action_failure: null, archived: [], ...overrides,
 });
 
-const DOCUMENT: MemoryDocument = { authority: "card_newer", document: "docs/TESTING.md", document_at_unix_ms: null, operator_at_unix_ms: null };
+const DOCUMENT: MemoryDocument = { authority: "card_newer", document: "docs/TESTING.md", document_at_unix_ms: null, operator_at_unix_ms: null, operator_line: null, document_sentence: null, replacement: null };
 
 describe("the Memory tab's questions", () => {
   it("asks only whether a memory or its document is right; promotions, failures and unbuilt decisions are 제안 rows", () => {
@@ -64,7 +64,7 @@ describe("the Memory tab's card list", () => {
     // A promotion's question is a row of the 제안 tab (PRD hide-ai-suggestions D-02), so its memory stays in the list.
     const promoted = project({ questions: [{ kind: "promote", number: 3, title: "card 3", human_session_count: 1, pulled_session_count: 0 }] });
     expect(memoryCards(promoted).map((card) => card.number)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    const running = project({ rows: [{ ...row(1), promotion: { state: "running", agent: null, pr_number: null, target_path: null, github_failure: null } }] });
+    const running = project({ rows: [{ ...row(1), promotion: { state: "running", agent: null, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null } }] });
     expect(memoryCards(running).map((card) => card.number)).toEqual([1]);
     const searched = project({ search: { query: "x", numbers: [6, 2, 9] } });
     expect(memoryCards(searched).map((card) => card.number)).toEqual([6, 2]);
@@ -78,7 +78,7 @@ describe("the Memory tab's card list", () => {
     expect(opened.folded).toBe(1);
     expect(visibleCards(cards, null, true).folded).toBe(0);
     // A card on its way into the repository is never folded either.
-    const moving = cards.map((card) => (card.number === 6 ? { ...card, promotion: { state: "running" as const, agent: null, pr_number: null, target_path: null, github_failure: null } } : card));
+    const moving = cards.map((card) => (card.number === 6 ? { ...card, promotion: { state: "running" as const, agent: null, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 1, pr_url: null, pr_reference: null } } : card));
     expect(visibleCards(moving, null, false).shown.map((card) => card.number)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 

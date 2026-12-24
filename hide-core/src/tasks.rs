@@ -8,6 +8,8 @@
 //! Every value is additive on the wire and none is a string enum an older
 //! reader decodes, so such a reader takes the snapshot exactly as before.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::issues::{IssueReference, IssueSnapshot, ProjectIssuesSnapshot};
@@ -23,6 +25,7 @@ pub const LOCAL: &str = "local";
 /// a card and a dependency edge can refer to it without knowing the source's
 /// own identity scheme.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "Task"))]
 pub struct TaskSnapshot {
     pub key: String,
     /// The source kind (`github`, `local`). A plain string, so a shell that
@@ -58,6 +61,7 @@ pub struct TaskSnapshot {
 
 /// GitHub's `completed` of `total` sub-issues and the sub-issues themselves.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TaskSubIssues"))]
 pub struct TaskSubIssuesSnapshot {
     pub total: u32,
     pub completed: u32,
@@ -66,6 +70,7 @@ pub struct TaskSubIssuesSnapshot {
 
 /// One sub-issue, by the key a pull request's closing reference names it with.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TaskSubIssue"))]
 pub struct TaskSubIssueSnapshot {
     pub key: String,
     pub id: Option<String>,
@@ -75,6 +80,7 @@ pub struct TaskSubIssueSnapshot {
 
 /// Another task, named by its key and by the id this task's source shows for it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TaskRef"))]
 pub struct TaskRefSnapshot {
     pub key: String,
     pub id: Option<String>,
@@ -82,6 +88,7 @@ pub struct TaskRefSnapshot {
 
 /// Where a project's tasks come from and how the last read went.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TaskSource"))]
 pub struct TaskSourceSnapshot {
     pub kind: String,
     /// What the operator calls the source (`GitHub`, `Local`).
@@ -125,6 +132,7 @@ pub struct TaskDetail {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueLabel"))]
 pub struct TaskLabel {
     pub name: String,
     /// The source's colour as six hex digits, absent when it gave none.
@@ -145,6 +153,7 @@ impl TaskLabel {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueComment"))]
 pub struct TaskComment {
     pub author: Option<String>,
     pub created_at_unix_ms: Option<u64>,
@@ -172,6 +181,7 @@ pub fn capped_comment(body: &str) -> String {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ProjectTasks"))]
 pub struct ProjectTasksSnapshot {
     /// Absent only for a device's project, whose issues this Mac does not read.
     pub source: Option<TaskSourceSnapshot>,

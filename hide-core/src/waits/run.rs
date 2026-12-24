@@ -5,6 +5,8 @@
 //! (`hide_node_link::protocol::Call::RunLine`); when and how often is the
 //! core's (`runtime/wait_runs.rs`).
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use hide_node_link::run::RUN_LINE_MAX_BYTES;
@@ -48,6 +50,7 @@ pub const RUN_FORM: &str = "one line of at most 4 KiB, with \"every\" from 10s t
 /// run ends the next starts, and how long one run may take before it is
 /// ended with everything it started.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RunAsk {
     pub command: String,
@@ -77,6 +80,14 @@ impl RunAsk {
                 MAX_TIMEOUT_SECS,
             )?,
         })
+    }
+
+    /// Whether it is one [`Self::read`] would make: one line of at most
+    /// 4 KiB, its spans within their bounds.
+    pub fn valid(&self) -> bool {
+        hide_node_link::run::valid_line(&self.command)
+            && (MIN_EVERY_SECS..=MAX_EVERY_SECS).contains(&self.every_secs)
+            && (MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&self.timeout_secs)
     }
 
     /// The ask in words, its command on one short line (operator decision
@@ -141,9 +152,9 @@ pub fn span_words(secs: u32) -> String {
     }
 }
 
-/// How a wait's last run ended, as its screens show it
-/// (`contracts/snapshot-wire-enums.json`: `wait_run_ended`).
+/// How a wait's last run ended, as its screens show it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "ended", rename_all = "snake_case")]
 pub enum RunResult {
     /// The command exited, with its code; none when a signal ended it.
@@ -184,6 +195,7 @@ impl RunResult {
 /// A wait's last run, which the screens show where its target is named:
 /// when it ended and how. Memory only (`runtime/wait_runs.rs`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RunSeen {
     pub at_unix_ms: u64,
     #[serde(flatten)]

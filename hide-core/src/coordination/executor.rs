@@ -7,6 +7,7 @@ use crate::delivery::{
     worker::{Authority, Client, Effect},
 };
 use crate::engine::{Engine, EngineError, Wait};
+use crate::recover::{lock, try_lock};
 use crate::runtime::delivery::CoordinationContext;
 use crate::session_sync::ProjectedAgent;
 use hide_node_link::protocol::StartForm;
@@ -61,14 +62,13 @@ pub(super) struct StartLine {
 
 impl StartLine {
     pub(super) fn take() -> Result<Self, String> {
-        SPAWN
-            .try_lock()
+        try_lock(&SPAWN)
             .map(|line| Self {
                 _line: line,
                 core: None,
                 machine: None,
             })
-            .map_err(|_| SPAWN_BUSY.to_owned())
+            .ok_or_else(|| SPAWN_BUSY.to_owned())
     }
 
     /// Names the run's start `spawn`, whose agent runs on `machine`.
@@ -88,9 +88,8 @@ impl StartLine {
     /// but its own (the start line is only ever tried, never waited for);
     /// `released` names the machine of the run that let the line go.
     fn moved(&self, released: Option<&str>) {
-        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade)
-            && let Ok(mut core) = core.lock()
-        {
+        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade) {
+            let mut core = lock(&core);
             core.start_line_moved(released);
         }
     }
@@ -105,9 +104,7 @@ impl Drop for StartLine {
 }
 
 fn running_slot() -> std::sync::MutexGuard<'static, Option<String>> {
-    RUNNING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&RUNNING)
 }
 
 /// Holds the start line naming `spawn`, as a run that reserved it does,
@@ -139,10 +136,9 @@ const FIRST_TURN: &str = "first_turn";
 const UNREAD: &str = "unread";
 
 /// Waits until no start holds this machine's start line, each holding it
-/// for the seconds a start takes. False for a line a panicked start
-/// poisoned, which refuses every start, so a caller does not wait on it.
-pub(crate) fn wait_for_spawn_line() -> bool {
-    SPAWN.lock().is_ok()
+/// for the seconds a start takes.
+pub(crate) fn wait_for_spawn_line() {
+    drop(lock(&SPAWN));
 }
 
 /// The refusal for a spawn whose machine already runs the most pane holders
@@ -216,13 +212,8 @@ thread_local! {
 #[cfg(test)]
 pub(crate) static SPAWN_TURN: Mutex<()> = Mutex::new(());
 fn state(client: &Client) -> Result<Arc<crate::delivery::ledger::Ledger>, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .delivery_state()
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime).delivery_state()
 }
 /// The ledger with the registrations Hide holds asleep, read under one
 /// hold of the runtime's lock so the two agree.
@@ -236,7 +227,7 @@ pub(super) fn registrations(
     String,
 > {
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let runtime = lock(&runtime);
     let ledger = runtime.delivery_state()?;
     let sleeping = runtime.registration_facts(&ledger.agents);
     Ok((ledger, sleeping))
@@ -248,7 +239,7 @@ pub(super) fn registrations(
 /// engine; the facts are copied under the runtime's lock and joined after.
 fn show(client: &Client, actor: &Actor, key: &str) -> Result<Value, String> {
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let runtime = lock(&runtime);
     let shown = Shown::read(&runtime, actor, key)?;
     drop(runtime);
     Ok(shown.answer(actor.pane_reader()))
@@ -352,7 +343,7 @@ fn incomplete_spawn(client: &Client, actor: &Actor, command: &Command, code: Str
     }
     let (bare, cause) = (bare.to_owned(), cause.map(str::to_owned));
     let Some((ledger, node)) = client.runtime.upgrade().and_then(|runtime| {
-        let runtime = runtime.lock().ok()?;
+        let runtime = lock(&runtime);
         Some((
             runtime.delivery_state().ok()?,
             runtime.node().as_str().to_owned(),
@@ -439,24 +430,15 @@ fn hold_start(
     device: &str,
     request: crate::launch::Request,
 ) -> Result<crate::launch::Request, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime)
         .hold_profile_start(device, request)
         .map_err(|refusal| super::refusal(refusal.code, &refusal.detail))
 }
 
 pub(super) fn context(client: &Client, device: &str) -> Result<CoordinationContext, String> {
-    client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .coordination_context(device)
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    lock(&runtime).coordination_context(device)
 }
 fn agents(engine: &dyn Engine) -> Result<Vec<ProjectedAgent>, String> {
     agents_with_timeout(engine, Duration::from_secs(2))
@@ -690,12 +672,7 @@ fn hook_heard(client: &Client, device: &str, pane: &str) -> &'static str {
     client
         .runtime
         .upgrade()
-        .and_then(|runtime| {
-            runtime
-                .lock()
-                .ok()
-                .map(|runtime| runtime.hook_heard(device, pane).code())
-        })
+        .map(|runtime| lock(&runtime).hook_heard(device, pane).code())
         .unwrap_or("unknown")
 }
 
@@ -919,6 +896,7 @@ pub(crate) fn registration(
         project,
         actor: native.actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: native.terminal_id,
         forked: false,
         successor: None,
@@ -1107,15 +1085,14 @@ fn adopt(
 ) -> Result<Value, String> {
     let facts = {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-        let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let runtime = lock(&runtime);
         runtime.adopt_facts(actor, &authority.context, &id)?
     };
     let heir = if facts.already_registered {
         None
-    } else if let Some(record) = facts.caller_record {
-        Some(Box::new(record))
     } else {
-        // Avoid querying the engine on clear eligibility refusals.
+        // Avoid querying the engine on clear eligibility refusals; fallback
+        // covers calls made before session sync has observed the caller's session.
         let ledger = state(client)?;
         super::check_adopt(&ledger, actor, &id, facts.mission_role, facts.same_project)?;
         Some(Box::new(build_own_record(
@@ -1154,9 +1131,8 @@ fn adopt(
         }
     }
     // The adopt is made: a runtime that is gone has no session to read again.
-    if let Some(runtime) = client.runtime.upgrade()
-        && let Ok(mut runtime) = runtime.lock()
-    {
+    if let Some(runtime) = client.runtime.upgrade() {
+        let mut runtime = lock(&runtime);
         runtime.read_machine_again(&record.machine);
     }
     Ok(view(record, &ledger, &sleeping, actor.pane_reader()))
@@ -1234,18 +1210,13 @@ fn own_registration(
         .ok_or_else(|| "parent_unavailable".into())
 }
 
-/// Registers a code-owned identity, a Factory's or Hide's own, as the
-/// parent or origin of the agents it starts (D-14); converges on the
-/// existing record.
-pub(crate) fn register_code_owned(
-    client: &Client,
-    authority: &Authority,
-    actor: &Actor,
-) -> Result<String, String> {
+/// The registration record for a code-owned identity (`Actor::code_owned`),
+/// shared by `register_code_owned` and local Hide Bot thread letters.
+pub(crate) fn code_owned_record(actor: &Actor, caller: &str) -> Result<AgentRecord, String> {
     if !actor.code_owned() {
         return Err("reserved_name".into());
     }
-    let record = AgentRecord {
+    Ok(AgentRecord {
         id: String::new(),
         name: Some(actor.name.clone()),
         machine: actor.device_id.clone(),
@@ -1256,7 +1227,7 @@ pub(crate) fn register_code_owned(
         // connection id and its address (`Actor::core_caller`), which stay
         // whatever the agent or its machine is called later.
         session: match actor.core_address() {
-            Some(_) => authority.caller.clone(),
+            Some(_) => caller.to_owned(),
             // Actor::operator binds its session to its stable screen id.
             None if actor.operator_owned() => actor.pane_id.clone(),
             None => actor.name.clone(),
@@ -1268,13 +1239,25 @@ pub(crate) fn register_code_owned(
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
         end: None,
         said_at: None,
         child_turn: None,
-    };
+    })
+}
+
+/// Registers a code-owned identity, a Factory's or Hide's own, as the
+/// parent or origin of the agents it starts (D-14); converges on the
+/// existing record.
+pub(crate) fn register_code_owned(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+) -> Result<String, String> {
+    let record = code_owned_record(actor, &authority.caller)?;
     let registered = mutate(
         client,
         authority,
@@ -1392,7 +1375,7 @@ fn check_target(
     use hide_node_link::{cleanup::RepositoryDirs, protocol::Call};
     let (link, engine) = {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-        let mut runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let mut runtime = lock(&runtime);
         runtime.spawn_target(&actor.device_id, device)?
     };
     // A node that did not answer says nothing about the repository or the
@@ -1490,27 +1473,27 @@ fn mission_folder(
     else {
         return Err("repository_unavailable".into());
     };
-    // PathFacts identifies the main worktree, not which clone occupies
-    // that path now. Read the current origin before using any previous id.
-    let worktrees: Option<hide_node_link::worktrees::RepositoryWorktrees> =
-        serde_json::from_value(read(Call::Worktrees {
-            path: main.clone(),
-            bases: Default::default(),
-            base_override: None,
-            remote_default: None,
-            reuse_unchanged: false,
-        })?)
-        .map_err(|_| "repository_unavailable")?;
-    let origin = worktrees
-        .and_then(|facts| facts.origin_url)
-        .map(|url| hide_node_link::catalog::without_credentials(&url));
-    let known = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .read_spawn_folder(device, &main, origin);
+    // The origin as the config names it now, before any earlier id is used:
+    // another clone may occupy that path since. A node older than
+    // `PathFacts::origins` says it only with the repository's worktrees.
+    let origin = match facts.origins.get(&main) {
+        Some(origin) => origin.clone(),
+        None => serde_json::from_value::<Option<hide_node_link::worktrees::RepositoryWorktrees>>(
+            read(Call::Worktrees {
+                path: main.clone(),
+                bases: Default::default(),
+                base_override: None,
+                remote_default: None,
+                reuse_unchanged: true,
+                remeasure: Vec::new(),
+            })?,
+        )
+        .map_err(|_| "repository_unavailable")?
+        .and_then(|facts| facts.origin_url),
+    }
+    .map(|url| hide_node_link::catalog::without_credentials(&url));
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    let known = lock(&runtime).read_spawn_folder(device, &main, origin);
     expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
 }
 
@@ -1564,7 +1547,7 @@ fn check_hook(
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
     let started = Instant::now();
     let (mut asked, mut reading) = {
-        let mut locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let mut locked = lock(&runtime);
         match locked.start_hook(machine, kind, profile) {
             StartHook::Ready if !locked.start_read_wanted(machine) => {
                 return locked
@@ -1579,7 +1562,7 @@ fn check_hook(
     let deadline = started + super::HOOK_PASS_WAIT;
     loop {
         {
-            let mut locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+            let mut locked = lock(&runtime);
             if locked.start_pass_answered(machine, asked) {
                 if !reading {
                     return locked
@@ -1872,7 +1855,7 @@ fn spawn(
         Some((**request).clone())
     } else {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-        let locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let locked = lock(&runtime);
         Some(locked.spawn_request(actor, machine.as_deref(), kind, profile.as_deref(), repo)?)
     };
     let mut hook_proof = None;
@@ -1992,6 +1975,12 @@ fn spawn(
         }
     })?;
     let agent = agent.expect("an incomplete spawn has a launch choice");
+    let codex_daemon = crate::codex_launch::refresh_on_machine(
+        &client.runtime,
+        &child_device,
+        agent.kind(),
+        codex_daemon,
+    );
     // The start holds its profile from here, so a removal planned
     // meanwhile is refused, and one under way refuses it (B27).
     let agent = hold_start(client, &child_device, agent.with_choice(&reserved.launch))?;
@@ -2733,17 +2722,14 @@ fn spawn(
             } else {
                 crate::address::scoped_pane_id(&child_device, pane)
             };
-            runtime
-                .lock()
-                .map_err(|_| "delivery_unavailable")?
-                .record_pane_launch(
-                    &pane_id,
-                    kind,
-                    name,
-                    &reserved.launch,
-                    reserved.started_profile.as_ref(),
-                    None,
-                );
+            lock(&runtime).record_pane_launch(
+                &pane_id,
+                kind,
+                name,
+                &reserved.launch,
+                reserved.started_profile.as_ref(),
+                None,
+            );
         }
         let native = match wait_native_identity(engine.as_ref(), pane, Some(name), kind, answer_by)
         {
@@ -2943,10 +2929,7 @@ fn beside_target(
     // the terminal menu's Split right is (`Runtime::split_right_floor`); a
     // local caller's turn judges it again (`beside_pane`).
     if let Some(runtime) = client.runtime.upgrade()
-        && let Err(refusal) = runtime
-            .lock()
-            .map_err(|_| "delivery_unavailable")?
-            .split_right_floor(&actor.pane_id)
+        && let Err(refusal) = lock(&runtime).split_right_floor(&actor.pane_id)
     {
         return Err(refused(
             &crate::runtime::BesideRefusal::Floor(refusal).code("beside_"),
@@ -3281,10 +3264,7 @@ pub(crate) fn link_fork(
     name: &str,
 ) -> Result<(), String> {
     let runtime = context.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let (client, authority, actor) = runtime
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .coordination_fork_context(source)?;
+    let (client, authority, actor) = lock(&runtime).coordination_fork_context(source)?;
     let CoordinationContext {
         engine,
         host_scope,
@@ -3359,13 +3339,8 @@ fn own_automation_folder(client: &Client, task: Option<&super::SpawnTask>) -> Re
     else {
         return Ok(false);
     };
-    Ok(client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .automation_in_own_folder(id))
+    let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+    Ok(lock(&runtime).automation_in_own_folder(id))
 }
 
 /// Whether the existing worktree `existing` of `repo` is one this spawn
@@ -3433,6 +3408,24 @@ fn overridden_later(kind: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A start that panics lets the start line go: the next start takes it,
+    /// and whoever waits for the line is answered.
+    #[test]
+    fn a_start_after_one_that_panicked_takes_the_line() {
+        let _turn = crate::recover::lock(&super::SPAWN_TURN);
+        let ended = std::thread::spawn(|| {
+            let _line = super::hold_start_line("spawn-1");
+            panic!("a start panics");
+        })
+        .join();
+        assert!(ended.is_err());
+        assert_eq!(super::running(), None);
+        let line = super::StartLine::take();
+        assert!(line.is_ok(), "the line is free again");
+        drop(line);
+        super::wait_for_spawn_line();
+    }
+
     /// A node's worker on a device starts only in a folder whose repository
     /// Hide read there with the id of its node's repository; one with
     /// another id or whose read failed is refused, and one not read yet is
@@ -4038,6 +4031,7 @@ mod tests {
                         origin: None,
                         project: None,
                         ended: false,
+                        ended_explicitly: false,
                         terminal_id: None,
                         forked: false,
                         successor: None,
@@ -4277,6 +4271,7 @@ mod tests {
                 origin: None,
                 project: None,
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,
@@ -4394,6 +4389,7 @@ mod tests {
                 project: Some("/fixture/topic".into()),
                 actor: child_actor.clone(),
                 ended: false,
+                ended_explicitly: false,
                 terminal_id: None,
                 forked: false,
                 successor: None,

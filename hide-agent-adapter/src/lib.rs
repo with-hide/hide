@@ -7,6 +7,7 @@
 //! normalization buffer or cache. The one exception is
 //! `definition::builtins`, which compiles the built-in files' screen rules
 //! once, on first use, behind a `LazyLock`, and keeps them for the process.
+use schemars::JsonSchema;
 
 pub mod account;
 pub use account::{
@@ -295,6 +296,12 @@ impl SessionFormat {
     /// so draws none, whatever its records hold.
     pub fn reports_background_ends(self) -> bool {
         definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.background_ends)
+    }
+    /// Whether Hide can know all the work the agent runs in the background,
+    /// so records that name none running prove that nothing runs: the agent
+    /// definition file's `[session] background_known`.
+    pub fn knows_background(self) -> bool {
+        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.background_known)
     }
     /// Whether Hide's integration reports the agent's session as its session
     /// file's path rather than the id its resume names: Pi 1.0.4 and omp
@@ -1120,8 +1127,11 @@ const fn start_kinds() -> [&'static str; start_count()] {
 
 pub const START_KINDS: [&str; start_count()] = start_kinds();
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "KitFeatureId")]
 pub enum Feature {
     Skill,
     Guidance,

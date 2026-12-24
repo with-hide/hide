@@ -12,8 +12,11 @@
 use std::path::Path;
 
 use hide_shell::Syntax;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::adapter::AdapterId;
 
 /// What a permission request asks to run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -41,7 +44,8 @@ pub enum Action {
 
 /// One answer the request offers, as the agent offers it: its id, its kind
 /// and its own name ("Yes, and don't ask again for git commands").
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DeskOption")]
 pub struct Choice {
     pub id: String,
     pub kind: ChoiceKind,
@@ -49,7 +53,9 @@ pub struct Choice {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// The kind of an answer; `other` is one this build has no name for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DeskOptionKind")]
 #[serde(rename_all = "snake_case")]
 pub enum ChoiceKind {
     AllowOnce,
@@ -94,6 +100,12 @@ pub struct Request {
     /// The agent's options, in its order, at most [`MAX_OPTIONS`].
     pub choices: Vec<Choice>,
     pub action: Action,
+    /// The command came as one text, which an adapter may have cut
+    /// ([`Request::run_by`]), and not as the words the agent starts.
+    as_text: bool,
+    /// The command is not known to be what the agent's shell would run
+    /// ([`Request::run_by`]), so Hide never answers it itself.
+    unread: bool,
 }
 
 /// What the operator sees on an approval card: the whole command (or the
@@ -105,7 +117,8 @@ pub struct Card {
     pub command: String,
     pub folder: Option<String>,
     pub reason: Option<String>,
-    /// The command lines the line's `hide wait run` would have Hide run in
+    /// The command lines the line's `hide wait run`, or the check command
+    /// of its `hide automation add|edit --wait-run`, would have Hide run in
     /// `folder`, each whole ([`hide_runs`]); empty for any other line.
     pub runs: Vec<String>,
     /// The command lines the plan a `hide mission plan` reads would have
@@ -217,7 +230,10 @@ const PLAN_FILE_MAX_BYTES: u64 = 1024 * 1024;
 /// What a line's `hide` commands would have Hide run ([`hide_runs`]).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Runs {
-    /// A `hide wait run`'s command, run in the line's folder.
+    /// A `hide wait run`'s command, run in the line's folder, and a bot
+    /// automation's check command (`--wait-run`), run in the folder its
+    /// thread works in, which is the line's own unless the line names
+    /// `--repo`.
     pub here: Vec<String>,
     /// A plan's run waits, run in the mission's checkout.
     pub mission: Vec<String>,
@@ -244,15 +260,27 @@ pub enum RunsUnread {
 
 /// The command lines a line's `hide` commands would have Hide run on the
 /// machine (operator decisions D2 and D3, mission-151): the command of each
-/// `hide wait run "<command>"`, and the `run` of each waiting node of a plan
+/// `hide wait run "<command>"`, the check command of each `hide automation
+/// add|edit --wait-run "<command>"` (round-3 decision 5, mission-169), and
+/// the `run` of each waiting node of a plan
 /// `hide mission plan` reads from its `--inline` text or its `--file`, a
 /// path read from `folder` (the line's own). Each command is whole, as
 /// written. A plan that cannot be read or parsed is [`RunsUnread::Plan`],
 /// which a card asks, never answers. On Windows the line is read in both
 /// shells' syntax, as [`hide_line`] reads it.
 pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Runs, RunsUnread> {
+    hide_runs_in(line, folder, place, Syntax::ON_THIS_SYSTEM)
+}
+
+/// [`hide_runs`] read in each of `syntaxes`, as [`hide_line_in`] reads a line.
+fn hide_runs_in(
+    line: &str,
+    folder: &str,
+    place: &Place<'_>,
+    syntaxes: &[Syntax],
+) -> Result<Runs, RunsUnread> {
     let mut runs = Runs::default();
-    for syntax in Syntax::ON_THIS_SYSTEM {
+    for syntax in syntaxes {
         for words in hide_shell::shell_line(line, *syntax).commands {
             let Some((program, rest)) = words.split_first() else {
                 continue;
@@ -294,6 +322,17 @@ fn command_runs(rest: &[String], folder: &str) -> Result<Runs, RunsUnread> {
             }
             Ok(Runs::default())
         }
+        // A bot automation's check command: every word after a
+        // `--wait-run`, so a `--wait-run` that is another option's value
+        // only asks more, never less.
+        ["automation", "add" | "edit", args @ ..] => Ok(Runs {
+            here: args
+                .windows(2)
+                .filter(|pair| pair[0] == "--wait-run")
+                .map(|pair| pair[1].to_owned())
+                .collect(),
+            mission: Vec::new(),
+        }),
         ["mission", "plan", args @ ..] => {
             let mut plans = Vec::new();
             let mut at = 0;
@@ -474,7 +513,89 @@ pub fn read_request(params: &Value, announced: Option<&Value>) -> Request {
         tool_call_id,
         choices,
         action,
+        as_text: field(&call, announced, "rawInput")
+            .and_then(|raw| raw.get("command"))
+            .is_some_and(Value::is_string),
+        unread: false,
     }
+}
+
+impl Request {
+    /// The request with its command as the shell of `adapter`'s agent reads
+    /// it, for an agent whose adapter asks in a text cut from the words the
+    /// agent starts ([`AdapterId::cuts_its_shell`]); any other as it came. A
+    /// text no script reads back to ([`script_of`]) stays as asked, and is
+    /// the operator's.
+    pub fn run_by(mut self, adapter: AdapterId) -> Self {
+        if self.as_text
+            && adapter.cuts_its_shell()
+            && let Action::Command { command, .. } = &mut self.action
+        {
+            match script_of(command) {
+                Some(script) => *command = script,
+                None => self.unread = true,
+            }
+        }
+        self
+    }
+
+    /// The card, and whether Hide answers it itself ([`ask`]).
+    pub fn ask(&self, place: &Place<'_>) -> (Card, bool) {
+        let (card, answered) = ask(&self.action, place);
+        (card, answered && !self.unread)
+    }
+}
+
+/// The script behind the text codex-acp asks with. Codex starts `[shell,
+/// flag, script]` and names it as one POSIX line, joined by `shlex` on every
+/// system; codex-acp 2.5.0 cuts `/bin/zsh -lc` (`bash` and `sh` alike) and
+/// then one outer pair of single quotes, and passes a line that starts with
+/// any other path whole. So the text is the script itself, the script as
+/// one quoted word, or the whole line, and each reading counts only when
+/// the script joins back to this very text. A cut that took its two quotes
+/// from two pieces is not read: undoing it would put quotes around the
+/// text, and a script sent as it is could then hide a second command inside
+/// them. One layer comes off, since the script is what that shell reads. A
+/// shell the text still names is believed only where the system holds it
+/// ([`hide_platform::host::is_system_shell`]), since the model may name the
+/// shell.
+fn script_of(asked: &str) -> Option<String> {
+    let itself = shlex::try_quote(asked)
+        .is_ok_and(|quoted| *quoted == *asked || *quoted == *format!("'{asked}'"))
+        .then(|| asked.to_owned());
+    let quoted = shlex::split(asked)
+        .and_then(|words| <[String; 1]>::try_from(words).ok())
+        .map(|[script]| script)
+        .filter(|script| shlex::try_quote(script).is_ok_and(|quoted| *quoted == *asked));
+    let mut scripts: Vec<String> = [itself, quoted, whole_line(asked)]
+        .into_iter()
+        .flatten()
+        .collect();
+    scripts.sort();
+    scripts.dedup();
+    <[String; 1]>::try_from(scripts).ok().map(|[script]| script)
+}
+
+/// The script of a line that still names its shell, which codex-acp leaves
+/// on for every path outside `/bin`.
+fn whole_line(asked: &str) -> Option<String> {
+    let words = shlex::split(asked)?;
+    let [shell, flags @ .., script] = words.as_slice() else {
+        return None;
+    };
+    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let known = match Syntax::of_program(shell)? {
+        Syntax::Posix => matches!(flags.as_slice(), ["-lc" | "-c"]),
+        Syntax::PowerShell => {
+            matches!(flags.as_slice(), ["-Command"] | ["-NoProfile", "-Command"])
+        }
+    };
+    let joined = shlex::try_join(words.iter().map(String::as_str)).ok()?;
+    (known
+        && !shell.starts_with("/bin/")
+        && hide_platform::host::is_system_shell(shell)
+        && joined == asked)
+        .then(|| script.clone())
 }
 
 fn text(value: Option<&Value>) -> Option<String> {

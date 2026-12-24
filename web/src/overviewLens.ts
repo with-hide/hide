@@ -6,7 +6,7 @@ import type { TFunction } from "i18next";
 import { formatRelativeTime } from "./i18n/format";
 import type { InterfaceLanguage } from "./i18n/locale";
 import { stageOf, type BoardProject } from "./projectBoard";
-import type { AgentRow, Checkout, Task, Workspace } from "./snapshot";
+import type { AgentRow, Bucket, Checkout, Task, Workspace } from "./snapshot";
 
 // --- agents ------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ import type { AgentRow, Checkout, Task, Workspace } from "./snapshot";
  * finished and not looked at), working, waiting on its children, or resting.
  * The graph's status chips and the Agents tile read this one order.
  */
-export type AgentBucket = "turn" | "working" | "delegating" | "resting";
+export type AgentBucket = Bucket;
 
 export function bucketOf(agent: AgentRow): AgentBucket {
   return agent.state.bucket;

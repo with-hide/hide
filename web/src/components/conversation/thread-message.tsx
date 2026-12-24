@@ -3,11 +3,10 @@
 // and time over the message, and a writer's messages minutes apart grouped under one head. What fills a message (words,
 // gray lines, cards, letter bands) is the conversation's own parts; the caller picks the face and the name.
 
-import { useState, type ReactNode } from "react";
+import { createContext, useState, type ReactNode } from "react";
 import { groupsWith } from "../../deskThreads";
 import { cn } from "../../lib/utils";
-import { useInterfaceTranslation } from "../../i18n/translator";
-import { DayClock, ThreadClock } from "../desk/thread-clock";
+import { ThreadClock } from "../desk/thread-clock";
 
 /**
  * Who writes a row and when: `key` tells writers apart (`me`, a bot, an agent); a row with no time of its own is null.
@@ -66,6 +65,13 @@ export function messageGroups<R, W extends MessageWriter = MessageWriter>(rows: 
  */
 export const JOINED_ROOM = "pt-sm";
 
+/**
+ * A message's own column that shrinks to what it holds (the operator's words and files, an approval's command): each
+ * part is held to the column's width, so a part kept to one line (a quote's head, a file's name) is cut there rather
+ * than widening the message past its conversation, which would then scroll sideways (operator report 2026-12-18).
+ */
+export const MESSAGE_COLUMN = "flex min-w-0 flex-col items-start *:max-w-full";
+
 function minute(at: number): number {
   return Math.floor(at / 60_000);
 }
@@ -97,23 +103,25 @@ const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--sp
 const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
 
 /**
- * The small ask window's head row (Doop 리디자인 ②): the bot's small face, its name and when it answered on one caption line
- * over its words, `방금` while the answer is being written, no time where the row has none of its own (a notice, a card), and no column beside them. The operator's own message has no head: it
- * is a bubble at the right (`DeskUserMessage`).
+ * The side of the message the lines of the threads started from it stand on (`ThreadLines`): the left of the words, and the
+ * right under the operator's bubble, with no title or branch (Doop frame 23 section 3, A), which `ThreadMessage` `mine` provides.
  */
-function WindowHead({ face, name, at, live }: { face: ReactNode; name: ReactNode; at: number | null; live: boolean }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <div className="flex min-w-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] text-caption" data-desk-message-head="true">
-      {face}
-      <b className="min-w-0 truncate font-semibold text-foreground">{name}</b>
-      {live ? <span className="shrink-0 text-muted-foreground">{t("common.now")}</span> : at !== null ? <DayClock at={at} /> : null}
-    </div>
-  );
-}
+export const MessageSide = createContext<"left" | "right">("left");
 
 /**
- * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
+ * The operator's own message in a bot's conversation, its thread and on the phone (Doop 16, `MineBubble`): no face, name or
+ * time, its words a bubble at the right (`DeskUserMessage`), held to 72% of the conversation's width (`MINE_WIDTH`) so it
+ * never reaches the left edge where the bot's messages stand, and the lines of the threads started from it hanging under it
+ * at the right, as wide as they need.
+ */
+const MINE = "flex min-w-0 flex-col items-end px-lg";
+
+/** How wide the operator's words and files may grow in `MINE`; the lines under them take what they need. */
+export const MINE_WIDTH = "max-w-[72%]";
+
+/**
+ * A message: `face` in the face column, then `name` and `at` over `children`; `mine`, the operator's own, a bubble at the
+ * right with neither (`MINE`). `grouped`, it joins the message before it:
  * no face or head, `room` above it inside the message (the joined room, a turn's part gap, none along a run's rail), so
  * the message lights unbroken, and its time in the face column on hover only when `timed`. `lit`, the pointer is
  * somewhere in its message (`useMessageHover`), which `onHover` tells. `ends`, the next row does not join it, so the message keeps its room below:
@@ -121,7 +129,7 @@ function WindowHead({ face, name, at, live }: { face: ReactNode; name: ReactNode
  * 2026-12-04, "스레드에서도 간격이 살짝 더"). `tools` stand over its top right on hover; a hovered message lights, at half a
  * row's hover (`--message-hover`), since it lights many lines at once.
  */
-export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, size, live = false, children, ...data }: {
+export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, size, mine = false, children, ...data }: {
   face: ReactNode;
   /** The writer's name, or the chip that goes to it (another session's). */
   name: ReactNode;
@@ -135,18 +143,37 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   tools?: ReactNode;
   /**
    * `phone`: the face beside the name on the head row, both a step larger, and no face column, the words from the screen's inset
-   * (`PHONE_MESSAGE`). `window`: the small ask window's (`WindowHead`); a message given no `face` is the operator's, at the right.
+   * (`PHONE_MESSAGE`). `window`: the small ask window's, the bot's small face beside its words; a message given no `face` is the operator's, at the right.
    */
   size?: "phone" | "window";
-  /** It is the answer being written (the small ask window's head says `방금`). */
-  live?: boolean;
+  /**
+   * The operator's own message, outside the small ask window, which draws its own at the right: a bubble with no face or time,
+   * and no name unless `name` says where it came from (`나 · Muse에서`), a caption over it.
+   */
+  mine?: boolean;
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
   if (size === "window") {
+    // The small ask window's (Doop `Hide & Peek 최종 UI`, 02): the operator's message a bubble at the right with no head
+    // (`DeskUserMessage`), an answer the bot's small face beside its words with no name or time, the face's column kept
+    // empty by the answer's later parts so their words line up.
+    if (face === null) return <div className="flex min-w-0 flex-col items-end gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]" data-desk-message-grouped={grouped ? "true" : undefined} {...data}>{children}</div>;
     return (
-      <div className={cn("flex min-w-0 flex-col gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", face === null && "items-end")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
-        {face === null || grouped ? null : <WindowHead face={face} name={name} at={at} live={live} />}
-        {children}
+      <div className="flex min-w-0 gap-sm" data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
+        <span className="flex w-(--size-icon-lg) shrink-0 items-start pt-xxs" data-message-face="column">{grouped ? null : face}</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">{children}</div>
+      </div>
+    );
+  }
+  if (mine) {
+    // Its hover tools stand in its own room above the bubble, the tools' height, so they never cover what the message
+    // before it ends with, such as the right end of the lines under my last bubble (operator, mission-168 fix-2 A); with
+    // no tools (the phone) the room is a message's.
+    return (
+      <div className={cn("group/message relative", MINE, tools ? "pt-(--size-control)" : grouped ? room : "pt-sm", ends && "pb-sm")} onPointerEnter={onHover ? () => onHover(true) : undefined} onPointerLeave={onHover ? () => onHover(false) : undefined} data-desk-message-grouped={grouped ? "true" : undefined} data-desk-message-mine="true" {...data}>
+        {grouped || name === null ? null : <span className="max-w-full truncate pb-xxs text-caption text-muted-foreground" data-desk-message-head="true">{name}</span>}
+        <MessageSide.Provider value="right">{children}</MessageSide.Provider>
+        {tools}
       </div>
     );
   }

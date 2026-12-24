@@ -417,7 +417,7 @@ const HELD_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_millis
 
 /// Runs `rename`, which gives `to` another file, and runs it again while
 /// Windows refuses it because another program (an antivirus, a search
-/// indexer, a backup) holds `to` or the file taking its name open without
+/// indexer, a backup) holds `to` or what takes its name open without
 /// delete sharing, within [`HELD_TRIES`] and [`HELD_WAIT`], pausing 1 ms and
 /// then twice as long each time, up to [`HELD_LONGEST_PAUSE`]. A reader that
 /// opened the file with `std::fs::File::open` shares delete and never causes
@@ -425,13 +425,13 @@ const HELD_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_millis
 /// for Windows does not. Elsewhere a held file never refuses a rename and
 /// this runs `rename` once.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-fn while_held(to: &Path, mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+fn while_held<T>(to: &Path, mut rename: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let started = std::time::Instant::now();
     let mut pause = std::time::Duration::from_millis(1);
     let mut tries = 1;
     loop {
         let error = match rename() {
-            Ok(()) => return Ok(()),
+            Ok(done) => return Ok(done),
             Err(error) => error,
         };
         if !held(&error)
@@ -445,6 +445,14 @@ fn while_held(to: &Path, mut rename: impl FnMut() -> io::Result<()>) -> io::Resu
         pause = (pause * 2).min(HELD_LONGEST_PAUSE);
         tries += 1;
     }
+}
+
+/// Opens the file at `path` to read it, waiting as a replacement does
+/// ([`while_held`]) while another program on Windows holds it without read
+/// sharing, so a scan passing as Hide starts is not taken for a file that
+/// cannot be read.
+pub fn open_when_free(path: &Path) -> io::Result<fs::File> {
+    while_held(path, || fs::File::open(path))
 }
 
 /// Whether Windows refused a rename for a file another process holds open:
@@ -577,6 +585,30 @@ pub fn replace_program(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Removes the program `to`, also while a process runs it: Windows refuses
+/// to delete a running program's image but lets it be renamed, so it is then
+/// renamed aside as [`replace_program`] does, and [`remove_set_aside`]
+/// removes it once its process has ended. Either way `to` names nothing
+/// after an `Ok`. An absent `to` is `NotFound`.
+pub fn remove_program(to: &Path) -> io::Result<()> {
+    let refused = match fs::remove_file(to) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    let running =
+        refused.kind() == io::ErrorKind::PermissionDenied || refused.raw_os_error() == Some(32);
+    if !cfg!(windows) || !running || !to.is_file() {
+        return Err(refused);
+    }
+    let name = to
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    fs::rename(
+        to,
+        to.with_file_name(super::temporary_name(name, SET_ASIDE)),
+    )
+}
+
 /// Removes every copy of the program `to` that [`replace_program`] set aside
 /// and no process runs any longer; a copy still running stays for a later
 /// call. Answers how many stay.
@@ -621,7 +653,8 @@ fn sync_path_parent(folder: &Path) {
 /// that cannot is `ErrorKind::Unsupported`, and nothing changed.
 ///
 /// On Windows the swap is a replace followed by a rename and is not one step;
-/// see [`EXCHANGE_IS_ATOMIC`].
+/// see [`EXCHANGE_IS_ATOMIC`]. Each waits a moment for a file another program
+/// holds, as every rename here does.
 pub fn exchange(dir: &impl Handle, left: &OsStr, right: &OsStr) -> io::Result<()> {
     sys::exchange(dir, left, right)
 }
@@ -968,13 +1001,9 @@ mod sys {
     pub(super) fn exchange(dir: &impl Handle, left: &OsStr, right: &OsStr) -> io::Result<()> {
         let folder = path_of(dir)?;
         let parked = folder.join(crate::fs::temporary_name(right, "hide-swap"));
-        replace_file_w(&folder.join(right), &folder.join(left), Some(&parked))?;
-        let (from, to) = (wide(&parked)?, wide(&folder.join(left))?);
-        // SAFETY: both names are NUL-terminated and outlive the call.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        let (left, right) = (folder.join(left), folder.join(right));
+        super::while_held(&right, || replace_file_w(&right, &left, Some(&parked)))?;
+        rename_no_replace_path(&parked, &left)
     }
 
     pub(super) fn rename_no_replace(
@@ -987,13 +1016,15 @@ mod sys {
     }
 
     pub(super) fn rename_no_replace_path(from: &Path, to: &Path) -> io::Result<()> {
-        let (from, to) = (wide(from)?, wide(to)?);
-        // SAFETY: both names are NUL-terminated and outlive the call; with no
-        // flags the call refuses an existing destination.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        let (from, wide_to) = (wide(from)?, wide(to)?);
+        super::while_held(to, || {
+            // SAFETY: both names are NUL-terminated and outlive the call; with
+            // no flags the call refuses an existing destination.
+            if unsafe { MoveFileExW(from.as_ptr(), wide_to.as_ptr(), 0) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        })
     }
 }
 
@@ -1168,7 +1199,6 @@ mod tests {
         fs::write(&path, b"old").unwrap();
         let _fault = os_faults::install(&[Point::ReplacementRefused]);
 
-        let started = std::time::Instant::now();
         let error = write_file_durable(&path, b"new", DurableAccess::Private).unwrap_err();
 
         match error {
@@ -1178,7 +1208,6 @@ mod tests {
             }
             other => panic!("expected failure before replacement: {other}"),
         }
-        assert!(started.elapsed() < HELD_WAIT * 2, "{:?}", started.elapsed());
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(names(folder.path()), [OsString::from("ledger.json")]);
     }
@@ -1216,7 +1245,7 @@ mod tests {
 
         let mut calls = 0;
         let started = std::time::Instant::now();
-        let error = while_held(&file, || {
+        let error = while_held::<()>(&file, || {
             calls += 1;
             Err(refusal(5))
         })
@@ -1229,7 +1258,7 @@ mod tests {
         // Any other error, and a folder at the destination, are not waited for.
         for (to, code) in [(file.as_path(), 2), (folder.path(), 5)] {
             let mut calls = 0;
-            let _ = while_held(to, || {
+            let _ = while_held::<()>(to, || {
                 calls += 1;
                 Err(refusal(code))
             });

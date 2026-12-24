@@ -201,6 +201,13 @@ test.describe("a short screen", () => {
     const bounds = await scroller.boundingBox();
     expect(bounds).not.toBeNull();
     const start = { x: bounds!.x + bounds!.width / 2, y: bounds!.y + 24 };
+    // The lifted finger leaves the room coasting, and a place read while it coasts is not where the reader stops.
+    await scroller.evaluate((box) => {
+      const rested = new Promise<void>((done) => {
+        box.addEventListener("touchend", () => box.addEventListener("scrollend", () => done(), { once: true }), { once: true });
+      });
+      (window as unknown as { roomRested: Promise<void> }).roomRested = rested;
+    });
     const input = await page.context().newCDPSession(page);
     try {
       await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...start, id: 0 }] });
@@ -211,6 +218,7 @@ test.describe("a short screen", () => {
     } finally {
       await input.detach();
     }
+    await page.evaluate(() => (window as unknown as { roomRested: Promise<void> }).roomRested);
     await expect.poll(foot).toBeGreaterThan(48);
     // Read up to the first thread's row, then open the second from there.
     await room.locator('[data-desk-line="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
@@ -277,6 +285,36 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   await expect(page.locator('[data-phone-automation-page="nightly"]')).toBeVisible();
 });
 
+// Issue 4200: only the built page lays the bubble and the card out.
+test("a held message of mine is raised on a card its own size, with the lines under it, and a bot's on its whole row", async ({ page, relay }) => {
+  relay.state.bots = true;
+  relay.state.botRoom = true;
+  relay.state.botTalk = true;
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').tap();
+  const input = await page.context().newCDPSession(page);
+  const raised = async (item: number) => {
+    const row = page.locator(`[data-desk-message-hold="${item}"]`).first();
+    await expect(row).toBeInViewport();
+    const box = (await row.boundingBox())!;
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    await expect(page.locator("[data-phone-message-sheet]")).toBeVisible();
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const card = (await row.locator("[data-desk-message-card]").boundingBox())!;
+    const parts = await row.locator("[data-desk-message-mine] > *").evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ left, right }) => ({ left, right })));
+    await screenshot(page, `phone-bot-held-${item}`);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-phone-message-sheet]")).toHaveCount(0);
+    return { card, box, parts };
+  };
+  const mine = await raised(28);
+  const [left, right] = [Math.min(...mine.parts.map((part) => part.left)), Math.max(...mine.parts.map((part) => part.right))];
+  expect(mine.parts.length, "the bubble and the lines under it").toBe(2);
+  expect(left - mine.card.x).toBeCloseTo(mine.card.x + mine.card.width - right, 0);
+  const bots = await raised(29);
+  expect(bots.card.width).toBeCloseTo(bots.box.width - 2 * (bots.card.x - bots.box.x), 0);
+});
+
 // Mission-160 (contract B1, B5, B6, B21; drawing 14). The unit tests hold what each page draws and sends; only the built page shows a
 // finger's hold opening the tools with the message raised and in sight over them, the line and the draft under their message, and
 // the conversation coming back at the place it was left.
@@ -305,7 +343,7 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   };
   await hold(29);
   const sheet = page.locator("[data-phone-message-sheet]");
-  await expect(sheet.locator("[data-phone-message-action]")).toHaveText(["여기서 스레드 열기", "글 복사", "인용해 답글"]);
+  await expect(sheet.locator("[data-phone-message-action]")).toHaveText(["답하기", "글 복사", "여기서 스레드 열기"]);
   await expect.poll(async () => {
     const [raised, tools] = [await message(29).boundingBox(), await sheet.boundingBox()];
     return raised!.y + raised!.height <= tools!.y;
@@ -353,9 +391,10 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   await expect(room).toBeVisible();
 });
 
-// The phone leaves the thread to show its list. The card's fold survives that trip, and the box still sends to the same thread.
+// The card's fold is the computer's (`bot_ask_fold`): the phone leaves the thread to show its list, the fold survives that
+// trip, and the box still sends to the same thread, as a message of its own while the card is folded.
 test("fold a question on the phone, come back, reopen it and reply from the box while folded", async ({ page, relay }) => {
-  relay.state.bots = relay.state.botRoom = relay.state.botTalk = true;
+  relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = true;
   relay.state.interfaceLanguage = "ko";
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
@@ -369,6 +408,7 @@ test("fold a question on the phone, come back, reopen it and reply from the box 
   await expect(thread.locator("[data-desk-ask-question]")).toHaveText("다크 모드도 찍을까요?");
   await screenshot(page, "phone-ask");
   await collapse.tap();
+  await expect.poll(() => relay.received.filter((one) => one.type === "bot_ask_fold")).toMatchObject([{ id: "desk:43:3", status: "dismissed" }]);
   await expect(thread.locator("[data-desk-ask-reopen]")).toHaveText("Hide의 질문 · 다시 보기");
   await screenshot(page, "phone-fold");
   await page.locator('[data-phone-back="thread"]').tap();

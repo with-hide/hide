@@ -1,3 +1,4 @@
+import { emptyScope } from "../src/blankRows";
 import { LOCAL } from "./legacyAgentRow";
 import { legacyWork } from "./legacyRequestWork";
 import { legacyRelations } from "./legacyRelations";
@@ -21,11 +22,9 @@ import { requestRows as drawRequestRows, requestGroups as drawRequestGroups, typ
 
 const verbs: RequestVerb[] = ["answer", "blocked", "fix", "review", "stopped", "result", "working", "waiting", "idle"];
 const todo = verbs.slice(0, 6);
+export { emptyScope };
 /** The frozen scope with the retired `work` map the legacy request list still reads. */
 export type LegacyScope = AgentScope & { work: Record<string, RowWork> };
-export function emptyScope(): AgentScope {
-  return { overview_needs_you: 0, needs_you_lines: 0, own_groups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" }, has_working: false, relations: {}, listed: [], places: {}, places_live: false, closes: {}, raised: [], owners: {}, badge_total: 0, prs: { rows: [], groups: [], needs_you: 0 }, rows: [], group_rows: [], descendants: {}, children: {}, folded: {}, tree: { rows: [], visible_rows: [], shown: [], more: 0, needs_you: false, turn_kind: null }, sidebar_tree: { rows: [], visible_rows: [], shown: [], more: 0, needs_you: false, turn_kind: null }, global_tree: { rows: [], visible_rows: [], shown: [], more: 0, needs_you: false, turn_kind: null }, total: 0, overview_total: 0, roots: [], groups: { needs_you: 0, done: 0, working: 0, seen: 0 }, marks: { turn: 0, going: 0, done: 0, unread: 0 }, sections: [], members: [], buckets: { turn: 0, working: 0, delegating: 0, resting: 0 }, turns: { question: 0, approval: 0, error: 0, done: 0 }, requests: { rows: [], groups: [], counts: Object.fromEntries(verbs.map((verb) => [verb, 0])) as Record<RequestVerb, number>, todo: 0, answer: 0 } };
-}
 
 export function legacyScope(lens: readonly LensAgent[], all: readonly AgentRow[] = lens.map((l) => l.agent), workers: ReadonlySet<string> = new Set()): LegacyScope {
   const scope: LegacyScope = { ...emptyScope(), work: {} };
@@ -50,7 +49,7 @@ export function legacyScope(lens: readonly LensAgent[], all: readonly AgentRow[]
     scope.requests.counts[verb] = rows.length;
     if (todo.includes(verb)) scope.requests.todo += rows.length;
   }
-  scope.requests.answer = scope.requests.counts.answer;
+  scope.requests.answer = scope.requests.counts.answer ?? 0;
   return scope;
 }
 

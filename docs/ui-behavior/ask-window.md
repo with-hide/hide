@@ -21,7 +21,7 @@ Moved to [Ask with a hotkey: the small window's page and its conversation](ask-w
 
 ## One hotkey conversation per bot
 
-Moved to [Ask with a hotkey: the small window's page and its conversation](ask-window/page.md#one-hotkey-conversation-per-bot).
+Moved to [Ask with a hotkey: the small window's page and its conversation](ask-window/page.md#hide--peeks-conversations).
 
 ## Where it shows
 

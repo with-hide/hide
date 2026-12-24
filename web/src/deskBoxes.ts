@@ -6,10 +6,20 @@
 import type { DeskThreadCall } from "./deskThreadCall";
 import type { SentParts } from "./sentParts";
 import type { DeskQuote } from "./deskQuote";
-import type { DeskAgentId, DeskAttachment, DeskMention, DeskThreadAsk, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskMention as ChipMention } from "./desk";
+import type { DeskAgentId, DeskAttachment, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
-/** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
-export type DeskDraft = { text: string; mentions: DeskMention[] };
+/**
+ * A bot picked from a box's `@` menu (PRD bot-to-bot-talk 3): its words hold it as `@<name>`, which is only drawn, and a
+ * send carries its id as `to`, never as a mention the core reads.
+ */
+export type BotPick = { kind: "bot"; id: string; name: string };
+
+/** What the `@` menu puts into a box: a session, a project or a thread the core reads in the words, or a bot. */
+export type DraftMention = ChipMention | BotPick;
+
+/** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions, projects and bots picked from the `@` menu. */
+export type DeskDraft = { text: string; mentions: DraftMention[] };
 
 /** One press, including the ids the tray gave the uploads. No bytes live here beyond the tray's own lifetime. */
 export type DeskSend = SentParts<DeskDraft> & {
@@ -19,14 +29,17 @@ export type DeskSend = SentParts<DeskDraft> & {
 
 export type DeskBox = {
   draft: DeskDraft;
-  /** The post the box's next message quotes (`인용해 답글`, `인용해 말하기`). */
+  /** The post the box's next message quotes (`답하기`, `인용해 말하기`). */
   quote: DeskQuote | null;
   /** Files Hide holds for the box: a message taken back, or a send refused after hided took them, sent again as `kept` paths. */
   kept: readonly DeskAttachment[];
   /** Where the caret stood when the box was left, so a folded box pressed again goes on there; null at the words' end. */
   caret: number | null;
-  /** Owned by the box across remounts. After a dropped answer only the same send may go under its key. */
-  pending: { sent: DeskSend; waiting: boolean } | null;
+  /**
+   * Owned by the box across remounts. After a dropped answer only the same send may go under its key. `took`: the press
+   * took the box's words with it, so what stands there since is another message's; a refusal gives them back.
+   */
+  pending: { sent: DeskSend; waiting: boolean; took?: boolean } | null;
   /** A refusal belongs to the sending box even when the operator is in another room. */
   refusal: string | null;
   /** The agent picked to go on with while the box's own is blocked and there was nothing to send (contract, Q-5): the next message goes with it. */
@@ -36,65 +49,8 @@ export type DeskBox = {
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
 export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, refusal: null, next: null };
 
-/** One pending card item per thread on this computer. The phone resets these with its drafts on a host switch. */
-export type QuestionFolds = { foldedQuestions: Readonly<Record<number, number>> };
-
-/**
- * Count folded threads, up to the core's usual thread budget (MAX_THREADS). Each list update releases all finished
- * entries. If even that many are still waiting, leave the next card open with a reason. Never evict a waiting card.
- * Reopening and replacing an item in the same thread always work.
- */
-export const MAX_FOLDED_QUESTIONS = 1000;
-
-export function questionFoldsFull(folds: QuestionFolds["foldedQuestions"], thread: number): boolean {
-  return !(thread in folds) && Object.keys(folds).length >= MAX_FOLDED_QUESTIONS;
-}
-
-export function foldQuestion(thread: number, item: number | null) {
-  return (state: QuestionFolds): QuestionFolds => {
-    if (item !== null && questionFoldsFull(state.foldedQuestions, thread)) return state;
-    const foldedQuestions = { ...state.foldedQuestions };
-    if (item === null) delete foldedQuestions[thread];
-    else foldedQuestions[thread] = item;
-    return { foldedQuestions };
-  };
-}
-
-type AskLine = Pick<DeskThreadAsk, "thread" | "id" | "since_unix_ms"> & { ask: Pick<DeskThreadAsk["ask"], "kind"> };
-
-type AskRow = Pick<DeskThreadRow, "number" | "blocked" | "at_unix_ms">;
-type AskLists = {
-  asks?: AskLine[];
-  resting?: AskLine[];
-  unreadable?: boolean;
-  rows?: AskRow[];
-  live_rows?: AskRow[];
-  sources?: AskRow[];
-  bots?: { conversation?: { number: number; row?: AskRow } | AskRow | null }[];
-};
-
-/** A blocked queue also uses kind bot, keyed by the first queued message and dated to the thread's start. */
-function blockedCall(section: AskLists, thread: number, since: number): boolean {
-  const matches = (row?: AskRow) => row?.number === thread && row.blocked && row.at_unix_ms === since;
-  return !!(section.rows?.some(matches) || section.live_rows?.some(matches) || section.sources?.some(matches)
-    || section.bots?.some(({ conversation }) => conversation && matches("blocked" in conversation ? conversation : conversation.row)));
-}
-
-/** The complete ask lists decide which threads remain. A read card can be behind another call until it ends. */
-export function standingFolds(folds: QuestionFolds["foldedQuestions"], section: AskLists) {
-  const keys = Object.keys(folds);
-  if (!keys.length || section.unreadable) return folds;
-  const keep: Record<number, number> = {};
-  for (const lines of [section.asks, section.resting]) {
-    for (const { thread, id, ask, since_unix_ms } of lines ?? []) {
-      const item = folds[thread];
-      if (item === undefined || ask.kind === "question") continue;
-      // Approvals, mission and session calls may cover the card. Only another bot item supersedes it.
-      if (ask.kind !== "bot" || id === `desk:${thread}:${item}` || blockedCall(section, thread, since_unix_ms)) keep[thread] = item;
-    }
-  }
-  return keys.length === Object.keys(keep).length ? folds : keep;
-}
+/** The words not taken yet: the box's, or while it is empty those a press on its way took out of it. A new thread's line stands for them. */
+export const unsentDraft = (box: DeskBox): DeskDraft => (box.pending?.took && box.draft.text === "" ? box.pending.sent.draft : box.draft);
 
 /** The message a thread starts from: its item in a bot's conversation. */
 export type ThreadStart = { conversation: number; item: number };
@@ -149,9 +105,23 @@ export function changeBox(boxes: Readonly<Record<string, DeskBox>>, key: string,
   return { ...boxes, [key]: next };
 }
 
+/**
+ * Where a message ■ gave back stands, on the desktop and the phone alike: in its thread's box `own`, or, when the thread `leaves` with
+ * it, in the box it was written in: the new thread's under the message it started from (`start`), else `bot`'s.
+ */
+export function stoppedBox(own: string, leaves: boolean, origin: DeskThreadRow["origin"], bot: string): { key: string; start: ThreadStart | null } {
+  if (!leaves) return { key: own, start: null };
+  const start = origin?.asked_in === "thread" ? { conversation: origin.conversation, item: origin.item } : null;
+  return { key: start ? startBox(start) : botBox(bot), start };
+}
+
+/** What that box holds then: the message, what the leaving thread's own box held (`own`, empty for one that stays), and what stood `there`. */
+export const withStopped = (there: DeskDraft, own: DeskDraft, back: DeskDraft): DeskDraft => givenBack(givenBack(there, own, "before"), back, "before");
+
 /** Words given back to a box (a message taken back, ■ before the answer began): before what it holds now, with their chips. */
 export function givenBack(now: DeskDraft, back: DeskDraft, where: "before" | "after"): DeskDraft {
   if (now.text.trim() === "") return { text: back.text, mentions: [...back.mentions] };
+  if (back.text.trim() === "") return now;
   return where === "before"
     ? { text: `${back.text}\n${now.text}`, mentions: [...back.mentions, ...now.mentions] }
     : { text: `${now.text}\n${back.text}`, mentions: [...now.mentions, ...back.mentions] };

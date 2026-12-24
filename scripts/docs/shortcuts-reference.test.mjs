@@ -92,3 +92,11 @@ test("the generator runs under plain node, prints the page", () => {
   assert.equal(run.stdout, `${page}\n`);
   assert.match(run.stdout, /^---\ntitle: Keyboard shortcuts\n/);
 });
+
+test("says where a command the window leaves to a surface is answered: the Explorer's tree, or a message box", () => {
+  const rows = [...page.split("\n")].filter((line) => line.startsWith("| "));
+  const row = (name) => rows.find((line) => line.startsWith(`| ${name} |`)) ?? "";
+  assert.match(row("Copy Path"), /Only while the Explorer holds the keyboard/);
+  assert.match(row("Dictate"), /Only while a message box holds the keyboard/);
+  assert.doesNotMatch(row("Dictate"), /Explorer/);
+});

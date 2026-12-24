@@ -1133,10 +1133,13 @@ pub fn memory_need(command: &crate::memory_command::MemoryCommand) -> Need {
 pub fn device_need(command: &crate::device_command::DeviceCommand) -> Need {
     use crate::device_command::DeviceCommand;
     match command {
-        DeviceCommand::List | DeviceCommand::Retry { .. } => Need::Work,
-        DeviceCommand::Add { .. } | DeviceCommand::Remove { .. } | DeviceCommand::Rename { .. } => {
-            Need::Operator
-        }
+        DeviceCommand::List
+        | DeviceCommand::Retry { .. }
+        | DeviceCommand::Leftover { remove: false, .. } => Need::Work,
+        DeviceCommand::Add { .. }
+        | DeviceCommand::Remove { .. }
+        | DeviceCommand::Leftover { remove: true, .. }
+        | DeviceCommand::Rename { .. } => Need::Operator,
     }
 }
 
@@ -1159,7 +1162,7 @@ pub enum CoreStanding {
 pub const MACHINE_NOT_PERMITTED: &str = "machine_not_permitted";
 
 /// What an agent refused with [`MACHINE_NOT_PERMITTED`] does next.
-pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a machine it opened itself to: an agent on the machine that connected (hide device list) lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; an agent there answers with hide letter reply and reports to the agent that started it, and writes nothing first. An agent on a connected device cannot use --device";
+pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a machine it opened itself to (hide device list): an agent on the machine that connected lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; a Hide Bot thread there lists, shows, reads and writes to them, and starts agents with --parent here; an agent on the opened machine answers with hide letter reply and reports to the agent that started it, and writes nothing first. A direct terminal or external caller cannot list, show, read, write to or type into another machine's own agents, and an agent on a connected device cannot use --device";
 
 /// Where `machine` stands: it opens this machine while its grant here is
 /// active, and otherwise it only answers while this machine's grant there
@@ -1225,6 +1228,14 @@ pub fn usage_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'
         Some(crate::peer_machines::PeerOpenedBy::Active) => Ok(()),
         _ => Err(MACHINE_NOT_PERMITTED),
     }
+}
+
+/// Whether `machine` may read this machine's bots and call them (PRD
+/// bot-other-device): only while it holds an active grant to open this one,
+/// which already lets it write to and read every thread here on its screen.
+/// A grant paused or taken back takes the bots with it.
+pub fn bots_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    usage_admit(machine)
 }
 
 /// What a delivery command another core's agent asks is, to a machine that
@@ -1881,6 +1892,8 @@ mod tests {
             usage_days: false,
             agent_catalog: false,
             project_kind: false,
+            bot_talk: false,
+            bot_asks: false,
             path: None,
             reason: None,
             update: None,

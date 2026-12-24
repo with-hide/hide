@@ -6,16 +6,19 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
-import { deskAskItem, deskAskLine, type DeskAskWords } from "../../ownAsks";
+import { deskAskItem, deskAskLine, type AskOf, type DeskAskWords } from "../../ownAsks";
 import type { AskLine } from "../open-asks";
 import { threadWorkItem, type RunningChild, type RunningItem, type RunningWork } from "./running-work";
 import type { SessionFace, TrayRunning } from "./thread-asks";
 
 /** What the thread asks as its page carries it; a session's names its pane where the screen can open it (the desktop). */
-export type TrayQuestion = { id: string; since_unix_ms: number; ask: DeskAskWords & { pane_id?: string } };
+export type TrayQuestion = { id: string; since_unix_ms: number; screen?: string; ask: DeskAskWords & { pane_id?: string } } & Omit<AskOf, "ask">;
 
 /** A message of the thread a press can go to: its item and when it was written. */
 type Held = { id: number; kind: string; at_ms?: number };
+
+/** Whether the thread's box answers it: the bot's own question or a reply read as one, never Hide's question for using the screen, which only its two choices answer. */
+const answerable = (question: TrayQuestion) => (question.ask.kind === "question" || question.ask.kind === "bot") && question.screen === undefined;
 
 const NO_ASK_LINES: readonly AskLine[] = [];
 
@@ -83,8 +86,8 @@ export function useThreadTray<C extends RunningChild>({ question, folds, held, h
   const first = question && !(question.ask.kind === "mission" && onMission === null) ? question : null;
   const asks = useMemo<readonly AskLine[]>(() => {
     const lines = [
-      ...(first ? [{ id: first.id, text: deskAskLine(first, t), at_unix_ms: first.since_unix_ms, untilAnswered: !folds }] : []),
-      ...(held ? [{ id: held.id, text: deskAskLine(held, t), at_unix_ms: held.since_unix_ms }] : []),
+      ...(first ? [{ id: first.id, text: deskAskLine(first, t), at_unix_ms: first.since_unix_ms, untilAnswered: !folds, answeredThere: !answerable(first) }] : []),
+      ...(held ? [{ id: held.id, text: deskAskLine(held, t), at_unix_ms: held.since_unix_ms, answeredThere: !answerable(held) }] : []),
     ];
     return lines.length > 0 ? lines : NO_ASK_LINES;
   }, [first, folds, held, t]);

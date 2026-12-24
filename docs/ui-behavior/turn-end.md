@@ -5,10 +5,10 @@
 
 ## Rule
 
-A turn cut short stands in the session's conversation as one gray divider, its caption first and the rule after it (`TurnEndLine` on `RuleLine`, operator decision 2026-12-06): `중단됨 · 1초 일함 ›` for the operator's stop, `차례 끊김 · 오류 · 4분 일함 ›` or `차례 끊김 · 사용 한도 · …` for a refusal.
+A turn cut short stands in the session's conversation as one gray divider, its caption first and the rule after it (`TurnEndLine` on `RuleLine`, operator decision 2026-12-06): `중단됨 · 1초 일함` for the operator's stop, `차례 끊김 · 오류 · 4분 일함` or `차례 끊김 · 사용 한도 · …` for a refusal.
 The reason stands in the warning colour, and the time runs from the turn's message to the end, shown only where the records say both.
 It stands in no one's message, as the compaction's divider does, beside Desk, in a pane's conversation mode, in a Hide Bot thread and on the phone, which all draw it through the same part and the same row rule (`conversationRows`).
-Pressed, it unfolds the turn's calls, thoughts and plan changes under it on a hairline, and folds them on the next press; a turn with none, and the phone, which opens no run, have nothing to press.
+It opens nothing: the turn's steps fold into its one line above it, which opens them (`TrailLine`, [the work trail](session-thread/thread.md)), or into its one run's line, so no two lines open the same calls.
 
 Its words are a session's end's (`useEndParts` in `session-end-line.tsx`), so the delegated session's end line and node (`SessionEndLine`, `RailEnd`) say `중단됨` for the same stop, and `차례 끊김 · 오류` or `· 사용 한도` for the same refusal.
 
@@ -34,7 +34,7 @@ A phone whose `open` says it draws the line (`turn_end`) is sent the mark as it 
 A turn's end also ends what the phone lists as still running, as a new message does (`hided/src/mobile/calls.rs`).
 
 A Hide Bot thread's stopped reply ends in the same line from the end the core writes on it (`end`: `interrupted` for the operator's stop, `exited` for a process that ended under it, read `종료됨`, and `worked_ms` from the turn's message, else its start, to the end, `finish_turn`), on the desktop with the turn's calls to unfold (`deskRows`, `web/src/components/desk/desk-turns.ts`) and on the phone (`BotThread.tsx`) with nothing to unfold.
-A turn the operator stopped with ■ before any word, call or file leaves a reply holding only its end, so the line stands under the message that began it and a stopped turn never reads as a slow one; the thread's row neither counts nor reads that reply, a connection's wait goes on, and the next agent is not told it (`DeskItem::holds_only_its_end`, with-hide/hide#3820).
+A turn stopped with ■ before the agent did anything but think leaves no line when its message goes back to the box ([the box](desk/box.md)); when the message stays (an automation's, a connection's), it leaves a reply holding only its end, so the line stands under that message and a stopped turn never reads as a slow one; the thread's row neither counts nor reads that reply, a connection's wait goes on, and the next agent is not told it (`DeskItem::holds_only_its_end`, with-hide/hide#3820).
 A reply a size cap cut, one whose failed turn its notice says once, and one kept before the core wrote an end draw no line, never a guessed time.
 
 ## Why

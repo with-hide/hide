@@ -1,12 +1,13 @@
 //! A repository's worktree facts, and the removal shapes a request and its
 //! answer carry.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The header reads only the five newest ancestors of its exact HEAD.
 pub const CHECKOUT_COMMIT_LIMIT: usize = 5;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckoutCommit {
     pub sha: String,
     pub subject: String,
@@ -15,7 +16,7 @@ pub struct CheckoutCommit {
 
 /// The front checkout's small, whole-repository header read. Unlike the
 /// catalog this includes ordinary file edits even while Changes is closed.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckoutGit {
     #[serde(default)]
     pub recent_commits: Vec<CheckoutCommit>,
@@ -208,7 +209,7 @@ pub struct Stopped {
 
 /// Why the host stopped a confirmed worktree removal, as a code the delete
 /// dialog words (docs/LOCALIZATION.md, Translation boundary).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum RemovalStop {
     /// Git's worktree list could not be read again.
@@ -245,7 +246,7 @@ pub enum RemovalStop {
 }
 
 /// What became of the local branch after its worktree was removed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RemovalBranch {
     /// The operator did not ask for it to go.

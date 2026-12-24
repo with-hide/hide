@@ -6,7 +6,7 @@ import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { botsOf } from "./deskBots";
-import { keptProfile } from "./desk";
+import { keptProfile, type DeskSelection } from "./desk";
 import { useShellStore } from "./store";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
@@ -31,7 +31,7 @@ export function deskAgentText(agents: readonly DeskAgent[], agent: string | null
 }
 
 /** The agent a bot's posts take of its own: its own pick, else the room's. */
-function ownPick(desk: DeskSection, bot: DeskBot): { agent: DeskAgent["id"] | null; model: string | null; effort: string | null; profile?: string | null } {
+function ownPick(desk: DeskSection, bot: DeskBot): DeskSelection {
   return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : desk.selection;
 }
 

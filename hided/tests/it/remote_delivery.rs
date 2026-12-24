@@ -3,6 +3,9 @@
 //! mailbox.
 #![cfg(unix)]
 
+mod interrupted_restore;
+mod phone;
+
 use crate::support::remote_delivery as fixture;
 
 use anyhow::{Context, Result, ensure};
@@ -793,10 +796,35 @@ fn a_plain_folder_start_is_temporary_here_and_over_ssh() -> Result<()> {
                 again["id"] == child["id"],
                 "the same intent started a second child"
             );
+            // The agent and a helper of its own, as the reporter's python
+            // one, which only the pane's end can reach (with-hide/hide#3812).
+            let running = account.run_in(
+                &account.core_pane(&pane),
+                "sleep 600 </dev/null >/dev/null 2>&1 & echo $! $PPID",
+            )?;
+            let pids: Vec<u32> = running
+                .stdout
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<std::result::Result<_, _>>()?;
+            ensure!(
+                pids.len() == 2
+                    && pids
+                        .iter()
+                        .all(|pid| hide_platform::process::is_alive(*pid)),
+                "the agent and its helper run: {}",
+                running.stdout
+            );
             fixture
                 .local
                 .run_in_pane(&format!("{} agent end {id}", quote(&fixture.hide)))?
                 .value()?;
+            wait_for("the ended agent's processes to end", || {
+                Ok((!pids
+                    .iter()
+                    .any(|pid| hide_platform::process::is_alive(*pid)))
+                .then_some(()))
+            })?;
             wait_for("the project to leave with its child", || {
                 Ok((!listed()?).then_some(()))
             })?;

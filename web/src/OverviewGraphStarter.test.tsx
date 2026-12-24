@@ -17,6 +17,7 @@ import type { BoardProject } from "./projectBoard";
 import type { AgentRow, Checkout, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { blankCheckout, blankWorkspace } from "./blankRows";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 // The force layout needs a real browser; a placed map with no session points still draws its centre.
@@ -41,9 +42,9 @@ async function map(agents: AgentRow[]) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   initializeInterfaceI18n("en");
-  const row: Checkout = { id: "alpha-main", workspace_id: "alpha", label: "main", path: "/fixture/alpha", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
+  const row: Checkout = { ...blankCheckout(), id: "alpha-main", workspace_id: "alpha", label: "main", path: "/fixture/alpha", branch: "main", purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, tabs: [], active_tab_id: null, next_tab_label: "Tab 1", strip: [], agent_scope: emptyScope() };
   const members = agents.map((agent) => ({ pane_id: agent.pane_id, project_id: "alpha", checkout_id: row.id }));
-  const device: BoardProject[] = [{ agents, device: null, workspace: { id: "alpha", label: "alpha", device_id: "local", path: "/fixture/alpha", registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members } } }];
+  const device: BoardProject[] = [{ agents, device: null, workspace: { ...blankWorkspace(), id: "alpha", label: "alpha", device_id: "local", path: "/fixture/alpha", registered: true, temporary: false, pinned: false, checkouts: [row], inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: { ...emptyScope(), members } } }];
   const projects = device;
   const rest = { navigator: { devices: [{ id: "local", kind: "local", agent_scope: emptyScope() }], workspaces: projects.map((project) => project.workspace), focused_device_id: "local" }, status: { remote: [] }, missions: { items: [], failed: false }, overview_graph: { available: true, limit: 2000, retained_count: 0, truncated: false, retention_ms: 86400000, letters: [], sessions: agents.map((agent) => ({ device_id: "local", pane_id: agent.pane_id, session_digest: `digest-${agent.pane_id}` })) } } as unknown as SnapshotRest;
   useShellStore.setState({ rest, agents, focusedPaneId: null, connection: "live", linkSummaries: null });

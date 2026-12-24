@@ -116,8 +116,8 @@ export function AddProjectViews({
   onLeave?: () => void;
   /** The host the views add to, for the holder to name. */
   onHost?: (host: string) => void;
-  draft?: { device?: string | null; form?: FirstRunProjectForm };
-  onDraft?: (draft: { project_device?: string; project_form?: FirstRunProjectForm }) => void;
+  draft?: { device?: string | null; form?: Partial<FirstRunProjectForm> };
+  onDraft?: (draft: { project_device?: string; project_form?: Partial<FirstRunProjectForm> }) => void;
   /** Why the surface that opened the dialog asks for a project, said under the title. */
   purpose?: AddProjectOpener["purpose"];
   /** Hears each project the dialog adds, or the one it goes to; the holder hands the first to its opener. */
@@ -140,10 +140,15 @@ export function AddProjectViews({
   const drives = device?.host?.windows_drives ?? null;
   const windows = /^windows/i.test(device?.host?.platform ?? "") && !drives;
   const node = localDeviceId(useShellStore.getState().rest);
-  const [view, setView] = useState<"add" | OtherWay["id"]>(() => (cloneRunning(running) ? "clone" : draft?.form?.view || "add"));
+  const [view, setView] = useState<"add" | OtherWay["id"]>(() => {
+    if (cloneRunning(running)) return "clone";
+    // The core keeps the draft's view as text this shell wrote; any other word, a later build's, opens the list.
+    const kept = draft?.form?.view;
+    return kept === "create" || kept === "clone" ? kept : "add";
+  });
   const [browsing, setBrowsing] = useState<Browsing | null>(null);
-  const [form, setForm] = useState<FirstRunProjectForm>(draft?.form ?? {});
-  const saveForm = (patch: FirstRunProjectForm) => {
+  const [form, setForm] = useState<Partial<FirstRunProjectForm>>(draft?.form ?? {});
+  const saveForm = (patch: Partial<FirstRunProjectForm>) => {
     const next = { ...form, ...patch };
     setForm(next);
     onDraft?.({ project_form: next });

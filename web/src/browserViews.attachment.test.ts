@@ -53,7 +53,7 @@ let container: HTMLDivElement;
 const local = { device_id: "local", path: "/fixture/a" };
 const other = { device_id: "local", path: "/fixture/b" };
 const remote = { device_id: "ssh", path: "/fixture/a" };
-const inventory = [local, other, remote].map((workspace) => ({ ...workspace, view_id: "d1", area_id: "a1" }));
+const inventory = [local, other, remote].map((workspace) => ({ ...workspace, view_id: "d1", area_id: "a1", tray: null, url: null, load: 0 }));
 const layout = {
   root: { area: { id: "a1", active: "d1", displays: [{ id: "d1", kind: "browser", url: "https://example.test/", load: 1 }] } },
 } as unknown as ViewLayoutSnapshot;
@@ -283,7 +283,7 @@ describe("native browser attachment facts", () => {
 
   it("shows the existing badge only on the attached browser's own Workspace tab", () => {
     const display = { id: "d1", kind: "browser", path: "", label: "한글 브라우저 검증", url: "https://example.test/", state: "open", tab_id: null, preview: false } as ViewDisplaySnapshot;
-    const interaction = { selected: true, areaActive: true, fit: "titled" as const, dragging: false, press() {}, select() {} };
+    const interaction = { selected: true, fit: "titled" as const, dragging: false, press() {}, select() {} };
     act(() => root.render(createElement(Fragment, null,
       createElement(BrowserHost, { actions }),
       createElement(TooltipProvider, null,

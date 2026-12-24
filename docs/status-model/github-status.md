@@ -150,7 +150,7 @@ The PR list and the phone read each host on its own (`web/src/prWork.ts`, `readi
 
 ### Pull request visual states
 
-A pull request has one state, decided in the core by one rule (`model::PrState::of`, from its lifecycle, draft flag, checks and review decision) and sent on the wire as `state` on every checkout pull request, as `pr_state` on a GitHub search result and as `state` on a link panel's pull request (`contracts/snapshot-wire-enums.json`: `pr_state`).
+A pull request has one state, decided in the core by one rule (`model::PrState::of`, from its lifecycle, draft flag, checks and review decision) and sent on the wire as `state` on every checkout pull request, as `pr_state` on a GitHub search result and as `state` on a link panel's pull request.
 The rule reads in this order: merged, closed, draft, failed (failed checks or a change request), mergeable (passing checks with an approved or absent review decision), and pending for the rest (checks running, none or unknown, or a review still required).
 A draft is draft even with failing checks, and absent or unknown checks never imply a pass.
 Each state has one token and one icon, drawn the same on every surface (operator approval, 2026-10-10): failed red (`--pr-failed`), pending amber (`--pr-pending`), mergeable green (`--pr-mergeable`), draft grey (`--pr-draft`), merged purple with the merge icon (`--pr-merged`), and closed dim (`--pr-closed`).
@@ -161,9 +161,10 @@ A mark dims while GitHub cannot be read again, and its tooltip says when it was 
 
 ### Pull request groups
 
-The PR list (`docs/tasks-and-pr-list.md` in with-hide/hide-private, The PR list and the PR card) lists pull requests in groups the core decides, in `hide-core/src/agent_state/work/board.rs`, from GitHub values the five-minute read carries and from facts only Hide holds: the link record's sessions and the agents' own state.
+The core's personal PR board (`hide-core/src/agent_state/work/board.rs`; `docs/tasks-and-pr-list.md` in with-hide/hide-private) computes each listed pull request's group, fold, reason, live `agents` and `by_agent` (`!work.sessions.is_empty()`) from GitHub values the five-minute read carries and from facts only Hide holds: the link record's sessions and the agents' own state.
 A pull request body's headings and a repository's own scripts decide nothing, so the same rules hold in every repository, and Hide AI never changes a group or a reason.
-The result is the `prs` board of each project's `agent_scope`: rows (group, fold, reason, agents, the pane a reason is about, the checkouts it is the work of, its issue), the groups with their numbers in draw order, and the count of `needs_you` rows that are not folded.
+The result is the `prs` board of each project's `agent_scope`: rows (group, fold, reason, agents, `by_agent`, the pane a reason is about, the checkouts it is the work of, its issue), the groups with their numbers in draw order, and the count of `needs_you` rows that are not folded.
+The phone, the PR card, mission attention and Overview's PR tab all draw board reasons through `ReasonLine`; Overview's PR tab lists every open pull request of the scoped project(s) (other people's open pull requests included), filters by the four chips strictly from core facts (`asked_of_me`, `by_agent`/`agents`, `mine`, `author_is_bot`) while leaving unknown answers uncounted, and falls back to the core's `pr.state` for open pull requests outside the personal board (mission-170).
 
 Which pull requests are listed: the operator's own, those a session of theirs made or worked on, those a review was asked of them or of their team for, and bots'; a merged one needs the first two, a closed one that was not merged is never listed, and a teammate's pull request none of these reaches is not.
 "Mine" is the pull request's `author.login` equal to the signed-in login.

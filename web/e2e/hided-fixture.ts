@@ -11,7 +11,7 @@ import { afterCleanup, ownUntilWorkerExit } from "./worker-owned";
 import { bundledExecutable, linkBundle } from "./bundled-app";
 import { endPaneHolders } from "./pane-holders.mjs";
 import { connectControl } from "./hided-control.mjs";
-import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, inheritedFixtureEnv, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
+import { endWindowsProcesses, fixtureExecutable, fixtureHomeEnv, fixtureLoginShellPath, fixtureOpenCommand, holderEnding, inheritedFixtureEnv, windowsProcessTree, type WindowsProcess } from "./platform-fixture";
 
 /**
  * What a fixture daemon runs its panes on: the core's own engine over pane
@@ -60,10 +60,12 @@ export type Daemon = {
  * descriptor 3 as its owner (`OwnerWatch`), so it ends, with what it started,
  * when the worker ends however it ends: a SIGKILL or an OOM kill runs no exit
  * callback. Windows passes an owner as a job, which Node cannot make.
+ * One not `tied` has no channel, as the daemon a person runs has none: a
+ * successor it starts would read the number of a channel it was not given.
  */
-function spawnDaemon(binary: string, env: NodeJS.ProcessEnv): ChildProcess {
+function spawnDaemon(binary: string, env: NodeJS.ProcessEnv, tied: boolean): ChildProcess {
   if (env.HOME && env.PATH) fixtureLoginShellPath(env.HOME, env.PATH);
-  if (process.platform === "win32") return spawn(binary, [], { env, stdio: ["ignore", "pipe", "pipe"] });
+  if (process.platform === "win32" || !tied) return spawn(binary, [], { env, stdio: ["ignore", "pipe", "pipe"] });
   return spawn(binary, [], { env: { ...env, HIDE_PROCESS_OWNER_FD: "3" }, stdio: ["ignore", "pipe", "pipe", "pipe"] });
 }
 
@@ -90,14 +92,30 @@ function stopDaemon(child: ChildProcess, binary: string, env: NodeJS.ProcessEnv,
 }
 
 /**
+ * Appends what each pane holder of `stateDir` logged to `file`, beside the
+ * daemon's own log. Only the holder logs a read of its terminal that failed,
+ * and its log goes with the state folder: an agent that stayed starting while
+ * its daemon ran at normal speed could not be explained (with-hide/hide#3680).
+ */
+function keepHolderLogs(stateDir: string, file: string): void {
+  const holders = path.join(stateDir, "holders");
+  if (!fs.existsSync(holders)) return;
+  for (const name of fs.readdirSync(holders).filter((entry) => entry.endsWith(".log"))) {
+    fs.appendFileSync(file, `== ${name}\n${fs.readFileSync(path.join(holders, name), "utf8")}`);
+  }
+}
+
+/**
  * `extraEnv` is laid over the daemon's environment; an undefined value leaves that variable unset.
  * `bundled` runs the daemon from the worker's app bundle of the debug binaries (`bundled-app.ts`),
  * the one place a daemon installs the kit (`hide_kit::bundled_kit_dir`); the kit then writes into
  * the fixture's private HOME and nowhere else.
  * `seedHideAi: false` leaves Hide AI unchosen, as a Mac that has never been asked is, for a spec
  * about the first-run rule.
+ * `tied: false` starts the daemon without this worker's owner channel, for a spec whose daemon starts
+ * its own successor; the spec then stops that successor itself.
  */
-export async function startHided(engine: DaemonEngine, label = "s2", homeOverride?: string, extraEnv: NodeJS.ProcessEnv = {}, bundled = false, options: { seedHideAi?: boolean } = {}): Promise<Daemon> {
+export async function startHided(engine: DaemonEngine, label = "s2", homeOverride?: string, extraEnv: NodeJS.ProcessEnv = {}, bundled = false, options: { seedHideAi?: boolean; tied?: boolean } = {}): Promise<Daemon> {
   // The daemon places pane-bootstrap.sock below this directory. Keep the
   // fixture root short enough for macOS's Unix socket path limit.
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hde-")));
@@ -115,7 +133,7 @@ export async function startHided(engine: DaemonEngine, label = "s2", homeOverrid
     fs.writeFileSync(aiFile, JSON.stringify({ provider: "claude" }));
   }
   if (bundled) linkBundle();
-  const daemon = await launch(engine, label, dir, home, "0", extraEnv, bundled ? bundledExecutable("hided") : undefined);
+  const daemon = await launch(engine, label, dir, home, "0", extraEnv, options.tied !== false, bundled ? bundledExecutable("hided") : undefined);
   if (engine.opened) {
     try {
       await engine.opened(daemon);
@@ -167,10 +185,26 @@ export function aiSettingsFile(home: string): string {
   return path.join(home, stateUnderHome, "hide", "ai.json");
 }
 
+/** How long the core's minute lasts in a daemon started with `shortMinute`. */
+export const FIXTURE_MINUTE_MS = 1_000;
+
+/**
+ * The environment of a daemon whose core keeps a short minute (`hide_core::minute`): agent sleep decides once in it, the
+ * machine's memory is read four times in it, waits are passed six times in it, and one wait on free memory is let go in it.
+ * A bell still waits for 30 s without a key, which no test shortens.
+ * For a spec that crosses several of those passes: it waits for each pass and asserts the same order, without a real
+ * minute per pass. The daemon reads it only under a HOME that carries the fixture marker (`hide_kit::layout::fixture_home`).
+ */
+export function shortMinute(engine: DaemonEngine): NodeJS.ProcessEnv {
+  if (!engine.home) throw new Error("a short minute needs a fixture that names its HOME");
+  fs.writeFileSync(path.join(engine.home, ".hide-e2e-device-home"), "");
+  return { HIDE_TEST_MINUTE_MS: String(FIXTURE_MINUTE_MS) };
+}
+
 /** 100 ms ticks a started daemon is given to write its state file and answer /health: 30 s, three times the product's own bound. */
 const START_WAIT_TICKS = 300;
 
-async function launch(engine: DaemonEngine, label: string, dir: string, home: string, port: string, extraEnv: NodeJS.ProcessEnv, bundledAt?: string): Promise<Daemon> {
+async function launch(engine: DaemonEngine, label: string, dir: string, home: string, port: string, extraEnv: NodeJS.ProcessEnv, tied: boolean, bundledAt?: string): Promise<Daemon> {
   const env = inheritedFixtureEnv();
   const statePath = path.join(dir, "hide", "hided.json");
   fs.rmSync(statePath, { force: true });
@@ -197,7 +231,7 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
     ...engine.daemonEnv,
     ...extraEnv,
   };
-  const child = spawnDaemon(binary, daemonEnv);
+  const child = spawnDaemon(binary, daemonEnv, tied);
   // A daemon that cannot be spawned (no debug build in this worktree) is an
   // error event; unheard, it kills the worker before any test cleanup runs.
   let spawnFailed = null as Error | null;
@@ -260,7 +294,8 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
   // ends them, after the daemon and before its folders go.
   const { stop, disown } = ownUntilWorkerExit(() => {
     end();
-    endPaneHolders(path.join(dir, "hide"), process.platform === "win32" ? { endTree: (pid) => endWindowsProcesses(windowsProcessTree(pid)) } : {});
+    if (logDir) keepHolderLogs(path.join(dir, "hide"), path.join(logDir, `holders-${label}-${path.basename(dir)}.log`));
+    endPaneHolders(path.join(dir, "hide"), holderEnding);
     engine.afterStop(removeDir);
   });
   // The product itself gives a started daemon `HEALTHY_WITHIN` (10 s, `hided/src/cli.rs`) to answer
@@ -295,7 +330,7 @@ async function launch(engine: DaemonEngine, label: string, dir: string, home: st
             await beforeStart?.(path.join(dir, "hide"));
             // The next daemon takes over the directory and its removal.
             disown();
-            const restarted = await launch(engine, label, dir, home, String(state.port), extraEnv, bundledAt);
+            const restarted = await launch(engine, label, dir, home, String(state.port), extraEnv, tied, bundledAt);
             try {
               // /health proves the listener is back, not that the core has
               // adopted the holders and resolved its saved Workspace. Keep

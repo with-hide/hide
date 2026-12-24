@@ -125,11 +125,42 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     await expect(tabs).toHaveCount(0);
     await expect(panel.locator("[data-desk-panel-empty]")).toBeVisible();
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-toggle]')).toHaveAttribute("data-desk-thread-toggle", "open");
+    // Scenario S13 (mission-168): the left opened while the 스레드 tab holds the keyboard (pressed, then ⌘E or a chip that
+    // takes none), another panel tab pressed comes in front and folds the left; the keyboard going back to the 스레드 tab
+    // as the left folds selects no tab, so neither the thread nor its left comes back over it. 스레드 brings both back.
+    const left = page.locator("[data-desk-thread-left]");
+    const front = page.locator("[data-room-panel]");
+    // 스레드 pressed while it is in front would go back to its list, so each round comes to it from another tab.
+    await page.locator('[data-room-panel-tab="files"]').click();
+    for (const other of ["overview", "files", "automations"]) {
+      await page.locator('[data-room-panel-tab="threads"]').click();
+      await expect(left).toHaveCount(1);
+      await page.keyboard.press(chord("toggle_lane"));
+      await expect(left).toHaveCount(0);
+      await page.keyboard.press(chord("toggle_lane"));
+      await expect(left).toHaveCount(1);
+      // 자동화 by the keyboard: the arrow lands on it picking nothing, Enter opens it and the keyboard stays there.
+      const tab = page.locator(`[data-room-panel-tab="${other}"]`);
+      if (other === "automations") {
+        await page.locator('[data-room-panel-tab="files"]').focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(tab).toBeFocused();
+        await expect(front).toHaveAttribute("data-room-panel", "threads");
+        await page.keyboard.press("Enter");
+      } else {
+        await tab.click();
+      }
+      await expect(front).toHaveAttribute("data-room-panel", other);
+      await expect(left).toHaveCount(0);
+      await expect(tab).toBeFocused();
+    }
+    await page.locator('[data-room-panel-tab="threads"]').click();
+    await expect(left).toHaveCount(1);
 
     // With no thread at the right the room's desk is the bot's conversation's, its own too: a file opened there stands on
     // it alone, and ⌘E folds and shows it (Q-11). The stack's bot has a conversation the threads were started from.
     const closedAt = frames.length;
-    await page.locator('[data-hide-bot-thread="1"] [data-desk-thread-close]').click();
+    await page.locator('[data-hide-bot-thread="1"] [data-desk-thread-back]').click();
     await expect(page.locator("[data-hide-bot-thread]")).toHaveCount(0);
     const conversation = `"path":"hide:desk/thread/${2 ** 52}"`;
     await expect.poll(() => frames.slice(closedAt).some((frame) => frame.includes(conversation))).toBe(true);

@@ -124,7 +124,7 @@ it("says which node's pull request is the operator's to merge on the mission's o
   await clientI18n.changeLanguage("ko");
   const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
   const [first] = mission.nodes;
-  const ready = { ...first!, status: "done" as const, pr: 37, pr_state: "merged" as const, finished_at_unix_ms: 1, attention: null, merge: { by: "operator" as const, why: "DB는 직접", state: "due" as const, prs: [31, 33] } };
+  const ready = { ...first!, status: "done" as const, pr: 37, pr_state: "merged" as const, finished_at_unix_ms: 1, attention: null, merge: { by: "operator" as const, why: "DB는 직접", state: "due" as const, prs: [31, 33], pulls: [{ repo: "", number: 31 }, { repo: "", number: 33 }] } };
   const present = { ...mission, decision: null, question: null, conductor: { ...mission.conductor, present: true }, safety_net: null, nodes: [ready], landing_order: [ready.key] };
   const due = { ...present, asks: fixtureAsks(present) };
   useShellStore.setState({ rest, connection: "live" });

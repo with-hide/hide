@@ -507,7 +507,13 @@ use crate::error::HostError;
 /// on a lane of its own (`Call::is_run`), and ends one its wait let go of
 /// (`RunStop`); a helper on 112 does not know the calls, so it is refused at
 /// Hello and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 113;
+/// 114: a screen's wheel reaches the pane's node without the core's word on
+/// whether the pane is attached, so the node holds one that comes before the
+/// pane's session (`TerminalControl::Scroll`) and no longer reports a
+/// session's first frame, which only the core's own hold waited for; a node on
+/// 113 would refuse that wheel, so it is refused at Hello and upgraded with
+/// its core.
+pub const PROTOCOL_VERSION: u32 = 114;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -789,7 +795,9 @@ pub enum Call {
     /// GitHub names, preferred over `origin/HEAD`. `null` for a folder that is not a
     /// repository. With `reuse_unchanged`, a worktree whose HEAD, index and
     /// base refs did not move since the node last measured it keeps that
-    /// measurement; without it every worktree is measured again.
+    /// measurement; without it every worktree is measured again. `remeasure`
+    /// names the worktrees an agent's turn just ended in, by path: they are
+    /// measured again whatever moved, and so is one last measured long ago.
     Worktrees {
         path: String,
         bases: std::collections::BTreeMap<String, String>,
@@ -798,6 +806,8 @@ pub enum Call {
         remote_default: Option<String>,
         #[serde(default)]
         reuse_unchanged: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remeasure: Vec<String>,
     },
     /// Whether `branch` may be created in the repository at `path`
     /// (`hide_host::worktrees::check_new_branch`); nothing is created.
@@ -1733,8 +1743,8 @@ impl Call {
 /// What a `kit` request does. `apply` and `reinstall` answer a
 /// `hide_kit::KitReport`, `status` answers one without changing anything,
 /// `store` answers a `hide_kit::store::StoreReport`, `follow_store` one or
-/// `null`, `store_export` a `hide_kit::store::StoreExport`, and `remove`
-/// answers a [`KitRemoved`].
+/// `null`, `store_export` a `hide_kit::store::StoreExport`, `app`
+/// an [`AppBeside`], and `remove` answers a [`KitRemoved`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KitAction {
@@ -1775,9 +1785,34 @@ pub enum KitAction {
     /// none of it.
     StoreExport,
     Status,
+    /// What the desktop app's installation beside this one left on the
+    /// account (`hide_kit::app_pieces`), taken off when `remove` says so,
+    /// the person having said the app is gone (`hide_kit::remove_app`);
+    /// answered with an [`AppBeside`].
+    App {
+        remove: bool,
+    },
     /// The device is being removed from Hide: Hide's parts come off, then
     /// the helper root.
     Remove,
+}
+
+/// The desktop app beside this installation, as [`KitAction::App`] found it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "app", rename_all = "snake_case")]
+pub enum AppBeside {
+    /// What it left, whether its Hide still runs here, while which nothing
+    /// is taken off, and whether its programs are still here (`present`): an
+    /// app that is only closed, which puts its hooks back when it opens.
+    Left {
+        running: bool,
+        present: bool,
+        pieces: Vec<hide_kit::AppPiece>,
+    },
+    Removed(hide_kit::RemoveReport),
+    /// This installation is the app's own, or keeps nothing of its own on
+    /// the account, so it has no other app beside it.
+    Own,
 }
 
 /// What removing the kit from a device did.

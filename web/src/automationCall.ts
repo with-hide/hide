@@ -8,16 +8,16 @@
 // whose result the snapshot shows sends the window event instead
 // (`actions.automation`).
 
-import type { AutomationAgent, AutomationBot, AutomationSchedule } from "./snapshot";
+import type { AutomationAgent, AutomationBot, AutomationMethod, AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** The calls the form makes (`hide_core::automations::Call`). */
 export type AutomationCall =
   | { call: "preview"; schedule: AutomationSchedule; name: string }
-  /** An agent automation names `agent` and its folder; a bot automation names `bot` alone (PRD bot-automation B1). */
-  | { call: "add"; name: string; task: string; schedule: AutomationSchedule; agent?: AutomationAgent; folder?: string; worktree?: boolean; bot?: AutomationBot; run_now?: boolean; example?: "report" | "briefing" | "ci" }
-  /** `bot` makes it write to that bot with its picks; `bot: null` makes it run `agent` again (PRD bot-automation B4, B17). */
-  | { call: "edit"; id: string; name?: string; task?: string; schedule?: AutomationSchedule; agent?: AutomationAgent; folder?: string | null; worktree?: boolean; bot?: AutomationBot | null }
+  /** An agent automation names `agent` and its folder; a bot automation names `bot` alone (PRD bot-automation B1), and one registered from a reply's draft card names that `card` (round-3), which the same press again answers. */
+  | { call: "add"; name: string; task: string; schedule: AutomationSchedule; agent?: AutomationAgent; folder?: string; worktree?: boolean; bot?: AutomationBot; run_now?: boolean; example?: "report" | "briefing" | "ci"; notify?: AutomationNotify; until?: AutomationUntil | null; /** `null`: no check method over a draft card's own. */ method?: AutomationMethod | null; card?: AutomationOrigin }
+  /** `bot` makes it write to that bot with its picks; `bot: null` makes it run `agent` again (PRD bot-automation B4, B17); a bot automation's card changes `notify` and `until` alone, `until: null` running it until turned off (round-3). */
+  | { call: "edit"; id: string; name?: string; task?: string; schedule?: AutomationSchedule; agent?: AutomationAgent; folder?: string | null; worktree?: boolean; bot?: AutomationBot | null; notify?: AutomationNotify; until?: AutomationUntil | null; method?: AutomationMethod | null }
   | { call: "run_open"; id: string; run: number };
 
 /**

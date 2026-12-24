@@ -4,12 +4,12 @@ import path from "node:path";
 import { startRooms } from "./hide-bot-stack";
 import { screenshot, sendEvent } from "./wire";
 
-// mission-134 decision 9 (Doop `2MhprVVwTe` ⑤): with no project in Hide, a bot with no start folder offers
-// `프로젝트 추가` in its 개요, which opens Add a project for this bot; the first project added there is the bot's start
-// folder, saved as its settings save it, and 개요 then stands it as its start folder's row. Nothing makes the bot take
-// one. Runs on an isolated engine and hided whose one project is removed first.
+// mission-134 decision 9 (Doop `2MhprVVwTe` ⑤; mission-168, design.md 파일 tab with no project): with no project in Hide,
+// a bot with no start folder offers `프로젝트 추가` in its panel's 파일 tab, which opens Add a project for this bot; the
+// first project added there is the bot's start folder, saved as its settings save it, and the offer goes. Nothing makes
+// the bot take one. Runs on an isolated engine and hided whose one project is removed first.
 
-test("a bot's 개요 with no project in Hide adds one through Add a project, and the added project becomes its start folder @platform", async ({ page }) => {
+test("a bot's 파일 tab with no project in Hide adds one through Add a project, and the added project becomes its start folder @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startRooms(page, "bot-start-folder", false);
@@ -24,6 +24,7 @@ test("a bot's 개요 with no project in Hide adds one through Add a project, and
     expect(made?.payload).toMatchObject({ ok: true, value: { bot: "b1" } });
 
     await page.locator('[data-sidebar-bot="b1"]').click();
+    await page.locator('[data-room-panel-tab="files"]').click();
     const start = page.locator('[data-desk-glance-start-folder="none"]');
     await expect(start).toBeVisible();
     await screenshot(page, "bot-start-folder-none");
@@ -40,10 +41,10 @@ test("a bot's 개요 with no project in Hide adds one through Add a project, and
     await dialog.locator("[data-folder-browser-submit]").click();
     await expect(dialog).toHaveCount(0, { timeout: 30_000 }); // wait-ok: the core registers the folder, then the dialog closes
 
-    // The project added here is the bot's start folder: 개요 stands it with `시작 폴더`, and the offer is gone.
+    // The project added here is the bot's start folder, as its settings say, and the offer is gone.
     await expect(start).toHaveCount(0);
-    const row = page.locator("[data-desk-glance-project]:has([data-desk-glance-project-working])");
-    await expect(row).toContainText("notes");
+    await page.locator("[data-desk-chat-head] [data-desk-head-settings]").click();
+    await expect(page.locator("[data-bot-settings='edit']")).toContainText("notes");
     await screenshot(page, "bot-start-folder-added");
   } finally {
     daemon.stop();

@@ -95,7 +95,7 @@ it("starts both device checkouts open and offers the same persisted fold (sessio
     const sleeping: SleepingSession = {
       sleep_id: "sleep-ab-1", node_id: "local", checkout_path: local.workspace.path,
       kind: "pi", identity_label: "보관된 대화", group: "seen", phase: "sleeping",
-      since_unix_ms: 1, reason: null, wake_available: false, checking: false,
+      since_unix_ms: 1, reason: null, wake_available: false, checking: false, session_id: "",
     };
     const dormant = legacyRest({ ...thisMac, navigator: { ...thisMac.navigator, agents: [], sleeping_sessions: [sleeping, { ...sleeping, sleep_id: "sleep-ab-2", node_id: "mini" }] } }, []);
     await act(async () => useShellStore.setState({ rest: dormant, agents: [] }));

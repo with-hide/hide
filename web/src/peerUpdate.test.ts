@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Peer, PeerHide } from "./pairing";
 import { behind, historyVersion, updateBox } from "./peerUpdate";
+import { blankPeer } from "./blankRows";
 
 // issue 3786: what this computer shows of a paired computer whose Hide is older, from what its core read of it.
 
 function peer(hide: Partial<PeerHide> | null, over: Partial<Peer> = {}): Peer {
-  return {
+  return { ...blankPeer(),
     key: "ab".repeat(32),
     device_id: "mini",
     name: "Mac mini",
     opens: "active",
     connected: true,
-    hide: hide === null ? null : { version: "1.3.2", older: true, takes: "auto", auto_match: false, tells: true, ...hide },
+    hide: hide === null ? undefined : { version: "1.3.2", older: true, takes: "auto", auto_match: false, tells: true, ...hide },
     ...over,
   };
 }

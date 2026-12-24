@@ -10,6 +10,7 @@ use super::agents::FailureReport;
 use super::*;
 use crate::device_catalog::{self, DeviceFacts, Fact};
 use crate::node_access::{LinkError, call_as};
+use crate::recover::lock;
 use hide_project::ProjectFacts;
 use std::time::Duration;
 
@@ -335,7 +336,8 @@ impl Runtime {
             .iter()
             .find(|status| status.target_id == target)
             .is_some_and(|status| {
-                status.catalog.state == "ready" && status.catalog.refused.is_empty()
+                status.catalog.state == crate::model::DeviceCatalogState::Ready
+                    && status.catalog.refused.is_empty()
             })
     }
 
@@ -594,11 +596,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_device_facts(&device, generation, answers, failure)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_device_facts(&device, generation, answers, failure)
                 };
                 drop(runtime);
                 if changed {
@@ -785,10 +785,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_device_worktrees(&device, generation, answer),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_device_worktrees(&device, generation, answer);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1118,6 +1115,7 @@ fn ask_repositories(
                 base_override: bases.get(root).and_then(|base| base.0.clone()),
                 remote_default: bases.get(root).and_then(|base| base.1.clone()),
                 reuse_unchanged: reuse.contains(root),
+                remeasure: Vec::new(),
             },
             WORKTREES_TIMEOUT,
         ) {
@@ -1235,11 +1233,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_device_registration(&target, &folder, label, temporary, answer)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_device_registration(&target, &folder, label, temporary, answer)
                 };
                 drop(runtime);
                 if changed {
@@ -1297,10 +1293,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.settle_device_project(&target, &path, label, made),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).settle_device_project(&target, &path, label, made);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();

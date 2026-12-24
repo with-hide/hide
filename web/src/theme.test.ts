@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { wireWords } from "../test/wireWords";
 import { COLOR_THEMES, accentNameOf, primaryValue, readColorTheme, readTheme, resolveTheme } from "./theme";
 
 describe("theme", () => {
@@ -27,9 +28,9 @@ describe("color theme", () => {
   });
 
   it("knows exactly the values the core emits, in Settings' order", () => {
-    const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8"));
-    expect(COLOR_THEMES).toEqual(contract.color_theme);
-    for (const value of contract.color_theme) expect(readColorTheme(value)).toEqual({ choice: value, unknown: false });
+    expect(COLOR_THEMES).toEqual(["hide", "neutral"]);
+    expect([...COLOR_THEMES].sort()).toEqual(wireWords("ColorTheme").sort());
+    for (const value of COLOR_THEMES) expect(readColorTheme(value)).toEqual({ choice: value, unknown: false });
   });
 });
 

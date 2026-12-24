@@ -36,6 +36,7 @@ use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 use hide_agent_adapter::definition::{self, Definition, MAX_ID_BYTES};
 use hide_agent_adapter::{ADAPTERS, AgentAdapter, AgentId};
 use hide_platform::programs::{self, Start};
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
@@ -271,7 +272,7 @@ impl AdapterId {
 
     /// The catalog's agents Desk speaks ACP with, in the catalog's order:
     /// the kinds every build names alike, whatever definition files add.
-    pub fn builtins() -> impl Iterator<Item = AdapterId> {
+    fn builtins() -> impl Iterator<Item = AdapterId> {
         ADAPTERS
             .iter()
             .filter(|row| row.start.is_some())
@@ -457,6 +458,29 @@ impl AdapterId {
         }
     }
 
+    /// How the adapter refuses a prompt its agent's account has no usage left
+    /// for, for one that says so: Claude Code's and Codex's name the refusal
+    /// in the error's `data` (claude-agent-acp 0.99.1, codex-acp 2.5.0) and
+    /// Grok by its own error code (1.0.116). Pi's and omp's connectors answer
+    /// such a turn as an ordinary end, and Antigravity's refusal over ACP was
+    /// not seen.
+    pub fn usage_refusal(self) -> Option<UsageRefusal> {
+        match self.key()? {
+            AgentId::ClaudeCode => Some(UsageRefusal::Data {
+                field: "errorKind",
+                // A spent credit balance too, which the connector itself
+                // files under the same exhausted quota.
+                values: &["rate_limit", "billing_error"],
+            }),
+            AgentId::Codex => Some(UsageRefusal::Data {
+                field: "codexErrorInfo",
+                values: &["usageLimitExceeded"],
+            }),
+            AgentId::Grok => Some(UsageRefusal::Code(-32003)),
+            _ => None,
+        }
+    }
+
     /// How the adapter says that a turn its agent started on its own has
     /// ended: the agent woke itself with no prompt of Desk's open, as Claude
     /// Code and Grok do when a background command or subagent they did not
@@ -505,6 +529,14 @@ impl AdapterId {
     pub fn context_in_reply(self) -> bool {
         self.key() == Some(AgentId::Grok)
     }
+
+    /// Whether the agent's adapter asks for a command in a text it cut from
+    /// the shell line the agent runs ([`crate::permission::Request::run_by`]):
+    /// Codex's, codex-acp 2.5.0. Every other agent asks with the line as it
+    /// wrote it.
+    pub fn cuts_its_shell(self) -> bool {
+        self.key() == Some(AgentId::Codex)
+    }
 }
 
 /// Where a profile's own program takes the agent's place in its Desk
@@ -543,6 +575,32 @@ pub struct FailedTurnMark {
 impl FailedTurnMark {
     pub fn marks(self, update: &Value) -> bool {
         update.pointer(self.pointer).and_then(Value::as_str) == Some(self.value)
+    }
+}
+
+/// How a refused prompt says that the account has no usage left
+/// ([`AdapterId::usage_refusal`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UsageRefusal {
+    /// The error's `data` has one of the strings `values` at `field`.
+    Data {
+        field: &'static str,
+        values: &'static [&'static str],
+    },
+    /// The error's code.
+    Code(i64),
+}
+
+impl UsageRefusal {
+    pub fn is(self, error: &crate::rpc::RpcError) -> bool {
+        match self {
+            Self::Data { field, values } => error
+                .data
+                .as_ref()
+                .and_then(|data| data[field].as_str())
+                .is_some_and(|said| values.contains(&said)),
+            Self::Code(code) => error.code == code,
+        }
     }
 }
 
@@ -613,6 +671,21 @@ fn native(args: &[&str]) -> Route {
 impl Serialize for AdapterId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
+    }
+}
+
+/// Written as its name alone, whichever kind it is.
+impl JsonSchema for AdapterId {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "AdapterId".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        String::json_schema(generator)
     }
 }
 

@@ -10,7 +10,7 @@ import { appHost } from "./appHost";
 
 interface Bridge {
   nativePromise(plugin: string, method: string, options?: Record<string, unknown>): Promise<unknown>;
-  addListener(plugin: string, event: string, callback: () => void): { remove: () => void };
+  addListener(plugin: string, event: string, callback: (data: unknown) => void): { remove: () => void };
 }
 
 function bridge(): Bridge {
@@ -66,6 +66,17 @@ export async function appInfo(): Promise<{ version: string; build: string }> {
 export async function takeLink(): Promise<string | null> {
   const answer = await bridge().nativePromise("HideApp", "takeLink") as { link?: unknown };
   return typeof answer.link === "string" ? answer.link : null;
+}
+
+/** Whether this app has the in-app browser, asked before each call: an app built before it has no `openWeb` in what Capacitor lists of its plugins, and its gate would leave the call unanswered. */
+export function canOpenWeb(): boolean {
+  const headers = (window as unknown as { Capacitor?: { PluginHeaders?: { name?: unknown; methods?: { name?: unknown }[] }[] } }).Capacitor?.PluginHeaders;
+  return Array.isArray(headers) && headers.some((plugin) => plugin.name === "HideApp" && Array.isArray(plugin.methods) && plugin.methods.some((method) => method.name === "openWeb"));
+}
+
+/** Opens a page of the internet over the app; answers once it is up. Rejects `refused_address`, `busy` or `unavailable`. */
+export async function openWeb(url: string): Promise<void> {
+  await bridge().nativePromise("HideApp", "openWeb", { url });
 }
 
 /** Called when a link waits; the event carries no link, `takeLink` does. Returns the way to stop listening. */
@@ -159,3 +170,73 @@ export function onPushOpen(callback: () => void): () => void {
   const handle = bridge().addListener("HidePush", "open", callback);
   return () => handle.remove();
 }
+
+/** Why the phone's recognizer did not start, or ended by itself: the codes `HideSpeech` rejects and ends with. */
+/** `left_device`: the phone's own recognizer failed before a first word, and the next session goes to the system's service. */
+export type SpeechRefusal = "microphone_denied" | "recognition_denied" | "unavailable" | "offline" | "left_device" | "microphone_missing" | "busy" | "cancelled" | "background" | "interrupted" | "failed";
+
+const SPEECH_REFUSALS: ReadonlySet<string> = new Set<SpeechRefusal>(["microphone_denied", "recognition_denied", "unavailable", "offline", "left_device", "microphone_missing", "busy", "cancelled", "background", "interrupted", "failed"]);
+
+/** A code from `HideSpeech` as one the page words, `failed` for any other. */
+export function speechRefusal(code: string): SpeechRefusal {
+  return SPEECH_REFUSALS.has(code) ? (code as SpeechRefusal) : "failed";
+}
+
+/** What `HideSpeech` tells while a session listens. */
+export type SpeechEvent =
+  | { kind: "heard"; session: string; text: string }
+  | { kind: "level"; session: string; level: number }
+  | { kind: "ended"; session: string; reason: SpeechRefusal; text: string };
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/**
+ * The phone's own speech recognition and voice (`HideSpeech`, docs/ui-behavior/voice-input.md, On the phone): no sound
+ * reaches the page, only words. The microphone and recognition are asked on the first `start`, from a person's press.
+ */
+export const speech = {
+  /** Listens for session `session` in `language` (`ko-KR`); `talk` turns the input's echo cancellation on. Rejects with a `SpeechRefusal`. */
+  async start(session: string, language: string, talk: boolean): Promise<{ onDevice: boolean }> {
+    const answer = await bridge().nativePromise("HideSpeech", "start", { session, language, talk }) as { onDevice?: unknown };
+    return { onDevice: answer.onDevice === true };
+  },
+  /** Ends the listening; answers the session's last words once the recognizer wrote them. */
+  async stop(session: string): Promise<string> {
+    const answer = await bridge().nativePromise("HideSpeech", "stop", { session }) as { text?: unknown };
+    return text(answer.text);
+  },
+  async cancel(session: string): Promise<void> {
+    await bridge().nativePromise("HideSpeech", "cancel", { session });
+  },
+  /** Reads `words` aloud in `language`; answers how it ended, rejecting when the voice failed. */
+  async speak(words: string, language: string): Promise<"done" | "stopped"> {
+    const answer = await bridge().nativePromise("HideSpeech", "speak", { text: words, language }) as { end?: unknown };
+    return answer.end === "stopped" ? "stopped" : "done";
+  },
+  async stopSpeaking(): Promise<void> {
+    await bridge().nativePromise("HideSpeech", "stopSpeaking");
+  },
+  /** The languages the phone has a voice for. */
+  async voices(): Promise<string[]> {
+    const answer = await bridge().nativePromise("HideSpeech", "voices") as { languages?: unknown };
+    return Array.isArray(answer.languages) ? answer.languages.filter((one): one is string => typeof one === "string") : [];
+  },
+  /** Every event of every session; the controller keeps those of its own. Returns the way to stop listening. */
+  listen(callback: (event: SpeechEvent) => void): () => void {
+    const handles = [
+      bridge().addListener("HideSpeech", "heard", (data) => {
+        const { session, text: said } = (data ?? {}) as { session?: unknown; text?: unknown };
+        if (typeof session === "string") callback({ kind: "heard", session, text: text(said) });
+      }),
+      bridge().addListener("HideSpeech", "level", (data) => {
+        const { session, level } = (data ?? {}) as { session?: unknown; level?: unknown };
+        if (typeof session === "string" && typeof level === "number") callback({ kind: "level", session, level });
+      }),
+      bridge().addListener("HideSpeech", "ended", (data) => {
+        const { session, reason, text: said } = (data ?? {}) as { session?: unknown; reason?: unknown; text?: unknown };
+        if (typeof session === "string") callback({ kind: "ended", session, reason: speechRefusal(text(reason)), text: text(said) });
+      }),
+    ];
+    return () => handles.forEach((handle) => handle.remove());
+  },
+};

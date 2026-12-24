@@ -14,6 +14,7 @@
 
 use super::{AgentRecord, Mutation};
 use crate::delivery::{Actor, ledger::Ledger};
+use crate::recover::lock;
 use crate::session_sync::ProjectedAgent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -204,7 +205,7 @@ pub(crate) fn settle(
 ) -> Result<Value, String> {
     let (client, ledger, context) = {
         let runtime = runtime.upgrade().ok_or("delivery_unavailable")?;
-        let guard = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let guard = lock(&runtime);
         (
             guard.naming_client().ok_or("delivery_unavailable")?,
             guard.delivery_state()?,
@@ -596,6 +597,7 @@ mod tests {
             project: None,
             actor: actor(pane, session),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

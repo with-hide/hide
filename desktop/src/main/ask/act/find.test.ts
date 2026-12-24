@@ -19,6 +19,17 @@ describe("who an element is", () => {
     }
   });
 
+  // YouTube's side links each hold a link of the same name over the same place: refused as two, no side link could be pressed (2026-12-17).
+  it("finds a link that holds a link of its own name and place as the outer one, and still none of two side by side", () => {
+    const link = (children: AdNode[] = []): AdNode => ({ role: "link", name: "고기남자에서 새로운 콘텐츠 이용 가능", available_actions: ["Click"], bounds: at(100), children });
+    const nested: AdNode = { role: "window", bounds: at(0, 600), children: [{ role: "navigation", bounds: at(0, 600), children: [link([link()])] }] };
+    const outer = nested.children![0]!.children![0]!;
+    expect(findSameNode(structuredClone(nested), outer)).toEqual(outer);
+    expect(findSameNode(nested, outer.children![0]!)).toBe(outer);
+    const apart: AdNode = { role: "window", bounds: at(0, 600), children: [link(), link()] };
+    expect(findSameNode(apart, link())).toBeUndefined();
+  });
+
   it("follows a scrolled list with no name by the same name, though what it shows changed", () => {
     const list = (words: string[]): AdNode => ({ role: "list", available_actions: ["Click", "Scroll"], bounds: at(100, 200), children: words.map((one, n) => text(one, 100 + n * 24)) });
     const before: AdNode = { role: "window", bounds: at(0, 600), children: [list(["a", "b"])] };

@@ -32,6 +32,7 @@
 
 use super::*;
 use crate::agent_sleep::DormantRegistration;
+use crate::recover::lock;
 
 /// A reopened agent's registration waiting for its new pane.
 #[derive(Clone, Debug)]
@@ -92,6 +93,30 @@ impl Runtime {
             .any(|continuation| continuation.registration.id == id && to(&continuation.pane))
     }
 
+    /// Registrations whose Reopen closed is actively under way: those settled
+    /// by `settle_reopen` before any agent starts (single, multi-pane, and
+    /// tree members alike) plus active `reopen_continuations`. Closed items
+    /// merely sitting on `recent_closed` are NOT included so manual resume in
+    /// another tab is never blocked.
+    pub(super) fn reopening_registrations(&self) -> impl Iterator<Item = &DormantRegistration> {
+        self.closed_registrations()
+            .filter(|registration| self.reopen_settled.contains(&registration.id))
+            .chain(
+                self.reopen_continuations
+                    .iter()
+                    .map(|continuation| &continuation.registration),
+            )
+    }
+
+    /// Whether an in-flight Reopen continuation already targets `pane` on
+    /// `device`. Conversation-level holds across an active reopen are read
+    /// through [`Self::reopening_registrations`].
+    pub(super) fn reopen_continuations_hold_pane(&self, device: &str, pane: &str) -> bool {
+        self.reopen_continuations.iter().any(|continuation| {
+            crate::address::same_pane(self.node.as_str(), device, &continuation.pane, pane)
+        })
+    }
+
     /// Whether Reopen closed holds `actor`'s registration, so a watch on it
     /// is neither read nor ended while it is away.
     pub(super) fn reopen_holds_actor(&self, actor: &crate::delivery::Actor) -> bool {
@@ -150,10 +175,16 @@ impl Runtime {
         self.letters_closed().cloned().collect()
     }
 
-    /// The ids of the registrations whose agent is closed, which read closed.
+    /// The ids of the registrations whose agent is closed, which read closed,
+    /// and of those whose pane holds its agent with no shell running
+    /// (`Runtime::kept_registrations`): nothing of either runs until a person
+    /// brings it back, by Reopen closed or by the pane's Retry. The letters
+    /// waiting for a held one are kept, as for one a restart is bringing back
+    /// ([`Self::delivery_closed`] names the closed alone).
     pub(crate) fn closed_registration_ids(&self) -> std::collections::BTreeSet<String> {
         self.closed_registrations()
             .map(|registration| registration.id.clone())
+            .chain(self.kept_registrations().map(|record| record.id.clone()))
             .collect()
     }
 
@@ -291,10 +322,7 @@ pub(crate) fn settle_reopen(runtime: &Mutex<Runtime>, item: &ClosedItem) -> Resu
     if closed.is_empty() {
         return Ok(());
     }
-    let unavailable = |_| "the letter store is unavailable".to_owned();
-    let client = runtime
-        .lock()
-        .map_err(unavailable)?
+    let client = lock(runtime)
         .delivery_client
         .clone()
         .ok_or_else(|| "the letter store is unavailable".to_owned())?;
@@ -304,9 +332,7 @@ pub(crate) fn settle_reopen(runtime: &Mutex<Runtime>, item: &ClosedItem) -> Resu
             SETTLE_TIMEOUT,
         )
         .map_err(|code| format!("the closed agents' letters could not be ended ({code})"))?;
-    runtime
-        .lock()
-        .map_err(unavailable)?
+    lock(runtime)
         .reopen_settled
         .extend(closed.into_iter().map(|registration| registration.id));
     Ok(())

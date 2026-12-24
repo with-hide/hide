@@ -661,6 +661,7 @@ fn a_successor_workers_block_is_its_conductors_child_cell() {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,

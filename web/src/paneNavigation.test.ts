@@ -60,4 +60,56 @@ describe("directional terminal navigation", () => {
     expect(adjacentPane("only", "right")).toBeNull();
     expect(adjacentPane("retired", "left")).toBeNull();
   });
+
+  it("crosses the 6px card gap between adjacent panes without jumping across another pane", () => {
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    document.documentElement.style.setProperty("--size-pane-gap", "6px");
+    try {
+      const tab = canvas("cards");
+      pane(tab, "left", 6, 6, 394, 588);
+      pane(tab, "top", 406, 6, 394, 291);
+      pane(tab, "bottom", 406, 303, 394, 291);
+      pane(tab, "far", 806, 6, 394, 588);
+      expect(adjacentPane("left", "right")).toBe("top");
+      expect(adjacentPane("top", "down")).toBe("bottom");
+      expect(adjacentPane("bottom", "up")).toBe("top");
+      expect(adjacentPane("bottom", "left")).toBe("left");
+      expect(adjacentPane("left", "left")).toBeNull();
+      expect(adjacentPane("far", "left")).toBe("top");
+    } finally {
+      document.documentElement.style.removeProperty("--size-pane-gap");
+    }
+  });
+
+  it("scales --size-pane-gap by effective CSS zoom when crossing zoomed pane gaps", () => {
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    document.documentElement.style.setProperty("--size-pane-gap", "6px");
+    try {
+      const tab = canvas("zoomed-css") as HTMLElement & { currentCSSZoom?: number };
+      tab.currentCSSZoom = 1.25;
+      // 6px gap at 1.25 CSS zoom renders as 7.5px between getBoundingClientRect edges.
+      pane(tab, "left", 7.5, 7.5, 492.5, 735);
+      pane(tab, "top", 507.5, 7.5, 492.5, 363.75);
+      pane(tab, "bottom", 507.5, 378.75, 492.5, 363.75);
+      expect(adjacentPane("bottom", "up")).toBe("top");
+      expect(adjacentPane("top", "left")).toBe("left");
+      expect(adjacentPane("left", "right")).toBe("top");
+      expect(adjacentPane("top", "down")).toBe("bottom");
+    } finally {
+      document.documentElement.style.removeProperty("--size-pane-gap");
+    }
+  });
+
+  it("throws when --size-pane-gap is set to an unparsable value", () => {
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    document.documentElement.style.setProperty("--size-pane-gap", "auto");
+    try {
+      const tab = canvas("broken");
+      pane(tab, "left", 0, 0, 400, 600);
+      pane(tab, "right", 400, 0, 400, 600);
+      expect(() => adjacentPane("left", "right")).toThrow("Invalid --size-pane-gap");
+    } finally {
+      document.documentElement.style.removeProperty("--size-pane-gap");
+    }
+  });
 });

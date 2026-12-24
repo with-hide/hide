@@ -11,7 +11,7 @@ import { SessionPrMark, SessionViews, viewWhere } from "./output-shelf";
 // (operator decision 2026-12-10, mockup B of thread #80).
 
 const output = (id: string, kind: Exclude<DeskOutput["kind"], "pr">, seen: boolean, path = `/repo/docs/${id}`): DeskOutput => ({ id, kind, label: id, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: kind === "page" ? null : path, url: kind === "page" ? "http://127.0.0.1:4399/report" : null });
-const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `change ${number}`, state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `change ${number}`, state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null });
 
 let mounted: ReturnType<typeof createRoot>[] = [];
 beforeEach(() => {

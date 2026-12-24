@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::Uri;
+use hide_core::recover::lock;
 use hide_core::workspace_control::QueryResult;
 use hide_node::pane_proof::process_start;
 use hide_node::ssh::RemoteHost;
@@ -48,7 +49,7 @@ pub type Failure = (&'static str, &'static str);
 pub enum HostCallError {
     /// No desktop window is registered on this machine.
     NoWindow,
-    /// The window registry could not say which window (several, or poisoned).
+    /// The window registry could not say which window (several).
     Window(Failure),
     /// Every request slot to the window is taken.
     Busy,
@@ -282,7 +283,7 @@ impl BrowserControl {
         }
         let started = process_start(registration.owner_pid).ok_or_else(unavailable)?;
         let endpoint = registration.endpoint.trim_end_matches('/');
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         if let Some(host) = hosts.get(&registration.owner_pid) {
             if host.started == started
@@ -316,7 +317,7 @@ impl BrowserControl {
     }
 
     pub fn release(&self, registration: &Registration) -> Result<(), Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         // A stale app cannot remove a later app's registration after PID reuse.
         if hosts.get(&registration.owner_pid).is_some_and(|host| {
             host.endpoint == registration.endpoint.trim_end_matches('/')
@@ -328,7 +329,7 @@ impl BrowserControl {
     }
 
     pub fn caller(&self, pid: i32, checkout_path: &str) -> Result<String, Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let host = hosts.get(&pid).ok_or_else(unavailable)?;
         Ok(hide_core::workspace_control::gateway_caller_id(
@@ -359,9 +360,7 @@ impl BrowserControl {
 
     /// The owner pids of the windows registered here and still running.
     pub fn owners(&self) -> Vec<i32> {
-        let Ok(mut hosts) = self.hosts.lock() else {
-            return Vec::new();
-        };
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let mut owners: Vec<i32> = hosts.keys().copied().collect();
         owners.sort_unstable();
@@ -372,9 +371,7 @@ impl BrowserControl {
     /// start (`<pid>.<start>`): a host on a reused process id is another
     /// instance (mission-156 takeover, review S7).
     pub fn owner_marks(&self) -> Vec<String> {
-        let Ok(mut hosts) = self.hosts.lock() else {
-            return Vec::new();
-        };
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         let mut marks: Vec<String> = hosts
             .iter()
@@ -386,7 +383,7 @@ impl BrowserControl {
 
     /// The mark of the host instance `pid` registered (`owner_marks`).
     pub fn owner_mark(&self, pid: i32) -> Option<String> {
-        let mut hosts = self.hosts.lock().ok()?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         hosts
             .get(&pid)
@@ -395,7 +392,7 @@ impl BrowserControl {
 
     /// Whether `pid` registered a window here that still runs.
     pub fn registered(&self, pid: i32) -> Result<(), Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         hosts
             .contains_key(&pid)
@@ -412,7 +409,7 @@ impl BrowserControl {
                 "Use the desktop app's loopback gateway",
             ));
         }
-        let mut nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let mut nodes = lock(&self.nodes);
         let before = nodes
             .remove(node)
             .map(|windows| windows.owners)
@@ -450,7 +447,7 @@ impl BrowserControl {
         pid: i32,
         checkout_path: &str,
     ) -> Result<String, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         let (_, key) = linked(&nodes)
             .find(|(name, _)| *name == node)
             .and_then(|(_, windows)| windows.owners.iter().find(|(owner, _)| *owner == pid))
@@ -463,7 +460,7 @@ impl BrowserControl {
 
     /// The one window registered here, if any; several are ambiguous.
     fn own_host(&self) -> Result<Option<Host>, Failure> {
-        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        let mut hosts = lock(&self.hosts);
         live(&mut hosts);
         match hosts.len() {
             0 => Ok(None),
@@ -474,7 +471,7 @@ impl BrowserControl {
 
     /// The link of `node`'s one window, if it announced any.
     fn node_window(&self, node: &str) -> Result<Option<RemoteHost>, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         match linked(&nodes)
             .find(|(name, _)| *name == node)
             .map(|(_, windows)| windows)
@@ -487,7 +484,7 @@ impl BrowserControl {
 
     /// The link of the one node window there is, if any.
     fn only_node_window(&self) -> Result<Option<RemoteHost>, Failure> {
-        let nodes = self.nodes.lock().map_err(|_| unavailable())?;
+        let nodes = lock(&self.nodes);
         let mut windows = linked(&nodes).map(|(_, windows)| windows);
         match (windows.next(), windows.next()) {
             (None, _) => Ok(None),
@@ -533,6 +530,7 @@ impl BrowserControl {
     }
 
     /// Reads, through the window registered here, an outside file it granted
+    /// that macOS keeps from this process (`outside_files.rs`)
     /// (`desktop/src/main/externalFiles.ts`, `ExternalFiles.readPart`): the
     /// granted file itself, or with `file` one inside its folder that its
     /// page names, read now and up to `limit` bytes. The core holds only
@@ -631,15 +629,13 @@ impl BrowserControl {
     /// changes or goes) is the backstop for one that never answers.
     #[allow(clippy::disallowed_methods)] // a production retry wait, not test code
     pub fn revoke_all(&self) {
-        let hosts: Vec<(i32, Host)> = match self.hosts.lock() {
-            Ok(mut hosts) => {
-                live(&mut hosts);
-                hosts
-                    .iter()
-                    .map(|(pid, host)| (*pid, host.clone()))
-                    .collect()
-            }
-            Err(_) => return,
+        let hosts: Vec<(i32, Host)> = {
+            let mut hosts = lock(&self.hosts);
+            live(&mut hosts);
+            hosts
+                .iter()
+                .map(|(pid, host)| (*pid, host.clone()))
+                .collect()
         };
         std::thread::scope(|scope| {
             for (pid, host) in &hosts {
@@ -1100,7 +1096,7 @@ fn connection_scope(
             Reach::Web
         } else if !file_pages {
             return Err(FILE_PAGE_PANE_ONLY);
-        } else if external && !view.openers.iter().any(|opener| opener.here) {
+        } else if external && !view.openers.iter().any(|opener| opener.drives) {
             return Err(OUTSIDE_PAGE_NOT_OPENED);
         } else {
             Reach::File {
@@ -1341,10 +1337,40 @@ mod tests {
         assert!(registry.acquire_relay().is_ok());
     }
 
+    /// The head and the whole body of one request. A stand-in that answers
+    /// and closes with part of the request unread resets the connection on
+    /// Windows, and the caller loses the answer.
+    fn read_request(stream: &mut std::net::TcpStream) -> (String, String) {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        loop {
+            let read = stream.read(&mut chunk).unwrap();
+            assert!(read > 0, "the request ended before its body did");
+            raw.extend_from_slice(&chunk[..read]);
+            let Some(end) = raw.windows(4).position(|four| four == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&raw[..end]).into_owned();
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|length| length.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            let body = &raw[end + 4..];
+            if body.len() >= length {
+                return (head, String::from_utf8_lossy(body).into_owned());
+            }
+        }
+    }
+
     /// A scripted gateway that answers `/connect` with a capability for
     /// itself and keeps each request body it was asked with.
     fn scripted_gateway() -> (String, Arc<Mutex<Vec<Value>>>) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -1353,26 +1379,7 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let body = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            break body.to_owned();
-                        }
-                    }
-                };
+                let (_, body) = read_request(&mut stream);
                 seen.lock()
                     .unwrap()
                     .push(serde_json::from_str(&body).unwrap());
@@ -1399,7 +1406,7 @@ mod tests {
     /// bytes and for any other display with the host's reason, keeping each
     /// path and body it was asked with.
     fn scripted_still_window() -> (String, Asked) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -1407,27 +1414,8 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                let (path, body) = loop {
-                    let read = stream.read(&mut chunk).unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
-                            })
-                            .unwrap_or(0);
-                        if body.len() >= length || read == 0 {
-                            let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
-                            break (path, body.to_owned());
-                        }
-                    }
-                };
+                let (head, body) = read_request(&mut stream);
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
                 let body: Value = serde_json::from_str(&body).unwrap();
                 let (kind, bytes) = if body["display_id"] == "browser-a" {
                     ("application/octet-stream", b"\xff\xd8\xffjpeg".to_vec())
@@ -1660,13 +1648,15 @@ mod tests {
         view.grant = Some(GRANT.into());
         view.operator = opener.is_none();
         view.openers = opener
-            .map(|here| {
+            .map(|drives| {
                 vec![hide_core::workspace_control::ViewOpener {
                     name: "agent-1".into(),
                     provider: "claude".into(),
                     session: None,
                     pane_id: Some("w1:p1".into()),
-                    here,
+                    // Shown as its own is not enough to drive it.
+                    here: true,
+                    drives,
                 }]
             })
             .unwrap_or_default();
@@ -1933,14 +1923,12 @@ mod tests {
         let token = "a".repeat(40);
         let expected_auth = format!("authorization: bearer {token}");
         let server = std::thread::spawn(move || {
-            use std::io::{Read, Write};
+            use std::io::Write;
             let answer = |status: &str, body: &str| {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap();
-                let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
-                assert!(text.starts_with("post /echo http/1.1"), "{text}");
-                assert!(text.contains(&expected_auth), "{text}");
+                let head = read_request(&mut stream).0.to_lowercase();
+                assert!(head.starts_with("post /echo http/1.1"), "{head}");
+                assert!(head.contains(&expected_auth), "{head}");
                 let response = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()

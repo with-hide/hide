@@ -11,6 +11,8 @@
 //! only a host's unit makes an issue's label and page
 //! (`code_host::issue`), so no other code spells either.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::code_host::{CodeHosts, Host, RepositoryRef};
@@ -133,6 +135,7 @@ fn positive(digits: &str) -> Option<u32> {
 /// project's, and its page, which none has while Hide has not read the
 /// project's repository.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionIssue"))]
 pub struct NodeIssue {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

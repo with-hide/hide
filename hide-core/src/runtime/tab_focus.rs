@@ -100,6 +100,13 @@ impl Runtime {
         }
     }
 
+    /// Whether the engine shows `tab_id` in front or was last asked to.
+    pub(super) fn engine_told_of_tab(&self, tab_id: &str) -> bool {
+        self.newest_tab_ask()
+            .or_else(|| self.engine_focused_tab_seen.clone())
+            .is_some_and(|told| told == tab_id)
+    }
+
     /// A pane focus leaves the lane. A pane in a tab the engine is not showing
     /// moves the engine's tab too, and the engine reports that move after answering
     /// the focus; one in the tab the engine shows is settled by the answer.

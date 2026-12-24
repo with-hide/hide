@@ -35,6 +35,7 @@ fn ready(runtime: &mut Runtime) {
             project: None,
             actor,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -169,7 +170,10 @@ fn a_run_wait_is_met_by_exit_zero_alone_and_shows_its_last_run() {
             said.ends_with(&format!("(last run just now · {words})")),
             "{said}"
         );
-        let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
+        let agent = runtime.snapshot.ui_state.waits.waits[0]
+            .agent()
+            .unwrap()
+            .to_owned();
         assert_eq!(
             runtime
                 .wait_line_of(&agent)
@@ -472,7 +476,10 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     // No answer past the agent's 10s timeout and the grace: not run.
     let late = start + 1 + 10_000 + RUN_ANSWER_GRACE_MS;
     tick(&mut runtime, late);
-    let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
+    let agent = runtime.snapshot.ui_state.waits.waits[0]
+        .agent()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         runtime
             .wait_line_of(&agent)
@@ -488,7 +495,7 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     // node answers that stop, asked again while it does not.
     let lost = after
         .iter()
-        .find(|job| matches!(job.owner, RunOwner::Agent(_)))
+        .find(|job| matches!(job.owner, RunOwner::Wait(_)))
         .unwrap();
     let work = runtime.take_wait_runs(None, late);
     assert_eq!(work.stop, [(lost.token, lost.run.clone())]);
@@ -547,7 +554,7 @@ fn a_cancelled_run_wait_starts_no_run_and_stops_the_one_going() {
     cancel(&mut runtime, "recipient", "wait-6");
 
     let stopped = &going[0];
-    let RunOwner::Agent(id) = &stopped.owner else {
+    let RunOwner::Wait(id) = &stopped.owner else {
         panic!("{stopped:?}");
     };
     cancel(&mut runtime, "sender", id);

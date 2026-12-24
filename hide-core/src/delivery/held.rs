@@ -7,6 +7,8 @@
 //! operator's part in one. Letters and notices are read as one list
 //! (`Holds::items`), so neither is counted by a rule of its own.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -95,7 +97,7 @@ impl Holds {
                 hold: *self.letters.get(&letter.id)?,
                 since_unix_ms: letter.created_at_unix_ms,
                 notice: false,
-                ringable: letter.attempts() < BELLS && !letter.handed,
+                ringable: letter.attempts() < BELLS,
             })
         });
         let notices = self.notices.values().map(|notice| Item {
@@ -209,7 +211,9 @@ pub(crate) fn retain_notices(
 /// not take are Hide's to settle (the agent's end hands its letters on, a
 /// wake or a later turn takes them), never the operator's.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionLettersHeldFor"))]
 pub enum HeldFor {
     /// The agent waits for the operator's approval on a menu or a plan.
     Approval,
@@ -260,7 +264,8 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
         | Hold::ComposerUnread
         | Hold::Rides
         | Hold::Queued
-        | Hold::Background => None,
+        | Hold::Background
+        | Hold::OwedConfirmations => None,
     }
 }
 
@@ -269,6 +274,7 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
 /// operator does (the first `HeldFor` among them) and when the oldest began
 /// to wait.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionHeldLetters"))]
 pub struct HeldLetters {
     pub count: u32,
     /// Hide's own notices held with them; absent with none, and from a core

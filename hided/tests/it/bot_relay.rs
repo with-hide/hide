@@ -23,8 +23,8 @@ use crate::access::{Tool, Window, daemon_env, put_key};
 const GUARD: Duration = Duration::from_secs(20);
 
 /// The production relay, served for one test and ended with it.
-struct Relay {
-    url: String,
+pub(crate) struct Relay {
+    pub(crate) url: String,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -36,7 +36,7 @@ impl Drop for Relay {
 }
 
 impl Relay {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let relay =

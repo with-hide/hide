@@ -27,8 +27,33 @@ def kit_asset(platform, version):
     return CONTRACT["asset"].replace("{platform}", platform).replace("{version}", version)
 
 
-# Fifteen installers, checksums, update files and blockmaps, every kit and its manifest.
-ASSET_COUNT = 15 + len(CONTRACT["kits"]) + 1
+UPDATE_FILES = ["latest-mac.yml", "latest.yml", "latest-linux.yml"]
+# Fifteen installers, checksums, update files and blockmaps, the update files' signatures, every kit and its manifest.
+ASSET_COUNT = 15 + len(UPDATE_FILES) + len(CONTRACT["kits"]) + 1
+
+# Runs a script with a throwaway update signing key: the gate with its public
+# half in place of the ones the apps hold, or the signer itself.
+KEYED = f"""
+import fs from "node:fs";
+import {{ createPrivateKey, createPublicKey }} from "node:crypto";
+import {{ main }} from {json.dumps(CHECK.as_uri())};
+import {{ signUpdateInfo }} from {json.dumps((ROOT / "scripts/update-signature.mjs").as_uri())};
+const [key, command, ...args] = process.argv.slice(1);
+const pem = fs.readFileSync(key, "utf8");
+const publicKey = createPublicKey(createPrivateKey(pem)).export({{ format: "der", type: "spki" }}).toString("base64");
+if (command === "check") await main(args, {{ updateKeys: [publicKey] }});
+else for (const name of args.slice(1)) fs.writeFileSync(`${{args[0]}}/${{name}}.sig`, signUpdateInfo(name, fs.readFileSync(`${{args[0]}}/${{name}}`), pem));
+"""
+
+
+def make_key(file):
+    subprocess.run(["node", "-e", "require('fs').writeFileSync(process.argv[1], require('crypto').generateKeyPairSync('ed25519').privateKey.export({format: 'pem', type: 'pkcs8'}))", str(file)],
+                   check=True, timeout=10)
+
+
+def keyed(key, command, *args):
+    return subprocess.run(["node", "--input-type=module", "-e", KEYED, "--", str(key), command, *map(str, args)],
+                          capture_output=True, text=True, timeout=10)
 
 
 class ReleaseAssetsTest(unittest.TestCase):
@@ -37,6 +62,8 @@ class ReleaseAssetsTest(unittest.TestCase):
         runs.mkdir(parents=True, exist_ok=True)
         self.scratch = tempfile.TemporaryDirectory(dir=runs)
         self.addCleanup(self.scratch.cleanup)
+        self.key = Path(self.scratch.name) / "update-key.pem"
+        make_key(self.key)
         self.write_packages("v1.2.3")
 
     def write_packages(self, tag):
@@ -75,10 +102,15 @@ class ReleaseAssetsTest(unittest.TestCase):
         (self.directory / "device-bundles.json").write_text(json.dumps({
             "format": FORMAT, "version": tag[1:], "commit": "1" * 40, "order": "42", "platforms": platforms}))
         for info, files in updates.items():
-            self.write_update_info(info, tag[1:], files)
+            self.write_update_info(info, tag[1:], files, sign=False)
+        self.sign(*updates)
 
-    def write_update_info(self, info, version, files):
-        """An update file in the shape electron-builder writes."""
+    def sign(self, *infos, key=None):
+        result = keyed(key or self.key, "sign", self.directory, *infos)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def write_update_info(self, info, version, files, sign=True):
+        """An update file in the shape electron-builder writes, and its signature."""
         lines = [f"version: {version}", "files:"]
         digests = []
         for name in files:
@@ -88,14 +120,16 @@ class ReleaseAssetsTest(unittest.TestCase):
             lines += [f"  - url: {name}", f"    sha512: {digest}", f"    size: {len(data)}"]
         lines += [f"path: {files[0]}", f"sha512: {digests[0]}", "releaseDate: '2026-10-16T00:00:00.000Z'"]
         (self.directory / info).write_text("\n".join(lines) + "\n")
+        if sign:
+            self.sign(info)
 
     def check(self, tag="v1.2.3", release=None, pages=None):
-        args = ["node", str(CHECK), tag, str(self.directory)]
+        args = [tag, self.directory]
         if release is not None or pages is not None:
             record = Path(self.scratch.name) / "release.json"
             record.write_text(json.dumps([[release]] if release is not None else pages))
-            args.append(str(record))
-        return subprocess.run(args, capture_output=True, text=True, timeout=10)
+            args.append(record)
+        return keyed(self.key, "check", *args)
 
     def test_complete_same_version_packages_pass(self):
         self.assertEqual(self.check().returncode, 0)
@@ -116,8 +150,11 @@ class ReleaseAssetsTest(unittest.TestCase):
             "hide-v1.2.3-macos-arm64.zip.blockmap", "latest-mac.yml",
         ]
         mac_devices = ["device-bundles.json", *(kit_asset(platform, "1.2.3") for platform in CONTRACT["kits"])]
+        signatures = [f"{info}.sig" for info in UPDATE_FILES]
         self.assertEqual(inventory["installers"], sorted(mac_installers))
-        self.assertEqual(set(inventory["release"]) - set(mac_installers + mac_devices), {
+        # An app from before the signatures finds every file it reads under its
+        # old name; the signatures are the only names a release adds.
+        self.assertEqual(set(inventory["release"]) - set(mac_installers + mac_devices + signatures), {
             "hide-v1.2.3-windows-x64-setup.exe", "hide-v1.2.3-windows-x64-setup.exe.sha256",
             "hide-v1.2.3-windows-x64-setup.exe.blockmap", "latest.yml",
             "hide-v1.2.3-linux-x64.deb", "hide-v1.2.3-linux-x64.deb.sha256",
@@ -127,7 +164,7 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0)
         # Every Mac release asset and device kit is mandatory, even though only
         # six exist when the installer builder returns to the package builder.
-        for name in mac_installers + mac_devices:
+        for name in mac_installers + mac_devices + signatures:
             with self.subTest(missing=name):
                 file = self.directory / name
                 original = file.read_bytes()
@@ -208,6 +245,33 @@ class ReleaseAssetsTest(unittest.TestCase):
         result = self.check()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("latest.yml", result.stderr)
+
+    def test_a_release_whose_update_files_an_app_would_refuse_fails(self):
+        # An app that asks for a signature could never update past such a release.
+        other = Path(self.scratch.name) / "other-key.pem"
+        make_key(other)
+        for info in UPDATE_FILES:
+            file = self.directory / f"{info}.sig"
+            original = file.read_text()
+            with self.subTest(info=info, signature="another key's"):
+                self.sign(info, key=other)
+                self.assertIn(f"{info} is not signed", self.check().stderr)
+            with self.subTest(info=info, signature="another update file's"):
+                neighbour = UPDATE_FILES[UPDATE_FILES.index(info) - 1]
+                file.write_text((self.directory / f"{neighbour}.sig").read_text())
+                self.assertIn(f"{info} is not signed", self.check().stderr)
+            file.write_text(original)
+        self.assertEqual(self.check().returncode, 0)
+        # The file rewritten after it was signed.
+        self.write_update_info("latest.yml", "1.2.3", [self.names[2]], sign=False)
+        with (self.directory / "latest.yml").open("a") as file:
+            file.write("stagingPercentage: 5\n")
+        self.assertIn("latest.yml is not signed", self.check().stderr)
+
+    def test_the_gate_run_by_name_takes_only_the_keys_this_source_ships(self):
+        result = subprocess.run(["node", str(CHECK), "v1.2.3", str(self.directory)], capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not signed with one of Hide's update keys", result.stderr)
 
     def test_update_file_must_list_every_update_and_its_version(self):
         self.write_update_info("latest-linux.yml", "1.2.3", [self.names[3]])

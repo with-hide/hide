@@ -10,6 +10,7 @@ import { contextAgents, contextWorkspaces } from "./remote";
 import { searchEntries } from "./search";
 import { wslPlace } from "./screenMachine";
 import type { AgentRow, Device, SnapshotRest, Workspace } from "./snapshot";
+import { blankDevice } from "./blankRows";
 
 const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -122,19 +123,19 @@ describe("the device rail's facts (quick device-rail-badges)", () => {
 });
 
 describe("a device reached over SSH or WSL alone", () => {
-  const remote = { kind: "remote", ssh_alias: "box" };
+  const remote = { ...blankDevice(), kind: "remote", ssh_alias: "box" };
   it.each([
     ["over SSH", remote, "ssh"],
-    ["a WSL distribution", { kind: "remote", ssh_alias: null, wsl_distro: "Ubuntu" }, "wsl"],
+    ["a WSL distribution", { ...remote, ssh_alias: null, wsl_distro: "Ubuntu" }, "wsl"],
     ["switched to or paired with its own Hide", { ...remote, peer_key: "k", switched: true }, null],
     ["a node that dials this core", { ...remote, dials_in: true }, null],
-    ["this core's own machine", { kind: "local", ssh_alias: null }, null],
+    ["this core's own machine", blankDevice(), null],
   ] as const)("is told from the rest: %s", (_name, device, way) => {
     expect(directWay(device)).toBe(way);
   });
 
   it("has its missions on the core's machine's screen, and every other device its own", () => {
-    const devices = [{ id: "core", kind: "local" }, { id: "box", ...remote }, { id: "mini", ...remote, peer_key: "k" }] as unknown as Device[];
+    const devices = [{ ...blankDevice(), id: "core" }, { ...remote, id: "box" }, { ...remote, id: "mini", peer_key: "k" }];
     expect(["core", "box", "mini"].map((id) => missionHome(devices, id))).toEqual(["core", "core", "mini"]);
   });
 });

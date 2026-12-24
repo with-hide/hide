@@ -5,13 +5,15 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { TooltipProvider } from "./components/ui/tooltip";
 import { createActions } from "./actions";
 import { AgentTabStart, InlineStartHost } from "./AgentTabStart";
-import type { AgentStartReceipt, AgentStartTarget } from "./agentLayout";
+import type { AgentStartTarget } from "./agentLayout";
+import type { AgentStartReceiptSnapshot } from "./generated/snapshot";
 import { useInlineStarts, inlineStartKey } from "./startDraft";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 import type { Checkout } from "./snapshot";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankDevice, blankWorkspace, blankWorkspaceView } from "./blankRows";
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;
@@ -33,7 +35,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     useInlineStarts.setState({ drafts: {}, retired: new Set() });
-    useShellStore.setState({ connection: "live", rest: legacyRest({ navigator: { devices: [{ id: "local", kind: "local", label: "Fixture", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }], workspaces: [{ id: "project", path: "/fixture", device_id: "local", label: "Fixture", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [] }] } }, []) });
+    useShellStore.setState({ connection: "live", rest: legacyRest({ navigator: { devices: [{ ...blankDevice(), id: "local", kind: "local", label: "Fixture", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }], workspaces: [{ ...blankWorkspace(), id: "project", path: "/fixture", device_id: "local", label: "Fixture", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [] }] } }, []) });
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   });
   afterEach(async () => {
@@ -47,10 +49,10 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     const actions = createActions((event) => { events.push(event); return true; });
     await act(async () => root.render(<TooltipProvider><InlineStartHost /><AgentTabStart workspace={{ device_id: "local", path: "/fixture" }} target={shownTarget} groupName="Fixture" actions={actions} /></TooltipProvider>));
   };
-  const publishReceipts = async (shown: AgentStartTarget, receipts: AgentStartReceipt[]) => {
+  const publishReceipts = async (shown: AgentStartTarget, receipts: AgentStartReceiptSnapshot[]) => {
     const rest = useShellStore.getState().rest!;
-    const checkout: Checkout = { id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false,  exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: shown.group_id, groups: [{ id: shown.group_id, name: "Fixture", tabs: ["draft-1"] }], drafts: ["draft-1"], start_receipts: receipts } };
-    await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...rest.navigator!.workspaces![0]!, checkouts: [checkout] }] }, workspace_view: { device_id: "local", path: "/fixture", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: { root: { area: { id: shown.area_id, active: "draft-1", displays: [{ id: "draft-1" }] } }, active_area: shown.area_id, limits: { areas: 6, depth: 3, displays: 64 }, display_count: 1, canvases: {}, group_id: shown.group_id } } } }));
+    const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false,  exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: shown.group_id, groups: [{ id: shown.group_id, name: "Fixture", tabs: ["draft-1"] }], drafts: ["draft-1"], start_receipts: receipts } };
+    await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...rest.navigator!.workspaces![0]!, checkouts: [checkout] }] }, workspace_view: { ...blankWorkspaceView(), device_id: "local", path: "/fixture", open: false, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: { root: { area: { id: shown.area_id, active: "draft-1", displays: [{ id: "draft-1", focused: 0 }] } }, active_area: shown.area_id, limits: { areas: 6, depth: 3, displays: 64 }, display_count: 1, canvases: {}, group_id: shown.group_id, groups: [], drafts: [], start_receipts: [], can_undo_group: false, waiting: 0 } } } }));
   };
   it("starts one shell in the selected draft without a prompt or model, even with an unavailable agent selection", async () => {
     useInlineStarts.getState().put(key, { text: "keep this instruction", selection: { kind: "claude", model: "unavailable-model" }, request: null, phase: "failed", taskId: null, failure: { message: "Model unavailable" } });
@@ -86,7 +88,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     const failure = "agent_start.not_saved";
     for (const taskId of [42, 43]) {
       const rest = useShellStore.getState().rest!;
-      await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { id: taskId, kind: "agent_start", phase: "failed", repository_root: "/fixture", branch: null, base_branch: null, path: "/fixture", pane_id: null, agent_kind: provider === "terminal" ? null : provider, failure, agent_phase: null, agent_reason: null, agent_line: null, request_id: original.request_id } } }));
+      await act(async () => useShellStore.setState({ rest: { ...rest, task_operation: { id: taskId, kind: "agent_start", phase: "failed", repository_root: "/fixture", branch: null, base_branch: null, path: "/fixture", pane_id: null, agent_kind: provider === "terminal" ? null : provider, failure, agent_phase: null, agent_reason: null, agent_line: null, request_id: original.request_id, device_id: null } } }));
       expect(container.querySelector('[role="alert"]')?.textContent).toBe("The agent start could not be saved. Try again in this terminal.");
       const confirm = [...container.querySelectorAll("button")].find((row) => row.textContent === "Check start status")!;
       expect(confirm).toBeDefined();
@@ -103,7 +105,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
   // A start that made a live tab has no form; its notice recovers it (`AgentAreas.test.tsx`).
   it("accepts multiple Korean input events after a restored failed start and retries the same confirmed intent", async () => {
     const phase = "failed";
-    const receipt: AgentStartReceipt = { request_id: "start-restored", group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "failed", agent_kind: "claude", agent_phase: null };
+    const receipt: AgentStartReceiptSnapshot = { request_id: "start-restored", group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "failed", agent_kind: "claude", agent_phase: null };
     await publishReceipts(target, [receipt]);
     await mount();
     const field = container.querySelector("textarea")!;
@@ -134,10 +136,10 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     await mount(emptyTarget);
     await act(async () => button("agent").click());
     const original = starts()[0]!.payload as { request_id: string };
-    const receipt: AgentStartReceipt = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "pending", agent_kind: "claude", agent_phase: null };
-    const publish = async (state: AgentStartReceipt["state"]) => {
+    const receipt: AgentStartReceiptSnapshot = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "pending", agent_kind: "claude", agent_phase: null };
+    const publish = async (state: AgentStartReceiptSnapshot["state"]) => {
       const rest = useShellStore.getState().rest!;
-      const checkout: Checkout = { id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false,  exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: "g1", groups: [{ id: "g1", name: "Fixture", tabs: ["draft-1"] }], drafts: ["draft-1"], start_receipts: [{ ...receipt, state }] } };
+      const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false,  exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: "g1", groups: [{ id: "g1", name: "Fixture", tabs: ["draft-1"] }], drafts: ["draft-1"], start_receipts: [{ ...receipt, state }] } };
       await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...rest.navigator!.workspaces![0]!, checkouts: [checkout] }] } } }));
     };
     const observedSizes: number[] = [];
@@ -163,9 +165,9 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     await mount();
     await act(async () => button("terminal").click());
     const original = starts()[0]!.payload as { request_id: string };
-    const receipt: AgentStartReceipt = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "failed", agent_kind: null, agent_phase: null };
+    const receipt: AgentStartReceiptSnapshot = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "failed", agent_kind: null, agent_phase: null };
     const rest = useShellStore.getState().rest!;
-    const checkout: Checkout = { id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false,  exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: "g1", groups: [{ id: "g1", name: "Fixture", tabs: ["draft-1"] }], drafts: ["draft-1"], start_receipts: [receipt] } };
+    const checkout: Checkout = { ...blankCheckout(), id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false,  exists: true, has_panes: false, pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], agent_scope: emptyScope(), agent_groups: { selected: "g1", groups: [{ id: "g1", name: "Fixture", tabs: ["draft-1"] }], drafts: ["draft-1"], start_receipts: [receipt] } };
     await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...rest.navigator!.workspaces![0]!, checkouts: [checkout] }] } } }));
     expect(button("terminal").disabled).toBe(false);
     expect(button("terminal").textContent).toBe("Retry terminal start");
@@ -185,7 +187,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     await mount();
     await act(async () => button(kind).click());
     const original = starts()[0]!.payload as { request_id: string };
-    const receipt: AgentStartReceipt = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "failed", agent_kind: kind === "terminal" ? null : "claude", agent_phase: null };
+    const receipt: AgentStartReceiptSnapshot = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state: "failed", agent_kind: kind === "terminal" ? null : "claude", agent_phase: null };
     await publishReceipts(target, [receipt]);
     expect(useInlineStarts.getState().drafts[key]!.phase).toBe("failed");
     const moved = { ...target, group_id: group, area_id: "a2" };
@@ -201,7 +203,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     if (kind === "agent") expect(next).toMatchObject({ prompt: input.text, model: "chosen-model" });
     await publishReceipts(moved, [receipt]);
     expect(useInlineStarts.getState().drafts[key]!.request!.id).toBe(next.request_id);
-    const ready: AgentStartReceipt = { ...receipt, request_id: next.request_id, group_id: group, area_id: "a2", state: "ready", live_tab_id: "live-1", pane_id: "pane-1", agent_phase: null };
+    const ready: AgentStartReceiptSnapshot = { ...receipt, request_id: next.request_id, group_id: group, area_id: "a2", state: "ready", live_tab_id: "live-1", pane_id: "pane-1", agent_phase: null };
     await publishReceipts(moved, [receipt, ready]);
     expect(useInlineStarts.getState().drafts[key]).toBeUndefined();
     // A later move back must not resurrect the superseded failure's blank form.
@@ -213,7 +215,7 @@ describe("inline tab start (group-tabs B7–B9, B22, B27)", () => {
     vi.useFakeTimers(); await mount();
     await act(async () => button("agent").click());
     const original = starts()[0]!.payload as { request_id: string };
-    const receipt: AgentStartReceipt = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state, agent_kind: "claude", agent_phase: null };
+    const receipt: AgentStartReceiptSnapshot = { request_id: original.request_id, group_id: "g1", area_id: "a1", draft_tab_id: "draft-1", live_tab_id: null, pane_id: null, add_pane: false, state, agent_kind: "claude", agent_phase: null };
     await publishReceipts(target, [receipt]);
     if (state === "failed") await act(async () => button("agent").click());
     const submitted = starts().length;

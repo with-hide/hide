@@ -439,26 +439,40 @@ pub fn import(dir: &Dir, destination: &Path, entries: &[ImportEntry]) -> HostRes
     let (checked, top) = check_drop(entries)?;
     let folder = open_folder(dir, destination)?;
     let staging = make_staging(&folder)?;
-    let staged = folder
+    // The closure owns the working folder's handle, so it is closed before the
+    // folder goes: Windows removes no folder that is held open.
+    let landed = folder
         .open_dir(Path::new(&staging))
-        .map_err(|error| HostError::io(&error, "The working folder could not be opened"));
-    let staged = match staged {
-        Ok(staged) => staged,
-        Err(error) => return Err(discard(&folder, &staging, error)),
-    };
-    let written = write_drop(&staged, &checked);
-    if let Err(error) = written {
-        return Err(discard(&folder, &staging, error));
+        .map_err(|error| HostError::io(&error, "The working folder could not be opened"))
+        .and_then(|staged| {
+            write_drop(&staged, &checked)?;
+            place_all(&staged, &folder, &checked, &top)
+        });
+    match landed {
+        Ok(names) => {
+            let _ = folder.remove_dir(Path::new(&staging));
+            Ok(Imported { names })
+        }
+        Err(error) => Err(discard(&folder, &staging, error)),
     }
+}
+
+/// Moves each top-level item of a written drop to its name in `folder`.
+fn place_all(
+    staged: &Dir,
+    folder: &Dir,
+    checked: &[Checked<'_>],
+    top: &[String],
+) -> HostResult<Vec<String>> {
     let mut names = Vec::new();
-    for item in &top {
+    for item in top {
         let directory = checked
             .iter()
             .any(|checked| checked.entry.path == *item && checked.entry.directory);
         match place(
-            &staged,
+            staged,
             OsStr::new(item),
-            &folder,
+            folder,
             OsStr::new(item),
             directory,
         ) {
@@ -473,12 +487,11 @@ pub fn import(dir: &Dir, destination: &Path, entries: &[ImportEntry]) -> HostRes
                         names.join(", ")
                     );
                 }
-                return Err(discard(&folder, &staging, error));
+                return Err(error);
             }
         }
     }
-    let _ = folder.remove_dir(Path::new(&staging));
-    Ok(Imported { names })
+    Ok(names)
 }
 
 fn write_drop(staged: &Dir, checked: &[Checked<'_>]) -> HostResult<()> {

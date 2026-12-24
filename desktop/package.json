@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "lint": "eslint src e2e scripts static && node ../web/scripts/check-e2e-test-size.mjs e2e",
     "test": "vitest run",
+    "test:native": "node scripts/macos-helpers.mjs --test",
     "e2e": "node scripts/build.mjs && playwright test",
     "package": "node scripts/build.mjs && node scripts/package.mjs"
   },
@@ -21,7 +22,7 @@
     "@playwright/test": "^1.51.0",
     "@types/node": "^22.14.0",
     "@types/ws": "^8.18.2",
-    "electron": "^44.4.5",
+    "electron": "^44.9.3",
     "electron-builder": "26.17.0",
     "esbuild": "^0.25.12",
     "eslint": "^9.24.0",
@@ -37,6 +38,6 @@
   },
   "dependencies": {
     "electron-updater": "6.8.10",
-    "ws": "^8.22.0"
+    "ws": "^8.23.3"
   }
 }

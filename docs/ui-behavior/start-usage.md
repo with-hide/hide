@@ -1,6 +1,6 @@
 # Start panel and Usage
 
-- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
+- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/components/usage-windows.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Start panel
@@ -60,10 +60,11 @@ The footer draws up to three pinned account windows at its left edge, and, while
 It stays at the sidebar's foot whatever list the sidebar shows, a device's or a tool's, empty or full: the list's slot fills the column above it (`data-sidebar-list` in `web/src/sidebar.tsx`), so no list moves it.
 Defaults pin the weekly window of each agent that is on by default and reports one (Claude Code and Codex), leaving a slot for the operator's own pin.
 Each chip shows the agent mark and its rounded percent, naming the window when the agent has multiple visible chips.
-A numberless not-started or expired chip always names its window.
+A numberless not-started, expired or unreadable chip draws its mark dimmed and always names its window.
 Each chip has its own accessible name with agent, window and value.
 Success is below 70%, warning starts at 70%, danger at 90%.
 Loading or unavailable agents collapse their pins into one dimmed mark; recent stale and fallback readings keep their values until the reset.
+An agent that answered keeps a chip for each pinned window it could not read, every one of them included, with `Unavailable` in its accessible name.
 At narrow widths the footer wraps rather than clipping its controls.
 
 Any chip opens the 320-wide Usage popover above the footer.
@@ -136,3 +137,5 @@ A bounded or partly unreadable source has the small limited marker in its own ro
 The page sends `usage_window_visible` on every live connection and visibility change, and `usage_popover_open` while the popover or Usage tab is open.
 Opening it requests a refresh only for reads older than one minute, subject to the existing backoff.
 The core keeps one value of each hint, so with several pages open the last page to report decides.
+The phone draws the pins as rings at the head of its 에이전트 list, by the same tones ([phone-app.md](phone-app.md#the-phone-app)).
+A connected phone that shows usage counts as a window on screen for these reads (`phone_viewing` with `usage`), so they go on at the same pace with no window open, once for both, and stop when the last such phone disconnects.

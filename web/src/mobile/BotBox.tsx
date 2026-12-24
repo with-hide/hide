@@ -3,27 +3,38 @@
 // connection, a closed page or a refusal keeps them; out of reach the box
 // waits as the agent's reply bar does, and a refusal says why under it. On a
 // computer that takes them it attaches files as the reply bar does, with the
-// reply bar's own parts and uploads (`Attachments.tsx`, `uploads.ts`).
+// reply bar's own parts and uploads (`Attachments.tsx`, `uploads.ts`). In an app with its own speech recognition it
+// dictates and talks (docs/ui-behavior/voice-input.md, On the phone) with the desktop box's voice parts at the phone's size.
 
 import { useEffect, useState, type ReactNode } from "react";
+import { TalkButton, TalkSheet, VoiceBar, VoiceButton, VoiceWords, voiceLine, Waveform } from "../components/desk/voice-parts";
+import { clearVoiceLine, hasOwnVoice, useVoiceStore } from "../voice/dictation";
+import { talkBusy, talkPhase } from "../voice/talk";
+import { useVoiceBox } from "../voice/useVoiceBox";
 import { agentProductName } from "../agentAdapters";
 import { PhoneContextMeter } from "../components/desk/context-meter";
 import { agentContinues, ContinueWith } from "../components/desk/continue-with";
 import { DeskAgentBar } from "../components/desk/desk-composer";
+import { useMinuteClock } from "../components/elapsed";
+import { limitStands, limitWords } from "../deskLimit";
 import { SwitchAgentBar } from "../components/desk/switch-bar";
-import { postHead, QuoteBand } from "../components/desk/post-menu";
+import { QuoteBand, withQuote } from "../components/desk/post-menu";
 import type { DeskSelection } from "../desk";
 import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "../deskBox";
-import { quotedText } from "../deskQuote";
+import { answeredThread } from "../deskQuote";
+import type { TalkBotFace } from "../deviceBots";
 import { withParticle } from "../i18n/particle";
+import { cn } from "../lib/utils";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
-import { boxKey, botSendFits, selectBot, sendBot, type BotBox } from "./botThreads";
+import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
+import { useFindWriting } from "./FindBar";
 import { Composer } from "./layout";
-import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskThreadBlocked, ThreadChoice } from "../snapshot";
+import { BotPicks } from "./BotPicks";
+import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskLimit, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
-import { setBotDraft, usePhone } from "./store";
+import { outOfReach, setBotDraft, usePhone } from "./store";
 import { removeFile, retryFile, useBoxFiles } from "./uploads";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
@@ -40,8 +51,12 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
       return t("mobile.bots.refusal.unansweredFull");
     case "busy":
       return t("mobile.bots.refusal.busy");
+    case "stop_unsent":
+      return t("mobile.input.stopUnsent");
     case "files_changed":
       return t("mobile.bots.refusal.filesChanged");
+    case "attachment_lost":
+      return t("mobile.input.attachmentLost");
     case "gone":
     case "thread_not_found":
     case "desk_bot_unknown":
@@ -69,7 +84,7 @@ function namedAgent(id: DeskAgentId, model: string | null, effort: string | null
  * the box asks for one before a send, and with one the core takes no message to now send waits, the bar saying why. A
  * computer that takes no pick from the phone sends no agents: its bar shows the names alone.
  */
-export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice; switch?: DeskSelection }): BotBar {
+export function useBotBar(target: { bot: PhoneBot } | { /** The bot of another device that leads the thread, whose agent is set there. */ away: TalkBotFace; agent: DeskAgentId | null; selection: DeskSelection | null } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice; switch?: DeskSelection }): BotBar {
   const { t } = useInterfaceTranslation();
   const agents = usePhone((s) => s.bots?.agents);
   const switches = usePhone((s) => s.switches);
@@ -87,6 +102,13 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     }
     if (!bot.agent) return OLDER;
     return { ...OLDER, bar: <DeskAgentBar size="phone" agents={[namedAgent(bot.agent, bot.model, bot.effort)]} selection={{ agent: bot.agent, model: bot.model, effort: bot.effort }} still={t("mobile.bots.modelHint")} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
+  }
+  if ("away" in target) {
+    const { away, agent, selection } = target;
+    if (!agent) return OLDER;
+    const model = selection?.model ?? null;
+    const effort = selection?.effort ?? null;
+    return { ...OLDER, bar: <DeskAgentBar size="phone" agents={agents?.some((one) => one.id === agent) ? agents : [namedAgent(agent, model, effort)]} selection={{ agent, model, effort }} still={t("deviceBot.bar.still", { name: away.name, device: away.device ?? "" })} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
   }
   const { thread, choice } = target;
   // Another agent picked for the thread's next turn shows in its place (mission-163), on a computer that takes it.
@@ -121,6 +143,23 @@ const OLDER: BotBar = { bar: null, pickFirst: false, sends: true };
 
 const nothing = () => undefined;
 
+/**
+ * The voice key of a bot's box, or null where it does not dictate: an app without its own recognizer (the hosted site, an
+ * older app), and a card's answer, whose words go to the card.
+ */
+export function phoneVoiceKey(box: BotBox): string | null {
+  return box.kind === "answer" || !hasOwnVoice() ? null : `phone:${boxKey(box)}`;
+}
+
+/** Whether a bot's box talks: the bot's conversation and a thread, not a new thread started from a message. */
+const TALKS: ReadonlySet<BotBox["kind"]> = new Set(["talk", "post", "reply"]);
+
+/** The sound's loudness as the microphone hears it, for the listening row. */
+function HeardWave() {
+  const levels = useVoiceStore((s) => s.levels);
+  return <Waveform levels={levels} />;
+}
+
 /** Gives the keyboard to box `box`, once the sheet over it let go of it. */
 export function focusBotBox(box: string): void {
   requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>("[data-phone-bot-input]")].find((field) => field.dataset.phoneBotInput === box)?.focus());
@@ -136,9 +175,10 @@ const NO_AGENTS: readonly DeskAgent[] = [];
  * under it says why and that a sign-in is done there, since the phone opens no terminal, and `다른 에이전트로 이어 가기` goes on
  * with another agent, with what waits (`waiting`) and what the box holds. With neither, the next message goes with the pick.
  */
-export function BotBoxComposer({ box, placeholder, label, agent = null, bar = null, pickFirst = false, sends = true, context = null, tray = null, blocked = null, agents = NO_AGENTS, waiting = false }: { box: BotBox; placeholder: string; label: string; agent?: string | null; /** The tray over a thread's box (`ThreadAsks`), directly over the field and tucked behind its top edge, as over the desktop's. */ tray?: ReactNode; /** The box's agent bar (`useBotBar`), under its words as on the desktop. */ bar?: ReactNode; /** No agent chosen: the line under the box asks for one and nothing is sent until one is. */ pickFirst?: boolean; /** Whether send goes now (`useBotBar`): it waits while the chosen agent takes no message. */ sends?: boolean; context?: DeskContextUsage | null; /** What holds the conversation's agent up, that only a person can undo. */ blocked?: DeskThreadBlocked | null; /** The agents another can be picked from; none from a computer that takes no pick from the phone. */ agents?: readonly DeskAgent[]; /** Messages wait on the computer for the block to lift. */ waiting?: boolean }) {
+export function BotBoxComposer({ box, placeholder, label, agent = null, bar = null, pickFirst = false, sends = true, context = null, tray = null, blocked = null, limit: stoppedAt, agents = NO_AGENTS, waiting = false, busy: answering = false, onStop, stopping = false }: { box: BotBox; placeholder: string; label: string; agent?: string | null; /** The tray over a thread's box (`ThreadAsks`), directly over the field and tucked behind its top edge, as over the desktop's. */ tray?: ReactNode; /** The box's agent bar (`useBotBar`), under its words as on the desktop. */ bar?: ReactNode; /** No agent chosen: the line under the box asks for one and nothing is sent until one is. */ pickFirst?: boolean; /** Whether send goes now (`useBotBar`): it waits while the chosen agent takes no message. */ sends?: boolean; context?: DeskContextUsage | null; /** What holds the conversation's agent up, that only a person can undo. */ blocked?: DeskThreadBlocked | null; /** The usage limit its agent's last turn stopped at. */ limit?: DeskLimit; /** The agents another can be picked from; none from a computer that takes no pick from the phone. */ agents?: readonly DeskAgent[]; /** Messages wait on the computer for the block to lift. */ waiting?: boolean; /** The conversation answers now (its turn runs, or messages wait): talk mode's 답하는 중. */ busy?: boolean; /** ■ beside send while the conversation's turn runs, as the agent's reply bar has it; send then puts the words in the waiting line. */ onStop?: () => void; /** ■ was pressed and is on its way. */ stopping?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
   const [composing, setComposing] = useState(false);
+  const finding = useFindWriting();
   const key = boxKey(box);
   const draft = usePhone((s) => s.botDrafts[key]);
   const text = draft?.text ?? "";
@@ -146,7 +186,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const sending = usePhone((s) => s.botSending?.box === key);
   const busy = usePhone((s) => s.botSending !== null);
   const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
   const { files, notice: fileNotice } = useBoxFiles(key);
@@ -159,12 +199,28 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   }, [picked, blocked, key]);
   const stuck = blocked !== null && next === null;
   const says = text.trim().length > 0 || files.length > 0;
-  const words = quote && says ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), text) : text;
+  const words = quote && says ? withQuote(quote, t, i18n.language, text) : text;
   const tooLong = says && !botSendFits(box, words, files.length);
   const name = agent ? agentProductName(agent) : null;
   const notice = tooLong ? t("mobile.bots.refusal.tooLong") : refusal ? botRefusalText(refusal, agent, t) : null;
-  const offered = blocked !== null && agentContinues(blocked) ? <ContinueWith size="phone" agents={agents} current={agent} onPick={(id) => { if (!says && !waiting) { setBotDraft(key, { next: id }); return focusBotBox(key); } sendBot(box, says ? words : "", draft, id); }} /> : null;
+  const now = useMinuteClock();
+  // Past its agent's limit the box still sends; another agent goes on with the message that turn was cut in.
+  const limit = limitStands(stoppedAt, now) ? stoppedAt : null;
+  const offered = (limit && !limit.fixed) || agentContinues(blocked) ? <ContinueWith size="phone" agents={agents} current={limit?.agent ?? agent} onPick={(id) => { if (!says && !waiting && !limit) { setBotDraft(key, { next: id }); return focusBotBox(key); } sendBot(box, says ? words : "", draft, id); }} /> : null;
   const nextName = next === null ? null : (agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
+  // Dictation fills the box after what is written, unsent; talk sends each turn itself, marked spoken.
+  const voiceKey = phoneVoiceKey(box);
+  const dictation = useVoiceBox(voiceKey, (words) => {
+    const now = usePhone.getState().botDrafts[key]?.text ?? "";
+    setBotDraft(key, { text: now && !/\s$/u.test(now) ? `${now} ${words}` : `${now}${words}` });
+  }, TALKS.has(box.kind) ? talkBot(box) : undefined);
+  const dictating = dictation?.session ?? null;
+  const talking = dictation?.talk ?? null;
+  const talkingNow = talking !== null;
+  useEffect(() => {
+    if (answering && talkingNow && voiceKey) talkBusy(voiceKey);
+  }, [answering, talkingNow, voiceKey]);
+  const spoken = dictation?.line ? voiceLine(dictation.line, null, { onDownload: nothing, onCancelDownload: nothing }, t, i18n.language) : null;
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm" data-phone-bot-box={key}>
       <div className="pb-md">
@@ -175,17 +231,30 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {composing ? null : tray}
+        {composing || finding ? null : tray}
+        <BotPicks box={box} boxKey={key} draft={draft} />
         <div className="relative min-w-0">
+        {dictating ? (
+          <div className="flex min-w-0 flex-col gap-xs rounded-xl border border-input bg-input py-sm pr-sm pl-lg" data-phone-voice-box={dictating.phase}>
+            <VoiceWords session={dictating} className="min-h-(--size-touch-target) text-title" />
+            <VoiceBar size="phone" session={dictating} wave={<HeardWave />} onStop={dictation!.stop} onCancel={dictation!.cancel} />
+          </div>
+        ) : (
         <Composer
           value={text}
-          onChange={(value) => setBotDraft(key, { text: value })}
+          onChange={(value) => {
+            if (voiceKey) clearVoiceLine(voiceKey);
+            setBotDraft(key, { text: value });
+          }}
           onSubmit={() => sendBot(box, words, draft, next)}
           lines
-          placeholder={stuck ? t("desk.talk.blockedWrite") : placeholder}
-          disabled={!connected}
-          lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
-          sendDisabled={!connected || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
+          placeholder={stuck ? t("desk.talk.blockedWrite") : quote?.asks !== undefined ? t("desk.asks.write") : placeholder}
+          disabled={false}
+          away={away}
+          lead={takesFiles ? <AttachButton disabled={away} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
+          sendDisabled={away || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
+          trail={dictation ? <VoiceButton size="phone" chord={null} on={false} downloading={null} onPress={dictation.press} /> : undefined}
+          sendPlace={dictation?.talks && !says && !stuck && !away && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{
             "aria-label": label,
             "aria-invalid": tooLong || undefined,
@@ -194,23 +263,34 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
             onBlur: () => setComposing(false),
           }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true", ...(stuck ? { "aria-label": t("desk.talk.sendWaits") } : {}) }}
+          onStop={onStop}
+          stopping={stopping}
         />
+        )}
         </div>
-        {context || bar || blocked ? (
+        {context || bar || blocked || limit ? (
           <div className="flex min-w-0 items-center gap-sm pt-xs">
             {context ? <PhoneContextMeter usage={context} /> : null}
-            {blocked ? offered : <div className="ml-auto flex min-w-0 justify-end">{bar}</div>}
+            {blocked || limit ? offered : null}
+            {blocked ? null : <div className="ml-auto flex min-w-0 justify-end">{bar}</div>}
           </div>
         ) : null}
       </div>
+      {talking ? <TalkSheet phase={talkPhase(talking.state, talking.session, answering || sending)} line={spoken} onEnd={dictation!.endTalk} /> : null}
       {notice ? (
         <p role="alert" className="-mt-sm pb-md text-body text-destructive" data-phone-bot-refusal={tooLong ? "too_long" : (refusal ?? undefined)}>
           {notice}
         </p>
+      ) : spoken ? (
+        <p role="status" className={cn("-mt-sm pb-md text-body break-keep", spoken.warns ? "text-warning" : "text-muted-foreground")} data-phone-voice-line={dictation?.line ?? undefined}>{spoken.words}</p>
+      ) : answeredThread(quote) !== null ? (
+        <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-goes-to={answeredThread(quote)}>{t("desk.asks.goesTo", { thread: answeredThread(quote)! })}</p>
       ) : nextName !== null ? (
         <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-next={next}>{t("desk.talk.continuesNext", { agent: withParticle(nextName, "toward", i18n.language) })}</p>
       ) : blocked ? (
         <p role="status" className="-mt-sm pb-md text-body break-keep text-warning" data-phone-bot-blocked={blocked}>{t(`desk.talk.blocked.${blocked}`, { agent: name ?? "" })}{blocked === "signed_out" ? ` · ${t("mobile.bots.signInThere")}` : null}</p>
+      ) : limit ? (
+        <p role="status" className="-mt-sm pb-md text-body break-keep text-warning" data-phone-bot-limit={limit.agent}>{limitWords(limit, now, t, i18n.language)}</p>
       ) : pickFirst ? (
         <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-pick="true">{t("desk.composer.pickAgent")}</p>
       ) : null}

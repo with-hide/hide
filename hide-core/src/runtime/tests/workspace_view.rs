@@ -861,6 +861,40 @@ fn the_tree_opens_with_no_view_and_the_last_view_leaves_it_standing() {
     assert!(!runtime.snapshot.ui_state.explorer_shown);
 }
 
+/// The tree's head folds the column (operator, 2026-12-19): one event takes
+/// the tree away and folds the list column to its rail, the fold `desk_lane`
+/// keeps, and the same event sent again changes nothing.
+#[test]
+fn the_trees_fold_takes_the_tree_away_and_folds_the_list_in_one_event() {
+    let (runtime, _checkout_id, _directory) = strip_checkout("views-tree-fold");
+    let mut runtime = with_new_views(runtime, "views-tree-fold");
+    layout(&mut runtime, serde_json::json!({"explorer": true}));
+    assert!(!runtime.desk_list_folded());
+
+    let fold = serde_json::json!({"explorer": false, "list_folded": true});
+    assert!(runtime.dispatch_json(&explorer_event("workspace_view", fold.clone())));
+    let view = runtime.snapshot.workspace_view.as_ref().unwrap();
+    assert!(!view.explorer, "the tree is taken away");
+    assert!(
+        runtime.desk_list_folded(),
+        "the list column folds to its rail"
+    );
+    assert!(
+        !runtime.dispatch_json(&explorer_event("workspace_view", fold)),
+        "a repeat lands where the first did"
+    );
+
+    // The list folded already, as the rail's folder shows the tree: the
+    // fold only takes the tree away.
+    layout(&mut runtime, serde_json::json!({"explorer": true}));
+    layout(
+        &mut runtime,
+        serde_json::json!({"explorer": false, "list_folded": true}),
+    );
+    assert!(!runtime.snapshot.workspace_view.as_ref().unwrap().explorer);
+    assert!(runtime.desk_list_folded());
+}
+
 /// PRD lane-two-columns B6, B7: a file, diff or page opened leaves the tool
 /// column as it is, whatever it shows: from a closed lane the documents open
 /// alone, and beside Changes the list stays.

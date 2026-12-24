@@ -7,6 +7,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { LinkOpenContext, type LinkOpener } from "../../linkOpen";
 import { renderMarkdown } from "../../mobile/markdown";
 import { DeskChat, FoundWords, MarkedText, noticeSettled, type DeskFound } from "./desk-chat";
+import { useShellStore } from "../../store";
 
 it("draws the bot's interim words on the rail and only the closing text in the reply body", async () => {
   const interim = "The session id was `agent-56611`; send to it by name.";
@@ -18,7 +19,7 @@ it("draws the bot's interim words on the rail and only the closing text in the r
       { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "first", title: "List", status: "completed" } },
       { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${interim} @mission(${mission.id} ${mission.title})` } } },
       { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "second", title: "Send", status: "completed" } },
-    ],
+    ], steps: {},
   };
   const container = document.createElement("div");
   document.body.append(container);
@@ -37,10 +38,51 @@ it("draws the bot's interim words on the rail and only the closing text in the r
   ));
 
   expect(Array.from(container.querySelectorAll("[data-conversation-text]"), (row) => row.textContent)).toEqual([answer]);
+  // Finished, its steps stand folded in one line over its answer (frame dqk_SRhC8M ③), which opens to them.
+  const trail = container.querySelector<HTMLElement>("[data-conversation-turn-trail]")!;
+  expect(trail.textContent).toBe("Used 2 tools");
+  expect(container.querySelector("[data-rail-progress]")).toBeNull();
+  await act(async () => trail.querySelector("button")!.click());
   const progress = container.querySelector("[data-rail-progress]");
   expect(progress?.textContent).toContain("send to it by name.");
   expect(progress?.querySelector("[data-desk-mission-mention]")?.textContent).toBe(mission.title);
+  // The run before it is a step of its own and the one after it hangs under it, on one rail (frame dqk_SRhC8M ②).
   expect(progress?.getAttribute("data-rail-link")).toBe("up down");
+});
+
+// Conductor 2026-12-18 (mission-168): a long post of the operator's or of an outside writer folds to six lines, and the
+// bot's long answer, a report or a table, always stands whole.
+it("folds a long post of mine and of an automation, and never the bot's long answer", async () => {
+  const long = Array.from({ length: 12 }, (_, at) => `${at + 1}번째 줄`).join("\n");
+  const items: DeskItem[] = [
+    { kind: "user", id: 1, text: long, at_ms: 1, mentions: [] },
+    { kind: "reply", id: 2, agent: "claude", text: long, at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
+    { kind: "user", id: 3, text: long, at_ms: 3, mentions: [], author: { kind: "automation", id: "a1", name: "새 댓글 확인", day: "12-18" } },
+  ];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // Every block lays out 12 lines of 20 px, as a browser would draw these words.
+  const line = 20;
+  const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({ lineHeight: `${line}px`, fontSize: `${line}px` } as CSSStyleDeclaration);
+  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(12 * line);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    style.mockRestore();
+    height.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  const folds = (selector: string) => [...container.querySelectorAll(selector)].map((one) => one.querySelector<HTMLElement>("[data-folded-words]")?.dataset.foldedWords ?? "whole");
+  expect(folds("[data-desk-item='user']")).toEqual(["folded", "folded"]);
+  expect(folds("[data-conversation-text]")).toEqual(["whole"]);
 });
 
 it("draws in the small ask window the rows the room draws, steps included", async () => {
@@ -48,7 +90,7 @@ it("draws in the small ask window the rows the room draws, steps included", asyn
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: "창 읽어 줘", at_ms: 1, mentions: [] },
     { kind: "model", id: 2, model: "opus", effort: null },
-    { kind: "reply", id: 3, agent: "claude", text: "읽었어요.", at_ms: 3, state: "done", thought_ms: 900, mentions: [], missions: [], lines: [call("a", "Read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시물을 보는 중" } } }, call("b", "Scroll")] },
+    { kind: "reply", id: 3, agent: "claude", text: "읽었어요.", at_ms: 3, state: "done", thought_ms: 900, mentions: [], missions: [], lines: [call("a", "Read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시물을 보는 중" } } }, call("b", "Scroll")], steps: {} },
   ];
   const live = { text: "", lines: [call("c", "Press", "in_progress")], cut: 0, mentions: [], missions: [] };
   const container = document.createElement("div");
@@ -82,7 +124,7 @@ it("lights a find's hit in a reply, in the operator's words and in the first pos
   Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
   const items: DeskItem[] = [
     { kind: "user", id: 3, text: "포트를 바꿔 줘", at_ms: 1, mentions: [] },
-    { kind: "reply", id: 4, agent: "claude", text: "Port 8080으로 바꿨어요.", at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "reply", id: 4, agent: "claude", text: "Port 8080으로 바꿨어요.", at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
   ];
   const container = document.createElement("div");
   document.body.append(container);
@@ -171,6 +213,10 @@ it("settles a notice once a later item answers it: no action and no pulse, whate
   // A failed turn is settled by a message waiting to go too; another kind is not.
   expect(noticeSettled([turn] as unknown as DeskItem[], 0, true)).toBe(true);
   expect(noticeSettled([failed] as unknown as DeskItem[], 0, true)).toBe(false);
+  // Hide's question about the work it cut settles the fetch that work waited on; a question of the bot's own does not.
+  const ask = { kind: "ask", id: 5, question: "?", choices: [], session: null, at_ms: 5, answer: null };
+  expect(noticeSettled([preparing, { ...ask, lost: { at_unix_ms: 5 } }] as unknown as DeskItem[], 0, false)).toBe(true);
+  expect(noticeSettled([preparing, ask] as unknown as DeskItem[], 0, false)).toBe(false);
 
   const container = document.createElement("div");
   document.body.append(container);
@@ -201,7 +247,7 @@ it("settles a notice once a later item answers it: no action and no pulse, whate
 // Mission-132 thread-chips: a bot thread's working line has no owl, since the bot's face says who works, and a reply that
 // names a thread in its words draws the thread's chip, which opens it.
 it("draws a bot thread's working line without the owl and a thread its reply names as the thread's chip", async () => {
-  const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "이어갈 만한 건 @thread(18 커리큘럼 정리)예요.", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "이어갈 만한 건 @thread(18 커리큘럼 정리)예요.", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} };
   const asked: DeskItem = { kind: "user", id: 4, text: "그럼 그걸로", at_ms: 2, mentions: [] };
   const container = document.createElement("div");
   document.body.append(container);
@@ -388,4 +434,113 @@ it("offers the restart on a notice that a picked agent could not open", async ()
   expect(restart).not.toBeNull();
   await act(async () => restart!.click());
   expect(onNoticeAction).toHaveBeenCalled();
+});
+
+// round-3 (mission-169 S5, S13; review round 1): an automation's thread heads with its first run, which the page holds
+// apart from its items (`first`); that run stands as its day line like every other, a quiet run folds, and the line
+// under a run that could not check stands once, under its reply's last row, however many rows the reply is drawn as.
+it("draws an automation thread's first run as its day line, folds quiet runs and puts a run's foot once under its reply", async () => {
+  const DAY = 86_400_000;
+  const author = (number: number, outcome: "unchecked" | "nothing") => ({ kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-18", run: { number, outcome, note: outcome === "unchecked" ? "로그인 화면" : "없음" } });
+  const first = { item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 4, author: author(1, "unchecked") };
+  const items: DeskItem[] = [
+    {
+      kind: "reply", id: 2, agent: "claude", text: "로그인이 풀려 있어요.", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {},
+      lines: [
+        { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시판을 열어 볼게요." } } },
+        { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "open", title: "Open", status: "completed" } },
+      ],
+    } as DeskItem,
+    { kind: "user", id: 3, text: "질문 게시판을 확인해 줘", at_ms: DAY, mentions: [], author: author(2, "nothing") },
+    { kind: "reply", id: 4, agent: "claude", text: "새 질문 없음", at_ms: DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
+    { kind: "user", id: 5, text: "질문 게시판을 확인해 줘", at_ms: 2 * DAY, mentions: [], author: author(3, "nothing") },
+    { kind: "reply", id: 6, agent: "claude", text: "새 질문 없음", at_ms: 2 * DAY + 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} },
+  ];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} first={first} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  // The first run is its day line, not the post's words.
+  expect(container.querySelector("[data-desk-thread-first='1'] [data-auto-run-day]")).not.toBeNull();
+  expect(container.querySelector("[data-desk-thread-first='1'] [data-desk-user-words]")).toBeNull();
+  // Its foot once, under the reply's last row.
+  expect(Array.from(container.querySelectorAll("[data-auto-run-foot]"), (one) => one.getAttribute("data-auto-run-foot"))).toEqual(["miss"]);
+  // The two quiet runs next to each other are one line; their replies are hidden.
+  expect(container.querySelectorAll("[data-auto-run-quiet]")).toHaveLength(1);
+  expect(container.textContent).not.toContain("새 질문 없음");
+});
+
+// The core marks the first run's outcome on the thread's head as on a later run's message: a first run that reported
+// nothing folds, and one whose head carries no outcome ended without reporting and says so (정한 것 30).
+it("folds a quiet first run and says a first run that never reported", async () => {
+  const head = (run: { number: number; outcome?: "nothing" }) => ({ item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 1, author: { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "12-18", run } });
+  const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "새 질문 1개", at_ms: 1_000, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  const draw = (first: ReturnType<typeof head>) => act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} first={first} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  await draw(head({ number: 1 }));
+  expect(container.querySelector("[data-desk-thread-first='1'] [data-auto-run-day]")).not.toBeNull();
+  expect(container.querySelector("[data-auto-run-foot]")?.getAttribute("data-auto-run-foot")).toBe("unreported");
+  await draw(head({ number: 1, outcome: "nothing" }));
+  expect(container.querySelector("[data-auto-run-foot]")).toBeNull();
+  expect(container.querySelectorAll("[data-auto-run-quiet]")).toHaveLength(1);
+  expect(container.textContent).not.toContain("새 질문 1개");
+});
+
+// Review round 1 (3; the operator's 자동화 ⇄ 스레드 mockup, 9): a run pressed on the automation's screen opens its thread at its
+// message, which a same-day run's thread does not draw: it goes to that run's reply instead of nowhere.
+it("goes to a same-day run's reply when its own message is not drawn", async () => {
+  const run = (id: number, at: number, number: number): DeskItem => ({ kind: "user", id, text: "질문 게시판을 확인해 줘", at_ms: at, mentions: [], author: { kind: "automation", id: "a1", name: "인프런 질문 확인", day: "", run: { number, outcome: "found" } } });
+  const reply = (id: number, at: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} });
+  const items: DeskItem[] = [run(3, 60_000, 2), reply(4, 61_000, "새 질문 1개")];
+  const first = { item: 1, text: "질문 게시판을 확인해 줘", mentions: [], attachments: [], at_ms: 0, replies: 1, author: { kind: "automation" as const, id: "a1", name: "인프런 질문 확인", day: "", run: { number: 1, outcome: "found" as const } } };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const scrolled: Element[] = [];
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value(this: Element) { scrolled.push(this); } });
+  const noted: string[] = [];
+  const saved = useShellStore.getState().noteDiagnostic;
+  useShellStore.setState({ noteDiagnostic: (line: string) => void noted.push(line) } as never);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    useShellStore.setState({ noteDiagnostic: saved } as never);
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} first={first} goTo={{ item: 3, press: 1 }} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  expect(container.textContent, "the same-day run's own message is folded under its day").not.toContain("질문 게시판을 확인해 줘질문");
+  expect(noted.filter((line) => line.startsWith("desk chat: no row draws"))).toEqual([]);
+  expect(scrolled.some((one) => one.textContent?.includes("새 질문 1개")), "brought to its reply").toBe(true);
 });

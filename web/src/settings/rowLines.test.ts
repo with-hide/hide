@@ -4,11 +4,12 @@ import type { PhoneRow } from "../mobileSettings";
 import type { Peer } from "../pairing";
 import type { Device } from "../snapshot";
 import { deviceRowLine, peerLine, phoneRowLine } from "./rowLines";
+import { blankDevice, blankPeer, blankRemoteStatus } from "../blankRows";
 
 // What a device row of Settings › 기기 says, in the words the operator reads (mission-127, Doop ① ②).
 const t = initializeInterfaceI18n("ko").getFixedT(null, "translation");
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
-const device = (over: Partial<Device> = {}): Device => ({ id: "mini", label: "Mac mini", kind: "remote", state: "ready", message: null, ssh_alias: "mini", agent_count: 0, test: null, ...over }) as Device;
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "ab".repeat(32), device_id: "pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
+const device = (over: Partial<Device> = {}): Device => ({ ...blankDevice(), id: "mini", label: "Mac mini", kind: "remote", state: "ready", message: null, ssh_alias: "mini", agent_count: 0, test: null, ...over }) as Device;
 const phone = (over: Partial<PhoneRow> = {}): PhoneRow => ({ id: "p1", name: "iPhone", last_seen_ms: 0, connected: true, notifications: "on", revoke_at_ms: 7 * 86_400_000, ...over });
 
 describe("a paired Hide's row", () => {
@@ -42,9 +43,9 @@ describe("a device reached over SSH or WSL, and this computer", () => {
   });
 
   it("says a connected device's system and ● 연결됨, and why it is not connected as the warning", () => {
-    const connected = { target_id: "mini", state: "connected", message: null } as const;
+    const connected = { ...blankRemoteStatus(), target_id: "mini", state: "connected", message: null };
     expect(deviceRowLine(device(), connected, false, "macOS", null, false, t)).toMatchObject({ line: "macOS", warn: false, status: { tone: "live" } });
-    const down = { target_id: "mini", state: "unavailable", message: null } as const;
+    const down = { ...blankRemoteStatus(), target_id: "mini", state: "unavailable", message: null };
     expect(deviceRowLine(device({ state: "unavailable" }), down, false, "macOS", "로그인 필요", true, t)).toEqual({ line: "로그인 필요", warn: true, dimmed: false, status: null });
   });
 });

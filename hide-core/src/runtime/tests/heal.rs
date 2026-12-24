@@ -40,6 +40,7 @@ fn record(id: &str, actor: &Actor, parent: Option<&str>) -> AgentRecord {
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -957,4 +958,445 @@ fn a_parent_hears_each_batch_of_lost_children_as_a_cell() {
         .collect::<Vec<_>>();
     lines.sort_unstable();
     assert_eq!(lines, ["Could not wake agent-1", "Could not wake agent-2"]);
+}
+
+/// Review of #4140 (S2): a device's publish whose engine says two resumes
+/// and whose read names one of those agents not resumed settles the resumes
+/// into their parent's count before the read ends that registration, as this
+/// machine's publish does: the parent hears one count, the child that came
+/// back and the one that could not be woken. Settled the other way round,
+/// the one not woken was told alone and then joined the count as said, which
+/// never settled again.
+#[test]
+fn a_device_child_not_resumed_in_its_resumes_publish_is_counted_with_its_parent() {
+    let mut runtime = runtime();
+    let node = runtime.node().as_str().to_owned();
+    runtime.snapshot.ui_state.device_registrations = vec![crate::model::DeviceRegistration {
+        id: DEVICE.into(),
+        label: "Mini".into(),
+        origin: crate::model::LinkOrigin::Dialed {
+            ssh_alias: DEVICE.into(),
+            naming: crate::model::DeviceNaming::Named,
+        },
+        host_consent: None,
+    }];
+    let parent = actor(&node, "w1:p9", "s-9");
+    let lost = actor(
+        DEVICE,
+        &crate::address::scoped_pane_id(DEVICE, "w1:p5"),
+        "s-5",
+    );
+    let back = actor(
+        DEVICE,
+        &crate::address::scoped_pane_id(DEVICE, "w1:p6"),
+        "s-6",
+    );
+    registered(
+        &mut runtime,
+        vec![
+            record("agent-9", &parent, None),
+            record_in("agent-5", &lost, "w1:p5", Some("agent-9")),
+            record_in("agent-6", &back, "w1:p6", Some("agent-9")),
+        ],
+    );
+    observe(&mut runtime, &parent);
+    let fake = crate::engine::fake::FakeEngine::absent();
+    let engine = fake.engine();
+    fake.resumed("w1:p5");
+    fake.resumed("w1:p6");
+    let mut read: crate::sidebar::SessionSnapshotPayload =
+        serde_json::from_value(serde_json::json!({
+            "panes": [{"pane_id": "w1:p5"}, {"pane_id": "w1:p6"}], "agents": [],
+        }))
+        .unwrap();
+    read.panes[0].no_agent = Some(crate::session_sync::NoAgent::NotResumed(
+        crate::session_sync::NotResumed {
+            pane_id: "w1:p5".into(),
+            agent: "claude-code".into(),
+            session: None,
+            why: "its resume could not be typed (fixture)".into(),
+        },
+    ));
+    let healing = ["w1:p6".to_owned()];
+    let _ = runtime.device_session_pass(
+        DEVICE,
+        engine.as_ref(),
+        &mut read,
+        None,
+        &healing,
+        None,
+        1_000,
+    );
+    assert_eq!(
+        runtime
+            .delivery_registrations_gone()
+            .into_iter()
+            .map(|(id, reason)| (id, reason.reason()))
+            .collect::<Vec<_>>(),
+        [("agent-5".to_owned(), "agent_not_resumed")]
+    );
+    assert!(due(&mut runtime).is_empty(), "one child has no outcome yet");
+    // The other comes back.
+    runtime.hook_after_heal(DEVICE, "w1:p6", true);
+    observe(&mut runtime, &back);
+    runtime.note_healing(DEVICE, &[], 120_000);
+    let told = admit(&mut runtime);
+    assert_eq!(told.len(), 1, "one count: {told:?}");
+    assert_eq!(told[0].0, "w1:p9");
+    assert!(
+        told[0].1.starts_with("Resumed: 1") && told[0].1.contains("Could not wake"),
+        "{}",
+        told[0].1
+    );
+}
+
+/// with-hide/hide#4435: a child whose shell ended before it rested, its pane
+/// holding it for a Retry, reads closed and its parent is told once that it
+/// could not be woken. Retry says one more resume of the same registration:
+/// the parent hears it came back, and the child gets the one line to go on it
+/// was owed since the cut.
+#[test]
+fn a_child_its_pane_holds_is_told_not_woken_once_and_back_after_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = runtime();
+    let node = runtime.node().as_str().to_owned();
+    let parent = actor(&node, "w1:p9", "s-9");
+    let child = actor(&node, "w1:p1", "s-1");
+    registered(
+        &mut runtime,
+        vec![
+            record("agent-9", &parent, None),
+            record("agent-1", &child, Some("agent-9")),
+        ],
+    );
+    started_with(&mut runtime, root.path(), &[("w1:p1", "s-1", true)]);
+    heal(&mut runtime, &node, &["w1:p1".to_owned()], 1_000);
+    let read = |held: bool, other: &str| {
+        let mut read: crate::sidebar::SessionSnapshotPayload =
+            serde_json::from_value(serde_json::json!({
+                "panes": [{"pane_id": "w1:p1"}, {"pane_id": "w1:p9"}, {"pane_id": other}],
+                "agents": [{"id": "w1:p9", "pane_id": "w1:p9", "agent": "claude",
+                    "agent_status": "idle", "state_change_seq": 1, "lineage_session": "s-9"}],
+            }))
+            .unwrap();
+        read.panes[0].no_agent = held.then(|| {
+            crate::session_sync::NoAgent::Kept(crate::session_sync::NotResumed {
+                pane_id: "w1:p1".into(),
+                agent: "claude-code".into(),
+                session: None,
+                why: "the pane's shell ended (fixture)".into(),
+            })
+        });
+        read
+    };
+    let life = |runtime: &Runtime| super::closed_registrations::life_of(runtime, "agent-1");
+    // The shell ends; a read of another pane's change after it says nothing new.
+    for other in ["w1:p2", "w1:p3"] {
+        runtime.note_healing(&node, &[], 2_000);
+        runtime.observe_delivery_laid(&node, &read(true, other), Some("scope"), None);
+        assert!(runtime.delivery_registrations_gone().is_empty());
+        assert_eq!(life(&runtime), crate::delivery::answer::Runtime::Closed);
+        // What a mission's and a plan's cap leave out, and a mission reads as
+        // no worker, as for an agent closed for Reopen closed.
+        assert!(runtime.closed_registration_ids().contains("agent-1"));
+        let told = admit(&mut runtime);
+        if other == "w1:p2" {
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert_eq!(told[0].0, "w1:p9");
+            assert!(told[0].1.starts_with("Could not wake"), "{}", told[0].1);
+        } else {
+            assert!(told.is_empty(), "told once: {told:?}");
+        }
+    }
+
+    heal(&mut runtime, &node, &["w1:p1".to_owned()], 3_000);
+    runtime.observe_delivery_laid(&node, &read(false, "w1:p3"), Some("scope"), None);
+    assert_eq!(life(&runtime), crate::delivery::answer::Runtime::Running);
+    assert!(runtime.closed_registration_ids().is_empty());
+    runtime.hook_after_heal(&node, "w1:p1", true);
+    observe(&mut runtime, &child);
+    let mut told = admit(&mut runtime);
+    told.sort();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(
+        told[0],
+        (
+            "w1:p1".to_owned(),
+            "Carry on with the work that was cut off.".to_owned()
+        )
+    );
+    assert!(told[1].1.starts_with("Resumed: 1"), "{}", told[1].1);
+}
+
+/// A core on the state folder `state`: a parent and its children, registered
+/// on this machine as `agent-9` and `agent-1`, `agent-2`, in the ledger that
+/// folder keeps.
+struct Core {
+    runtime: Arc<std::sync::Mutex<Runtime>>,
+    store: Option<crate::delivery::worker::Worker>,
+}
+
+impl Core {
+    /// Starts one, as a daemon started on that folder does.
+    fn start(state: &std::path::Path) -> Self {
+        let mut core = Self::start_without_its_store(state);
+        let (worker, client) = crate::delivery::worker::Worker::spawn(
+            Arc::downgrade(&core.runtime),
+            crate::handle::ChangeNotifier::noop(),
+            hide_kit::layout::delivery_store(state),
+        )
+        .unwrap();
+        core.now().install_delivery_client(client);
+        core.store = Some(worker);
+        core
+    }
+
+    /// One that reads the ledger and never writes it.
+    fn start_without_its_store(state: &std::path::Path) -> Self {
+        let registered_as = |id: &str, pane: &str, session: &str, parent: Option<&str>| {
+            let mut actor = actor(crate::node::TEST_NODE, pane, session);
+            actor.name = id.to_owned();
+            actor.session = crate::engine::tokens::session_digest(session);
+            AgentRecord {
+                session: session.into(),
+                name: Some(id.into()),
+                ..record(id, &actor, parent)
+            }
+        };
+        change_ledger(state, |ledger| {
+            if ledger.agents.is_empty() {
+                ledger.agents = vec![
+                    registered_as("agent-9", "w1:p9", "s-9", None),
+                    registered_as("agent-1", "w1:p1", "s-1", Some("agent-9")),
+                    registered_as("agent-2", "w1:p2", "s-2", Some("agent-9")),
+                ];
+                ledger.next_id = 10;
+            }
+        });
+        let mut runtime = super::agent_sleep::restarted_on(&state.join("core-state.json"));
+        let listed = |id: &str, pane: &str, session: &str| {
+            serde_json::json!({"id": id, "pane_id": pane, "agent": "claude",
+                "agent_status": "idle", "state_change_seq": 1,
+                "lineage_session": crate::engine::tokens::session_digest(session)})
+        };
+        let observed: crate::sidebar::SessionSnapshotPayload =
+            serde_json::from_value(serde_json::json!({"agents": [
+                listed("agent-9", "w1:p9", "s-9"),
+                listed("agent-1", "w1:p1", "s-1"),
+                listed("agent-2", "w1:p2", "s-2"),
+            ]}))
+            .unwrap();
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
+        Self {
+            runtime: Arc::new(std::sync::Mutex::new(runtime)),
+            store: None,
+        }
+    }
+
+    fn now(&self) -> std::sync::MutexGuard<'_, Runtime> {
+        self.runtime.lock().unwrap()
+    }
+
+    /// The coordinator's tick, for what is owed.
+    fn tick(&self, now: u64) {
+        let mut runtime = self.now();
+        runtime.drive_heal_letters(now);
+        runtime.save_owed_notices();
+    }
+
+    /// What `recipient` is given at its next turn.
+    fn given(&self, recipient: &str) -> Vec<String> {
+        let mut runtime = self.now();
+        let ledger = runtime.delivery_state().ok();
+        runtime
+            .take_status_of(recipient, ledger.as_deref(), None)
+            .into_iter()
+            .map(|cell| cell.line)
+            .collect()
+    }
+
+    /// Stops the core once its ledger holds what it owes.
+    fn stop(self) {
+        super::wait_for("the ledger keeps what is owed", || {
+            let runtime = self.now();
+            runtime
+                .delivery_state()
+                .is_ok_and(|ledger| ledger.owed_notices == runtime.owed_notices(&ledger))
+        });
+        drop(self.store);
+    }
+}
+
+/// A state folder only this account reads, as the ledger asks of it.
+fn state_folder(root: &std::path::Path) -> std::path::PathBuf {
+    let state = root.join("state");
+    hide_platform::fs::private::create_dir_all(&state).unwrap();
+    state
+}
+
+/// Changes the ledger of the state folder `state` with no core on it.
+fn change_ledger(
+    state: &std::path::Path,
+    change: impl FnOnce(&mut crate::delivery::ledger::Ledger),
+) {
+    let path = hide_kit::layout::delivery_store(state);
+    let (mut store, held, _) = crate::delivery::store::LedgerStore::open(&path).unwrap();
+    let mut changed = held.clone();
+    change(&mut changed);
+    store.write(&held, &changed).unwrap();
+}
+
+const REFUSED_REPORT: &str = "Hide could not send mission mission-1's result report";
+
+/// Posts the news of a mission's refused report to `agent-9`.
+fn post_refused_report(core: &Core) {
+    let mut runtime = core.now();
+    let conductor = runtime.delivery_observations["w1:p9"].actor.clone();
+    let subject = "mission-report:mission-1".into();
+    runtime
+        .post_status(&conductor, subject, REFUSED_REPORT.into(), true, 7)
+        .unwrap();
+}
+
+/// with-hide/hide#4380: Hide restarts again before the healed agent's next
+/// turn. The line that tells it to go on is still given, once: without it the
+/// agent sits at its prompt with its work cut off.
+#[test]
+fn a_line_to_go_on_outlives_a_second_restart_and_is_given_once() {
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
+    started_with(&mut core.now(), &state, &[("w1:p1", "s-1", true)]);
+    let node = crate::node::TEST_NODE;
+    heal(&mut core.now(), node, &["w1:p1".to_owned()], 1_000);
+    core.tick(1_500);
+    core.stop();
+
+    let core = Core::start(&state);
+    core.tick(2_000);
+    let lines = core.given("agent-1");
+    assert_eq!(lines, ["Carry on with the work that was cut off."]);
+    core.tick(2_500);
+    core.stop();
+
+    let core = Core::start(&state);
+    core.tick(3_000);
+    assert!(core.given("agent-1").is_empty(), "given once");
+}
+
+/// The same for a parent whose count still waits: one child could not be
+/// brought back and the other is on its way as Hide restarts again. The
+/// parent hears of both once the engine was read, and not before, since only
+/// the engine knows whether the other is still being brought back.
+#[test]
+fn a_parents_count_outlives_a_second_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let node = crate::node::TEST_NODE;
+    let core = Core::start(&state);
+    let panes = ["w1:p1".to_owned(), "w1:p2".to_owned()];
+    heal(&mut core.now(), node, &panes, 1_000);
+    core.now().heal_not_woken(&["agent-1".to_owned()]);
+    core.tick(1_500);
+    assert!(core.given("agent-9").is_empty(), "one is on its way");
+    core.stop();
+
+    let core = Core::start(&state);
+    core.tick(2_000);
+    assert!(core.given("agent-9").is_empty(), "the engine is not read");
+    core.now().note_healing(node, &["w1:p2".to_owned()], 2_500);
+    core.tick(2_500);
+    assert!(core.given("agent-9").is_empty(), "still on its way");
+    core.now().note_healing(node, &[], 3_000);
+    core.tick(3_000);
+    let lines = core.given("agent-9");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("Resumed: 1 · agent-2"), "{lines:?}");
+    assert!(lines[0].contains("Could not wake agent-1"), "{lines:?}");
+}
+
+/// A parent that ends while its count waits on a machine that does not
+/// connect again leaves no count behind: nobody is left to hear it.
+#[test]
+fn a_count_goes_with_the_parent_that_ended() {
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
+    heal(
+        &mut core.now(),
+        crate::node::TEST_NODE,
+        &["w1:p1".to_owned()],
+        1_000,
+    );
+    core.tick(1_500);
+    core.stop();
+    change_ledger(&state, |ledger| {
+        assert!(ledger.owed_notices.counts.contains_key("agent-9"));
+        let parent = ledger
+            .agents
+            .iter_mut()
+            .find(|record| record.id == "agent-9");
+        parent.expect("the parent").ended = true;
+    });
+
+    let core = Core::start(&state);
+    core.tick(2_000);
+    core.stop();
+    change_ledger(&state, |ledger| {
+        assert!(ledger.owed_notices.counts.is_empty());
+    });
+}
+
+/// News Hide posted once for a fact it does not judge again, such as a
+/// mission's report it could not send, is kept until its receiver has it. A
+/// core that dies before it could write that the receiver has it gives it
+/// once more, rather than lose it.
+#[test]
+fn news_not_given_yet_outlives_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
+    post_refused_report(&core);
+    core.tick(1_500);
+    core.stop();
+
+    let core = Core::start_without_its_store(&state);
+    assert_eq!(core.given("agent-9"), [REFUSED_REPORT]);
+    drop(core);
+
+    let core = Core::start(&state);
+    assert_eq!(core.given("agent-9"), [REFUSED_REPORT]);
+    core.stop();
+
+    let core = Core::start(&state);
+    assert!(core.given("agent-9").is_empty(), "given and kept as given");
+}
+
+/// A build that does not know the owed notices leaves them in the ledger's
+/// row until it writes that row. The ones whose receiver ended under it are
+/// dropped when they are read back, from the ledger too.
+#[test]
+fn news_an_older_build_left_goes_with_the_agent_that_ended_meanwhile() {
+    let root = tempfile::tempdir().unwrap();
+    let state = state_folder(root.path());
+    let core = Core::start(&state);
+    post_refused_report(&core);
+    core.tick(1_500);
+    core.stop();
+    change_ledger(&state, |ledger| {
+        assert!(ledger.owed_notices.news.contains_key("agent-9"));
+        let receiver = ledger
+            .agents
+            .iter_mut()
+            .find(|record| record.id == "agent-9");
+        receiver.expect("the receiver").ended = true;
+    });
+
+    let core = Core::start(&state);
+    assert!(core.given("agent-9").is_empty());
+    core.tick(2_000);
+    core.stop();
+    change_ledger(&state, |ledger| {
+        assert!(ledger.owed_notices.is_empty(), "{:?}", ledger.owed_notices);
+    });
 }

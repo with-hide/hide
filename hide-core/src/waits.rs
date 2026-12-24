@@ -10,6 +10,8 @@
 //! default branch, the mission book) says whether it is still open, met or
 //! failed, and the same answer read twice ends it once.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod memory;
@@ -36,7 +38,9 @@ const MINUTE_MS: u64 = 60_000;
 
 /// What a wait waits on (D-02).
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "MissionWaitTarget"))]
 pub enum WaitTarget {
     /// A change request, until it merges (met) or closes without a merge.
     Pr(u32),
@@ -79,6 +83,22 @@ impl WaitTarget {
         match self {
             Self::Mission(id) | Self::Node { mission: id, .. } => Some(id),
             _ => None,
+        }
+    }
+
+    /// Whether it is one `WaitInput::target` would read: a number above
+    /// zero, a branch, mission and node key of their forms, a command line
+    /// with its spans within their bounds. A target that comes whole (a
+    /// window's automation) is checked by this.
+    pub fn valid(&self) -> bool {
+        let key = crate::delivery::valid_key;
+        match self {
+            Self::Pr(number) | Self::Ci(number) => *number > 0,
+            Self::Branch(branch) => valid_branch(branch),
+            Self::Mission(id) => key(id),
+            Self::Node { mission, node } => key(mission) && valid_node_key(node),
+            Self::Memory(_) => true,
+            Self::Run(ask) => ask.valid(),
         }
     }
 
@@ -234,6 +254,7 @@ pub fn deadline(now_unix_ms: u64, minutes: u32) -> u64 {
 /// `ci_passed`, `mission_done`, `node_done`, `memory_free` and `run_succeeded`; every other is a failure,
 /// which a mission node raises to its Conductor and an agent is woken with.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum WaitOutcome {
     Merged,
@@ -255,6 +276,19 @@ pub enum WaitOutcome {
     Expired,
 }
 
+/// How a wait failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionWaitOutcome"))]
+pub enum WaitFailure {
+    ClosedUnmerged,
+    CiFailed,
+    MissionCancelled,
+    NodeDropped,
+    Expired,
+}
+
 /// The most failed check names one outcome keeps.
 const FAILED_CHECK_NAMES: usize = 8;
 
@@ -272,8 +306,24 @@ impl WaitOutcome {
         )
     }
 
-    /// The outcome's key, as the snapshot and a cell name it
-    /// (`contracts/snapshot-wire-enums.json`: `wait_outcome`).
+    /// How the wait failed, as a node's card words it; none for a met one.
+    pub(crate) fn failure(&self) -> Option<WaitFailure> {
+        match self {
+            Self::ClosedUnmerged => Some(WaitFailure::ClosedUnmerged),
+            Self::CiFailed { .. } => Some(WaitFailure::CiFailed),
+            Self::MissionCancelled => Some(WaitFailure::MissionCancelled),
+            Self::NodeDropped => Some(WaitFailure::NodeDropped),
+            Self::Expired => Some(WaitFailure::Expired),
+            Self::Merged
+            | Self::CiPassed
+            | Self::MissionDone
+            | Self::NodeDone
+            | Self::MemoryFree
+            | Self::RunSucceeded => None,
+        }
+    }
+
+    /// The outcome's key, as a cell names it.
     pub fn key(&self) -> &'static str {
         match self {
             Self::Merged => "merged",
@@ -427,6 +477,7 @@ pub(crate) fn judge_book(book: &MissionBook, target: &WaitTarget) -> Option<Wait
 /// A mission's progress as a wait on it shows it (D-16): finished nodes of
 /// all, a dropped one counted as finished, as `끝 2/7`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionWaitProgress"))]
 pub struct WaitProgress {
     pub done: u32,
     pub total: u32,
@@ -481,43 +532,72 @@ pub(crate) fn waits_on(
     seen
 }
 
-/// One agent's wait (D-21), kept in `core-state.json` so a restart goes on
-/// with it (B26). Ended, it stays only until its agent has seen the notice
-/// that tells it, and it no longer counts against a limit (D-13).
+/// One wait an agent asked for (D-21) or an automation holds (mission-169),
+/// kept in `core-state.json` so a restart goes on with it (B26). An agent's,
+/// ended, stays only until its agent has seen the notice that tells it, and
+/// it no longer counts against a limit (D-13); an automation's goes at its
+/// end, which wakes the automation's thread instead of telling anyone.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentWait {
+pub struct OwnedWait {
     /// `wait-<n>`, from the store's count.
     pub id: String,
-    /// The registration that waits; its end ends the wait (D-22).
-    pub agent_id: String,
-    /// The pane and session the agent was in when it asked, which a notice
-    /// and a wake find it by while it has no live observation.
-    pub actor: crate::delivery::Actor,
-    /// The machine whose project a code-host target is read on, and whose
-    /// memory a memory target waits on.
+    /// Who waits, whose end ends the wait (D-22, round-3 decision 24).
+    #[serde(flatten)]
+    pub owner: WaitOwner,
+    /// The machine whose project a code-host target is read on, whose
+    /// memory a memory target waits on, and where a run target runs.
     pub device: String,
     /// The project a code-host target is read in; none for a mission or
     /// node target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     /// The folder a run target runs in on `device`: the checkout of the pane
-    /// the agent asked from. None for any other target.
+    /// the agent asked from, or the folder an automation's thread works in.
+    /// None for any other target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
     pub target: WaitTarget,
     pub created_at_unix_ms: u64,
+    /// Its deadline; an automation's wait has none of its own
+    /// ([`NO_DEADLINE`]), since it lasts as long as its automation.
     pub until_unix_ms: u64,
     /// A branch head read with commits the default branch lacked: its own
     /// work, which makes the wait met once the default branch holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_ahead: Option<String>,
+    /// A repeating automation's CI target: the head whose CI end already
+    /// woke the automation, which this wait passes over, so it is met only
+    /// by the CI of a newer push (mission-169, S10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed_head: Option<String>,
     /// How it ended, with the store's count then, which is its notice's
     /// revision; none while it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<Ended>,
 }
 
-/// How and when an agent's wait ended.
+/// The deadline of a wait an automation holds: none, as the largest time.
+pub const NO_DEADLINE: u64 = u64::MAX;
+
+/// Who holds a wait. An agent's carries the registration that waits and the
+/// pane and session it asked from, which a notice and a wake find it by
+/// while it has no live observation; an automation's names the automation,
+/// whose thread its end wakes. A build from before automations' waits finds
+/// no agent in an automation's and leaves that wait out
+/// (`WaitStore::read_stored`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum WaitOwner {
+    Agent {
+        agent_id: String,
+        actor: crate::delivery::Actor,
+    },
+    Automation {
+        automation: String,
+    },
+}
+
+/// How and when a wait ended.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Ended {
     #[serde(flatten)]
@@ -526,9 +606,25 @@ pub struct Ended {
     pub seq: u64,
 }
 
-impl AgentWait {
+impl OwnedWait {
     pub fn open(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// The agent that waits, for an agent's wait.
+    pub fn agent(&self) -> Option<&str> {
+        match &self.owner {
+            WaitOwner::Agent { agent_id, .. } => Some(agent_id),
+            WaitOwner::Automation { .. } => None,
+        }
+    }
+
+    /// The automation that holds it, for an automation's wait.
+    pub fn automation(&self) -> Option<&str> {
+        match &self.owner {
+            WaitOwner::Automation { automation } => Some(automation),
+            WaitOwner::Agent { .. } => None,
+        }
     }
 }
 
@@ -536,6 +632,7 @@ impl AgentWait {
 /// (D-15, B18). A pull request or CI target carries its code host's
 /// reference, so the row writes `#12` or `!12` as the host does.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SleepWait"))]
 pub struct WaitLine {
     pub target: WaitTarget,
     pub until_unix_ms: u64,
@@ -565,7 +662,7 @@ pub struct WaitStore {
     #[serde(default)]
     pub seq: u64,
     #[serde(default)]
-    pub waits: Vec<AgentWait>,
+    pub waits: Vec<OwnedWait>,
 }
 
 impl WaitStore {
@@ -586,7 +683,7 @@ impl WaitStore {
         }
         let stored: Stored = serde_json::from_value(value).map_err(|error| error.to_string())?;
         let total = stored.waits.len();
-        let waits: Vec<AgentWait> = stored
+        let waits: Vec<OwnedWait> = stored
             .waits
             .into_iter()
             .filter_map(|wait| serde_json::from_value(wait).ok())
@@ -610,15 +707,25 @@ impl WaitStore {
     }
 
     /// The open waits of every agent.
-    pub fn open(&self) -> impl Iterator<Item = &AgentWait> {
+    pub fn open(&self) -> impl Iterator<Item = &OwnedWait> {
         self.waits.iter().filter(|wait| wait.open())
+    }
+
+    /// The open waits of every agent, leaving out the automations' own.
+    pub fn agents_open(&self) -> impl Iterator<Item = &OwnedWait> {
+        self.open().filter(|wait| wait.agent().is_some())
     }
 
     /// The open wait `agent_id` already holds on `target`, which asking
     /// again answers (B14).
-    pub fn same(&self, agent_id: &str, target: &WaitTarget) -> Option<&AgentWait> {
+    pub fn same(&self, agent_id: &str, target: &WaitTarget) -> Option<&OwnedWait> {
         self.open()
-            .find(|wait| wait.agent_id == agent_id && wait.target == *target)
+            .find(|wait| wait.agent() == Some(agent_id) && wait.target == *target)
+    }
+
+    /// The open wait automation `id` holds: one at most.
+    pub fn of_automation(&self, id: &str) -> Option<&OwnedWait> {
+        self.open().find(|wait| wait.automation() == Some(id))
     }
 
     /// Gives the next id.
@@ -804,6 +911,59 @@ mod tests {
         assert!(WaitOutcome::RunSucceeded.met() && WaitOutcome::RunSucceeded.attention().is_none());
     }
 
+    /// An agent's wait keeps the shape every earlier build wrote, and an
+    /// automation's carries no agent, so a build from before automations'
+    /// waits leaves it out with its count (`read_stored`) rather than read it
+    /// as some agent's.
+    #[test]
+    fn an_automations_wait_names_no_agent_and_an_agents_keeps_its_old_shape() {
+        use serde_json::json;
+        let agent = json!({
+            "id": "wait-1", "agent_id": "agent-7",
+            "actor": {"pane_id": "w1:p1", "name": "a", "kind": "claude", "device_id": "here", "session": null},
+            "device": "here", "target": {"pr": 12},
+            "created_at_unix_ms": 1, "until_unix_ms": 2,
+        });
+        let read: OwnedWait = serde_json::from_value(agent.clone()).expect("an agent's wait");
+        assert_eq!(read.agent(), Some("agent-7"));
+        assert_eq!(serde_json::to_value(&read).unwrap(), agent);
+        let held = OwnedWait {
+            id: "wait-2".into(),
+            owner: WaitOwner::Automation {
+                automation: "auto-1".into(),
+            },
+            device: "here".into(),
+            project: None,
+            folder: None,
+            target: WaitTarget::Pr(12),
+            created_at_unix_ms: 1,
+            until_unix_ms: NO_DEADLINE,
+            branch_ahead: None,
+            passed_head: None,
+            ended: None,
+        };
+        let written = serde_json::to_value(&held).unwrap();
+        assert_eq!(written["automation"], "auto-1");
+        assert!(written.get("agent_id").is_none() && written.get("actor").is_none());
+        assert_eq!(
+            serde_json::from_value::<OwnedWait>(written.clone()).unwrap(),
+            held
+        );
+        // What an earlier build reads a wait as: its agent is required.
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct Earlier {
+            agent_id: String,
+            actor: crate::delivery::Actor,
+        }
+        assert!(serde_json::from_value::<Earlier>(written).is_err());
+        let (store, skipped) = WaitStore::read_stored(json!({
+            "next": 2, "waits": [agent, {"id": "wait-2", "owner": "later"}],
+        }))
+        .unwrap();
+        assert_eq!((store.waits.len(), skipped), (1, 1));
+    }
+
     #[test]
     fn ended_waits_past_the_limit_drop_oldest_first_and_open_ones_stay() {
         let actor = crate::delivery::Actor {
@@ -816,10 +976,12 @@ mod tests {
         let mut store = WaitStore::default();
         for index in 0..=MACHINE_WAIT_LIMIT + 1 {
             let id = store.allocate();
-            store.waits.push(AgentWait {
+            store.waits.push(OwnedWait {
                 id: id.clone(),
-                agent_id: format!("agent-{index}"),
-                actor: actor.clone(),
+                owner: WaitOwner::Agent {
+                    agent_id: format!("agent-{index}"),
+                    actor: actor.clone(),
+                },
                 device: "here".into(),
                 project: None,
                 folder: None,
@@ -827,6 +989,7 @@ mod tests {
                 created_at_unix_ms: 0,
                 until_unix_ms: 1,
                 branch_ahead: None,
+                passed_head: None,
                 ended: None,
             });
             if index > 0 {

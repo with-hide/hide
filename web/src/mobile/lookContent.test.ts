@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addChunk, beginAssembly, clampOffset, fileTag, finishAssembly, LOOK_IMAGE_CAP, LOOK_TEXT_CAP, resultContent, splitPath, countState, zoomBy } from "./lookContent";
+import { patchLines } from "../editor/patch";
+import { addChunk, beginAssembly, clampOffset, diffRows, finishAssembly, LOOK_IMAGE_CAP, LOOK_TEXT_CAP, resultContent, splitPath, countState, zoomBy } from "./lookContent";
 import { replyAbout, splitLooks, type LookHead, type LookResultState, type LookRow } from "./protocol";
 
 const head = (over: Partial<LookHead> = {}): LookHead => ({ type: "look_head", request_id: "r", view_id: "v", mode: "text", size: 3, total: 3, truncated: false, chunks: 1, ...over });
@@ -35,6 +36,35 @@ describe("a read put back from its chunks", () => {
     expect(beginAssembly(head({ mode: "html", size: LOOK_TEXT_CAP + 1, chunks: 11 }))).not.toBeNull();
     const done = finishAssembly(addChunk(beginAssembly(head({ mode: "html", size, chunks: 1 }))!, 0, utf8(html))!);
     expect(done).toEqual({ state: "html", document: html, size });
+  });
+
+  it("puts a PDF back as its bytes under the image cap, and refuses bytes that are none", () => {
+    const pdf = [...new TextEncoder().encode("%PDF-1.7\n"), 0xe2, 0xe3];
+    const read = (bytes: number[]) => finishAssembly(addChunk(beginAssembly(head({ mode: "pdf", size: bytes.length, total: bytes.length }))!, 0, b64(bytes))!);
+    expect(read(pdf)).toEqual({ state: "pdf", bytes: Uint8Array.from(pdf), size: pdf.length });
+    expect(read([1, 2, 3])).toBeNull();
+    expect(beginAssembly(head({ mode: "pdf", size: LOOK_IMAGE_CAP, chunks: 103 }))).not.toBeNull();
+    expect(beginAssembly(head({ mode: "pdf", size: LOOK_IMAGE_CAP + 1, chunks: 103 }))).toBeNull();
+  });
+
+  it("reads a changed file's hunks as the desktop numbers its lines, and says when they were cut", () => {
+    const read = (text: string, truncated: boolean) => {
+      const size = new TextEncoder().encode(text).length;
+      return finishAssembly(addChunk(beginAssembly(head({ mode: "diff", size, total: size, truncated }))!, 0, utf8(text))!);
+    };
+    expect(read("@@ -4,2 +4,2 @@ fn a()\n 가\n-old\n+new\n\\ No newline at end of file\n", true)).toEqual({
+      state: "code",
+      cut: true,
+      lines: [
+        { kind: "hunk", text: "@@ -4,2 +4,2 @@ fn a()", oldLine: null, newLine: null },
+        { kind: "context", text: " 가", oldLine: 4, newLine: 4 },
+        { kind: "removed", text: "-old", oldLine: 5, newLine: null },
+        { kind: "added", text: "+new", oldLine: null, newLine: 5 },
+        { kind: "meta", text: "\\ No newline at end of file", oldLine: null, newLine: null },
+      ],
+    });
+    // A rename has no line to show.
+    expect(finishAssembly(beginAssembly(head({ mode: "diff", size: 0, total: 0, chunks: 0 }))!)).toEqual({ state: "code", lines: [], cut: false });
   });
 
   it("takes chunks in order only, and never more bytes than the head said", () => {
@@ -86,7 +116,9 @@ describe("the states that are not content", () => {
     expect(resultContent("page", "https://a.example/")).toEqual({ state: "page", url: "https://a.example/", reason: null });
     expect(resultContent("page", "https://a.example/", "window_elsewhere")).toEqual({ state: "page", url: "https://a.example/", reason: "window_elsewhere" });
     expect(resultContent("page", "https://a.example/", "a_later_reason")).toEqual({ state: "page", url: "https://a.example/", reason: null });
-    for (const state of ["other", "too_large", "closed", "device_unreachable", "not_found", "outside_roots", "grant_expired", "file_replaced", "no_window"] as const) expect(resultContent(state, undefined)).toEqual({ state });
+    for (const state of ["other", "too_large", "closed", "device_unreachable", "not_found", "outside_roots", "grant_expired", "file_replaced", "no_window", "binary", "list_changed"] as const) expect(resultContent(state, undefined)).toEqual({ state });
+    expect(resultContent("budget_spent", undefined, undefined, 1_800_000_000_000)).toEqual({ state: "budget_spent", opensAt: 1_800_000_000_000 });
+    expect(resultContent("budget_spent", undefined)).toEqual({ state: "budget_spent", opensAt: null });
     // A state a newer computer sends that this bundle does not know is a read that failed, as an older bundle shows the two above.
     expect(resultContent("a_later_reason" as LookResultState, undefined)).toEqual({ state: "failed" });
     // A refusal, and an older computer's answer for an agent that left its list, is refused: why, with nothing to retry; only the
@@ -108,6 +140,8 @@ describe("a phone bundle and a Mac of another build", () => {
 
   it("reads this Mac's answers in an older bundle as it read them before, so nothing new reaches it", () => {
     expect(scopeAnswers.map(previousBundle)).toEqual(["failed", "failed", "closed"]);
+    // A View the day has no room for is a read that failed there: said, and asked again when pressed.
+    expect(previousBundle("budget_spent")).toBe("failed");
   });
 
   it("reads this Mac's answers and an older Mac's gone agent in this bundle with a reason, and a retry only where one can help", () => {
@@ -117,12 +151,9 @@ describe("a phone bundle and a Mac of another build", () => {
 });
 
 describe("the changed files", () => {
-  it("splits a path into its name and folder, and tags the file by its extension", () => {
+  it("splits a path into its name and folder", () => {
     expect(splitPath("hide-platform/src/path.rs")).toEqual({ name: "path.rs", folder: "hide-platform/src" });
     expect(splitPath("README")).toEqual({ name: "README", folder: "" });
-    expect(fileTag("path.rs")).toBe("RS");
-    expect(fileTag("Makefile")).toBe("");
-    expect(fileTag(".gitignore")).toBe("");
   });
 
   it("calls a file binary only when hided found git cannot count it, and a new file left uncounted is neither", () => {
@@ -161,5 +192,23 @@ describe("the list and the reply", () => {
     expect(replyAbout("a]b[c\nd", "x")).toBe("[abc d] x");
     expect(replyAbout("n".repeat(100), "x")).toBe(`[${"n".repeat(60)}] x`);
     expect(replyAbout("\n", "x")).toBe("x");
+  });
+});
+
+describe("a changed file's lines on the phone", () => {
+  const rows = (diff: string) => diffRows(patchLines(diff)).map((row) => (row.kind === "line" ? `${row.change} ${row.number} ${row.text}` : row.kind === "gap" ? `gap ${row.count}` : row.kind));
+
+  it("numbers a removed line by its old place and every other by its new one, with no sign in the words", () => {
+    expect(rows("@@ -18,2 +18,2 @@ fn a()\n keep\n-old\n+new\n")).toEqual(["context 18 keep", "removed 19 old", "added 19 new"]);
+  });
+
+  it("names how many lines between two changes did not change, a side that lost all of its lines counted from the line before", () => {
+    expect(rows("@@ -1,1 +1,1 @@\n-a\n+b\n@@ -10,2 +10,0 @@\n-c\n-d\n@@ -20 +18 @@\n-e\n+f\n")).toEqual(["removed 1 a", "added 1 b", "gap 9", "removed 10 c", "removed 11 d", "gap 7", "removed 20 e", "added 18 f"]);
+    // Two hunks that touch have nothing between them.
+    expect(rows("@@ -1,1 +1,1 @@\n-a\n+b\n@@ -2,1 +2,1 @@\n-c\n+d\n")).not.toContain("gap 0");
+  });
+
+  it("says a side ends without a line break, in place of git's own words", () => {
+    expect(rows("@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n")).toEqual(["removed 1 a", "no_newline", "added 1 a"]);
   });
 });

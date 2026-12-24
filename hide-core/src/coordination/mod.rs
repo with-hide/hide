@@ -15,6 +15,8 @@ pub(crate) use room::{Held, Holds, dropped, shed_finished_briefs};
 
 use crate::delivery::answer::{AgentView, Connection, RegisterCheck, Runtime};
 use crate::delivery::{Actor, ledger::Ledger, watch};
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -476,13 +478,15 @@ pub const DEVICE_SPAWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::f
 /// its topology and bounds a close by the pane's end on its node
 /// ([`END_ANSWER_WAIT`]), so this bounds no call of its own.
 pub(crate) const PANE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-/// What `hide agent end` takes beyond an ordinary command: the end of its
-/// pane on the pane's node, this machine's or a device's, which ends the
-/// holder's tree and, when that tree ignores it, its pids
+/// What `hide agent end` takes beyond an ordinary command: the save of its
+/// conversation (`latest_file::DISK_WAIT`), then the end of its pane on the
+/// pane's node, this machine's or a device's, which ends the holder's tree
+/// and, when that tree ignores it, its pids
 /// (`hide_node_link::link_panes::END_WAIT`). Its other steps read the
 /// ledger and the topology. The CLI waits this and an ordinary command's
 /// wait.
-pub const END_ANSWER_WAIT: std::time::Duration = hide_node_link::link_panes::END_WAIT;
+pub const END_ANSWER_WAIT: std::time::Duration =
+    hide_node_link::link_panes::END_WAIT.saturating_add(crate::latest_file::DISK_WAIT);
 
 /// How long a spawn waits for the pass it asked of its child's machine's
 /// kit before it makes anything (`runtime::start_hook`). A pass asks Codex
@@ -557,7 +561,9 @@ pub enum TaskKind {
 /// The screen that owns what a Hide-started agent does: it shows the
 /// progress, opens the agent's pane and cleans up after the work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "HideAiHome"))]
 pub enum TaskHome {
     /// The Hide AI tool's 제안 tab, on the row the task's target names: a
     /// notebook line (`s12`), or a Memory card on its way into the
@@ -619,6 +625,8 @@ impl TaskKind {
     }
 }
 
+crate::schema::written_as_text!(TaskKind);
+
 impl Serialize for TaskKind {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
@@ -635,7 +643,9 @@ impl<'de> Deserialize<'de> for TaskKind {
 /// operator's language (`memory_promote` and the card `m72`), never as a
 /// sentence. `target` is the thing the work is about, when it has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "HideAiTask"))]
 pub struct SpawnTask {
     pub kind: TaskKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -668,6 +678,14 @@ pub struct AgentRecord {
     pub project: Option<String>,
     pub actor: Actor,
     pub ended: bool,
+    /// Ended intentionally by `hide agent end` (including `--keep-pane`), as
+    /// opposed to an automatic end (`agent_exited`, `agent_not_resumed`,
+    /// `pane_left`, `pane_absent`, `succeed`). Automatic observed registration
+    /// skips explicitly ended executions so `--keep-pane` stays ended, while
+    /// allowing an exited or unresumed conversation resumed in the same pane
+    /// to register again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended_explicitly: bool,
     /// Made by Fork agent: the conversation is another execution's, resumed
     /// as a new session. The registration owns the fact, so it follows the
     /// registration to the pane that wakes it. A fork made before forks were
@@ -714,6 +732,8 @@ struct AgentRecordOnDisk {
     project: Option<String>,
     actor: Actor,
     ended: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ended_explicitly: bool,
     #[serde(default)]
     forked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -743,6 +763,7 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             project: record.project,
             actor: record.actor,
             ended: record.ended,
+            ended_explicitly: record.ended_explicitly,
             forked: record.forked,
             successor: record.successor,
             end: record.end,
@@ -772,6 +793,7 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             project: disk.project,
             actor: disk.actor,
             ended: disk.ended,
+            ended_explicitly: disk.ended_explicitly,
             forked: disk.forked,
             successor: disk.successor,
             end: disk.end,
@@ -1853,7 +1875,8 @@ fn registering(ledger: &Ledger, caller: &Actor, running: Option<&str>) -> bool {
 }
 
 /// The live registrations whose agent Hide put to sleep, those whose pane
-/// was closed for Reopen closed, and those whose agent moved its
+/// was closed for Reopen closed or holds its agent for a Retry
+/// (`Runtime::closed_registration_ids`), and those whose agent moved its
 /// conversation to its own background session, by id, as the runtime reads
 /// them under its lock (`Runtime::sleeping_registrations`), and the profile
 /// each live agent runs with, as its row names it
@@ -1879,7 +1902,8 @@ impl RegistrationFacts {
 
 /// Where a registration's agent is in its life: ended with its record,
 /// asleep while Hide holds it asleep, closed while its pane is closed and
-/// Reopen closed can bring it back, in the background while the agent runs
+/// Reopen closed can bring it back, or its pane's shell is gone and Retry can,
+/// in the background while the agent runs
 /// its conversation in its own background session outside the pane, running
 /// otherwise. The one decision `hide agent list`, `hide agent show` and
 /// `hide ps` answer from.
@@ -2197,7 +2221,11 @@ pub(crate) fn apply_with(
                     "by": caller.name,
                 }));
             }
-            end_record(ledger, id, now);
+            if end_record(ledger, id, now)
+                && let Some(ended) = ledger.agents.iter_mut().find(|record| &record.id == id)
+            {
+                ended.ended_explicitly = true;
+            }
             Ok(view(
                 ledger
                     .agents
@@ -3284,11 +3312,104 @@ fn insert_record(
     check: bool,
     holds: &dyn Holds,
 ) -> Result<Value, String> {
-    if let Some(existing) = ledger
+    if let Some(index) = ledger
         .agents
         .iter()
-        .find(|existing| !existing.ended && existing.actor.same_identity(&record.actor))
+        .position(|existing| !existing.ended && existing.actor.same_identity(&record.actor))
     {
+        let existing = &ledger.agents[index];
+        // An unnamed root registered automatically when its session appeared
+        // (`register_observed`) may be given a name by `hide agent register`
+        // without changing its registration id or colliding; when `--parent`
+        // is given by that parent, the parent may also claim and name the
+        // unnamed root in place if it has never collaborated (no letters,
+        // watches, children, spawns, human turns, or held mission/plan roles)
+        // and is not parenting itself. Changing an already-named, parented,
+        // origin-bearing, forked, or collaborated record is still a conflict.
+        let is_unnamed_root = existing.name.is_none()
+            && existing.parent.is_none()
+            && existing.origin.is_none()
+            && !existing.forked
+            && record.origin.is_none()
+            && !record.forked
+            && record.name.is_some();
+        let claiming_with_parent = is_unnamed_root
+            && record.parent.is_some()
+            && record.parent.as_deref() != Some(existing.id.as_str())
+            && !ledger.letters.iter().any(|letter| {
+                letter.from.as_deref() == Some(existing.id.as_str())
+                    || letter.to.as_deref() == Some(existing.id.as_str())
+                    || letter.sender.same_identity(&existing.actor)
+                    || letter.recipient.same_identity(&existing.actor)
+            })
+            && !ledger.watches.iter().any(|watch| {
+                watch.parent.same_identity(&existing.actor)
+                    || watch.target.same_identity(&existing.actor)
+            })
+            && !ledger.agents.iter().any(|other| {
+                other.parent.as_deref() == Some(existing.id.as_str())
+                    || other.origin.as_deref() == Some(existing.id.as_str())
+            })
+            && !ledger.spawns.iter().any(|spawn| {
+                spawn.parent == existing.id || spawn.child.as_deref() == Some(existing.id.as_str())
+            })
+            && !ledger.human_turns.contains_key(&existing.id);
+        let can_update_unnamed_root = if is_unnamed_root && record.parent.is_none() {
+            true
+        } else if claiming_with_parent {
+            !holds.held()?.agents.contains(existing.id.as_str())
+        } else {
+            false
+        };
+        if can_update_unnamed_root {
+            if !record.actor.code_owned()
+                && record
+                    .name
+                    .as_deref()
+                    .is_some_and(crate::delivery::reserved_name)
+            {
+                return Err("reserved_name".into());
+            }
+            if ledger
+                .agents
+                .iter()
+                .enumerate()
+                .any(|(other_index, other)| {
+                    other_index != index
+                        && !other.ended
+                        && other.machine == record.machine
+                        && other.host_scope == record.host_scope
+                        && other.name == record.name
+                })
+            {
+                return Err("name_in_use".into());
+            }
+            if check {
+                return Ok(json!(RegisterCheck {
+                    registered: false,
+                    name: record.name.clone().ok_or("invalid_registration")?,
+                    pane: record.pane.clone(),
+                }));
+            }
+            let updated = &mut ledger.agents[index];
+            updated.name.clone_from(&record.name);
+            if updated.parent.is_none() && record.parent.is_some() {
+                updated.parent.clone_from(&record.parent);
+            }
+            if updated.terminal_id.is_none() && record.terminal_id.is_some() {
+                updated.terminal_id.clone_from(&record.terminal_id);
+            }
+            if updated.project.is_none() && record.project.is_some() {
+                updated.project.clone_from(&record.project);
+            }
+            let existing = &ledger.agents[index];
+            return Ok(view(
+                existing,
+                ledger,
+                &RegistrationFacts::NONE,
+                crate::address::Reader::On(&existing.machine),
+            ));
+        }
         if existing.parent != record.parent
             || existing.origin != record.origin
             || existing.name != record.name
@@ -3352,6 +3473,175 @@ pub(crate) fn register_party(
         return Ok(());
     }
     insert_record(ledger, record, false, holds).map(drop)
+}
+
+/// Pre-indexed view of a ledger's exclusions for automatic observed
+/// registration, shared by `Runtime::observe_unregistered_agents` and
+/// `register_observed` so both apply the exact same ledger-side rule in
+/// `O(agents + waits)` setup and `O(1)` per candidate.
+pub(crate) struct ObservedIndex<'a> {
+    /// Execution identities `(pane_id, device_id, session)` currently blocked
+    /// from observed registration: any live record blocks, and when all
+    /// records for an identity have ended, only the newest record's
+    /// `ended_explicitly` decides (so an old `--keep-pane` does not block
+    /// after a later explicit `register` that ended automatically).
+    identities: std::collections::HashSet<(&'a str, &'a str, Option<&'a str>)>,
+    /// `(machine, pane)` pairs occupied by a live registration (steady-state
+    /// until the ledger changes).
+    live_panes: std::collections::HashSet<(&'a str, &'a str)>,
+    /// `(machine, pane)` pairs held by a pending `identity_wait` (transient).
+    waiting_panes: std::collections::HashSet<(&'a str, &'a str)>,
+    /// `(machine, pane)` of the spawn currently executing in-process (transient).
+    running_spawn_pane: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> ObservedIndex<'a> {
+    pub(crate) fn of(ledger: &'a Ledger, active_spawn: Option<&str>) -> Self {
+        let mut live_identities = std::collections::HashSet::with_capacity(ledger.agents.len());
+        let mut newest_explicit = std::collections::HashMap::with_capacity(ledger.agents.len());
+        let mut live_panes = std::collections::HashSet::with_capacity(ledger.agents.len());
+        for existing in &ledger.agents {
+            let key = (
+                existing.actor.pane_id.as_str(),
+                existing.actor.device_id.as_str(),
+                existing.actor.session.as_deref(),
+            );
+            if !existing.ended {
+                live_identities.insert(key);
+                live_panes.insert((existing.machine.as_str(), existing.pane.as_str()));
+            }
+            newest_explicit.insert(key, existing.ended_explicitly);
+        }
+        let mut identities = live_identities;
+        for (key, explicit) in newest_explicit {
+            if explicit {
+                identities.insert(key);
+            }
+        }
+        let mut waiting_panes =
+            std::collections::HashSet::with_capacity(ledger.identity_waits.len());
+        for wait in &ledger.identity_waits {
+            waiting_panes.insert((wait.machine.as_str(), wait.pane.as_str()));
+        }
+        let running_spawn_pane = active_spawn.and_then(|spawn_id| {
+            ledger.spawns.iter().find_map(|spawn| {
+                (spawn.id == spawn_id).then(|| {
+                    spawn
+                        .pane
+                        .as_deref()
+                        .zip(spawn_machine(ledger, spawn))
+                        .map(|(pane, machine)| (machine, pane))
+                })?
+            })
+        });
+        Self {
+            identities,
+            live_panes,
+            waiting_panes,
+            running_spawn_pane,
+        }
+    }
+
+    /// Steady-state ledger blockers (a live registration, a newest-record
+    /// explicit end, or another live occupant in the pane) that only change
+    /// when a new ledger publishes.
+    pub(crate) fn settled_blocks(&self, actor: &Actor, machine: &str, pane: &str) -> bool {
+        self.identities.contains(&(
+            actor.pane_id.as_str(),
+            actor.device_id.as_str(),
+            actor.session.as_deref(),
+        )) || self.live_panes.contains(&(machine, pane))
+    }
+
+    /// Transient ledger/in-process blockers (`identity_wait` or running spawn).
+    pub(crate) fn transient_blocks(&self, machine: &str, pane: &str) -> bool {
+        self.waiting_panes.contains(&(machine, pane))
+            || self.running_spawn_pane == Some((machine, pane))
+    }
+
+    pub(crate) fn blocks(&self, actor: &Actor, machine: &str, pane: &str) -> bool {
+        self.settled_blocks(actor, machine, pane) || self.transient_blocks(machine, pane)
+    }
+}
+
+/// Registers each observed pane agent whose confirmed session Hide has not
+/// recorded yet, as an unnamed operator root (`Runtime::observe_unregistered_agents`).
+/// Runs in the delivery store's upkeep after `rebind`, `succeed` and `end_gone`
+/// so carried continuations, pane handovers and ended panes settle first.
+/// Never duplicates a live or explicitly-ended registration (`hide agent end
+/// --keep-pane`), allows automatically-ended executions (`agent_exited`,
+/// `agent_not_resumed`) resumed in the same pane to register anew, never
+/// occupies a pane with an active registration, `identity_wait` or running
+/// spawn, and leaves the ledger intact on `capacity`. Returns the registered
+/// records and whether registration stopped at capacity.
+pub(crate) fn register_observed(
+    ledger: &mut Ledger,
+    records: &[AgentRecord],
+    holds: &dyn Holds,
+) -> (Vec<AgentRecord>, bool) {
+    if records.is_empty() {
+        return (Vec::new(), false);
+    }
+    let active_spawn = running();
+    let eligible: Vec<&AgentRecord> = {
+        let index = ObservedIndex::of(ledger, active_spawn.as_deref());
+        let mut seen_identities: std::collections::HashSet<(&str, &str, Option<&str>)> =
+            std::collections::HashSet::new();
+        let mut seen_panes: std::collections::HashSet<(&str, &str)> =
+            std::collections::HashSet::new();
+        records
+            .iter()
+            .filter(|candidate| {
+                if candidate.actor.code_owned()
+                    || candidate.parent.is_some()
+                    || candidate.origin.is_some()
+                    || candidate.forked
+                    || candidate.actor.require_native_identity().is_err()
+                    || kept_session(&candidate.session).is_err()
+                {
+                    return false;
+                }
+                if index.blocks(&candidate.actor, &candidate.machine, &candidate.pane) {
+                    return false;
+                }
+                let id_key = (
+                    candidate.actor.pane_id.as_str(),
+                    candidate.actor.device_id.as_str(),
+                    candidate.actor.session.as_deref(),
+                );
+                let pane_key = (candidate.machine.as_str(), candidate.pane.as_str());
+                seen_identities.insert(id_key) && seen_panes.insert(pane_key)
+            })
+            .collect()
+    };
+    let mut registered = Vec::new();
+    let mut capped = false;
+    for candidate in eligible {
+        let mut record = candidate.clone();
+        record.name = None;
+        record.ended = false;
+        record.ended_explicitly = false;
+        record.successor = None;
+        match room::for_agent(ledger, holds).and_then(|()| allocate(ledger, "agent")) {
+            Ok(id) => {
+                record.id = id;
+                ledger.agents.push(record.clone());
+                registered.push(record);
+            }
+            Err(code) => {
+                crate::diagnostic!(json!({
+                    "component": "coordination",
+                    "kind": "agent.observe_registration_refused",
+                    "machine": candidate.machine,
+                    "pane_id": candidate.pane,
+                    "code": code,
+                }));
+                capped = true;
+                break;
+            }
+        }
+    }
+    (registered, capped)
 }
 
 /// Whether `actor` is an external tool whose connection `connections`, the
@@ -3535,8 +3825,12 @@ pub(crate) enum PaneGone {
     Absent,
     /// The pane is there, a shell: its engine restored it after a restart
     /// and did not resume the agent that ran in it, and no resume will be
-    /// typed (`ProjectionState::not_resumed`).
+    /// typed (`session_sync::NoAgent::NotResumed`).
     NotResumed,
+    /// The pane is there and its engine reads it as its shell alone: the
+    /// agent's program ended in it, cleanly or with a failure, and left the
+    /// shell (`session_sync::NoAgent::Exited`).
+    AgentExited,
 }
 
 impl PaneGone {
@@ -3545,6 +3839,7 @@ impl PaneGone {
             Self::Left => "pane_left",
             Self::Absent => "pane_absent",
             Self::NotResumed => "agent_not_resumed",
+            Self::AgentExited => "agent_exited",
         }
     }
 }
@@ -3563,20 +3858,51 @@ pub(crate) struct PaneRead {
     pub(crate) floor: Option<u64>,
     /// `None` until the snapshot's first publish.
     pub(crate) panes: Option<std::collections::HashSet<String>>,
+    /// The panes of [`Self::panes`] the engine reads as running nothing of
+    /// an agent, each with why (`ProjectedPane::no_agent`), but one held for
+    /// an agent that comes back there (a sleep record, a Reopen on its way).
+    pub(crate) shells: std::collections::HashMap<String, crate::session_sync::NoAgent>,
 }
 
-/// The live registrations on `device` whose panes the new read lacks, given
-/// the panes of the read before it. A registration made after the snapshot
-/// was asked for, whose pane no read has listed yet, is left alone: its pane
-/// may be one the read has not heard about.
+/// The live registrations on `device` that no agent runs for any more, each
+/// with why: the one judgement of a registration's end by the panes a read
+/// lists. Given the panes of the read before it, a registration whose pane
+/// the new read lacks has lost it ([`PaneGone::Left`], or
+/// [`PaneGone::Absent`] for one made before the snapshot was asked for; one
+/// made after, whose pane no read has listed yet, is left alone: its pane
+/// may be one the read has not heard about).
+///
+/// A registration whose pane the read lists as running nothing of an agent
+/// ([`PaneRead::shells`]) is ended with the pane's reason. A restore that
+/// did not resume the pane's agent ends the registration of that
+/// conversation, or of any when either names none ([`PaneGone::NotResumed`]),
+/// unless the pane still holds that agent ([`PaneRead::keeps`]).
+/// A shell alone ends it ([`PaneGone::AgentExited`]) once that is known to
+/// follow its agent: the registration was made before the snapshot was
+/// asked for, or the core saw its agent leave the pane (`seen_leave`). A
+/// read projected before a spawn's agent started and laid after the spawn
+/// registered it lists that pane as a fresh shell, and ends nothing; so a
+/// registration made after the snapshot whose agent no read ever listed
+/// does not end in a shell, only when its pane goes.
 pub(crate) fn gone_registrations(
     ledger: &Ledger,
     device: &str,
     read: &PaneRead,
     previous: Option<&std::collections::HashSet<String>>,
+    seen_leave: impl Fn(&AgentRecord) -> bool,
 ) -> Vec<(String, PaneGone)> {
     let Some(panes) = &read.panes else {
         return Vec::new();
+    };
+    let before_read = |record: &AgentRecord| {
+        record
+            .id
+            .strip_prefix("agent-")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|sequence| read.floor.is_some_and(|floor| sequence < floor))
+    };
+    let exited = |record: &AgentRecord| {
+        (before_read(record) || seen_leave(record)).then_some(PaneGone::AgentExited)
     };
     ledger
         .agents
@@ -3589,61 +3915,60 @@ pub(crate) fn gone_registrations(
                     .host_scope
                     .as_ref()
                     .is_none_or(|scope| *scope == record.host_scope)
-                && !panes.contains(&record.pane)
         })
         .filter_map(|record| {
+            if panes.contains(&record.pane) {
+                let shell = read.shells.get(&record.pane)?;
+                if read.keeps(record) {
+                    return None;
+                }
+                let reason = match shell {
+                    crate::session_sync::NoAgent::NotResumed(left)
+                        if not_resumed_conversation(left, record) =>
+                    {
+                        Some(PaneGone::NotResumed)
+                    }
+                    _ => exited(record),
+                };
+                return reason.map(|reason| (record.id.clone(), reason));
+            }
             if previous.is_some_and(|previous| previous.contains(&record.pane)) {
                 return Some((record.id.clone(), PaneGone::Left));
             }
-            let sequence = record
-                .id
-                .strip_prefix("agent-")
-                .and_then(|value| value.parse::<u64>().ok())?;
-            read.floor
-                .is_some_and(|floor| sequence < floor)
-                .then(|| (record.id.clone(), PaneGone::Absent))
+            before_read(record).then(|| (record.id.clone(), PaneGone::Absent))
         })
         .collect()
 }
 
-/// The live registrations on `device` whose agent a restore did not resume
-/// (`left`, the panes' engine says are shells now), none of which runs: the
-/// registration on each such pane, unless an agent shows in that pane now
-/// (`shown`, the panes of the same read that list one) or the registration
-/// belongs to another conversation than the one that was not resumed, which
-/// both name. A registration on another engine of the same machine is not
-/// judged by this one's read (`host_scope`, as [`gone_registrations`]).
-pub(crate) fn not_resumed_registrations(
-    ledger: &Ledger,
-    device: &str,
-    host_scope: Option<&str>,
-    left: &[crate::session_sync::NotResumed],
-    shown: &std::collections::HashSet<&str>,
-) -> Vec<(String, PaneGone)> {
-    ledger
-        .agents
-        .iter()
-        .filter(|record| {
-            !record.ended
-                && !record.actor.code_owned()
-                && record.actor.device_id == device
-                && host_scope.is_none_or(|scope| scope == record.host_scope)
-                && !shown.contains(record.pane.as_str())
-        })
-        .filter(|record| {
-            left.iter().any(|left| {
-                left.pane_id == record.pane
-                    && match (&left.session, &record.actor.session) {
-                        (Some(session), Some(registered)) => {
-                            crate::engine::tokens::session_digest(session).as_ref()
-                                == Some(registered)
-                        }
-                        _ => true,
-                    }
-            })
-        })
-        .map(|record| (record.id.clone(), PaneGone::NotResumed))
-        .collect()
+impl PaneRead {
+    /// Whether `record`'s pane still holds the agent it registers: the same
+    /// pane and the same conversation, which Retry or the next restore resumes
+    /// there, so the registration waits for it as one a restart is bringing
+    /// back does. `record` is on the machine this read is of.
+    pub(crate) fn keeps(&self, record: &AgentRecord) -> bool {
+        !record.ended
+            && self
+                .host_scope
+                .as_ref()
+                .is_none_or(|scope| *scope == record.host_scope)
+            && self
+                .shells
+                .get(&record.pane)
+                .and_then(crate::session_sync::NoAgent::kept)
+                .is_some_and(|left| not_resumed_conversation(left, record))
+    }
+}
+
+/// Whether `record` is the registration of the conversation a restore did
+/// not resume (`left`): the same one, or either names none. Another
+/// conversation's registration in that pane is judged as any in a shell.
+fn not_resumed_conversation(left: &crate::session_sync::NotResumed, record: &AgentRecord) -> bool {
+    match (&left.session, &record.actor.session) {
+        (Some(session), Some(registered)) => {
+            crate::engine::tokens::session_digest(session).as_ref() == Some(registered)
+        }
+        _ => true,
+    }
 }
 
 /// Ends each registration the core found gone that is still live, with the
@@ -3933,7 +4258,16 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
         }
     }
     // A child's word to its old parent was not said to this one, unless
-    // its letter was handed on above.
+    // its letter was handed on above; nor is the old agent's the
+    // successor's, unless its letter was, as the store reads it at a start
+    // (`LedgerStore::open`).
+    if ledger
+        .agents
+        .iter()
+        .any(|record| record.id == successor && record.said_at.is_none())
+    {
+        adopted.insert(successor.to_owned());
+    }
     turn_end::said_from_letters(ledger, &adopted);
     for watch in &mut ledger.watches {
         let mut moved = false;
@@ -4013,6 +4347,7 @@ mod tests {
                 session: crate::engine::tokens::session_digest(session),
             },
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -4061,6 +4396,7 @@ mod tests {
             project: None,
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -6847,8 +7183,9 @@ mod tests {
                     host_scope: Some(scope.clone()),
                     floor: Some(ledger.next_id),
                     panes: Some([caller.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);
@@ -6882,8 +7219,9 @@ mod tests {
                     host_scope: Some(scope),
                     floor: Some(ledger.next_id),
                     panes: Some([child_actor.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);
@@ -7885,18 +8223,30 @@ mod tests {
             .id
         };
         let waiting = send(&mut ledger, "waiting");
-        let handed = send(&mut ledger, "handed");
+        let pulled = send(&mut ledger, "pulled");
         ledger
             .letters
             .iter_mut()
-            .find(|letter| letter.id == handed)
+            .find(|letter| letter.id == pulled)
             .unwrap()
-            .handed = true;
+            .handed_at_unix_ms = Some(4);
+        let delivered = send(&mut ledger, "delivered");
+        {
+            let letter = ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == delivered)
+                .unwrap();
+            letter.state = crate::delivery::ledger::State::Delivered;
+            letter.hook_confirmed = Some(true);
+        }
         assert!(end_record(&mut ledger, &parent.id, 9));
         use crate::delivery::ledger::State;
         assert_eq!(letter_of(&ledger, &waiting).state, State::NoRecipient);
         assert!(!letter_of(&ledger, &waiting).waiting_answer);
-        assert_eq!(letter_of(&ledger, &handed).state, State::Delivered);
+        assert_eq!(letter_of(&ledger, &pulled).state, State::NoRecipient);
+        assert!(!letter_of(&ledger, &pulled).waiting_answer);
+        assert_eq!(letter_of(&ledger, &delivered).state, State::Delivered);
         let inbox = crate::delivery::mailbox::apply(
             &mut ledger,
             &other,
@@ -7905,8 +8255,15 @@ mod tests {
             10,
         )
         .unwrap();
-        assert_eq!(inbox["returned"][0]["id"], waiting.as_str());
+        let returned_ids: Vec<&str> = inbox["returned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert_eq!(returned_ids, vec![waiting.as_str(), pulled.as_str()]);
         assert_eq!(inbox["returned"][0]["state"], "no_recipient");
+        assert_eq!(inbox["returned"][1]["state"], "no_recipient");
     }
 
     /// An answer goes to the agent that runs in its asker's place now; an

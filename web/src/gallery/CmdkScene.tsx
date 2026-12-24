@@ -12,7 +12,7 @@ import type { GithubSearch } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { noteKeyboardOwner } from "../viewFocus";
-import { CMDK_RESULTS, COURSE_AGENTS, COURSE_AUTOMATIONS, COURSE_MISSION, READ_AT, RICH } from "./cmdkSceneData";
+import { CMDK_ASKED, CMDK_DESK, CMDK_RESULTS, cmdkThreads, COURSE_AGENTS, COURSE_AUTOMATIONS, COURSE_MISSION, READ_AT, requestWith, RICH } from "./cmdkSceneData";
 
 export type CmdkFront = "agent" | "agent-short" | "terminal" | "none";
 export type CmdkGithub = "results" | "pending" | "failed" | "empty";
@@ -41,7 +41,7 @@ export function CmdkScene({ theme, front, github }: CmdkSceneParams) {
         if (event.kind === "github_search") {
           const payload = event.payload as { request_id: string; query: string };
           useShellStore.setState((state) => ({
-            rest: state.rest ? { ...state.rest, issue_work: { ...state.rest.issue_work, detail: null, name: null, search: ANSWERS[github](payload.request_id, payload.query) } } : state.rest,
+            rest: state.rest ? { ...state.rest, issue_work: { update: null, ...state.rest.issue_work, detail: null, name: null, search: ANSWERS[github](payload.request_id, payload.query) } } : state.rest,
           }));
         }
         return true;
@@ -54,8 +54,12 @@ export function CmdkScene({ theme, front, github }: CmdkSceneParams) {
     // The scene is drawn live, so the last GitHub read is a few minutes before it opens.
     const read = JSON.stringify(RICH).replaceAll(String(READ_AT), String(Date.now() - 4 * 60_000));
     const base = JSON.parse(read) as typeof RICH;
-    const rest = { ...base, navigator: { ...base.navigator!, agents: [...(base.navigator!.agents ?? []), ...COURSE_AGENTS], focused_workspace_id: "w1", focused_checkout_id: checkout }, missions: { items: [COURSE_MISSION] } } as typeof RICH;
-    useShellStore.setState({ rest, agents: rest.navigator!.agents ?? [], automations: COURSE_AUTOMATIONS, connection: "live", focusedPaneId: focused });
+    const agents = (base.navigator!.agents ?? []).map((agent) => ({
+      ...agent,
+      request: { ...(agent.request ?? requestWith("working", [])), request: { text: "이어서 해줘", cut: false, images: 0, at_unix_ms: Date.now() - (CMDK_ASKED[agent.pane_id] ?? 0) * 60_000, sender: { kind: "operator" as const } } },
+    }));
+    const rest = { ...base, focused: focused ? { pane_id: focused } : undefined, navigator: { ...base.navigator!, agents: [...agents, ...COURSE_AGENTS], focused_workspace_id: "w1", focused_checkout_id: checkout }, missions: { items: [COURSE_MISSION] } } as typeof RICH;
+    useShellStore.setState({ rest, agents: rest.navigator!.agents ?? [], automations: COURSE_AUTOMATIONS, desk: CMDK_DESK, deskThreads: cmdkThreads(Date.now()), connection: "live", focusedPaneId: focused });
     noteKeyboardOwner(front === "agent" || front === "agent-short" ? { kind: "agent", workspace: "w1" } : { kind: "none" });
     useUiStore.setState({ screen: front === "none" ? { kind: "main" } : { kind: "workspace" }, overlay: "search", searchOver: "none" });
     document.documentElement.classList.toggle("dark", theme === "dark");

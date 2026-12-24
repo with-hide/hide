@@ -266,7 +266,7 @@ function useAgentViewsFloor(checkout: Checkout | null, view: WorkspaceView | nul
   const layout = view?.agent_layout;
   if (!layout) return tabWidth(checkout.active_tab_id);
   const shown = new Map(areasOf(layout.root).map((area) => [area.id, layout.canvases[area.id] ?? area.active]));
-  return areaTreeWidth(layout.root, (areaId) => tabWidth(shown.get(areaId) ?? null), tokenPx("--size-resize-handle"));
+  return areaTreeWidth(layout.root, (areaId) => tabWidth(shown.get(areaId) ?? null), tokenPx("--size-pane-gap") || tokenPx("--size-resize-handle"));
 }
 
 function tokenPx(name: string): number {
@@ -538,7 +538,7 @@ function RemoteAgentArea({ actions }: { actions: Actions }) {
           ) : null}
         </div>
       )}
-      <AgentAreas checkout={view.checkout} deviceId={device.id} actions={actions} remoteBody={(tabId) => <RemotePaneCanvas view={session ? remoteTabView(session, view, tabId) : view} connected={connected} actions={actions} />} />
+      <AgentAreas checkout={view.checkout} deviceId={device.id} actions={actions} remoteBody={(tabId, edges) => <RemotePaneCanvas view={session ? remoteTabView(session, view, tabId) : view} connected={connected} actions={actions} edges={edges} />} />
     </>
   );
 }

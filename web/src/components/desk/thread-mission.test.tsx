@@ -10,6 +10,7 @@ import { useUiStore } from "../../ui";
 import { MissionAnswerLine } from "../conversation/mission-answer-line";
 import { TooltipProvider } from "../ui/tooltip";
 import { useThreadMission } from "./thread-mission";
+import { blankMission } from "../../blankRows";
 
 // The take-over button's module chain loads xterm; answer its canvas probe at the browser boundary before it imports.
 const browserCanvas = vi.hoisted(() => {
@@ -37,7 +38,7 @@ afterEach(async () => {
 });
 
 function mission(extra: Partial<Mission> = {}): Mission {
-  return { id: "mission-140", title: "Reports", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { thread: { thread: 7 }, pane_id: "hide:thread:7", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id: "mission-140", title: "Reports", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { thread: { thread: 7 }, pane_id: "hide:thread:7", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 const LONG = "에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 두는 쪽으로 정해 주세요";

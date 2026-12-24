@@ -823,7 +823,7 @@ pub struct Fixture {
     /// The device's state folder, short enough for its sockets.
     ipc: tempfile::TempDir,
     daemon: Option<OwnedChild>,
-    screen: Daemon,
+    pub screen: Daemon,
 }
 
 impl Fixture {
@@ -905,6 +905,15 @@ impl Fixture {
         for name in SHIPPED {
             super::shipped::place(&source_cli.join(name), &cli.join(name), &local_env)?;
         }
+        // The device already holds this build, as one its core connected to
+        // before does, so a connection checks it there and sends nothing.
+        // Packing, sending and unpacking a debug build (580 MB) is work that
+        // grows with the build and that no journey here checks, and on a
+        // three-processor macOS runner it took half of the wait for a
+        // connected device (with-hide/hide#3975). `device_own_engine` proves
+        // the sending, with the helper and the pane holder.
+        let helper_root = remote_env.home.join("helper");
+        super::shipped::hold(&cli, &helper_root)?;
         compile_stand_in(&local_env, &root, &local_env.home.join("bin/claude"))?;
         fs::copy(
             local_env.home.join("bin/claude"),
@@ -951,10 +960,7 @@ impl Fixture {
         local_env.set("HIDE_STATE_DIR", state.as_os_str());
         local_env.set("HIDE_KEEP_ALIVE", "1");
         local_env.set("HIDE_OPEN_COMMAND", "/usr/bin/true");
-        local_env.set(
-            "HIDE_HOST_HELPER_ROOT",
-            remote_env.home.join("helper").into_os_string(),
-        );
+        local_env.set("HIDE_HOST_HELPER_ROOT", helper_root.into_os_string());
         local_env.set(
             "HIDE_HOST_CLI_DIR",
             remote_env.home.join("bin").into_os_string(),

@@ -10,12 +10,13 @@ import { RemoteStage } from "./RemoteStage";
 import { useShellStore } from "./store";
 import { TitleRow } from "./TitleRow";
 import { useUiStore } from "./ui";
+import { blankPeer } from "./blankRows";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(() => { document.body.innerHTML = ""; });
 
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: true, path: null, reason: null, update: null, ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "ab".repeat(32), device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: true, path: null, reason: null, update: null, ...over });
 const own = { id: "local", kind: "local", state: "local", label: null, message: null, ssh_alias: null, agent_count: 0, test: null, host: { platform: "macos aarch64" } };
 
 // Both rows belong to real shell components: the desktop boundary reports a

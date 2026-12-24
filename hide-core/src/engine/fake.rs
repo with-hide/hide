@@ -614,6 +614,10 @@ impl<'g> Engine for FakeEngine<'g> {
         self.ask("close_pane", json!({"pane": pane}))
     }
 
+    fn retry_failed_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
+        self.ask("retry_failed_pane", json!({"pane": pane}))
+    }
+
     fn focus_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
         self.ask("focus_pane", json!({"pane": pane}))
     }

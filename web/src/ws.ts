@@ -1,5 +1,6 @@
 import { receiveAgentNotice } from "./agentNotices";
 import { configureAttachments, receiveAttachmentRefusal } from "./attachments";
+import { hideVoice, loseVoiceConnection, receiveVoiceFrame } from "./voice/dictation";
 import type { AgentNotice } from "./generated/hided-ws";
 import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff } from "./connection";
 import { clearPending, receiveBytes, receiveBytesError, receiveBytesRefusal } from "./fileBytes";
@@ -10,6 +11,7 @@ import { receiveGuestCloseResult, refuseWaitingGuestCloses } from "./guestCloseC
 import { movesOperatorFocus, numbered } from "./operatorFocus";
 import { showProjectOpened } from "./opening";
 import { noteArrival, probeEnabled } from "./probe";
+import { RestPatchMismatch } from "./restPatch";
 import { useShellStore, type TerminalChunk } from "./store";
 import { frameKeysNotice } from "./errorNotice";
 import { useUiStore } from "./ui";
@@ -158,6 +160,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     refuseWaitingAccessCalls();
     refuseWaitingGuestCloses();
     resetBrowserComments();
+    loseVoiceConnection();
   };
 
   const open = () => {
@@ -190,6 +193,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
           token,
           schema_version: 2,
           snapshot_format: "semantic-rest-v1",
+          rest_patch: true,
           client_kind: hostKind() === "electron" ? "desktop" : "web",
           // Another computer's screen whose window draws this machine's
           // browser displays says so, so an agent here may open one with no
@@ -291,6 +295,11 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         else if (answer.dropped) closeBrowserNote(key);
         return;
       }
+      // Dictation answers the window that records, never the snapshot (`voice/dictation.ts`).
+      if (frame.type.startsWith("voice_")) {
+        receiveVoiceFrame(frame);
+        return;
+      }
       if (frame.type === "thread_input_result") {
         receiveThreadInputResult(frame.payload as unknown as NonNullable<import("./snapshot").SessionThreadSection["input"]>);
         return;
@@ -310,7 +319,17 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         const notice = frameKeysNotice(frame);
         if (notice) useUiStore.getState().showNotice(notice);
       }
-      const chunks = useShellStore.getState().applyFrame(frame);
+      let chunks: TerminalChunk[];
+      try {
+        chunks = useShellStore.getState().applyFrame(frame);
+      } catch (error) {
+        if (!(error instanceof RestPatchMismatch)) throw error;
+        // What this page holds is no state of the core: with no revision to name, the next connection is sent it whole.
+        useShellStore.getState().noteDiagnostic(error.message);
+        revision = 0;
+        ws.close();
+        return;
+      }
       revision = useShellStore.getState().revision;
       if (frame.type === "snapshot" || frame.type === "delta") revisionCore = announcedCore;
       terminalSequence = useShellStore.getState().terminalSequence;
@@ -401,6 +420,9 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   // A tile shown again opens its view at once; a hidden one stays closed.
   bridge?.onVisible((visible) => {
     hidden = !visible;
+    // A page of another machine's screen is never hidden to itself; its tile going away stops a dictation, which fills
+    // its box, and ends a talk (`voice/dictation.ts`, `hideVoice`).
+    if (!visible) hideVoice();
     if (!visible || closed) return;
     if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) return;
     if (reconnectTimer) window.clearTimeout(reconnectTimer);

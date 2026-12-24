@@ -209,3 +209,27 @@ fn a_phone_reads_a_device_s_agent_while_it_has_it_open() {
         "a turn finished after the phone closed is news"
     );
 }
+
+/// A connected phone that shows the usage has it read as a window on screen
+/// does, each profile's account included, and no longer once none does.
+#[test]
+fn a_phone_that_shows_the_usage_has_it_read_with_no_window() {
+    let mut runtime = runtime();
+    assert!(!runtime.usage_activity().shown && !runtime.reads_usage_headless());
+    let shows = |usage: bool| {
+        serde_json::to_vec(&json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "phone_viewing",
+            "payload": {"pane_ids": [], "usage": usage},
+        }))
+        .unwrap()
+    };
+    runtime.dispatch_json(&shows(true));
+    let activity = runtime.usage_activity();
+    assert!(activity.shown && activity.window_visible);
+    // What the reader's loop asks before it reads with no window attached.
+    assert!(runtime.reads_usage_headless());
+    // A list from a daemon before it names no usage: none is shown.
+    runtime.dispatch_json(&viewing(&[]));
+    assert!(!runtime.usage_activity().shown && !runtime.reads_usage_headless());
+}

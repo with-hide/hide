@@ -3,14 +3,15 @@ import type { DeskItem } from "./desk";
 import { deskFileScope, deskTabOf, lastNamedWorkspace, preferredRoot, projectFileRows, type DeskFileHit } from "./deskPalette";
 import type { SearchEntry } from "./search";
 import type { Checkout, DeskMention, SnapshotRest } from "./snapshot";
+import { blankCheckout, blankPane } from "./blankRows";
 
 // Expected answers are PRD desk-2-ui D-23, D-24, B37-B39: ⌘P on Desk searches the
 // checkout of the session beside Desk, else every project, the project Desk
 // named last first; a ⌘K PR or mission becomes a card tab of Desk's own desk (PRD desk-own-desk B39).
 
-const checkout = (id: string, path: string, pane: string): Checkout => ({
+const checkout = (id: string, path: string, pane: string): Checkout => ({ ...blankCheckout(),
   id, workspace_id: `w-${id}`, path, label: id, branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, agent_scope: undefined as never, next_tab_label: "Tab 2",
-  tabs: [{ id: `t-${id}`, workspace_id: `w-${id}`, checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: [{ id: pane, device_id: "local", device_pane_id: pane, cwd: path, engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }] }], active_tab_id: `t-${id}`, strip: [],
+  tabs: [{ id: `t-${id}`, workspace_id: `w-${id}`, checkout_id: id, label: "Tab 1", empty: false, delegated: false, panes: [{ ...blankPane(), id: pane, device_id: "local", device_pane_id: pane, cwd: path, engine_label: null, terminal_title: null, identity_label: null, status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false }], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null }], active_tab_id: `t-${id}`, strip: [],
 });
 const workspace = (one: Checkout, label: string) => ({ id: one.workspace_id, label, device_id: "local", path: one.path, registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: undefined as never, checkouts: [one] });
 const rest = {

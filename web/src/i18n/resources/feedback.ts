@@ -3,7 +3,7 @@ import type { Catalog, Catalogs } from "../schema";
 // The words of View openers and the operator's comments on Views (PRD
 // view-opener-feedback): the opener mark, the pane header's views, Comment,
 // the note form, the feedback line and its Send menu. The core sends codes
-// (`view_feedback_send_state`, `view_feedback_send_reason`); these are the
+// (`ViewFeedbackSendState`, `ViewFeedbackSendReason`); these are the
 // words for them.
 
 export const feedbackEnglish = {

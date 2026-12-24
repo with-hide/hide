@@ -65,7 +65,7 @@ async function threadLeft(page: Page) {
   return { column, edge: column.locator("[data-desk-list-edge]"), sent, last, lands, openLeft, stop };
 }
 
-test("a thread's list column follows its edge live and stores its width once on release, stopping at its floor (operator decisions 2026-12-10, 2026-12-12) @platform", async ({ page }) => {
+test("a thread's list column follows its edge live and stores its width once on release, stopping at its floor (operator decisions 2026-12-10, 2026-12-12)", async ({ page }) => {
   test.setTimeout(150_000);
   const { column, edge, sent, last, lands, stop } = await threadLeft(page);
   try {
@@ -110,7 +110,7 @@ test("a thread's list column follows its edge live and stores its width once on 
   }
 });
 
-test("a thread's list column folds to its rail of one line per group past the floor, keeps it through a reload, and unfolds on a double-click and from 작업's line (operator decisions 2026-12-10, 2026-12-12) @platform", async ({ page }) => {
+test("a thread's list column folds to its rail of one line per group past the floor, keeps it through a reload, unfolds on a double-click and from 작업's line, and folds and unfolds from its head (operator decisions 2026-12-10, 2026-12-12, 2026-12-19)", async ({ page }) => {
   test.setTimeout(150_000);
   const { column, edge, sent, last, lands, openLeft, stop } = await threadLeft(page);
   try {
@@ -163,6 +163,20 @@ test("a thread's list column folds to its rail of one line per group past the fl
     expect(last.get("desk_lane")).toEqual({ list_folded: false });
     expect(lands(before)).toBe(1);
     await expect(column.locator("[data-thread-list-session]").first()).toBeVisible();
+
+    // The head's fold beside its folder folds the column, and the unfold that stands in its place on the rail, the
+    // folder under it, unfolds it (operator, 2026-12-19).
+    before = new Map(sent);
+    await column.locator("[data-desk-list-head='list'] [data-list-fold='fold']").click();
+    await expect.poll(() => width(column)).toBe(40);
+    expect(last.get("desk_lane")).toEqual({ list_folded: true });
+    expect(lands(before)).toBe(1);
+    await expect(column.locator("[data-list-head-files] [data-desk-list-files]")).toHaveCount(1);
+    before = new Map(sent);
+    await column.locator("[data-desk-list-head='rail'] [data-list-fold='unfold']").click();
+    await expect.poll(() => width(column)).toBe(165);
+    expect(last.get("desk_lane")).toEqual({ list_folded: false });
+    expect(lands(before)).toBe(1);
   } finally {
     stop();
   }

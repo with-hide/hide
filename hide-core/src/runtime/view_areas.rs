@@ -50,9 +50,11 @@ const BROWSER_PAGE_REPORTS_KEPT: usize = 128;
 
 /// The most grants one `external_grants` may list. The desktop host remembers
 /// at most 320 outside files, awake and asleep (`MAX_REMEMBERED_FILES` in
-/// `desktop/src/main/externalFiles.ts`), and its sync takes as many as this
-/// (`MAX_EXTERNAL_LISTED`); a longer list is not one of its answers.
-const MAX_EXTERNAL_GRANTS_LISTED: usize = 512;
+/// `desktop/src/main/externalFiles.ts`), and hided adds the ones it holds, 320
+/// open and as many being opened (`MAX_PLACES` in
+/// `hided/src/outside_files.rs`), which an older host does not name; a longer
+/// list is not one of theirs.
+const MAX_EXTERNAL_GRANTS_LISTED: usize = 1024;
 
 const UNLOADABLE_ADDRESS: &str = "A page opens from an http, https or file address, or about:blank";
 
@@ -4003,7 +4005,9 @@ impl Runtime {
                 .remote
                 .iter()
                 .find(|status| status.target_id == key.0)
-                .is_some_and(|status| status.catalog.state == "ready");
+                .is_some_and(|status| {
+                    status.catalog.state == crate::model::DeviceCatalogState::Ready
+                });
             return (!catalog_ready).then(|| format!("Waiting for {label} to list its projects"));
         }
         let pinned = self

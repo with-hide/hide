@@ -4,19 +4,17 @@
 // agent's state in the desktop's words, offers Wake in the same pane, and
 // leaves the reply bar and the quick keys off.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
-import type { AgentSleep } from "../snapshot";
+import type { DrawnSleep } from "../sleep";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { pairOn, pairingPage } from "./pairingPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
+importPhoneApp();
 
 class FakeSocket {
   static CONNECTING = 0;
@@ -41,19 +39,18 @@ function agent(over: Partial<PhoneAgent>): PhoneAgent {
   return { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "seen", mark: "asleep", wait: null, descendants_working: 0, agent_kind: "claude", title: "파서 나누기", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "sleeping", demand: "none", emphasized: false, holds_notification: false, ...over };
 }
 
-const sleeping: AgentSleep = { state: "sleeping", since_unix_ms: 1, progress: "파서를 나눴어요" };
+const sleeping: DrawnSleep = { state: "sleeping", since_unix_ms: 1, progress: "파서를 나눴어요" };
 
 /** A phone paired and connected to a fake hided, with one agent listed and its detail open. */
 async function openDetail(listed: PhoneAgent) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
-  pairingPage();
-  vi.resetModules();
+  await freshPage();
   const { App } = await import("./App");
   const connection = await import("./connection");
   const container = document.createElement("div");
-  const root = createRoot(container);
+  const root = pageRoot(container);
   await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
@@ -147,7 +144,7 @@ it("offers the Views a sleeping agent left open beside its sleep state, and no c
 });
 
 it("says why a resume failed and offers Retry and Start new session in the same pane", async () => {
-  const failed: AgentSleep = { state: "failed", reason: "The conversation file is gone", since_unix_ms: 1 };
+  const failed: DrawnSleep = { state: "failed", reason: "The conversation file is gone", since_unix_ms: 1 };
   const { container, socket, unmount } = await openDetail(agent({ status_code: "sleep_failed", sleep: failed }));
   try {
     const state = container.querySelector('[data-phone-sleep="failed"]')!;
@@ -167,6 +164,7 @@ it("keeps the reply bar for an agent that is awake, and names a refusal that sti
   try {
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(false);
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
     const keys = [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key]")];
     expect(keys.some((key) => key.disabled)).toBe(false);
 
@@ -202,7 +200,7 @@ it("draws the state strip from the row and a thinking line while the agent works
     expect(strip.textContent).toContain("30s");
     // The working line, the desktop's, names what the turn does after the agent's last word and counts from the turn's
     // start the row carries, as the desktop's does, not from that word or the row's older change.
-    expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering·30s");
+    expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering30s");
     // Stopped while a shell it started runs: the turn waits on it and keeps its start, so the strip goes on at 30s
     // rather than over at 0s from the engine's newer change.
     await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...working, status_code: "done", changed_at_unix_ms: now, turn: { phase: "waiting", waits_on: "background", started_at_unix_ms: now - 30_000, left: { background: 1, children: 0, subagents: 0 } } }] }], devices: [], interface_language: "en", color_theme: null });

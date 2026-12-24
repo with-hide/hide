@@ -69,8 +69,9 @@ type Options = {
    */
   externalOpen?: (path: string, page: boolean) => Promise<Json>;
   /**
-   * Reads an outside file this window granted, now, for a phone looking at
-   * the agent's View (`ExternalFiles.readPart`): the grant's file or, with
+   * Reads an outside file this window granted, now, for a phone or another
+   * computer's screen looking at the agent's View, when macOS keeps the file
+   * from hided, which reads it itself otherwise (`ExternalFiles.readPart`): the grant's file or, with
    * `file`, one in its folder, up to `limit` bytes. hided alone asks, with the
    * control token; the answer is the bytes and the file's size, or a reason.
    */

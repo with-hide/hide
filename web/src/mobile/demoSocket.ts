@@ -5,10 +5,11 @@
 
 import { clientI18n, translate } from "../i18n/translator";
 import {
-  DEMO_DEVICE, LOOK_HTML, LOOK_IMAGE, START_STATE, agentsFrame, terminalText, base64Of, conversation, looks, lookChart, lookHtml, missionsFrame, noticesFrame, prsFrame, startCatalog, automationsFrame, SIGNED_OUT,
+  CHANGES, DEMO_DEVICE, LOOK_CHANGES, LOOK_HTML, LOOK_IMAGE, LOOK_PDF, START_STATE, agentsFrame, terminalText, base64Of, looks, lookChart, lookHtml, missionsFrame, noticesFrame, prsFrame, startCatalog, automationsFrame, SIGNED_OUT, thread,
   type DemoState, type Said,
 } from "./demoData";
-import type { AutomationAction, PhoneMessage, ServerFrame } from "./protocol";
+import { sampleQuote } from "./samplePdf";
+import type { AutomationAction, LookHead, PhoneMessage, ServerFrame } from "./protocol";
 import type { PhoneSocket } from "./relaySocket";
 import { hostedPhone } from "./relayRuntime";
 
@@ -79,7 +80,7 @@ export class DemoSocket implements PhoneSocket {
   /** The frames a Mac sends on connecting: who it is, then the three lists. */
   private hello(): void {
     this.later(0, () => {
-      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true });
+      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true, terminal_chords: true, look_code: true });
       this.emit({ type: "meta", push_mode: "app_closed", other_phones: 0 });
       this.lists();
     });
@@ -96,7 +97,7 @@ export class DemoSocket implements PhoneSocket {
   /** The phone's language changed: the sample content is worded again, as a Mac that changed its language would. */
   private reword(): void {
     this.later(0, () => {
-      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true });
+      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true, terminal_chords: true, look_code: true });
       this.lists();
     });
   }
@@ -106,7 +107,7 @@ export class DemoSocket implements PhoneSocket {
   }
 
   private conversationFrame(pane: string): ServerFrame {
-    return { type: "conversation", device_id: DEMO_DEVICE, pane_id: pane, state: "ok", mode: "reset", messages: conversation(translate, this.state, pane), before: null };
+    return { type: "conversation", device_id: DEMO_DEVICE, pane_id: pane, state: "ok", mode: "reset", messages: [], ...thread(translate, this.state, pane), sessions: {}, before: null };
   }
 
   private showDetail(pane: string): void {
@@ -138,6 +139,12 @@ export class DemoSocket implements PhoneSocket {
       case "look_open":
         this.openLook(message.request_id, message.view_id);
         return;
+      case "look_code": {
+        const change = CHANGES[message.file];
+        if (change) this.sendLook(message.request_id, message.view_id, "diff", change.hunks);
+        else this.later(ANSWER_MS, () => this.emit({ type: "look_result", request_id: message.request_id, view_id: message.view_id, state: "list_changed" }));
+        return;
+      }
       case "look_seen":
         // The demo's bot threads made no Views.
         if ("thread" in message) return;
@@ -193,6 +200,8 @@ export class DemoSocket implements PhoneSocket {
       case "automation":
         // The sample host lists no once automation, so a look is taken and moves nothing.
         if (message.action === "look_seen") this.emit({ type: "automation_result", request_id: message.request_id, action: "look_seen", id: message.id, ok: true, reason: null });
+        // The sample host's bots put no draft card and keep no bot automation, as an older Mac answers.
+        else if (message.action === "add" || message.action === "edit") this.emit({ type: "automation_result", request_id: message.request_id, action: message.action, id: null, ok: false, reason: "invalid_request" });
         else this.automation(message.request_id, message.action, message.id);
         return;
       case "human_turn_done":
@@ -252,14 +261,32 @@ export class DemoSocket implements PhoneSocket {
   }
 
   private openLook(requestId: string, viewId: string): void {
-    const html = viewId === LOOK_HTML;
-    if (!html && viewId !== LOOK_IMAGE) {
-      this.later(ANSWER_MS, () => this.emit({ type: "look_result", request_id: requestId, view_id: viewId, state: "closed" }));
-      return;
+    switch (viewId) {
+      case LOOK_HTML:
+        this.sendLook(requestId, viewId, "html", lookHtml(translate));
+        return;
+      case LOOK_IMAGE:
+        this.sendLook(requestId, viewId, "image", lookChart(translate));
+        return;
+      case LOOK_PDF:
+        this.sendLook(requestId, viewId, "pdf", sampleQuote());
+        return;
+      case LOOK_CHANGES: {
+        const files = CHANGES.map(({ file }) => file);
+        const sum = (side: "added" | "removed") => files.reduce((total, file) => total + (file[side] ?? 0), 0);
+        this.later(ANSWER_MS, () => this.emit({ type: "look_changes", request_id: requestId, view_id: viewId, files, count: files.length, added: sum("added"), removed: sum("removed"), opened: 0 }));
+        return;
+      }
+      default:
+        this.later(ANSWER_MS, () => this.emit({ type: "look_result", request_id: requestId, view_id: viewId, state: "closed" }));
     }
-    const { data, size } = base64Of(html ? lookHtml(translate) : lookChart(translate));
+  }
+
+  /** One read as a Mac sends it: its head, its one chunk and its end. */
+  private sendLook(requestId: string, viewId: string, mode: LookHead["mode"], text: string): void {
+    const { data, size } = base64Of(text);
     this.later(ANSWER_MS, () => {
-      this.emit({ type: "look_head", request_id: requestId, view_id: viewId, mode: html ? "html" : "image", size, total: size, truncated: false, chunks: 1 });
+      this.emit({ type: "look_head", request_id: requestId, view_id: viewId, mode, size, total: size, truncated: false, chunks: 1 });
       this.emit({ type: "look_chunk", request_id: requestId, seq: 0, data });
       this.emit({ type: "look_end", request_id: requestId, view_id: viewId });
     });

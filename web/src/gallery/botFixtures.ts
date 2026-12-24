@@ -7,7 +7,7 @@ import type { DeskBot } from "../snapshot";
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
 
 function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
-  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
+  return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, profile: null, role: null, answer_style: "", talk_limit: 6, ...part };
 }
 
 export const SCENE_BOTS: DeskBot[] = [

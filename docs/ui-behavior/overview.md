@@ -1,14 +1,15 @@
 # Overview, tasks, the PR list and code hosts
 
-- Code: `web/src/Overview.tsx`, `web/src/overviewTasks.ts`, `web/src/OverviewGraph.tsx`, `web/src/overviewGraphModel.ts`, `web/src/BacklogTab.tsx`, `web/src/overviewBacklog.ts`, `hide-core/src/tasks.rs`, `web/src/taskList.ts`, `web/src/codeHost.ts`
+- Code: `web/src/Overview.tsx`, `web/src/overviewTasks.ts`, `web/src/OverviewGraph.tsx`, `web/src/overviewGraphModel.ts`, `web/src/PrList.tsx`, `web/src/prWork.ts`, `web/src/BacklogTab.tsx`, `web/src/overviewBacklog.ts`, `hide-core/src/tasks.rs`, `web/src/taskList.ts`, `web/src/codeHost.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Overview
 
 Web owner: `web/src/Overview.tsx` (the modal and the page, the title and the device switch), `web/src/MainScreen.tsx` (the tab row with its counts and controls, the unreachable device, the Home with no project, the side panel), `web/src/overviewTasks.ts` (a device's tasks as the record and the backlog read them), `web/src/OverviewRecord.tsx` (a session's record beside the tabs at Home), `web/src/BacklogTab.tsx` and `web/src/overviewBacklog.ts` (백로그), `web/src/ProjectsTab.tsx` and `web/src/overviewProjects.ts` (Projects), `web/src/QuickAdd.tsx` and `web/src/quickAddChoice.ts` (the quick add), `web/src/issueMarks.tsx` (an issue's glyph and labels), `web/src/IssueDialogs.tsx` and `web/src/issueStart.ts` (Start).
 Core owner: `hide-core/src/agent_state/tally/tasks.rs` (the tasks), `hide-core/src/runtime/backlog.rs` (the backlog's add, retry, undo and origin), `hide-core/src/runtime/disk_sweep.rs` (the Projects tab's disk), `hide-core/src/tasks.rs` and `hide-core/src/local_issues.rs` (issue sources).
-The Overview has five tabs in this order: Work, Projects, Backlog, History and Usage (PRD overview-redesign).
+The Overview has six tabs in this order: Work, PR, Projects, Backlog, History and Usage (PRD overview-redesign; mission-170).
 Work and the sidebar's 태스크 list share canonical agent facts; Work adds their explicit delegation and delivery relationships without replacing the sidebar.
+PR lists every open pull request of the scoped project(s), other people's included, replacing the removed sidebar PR tab.
 Projects opens a project home, Backlog combines source-qualified issues, and History searches retained operator requests.
 The removed copied-conversation index and its raw transcript search remain retired; History uses the existing session-work ledger instead.
 
@@ -16,18 +17,18 @@ The removed copied-conversation index and its raw transcript search remain retir
 
 The Overview opens from the sidebar's Overview row, the top row's Overview button or ⌘⇧O, initially on the device in front on the rail.
 An agent pane's `개요에서 보기` opens it instead on Work, whatever tab was last, on the device that pane runs on, with its session chosen on the map (PRD pane-open-in-overview B4).
-Work, Projects, Backlog and History share the chosen device and optional canonical project scope; Usage always shows the core machine's global account usage.
+Work, PR, Projects, Backlog and History share the chosen device and optional canonical project scope; Usage always shows the core machine's global account usage.
 It opens on Work the first time and remembers the chosen tab for the current window.
 It opens as a centered modal over a mounted Workspace, as large as the window allows with the window inset (`--size-settings-sheet-window-inset`) clear on every side and at most `--size-overview-sheet-w` by `--size-overview-sheet-h`, preserving terminal geometry and output, and otherwise as a central page.
 Its head is the title `Overview` and the device switch: every connected device as its rail tile and name, a device that does not answer marked `연결 안 됨`, and every other device's tooltip carrying `내 차례 N` (B2).
 With This Mac alone there is no switch, since there is nothing to choose.
 Choosing a device changes only what the Overview shows; the rail, the sidebar and the Workspace in front stay, and a project chip that was set clears.
-The tab row shows Work, Projects, Backlog, History and Usage, with counts derived from the same scoped records each view shows; a count is drawn only once the device has answered, so a device on its way or not answering shows the tabs' names alone.
-A device that does not answer, the core's `not_connected` among them, which the sidebar and the title row call `연결 안 됨`, dims the live Work, Projects and Backlog tabs, and their body holds `<device>에서 응답이 없어요 · <언제부터>` and `다시 연결`; the age is the core's `unreachable_since_unix_ms`, and the diagnostic reason stays in the line's tooltip.
+The tab row shows Work, PR, Projects, Backlog, History and Usage, with counts derived from the same scoped records each view shows; a count is drawn only once the device has answered, so a device on its way or not answering shows the tabs' names alone.
+A device that does not answer, the core's `not_connected` among them, which the sidebar and the title row call `연결 안 됨`, dims the live Work, PR, Projects and Backlog tabs, and their body holds `<device>에서 응답이 없어요 · <언제부터>` and `다시 연결`; the age is the core's `unreachable_since_unix_ms`, and the diagnostic reason stays in the line's tooltip.
 A device on its way (no status from it yet, its projects being read, or this machine's terminal engine connecting) holds in those tabs' place only a spinner and what it waits for, never an empty map or list drawn from records nobody has read.
 History keeps searching the core's retained requests for that device and marks its disconnected state in the view.
 Usage stays available on a device that does not answer, because choosing a different device does not change the core machine that owns its ledger; on a device reached over SSH or WSL alone its tab is dimmed, saying it is the core machine's accounts and which tile shows it, and an Overview that stood on Usage shows Work there ([Device rail](devices.md#device-rail)).
-The project chip at the row's right filters the four device views; changing the device clears it.
+The project chip at the row's right filters the five device views; changing the device clears it.
 Usage replaces the project choice with one global account scope line naming the actual core machine.
 
 A backlog row or session record opens the Overview's detail surface, while a project row opens its project home.
@@ -143,6 +144,7 @@ Every other opening only highlights; a pane's `개요에서 보기` chooses the 
 To show it, the map shows its hidden project again and unfolds its folded project and the folded team it is in, as one change each the core keeps; the filter stays, and the chosen session is drawn even when the filter or `잠든 세션 포함` would leave it out, until its choice closes (B7, B8).
 A session outside the graph budget opens its project scope with the session chosen, and a session the map does not know yet opens Work with nothing chosen and a line in the diagnostic log only (B9, B10).
 The first camera, and Fit graph, put the operator at the centre of the view at the zoom that shows the whole map; when that zoom is too small to read, the first camera instead centres the current session (or the operator) at a readable zoom.
+The map takes its first camera again each time it comes back on screen: after a filter that matched no session, after the Sessions list, and after a failed placement's retry.
 Fit graph, Current pane and Reset layout remain explicit keyboard-accessible controls.
 Two things drag, neither opening details (D-18).
 A project's name, or its folded circle, moves every session of the project and nothing else, and the project stays where it is put.
@@ -153,6 +155,17 @@ A released project or session is remembered where it was put, and opens there ag
 A map that is open never jumps to a remembered place: what it already placed stays where it is.
 Reset layout forgets this map's places, places the map again from the start and restores the initial camera without dispatching pane moves; the forgotten places are never drawn again, neither before the core's answer arrives nor after reopening, and the other maps' places, hiding, folds and filter stay (B5).
 Selection, pan and zoom stay local to the mounted view, and closing the view stops the map's physics and ends its listeners.
+
+### PR
+
+Web owners are `web/src/PrList.tsx` (`OverviewPrs`) and `web/src/prWork.ts` (`overviewPrModel`, `overviewPrEntries`).
+The PR tab lists every open pull request of the chosen device and optional project scope, other people's open pull requests included (excluding merged and closed ones); ⇧⌘R (`Open PR list`) and the Project tool's PR count open this tab.
+Its header shows `PR`, the scoped open count (`<project> · 열린 것 N` or `열린 것 N`), and a host link (`GitHub ↗` / `GitLab ↗`) when scoped to one repository.
+Four filter chips in order narrow the list from core-owned facts alone: `리뷰 기다림 N` (`pr.work.asked_of_me` is `direct` or `team`), `에이전트가 연 것 N` (`row.by_agent` or live `row.agents`), `다른 사람 N` (not `에이전트가 연 것`, and `pr.work.mine` is `false` or `author_is_bot`), and `전체`.
+When an extra question could not be read (`mine` null or `asked_of_me` `unknown`), affected pull requests stay uncounted in the decided chips and appear in `전체` with the core's `unjudged` reason line.
+Each row draws its PR mark and number (`#N` / `!N`), title, project tag when listing several projects, who holds it (live agents from `row.agents` opening their pane on press, else the author's name), reviewers when known, state (the core's `ReasonLine` for board rows, falling back to the core's `pr.state` for pull requests outside the personal board), and hover actions (`⋯`).
+Hovering or keyboard-focusing a row opens the PR hover card (`CheckoutCardHint`), and pressing a row opens the PR card as a desk tab (closing a modal Overview first; ⌘-click opens the host page).
+A host that cannot be read keeps its reason line: a whole-host refusal (`gh`/`glab` missing, outdated or signed out) shows the blocked lines with `설정 열기`, and a stale, partial or single-host refusal beside a readable host draws the warning line above the readable pull requests.
 
 ### A record beside the tabs
 
@@ -250,7 +263,7 @@ A project of a device the core dials is not measured: its cell is empty and noth
 
 A row opens the project home (`web/src/OverviewProjectHome.tsx`) within Projects.
 It retains the project's path, last activity, Open, New agent, actual activity, source preference, storage, cleanup and registration settings.
-Beside those controls it lists the project's actual sessions and checkouts, and links to Work, Backlog and History with the same canonical project scope.
+Beside those controls it lists the project's actual sessions and checkouts, and links to Work, PR, Backlog and History with the same canonical project scope.
 Back returns to all projects; opening a checkout closes Overview and uses the existing device-qualified Workspace route.
 
 ### History
@@ -297,7 +310,7 @@ Its 내 차례 lists what the front device's tile counts as the 프로젝트 lis
 A project is read from the code host its remote names, GitHub or gitlab.com; `docs/ARCHITECTURE.md`, Code hosts, owns how the core picks the host and what each one declares.
 Every screen that names a project's pull requests takes the host's look from `web/src/codeHost.ts`: its mark, its name, its word for an item (`PR`, `MR`) and its number form (`#12`, `!12`).
 A number is drawn from the reference the core carried for it, never parsed from or built into an address on the screen; a place that has no reference and no host keeps `#12`.
-The words Hide gives its own lists stay Hide's: the sidebar's `PR` tab and its counts read `PR` for a gitlab.com project too.
+The words Hide gives its own lists stay Hide's: the Overview's `PR` tab and its counts read `PR` for a gitlab.com project too.
 An action the host does not offer is not drawn, not drawn disabled: on gitlab.com today a card has no hand-over, merge queue, branch update, linked issue or new issue, and its Merge appears only once the host declares the merge.
 Hide AI follows the same rule: for a host that files no issues, such as gitlab.com today, a suggestion that would leave an issue shows no `GitHub 연결 필요` hold, and Settings › Hide AI draws no GitHub signals row.
 A line about a read names the host and its program (`glab 로그인 필요`, `GitLab 읽기 실패`), and a line about one pull request calls it what its host does (`MR`), except two rare notices that keep main's words on both hosts: the card or phone page of one no longer listed, and a merge that met a moved head.

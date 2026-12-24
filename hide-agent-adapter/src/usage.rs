@@ -1,4 +1,5 @@
 //! Complete usage declarations. Sources are added only with their readers.
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const SHIPPED_USAGE_LAYER: u8 = 4;
@@ -58,7 +59,7 @@ pub enum LimitSource {
     AntigravityUsage,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowKind {
     FiveHour,

@@ -22,7 +22,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
 
@@ -216,7 +216,7 @@ impl Panes {
         let _starting = self
             .start_lock
             .lock()
-            .map_err(|_| HostError::new(ErrorCode::Io, "The pane service lock was poisoned"))?;
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(started) = self.started.get() {
             return Ok(PanesStarted {
                 socket: started.socket_wire.clone(),
@@ -949,9 +949,7 @@ fn caller_directory(peer: i32) -> Option<String> {
 pub(crate) fn write_event(output: &Mutex<impl Write>, event: &NodeEvent) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(event).map_err(io::Error::other)?;
     bytes.push(b'\n');
-    let mut output = output
-        .lock()
-        .map_err(|_| io::Error::other("node output lock poisoned"))?;
+    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
     output.write_all(&bytes)?;
     output.flush()
 }

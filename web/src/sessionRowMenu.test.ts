@@ -40,7 +40,7 @@ describe("one menu for a session's row in every list", () => {
   });
 
   it("disables what needs a session id until the agent reports one", () => {
-    const items = sessionRowItems(root({ session_id: null }), rest, tasks, t);
+    const items = sessionRowItems(root({ session_id: undefined }), rest, tasks, t);
     expect(Object.fromEntries(items.filter((item) => item.unavailable !== null).map((item) => [item.id, item.unavailable]))).toEqual({
       record: "",
       rename_session: "This agent has reported no session id.",

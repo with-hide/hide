@@ -5,10 +5,10 @@ import { RAIL_ITEMS } from "./laneTools";
 import { agentEntries, columnLanding, laneFrame, laneLanding, laneViewOf, DRAWN_PAGES_LIMIT, NO_CALLS_SEEN, NO_DRAWN_PAGES, pageLaneWidth, pairLanding, readDrawnPage, readCalls, TOOLS, TOOL_SCOPES, type DrawnPages, type LaneColumn, type LaneInput, type LaneSizes } from "./workspace";
 
 const strip: StripTab[] = [
-  { id: "engine:1", kind: "engine", source_id: "t1", label: "1", preview: false },
-  { id: "file:a", kind: "file", source_id: "f-a", label: "a.md", preview: true },
-  { id: "engine:2", kind: "engine", source_id: "t2", label: "2", preview: false },
-  { id: "diff:b", kind: "diff", source_id: "d-b", label: "b.rs (working diff)", preview: false },
+  { id: "engine:1", kind: "engine", source_id: "t1", label: "1", preview: false, agent_identity: null },
+  { id: "file:a", kind: "file", source_id: "f-a", label: "a.md", preview: true, agent_identity: null },
+  { id: "engine:2", kind: "engine", source_id: "t2", label: "2", preview: false, agent_identity: null },
+  { id: "diff:b", kind: "diff", source_id: "d-b", label: "b.rs (working diff)", preview: false, agent_identity: null },
 ];
 
 const checkout = { id: "c1", strip, tabs: [], active_tab_id: "t1" } as unknown as Checkout;
@@ -120,7 +120,7 @@ describe("the right lane's two columns (PRD lane-two-columns)", () => {
   });
 
   it("reads what the viewing column shows: the front tab's desk while it is shown and has a tab, or while the file tree stands in its list column (PRD lane-desk-pair-view D-06; mission-152)", () => {
-    const tray = (shown: boolean, explorer = false) => ({ tray: { tab_id: "t1", shown, count: 1 }, explorer });
+    const tray = (shown: boolean, explorer = false) => ({ tray: { tab_id: "t1", shown, count: 1, floats: false }, explorer });
     expect(laneViewOf(tray(true), true)).toBe("documents");
     expect(laneViewOf(tray(true), false)).toBe("none");
     expect(laneViewOf(tray(false), true)).toBe("none");
@@ -172,8 +172,8 @@ describe("the page a Workspace draws in front (PRD browser-width-zoom D-04)", ()
     device_id: "local",
     path,
     open: true,
-    tray: { tab_id: "t1", shown, count: displays.length },
-    layout: { root: { area: { id: "area-1", active, displays } }, active_area: "area-1", limits: { areas: 4, depth: 2, displays: 32 }, display_count: displays.length } as unknown as ViewLayoutSnapshot,
+    tray: { tab_id: "t1", shown, count: displays.length, floats: false },
+    layout: { root: { area: { id: "area-1", active, displays } }, active_area: "area-1", limits: { areas: 4, depth: 2, displays: 32 }, display_count: displays.length, floats: false } as unknown as ViewLayoutSnapshot,
   });
   const file = display("d1", "file");
   const page = display("d2", "browser", "http://localhost:5173/");
@@ -206,7 +206,7 @@ describe("the page a Workspace draws in front (PRD browser-width-zoom D-04)", ()
       device_id: "local",
       path: "/a",
       open: true,
-      tray: { tab_id: "t1", shown: true, count: 2 },
+      tray: { tab_id: "t1", shown: true, count: 2, floats: false },
       layout: { root: { split: { id: "s", axis: "row", ratio: 0.5, first: { area: { id: "area-1", active: "d1", displays: [file] } }, second: { area: { id: "area-2", active: other.id, displays: [other] } } } }, active_area, limits: { areas: 4, depth: 2, displays: 32 }, display_count: 2 } as unknown as ViewLayoutSnapshot,
     });
     // A page loading again in an area the call did not land in widens nothing.

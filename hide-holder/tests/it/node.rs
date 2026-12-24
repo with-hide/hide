@@ -978,6 +978,8 @@ fn completed_panes_from_another_boot_stay_closed() {
     node.holders().recover(node.owner(), &node.service);
     let recovered = node.holders().recovered(Duration::from_secs(5)).unwrap();
     assert_eq!(recovered.closed, vec!["p0", "p1", "p2"]);
+    let exited: Vec<_> = recovered.exited.iter().map(|pane| &pane.pane).collect();
+    assert_eq!(exited, ["p0", "p2"], "a node's own close is told apart");
     assert!(recovered.ended.is_empty(), "{recovered:?}");
     assert!(recovered.recoverable.is_empty(), "{recovered:?}");
     assert!(recovered.present.is_empty(), "{recovered:?}");
@@ -1175,6 +1177,13 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_only_the_panes_as
         recovered.ended,
         vec![(ENDS.to_owned(), Some(EndReason::ProgramExited))]
     );
+    // What the core brings an agent's pane back by (with-hide/hide#3901).
+    let found = next.holders().recovered(Duration::from_secs(5)).unwrap();
+    assert_eq!(found.closed, [ENDS]);
+    let record = folder.record(ENDS);
+    assert_eq!(found.exited.len(), 1, "{found:?}");
+    assert_eq!(found.exited[0].pane, ENDS);
+    assert_eq!(found.exited[0].incarnation, record.incarnation);
     let ended = next.reports.wait_state(ENDS, "ended");
     assert_eq!(ended.exit_category.as_deref(), Some("program_exited"));
     assert_eq!(next.reports.states(ENDS), ["ended"], "reported once");
@@ -1374,12 +1383,16 @@ fn a_node_works_a_holder_of_the_oldest_version_it_supports() {
     let logged = || std::fs::read_to_string(&log).unwrap_or_default();
     wait_until("the fixture to listen", || logged().contains("listening"));
     fixture_record(&folder, "f1", 1, fixture.0.id(), "v1-fixture");
+    // A bot's room of this build beside it changes nothing of that.
+    let house = crate::rooms::House::new(folder.home.path(), &folder.state);
+    let room = house.start(&[]).room;
 
     let node = Node::start(folder.home.path(), &folder.state);
     let told = Arc::new(Told::default());
     node.holders().watch_facts(told.sink());
     let recovered = node.holders().recover(node.owner(), &node.service);
     assert_eq!(recovered.running, vec!["f1".to_owned()], "{recovered:?}");
+    assert_eq!(house.found(), [(room, true)]);
     node.service.control(TerminalControl::Attach {
         pane: "f1".to_owned(),
         size: None,
@@ -1783,7 +1796,9 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
     let home = Home::new();
     let mut burst = b"\x1b]11;?\x07".repeat(6000);
     burst.extend_from_slice(b"asked");
-    let script = crate::support::Script::new(&home, vec![b"ready".to_vec(), burst]);
+    // The first question's answer waits from before the burst, so the burst's
+    // refusals are one run (`queues::first_question`).
+    let script = crate::support::Script::new(&home, vec![crate::queues::first_question(), burst]);
     let release: OsString = home.path().join("release").into();
     let holder = script.start_with(&home, &[(crate::support::HOLD_WRITES, &release)]);
     let transport = open_holder("q1", &holder.socket, None).unwrap();
@@ -1798,6 +1813,24 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
             }
         }
     });
+    let mut text = Vec::new();
+    let mut drawn_until = |needle: &str| {
+        let deadline = Instant::now() + HANG_LIMIT;
+        while !text_of(&text).contains(needle) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match frames
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("{needle:?} was never drawn"))
+            {
+                SessionEvent::Frame { bytes, .. } => text.extend_from_slice(&bytes),
+                SessionEvent::Clipboard { .. } => {}
+                SessionEvent::Ended { category, message } => {
+                    panic!("the session ended ({category}): {message}")
+                }
+            }
+        }
+    };
+    drawn_until("ready");
     script.go(1);
     let refused = wait_diagnostic("pane_holder.answers_refused", |record| {
         record["pane_id"] == "q1"
@@ -1809,21 +1842,7 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
     );
     // The session read past the notice: the burst's end is drawn, and the
     // session did not end.
-    let mut text = Vec::new();
-    let deadline = Instant::now() + HANG_LIMIT;
-    while !text_of(&text).contains("asked") {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match frames
-            .recv_timeout(left)
-            .expect("the burst's end was never drawn")
-        {
-            SessionEvent::Frame { bytes, .. } => text.extend_from_slice(&bytes),
-            SessionEvent::Clipboard { .. } => {}
-            SessionEvent::Ended { category, message } => {
-                panic!("the session ended ({category}): {message}")
-            }
-        }
-    }
+    drawn_until("asked");
 }
 
 /// An unattached pane whose program exits on its own is still told to

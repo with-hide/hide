@@ -267,9 +267,8 @@ fn kept_worker(spawner: &Spawner) -> Value {
     json!(runtime.missions.book.missions[0].blueprint.nodes[0].worker)
 }
 
-/// The model a plan names for Codex when it keeps the CLI's default: the one
-/// `hide agent catalog` offers as `cli_default_model`.
-const CODEX_DEFAULT_MODEL: &str = "gpt-5.6-luna";
+/// A model a plan names for Codex.
+const CODEX_MODEL: &str = "gpt-5.6-luna";
 
 /// A plan names its worker's profile by the name `--profile` takes, and the
 /// book keeps that profile's id. A name the machine does not list is refused
@@ -277,7 +276,7 @@ const CODEX_DEFAULT_MODEL: &str = "gpt-5.6-luna";
 #[test]
 fn a_plan_names_its_workers_profile_by_its_name() {
     let spawner = conducting();
-    let model = CODEX_DEFAULT_MODEL;
+    let model = CODEX_MODEL;
     plan_worker(
         &spawner,
         json!({"agent": "codex", "profile": "work", "model": model}),
@@ -311,7 +310,7 @@ fn a_plan_on_a_devices_project_takes_the_devices_profile_of_the_name() {
         runtime.kit_states.insert("dev".into(), kit);
         runtime.missions.book.missions[0].device_id = "dev".into();
     }
-    let model = CODEX_DEFAULT_MODEL;
+    let model = CODEX_MODEL;
     plan_worker(
         &spawner,
         json!({"agent": "codex", "profile": "work", "model": model}),
@@ -376,7 +375,7 @@ fn a_plan_on_a_devices_project_takes_the_devices_profile_of_the_name() {
 /// bytes a build before plan profiles wrote and reads.
 #[test]
 fn a_plan_of_the_built_in_default_keeps_the_bytes_it_kept_before_profiles() {
-    let model = CODEX_DEFAULT_MODEL;
+    let model = CODEX_MODEL;
     let spawner = conducting();
     plan_worker(
         &spawner,
@@ -427,7 +426,7 @@ fn a_nodes_worker_named_by_no_profile_starts_as_its_plan_names_it() {
     let mission = mission_id(&spawner);
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     {
@@ -450,7 +449,7 @@ fn a_nodes_worker_named_by_another_profile_starts_with_it() {
     let mission = mission_id(&spawner);
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     spawner
@@ -467,7 +466,7 @@ fn mission_show_names_a_planned_workers_item() {
     let spawner = conducting();
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     let show = |spawner: &Spawner| {
@@ -503,11 +502,7 @@ fn mission_show_names_a_planned_workers_item() {
 fn a_nodes_worker_planned_on_the_default_does_not_take_its_conductors_profile() {
     let spawner = conducting();
     let mission = mission_id(&spawner);
-    plan_worker(
-        &spawner,
-        json!({"agent": "codex", "model": CODEX_DEFAULT_MODEL}),
-    )
-    .unwrap();
+    plan_worker(&spawner, json!({"agent": "codex", "model": CODEX_MODEL})).unwrap();
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         let actor = spawner.actor.clone();
@@ -563,7 +558,7 @@ fn work_becomes(spawner: &Spawner, name: Option<&str>) {
 #[test]
 fn a_started_nodes_replan_keeps_its_profiles_after_one_is_renamed_or_removed() {
     let spawner = conducting();
-    let worked = json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL});
+    let worked = json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL});
     let replan = |spawner: &Spawner| {
         let mut runtime = spawner.runtime.lock().unwrap();
         let context = authority(&spawner.actor).context;
@@ -619,7 +614,7 @@ fn a_nodes_worker_asked_again_answers_its_worker_after_its_profile_or_plan_moved
     let mission = mission_id(&spawner);
     plan_worker(
         &spawner,
-        json!({"agent": "codex", "profile": "work", "model": CODEX_DEFAULT_MODEL}),
+        json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
     )
     .unwrap();
     let worker = spawner
@@ -638,11 +633,8 @@ fn a_nodes_worker_asked_again_answers_its_worker_after_its_profile_or_plan_moved
     assert_eq!(again(&spawner), Ok(worker["id"].clone()), "after a rename");
     work_becomes(&spawner, None);
     assert_eq!(again(&spawner), Ok(worker["id"].clone()), "after a removal");
-    plan_worker(
-        &spawner,
-        json!({"agent": "codex", "model": CODEX_DEFAULT_MODEL}),
-    )
-    .expect("the node moves to the built-in default");
+    plan_worker(&spawner, json!({"agent": "codex", "model": CODEX_MODEL}))
+        .expect("the node moves to the built-in default");
     assert_eq!(again(&spawner), Ok(worker["id"].clone()), "after a replan");
     assert_eq!(spawner.count("start_agent"), 1, "nothing started again");
     assert_eq!(
@@ -653,8 +645,25 @@ fn a_nodes_worker_asked_again_answers_its_worker_after_its_profile_or_plan_moved
 
 /// This machine's node for a mission spawn into real repositories: the
 /// host's own answers for what Git says of a folder, the engine's own shell
-/// and an installed program for the rest of the start.
-struct RealGit(hide_host::serve::Env);
+/// and an installed program for the rest of the start. It measures no
+/// worktree (`Call::Worktrees`): a spawn needs only the folder's origin, and
+/// measuring a repository of many worktrees takes the better part of a minute.
+///
+/// `before_origins` is a node of a build whose path facts did not name the
+/// origin yet: a spawn reads it with the repository's worktrees there.
+struct RealGit {
+    env: hide_host::serve::Env,
+    before_origins: bool,
+}
+
+impl RealGit {
+    fn new() -> Self {
+        Self {
+            env: hide_host::serve::Env::standalone(None),
+            before_origins: false,
+        }
+    }
+}
 
 impl crate::node_access::NodeLink for RealGit {
     fn call(
@@ -664,13 +673,17 @@ impl crate::node_access::NodeLink for RealGit {
     ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
         use crate::node_access::{LinkAnswer, LinkError};
         use hide_node_link::protocol::Call;
+        let handled =
+            |call| hide_host::serve::handle_in(call, &self.env).map_err(LinkError::Refused);
         match call {
-            Call::Repository { .. }
-            | Call::Git { .. }
-            | Call::PathFacts { .. }
-            | Call::Worktrees { .. } => hide_host::serve::handle_in(call, &self.0)
-                .map(LinkAnswer::Parsed)
-                .map_err(LinkError::Refused),
+            Call::PathFacts { .. } => handled(call).map(|mut facts| {
+                if self.before_origins {
+                    facts.as_object_mut().unwrap().remove("origins").unwrap();
+                }
+                LinkAnswer::Parsed(facts)
+            }),
+            Call::Worktrees { .. } if self.before_origins => handled(call).map(LinkAnswer::Parsed),
+            Call::Repository { .. } | Call::Git { .. } => handled(call).map(LinkAnswer::Parsed),
             Call::ShellIntegration => Ok(LinkAnswer::Parsed(
                 json!({"command": ["/bin/sh"], "readiness": "plain", "env": {}}),
             )),
@@ -713,7 +726,7 @@ fn a_node_worker_of_a_home_without_a_destination_refuses_an_uncatalogued_reposit
     let spawner = conducting();
     {
         let mut runtime = spawner.runtime.lock().unwrap();
-        let node = Arc::new(RealGit(hide_host::serve::Env::standalone(None)));
+        let node = Arc::new(RealGit::new());
         runtime.live.as_mut().unwrap().node = node.clone();
         runtime.own_node = node;
         let mission = &mut runtime.missions.book.missions[0];
@@ -751,6 +764,12 @@ fn a_node_worker_of_a_home_without_a_destination_refuses_an_uncatalogued_reposit
 
 #[test]
 fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
+    for before_origins in [false, true] {
+        spawns_by_the_origin_read_now(before_origins);
+    }
+}
+
+fn spawns_by_the_origin_read_now(before_origins: bool) {
     use super::missions::{DEVICE, repository_read};
     let dir = tempfile::tempdir().unwrap();
     let root = super::mission_repos::repository(dir.path());
@@ -770,7 +789,10 @@ fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
             DEVICE.into(),
             hosts::DeviceHost::new(
                 hosts::HostPhase::Ready {
-                    host: Arc::new(RealGit(hide_host::serve::Env::standalone(None))),
+                    host: Arc::new(RealGit {
+                        before_origins,
+                        ..RealGit::new()
+                    }),
                     platform: "macos aarch64".into(),
                     helper_path: Some("/fake/hided".into()),
                     windows_drives: None,
@@ -982,8 +1004,7 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
     let spawner = conducting();
     {
         let mut runtime = spawner.runtime.lock().unwrap();
-        let node: Arc<dyn crate::node_access::NodeLink> =
-            Arc::new(RealGit(hide_host::serve::Env::standalone(None)));
+        let node: Arc<dyn crate::node_access::NodeLink> = Arc::new(RealGit::new());
         runtime.live = Some(live::LiveContext {
             socket_path: engine.scope(),
             runtime: std::sync::Weak::new(),

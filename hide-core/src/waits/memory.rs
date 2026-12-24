@@ -3,6 +3,8 @@
 //! "4GB"}`, which also needs that much memory available. The reading it is
 //! judged against is the core's (`memory_pressure::PressureReading::judge`).
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -97,6 +99,18 @@ impl Serialize for MemoryAsk {
     }
 }
 
+#[cfg(test)]
+impl JsonSchema for MemoryAsk {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "MemoryAsk".into()
+    }
+
+    /// `true`, or the size as it is written.
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"anyOf": [{"const": true}, {"type": "string"}]})
+    }
+}
+
 impl<'de> Deserialize<'de> for MemoryAsk {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -119,10 +133,11 @@ impl<'de> Deserialize<'de> for MemoryAsk {
     }
 }
 
-/// The value of a machine's reading a memory wait could not read
-/// (`contracts/snapshot-wire-enums.json`: `wait_memory_unread`).
+/// The value of a machine's reading a memory wait could not read.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MemoryUnread"))]
 pub enum MemoryValue {
     /// The pressure level (a Linux without PSI), which every memory wait
     /// needs.

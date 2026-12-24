@@ -11,7 +11,8 @@ import { focusBrowserDisplay, hostKey, useBrowserStore } from "./browserViews";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
-import { revealHost } from "./host";
+import { hostBridge, revealHost } from "./host";
+import { FileOpenedBy } from "./components/desk/file-opened-by";
 import { CommentCount, FeedbackRow, ViewCommentsOff } from "./ViewComments";
 import { focusTerminal } from "./terminals";
 import { CardBody, DetailIcon, SessionTabMark, useCardTitle } from "./CardBody";
@@ -29,7 +30,6 @@ import { commandLabel } from "./shortcutLabels";
 import { keyboardInputRevision, noteDrawnViews, useKeyboardOwner } from "./viewFocus";
 import { areasOf, displayIdentity, displayMenu, displayName, focusRequestArrived, isFixedDisplay, placeKey, shownDisplays, workspaceKey, showsSameDocument, VIEW_WORDS, type ViewMenuId, type ViewWorkspace } from "./viewLayout";
 import { findArea, locateDisplay } from "./areaLayout";
-import { GlanceBack } from "./components/desk/glance-panel";
 import { DeskExpandButton, DeskPairButton, DeskWideButton, PairOthers } from "./DeskPairControls";
 import { DESK_SCREEN, type DeskWorkspace } from "./deskDesk";
 import { drawnPair, pairFolds } from "./pairView";
@@ -61,8 +61,8 @@ export function ViewAreas({ actions }: { actions: Actions }) {
 }
 
 /** What Desk's own desk draws differently (PRD desk-own-desk D-01, D-16, B18, B40): its strip's `⤢` and `✕`, which hide the desk and leave its tabs. */
-/** The desk's own ends: its `✕` and `⤢`, and `back`, `‹ 개요` at its first area's strip start while the desk stands in 개요's place. */
-export type DeskTreeEnds = { onClose: () => void; expanded: boolean; onExpand: () => void; back?: (() => void) | null };
+/** The desk's own ends, its `✕` and `⤢`; none while the desk is the panel's 파일 tab (`panel`), whose head widens and folds it (mission-168). */
+export type DeskTreeEnds = { onClose: () => void; expanded: boolean; onExpand: () => void; panel: boolean };
 
 /**
  * Desk's own desk (PRD desk-own-desk D-01, B1-B6, B12): the same View areas
@@ -194,9 +194,9 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
   const adapter: AreaAdapter<ViewDisplaySnapshot> = {
     words: VIEW_WORDS,
     inStrip,
-    barStart: desk?.back ? (area) => (areasOf(layout.root)[0]?.id === area.id ? <span className="flex shrink-0 items-center pl-xxs" data-desk-back="true"><GlanceBack onBack={desk.back!} /></span> : null) : undefined,
     barEnd: inStrip ? (area) => <PairOthers hidden={area.displays.filter((display) => display.id !== area.active && !inStrip(display))} label={(display) => tabLabel(display, t)} actions={actions} /> : undefined,
     keyboardArea: owner.kind === "view" && owner.workspace === checkoutId ? owner.areaId : null,
+    veil: pair === null,
     label: (display) => tabLabel(display, t),
     sameContent: showsSameDocument,
     tab: (display, interaction) => <DisplayTab display={display} workspace={workspace} interaction={interaction} actions={actions} project={suffix?.get(display.id) ?? null} />,
@@ -221,7 +221,9 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
     tabListLabel: t("documents.view.tabList"),
     actionsLabel: t("documents.view.actions"),
     // The desk's ✕ is the same part in focus mode, where it folds the desk as ⌘E does (`closeDocuments`, D-57, D-63); Expand stands beside it in both, and the ◧ is a way in only and is not drawn there (D-42).
-    close: desk
+    close: desk?.panel
+      ? undefined
+      : desk
       ? { label: t("desk.room.closePanel"), onClose: desk.onClose, attributes: { "data-desk-panel-close": "true" }, beside: <DeskWideButton expanded={desk.expanded} onExpand={desk.onExpand} /> }
       : { label: pair === null ? t("panes.lane.closeDocuments") : t("panes.lane.foldDesk", { chord: commandLabel("toggle_lane") }), onClose: actions.closeDocuments, attributes: { "data-lane-documents-close": "true" }, beside: <><DeskExpandButton />{pair === null ? <DeskPairButton displayId={front} actions={actions} /> : null}</> },
     onDraw: (frame) => noteDrawnViews(frame ? { ...frame, workspace } : null),
@@ -238,7 +240,8 @@ function DisplayBody({ display, workspace: desk, actions }: { display: ViewDispl
   // A file on Desk's desk is its own checkout's document, named from that checkout's folder (PRD desk-own-desk B2).
   const workspace = display.origin ?? desk;
   const project = useShellStore((s) => (display.origin ? originProject(s.rest, display.origin) : null));
-  const place = display.origin && project !== null ? { root: display.origin.path, project } : undefined;
+  const here = useShellStore((s) => display.origin?.device_id === windowDeviceId(s.rest?.navigator?.devices));
+  const place = display.origin && project !== null ? { root: display.origin.path, project, here: here && hostBridge() !== null, opener: <FileOpenedBy device={display.origin.device_id} path={display.path} actions={actions} /> } : undefined;
   if (display.kind === "browser") return <BrowserDisplay display={display} workspace={desk} actions={actions} />;
   if (display.kind === "external") return <ExternalDisplay display={display} workspace={desk} actions={actions} />;
   if (display.kind === "card") return display.card ? <CardBody item={display.card} ownerPane={display.owner_pane ?? null} actions={actions} /> : <AreaEmpty state="view-unavailable" text={display.reason ?? ""} />;
@@ -273,7 +276,7 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
   const named = useCardTitle(sent.card ?? null, true);
   const full = useCardTitle(sent.card ?? null);
   const display = sent.kind === "card" ? { ...sent, label: named } : sent;
-  const { selected, areaActive } = interaction;
+  const { selected } = interaction;
   const fit = tabFit(selected, interaction.fit);
   const { t } = useInterfaceTranslation();
   const dirty = useShellStore((s) => editorTabFor(s.editor, display.tab_id)?.dirty ?? false);
@@ -327,8 +330,8 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
       data-unavailable={unavailable ? "true" : "false"}
       data-view-state={display.state}
       data-external={display.kind === "external" ? (elsewhere ? "elsewhere" : "held") : undefined}
-      className={`group relative flex min-w-0 flex-1 cursor-default select-none items-center gap-xs ${fit.tab} text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
-        selected ? `text-foreground ${areaActive ? "bg-background" : "bg-secondary"}` : "text-subtle-foreground hover:bg-accent"
+      className={`group relative my-xxs flex min-w-0 flex-1 cursor-default select-none items-center gap-xs rounded-md ${fit.tab} text-caption outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
+        selected ? "bg-secondary text-foreground" : "text-subtle-foreground hover:bg-accent"
       } ${interaction.dragging ? "opacity-[var(--opacity-dimmed)]" : ""}`}
       onPointerDown={fixed ? undefined : interaction.press}
       onClick={() => {
@@ -378,7 +381,6 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
           </Button>
         </Hint>
       )}
-      {selected && areaActive ? <span className="absolute inset-x-0 bottom-0 h-[var(--size-tab-indicator)] bg-primary" /> : null}
     </div>
     </Hint>
   );

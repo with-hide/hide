@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use hide_agent_hooks::hook_request::install::{self, PaneRequest};
 use hide_core::address;
 use hide_core::engine::EngineHandle;
+use hide_core::recover::lock;
 use hide_core::workspace_control::{Caller, Context, Query, checkout_caller_id};
 use hide_node::pane_proof::{PaneIdentity, caller_directory, descends_from, process_start};
 use hide_node::ssh::RemoteHost;
@@ -81,6 +82,20 @@ const DESK_NEXT_ACTION: &str = "Restart Hide Bot from its room in Hide";
 /// What a seat's command hears once the reference its seat gave it is gone
 /// (`workspace_cli::DESK_ENDED`): the seat ended and nothing ran.
 pub(crate) const DESK_ENDED_NEXT_ACTION: &str = "This Hide Bot thread's seat ended, and the credential it gave this process with it; nothing ran. The thread's next turn runs in a new seat and can run the command again";
+/// What a seat's command hears when the sandbox its agent runs commands in
+/// refused the connection to Hide (`workspace_cli::sandbox_refused`): the
+/// seat may still run, and the same command outside the sandbox reaches it.
+const DESK_SANDBOXED_NEXT_ACTION: &str = "The sandbox this command ran in blocked its connection to Hide (Operation not permitted); nothing ran. Run the same command again outside the sandbox (with escalated permissions); Hide answers that request itself";
+
+/// The words of a seat's `desk_not_running` the CLI gave: the seat ended,
+/// or the sandbox blocked the connection (`sandboxed`).
+pub(crate) fn desk_ended_next_action(sandboxed: bool) -> &'static str {
+    if sandboxed {
+        DESK_SANDBOXED_NEXT_ACTION
+    } else {
+        DESK_ENDED_NEXT_ACTION
+    }
+}
 
 #[derive(Clone)]
 pub struct Capability {
@@ -127,6 +142,20 @@ impl Capability {
     /// Whether this caller is a Hide Bot seat's process, whatever its grant.
     pub(crate) fn is_desk(&self) -> bool {
         matches!(self.binding, Binding::Desk { .. })
+    }
+
+    /// The caller id the Workspace command `request` runs under: the proved
+    /// one, with the background session the request names
+    /// (`workspace_cli::BACKGROUND_SESSION`). Desk and a connection are their
+    /// own identity, which no session adds to.
+    pub(crate) fn view_caller(&self, request: &Value) -> String {
+        let named = request[crate::workspace_cli::BACKGROUND_SESSION].as_str();
+        match (&self.binding, named) {
+            (Binding::Pane { .. } | Binding::Checkout, Some(session)) => {
+                hide_core::workspace_control::background_caller_id(session, &self.pane_id)
+            }
+            _ => self.pane_id.clone(),
+        }
     }
 
     /// The shell a pane-bound credential was proved against; none for any
@@ -381,7 +410,7 @@ impl Registry {
         holder: Option<(i32, u64)>,
     ) -> Result<(PathBuf, bool, String), &'static str> {
         let path = self.reference_path(nonce)?;
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         if self.closed.load(Ordering::SeqCst) {
             return Err("hide_unavailable");
         }
@@ -443,7 +472,7 @@ impl Registry {
         attestation: &Attestation,
         grant: RemoteGrant,
     ) -> Result<(String, bool), &'static str> {
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         if self.closed.load(Ordering::SeqCst) || grant.link.closed_reason().is_some() {
             return Err("hide_unavailable");
         }
@@ -513,7 +542,7 @@ impl Registry {
 
     /// Binds the Desk capability at `path` to the process that started.
     pub fn bind_desk(&self, path: &Path, pid: i32, started: u64) -> Result<(), &'static str> {
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         let entry = entries
             .values_mut()
             .find(|entry| {
@@ -545,7 +574,8 @@ impl Registry {
 
     /// Ends the Desk capability at `path`.
     pub fn revoke_desk(&self, path: &Path) {
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             entries.retain(|_, entry| {
                 let desk = entry.path == path && matches!(entry.binding, Binding::Desk { .. });
                 if desk {
@@ -557,7 +587,7 @@ impl Registry {
     }
 
     pub fn get(&self, token: &str) -> Option<Capability> {
-        let mut entries = self.entries.lock().ok()?;
+        let mut entries = lock(&self.entries);
         if self.closed.load(Ordering::SeqCst) {
             return None;
         }
@@ -571,9 +601,8 @@ impl Registry {
     }
 
     pub fn revoke(&self, token: &str) {
-        if let Ok(mut entries) = self.entries.lock()
-            && let Some(entry) = entries.remove(token)
-        {
+        let mut entries = lock(&self.entries);
+        if let Some(entry) = entries.remove(token) {
             remove_local_reference(&entry);
         }
     }
@@ -613,10 +642,10 @@ impl Registry {
     }
 
     pub fn revoke_vouched(&self, node: &str, link: &RemoteHost, token: &str) {
-        if let Ok(mut entries) = self.entries.lock()
-            && entries
-                .get(token)
-                .is_some_and(|entry| entry.vouched_by(node, link))
+        let mut entries = lock(&self.entries);
+        if entries
+            .get(token)
+            .is_some_and(|entry| entry.vouched_by(node, link))
         {
             entries.remove(token);
         }
@@ -625,15 +654,11 @@ impl Registry {
     /// Whether a command claimed `token`, while the registry holds it.
     #[cfg(test)]
     pub(crate) fn claimed(&self, token: &str) -> Option<bool> {
-        self.entries
-            .lock()
-            .ok()?
-            .get(token)
-            .map(|entry| entry.claimed)
+        lock(&self.entries).get(token).map(|entry| entry.claimed)
     }
 
     pub fn claim(&self, token: &str) -> Result<(), &'static str> {
-        let mut entries = self.entries.lock().map_err(|_| "capability_unavailable")?;
+        let mut entries = lock(&self.entries);
         let entry = entries.get_mut(token).ok_or("credential_expired")?;
         if !entry_alive(entry) {
             let stale = entries.remove(token).expect("entry exists");
@@ -763,7 +788,7 @@ impl Registry {
             return Err("pane_changed");
         }
         if actual.pane_id != cap.pane_id {
-            let mut entries = self.entries.lock().map_err(|_| "credential_expired")?;
+            let mut entries = lock(&self.entries);
             let stored = entries.get_mut(token).ok_or("credential_expired")?;
             if !stored.same_identity(&cap) {
                 return Err("pane_changed");
@@ -777,13 +802,15 @@ impl Registry {
     /// Revokes every credential `node` vouched for over `link`, at once,
     /// when the link ends (B18).
     pub fn revoke_link(&self, node: &str, link: &RemoteHost) {
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             entries.retain(|_, entry| !entry.vouched_by(node, link));
         }
     }
 
     pub fn revoke_all(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             self.closed.store(true, Ordering::SeqCst);
             for entry in entries.values() {
                 remove_local_reference(entry);
@@ -798,21 +825,18 @@ impl Registry {
     /// The core is asked with the lock released, so a bootstrap or a
     /// validation never waits behind the sweep's round trips.
     pub fn sweep(&self, core: &CoreHandle) {
-        let checkouts: Vec<(String, String, String, Context)> = match self.entries.lock() {
-            Ok(entries) => entries
-                .iter()
-                .filter(|(_, entry)| entry.binding == Binding::Checkout && entry_alive(entry))
-                .map(|(token, entry)| {
-                    (
-                        token.clone(),
-                        entry.context.device_id.clone(),
-                        entry.pane_id.clone(),
-                        entry.context.clone(),
-                    )
-                })
-                .collect(),
-            Err(_) => return,
-        };
+        let checkouts: Vec<(String, String, String, Context)> = lock(&self.entries)
+            .iter()
+            .filter(|(_, entry)| entry.binding == Binding::Checkout && entry_alive(entry))
+            .map(|(token, entry)| {
+                (
+                    token.clone(),
+                    entry.context.device_id.clone(),
+                    entry.pane_id.clone(),
+                    entry.context.clone(),
+                )
+            })
+            .collect();
         let gone: HashMap<String, &'static str> = checkouts
             .into_iter()
             .filter_map(|(token, device_id, caller_id, context)| {
@@ -823,7 +847,8 @@ impl Registry {
                 }
             })
             .collect();
-        if let Ok(mut entries) = self.entries.lock() {
+        {
+            let mut entries = lock(&self.entries);
             entries.retain(|token, entry| {
                 let mut alive = entry_alive(entry);
                 if let (true, Some(reason)) = (alive, gone.get(token)) {
@@ -933,7 +958,7 @@ fn attest_bootstrap(
     // holds in the future.
     if matches!(
         Caller::parse(&request.pane_id),
-        Caller::Checkout { .. } | Caller::Access { .. }
+        Caller::Checkout { .. } | Caller::Access { .. } | Caller::Background { .. }
     ) {
         return Err("invalid_request".into());
     }
@@ -2417,6 +2442,48 @@ mod tests {
         // Its end ends the seat.
         registry.revoke_desk(&path);
         assert_eq!(registry.seat_caller(&token, own), None);
+    }
+
+    /// The session a command names in its request reaches the core beside the
+    /// caller the daemon proved, never in its place, and adds nothing to
+    /// Desk's own identity.
+    #[test]
+    fn a_workspace_command_runs_as_its_proved_caller_beside_the_session_it_names() {
+        use crate::workspace_cli::naming_session;
+        use hide_core::workspace_control::Caller;
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
+        let context = hide_core::desk::desk_context("local");
+        let own = std::process::id() as i32;
+        let held = |path: &Path| {
+            let reference: Reference = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            registry.get(&reference.token).unwrap()
+        };
+        let (pane, _) = registry
+            .issue(
+                &Attestation::pane("w1:p1", context.clone(), own),
+                "fedcba9876543210fedcba9876543210",
+                12345,
+                None,
+            )
+            .unwrap();
+        let desk = registry
+            .issue_desk(3, "0123456789abcdef0123456789abcdef", 12345, context)
+            .unwrap();
+        registry
+            .bind_desk(&desk, own, process_start(own).unwrap())
+            .unwrap();
+        let request = || json!({"type": "workspace_action"});
+        let named = naming_session(request(), Some("793ac980-ec4c".to_owned()));
+        assert_eq!(held(&pane).view_caller(&request()), "w1:p1");
+        assert_eq!(
+            Caller::parse(&held(&pane).view_caller(&named)),
+            Caller::Background {
+                session: "793ac980-ec4c",
+                proved: "w1:p1"
+            }
+        );
+        assert_eq!(held(&desk).view_caller(&named), "hide:desk:3");
     }
 
     #[test]

@@ -9,8 +9,10 @@ import { EMPTY_GALLERY_SCOPE, galleryScopes } from "./agentScopes";
 // a machine. The folds are this scene's own ui state, applied by `applyEvent`
 // the way the core applies the same events, so a chevron really folds.
 
-import type { AgentRow, Checkout, MarkCounts, PrState, PullRequest, SessionPull, SleepingSession, SnapshotRest, Workspace } from "../snapshot";
+import { SIDEBAR_SECTIONS, type AgentRow, type Checkout, type MarkCounts, type PaneRow, type PrState, type PullRequest, type SessionPull, type SidebarSection, type SidebarSections, type SleepingSession, type SnapshotRest, type Workspace } from "../snapshot";
+import { canHideSidebarSection } from "../sidebarSections";
 import { galleryAgentState } from "./agentStates";
+import { blankAgentRow, blankCheckout, blankDevice, blankPane, blankRemoteStatus, blankWorkspace, turnOf } from "../blankRows";
 
 /** Which titles the scene carries: the Pen frame's, or long Korean ones for truncation. */
 export type SceneContent = "reference" | "long";
@@ -37,8 +39,6 @@ export type SceneFolds = {
   expandedAgents: string[];
   inactiveCheckoutsOpen: string[];
   inactiveProjectsOpen: boolean;
-  /** The No agents fold is open (`no_agents/local`, PRD sidebar-titlebar-refresh D-01). */
-  noAgentsOpen: boolean;
   /** The 정리할 것 fold is open (`cleanup/local`). */
   cleanupOpen: boolean;
   /** Sleeping projects the operator opened (`asleep/<project>`, D-19); every other one starts folded. */
@@ -56,7 +56,6 @@ export const REFERENCE_FOLDS: SceneFolds = {
   expandedAgents: ["a1"],
   inactiveCheckoutsOpen: [],
   inactiveProjectsOpen: false,
-  noAgentsOpen: false,
   cleanupOpen: false,
   asleepOpen: [],
   frontDevice: "local",
@@ -103,15 +102,14 @@ export function agent({ elapsed, ...spec }: AgentSpec): AgentRow {
   const unit = UNIT_MS[elapsed.slice(-1)] ?? 0;
   const changed = Date.now() - Number(elapsed.slice(0, -1)) * unit;
   return {
+    ...blankAgentRow(),
+    turn: turnOf(spec.status_code),
     state: spec.state ?? galleryAgentState(spec.pane_id, spec.detail, changed),
     id: spec.pane_id,
     identity_label: spec.pane_id,
     agent_kind: "claude",
     // The core draws a row bright exactly while it is in Needs You or Done.
     emphasized: spec.group === "needs_you" || spec.group === "done",
-    unread: false,
-    demand: "none",
-    activity: "idle",
     changed_at_unix_ms: changed,
     device_id: "local",
     device_pane_id: spec.pane_id,
@@ -146,14 +144,14 @@ export function checkout(spec: CheckoutSpec, nowSeconds: number): Checkout {
   const path = spec.primary || spec.folder ? base : `${base}.worktrees/${spec.branch}`;
   const panes = spec.panes ?? [];
   const counted = spec.marks ? marks(spec.marks) : null;
-  return {
+  return { ...blankCheckout(),
     agent_scope: EMPTY_GALLERY_SCOPE,
     id: spec.id,
     workspace_id: spec.workspace,
     label: spec.branch ?? spec.workspace,
     path,
     branch: spec.branch,
-    purpose: spec.purpose ? { text: spec.purpose, origin: "operator" } : null,
+    purpose: spec.purpose ? { text: spec.purpose, origin: "token" } : null,
     is_worktree: !spec.primary && !spec.folder,
     is_primary: spec.primary === true,
     exists: spec.exists ?? true,
@@ -168,7 +166,7 @@ export function checkout(spec: CheckoutSpec, nowSeconds: number): Checkout {
           unknown: 0,
           marks: counted,
         }
-      : undefined,
+      : blankCheckout().agent_summary,
     worktree: spec.folder
       ? null
       : {
@@ -183,14 +181,14 @@ export function checkout(spec: CheckoutSpec, nowSeconds: number): Checkout {
           merged: false,
           behind_upstream: null,
           pane_count: panes.length,
-          deletion_gate: { blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null, discard: null },
+          deletion_gate: { blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null, discard: null }, lock_reason: null, ignored_repositories: [], ignored_scan_unavailable: null, last_commit_subject: null, nested: false, upstream_state: "", created_at_unix_ms: null, unavailable_reason: null, last_fetch_at_unix_ms: null, measured_at_unix_ms: null, agent_line: { agents: [], uninstrumented_reason: null, uninstrumented_label: null, uninstrumented_code: null }, disk: { measured_at_unix_ms: null, path: null, total_bytes: null, largest_child_name: null, largest_child_bytes: null, unavailable_reason: null }, pull_request: null, github: { failure_category: null, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unread_queries: [], host: null }, open_error: null, base_branch: null, ahead: 0, behind: 0, added_lines: 0, removed_lines: 0, unpushed: null,
         },
-    pull_request: spec.pr ? { url: "", review: null, ...spec.pr } : null,
-    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowSeconds * 1000 },
-    tabs: panes.length ? [{ id: `${spec.id}:t1`, workspace_id: spec.workspace, checkout_id: spec.id, label: "1", sidebar: { manual_name: null, number: 1, named_by_operator: false }, empty: false, delegated: false, panes: panes.map(pane) }] : [],
+    pull_request: spec.pr ? { url: "", review: null, closing_issues: [], checks: "unknown", head_branch: "", base_branch: "", merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, work: { author: null, author_is_bot: false, mine: null, merge_state: "unknown", review_requests: [], asked_of_me: "unknown", failed_checks: [], pending_checks: 0, queue: { state: "unknown" }, review_requested_at_unix_ms: null, reviewers: null, reviewers_more: 0, required_approvals: null }, reference: null, ...spec.pr } : null,
+    github: { failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: nowSeconds * 1000, unread_queries: [], host: null },
+    tabs: panes.length ? [{ id: `${spec.id}:t1`, workspace_id: spec.workspace, checkout_id: spec.id, label: "1", sidebar: { manual_name: null, number: 1, named_by_operator: false, focused_pane_id: "", program: null }, empty: false, delegated: false, panes: panes.map(pane), agent: null }] : [],
     active_tab_id: panes.length ? `${spec.id}:t1` : null,
     // The tab strip names the one tab, as the core does, so the strip never draws a blank tab beside its +.
-    strip: panes.length ? [{ id: `strip:${spec.id}:t1`, kind: "engine", source_id: `${spec.id}:t1`, label: "1", preview: false }] : [],
+    strip: panes.length ? [{ id: `strip:${spec.id}:t1`, kind: "engine", source_id: `${spec.id}:t1`, label: "1", preview: false, agent_identity: null }] : [],
     next_tab_label: "2",
   };
 }
@@ -200,8 +198,9 @@ function onMini(checkout: Checkout): Checkout {
   return { ...checkout, tabs: checkout.tabs.map((tab) => ({ ...tab, panes: tab.panes.map((row) => ({ ...row, device_id: "mini" })) })) };
 }
 
-function pane(id: string) {
+function pane(id: string): PaneRow {
   return {
+    ...blankPane(),
     id,
     device_id: "local",
     device_pane_id: id,
@@ -216,7 +215,7 @@ function pane(id: string) {
 }
 
 export function workspace(id: string, extra: Partial<Workspace> & Pick<Workspace, "checkouts">, folds: SceneFolds): Workspace {
-  return {
+  return { ...blankWorkspace(),
     agent_scope: EMPTY_GALLERY_SCOPE,
     label: id,
     path: `${ROOT}/${id}`,
@@ -255,7 +254,7 @@ type PullState = "failed" | "pending" | "mergeable" | "merged";
 
 /** One PR of a row's list as the core lays it (`AgentRow.pulls`): its own when `holder` is null, else a descendant's. */
 export function listedPull(number: number, title: string, state: PrState, holder: string | null = null, url = `https://example.invalid/hide/pull/${number}`): SessionPull {
-  return { url, number, title, state, own: holder === null, holders: holder ? [holder] : [], stale: false, last_read_at_unix_ms: null };
+  return { url, number, title, state, own: holder === null, holders: holder ? [holder] : [], stale: false, last_read_at_unix_ms: null, reference: null };
 }
 
 /** One PR the row holds the duty of (D-39), and the row's list holding it alone. */
@@ -263,7 +262,7 @@ function ownPull(number: number, title: string, state: PullState): Pick<AgentRow
   return {
     request: {
       verb: "working", verb_since_unix_ms: 0, line: undefined, request: null, later_by: null,
-      pull_requests: [{ number, title, url: `https://example.invalid/hide/pull/${number}`, badge: state === "merged" ? "merged" : "open", checks: state === "failed" ? "failed" : state === "pending" ? "pending" : "passing", review: state === "pending" ? "review_required" : "approved", head_branch: `agents/${number}`, closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: state === "merged" ? 0 : null }],
+      pull_requests: [{ number, title, url: `https://example.invalid/hide/pull/${number}`, badge: state === "merged" ? "merged" : "open", checks: state === "failed" ? "failed" : state === "pending" ? "pending" : "passing", review: state === "pending" ? "review_required" : "approved", head_branch: `agents/${number}`, closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: state === "merged" ? 0 : null }], request_summary: null, recent_turns: [],
     },
     pulls: { pulls: [listedPull(number, title, state)] },
   };
@@ -451,19 +450,19 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
     if (tab.sidebar) Object.assign(tab.sidebar, { manual_name: "아주 긴 한국어 탭 이름과 작업 묶음의 경계 확인", named_by_operator: true });
   }
   const sleeping: SleepingSession[] = Object.entries(SLEEPING_PROJECTS).map(([id, days]) => ({
-    sleep_id: `sleep-${id}`,
+    sleep_id: `sleep-${id}`, session_id: `session-${id}`,
     node_id: "local",
     checkout_path: workspaces.find((row) => row.id === id)!.checkouts[0]!.path,
     kind: "claude",
     identity_label: id === "sticky-notes" ? "메모 동기화 정리" : "codex-daemon 적용 이슈 #64 정리",
     group: "idle",
-    phase: "sleeping",
+    phase: "sleeping" as const,
     since_unix_ms: nowMs - days * 86_400_000,
     reason: null,
     wake_available: true,
     checking: false,
     // One sleeps on its own wait and says what it waits on under its title, with the hours left under a day (PRD core-wait B18).
-    ...(id === "codex-daemon-apply-spec" ? { wait: { target: { ci: 1232 }, until_unix_ms: nowMs + 5 * 3_600_000 - 60_000, reference: { label: `#${1232}`, url: "https://github.com/with-hide/hide/pull/1232" } } } : {}),
+    ...(id === "codex-daemon-apply-spec" ? { wait: { target: { ci: 1232 }, until_unix_ms: nowMs + 5 * 3_600_000 - 60_000, reference: { repository: { host: "github", authority: "github.com", path: "with-hide/hide" }, number: 1232, key: `github.com/with-hide/hide#${1232}`, label: `#${1232}`, url: "https://github.com/with-hide/hide/pull/1232", checks_url: "https://github.com/with-hide/hide/pull/1232/checks", files_url: "https://github.com/with-hide/hide/pull/1232/files" } } } : {}),
     // The other holds its build until the machine has free memory (mission-151).
     ...(id === "sticky-notes" ? { wait: { target: { memory: "4GB" }, until_unix_ms: nowMs + 2 * 86_400_000 } } : {}),
   }));
@@ -478,10 +477,9 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
       siblings_shown: 5,
       workspaces: world ? [...workspaces, world.home] : workspaces,
       inactive_projects: [{ device_id: "local", expanded: folds.inactiveProjectsOpen, project_ids: ["old-prototype", "dotfiles", "research-notes"] }],
-      no_agent_projects: [{ device_id: "local", expanded: folds.noAgentsOpen, project_ids: NO_AGENT_PROJECTS }],
       sleeping_sessions: sleeping,
       agents,
-      devices: [{ agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }, ...(world?.devices ?? [])],
+      devices: [{ ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }, ...(world?.devices ?? [])],
       focused_device_id: folds.frontDevice,
       focused_checkout_id: null,
     },
@@ -505,11 +503,11 @@ export function sidebarStatusAxisScene(content: SceneContent, folds: SceneFolds,
   const ids = ["a1", "a2", "a3", "q1", "e1"];
   const agents = ids.map((id, index) => agent({ pane_id: id, identity_label: content === "long" ? `${labels[index]} · 여러 프로젝트의 한국어 작업 기록과 진행 상황을 확인합니다` : labels[index], agent_kind: index > 0 && index < 4 ? "codex" : "claude", group: index === 4 ? "seen" : "working", mark: index === 4 ? "quiet" : "going", status_code: index === 4 ? "idle" : "working", elapsed: ages[index]!, state: galleryAgentState(index === 4 ? "h2" : "e1", null, nowMs) }));
   const main = checkout({ id: "hide:main", workspace: "hide", branch: "main", primary: true, age: 480, panes: ids, marks: { going: 4, quiet: 1 } }, nowMs / 1000);
-  main.tabs = [["a1", "a2"], ["a3"], ["q1", "e1"]].map((panes, index) => ({ ...main.tabs[0]!, id: `hide:main:t${index + 1}`, sidebar: { number: index + 1, manual_name: index === 0 ? "아주 긴 한국어 탭 이름과 작업 묶음의 경계 확인 · Sidebar tab groups" : null, named_by_operator: index === 0 }, panes: panes.map(pane) }));
+  main.tabs = [["a1", "a2"], ["a3"], ["q1", "e1"]].map((panes, index) => ({ ...main.tabs[0]!, id: `hide:main:t${index + 1}`, sidebar: { ...main.tabs[0]!.sidebar, number: index + 1, manual_name: index === 0 ? "아주 긴 한국어 탭 이름과 작업 묶음의 경계 확인 · Sidebar tab groups" : null, named_by_operator: index === 0 }, panes: panes.map(pane) }));
   const scope = statusAxisScope as unknown as AgentScope;
   main.agent_scope = scope;
   const project = workspace("hide", { checkouts: [main], agent_scope: scope, agent_presence: { working: true } }, folds);
-  const rest = { ...base.rest, navigator: { ...base.rest.navigator, agent_scope: scope, devices: [{ ...base.rest.navigator!.devices![0]!, agent_scope: scope, agent_count: 5 }], workspaces: [project], agents, sleeping_sessions: [], inactive_projects: [], no_agent_projects: [] }, ui_state: { ...base.rest.ui_state, workspace_registrations: [registrationOf(project, "local")] } };
+  const rest = { ...base.rest, navigator: { ...base.rest.navigator, agent_scope: scope, devices: [{ ...base.rest.navigator!.devices![0]!, agent_scope: scope, agent_count: 5 }], workspaces: [project], agents, sleeping_sessions: [], inactive_projects: [] }, ui_state: { ...base.rest.ui_state, workspace_registrations: [registrationOf(project, "local")] } };
   return { rest, agents };
 }
 
@@ -546,7 +544,7 @@ const BUSY_AGENTS: AgentRow[] = [
 
 /** The registration the core keeps for a project on `deviceId`. */
 function registrationOf(workspace: Workspace, deviceId: string) {
-  return { id: workspace.id, label: workspace.label, path: workspace.path, device_id: deviceId, pinned: workspace.pinned };
+  return { id: workspace.id, label: workspace.label, path: workspace.path, device_id: deviceId, pinned: workspace.pinned, primary_checkout_id: null };
 }
 
 /**
@@ -577,8 +575,8 @@ function deviceWorld(content: SceneContent, workspaces: Workspace[], now: number
   return {
     home,
     devices: [
-      { agent_scope: EMPTY_GALLERY_SCOPE, id: "mini", label: "mini", kind: "remote", state: "ready", message: null, ssh_alias: "mini", agent_count: 2, test: null },
-      { agent_scope: EMPTY_GALLERY_SCOPE, id: OFFLINE_DEVICE, label: offlineLabel, kind: "remote", state: "unavailable", message: null, ssh_alias: OFFLINE_DEVICE, agent_count: 0, test: null },
+      { ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: "mini", label: "mini", kind: "remote", state: "ready", message: null, ssh_alias: "mini", agent_count: 2, test: null },
+      { ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: OFFLINE_DEVICE, label: offlineLabel, kind: "remote", state: "unavailable", message: null, ssh_alias: OFFLINE_DEVICE, agent_count: 0, test: null },
     ],
     registrations: [
       ...workspaces.map((row) => registrationOf(row, "local")),
@@ -588,6 +586,7 @@ function deviceWorld(content: SceneContent, workspaces: Workspace[], now: number
     ],
     remote: [
       {
+        ...blankRemoteStatus(),
         target_id: "mini",
         state: "connected",
         message: null,
@@ -602,7 +601,7 @@ function deviceWorld(content: SceneContent, workspaces: Workspace[], now: number
           pane_layouts: [],
         },
       },
-      { target_id: OFFLINE_DEVICE, state: "not_connected", message: null, session: null },
+      { ...blankRemoteStatus(), target_id: OFFLINE_DEVICE },
     ],
   };
 }
@@ -624,7 +623,6 @@ function toggled(list: string[], id: string): string[] {
 export function applyEvent(folds: SceneFolds, event: { kind: string; payload: Record<string, unknown> }): SceneFolds | null {
   const { kind, payload } = event;
   if (kind === "checkout_agents_toggle") return { ...folds, collapsedCheckouts: toggled(folds.collapsedCheckouts, String(payload.checkout_id)) };
-  if (kind === "session_fold_toggle" && payload.key === "no_agents/local") return { ...folds, noAgentsOpen: !folds.noAgentsOpen };
   if (kind === "session_fold_toggle" && payload.key === "cleanup/local") return { ...folds, cleanupOpen: !folds.cleanupOpen };
   if (kind === "project_checkouts_fold" && String(payload.workspace_id) in SLEEPING_PROJECTS) {
     const id = String(payload.workspace_id);
@@ -647,4 +645,36 @@ export function applyEvent(folds: SceneFolds, event: { kind: string; payload: Re
     return { ...folds, guestFolds: folded ? kept.filter((item) => item.device_id !== fold.device_id || item.folder !== fold.folder) : [...kept, fold] };
   }
   return null;
+}
+
+/** Models `sidebar_sections_set` for gallery scenes and DOM tests, beside `applyEvent`. */
+export function applySidebarSectionsEvent(
+  current: SidebarSections,
+  payload: Record<string, unknown>,
+): SidebarSections {
+  const next: SidebarSections = {
+    order: [...current.order],
+    folded: [...current.folded],
+    hidden: [...current.hidden],
+  };
+  const change = payload.change;
+  if (change === "order" && Array.isArray(payload.order)) {
+    const valid = payload.order.filter((item): item is SidebarSection => SIDEBAR_SECTIONS.includes(item as SidebarSection));
+    if (valid.length === SIDEBAR_SECTIONS.length && new Set(valid).size === SIDEBAR_SECTIONS.length) {
+      next.order = valid;
+    }
+  } else if (change === "fold" && SIDEBAR_SECTIONS.includes(payload.section as SidebarSection) && typeof payload.folded === "boolean") {
+    const section = payload.section as SidebarSection;
+    next.folded = payload.folded
+      ? next.folded.includes(section) ? next.folded : [...next.folded, section]
+      : next.folded.filter((entry) => entry !== section);
+  } else if (change === "hide" && SIDEBAR_SECTIONS.includes(payload.section as SidebarSection) && typeof payload.hidden === "boolean") {
+    const section = payload.section as SidebarSection;
+    if (!(payload.hidden && !canHideSidebarSection(section))) {
+      next.hidden = payload.hidden
+        ? next.hidden.includes(section) ? next.hidden : [...next.hidden, section]
+        : next.hidden.filter((entry) => entry !== section);
+    }
+  }
+  return next;
 }

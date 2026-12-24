@@ -8,8 +8,9 @@
 
 import { livePane } from "./desk";
 import type { ThreadStart } from "./deskBoxes";
+import type { PreviewImage } from "./components/conversation/image-preview";
 import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
-import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
+import { absolutePathRoot, fileAddressPath, normalize, underFolder, windowsPath, wireKey } from "./terminalLinks";
 
 /** The session the left shows: its pane, and whether it shows its terminal (`터미널 ⌘J`) in place of its conversation. */
 export type DeskLeftSession = { pane: string; terminal: boolean };
@@ -67,14 +68,14 @@ export type DeskRoomWindow = {
    */
   start: ThreadStart | null;
   /**
-   * Which of the room's two boxes is unfolded (contract B21): the conversation's in the centre or the right side's. It is
-   * the box the cursor was last in, so reading and selecting words leaves it; with no box at the right the centre's stands
-   * open whatever it says (`openBox`). `boxes` keeps each bot's, so a bot comes back to the box it was left in.
+   * Which of the room's two boxes the cursor is in, the other dimmed (contract B21): the conversation's in the centre or the
+   * right side's. It is the box the cursor was last in, so reading and selecting words leaves it; with no box at the right
+   * the centre's stands undimmed whatever it says (`activeBox`). `boxes` keeps each bot's, so a bot comes back to the box it was left in.
    */
   box: TalkSide;
   boxes: Readonly<Record<string, TalkSide>>;
   /**
-   * The box a press gave the keyboard to and that has not taken it yet (`takeKeyboard`): a thread's line anywhere, a folded
+   * The box a press gave the keyboard to and that has not taken it yet (`takeKeyboard`): a thread's line anywhere, a dimmed
    * box, `✕`, a bot opened; any other open or leaving the room lets it go.
    */
   keyboard: TalkSide | null;
@@ -92,42 +93,126 @@ export type DeskRoomWindow = {
    */
   kept: readonly KeptLeft[];
   /**
-   * The project each thread's `파일` last opened the tree of, by thread (null for the room's own), the newest last
-   * (operator decision 2026-12-12, mission-152): in a thread that touched several projects the next `파일` opens it at
-   * once, rather than asking again. Kept with the lefts, so leaving the room forgets them with those.
+   * The project each thread's `파일` last opened the tree of, by thread, the newest last (operator decision 2026-12-12,
+   * mission-152): in a thread that touched several projects the next `파일` opens it at once, rather than asking again.
+   * The room's own entry (null) is the project last folded or unfolded in 파일's explorer, after which the start folder
+   * no longer unfolds by itself (`filesProject`). Kept with the lefts, so leaving the room forgets them with those.
    */
   picks: readonly KeptPick[];
   /**
-   * The bot settings standing at the right, where 개요 or a thread stands (drawing ⑪, operator decision 2026-12-04): a
-   * new bot's, or one bot's, its name field taking the keyboard for `이름 바꾸기`. Null otherwise: any other open at
-   * the right, `‹ 개요`, Escape and leaving the room close it.
+   * The bot settings standing over the right panel, its tabs under them (drawing ⑪, operator decision 2026-12-04; B3): a
+   * new bot's, or one bot's, its name field taking the keyboard for `이름 바꾸기`. Null otherwise: any other open in the
+   * panel, their `‹`, Escape and leaving the room close them, and the tab in front stands again.
    */
   settings: BotSettingsOpen | null;
   /**
-   * The page of 개요 that stands in its place (`GlancePage`), opened by a line of 개요; null for 개요 itself. `‹ 개요`, any
-   * other open at the right and leaving the room close it, as the bot settings.
+   * The tab in front of the right panel (mission-168, Doop `RoomPanelTabs`, frames 1, 17, 20): 개요, 스레드, 파일 or
+   * 자동화. The core keeps it with the room's side (`desk.lane.bot_sides`), so a room comes back on it.
    */
+  tab: PanelTab;
+  /**
+   * The tab an open brought 파일 in front over (design.md, Where a press opens: ✕ returns the side to what it showed),
+   * which the 파일 tab's last tab or its session closing brings back; null when the operator chose 파일 or any other tab
+   * came in front since.
+   */
+  back: PanelTab | null;
+  /**
+   * What the 스레드 tab holds while another tab is in front (frame 20, 탭을 바꿔도 스레드는 그대로): its thread or its new
+   * thread being written, which stands again when the tab comes back. `thread` and `start` are only ever what stands at
+   * the right now, so a thread's desk is in front only while it shows.
+   */
+  shelf: { thread: number | null; start: ThreadStart | null } | null;
+  /**
+   * Where the 스레드 tab's list was left (mission-168 T1, frame 20): its words and its scroll, which it comes back to when
+   * `‹` closes a thread over it or its tab comes in front again; another room's starts at its top. What it lists, its
+   * filters, the core keeps per bot.
+   */
+  threadsList: ThreadsListPlace;
+  /** The page of 개요 that stands in its tab (`최근 7일`); null for 개요 itself. Its `‹` and leaving the room close it. */
   page: GlancePage | null;
   /** Grows with each press of the head's counts (contract B19), which brings 개요 to its top wherever it was scrolled to. */
   top: number;
   /**
-   * 개요 stands over the conversation in a room too narrow for both (drawing 13): it starts folded there, whatever the core
-   * keeps for the room at its full width, and stands only once the operator opens it.
+   * The panel opened in this window over its fold (`▯`, the core's per bot) or, in a room too narrow for both, over the
+   * conversation (drawing 13): every open in it sets this, and the panel's `▯` or `✕` lets it go (`panelFolded`).
    */
-  glanceOver: boolean;
+  shown: boolean;
+  /** The panel widened over the conversation (`⤢`), or at its width. */
+  wide: boolean;
   /**
-   * The automation whose detail stands at the right, where 개요 or a thread stands (mission-135 bot-side-automation,
-   * operator 2026-12-07): a press on an automation inside the room (a 개요 row, a reply's automation chip) keeps the
-   * operator in the bot (`openAutomation` in `actions.ts` decides). `‹ 개요`, any other open at the right, the
-   * automation's removal and leaving the room close it; as the bot settings, it is not kept with the room's side.
+   * The automation whose detail stands in the 자동화 tab (mission-135 bot-side-automation, operator 2026-12-07; B73): a
+   * press on an automation inside the room (a card, a reply's automation chip) keeps the operator in the bot
+   * (`openAutomation` in `actions.ts` decides). Its `‹`, its removal and leaving the room close it; it is not kept with
+   * the room's side.
    */
   automation: string | null;
-  /** The automation whose form stands in a dialog over the bot's screen (`편집` inside the room); leaving the room closes it. */
-  editing: string | null;
+  /** The automation whose form stands in a dialog over the bot's screen (`편집` inside the room), with 지침 focused for a card's `고치기` (`task`); leaving the room closes it. */
+  editing: { id: string; task: boolean } | null;
+  /**
+   * A message's picture open beside where it was pressed (design.md, Where a press opens, rule 1; operator 2026-12-22): one pressed
+   * in the conversation in the panel's place, one pressed in a thread at the thread's left; its ✕, Escape and leaving the
+   * room close it.
+   */
+  picture: RoomPicture | null;
 };
 
-/** A page of 개요: `최근 7일` (mission-134 decision 11), `모든 스레드` (contract B20) and `외부 대화` (contract B17). */
-export type GlancePage = "week" | "threads" | "outside";
+/** The pictures one message showed, open in the room at `at`, and where they were pressed. */
+export type RoomPicture = { from: PressPlace; images: readonly PreviewImage[]; at: number };
+
+/** A page of 개요: `최근 7일` (mission-134 decision 11). */
+export type GlancePage = "week";
+
+/** The right panel's tabs (mission-168, Doop `RoomPanelTabs`), in the order its head draws them. */
+export const PANEL_TABS = ["overview", "threads", "files", "automations"] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
+
+/** Where the 스레드 tab's list was left: the words it finds and how far it was scrolled. */
+export type ThreadsListPlace = { find: string; scroll: number };
+
+/** The 스레드 tab's list at its top, finding nothing. */
+export const LIST_TOP: ThreadsListPlace = { find: "", scroll: 0 };
+
+/**
+ * What a press opens, by kind (design.md, Where a press opens; frame 13): a thread or a new thread, the talk from outside,
+ * a file, page, session, mission map or pull request (`desk`, an image file too), an automation, or 개요 itself (the head's
+ * counts, `최근 7일`).
+ */
+export type PanelOpen = "thread" | "start" | "outside" | "desk" | "automation" | "overview";
+
+/**
+ * Where the press was made: in the bot's conversation or a tab of the panel (`room`: 개요, the 파일 tab's own list, ⌘K
+ * too), or in a thread or a new thread standing in the panel (`thread`, `pressPlace`).
+ */
+export type PressPlace = "room" | "thread";
+
+/** Where an open lands: a tab of the panel, or the left over the conversation beside the thread. */
+export type OpensIn = PanelTab | "left";
+
+/**
+ * The one rule of where a press opens what it names (design.md, Where a press opens; frame 13): a file (an image too), page, session, mission
+ * map or pull request on the side opposite the one talked in (rule 2), in 파일 from the room, so a row of the 파일
+ * tab's list opens inside it too (rule 3), and at the thread's left from a thread, the thread staying; a thread, the
+ * talk from outside, an automation or 개요 in its own tab from anywhere.
+ */
+const OPENS_IN = {
+  thread: { room: "threads", thread: "threads" },
+  start: { room: "threads", thread: "threads" },
+  outside: { room: "threads", thread: "threads" },
+  desk: { room: "files", thread: "left" },
+  automation: { room: "automations", thread: "automations" },
+  overview: { room: "overview", thread: "overview" },
+} as const satisfies Readonly<Record<PanelOpen, Readonly<Record<PressPlace, OpensIn>>>>;
+
+/** Where `open` pressed `from` opens (`OPENS_IN`): the one place that decides it. */
+export function tabFor<O extends PanelOpen, P extends PressPlace>(open: O, from: P): (typeof OPENS_IN)[O][P] {
+  const row: Readonly<Record<PressPlace, OpensIn>> = OPENS_IN[open];
+  return row[from] as (typeof OPENS_IN)[O][P];
+}
+
+/** Where a press in `room` is made: in a thread while a thread or a new thread stands in the panel, else in the room. */
+export function pressPlace(room: Pick<DeskRoomWindow, "thread" | "start" | "tab" | "settings">): PressPlace {
+  return room.thread !== null || (room.start !== null && room.tab === "threads" && room.settings === null) ? "thread" : "room";
+}
 
 /** The centre (a bot's lasting conversation) or the room's right side, each with its one box. */
 export type TalkSide = "centre" | "side";
@@ -135,7 +220,7 @@ export type TalkSide = "centre" | "side";
 /** What the bot settings at the right edit: a new bot, or bot `id`, its name selected for `이름 바꾸기`. */
 export type BotSettingsOpen = { id: string; rename?: boolean };
 
-/** A left kept for its desk: the thread whose desk it is (null for the room's own) and what it showed. */
+/** A left kept for its desk: the thread whose desk it is (null for the room's own, which 파일 shows) and what it showed. */
 export type KeptLeft = { thread: number | null; left: DeskLeft };
 
 /** The lefts a window keeps; past it the one left longest ago comes back folded. */
@@ -147,7 +232,10 @@ export type KeptPick = { thread: number | null; project: string };
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, start: null, left: null, answer: null, box: "centre", boxes: {}, keyboard: "centre", seek: null, kept: [], picks: [], settings: null, page: null, top: 0, glanceOver: false, automation: null, editing: null };
+/** A bot's room as it starts, or as another bot's room finds it: 개요 in front, nothing set aside, nothing open in a tab. */
+const ROOM_FRESH = { tab: "overview", back: null, picture: null, shelf: null, threadsList: LIST_TOP, page: null, automation: null, settings: null, shown: false, wide: false } as const;
+
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, start: null, left: null, answer: null, box: "centre", boxes: {}, keyboard: "centre", seek: null, kept: [], picks: [], top: 0, editing: null, ...ROOM_FRESH };
 
 /**
  * `next`, a move of the right side from `room`, with each desk's left as it was left (operator decisions 2026-12-04,
@@ -157,30 +245,30 @@ export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null
  */
 function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
   if (room.thread === next.thread) return next;
-  const others = room.kept.filter((kept) => kept.thread !== room.thread && kept.thread !== next.thread);
-  const kept = room.left ? [...others, { thread: room.thread, left: room.left }].slice(-KEPT_DESKS) : others;
   const back = room.kept.find((one) => one.thread === next.thread)?.left ?? null;
+  const others = room.kept.filter((kept) => kept.thread !== next.thread && (room.left === null || kept.thread !== room.thread));
+  const kept = room.left ? [...others, { thread: room.thread, left: room.left }].slice(-KEPT_DESKS) : others;
   return { ...next, left: back, kept };
 }
 
-/** Every move of the right side starts from this: nothing at the right asks for a keyboard any more. */
-const RIGHT_CLEARED = { answer: null, keyboard: null, seek: null, start: null, settings: null, page: null, glanceOver: false, automation: null } as const;
+/** Every open in the panel starts from this: nothing in it asks for a keyboard any more, and it shows. */
+const RIGHT_CLEARED = { answer: null, keyboard: null, seek: null, start: null, settings: null, shown: true } as const;
 
 /** `room` with box `side` the one the cursor is in, kept for its bot; `keyboard` gives it the cursor too. */
 function inBox(room: DeskRoomWindow, side: TalkSide, keyboard: boolean): DeskRoomWindow {
   return { ...room, box: side, boxes: room.boxes[room.bot] === side ? room.boxes : { ...room.boxes, [room.bot]: side }, keyboard: keyboard ? side : null };
 }
 
-/** Whether the right side has a box of its own: a thread's, or a new thread's being written. */
-export function sideTalks(room: Pick<DeskRoomWindow, "thread" | "start" | "settings" | "automation">): boolean {
-  return room.settings === null && room.automation === null && (room.thread !== null || room.start !== null);
+/** Whether the right side has a box of its own: a thread's, or a new thread's being written, with no settings over it. */
+export function sideTalks(room: Pick<DeskRoomWindow, "thread" | "start" | "settings">): boolean {
+  return room.settings === null && (room.thread !== null || room.start !== null);
 }
 
 /**
- * The folded box pressed, reached with Tab or given a dropped file (contract B21): it unfolds where its words were left and
- * takes the cursor, the other folding. A box that takes the cursor by itself says so with `keyboard` false.
+ * The dimmed box pressed, reached with Tab or given a dropped file (contract B21): it takes the cursor where its words were
+ * left, the other dimming. A box that takes the cursor by itself says so with `keyboard` false.
  */
-export function unfoldBox(room: DeskRoomWindow, side: TalkSide, keyboard = true): DeskRoomWindow {
+export function enterBox(room: DeskRoomWindow, side: TalkSide, keyboard = true): DeskRoomWindow {
   if (side === "side" && !sideTalks(room)) return room;
   if (room.box === side && !keyboard) return room;
   return inBox(room, side, keyboard);
@@ -192,49 +280,124 @@ export function takeKeyboard(room: DeskRoomWindow, side: TalkSide): DeskRoomWind
 }
 
 /**
- * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
- * was open, with the left of that side as this window left it. A side an older Hide kept on a session comes back on
- * 개요, since a session no longer stands at the right (operator decision 2026-12-09). The same bot's room stays as it is.
+ * What the panel draws of the tab in front set aside (frame 20): the 스레드 tab's thread or new thread onto its shelf, its
+ * desk's left kept for it, and the conversation's left folded, kept to stand again in 파일.
+ */
+function vacate(room: DeskRoomWindow): DeskRoomWindow {
+  if (room.thread === null && room.start === null) return foldLeft(room);
+  return foldLeft(withLeft(room, { ...room, thread: null, start: null, shelf: { thread: room.thread, start: room.start } }));
+}
+
+/** Tab `tab` in front with what it holds standing again: the 스레드 tab's shelf, or in 파일 the conversation's left. */
+function enter(room: DeskRoomWindow, tab: PanelTab): DeskRoomWindow {
+  const next = { ...room, tab };
+  if (tab === "files") return unfoldConversation(next);
+  if (tab !== "threads" || room.shelf === null) return next;
+  return withLeft(next, { ...next, thread: room.shelf.thread, start: room.shelf.start, shelf: null });
+}
+
+/**
+ * The one move between the panel's tabs (mission-168, frame 20): what the tab in front draws is set aside (`vacate`) and
+ * what `tab` holds stands again (`enter`); the bot settings over the panel go. Opens reach it through `tabFor`.
+ */
+export function toTab(room: DeskRoomWindow, tab: PanelTab): DeskRoomWindow {
+  if (room.tab === tab && room.settings === null) return room;
+  return enter({ ...vacate(room), settings: null, back: null }, tab);
+}
+
+/** A tab pressed in the panel's head: it comes in front, the panel showing. */
+export function selectTab(room: DeskRoomWindow, tab: PanelTab): DeskRoomWindow {
+  const next = toTab(room, tab);
+  return next.shown ? next : { ...next, shown: true };
+}
+
+/**
+ * A tab pressed in the panel's head. The one already in front goes back to its own first view, as the `‹` of what stands
+ * in it does: 스레드 to its list, 자동화 to its cards, 개요 from its page; a picture or the bot settings standing over it
+ * are put away first and what is in the tab stays. The keyboard stays on the tab.
+ */
+export function pressTab(room: DeskRoomWindow, tab: PanelTab): DeskRoomWindow {
+  if (room.picture?.from === "room") return selectTab(showPicture(room, null), tab);
+  const front = selectTab(room, tab);
+  if (room.tab !== tab || room.settings !== null) return front;
+  if (tab === "threads") return closeThread(front);
+  if (tab === "automations") return closeAutomation(front);
+  return tab === "overview" ? closePage(front) : front;
+}
+
+/**
+ * `room` come to bot `bot`'s room: its tabs start as a room's do (`ROOM_FRESH`), and the conversation's left, the other
+ * room's, is let go; a thread's left stays kept by its thread, whose number no other bot's thread takes.
+ */
+function roomOf(room: DeskRoomWindow, bot: string): DeskRoomWindow {
+  if (room.bot === bot) return room;
+  return { ...room, ...ROOM_FRESH, bot, left: room.thread === null ? null : room.left, kept: room.kept.filter((one) => one.thread !== null) };
+}
+
+/** The tab a side the core keeps comes back on: its own, else 스레드 for a thread an older Hide kept, else 개요. */
+function sideTab(side: DeskBotSide | undefined): PanelTab {
+  return side?.tab ?? (side?.thread != null ? "threads" : "overview");
+}
+
+/** The default bot's room as a window that opened nothing yet finds it kept by the core: on its tab and thread. */
+export function keptRoom(room: DeskRoomWindow, side: DeskBotSide): DeskRoomWindow {
+  const tab = sideTab(side);
+  return { ...room, tab, thread: tab === "threads" ? (side.thread ?? null) : null };
+}
+
+/**
+ * A bot's tile pressed (B7): its room, on the tab and thread it was left on (`side`, operator 2026-12-04; mission-168),
+ * 개요 where nothing was kept, with the left of that side as this window left it. A side an older Hide kept on a session
+ * comes back on 개요, since a session no longer stands at the right (operator decision 2026-12-09). The same bot's room
+ * stays as it is.
  */
 export function openBot(room: DeskRoomWindow, bot: string, side?: DeskBotSide): DeskRoomWindow {
   // The cursor goes to the box the bot was left in, the conversation's the first time (drawing 15).
   if (room.bot === bot) return { ...room, keyboard: sideTalks(room) ? room.box : "centre" };
-  const thread = side?.thread ?? null;
+  const tab = sideTab(side);
+  const thread = tab === "threads" ? (side?.thread ?? null) : null;
   const box = thread !== null && room.boxes[bot] === "side" ? "side" : "centre";
-  return withLeft(room, { ...room, ...RIGHT_CLEARED, bot, thread, box, keyboard: box });
+  const fresh = roomOf(room, bot);
+  return withLeft(fresh, { ...fresh, answer: null, seek: null, start: null, tab, thread, box, keyboard: box });
 }
 
 /**
  * A bot's lasting conversation asked for by name (a 내 차례 or 읽을 것 line of it, a source chip's message): its room comes
  * forward with the cursor in the centre's box, whatever stands at the right staying there unless it stands over the
- * conversation (`narrow`); `item` is gone to as a source chip's is.
+ * conversation (`narrow`), where the panel folds away; `item` is gone to as a source chip's is.
  */
 export function openConversation(room: DeskRoomWindow, bot: string, side: DeskBotSide | undefined, narrow: boolean, seek: DeskRoomWindow["seek"] = null): DeskRoomWindow {
   const there = room.bot === bot ? room : openBot(room, bot, side);
-  return { ...inBox(narrow ? closeSide(there) : there, "centre", true), seek };
+  return { ...inBox(narrow ? showPanel(there, false) : there, "centre", true), seek };
 }
 
 /**
  * `대화에서 보기` or a thread's title pressed (contract B23, drawing 08): the conversation goes to the message the thread
- * started from and lights it once, the right side and the cursor staying; in a narrow room the thread, which stands over
- * the conversation, closes.
+ * started from and lights it once, the right side and the cursor staying; in a narrow room the panel, which stands over
+ * the conversation, folds away, its thread kept.
  */
 export function showStart(room: DeskRoomWindow, start: ThreadStart, narrow: boolean): DeskRoomWindow {
   // The press took the keyboard from the box it was in; it goes back there (drawings 08, 15).
-  const there = narrow ? closeSide(room) : room;
-  return { ...there, seek: { thread: start.conversation, item: start.item, exact: true }, keyboard: there.box };
+  const there = narrow ? showPanel(room, false) : room;
+  return { ...there, seek: { thread: start.conversation, item: start.item, exact: true }, keyboard: narrow ? "centre" : there.box };
 }
 
-/** `스레드 열기` on a message, or its dashed line (contract B6, drawing 07): the new thread's empty side with the cursor in its box. */
+/** `스레드 열기` on a message, or its dashed line (contract B6, drawing 07): the new thread's empty side in 스레드 with the cursor in its box. */
 export function openStart(room: DeskRoomWindow, start: ThreadStart): DeskRoomWindow {
   const same = room.start !== null && room.start.conversation === start.conversation && room.start.item === start.item;
-  if (same && sideTalks(room)) return inBox(room, "side", true);
-  return inBox(foldConversationDesk(withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, start })), "side", true);
+  if (same && sideTalks(room)) return inBox(room.shown ? room : { ...room, shown: true }, "side", true);
+  const aside = vacate({ ...room, settings: null });
+  return inBox({ ...aside, ...RIGHT_CLEARED, tab: tabFor("start", pressPlace(room)), shelf: null, start }, "side", true);
 }
 
 /** The new thread's first words taken: thread `thread` stands where they were written, the cursor staying in its box if it was there. */
 export function sentStart(room: DeskRoomWindow, start: ThreadStart, thread: number): DeskRoomWindow {
-  if (room.start === null || room.start.conversation !== start.conversation || room.start.item !== start.item) return room;
+  if (room.start === null || room.start.conversation !== start.conversation || room.start.item !== start.item) {
+    // Written, then set aside on the shelf while another tab came in front: the thread takes its place there.
+    const shelved = room.shelf?.start;
+    if (!shelved || shelved.conversation !== start.conversation || shelved.item !== start.item) return room;
+    return { ...room, shelf: { thread, start: null } };
+  }
   return inBox(withLeft(room, { ...room, start: null, thread }), room.box, room.box === "side");
 }
 
@@ -259,6 +422,7 @@ export function deskShown(room: DeskRoomWindow, tabs: number): boolean {
  * what it showed and showing nothing else now folds, as its `✕` folds it; one the operator opened stays on its list.
  */
 export function closeLastTab(room: DeskRoomWindow): DeskRoomWindow {
+  if (filesShown(room)) return room.left?.session ? room : filesBack(room);
   return room.left !== null && !leftHolds(room.left, 0) ? hideDesk(room) : room;
 }
 
@@ -277,10 +441,11 @@ export function leftSession(room: DeskRoomWindow): string | null {
  * A session opened in the room (B2, B3, B36; operator decisions 2026-12-09, thread #66, and 2026-12-11, thread #94):
  * it stands at the left, whatever stands at the right staying there, on its terminal whatever way in opened it, unless
  * `terminal` picks (a mission node's `대화` its conversation); the session the left already shows stays as it shows, the
- * operator's `⌘J` kept, unless `terminal` picks. A tree of another session's checkout is not this one's, so that column
+ * operator's `⌘J` kept, unless `terminal` picks. The conversation's session stands in 개요's place (`takeRight`). A tree of another session's checkout is not this one's, so that column
  * closes; a project's tree stays. `answer` asks for the keyboard where the session is answered (`DeskRoomWindow.answer`).
  */
-export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean; terminal?: boolean } = {}): DeskRoomWindow {
+export function openSession(was: DeskRoomWindow, pane: string, options: { answer?: boolean; terminal?: boolean } = {}): DeskRoomWindow {
+  const room = takeRight(was);
   const answer = options.answer ? pane : null;
   const left = room.left;
   if (left?.session?.pane === pane) {
@@ -293,16 +458,31 @@ export function openSession(room: DeskRoomWindow, pane: string, options: { answe
 }
 
 /**
- * `⚙` in the room's head, or a tile's `봇 설정` or `이름 바꾸기` (drawing ⑪): the settings stand at the right in the room
- * of the bot they edit, with the left of the room's own desk. A new bot is made in a window over the screen in front
- * (`ui.botCreate`, mission-132), never in a room.
+ * `⚙` in the room's head, or a tile's `봇 설정` or `이름 바꾸기` (drawing ⑪; B3): the settings stand over the panel in the
+ * room of the bot they edit, what its tab in front drew set aside (`vacate`) to stand again when they close. A new bot
+ * is made in a window over the screen in front (`ui.botCreate`, mission-132), never in a room.
  */
-export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskRoomWindow {
-  return foldConversationDesk(withLeft(room, { ...room, ...RIGHT_CLEARED, bot: open.id, thread: null, settings: open }));
+export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen, side?: DeskBotSide): DeskRoomWindow {
+  // Another bot's room comes on the side the core keeps for it (`side`), so the settings over it change none it kept.
+  const there = room.bot === open.id ? room : openBot(room, open.id, side);
+  return { ...vacate(there), ...RIGHT_CLEARED, settings: open };
 }
 
 /**
- * A thread opened at the right on its replies (B11, B12, B14, B54), with its desk's left as this window left it; given
+ * The thread the room's side stands on as the core keeps it (`desk_front`): while the bot settings stand over the panel,
+ * the 스레드 tab's thread they set aside, so opening them changes no kept side (mission-168 review).
+ */
+export function standingThread(room: DeskRoomWindow): number | null {
+  return room.settings !== null && room.tab === "threads" ? (room.shelf?.thread ?? null) : room.thread;
+}
+
+/** The bot settings' `‹`, Escape in them or a save (drawing ⑪): they go, and the tab under them stands again. */
+export function closeSettings(room: DeskRoomWindow): DeskRoomWindow {
+  return room.settings === null ? room : enter({ ...room, settings: null }, room.tab);
+}
+
+/**
+ * A thread opened in the 스레드 tab on its replies (B11, B12, B14, B54), with its desk's left as this window left it; given
  * its bot, that bot's room comes forward (PRD Hide Bot 2 B7, B18). Its line pressed anywhere puts the cursor in its box
  * (contract B21); `reply` false leaves the cursor and the boxes as they are, for a thread brought to the right under
  * something else the press opens.
@@ -312,8 +492,9 @@ export function openThread(room: DeskRoomWindow, thread: number, bot: string = r
   // A source chip's press goes to its item each time, so it is a new seek even on the thread already open (B10);
   // `exact` is a found message itself, as `대화에서 보기` goes to one.
   const seek = options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) };
-  const here = room.thread === thread && room.bot === bot && room.settings === null && room.automation === null;
-  const next = here ? (seek ? { ...room, seek } : room) : withLeft(room, { ...room, ...RIGHT_CLEARED, bot, thread, seek, box: room.bot === bot ? room.box : (room.boxes[bot] ?? "centre") });
+  const here = room.thread === thread && room.bot === bot && room.settings === null;
+  const fresh = roomOf(room, bot);
+  const next = here ? { ...room, seek: seek ?? room.seek, shown: true } : withLeft(fresh, { ...fresh, ...RIGHT_CLEARED, tab: tabFor("thread", pressPlace(room)), shelf: null, thread, seek, box: room.bot === bot ? room.box : (room.boxes[bot] ?? "centre") });
   return reply ? inBox(next, "side", true) : next;
 }
 
@@ -348,32 +529,43 @@ export function takeAnswer(room: DeskRoomWindow, pane: string): DeskRoomWindow {
 }
 
 /**
- * What stands at Desk's right: the bot settings, an automation's detail or the thread open there, else 개요 or a page of
- * it unless the operator folded this bot room's (`desk.lane.bot_sides`, `▯|`), else nothing and Desk's chat takes the
- * room's width. A session never stands there: it opens at the left (operator decision 2026-12-09, thread #66).
+ * What the right panel draws: the bot settings over it, else its tab in front (`tab`): 개요, the 스레드 tab's thread, new
+ * thread or list, 파일 (the conversation's own desk) or 자동화; nothing while it is folded, and the conversation takes the
+ * room's width. A session never stands there: it opens at the left, or in 파일 (operator decision 2026-12-09, thread #66).
  */
-export type RightSide = "settings" | "automation" | "thread" | "start" | "glance" | null;
+export type RightSide = "settings" | "glance" | "thread" | "start" | "threads" | "files" | "automations" | null;
 
-/** Whether 개요 is folded: as the core keeps it for the room, and in a narrow room until the operator opens it over the conversation. */
-export function glanceFolded(room: Pick<DeskRoomWindow, "glanceOver">, kept: boolean, narrow: boolean): boolean {
-  return narrow ? !room.glanceOver : kept;
+/**
+ * Whether the panel is folded away (mission-168, frames 1, 20): as the core keeps it for the room (`kept`, `▯`) until
+ * something opens in it, and in a narrow room until something opens in it over the conversation (drawing 13).
+ */
+export function panelFolded(room: Pick<DeskRoomWindow, "shown">, kept: boolean, narrow: boolean): boolean {
+  return !room.shown && (narrow || kept);
 }
 
 export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
+  if (folded) return null;
   if (room.settings !== null) return "settings";
-  if (room.automation !== null) return "automation";
-  if (room.thread !== null) return "thread";
-  if (room.start !== null) return "start";
-  return folded ? null : "glance";
+  switch (room.tab) {
+    case "overview":
+      return "glance";
+    case "threads":
+      return room.thread !== null ? "thread" : room.start !== null ? "start" : "threads";
+    case "files":
+      return "files";
+    case "automations":
+      return "automations";
+  }
 }
 
 /**
- * The box that is unfolded (contract B21): the one the cursor was last in, so one send button stands on screen. With no box
- * at the right it is the centre's, and in a narrow room, where the right side stands over the conversation, the right's; a
- * box that cannot send (`blocked`, its agent signed out, off or not installed) keeps its own form and the other unfolds.
+ * The box the cursor is in (contract B21): the one it was last in, the other drawn at its size and dimmed, so the eye finds one
+ * box to write in and nothing moves as the cursor crosses. With no box at the right, or the panel folded, it is the centre's, and in a narrow room,
+ * where the right side stands over the conversation, the right's; a box that cannot send (`blocked`, its agent signed out,
+ * off or not installed) keeps its own form, undimmed, and the other is the one the cursor is in.
  */
-export function openBox(room: DeskRoomWindow, narrow: boolean, blocked: { centre: boolean; side: boolean }): TalkSide {
-  if (!sideTalks(room)) return "centre";
+export function activeBox(room: DeskRoomWindow, narrow: boolean, blocked: { centre: boolean; side: boolean }, folded = false): TalkSide {
+  if (folded || !sideTalks(room)) return "centre";
   if (narrow) return "side";
   if (blocked.side !== blocked.centre) return blocked.side ? "centre" : "side";
   return room.box;
@@ -388,7 +580,7 @@ export type DeskFind = { bot: BotConversation } | { session: string };
 
 /** `conversation` is the number of the room's bot's lasting conversation, whose words a find in the centre reads; null before its first message. */
 export function deskFindPlace(room: DeskRoomWindow, where: "side" | "left" | null, conversation: number | null): DeskFind {
-  if (where === "side" && rightSide(room, true) === "thread" && room.thread !== null) return { bot: { thread: room.thread } };
+  if (where === "side" && room.settings === null && room.thread !== null) return { bot: { thread: room.thread } };
   const session = leftSession(room);
   if (where === "left" && session !== null) return { session };
   return { bot: conversation === null ? { room: room.bot } : { thread: conversation } };
@@ -412,38 +604,72 @@ export function findsIn(find: { bot?: BotConversation } | null | undefined, bot:
 
 /**
  * Something opened on the desk in front (B9-B11, B14): the left shows the desk with every tab it holds, in place of a
- * session there, its tree column staying. The conversation's desk with no tree stands at the right (`deskAtRight`), in
- * place of the bot settings, an automation or a page of 개요 standing there, since the operator opened it.
+ * session there, its tree column staying. Pressed in the room (`from`) the conversation's desk stands in 파일, a thread
+ * there set aside (`takeRight`).
  */
-export function showDesk(room: DeskRoomWindow): DeskRoomWindow {
+export function showDesk(was: DeskRoomWindow, from: PressPlace = pressPlace(was)): DeskRoomWindow {
+  const room = takeRight(was, from);
   const left = room.left;
-  const shown = left !== null && left.session === null && !left.views ? room : { ...room, left: { ...(left ?? LEFT_OPENED), session: null, views: false }, answer: left?.session && room.answer === left.session.pane ? null : room.answer };
-  const right = conversationDesk(shown) && shown.left?.tree === null;
-  return right && (shown.settings !== null || shown.automation !== null || shown.page !== null) ? { ...shown, settings: null, automation: null, page: null } : shown;
-}
-
-/** Whether the room's right shows its bot's conversation and the desk of it: no thread, no new thread being written. */
-function conversationDesk(room: Pick<DeskRoomWindow, "thread" | "start">): boolean {
-  return room.thread === null && room.start === null;
+  return left !== null && left.session === null && !left.views ? room : { ...room, left: { ...(left ?? LEFT_OPENED), session: null, views: false }, answer: left?.session && room.answer === left.session.pane ? null : room.answer };
 }
 
 /**
- * Whether the desk shown stands at the right, in 개요's place (operator decision 2026-12-17, mockup views-right): the
- * desk of the bot's conversation showing its tabs, with no session or tree at its left, while 개요 or a page of it would
- * stand there. A thread's desk, and one beside the bot settings, an automation or a new thread, stand at the left.
+ * Whether the panel draws the conversation's own desk (파일, design.md; operator decisions 2026-12-17 and 2026-12-18):
+ * its left, whatever it shows (its tabs, a project's tree, a session), stands in the panel and never covers the
+ * conversation being talked in. A thread's left stands beside the thread, over the conversation.
  */
-export function deskAtRight(room: DeskRoomWindow, tabs: number): boolean {
+export function filesShown(room: Pick<DeskRoomWindow, "tab" | "settings">): boolean {
+  return room.tab === "files" && room.settings === null;
+}
+
+/** The conversation's left folded, kept while another tab is in front or a thread stands at the right. */
+function folded(room: DeskRoomWindow): KeptLeft | null {
+  return room.thread === null ? (room.kept.find((one) => one.thread === null) ?? null) : null;
+}
+
+/** `kept` with the conversation's folded left replaced by `left`, or dropped. */
+function keepFolded(kept: readonly KeptLeft[], left: KeptLeft | null): readonly KeptLeft[] {
+  const others = kept.filter((one) => one.thread !== null);
+  return left === null ? (others.length === kept.length ? kept : others) : [...others, left];
+}
+
+/** `room` with the conversation's left drawn folded into `kept`, to stand again in 파일 (`unfoldConversation`). */
+function foldLeft(room: DeskRoomWindow): DeskRoomWindow {
   const left = room.left;
-  return deskShown(room, tabs) && conversationDesk(room) && room.settings === null && room.automation === null && left !== null && left.session === null && left.tree === null && !left.views;
+  // Nothing drawn: what was folded before stays folded.
+  if (room.thread !== null || left === null) return room;
+  const session = left.session?.pane ?? null;
+  return { ...room, left: null, kept: keepFolded(room.kept, { thread: null, left }), answer: session !== null && room.answer === session ? null : room.answer };
+}
+
+/** The conversation's left as it was folded, standing again with nothing drawn there. */
+function unfoldConversation(room: DeskRoomWindow): DeskRoomWindow {
+  const kept = folded(room);
+  if (kept === null) return room;
+  return { ...room, left: room.left ?? kept.left, kept: keepFolded(room.kept, null) };
 }
 
 /**
- * The bot settings, an automation or a new thread came to the right in 개요's place: the conversation's desk standing
- * there folds, its tabs kept, rather than float over the conversation at the left.
+ * Something the operator opens (a file, a page, a session, a mission map or a pull request) where `tabFor("desk")` puts
+ * it from where it was pressed (`from`, by default where the room stands): from the room 파일 comes in front with it,
+ * the panel showing, and the tab it came over is kept for its ✕ (`back`); from a thread its left takes it, the panel as
+ * it is; a message's picture standing there gives way to it. A press in the bot's conversation while a thread stands in 스레드 says `room` itself, so 파일 takes it.
  */
-export function foldConversationDesk(room: DeskRoomWindow): DeskRoomWindow {
-  const left = room.left;
-  return room.thread === null && left !== null && left.session === null && left.tree === null && !left.views ? hideDesk(room) : room;
+export function takeRight(was: DeskRoomWindow, from: PressPlace = pressPlace(was)): DeskRoomWindow {
+  const room = was.picture === null ? was : { ...was, picture: null };
+  const tab = tabFor("desk", from);
+  if (tab === "left") return room;
+  // One already in 파일 keeps the tab it came over; the tab an open came over is what its ✕ gives back (`filesBack`).
+  if (room.tab === tab && room.settings === null) return room.shown ? room : { ...room, shown: true };
+  return { ...toTab(room, tab), back: room.tab, shown: true };
+}
+
+/**
+ * 파일's last tab, or its session, closed (design.md: ✕ returns the side to what it showed): the tab an open brought
+ * 파일 in front over stands again; with none, 파일 stays on its explorer.
+ */
+function filesBack(room: DeskRoomWindow): DeskRoomWindow {
+  return room.back === null ? room : toTab(room, room.back);
 }
 
 /**
@@ -458,11 +684,12 @@ export function showViews(room: DeskRoomWindow): DeskRoomWindow {
 
 /**
  * ⌘E, or a thread head's panel toggle (operator decisions 2026-11-27 and 2026-12-09, thread #66; operator, thread #94,
- * 2026-12-11): the left drawn folds; else the operator opens it, a thread's standing on its list beside the desk's tabs
- * whether it holds any or not. The room's own desk has no list, so it opens only on the tabs it holds, and with none
- * nothing opens.
+ * 2026-12-11): with a thread at the right, the left drawn folds, else the operator opens it on its list beside the desk's
+ * tabs whether it holds any or not. With none, the conversation's desk is 파일 (mission-168): ⌘E brings it in front, and
+ * pressed on it 개요 comes back.
  */
 export function toggleLeft(room: DeskRoomWindow, tabs: number): DeskRoomWindow {
+  if (room.thread === null && (room.start === null || room.tab !== "threads")) return filesShown(room) ? toTab(room, tabFor("overview", "room")) : selectTab(room, tabFor("desk", "room"));
   if (deskShown(room, tabs)) return hideDesk(room);
   if (room.thread === null) return tabs > 0 ? showDesk(room) : room;
   return { ...room, left: { ...(room.left ?? LEFT_OPENED), opener: "operator" } };
@@ -487,27 +714,48 @@ export function forgetFromList(room: DeskRoomWindow, keys: readonly string[]): D
 }
 
 /**
- * A file the desk's own agent opened while this window shows the room (B35): it shows the desk, unless the operator
- * reads a session at the left, which it does not take away, or the bot settings, an automation or a new thread stand
- * at the right, which the bot's work does not move (operator decision 2026-12-17); the tab waits on its desk until
- * something next opens there, and 개요's files mark it to look at.
+ * A file the desk's own agent opened while this window shows the room (B35): it shows the desk, 파일 coming in front of
+ * 개요, unless the operator reads a session at the left, which it does not take away, or the bot settings, the 스레드 or
+ * 자동화 tab stand in the panel, which the bot's work does not move (operator decision 2026-12-17); the tab waits on its
+ * desk until something next opens there. A folded panel stays folded, and a picture the operator is looking at stays.
  */
 export function agentShowDesk(room: DeskRoomWindow): DeskRoomWindow {
   if (room.left?.session) return room;
-  if (room.thread === null && (room.start !== null || room.settings !== null || room.automation !== null)) return room;
-  return showDesk(room);
+  if (room.thread === null && (room.settings !== null || (room.tab !== "overview" && room.tab !== "files"))) return room;
+  const shown = showDesk(room);
+  return shown.shown === room.shown && shown.picture === room.picture ? shown : { ...shown, shown: room.shown, picture: room.picture };
+}
+
+/**
+ * A message's picture pressed opens beside where it was pressed (rule 1), or its view closes (`null`); one pressed in the conversation
+ * shows the panel it stands in, folded or not, and nothing else in the room moves.
+ */
+export function showPicture(room: DeskRoomWindow, picture: RoomPicture | null): DeskRoomWindow {
+  if (room.picture === picture) return room;
+  return picture?.from === "room" && !room.shown ? { ...room, picture, shown: true } : { ...room, picture };
 }
 
 /** `✕`, Escape or a press on the dimmed outside: the left folds, the desk's tabs staying and the thread at the right (B18). */
 export function hideDesk(room: DeskRoomWindow): DeskRoomWindow {
-  if (room.left === null) return room;
+  // In 파일 the explorer stays: only the session goes, and the tab an open came over stands again.
+  if (filesShown(room) && room.left !== null) {
+    const session = room.left.session?.pane ?? null;
+    return filesBack({ ...room, left: { ...room.left, session: null }, answer: session !== null && room.answer === session ? null : room.answer });
+  }
+  const kept = room.thread === null ? keepFolded(room.kept, null) : room.kept;
+  if (room.left === null) return kept === room.kept ? room : { ...room, kept };
   const session = room.left.session?.pane ?? null;
-  return { ...room, left: null, answer: session !== null && room.answer === session ? null : room.answer };
+  return { ...room, left: null, kept, answer: session !== null && room.answer === session ? null : room.answer };
 }
 
-/** `⤢` (B40): the left covers Desk's chat whole, or goes back to its width. */
+/** `⤢` on a thread's left (B40): it covers Desk's chat whole, or goes back to its width. */
 export function toggleExpanded(room: DeskRoomWindow): DeskRoomWindow {
   return room.left === null ? room : { ...room, left: { ...room.left, expanded: !room.left.expanded } };
+}
+
+/** `⤢` on the panel's head (frame 1; B11): the panel widens over the conversation, or goes back to its width. */
+export function toggleWide(room: DeskRoomWindow): DeskRoomWindow {
+  return { ...room, wide: !room.wide };
 }
 
 /**
@@ -523,15 +771,50 @@ export function toggleExplorer(room: DeskRoomWindow): DeskRoomWindow {
 }
 
 /**
- * A project's `파일` on a thread's head (Doop 12-04 ⑨, 3) or on its row of 개요's `프로젝트` (drawing ⑪ ②): the tree
+ * The project 파일's explorer draws unfolded (frame 22, P1): the one the operator last unfolded there, else the bot's
+ * start folder `start` until the operator folded or unfolded a project in this room (the room's own entry in `picks`).
+ * A session's checkout standing in the column (⇧⌘E) unfolds none.
+ */
+export function filesProject(room: Pick<DeskRoomWindow, "left" | "picks">, start: string | null): string | null {
+  const tree = room.left?.tree ?? null;
+  if (tree !== null) return "project" in tree ? tree.project : null;
+  return room.picks.some((one) => one.thread === null) ? null : start;
+}
+
+/**
+ * A project's row pressed in 파일's explorer (frame 22, P1): folded, it unfolds, the one unfolded before folding; unfolded,
+ * it folds. One project's tree stands at a time, as the conversation's left's tree, so it stays across the tabs.
+ */
+export function toggleFilesProject(room: DeskRoomWindow, project: string, start: string | null): DeskRoomWindow {
+  const unfold = filesProject(room, start) !== project;
+  const picks = [...room.picks.filter((one) => one.thread !== null), { thread: null, project }].slice(-KEPT_DESKS);
+  return { ...room, left: { ...(room.left ?? LEFT_OPENED), tree: unfold ? { project } : null }, picks };
+}
+
+/**
+ * The tree's head's fold (operator, 2026-12-19): the tree at the left's column closes as its list icon closes it, a
+ * left then holding nothing else folding (`leftHolds`); the caller folds the list column with it.
+ */
+export function closeTree(room: DeskRoomWindow, tabs: number): DeskRoomWindow {
+  const left = room.left;
+  if (!left?.tree) return room;
+  const closed = { ...left, tree: null };
+  return leftHolds(closed, tabs) ? { ...room, left: closed } : hideDesk(room);
+}
+
+/**
+ * A project's `파일` on a thread's head (Doop 12-04 ⑨, 3): the tree
  * column of `project`'s folder at the left's edge, or that column closed when it already lists that project, a left
  * then holding nothing else folding (`leftHolds`), and a thread's the operator opened giving the column back to its
- * list; another tree switches to this one. With the bot settings or an automation at the right it does nothing.
+ * list; another tree switches to this one. With the bot settings over the panel it does nothing.
  */
-export function toggleProjectFiles(room: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
-  if (room.settings !== null || room.automation !== null) return room;
+export function toggleProjectFiles(was: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
+  if (was.settings !== null) return was;
+  // Only a tree drawn closes: one folded with the conversation's left stands again (`takeRight`).
+  const drawn = was.left?.tree ?? null;
+  const open = drawn !== null && "project" in drawn && drawn.project === project;
+  const room = takeRight(was);
   const left = room.left ?? LEFT_OPENED;
-  const open = left.tree !== null && "project" in left.tree && left.tree.project === project;
   if (!open) {
     // The thread remembers the project it opened (mission-152), the newest last.
     const picks = [...room.picks.filter((one) => one.thread !== room.thread), { thread: room.thread, project }].slice(-KEPT_DESKS);
@@ -595,53 +878,88 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
   return { ...room, answer, left, kept: keptMoved ? kept : room.kept };
 }
 
-/** A line of 개요 pressed: its page stands in 개요's place; only while 개요 stands at the right. */
+/** `최근 7일` pressed at 개요's foot (B31): its page stands in the 개요 tab until its `‹`. */
 export function openPage(room: DeskRoomWindow, page: GlancePage): DeskRoomWindow {
-  return room.thread === null && room.start === null && room.settings === null && room.automation === null && room.page !== page ? { ...room, page } : room;
+  return { ...toTab(room, tabFor("overview", pressPlace(room))), page, shown: true };
 }
 
-/** The head's counts pressed (contract B19): the 개요 they stand goes to its top. */
+/** The page's `‹`: 개요 itself stands in its tab again. */
+export function closePage(room: DeskRoomWindow): DeskRoomWindow {
+  return room.page === null ? room : { ...room, page: null };
+}
+
+/** The head's counts pressed (contract B19, B23): the 개요 tab comes in front, at its top, its page closed. */
 export function toTop(room: DeskRoomWindow): DeskRoomWindow {
-  return { ...room, top: room.top + 1 };
+  return { ...toTab(room, tabFor("overview", pressPlace(room))), page: null, top: room.top + 1, shown: true };
 }
 
 /**
- * An automation pressed inside the room (mission-135 bot-side-automation): its detail stands at the right, where 개요 or
- * a thread stood, with the left of the room's own desk, as the bot settings stand; `‹ 개요` goes back.
+ * 개요's `바깥에서 온 대화` pressed (design.md settled 4): a place's row, or `모두 n`, lists that talk in the 스레드 tab, a
+ * thread open there going back to the list at its top; the filter that picks the talk is the core's (`deskBotOpened`).
+ */
+export function openOutside(room: DeskRoomWindow): DeskRoomWindow {
+  return { ...closeThread(toTab(room, tabFor("outside", pressPlace(room)))), threadsList: LIST_TOP, shown: true };
+}
+
+/** Where bot `bot`'s 스레드 tab list is left, as it leaves the screen; a list leaving as another bot's room came in front keeps nothing. */
+export function leaveThreadsList(room: DeskRoomWindow, bot: string, place: ThreadsListPlace): DeskRoomWindow {
+  if (room.bot !== bot) return room;
+  return room.threadsList.find === place.find && room.threadsList.scroll === place.scroll ? room : { ...room, threadsList: place };
+}
+
+/**
+ * An automation pressed inside the room (mission-135 bot-side-automation; B73): its detail stands in the 자동화 tab, whose
+ * `‹` goes back to its cards.
  */
 export function openAutomationSide(room: DeskRoomWindow, automation: string): DeskRoomWindow {
-  if (room.automation === automation) return room;
-  return foldConversationDesk(withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, automation }));
+  const tab = tabFor("automation", pressPlace(room));
+  if (room.tab === tab && room.settings === null && room.automation === automation && room.shown) return room;
+  return { ...toTab(room, tab), automation, shown: true };
 }
 
-/** `편집` inside the room: the automation's form in a dialog over the bot's screen, or that dialog put away (`null`). */
-export function editAutomationOver(room: DeskRoomWindow, automation: string | null): DeskRoomWindow {
-  return room.editing === automation ? room : { ...room, editing: automation };
+/** The automation's detail `‹`, or its automation gone: the 자동화 tab's cards stand again. */
+export function closeAutomation(room: DeskRoomWindow): DeskRoomWindow {
+  return room.automation === null ? room : { ...room, automation: null };
 }
 
-/**
- * `‹ 개요` or a thread's `✕` (B6, B11): 개요 stands at the right again, with the left of the room's own desk as it was
- * left (B13), and the conversation's box is the one open (contract B21), taking the cursor when the operator closed the
- * side (`keyboard`). The left never closes a thread, nor a thread closing a session the room's own desk shows.
- */
-export function closeSide(room: DeskRoomWindow, keyboard = false): DeskRoomWindow {
-  if (room.thread === null && room.start === null && room.settings === null && room.automation === null && room.page === null && !room.glanceOver) return room;
-  return inBox(withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null }), "centre", keyboard);
-}
-
-/** 개요 opened over the conversation of a narrow room, or folded again. */
-export function showGlance(room: DeskRoomWindow, shown: boolean): DeskRoomWindow {
-  return room.glanceOver === shown ? room : { ...room, glanceOver: shown };
+/** `편집` inside the room: the automation's form in a dialog over the bot's screen, 지침 focused for `고치기` (`task`), or that dialog put away (`null`). */
+export function editAutomationOver(room: DeskRoomWindow, automation: string | null, task = false): DeskRoomWindow {
+  if (automation === null) return room.editing === null ? room : { ...room, editing: null };
+  return room.editing?.id === automation && room.editing.task === task ? room : { ...room, editing: { id: automation, task } };
 }
 
 /**
- * The room left for another screen (operator decision 2026-11-27): the right side stays for the operator's return, and
- * every left, which floats over the room, is folded, a session there with it; a `답하기` press its box has not taken
- * yet is let go with the room, and a session's terminal goes back to its tab. The box the cursor was in takes it again
- * when the room stands again (contract B21).
+ * A thread's `‹`, its new thread cleared, or a thread no longer kept (B44): it goes from the 스레드 tab, whose list stands
+ * again, with the left of its desk kept, and the conversation's box is the one open (contract B21), taking the cursor
+ * when the operator closed it (`keyboard`). `thread` names the one that went, which goes from the shelf too while another
+ * tab is in front; with none, whatever stands there goes.
  */
-export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], settings: null, page: null, top: 0, glanceOver: false, automation: null, editing: null };
+export function closeThread(room: DeskRoomWindow, keyboard = false, thread: number | null = null): DeskRoomWindow {
+  const shelved = room.shelf !== null && (thread === null || room.shelf.thread === thread);
+  const here = (room.thread !== null || room.start !== null) && (thread === null || room.thread === thread);
+  if (!shelved && !here) return room;
+  const off = shelved ? { ...room, shelf: null } : room;
+  if (!here) return off;
+  return inBox(foldLeft(withLeft(off, { ...off, answer: null, keyboard: null, seek: null, start: null, thread: null })), "centre", keyboard);
+}
+
+/**
+ * The panel opened over its fold or over the conversation of a narrow room, or let go again (`▯`, `✕`; drawing 13): what
+ * the core keeps of the fold is the action's to send.
+ */
+export function showPanel(room: DeskRoomWindow, shown: boolean): DeskRoomWindow {
+  return room.shown === shown ? room : { ...room, shown };
+}
+
+/**
+ * The room left for another screen (operator decision 2026-11-27): the panel stays on its tab, shown or folded, for the operator's return,
+ * and every left, which floats over the room, is folded, a session there with it; a `답하기` press its box has not taken
+ * yet is let go with the room, and a session's terminal goes back to its tab. The bot settings, an automation's detail
+ * and a page of 개요 close (B13). The box the cursor was in takes it again when the room stands again (contract B21).
+ */
+export function leaveRoom(was: DeskRoomWindow): DeskRoomWindow {
+  const room = closeSettings(was);
+  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], page: null, top: 0, automation: null, editing: null, picture: null, back: null };
 }
 
 /**
@@ -656,11 +974,10 @@ export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
  */
 export function namesView(made: DeskOutput, written: string): boolean {
   if (made.path === null) return false;
-  const windows = /^[A-Za-z]:\//u.test(made.path) || made.path.startsWith("//");
+  const windows = windowsPath(made.path);
   const wire = windows ? written.replaceAll("\\", "/") : written;
   if (!absolutePathRoot(wire)) return false;
-  const full = normalize(wire);
-  return windows ? full.toLowerCase() === made.path.toLowerCase() : full === made.path;
+  return wireKey(normalize(wire)) === wireKey(made.path);
 }
 
 /** An address that names its scheme, so it is the same page whatever folder the call ran in. */
@@ -700,33 +1017,29 @@ function pageAsFile(made: DeskOutput): DeskOutput {
 }
 
 /**
- * The panels' first widths before the operator drags one, and their floors
- * (B24), in CSS pixels. The desk's first width reaches left over the
- * sidebar until `panelMargin` of the window is left (Doop ③-다); `strip` is
- * a thread's width in a narrow room (`--size-rail`).
+ * The panels' floors (B24), in CSS pixels, and what the left's first width leaves of the window. The right panel's
+ * first width is half the room (mission-168, frame 1); the desk's first width reaches left over the sidebar until
+ * `panelMargin` of the window is left (Doop ③-다); `strip` is a thread's width in a narrow room (`--size-rail`).
  */
-export const DESK_WIDTHS = { session: 500, panelMargin: 140, sessionMin: 360, viewMin: 360, chatMin: 420, strip: 48 } as const;
+export const DESK_WIDTHS = { panelMargin: 140, sessionMin: 360, viewMin: 360, chatMin: 420, strip: 48 } as const;
 
 /**
  * The widths the room draws (B22-B24): the remembered ones, else the first
- * ones. `available` is the room's own width and `reach` the window's width
- * left of it, the sidebar, which the floating left may cover. The left's
- * width gives way first, down to its floor; while the left shows (`desk`),
- * the right side then gives way down to its own floor so the left's floor
- * fits beside it, over the sidebar too (operator decision 2026-12-09); with no room for both floors the desk
- * covers Desk's place whole, and a side that has a strip (`strip`, a thread's) shrinks to it (`stripped`). A session panel that would leave Desk's chat
- * under its floor floats over the chat.
- * In a room whose 개요 is folded (`measure`, the conversation's line width) the conversation keeps that width: the side
- * takes only what it leaves, and floats over the conversation at its own width when that is under the side's floor
- * (operator decision 2026-12-17, option B).
+ * ones, the right panel's half the room. `available` is the room's own width
+ * and `reach` the window's width left of it, the sidebar, which the floating
+ * left may cover. The left's width gives way first, down to its floor; while
+ * the left shows (`desk`), the right panel then gives way down to its own
+ * floor so the left's floor fits beside it, over the sidebar too (operator
+ * decision 2026-12-09); with no room for both floors the desk covers Desk's
+ * place whole, and a side that has a strip (`strip`, a thread's) shrinks to it
+ * (`stripped`). A panel that would leave Desk's chat under its floor floats
+ * over the chat.
  */
-export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean, desk = false, strip: number | null = null, measure: number | null = null): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean; stripped: boolean } {
-  const kept = Math.max(DESK_WIDTHS.sessionMin, stored.session_width ?? DESK_WIDTHS.session);
-  const spare = measure === null ? null : available - measure;
-  const sessionWant = spare !== null && spare >= DESK_WIDTHS.sessionMin ? Math.min(kept, spare) : kept;
+export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean, desk = false, strip: number | null = null): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean; stripped: boolean } {
+  const sessionWant = Math.max(DESK_WIDTHS.sessionMin, stored.session_width ?? Math.round(available / 2));
   const yields = desk ? available + reach - DESK_WIDTHS.viewMin : available;
   const sessionWidth = session ? Math.min(sessionWant, Math.max(DESK_WIDTHS.sessionMin, Math.min(available, yields))) : 0;
-  const sessionFloats = session && (spare !== null ? spare < DESK_WIDTHS.sessionMin : available - sessionWidth < DESK_WIDTHS.chatMin);
+  const sessionFloats = session && available - sessionWidth < DESK_WIDTHS.chatMin;
   const left = available - sessionWidth;
   const viewMax = Math.max(0, left + reach);
   const viewWant = Math.max(DESK_WIDTHS.viewMin, stored.view_width ?? viewMax - DESK_WIDTHS.panelMargin);

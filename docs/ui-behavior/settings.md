@@ -1,6 +1,6 @@
 # Settings: general, notifications, skills, missions and Hide AI
 
-- Code: `web/src/settings.ts`, `web/src/settings/ChordButton.tsx`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
+- Code: `web/src/settings.ts`, `web/src/settings/ChordButton.tsx`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/SidebarGroup.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Settings: each machine's install kit
@@ -64,7 +64,8 @@ A failure the operator cannot act on stays in the diagnostic log; the screen sen
 
 ### General
 
-General has the Appearance group and, under it, the Opening group (`열기`).
+General has the Appearance group, the Sidebar group (`사이드바`) and, under them, the Opening group (`열기`).
+Sidebar (`SidebarGroup`) holds one `Switch` per hideable sidebar section (`바로가기` and `봇`), waiting for a live connection and sending `sidebar_sections_set`; hidden sections are restored here and nowhere else, and `목록` cannot be hidden so it has no switch ([Sidebar](sidebar.md#sidebar-hierarchy)).
 Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
 Interface text, 11 to 17 pt with 13 the default, sizes every text outside the terminals and the editor's code, the sidebar included.
 Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul and for circled numbers and letters (① to ⑳, Ⓐ), which it draws at 125% so the digit inside reads at the smallest size; Inter's own ① is nearly twice the capital height and stops at ⑨.
@@ -136,7 +137,8 @@ Usage follows Notifications in the App group, with a gauge mark and the localize
 The page walks the shared adapter declaration so all six agents appear even before a read.
 An agent with limit support has one card: its mark and name with Hide, then a row for each declared account window with its current value and a pin switch.
 A window the account reports as not offered has no row or switch.
-When a fresh reading explicitly marks a window not offered or unreadable, the core removes its saved pin so an invisible row cannot hold a chip slot; loading, failed and retained readings preserve choices.
+A window that could not be read keeps its row with `Unavailable`: a pin already on it can be switched off, and with no pin its switch is disabled.
+When a fresh reading marks a window not offered, the core removes its saved pin so an invisible row cannot hold a chip slot; an unreadable window and loading, failed and retained readings preserve choices, and an unreadable window takes no new pin.
 The initial choices are the weekly window for Claude and Codex; the core stores the choices for every connected window and retains them across restart.
 At three pins, an unselected switch is disabled with “The sidebar shows at most three chips. Switch one off to pick this one.” beneath that row; removing a pin enables it again.
 Every window switch stays in one right-aligned column beside the first line of its label; a long value wraps below the label, including unavailable and refused-fourth-pin rows.
@@ -221,7 +223,7 @@ An update opens with the old and new version and the commits' subjects, and take
 An agent's `hide skill add`, `hide skill update`, `hide mcp add` or `hide mcp edit` stands as that agent's person's turn, `Install confirm · <name>` ([status-model.md](../status-model.md#a-persons-turn-an-agent-declares)), and 확인하기 opens this page on that machine with the same confirm, whose Install or Cancel the command waits for; the page also lists the confirms waiting on it at its head.
 Each such confirm also stands in the window's lower right corner as an important notice with its line (`스킬 설치 요청: <name>`) and 확인하기, which opens the same confirm and takes the notice away; the notice stays until the confirm is answered or gone, so an operator who is in another screen is not left to find it in 내 차례 (`web/src/storeAskNotice.ts`).
 Before the machine's first report the page shows three quiet rows, and a machine with nothing yet says `Nothing on <machine> yet` with Add.
-A machine that is not connected shows its last tables dimmed with no control and one line saying so; a store whose MCP keys' secret was lost says that nothing can change and links the start-over by hand ([agent-hooks.md](../agent-hooks.md#when-the-mcp-keys-secret-is-lost)).
+A machine that is not connected shows its last tables dimmed with no control and one line saying so; a store whose MCP keys' secret was lost keeps its last tables read only, says that nothing can change and links the start-over by hand ([agent-hooks.md](../agent-hooks.md#when-the-mcp-keys-secret-is-lost)).
 Test owners: `web/e2e/skills-mcp.spec.ts`, `web/e2e/skills-mcp-cli.spec.ts`, `web/src/settings/SkillsTab.test.tsx`, `web/src/settings/skillsMcp.test.ts` and `hide-kit/src/store/avatar.rs`.
 
 ### Mission

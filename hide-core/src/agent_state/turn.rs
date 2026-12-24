@@ -30,30 +30,65 @@ impl AgentUse {
     }
 }
 
+/// What a tone says; a shell maps each to its own color.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "StatusToneKind"))]
+pub enum ToneKind {
+    Warning,
+    Working,
+    Success,
+    News,
+    #[default]
+    Subtle,
+}
+
 /// Semantic tone; a shell chooses its existing color token and opacity.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "StatusTone"))]
 pub struct Tone {
-    pub kind: &'static str,
+    pub kind: ToneKind,
     pub read: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct TabState {
     pub mark_tone: Tone,
 }
 
-/// A row's second line. `mode` says why it is on screen and how the shell
-/// words it: `request` (an ask or a block's cause, until it is resolved),
-/// `news` (unread), `waiting` (an in-progress row's sentence, or, with no
-/// text, its proven cause the shell words), `kept` (the work left or the
-/// unproven wait of a read stop, at rest and subdued), `quiet` (shown only on
-/// the selected or hovered row), `vanished` (the awaited work died with its
-/// process), and `checks_passed` or `checks_failed` (the checks the row waited
-/// on ended). The shell words the empty-text modes in the operator's language.
+/// Why a row's second line is on screen, and so how the shell words it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LineMode {
+    /// An ask or a block's cause, until it is resolved.
+    Request,
+    /// Unread.
+    News,
+    /// An in-progress row's sentence, or, with no text, its proven cause the
+    /// shell words.
+    Waiting,
+    /// The work left or the unproven wait of a read stop, at rest and subdued.
+    Kept,
+    /// Shown only on the selected or hovered row.
+    Quiet,
+    /// The awaited work died with its process.
+    Vanished,
+    /// The checks the row waited on passed.
+    ChecksPassed,
+    /// The checks the row waited on failed.
+    ChecksFailed,
+}
+
+/// A row's second line. The shell words the modes with no text in the
+/// operator's language.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRowLine"))]
 pub struct RowLine {
     pub text: String,
-    pub mode: &'static str,
+    pub mode: LineMode,
     pub tone: Tone,
     /// The pull request a `checks` wait or a checks end names.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,7 +100,7 @@ pub struct RowLine {
 }
 
 impl RowLine {
-    fn new(text: &str, mode: &'static str, tone: Tone) -> Self {
+    fn new(text: &str, mode: LineMode, tone: Tone) -> Self {
         Self {
             text: text.to_owned(),
             mode,
@@ -76,10 +111,59 @@ impl RowLine {
     }
 }
 
+/// How a row stands in the tree a close would take with it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SubtreeState {
+    Working,
+    Unknown,
+    Waiting,
+    Unread,
+    #[default]
+    Quiet,
+}
+
+/// Which count of a scope a row is in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Bucket {
+    Turn,
+    Working,
+    Delegating,
+    #[default]
+    Resting,
+}
+
+/// The colour a search hit of the row takes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SearchTone {
+    Attention,
+    Working,
+    Done,
+    #[default]
+    Muted,
+}
+
+/// How the map draws the line that leads to the row.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    Question,
+    Working,
+    #[default]
+    Idle,
+}
+
 /// The decisions formerly repeated by each row, search, graph and board.
 /// Surface differences are intentional: a waiting root has a working mark
 /// but its chip still follows its own axes, and every demand remains visible.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentState"))]
 pub struct RowState {
     pub session: super::sessions::Row,
     pub attention: bool,
@@ -94,11 +178,11 @@ pub struct RowState {
     pub mark_tone: Tone,
     pub line: Option<RowLine>,
     pub branch_badge: Option<String>,
-    pub bucket: &'static str,
+    pub bucket: Bucket,
     pub attention_rank: u8,
-    pub search_tone: &'static str,
-    pub subtree: &'static str,
-    pub link: &'static str,
+    pub search_tone: SearchTone,
+    pub subtree: SubtreeState,
+    pub link: LinkState,
     pub link_rank: u8,
     pub verb: RequestVerb,
     pub request_todo: bool,
@@ -128,6 +212,7 @@ pub struct RowState {
 /// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
 /// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentAsk"))]
 pub struct Ask {
     pub verb: super::escalation::Verb,
     pub what: Option<String>,
@@ -374,12 +459,12 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     // mark of the operator's (B24), only the waiting ring, but its line keeps
     // the warning colour, dimmed like a read one.
     let chip_kind = match agent.mark {
-        RowMark::Turn | RowMark::Look => "warning",
-        RowMark::Waiting if asking => "warning",
-        RowMark::Going | RowMark::Waiting => "working",
-        RowMark::Done => "success",
-        RowMark::Unread => "news",
-        RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => "subtle",
+        RowMark::Turn | RowMark::Look => ToneKind::Warning,
+        RowMark::Waiting if asking => ToneKind::Warning,
+        RowMark::Going | RowMark::Waiting => ToneKind::Working,
+        RowMark::Done => ToneKind::Success,
+        RowMark::Unread => ToneKind::News,
+        RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => ToneKind::Subtle,
     };
     let bright = needs_you || agent.escalation.is_some();
     let chip_tone = Tone {
@@ -388,18 +473,18 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     };
     let mark_tone = Tone {
         kind: match agent.mark {
-            RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => "subtle",
-            RowMark::Going | RowMark::Waiting => "working",
+            RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => ToneKind::Subtle,
+            RowMark::Going | RowMark::Waiting => ToneKind::Working,
             _ => chip_kind,
         },
         read: agent.mark == RowMark::Turn && chip_tone.read,
     };
     let subtle = Tone {
-        kind: "subtle",
+        kind: ToneKind::Subtle,
         read: false,
     };
     let news = Tone {
-        kind: "news",
+        kind: ToneKind::News,
         read: false,
     };
     let mut line = agent
@@ -409,25 +494,25 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         .filter(|text| !text.is_empty())
         .map(|text| {
             if asking {
-                RowLine::new(text, "request", chip_tone)
+                RowLine::new(text, LineMode::Request, chip_tone)
             } else if waiting {
                 // What a waiting row waits for stays on its second line while
                 // it waits, read or not (B12).
-                RowLine::new(text, "waiting", subtle)
+                RowLine::new(text, LineMode::Waiting, subtle)
             } else if agent.unread {
-                RowLine::new(text, "news", news)
+                RowLine::new(text, LineMode::News, news)
             } else if stopped_unfinished(agent) {
                 // Work left, or a wait nothing proves, stays said once read (B7).
-                RowLine::new(text, "kept", subtle)
+                RowLine::new(text, LineMode::Kept, subtle)
             } else {
-                RowLine::new(text, "quiet", subtle)
+                RowLine::new(text, LineMode::Quiet, subtle)
             }
         });
     if let Some(subject) = agent.ask_subject.clone().filter(|_| asking) {
         // The core's own question: the shell words it (hide-plan B14).
         line = Some(RowLine {
             subject: Some(subject),
-            ..RowLine::new("", "request", chip_tone)
+            ..RowLine::new("", LineMode::Request, chip_tone)
         });
     }
     // Whoever's question leads, the ask's own wording is the line too, so the
@@ -439,19 +524,19 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     {
         line = Some(RowLine {
             subject: Some(subject),
-            ..RowLine::new("", "request", chip_tone)
+            ..RowLine::new("", LineMode::Request, chip_tone)
         });
     }
     if line.is_none() && waiting {
         // No sentence: the shell words the proven cause (B10).
-        line = Some(RowLine::new("", "waiting", subtle));
+        line = Some(RowLine::new("", LineMode::Waiting, subtle));
     }
     if line.is_none() && agent.asks_behind > 0 {
         // No sentence (Hide AI off, or its answer not in yet): the read
         // questions still waiting behind the news are the line, `외 N건`.
-        line = Some(RowLine::new("", "news", news));
+        line = Some(RowLine::new("", LineMode::News, news));
     }
-    if let Some(line) = line.as_mut().filter(|line| line.mode == "waiting") {
+    if let Some(line) = line.as_mut().filter(|line| line.mode == LineMode::Waiting) {
         line.pull_request = agent
             .checks_wait
             .filter(|_| agent.wait == Some(crate::model::AgentWait::Checks));
@@ -459,7 +544,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     if super::axes::wake_vanished(agent) {
         // The sentence is the web's, in the operator's language: the core
         // says only that the work it waited for is gone.
-        line = Some(RowLine::new("", "vanished", subtle));
+        line = Some(RowLine::new("", LineMode::Vanished, subtle));
     }
     if let Some(ended) = agent
         .checks_ended
@@ -469,13 +554,13 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         line = Some(RowLine {
             pull_request: Some(ended.number),
             ..if ended.passed {
-                RowLine::new("", "checks_passed", news)
+                RowLine::new("", LineMode::ChecksPassed, news)
             } else {
                 RowLine::new(
                     "",
-                    "checks_failed",
+                    LineMode::ChecksFailed,
                     Tone {
-                        kind: "warning",
+                        kind: ToneKind::Warning,
                         read: false,
                     },
                 )
@@ -483,13 +568,13 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         });
     }
     let bucket = if needs_you || group == "done" {
-        "turn"
+        Bucket::Turn
     } else if waiting {
-        "delegating"
+        Bucket::Delegating
     } else if group == "working" {
-        "working"
+        Bucket::Working
     } else {
-        "resting"
+        Bucket::Resting
     };
     let counts = agent.descendant_counts;
     let waits_on_children =
@@ -542,28 +627,28 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
             _ => 4,
         },
         search_tone: match chip_kind {
-            "warning" => "attention",
-            "working" => "working",
-            "success" => "done",
-            _ => "muted",
+            ToneKind::Warning => SearchTone::Attention,
+            ToneKind::Working => SearchTone::Working,
+            ToneKind::Success => SearchTone::Done,
+            ToneKind::News | ToneKind::Subtle => SearchTone::Muted,
         },
         subtree: if agent.requires_close_status_check {
-            "unknown"
+            SubtreeState::Unknown
         } else if demand != "none" && !demand.is_empty() {
-            "waiting"
+            SubtreeState::Waiting
         } else if activity == "working" {
-            "working"
+            SubtreeState::Working
         } else if matches!(RowMark::awake(agent), RowMark::Done | RowMark::Unread) {
-            "unread"
+            SubtreeState::Unread
         } else {
-            "quiet"
+            SubtreeState::Quiet
         },
         link: if asking {
-            "question"
+            LinkState::Question
         } else if working {
-            "working"
+            LinkState::Working
         } else {
-            "idle"
+            LinkState::Idle
         },
         link_rank: if asking {
             0
@@ -732,10 +817,14 @@ pub(crate) fn rest_refusal(
 }
 use crate::model::{AgentStatusCode, PullRequestChecks, SidebarAgentSnapshot};
 use crate::request_view::AgentPullRequestSnapshot;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The four groups the sidebar reads top to bottom.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum AgentGroup {
     NeedsYou,
     Done,
@@ -743,14 +832,8 @@ pub enum AgentGroup {
     Seen,
 }
 
-/// A group is its name on the wire, as a row's `group` is.
-impl serde::Serialize for AgentGroup {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
-    }
-}
-
 impl AgentGroup {
+    /// The word a row's `group` holds, the one this serializes as.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::NeedsYou => "needs_you",
@@ -1272,6 +1355,7 @@ pub fn rederive(agent: &mut SidebarAgentSnapshot) {
 /// What a row asks of the operator now, in the order the view draws its
 /// groups (D-06).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RequestVerb {
     /// A question or an approval waits on the operator.
@@ -1607,7 +1691,7 @@ mod row_tests {
         assert_eq!(state.ask, None);
         assert_eq!(
             state.line.map(|line| (line.text, line.mode)),
-            Some(("디스크가 가득 차 멈췄어요".to_owned(), "request"))
+            Some(("디스크가 가득 차 멈췄어요".to_owned(), LineMode::Request))
         );
         assert_eq!(
             super::super::sessions::row(&agent).line.as_deref(),
@@ -1627,16 +1711,16 @@ mod row_tests {
         agent.mark = RowMark::Turn;
         let state = row_state(&agent);
         assert!(!state.attention);
-        assert_eq!(state.bucket, "resting");
-        assert_eq!(state.subtree, "waiting");
-        assert_eq!(state.search_tone, "attention");
+        assert_eq!(state.bucket, Bucket::Resting);
+        assert_eq!(state.subtree, SubtreeState::Waiting);
+        assert_eq!(state.search_tone, SearchTone::Attention);
         assert_eq!(
             state.line,
             Some(RowLine {
                 text: "진행할까요?".into(),
-                mode: "request",
+                mode: LineMode::Request,
                 tone: Tone {
-                    kind: "warning",
+                    kind: ToneKind::Warning,
                     read: true
                 },
                 pull_request: None,
@@ -1646,7 +1730,7 @@ mod row_tests {
         assert_eq!(
             state.mark_tone,
             Tone {
-                kind: "warning",
+                kind: ToneKind::Warning,
                 read: true
             }
         );
@@ -1662,7 +1746,7 @@ mod row_tests {
         assert!(!child.root);
         assert!(!child.selection_emphasizes_title);
         assert_eq!(child.branch_badge.as_deref(), Some("feature"));
-        assert_eq!(child.mark_tone.kind, "working");
+        assert_eq!(child.mark_tone.kind, ToneKind::Working);
         assert_eq!(child.chip_tone, state.chip_tone);
     }
 
@@ -1679,11 +1763,11 @@ mod row_tests {
         agent.mark = RowMark::of(&agent);
         assert_eq!(agent.mark, RowMark::Waiting);
         let state = row_state(&agent);
-        assert_eq!(state.mark_tone.kind, "working");
-        assert_eq!(state.chip_tone.kind, "working");
-        assert_eq!(state.search_tone, "working");
-        assert_eq!(state.bucket, "delegating");
-        assert_eq!(state.link, "working");
+        assert_eq!(state.mark_tone.kind, ToneKind::Working);
+        assert_eq!(state.chip_tone.kind, ToneKind::Working);
+        assert_eq!(state.search_tone, SearchTone::Working);
+        assert_eq!(state.bucket, Bucket::Delegating);
+        assert_eq!(state.link, LinkState::Working);
         assert!(state.working);
         assert!(!state.title_emphasized);
         assert!(state.selection_emphasizes_title);
@@ -1718,7 +1802,7 @@ mod row_tests {
         assert_eq!(
             agent.state.chip_tone,
             Tone {
-                kind: "warning",
+                kind: ToneKind::Warning,
                 read: true
             }
         );
@@ -1815,7 +1899,7 @@ mod row_tests {
         );
         assert_eq!(
             agent.state.line.as_ref().map(|line| line.mode),
-            Some("kept")
+            Some(LineMode::Kept)
         );
     }
 
@@ -1872,7 +1956,7 @@ mod row_tests {
                 "{end:?}"
             );
             let line = agent.state.line.as_ref().expect("a waiting line");
-            assert_eq!(line.mode, "waiting", "{end:?}");
+            assert_eq!(line.mode, LineMode::Waiting, "{end:?}");
         }
     }
 
@@ -2028,7 +2112,7 @@ mod row_tests {
         sleeping.completed = true;
         sleeping.wait = Some(wait);
         sleeping.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "sleeping".into(),
+            state: crate::model::SleepState::Sleeping,
             reason: None,
             since_unix_ms: 1,
             progress: None,
@@ -2118,7 +2202,7 @@ mod row_tests {
         let mut counts = crate::model::MarkCountsSnapshot::default();
         agent.mark.count_into(&mut counts);
         assert_eq!(counts.going, 1);
-        assert_eq!(row_state(&agent).mark_tone.kind, "working");
+        assert_eq!(row_state(&agent).mark_tone.kind, ToneKind::Working);
 
         agent.set_activity("working");
         agent.completed = false;
@@ -2137,7 +2221,7 @@ mod row_tests {
         assert_eq!(phone.agents().next().expect("the awake row").sleep, None);
 
         agent.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "failed".into(),
+            state: crate::model::SleepState::Failed,
             reason: Some("The conversation file is gone".into()),
             since_unix_ms: 7,
             progress: Some("파서를 나눴어요".into()),
@@ -2177,7 +2261,7 @@ mod row_tests {
         agent.completed = true;
         agent.unread = true;
         agent.sleep = Some(crate::model::AgentSleepSnapshot {
-            state: "sleeping".into(),
+            state: crate::model::SleepState::Sleeping,
             reason: None,
             since_unix_ms: 1,
             progress: None,
@@ -2191,7 +2275,10 @@ mod row_tests {
         agent.mark.count_into(&mut counts);
         assert_eq!(counts, crate::model::MarkCountsSnapshot::default());
         // It keeps its place in a tree and its class in a close list.
-        assert_eq!((agent.state.tree_rank, agent.state.subtree), (3, "unread"));
+        assert_eq!(
+            (agent.state.tree_rank, agent.state.subtree),
+            (3, SubtreeState::Unread)
+        );
         // The phone draws no line under it, as the sidebar does not.
         let rest = json!({"navigator": {"agents": [&agent], "workspaces": []}});
         let phone = super::super::phone::project(&rest, "local");
@@ -2292,7 +2379,7 @@ mod row_tests {
         let line = agent.state.line.clone().expect("a cause line");
         assert_eq!(
             (line.mode, line.text.as_str(), line.pull_request),
-            ("waiting", "", Some(12))
+            (LineMode::Waiting, "", Some(12))
         );
 
         agent.wait = None;
@@ -2306,7 +2393,7 @@ mod row_tests {
         let line = agent.state.line.clone().expect("the checks' end");
         assert_eq!(
             (line.mode, line.pull_request, line.tone.kind),
-            ("checks_failed", Some(12), "warning")
+            (LineMode::ChecksFailed, Some(12), ToneKind::Warning)
         );
     }
 }

@@ -6,6 +6,7 @@
 use super::*;
 use crate::issues::ProjectIssuesSnapshot;
 use crate::model::{BacklogFailure, BacklogPhase};
+use crate::model::{ReadPhase, WritePhase};
 use crate::node_access::{LinkAnswer, LinkError, NodeLink};
 use hide_node_link::gh::{GhAnswer, GithubFailureCategory};
 use hide_node_link::protocol::Call;
@@ -489,7 +490,7 @@ fn undo_deletes_a_memo_and_closes_a_github_issue() {
         assert!(store.issue(None, "/notes", 1).is_none());
         assert_eq!(
             runtime.snapshot.issue_work.undo.as_ref().unwrap().phase,
-            "done"
+            WritePhase::Done
         );
         assert!(row_key(&runtime, "m-1").is_none());
     }
@@ -509,7 +510,7 @@ fn undo_deletes_a_memo_and_closes_a_github_issue() {
             .issue_work
             .undo
             .as_ref()
-            .is_some_and(|undo| undo.phase == "done")
+            .is_some_and(|undo| undo.phase == WritePhase::Done)
     });
     assert_eq!(
         gh.calls("issue close"),
@@ -539,7 +540,7 @@ fn undo_closes_only_an_issue_hide_made() {
             .issue_work
             .undo
             .as_ref()
-            .is_some_and(|undo| undo.phase == "failed")
+            .is_some_and(|undo| undo.phase == WritePhase::Failed)
     });
     assert_eq!(
         shared
@@ -569,7 +570,7 @@ fn undo_closes_only_an_issue_hide_made() {
                 .issue_work
                 .undo
                 .as_ref()
-                .is_some_and(|undo| undo.phase == "done")
+                .is_some_and(|undo| undo.phase == WritePhase::Done)
                 && runtime.snapshot.issue_work.made_keys.is_empty()
         },
     );
@@ -596,7 +597,7 @@ fn an_undo_whose_worker_panics_ends_failed_and_can_be_tried_again() {
             .issue_work
             .undo
             .as_ref()
-            .is_some_and(|undo| undo.phase == "failed")
+            .is_some_and(|undo| undo.phase == WritePhase::Failed)
     });
     assert_eq!(
         shared
@@ -620,7 +621,7 @@ fn an_undo_whose_worker_panics_ends_failed_and_can_be_tried_again() {
             .issue_work
             .undo
             .as_ref()
-            .is_some_and(|undo| undo.phase == "done")
+            .is_some_and(|undo| undo.phase == WritePhase::Done)
     });
 }
 
@@ -645,7 +646,7 @@ fn an_undo_hide_cannot_check_its_record_for_can_be_tried_again() {
             .issue_work
             .undo
             .as_ref()
-            .is_some_and(|undo| undo.phase == "failed")
+            .is_some_and(|undo| undo.phase == WritePhase::Failed)
     });
     assert_eq!(
         shared
@@ -980,8 +981,8 @@ fn a_close_answered_after_a_later_undo_still_takes_its_item_out() {
     let runtime = shared.lock().unwrap();
     let slot = runtime.snapshot.issue_work.undo.as_ref().unwrap();
     assert_eq!(
-        (slot.task_key.as_str(), slot.phase.as_str()),
-        (memo.as_str(), "done"),
+        (slot.task_key.as_str(), slot.phase),
+        (memo.as_str(), WritePhase::Done),
         "the slot shows the newest undo"
     );
 }
@@ -1345,7 +1346,7 @@ fn shown_origin(task_key: &str) -> crate::model::BacklogOriginSnapshot {
         workspace_id: "w".into(),
         device_id: crate::node::TEST_NODE.into(),
         task_key: task_key.into(),
-        phase: "ready".into(),
+        phase: ReadPhase::Ready,
         session: None,
         session_title: None,
         missed_text: Some("Update the docs".into()),
@@ -1445,7 +1446,8 @@ fn a_second_window_opening_an_item_already_shown_keeps_the_turn_it_shows() {
     let runtime = shared.lock().unwrap();
     let origin = &runtime.snapshot.issue_work.origins[0];
     assert_eq!(
-        origin.phase, "ready",
+        origin.phase,
+        ReadPhase::Ready,
         "the first window's turn is not blanked"
     );
     assert_eq!(origin.request.as_deref(), Some("the operator's request"));

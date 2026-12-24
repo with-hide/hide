@@ -12,7 +12,7 @@ export const project = (over: Partial<PhonePrProject> = {}): PhonePrProject => (
   label: "with-hide/hide",
   device_id: "local",
   device_label: null,
-  github: [{ failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1_000 }],
+  github: [{ failure_category: null, available: true, loading: false, stale: false, last_success_at_unix_ms: 1_000, unread_queries: [], host: null }],
   ...over,
 });
 
@@ -27,7 +27,7 @@ export const card = (over: Partial<PhonePrCard> = {}): PhonePrCard => ({
   merge: { methods: ["squash", "merge"], queue: false, can_merge: true },
   failed: [],
   write: null,
-  ...over,
+  host: null, ...over,
 });
 
 /** The list's key of fixture pull request `number` (`<project id>#<number>`). */
@@ -69,7 +69,7 @@ export function pr(number: number, over: Partial<PhonePr> = {}): PhonePr {
     agents: [],
     checkout: true,
     card: card(),
-    ...over,
+    closing_issues: [], merged_at_unix_ms: null, created_at_unix_ms: null, updated_at_unix_ms: null, reference: null, ...over,
   };
 }
 

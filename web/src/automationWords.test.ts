@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInterfaceI18n } from "./i18n/instance";
-import { lastResult, lineTime, lookText, nextRunText, onceText, untilText, recentSpendText, recordText, scheduleText, scheduleWithDate, spendText, whenText } from "./automationWords";
-import type { Automation, AutomationRecord } from "./snapshot";
+import { lastResult, lineTime, lookText, nextRunText, onceText, untilText, recentSpendText, recordText, runText, scheduleText, scheduleWithDate, spendText, threadRunText, whenText } from "./automationWords";
+import type { Automation, AutomationRecord, AutomationRun, DeskThreadState } from "./snapshot";
 
 // PRD automations B3, B6, B20, B22: what the table, the detail and the phone
 // say for a schedule, a next time and a record, read in the zone the core
@@ -25,12 +25,19 @@ function automation(fields: Partial<Automation>): Automation {
 }
 
 describe("an automation's words", () => {
+  // mission-169: a bot automation's wait reads as its condition and whether it wakes again.
+  it("reads a wait as its condition, once or each time", () => {
+    expect(scheduleText({ kind: "wait", target: { pr: 4139 } }, "ko", ko)).toBe("#4139 머지되면 · 한 번");
+    expect(scheduleText({ kind: "wait", target: { ci: 4139 }, repeat: true }, "en", en)).toMatch(/#4139.* · each time$/);
+    expect(scheduleText({ kind: "wait", target: { node: { mission: "mission-170", node: "core" } } }, "ko", ko)).toContain("mission-170");
+  });
+
   it("reads each schedule choice, the days in the week's order and the minutes and hours by count", () => {
     expect(scheduleText({ kind: "weekdays", time: "09:00" }, "ko", ko)).toBe("평일 09:00");
     expect(scheduleText({ kind: "weekly", days: ["wed", "mon"], time: "10:00" }, "ko", ko)).toBe("매주 월·수 10:00");
     expect(scheduleText({ kind: "every_minutes", minutes: 15 }, "ko", ko)).toBe("15분마다");
     expect(scheduleText({ kind: "every_minutes", minutes: 5 }, "en", en)).toBe("Every 5 minutes");
-    expect(scheduleText({ kind: "every_hours", hours: 1, time: "00:30" }, "en", en)).toBe("Every hour · from 00:30");
+    expect(scheduleText({ kind: "every_hours", hours: 1, time: "00:30" }, "en", en)).toBe("Every hour at :30");
     expect(scheduleText({ kind: "every_hours", hours: 3, time: "09:00" }, "en", en)).toBe("Every 3 hours · from 09:00");
     expect(scheduleText({ kind: "cron", expr: "0 9 1 * *" }, "ko", ko)).toBe("cron 0 9 1 * *");
   });
@@ -127,5 +134,30 @@ describe("a once automation's words", () => {
     const ended = { state: "succeeded" as const, attempt: 1, started_at_unix_ms: NOW, ended_at_unix_ms: NOW + 4 * 60_000 };
     expect(lookText(ended, "ko", ko)).toEqual({ tone: "ok", text: "끝남 · 4분" });
     expect(lookText({ ...ended, state: "failed", reason: "automation_login_expired" }, "ko", ko)).toEqual({ tone: "failed", text: "실패 · 로그인 만료" });
+  });
+});
+
+// The operator's 자동화 ⇄ 스레드 mockup (9b): a bot run's line opens its thread at the run's own message.
+describe("a bot run's thread", () => {
+  it("names the run's message in its thread, and none for a run from before one thread per automation", () => {
+    expect(threadRunText({ number: 170, bot: "creator", state: "done", item: 41 }, ko)).toMatchObject({ thread: 170, bot: "creator", item: 41 });
+    expect(threadRunText({ number: 128, bot: "creator", state: "done" }, ko)).not.toHaveProperty("item");
+  });
+
+  it("reads each run as it ended itself, whatever the thread they share does now", () => {
+    const read = (state: AutomationRun["state"], now: DeskThreadState | null, item?: number) => {
+      const { tone, text } = runText({ state, attempt: 1, started_at_unix_ms: NOW, ended_at_unix_ms: NOW, thread: { number: 170, bot: "creator", state: now, ...(item === undefined ? {} : { item }) } }, "ko", ko);
+      return [tone, text];
+    };
+    expect(read("failed", "done", 41)).toEqual(["failed", "#170 · 실패"]);
+    expect(read("stopped", "done", 41)).toEqual(["stopped", "#170 · 멈춤"]);
+    expect(read("succeeded", "stopped", 41)).toEqual(["ok", "#170 · 끝남"]);
+    expect(read("succeeded", "asking", 41)).toEqual(["ok", "#170 · 끝남"]);
+    // A call put off leaves its thread at rest while its run still goes.
+    expect(read("running", "done", 41)).toEqual(["running", "#170 · 진행 중"]);
+    expect(read("running", "asking", 41)).toEqual(["asking", "#170 · 확인 기다림"]);
+    expect(read("failed", null, 41)).toEqual(["skipped", "#170 · 남아 있지 않음"]);
+    // A run from before one thread per automation had its thread to itself, and ended once its message was posted.
+    expect(read("succeeded", "working")).toEqual(["running", "#170 · 진행 중"]);
   });
 });

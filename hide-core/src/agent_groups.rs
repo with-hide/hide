@@ -3,6 +3,8 @@
 use crate::agent_layout::{Layout, Tab};
 use crate::split_tree::{AreaItem, LayoutError};
 use crate::workspace_views::WorkspaceView;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -73,6 +75,7 @@ pub fn ungrouped_snapshot(tabs: Vec<String>) -> crate::model::AgentGroupSnapshot
 
 /// What a reserved group is kept for.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GroupRole {
     /// A bot's group, which the sessions its threads start are placed in

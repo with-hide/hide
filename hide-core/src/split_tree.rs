@@ -1,5 +1,7 @@
 //! Shared ordered-area binary tree. Items supply identity and domain policy;
 //! topology, focus, movement, collapse and structural repair have one owner.
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -34,6 +36,7 @@ pub trait AreaItem: Clone {
 
 /// `row` puts the first child left of the second, `column` above it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SplitAxis {
     Row,
@@ -66,6 +69,7 @@ impl Edge {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(bound(deserialize = "I: Deserialize<'de>"))]
 pub struct Area<I> {
     pub id: String,
@@ -87,6 +91,7 @@ impl<I: AreaItem> Area<I> {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(bound(deserialize = "I: Deserialize<'de>"))]
 pub struct Split<I> {
     pub id: String,
@@ -97,6 +102,7 @@ pub struct Split<I> {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(bound(deserialize = "I: Deserialize<'de>"))]
 #[serde(rename_all = "snake_case")]
 pub enum Node<I> {

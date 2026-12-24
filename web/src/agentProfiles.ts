@@ -54,7 +54,7 @@ function install(profile: AgentProfileWire): ProfileInstall | null {
 }
 
 /** The weekly percent left of an account's limits, rounded; null with no open weekly window. */
-function weeklyLeft(cell: LimitCell | null | undefined, now: number): number | null {
+export function weeklyLeft(cell: LimitCell | null | undefined, now: number): number | null {
   const used = windowPercent(limitWindow(cell ?? undefined, "weekly"), now);
   return used === null ? null : Math.max(0, Math.round(100 - used));
 }
@@ -70,9 +70,13 @@ function profileUsageLeft(usage: AgentUsage | null, id: string, now: number): Pr
 export function itemLeft(usage: AgentUsage | null, id: string, now: number): number | null {
   if (!usage) return null;
   if (id === BUILT_IN_PROFILE) return weeklyLeft(usage.limits, now);
-  const row = usage.profiles?.find((profile) => profile.id === id);
+  return accountLeft(usage.limits, usage.profiles?.find((profile) => profile.id === id), now);
+}
+
+/** The weekly percent left of a profile's account, `own` being its agent's default account's limits; null for a profile the usage does not list. */
+export function accountLeft(own: LimitCell, row: { shared?: boolean; limits?: LimitCell | null } | undefined, now: number): number | null {
   if (!row) return null;
-  return weeklyLeft(row.shared ? (row.limits ?? usage.limits) : row.limits, now);
+  return weeklyLeft(row.shared ? (row.limits ?? own) : row.limits, now);
 }
 
 /** This machine's usage row of `agent`, which carries its profiles' accounts (B23); a device's profiles have none. */
@@ -156,7 +160,7 @@ export function profileRefusalKey(code: string | undefined): string {
 
 const FORM_FIELDS = ["name", "account", "program", "env"] as const;
 
-/** What the screen says for a node's refusal, in its own words (`profile_reason`). */
+/** What the screen says for a node's refusal, in its own words. */
 const REASON_KEYS: Record<NonNullable<AgentProfileAnswer["reason"]>, string> = {
   kind_unknown: "agentProfiles.refuse.kindUnknown",
   profiles_full: "agentProfiles.refuse.profilesFull",

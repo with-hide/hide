@@ -8,7 +8,7 @@ import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { DESK_ROOM_CLOSED, leftSession } from "./deskRoom";
 import { configureDeskThreadCalls } from "./deskThreadCall";
-import { observePaletteVisit, resetRecent } from "./recent";
+import { resetRecent } from "./recent";
 import { clientI18n } from "./i18n/translator";
 import { Palette } from "./Palette";
 import type { DeskSection, DeskThreadRow, SnapshotRest } from "./snapshot";
@@ -44,7 +44,7 @@ const thread: DeskThreadRow = {
   number: 3, bot: "b-deploy", opener: { kind: "operator" }, at_unix_ms: 5, last_at_unix_ms: 25,
   agent: null, title: "Sign the build", text: "Sign the build\nCheck the signing key.", text_cut: false, files: 0,
   attachments: [], preview: { kind: "text", text: "The signature is ready." }, summary: null, replies: 2, sessions: 1,
-  state: "working", wait: null, unread: true, mark: "going", mark_read: false, blocked: null, rev: 2,
+  state: "working", wait: null, unread: true, mark: "going", mark_read: false, blocked: null, rev: 2, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: 25,
 };
 
 describe("⌘K on Desk", () => {
@@ -107,11 +107,20 @@ describe("⌘K on Desk", () => {
     throw new Error(`no row of ${group} could be highlighted`);
   };
 
-  it("opens with recent visits, bot chips and commands in one list", async () => {
-    observePaletteVisit(rest, { kind: "desk" }, { left: { session: { pane: "p1", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" }, thread: null });
+  it("opens with the threads last asked, bot chips and commands in one list, and goes on with a thread", async () => {
+    useShellStore.setState({ deskThreads: { rows: [{ ...thread, operator_at_unix_ms: Date.now() - 120_000 }], live_rows: [], asks: [] } as never });
     await open("");
     expect(groups()).toEqual(["recent", "bots", "commands"]);
-    expect(document.querySelector('[data-palette-row="agent:p1"]')).not.toBeNull();
+    const line = document.querySelector('[data-palette-group="recent"] [data-palette-row="thread:3"]')!;
+    expect(line.textContent).toContain("Working");
+    expect(line.textContent).toContain("2m");
+    await highlight("recent");
+    await press({});
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy" });
+    // In front now, it is no longer something to go on with.
+    await act(async () => useUiStore.setState({ overlay: "search" }));
+    expect(groups()).toEqual(["bots", "commands"]);
+    await act(async () => useUiStore.setState({ deskRoom: DESK_ROOM_CLOSED }));
     await highlight("bots");
     await press({});
     expect(useUiStore.getState().deskRoom.bot).toBe("b-deploy");

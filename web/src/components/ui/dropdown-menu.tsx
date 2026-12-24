@@ -32,9 +32,16 @@ function DropdownMenuItem({
   className,
   inset,
   variant = "default",
+  trailing,
+  children,
   ...props
-}: ComponentProps<typeof DropdownMenuPrimitive.Item> & { inset?: boolean; variant?: "default" | "destructive" }) {
-  return <DropdownMenuPrimitive.Item data-slot="dropdown-menu-item" data-inset={inset} data-variant={variant} className={cn(menuItem, className)} {...props} />;
+}: ComponentProps<typeof DropdownMenuPrimitive.Item> & { inset?: boolean; variant?: "default" | "destructive"; trailing?: ReactNode }) {
+  return (
+    <DropdownMenuPrimitive.Item data-slot="dropdown-menu-item" data-inset={inset} data-variant={variant} className={cn(menuItem, className)} {...props}>
+      {children}
+      {trailing === undefined ? null : <span className={menuTrailing} data-slot="dropdown-menu-item-trailing">{trailing}</span>}
+    </DropdownMenuPrimitive.Item>
+  );
 }
 
 /**

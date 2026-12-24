@@ -111,20 +111,26 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     const asking = page.locator('[data-desk-line="1"][data-desk-line-state="asking"]');
     await expect(asking).toBeVisible();
 
-    // The card's own × only changes this window. Returning to the thread keeps it folded, still asking.
+    // The card's × folds it in the core, as the tray's × does, so the fold stands on every screen and after a restart:
+    // the thread asks nothing and its tray is empty. Returning to the thread keeps it folded, and 다시 보기 opens it
+    // again, asking again and still read.
     const cardRow = thread.locator("[data-desk-message-grouped]").filter({ has: page.locator("[data-desk-ask-card]") });
     await cardRow.hover();
     await expect(cardRow.locator("time")).toBeVisible();
     await thread.locator("[data-desk-ask-collapse]").click();
+    await expect(thread.locator("[data-desk-ask-reopen]")).toBeVisible();
     await cardRow.hover();
     await expect(cardRow.locator("time")).toHaveCount(0);
     await expect(thread.locator("[data-desk-message-head] time").last()).toBeVisible();
-    await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText(QUESTION);
-    await expect(asking).toBeVisible();
-    await thread.locator("[data-desk-thread-close]").click();
-    await asking.locator("[data-desk-line-open]").click();
+    await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveCount(0);
+    await expect(asking).toHaveCount(0);
+    await thread.locator("[data-desk-thread-back]").click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     await thread.locator("[data-desk-ask-reopen]").click();
     await expect(thread.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
+    await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText(QUESTION);
+    await expect(asking).toBeVisible();
+    await expect(line).toHaveCount(0);
 
     // The tray's × folds it: struck through with 되돌리기 while the thread stays open, and the thread asks nothing.
     await tray.locator("[data-desk-thread-ask-dismiss]").click();
@@ -137,8 +143,18 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     await expect(asking).toBeVisible();
     await expect(line).toHaveCount(0);
 
+    // Folded, the question is put away: a message from the box goes as it is and the card stays folded.
     await thread.locator("[data-desk-ask-collapse]").click();
+    await expect(thread.locator("[data-desk-ask-reopen]")).toBeVisible();
     const input = thread.locator("[data-desk-composer-input]");
+    await input.fill("다른 얘기예요");
+    await input.press("Enter");
+    await expect(thread.getByText("다른 얘기예요", { exact: true })).toBeVisible();
+    await expect(thread.locator('[data-desk-ask-card="folded"]')).toBeVisible();
+
+    // Opened again, the box's reply answers it.
+    await thread.locator("[data-desk-ask-reopen]").click();
+    await expect(thread.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
     await input.fill("그대로 두세요");
     await input.press("Enter");
     await expect(thread.locator('[data-desk-ask-card="answered"]')).toBeVisible();
@@ -158,7 +174,8 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
 // the body is centered and its highlight fades together with the tray's.
 test("a bot thread's embedded question tray brings the current turn's body to the middle and lights it @platform", async ({ page }) => {
   test.setTimeout(120_000);
-  // Long replies over and under the embedded card open the thread at its foot, with room to center the body.
+  // Long replies over and under the embedded card open the thread at its foot, with room to center the body; under
+  // it, enough that the card stays out of view at the foot of the half-room panel (mission-168), wider than the old side.
   const replies = (from: number, at: number, count = 6) => Array.from({ length: count }, (_, step) => ({
     kind: "reply", id: from + step, agent: "claude", text: `${from + step}번 정리: ${"이슈를 다시 읽고 근거를 붙였어요. ".repeat(12)}`, at_ms: at + 1_000 * step, state: "done", thought_ms: null, mentions: [], missions: [],
   }));
@@ -168,7 +185,7 @@ test("a bot thread's embedded question tray brings the current turn's body to th
     ...replies(5, REPLIED - 10_000, 3),
     { kind: "ask", id: 8, question: QUESTION, choices: CHOICES, at_ms: ASKED },
     { kind: "reply", id: 9, agent: "claude", text: "이슈 네 건을 봤어요.", at_ms: REPLIED, state: "done", thought_ms: null, mentions: [], missions: [], lines: [{ kind: "item", at: 0, id: 8 }] },
-    ...replies(10, ASKED + 1_000),
+    ...replies(10, ASKED + 1_000, 12),
   ]));
   try {
     await page.goto("about:blank");

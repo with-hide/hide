@@ -137,25 +137,14 @@ public class BridgeGateWebViewTest {
     private static JSONObject waitForDone(WebView webView) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 30_000;
         while (SystemClock.uptimeMillis() < deadline) {
-            String raw = evaluate(webView, "JSON.stringify(window.results || null)");
+            String raw = PageScript.read(webView, "JSON.stringify(window.results || null)");
             if (raw != null && !raw.equals("null") && !raw.equals("\"null\"")) {
                 JSONObject results = new JSONObject(new JSONObject("{\"v\":" + raw + "}").getString("v"));
                 if (results.optBoolean("done")) return results;
             }
             SystemClock.sleep(100); // wait-ok: the next poll of the page's record
         }
-        throw new AssertionError("the page's last call was never answered: " + evaluate(webView, "JSON.stringify(window.results || null)"));
-    }
-
-    private static String evaluate(WebView webView, String script) throws InterruptedException {
-        CountDownLatch done = new CountDownLatch(1);
-        AtomicReference<String> value = new AtomicReference<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> webView.evaluateJavascript(script, (result) -> {
-            value.set(result);
-            done.countDown();
-        }));
-        assertTrue("the web view did not answer", done.await(10, TimeUnit.SECONDS));
-        return value.get();
+        throw new AssertionError("the page's last call was never answered: " + PageScript.read(webView, "JSON.stringify(window.results || null)"));
     }
 
     private static void clearCookies() throws InterruptedException {

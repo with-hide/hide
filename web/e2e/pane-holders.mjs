@@ -1,13 +1,16 @@
-// The one rule for ending the pane holders a daemon's own engine left running
-// (PRD engine-bundle-3-core-owns), shared by the e2e fixture
+// The one rule for ending the holders a daemon left running, its panes'
+// (PRD engine-bundle-3-core-owns) and its bots' rooms (docs/adr/0073), shared by the e2e fixture
 // (`hided-fixture.ts`) and the web shell measurement
 // (`scripts/web-shell-measure/run.sh`, through the command below). A holder
 // outlives its daemon by design, so the next daemon can adopt it, which makes
 // whoever started the daemon its owner once the daemon is stopped: each holder
-// is the pid its record under `<state>/holders/records` names. On Unix a pid
+// is the pid its record under `<state>/holders/records` or
+// `<state>/bot-rooms` names. On Unix a pid
 // counts as that holder only while its command line still names the record,
-// since a freed pid may belong to another process; Windows ends the holder's
-// tree as the caller lists it now. A holder ends its program when it goes (the
+// since a freed pid may belong to another process; Windows is given the pid
+// with the start time the record holds, for the same reason (a Windows
+// Defender process that took a closed pane's pid cannot be ended,
+// with-hide/hide#3656). A holder ends its program when it goes (the
 // pane's terminal hangs up). Leaked holders once used up every PTY of the
 // machine, so a clean end leaves nothing that names the state folder.
 // Plain JavaScript so the measurement runs it with Node; it has no
@@ -19,14 +22,20 @@ import process from "node:process";
 
 export const HOLDER_END_MS = 10_000;
 
-function records(stateDir) {
-  const folder = path.join(stateDir, "holders", "records");
+const RECORD_FOLDERS = [["holders", "records"], ["bot-rooms"]];
+
+function recordsIn(folder) {
   if (!fs.existsSync(folder)) return [];
   return fs.readdirSync(folder).filter((name) => name.endsWith(".json")).map((name) => {
     const file = path.join(folder, name);
-    const record = JSON.parse(fs.readFileSync(file, "utf8"));
-    return { file, holder: record.holder?.pid, program: record.program?.pid };
-  }).filter((row) => row.holder !== undefined);
+    // A Windows start time is past what a number holds exactly, so it is kept as written (`context`, Node 21 or newer).
+    const record = JSON.parse(fs.readFileSync(file, "utf8"), (key, value, context) => (key === "started" ? context.source : value));
+    return { file, holder: record.holder?.pid, started: record.holder?.started, program: record.program?.pid };
+  }).filter((row) => row.holder !== undefined && row.holder !== null);
+}
+
+function records(stateDir) {
+  return RECORD_FOLDERS.flatMap((folder) => recordsIn(path.join(stateDir, ...folder)));
 }
 
 /** The command line of `pid`, or "" once it no longer runs (`ps` exits 1, printing nothing). */
@@ -44,23 +53,24 @@ export function ownedHolders(stateDir) {
   return records(stateDir).filter((row) => commandOf(row.holder).includes(row.file));
 }
 
-/** Every process line whose command names `<stateDir>/holders/` (Unix). */
+/** Every process line whose command names a file of the holders of `stateDir` (Unix). */
 export function holderStrays(stateDir) {
-  const marker = `${path.join(stateDir, "holders")}${path.sep}`;
+  const markers = RECORD_FOLDERS.map(([folder]) => `${path.join(stateDir, folder)}${path.sep}`);
   return execFileSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8", timeout: 5_000 })
-    .split("\n").filter((line) => line.includes(marker));
+    .split("\n").filter((line) => markers.some((marker) => line.includes(marker)));
 }
 
 /**
- * Ends the holders of `stateDir` and their programs. `endTree(pid)` ends a
- * holder's process tree on Windows, where no command line is read. Throws,
+ * Ends the holders of `stateDir` and their programs. `endTree(pid, started)`
+ * ends a holder's process tree on Windows, where no command line is read; the
+ * process now under `pid` is the holder only if it started then. Throws,
  * naming `stateDir`, when one still runs after HOLDER_END_MS or, on Unix,
  * when anything still names the state folder's holders.
  */
 export function endPaneHolders(stateDir, { endTree } = {}) {
   const owned = [];
   if (endTree) {
-    for (const row of records(stateDir)) endTree(row.holder);
+    for (const row of records(stateDir)) endTree(row.holder, row.started);
   } else {
     for (const row of ownedHolders(stateDir)) {
       process.kill(row.holder, "SIGTERM");

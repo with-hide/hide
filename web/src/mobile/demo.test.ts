@@ -4,10 +4,13 @@ import type { PhoneAgent } from "./protocol";
 import { listedAgents } from "./protocol";
 import { blockNetwork, type NetworkGuard } from "./demoNetworkGuard";
 import { HOSTS_KEY } from "./hosts";
+import { importAppFirst } from "./testPage";
 
 // The sample host as a person meets it: the hosted phone opened with `?demo`, read through the same store every screen reads. Only
 // the browser's WebSocket, fetch and clock are substituted, and the first two are substituted to fail, because the demo may use neither.
 let network: NetworkGuard;
+
+importAppFirst(() => import("./connection"));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -66,6 +69,8 @@ describe("the sample host", () => {
     for (const mission of state().missions!) kinds.push(mission.conductor.agent_kind, ...mission.nodes.map((node) => node.worker_agent));
     expect(kinds.length).toBeGreaterThan(10);
     expect(kinds.filter((kind) => kind !== null && agentAdapter(kind) !== undefined)).toEqual([]);
+    // A ring is an agent product's logo, so the sample host sends no usage and its list has none.
+    expect(state().usage).toBeNull();
     // VoiceOver reads the kind: it is a word of the phone's language, not a code.
     const { translate } = await import("../i18n/translator");
     expect(new Set(kinds.filter((kind) => kind !== null))).toEqual(new Set([translate("mobile.demo.kind")]));
@@ -76,16 +81,16 @@ describe("the sample host", () => {
     connection.openDetail({ device_id: "local", pane_id: "a1" });
     await settle();
     const opening = state().detail!.conversation;
-    expect(opening && opening !== "none" && opening.messages.map((message) => message.who)).toEqual(["you", "agent", "agent"]);
+    const words = (conversation: typeof opening) => conversation && conversation !== "none" ? conversation.updates.flatMap(({ update }) => ("content" in update && update.content && !Array.isArray(update.content) && update.content.type === "text" ? [{ who: update.sessionUpdate, text: update.content.text }] : [])) : [];
+    expect(words(opening).map((message) => message.who)).toEqual(["user_message_chunk", "agent_message_chunk", "agent_message_chunk"]);
     expect(connection.sendReply("Apply all three")).toBe(true);
     await settle(2000);
-    const after = state().detail!.conversation;
-    if (!after || after === "none") throw new Error("conversation lost");
+    const after = words(state().detail!.conversation);
     expect(state().pendingInput).toBeNull();
     expect(state().inputError).toBeNull();
-    expect(after.messages.at(-2)).toMatchObject({ who: "you", text: "Apply all three" });
-    expect(after.messages.at(-1)).toMatchObject({ who: "agent" });
-    expect(after.messages.at(-1)!.text).toMatch(/sample answer/i);
+    expect(after.at(-2)).toEqual({ who: "user_message_chunk", text: "Apply all three" });
+    expect(after.at(-1)!.who).toBe("agent_message_chunk");
+    expect(after.at(-1)!.text).toMatch(/sample answer/i);
   });
 
   it("starts a sample agent from the start sheet and opens its detail", async () => {
@@ -105,12 +110,12 @@ describe("the sample host", () => {
     expect(state().detail?.key.pane_id).toMatch(/^s\d+$/);
   });
 
-  it("draws one HTML result and one image through the phone's own look transfer", async () => {
+  it("draws an HTML result, an image, a PDF and a change's lines through the phone's own look transfer", async () => {
     const { connection, settle, state } = await demoPhone();
     connection.openDetail({ device_id: "local", pane_id: "a2" }, "looks");
     await settle();
     const rows = state().detail!.looks!.rows;
-    expect(rows.map((row) => row.kind).sort()).toEqual(["html", "image"]);
+    expect(rows.map((row) => row.kind).sort()).toEqual(["changes", "html", "image", "pdf"]);
     connection.openLook(rows.find((row) => row.kind === "html")!);
     await settle();
     expect(state().detail!.look!.content).toMatchObject({ state: "html" });
@@ -118,6 +123,24 @@ describe("the sample host", () => {
     connection.openLook(rows.find((row) => row.kind === "image")!);
     await settle();
     expect(state().detail!.look!.content).toMatchObject({ state: "image" });
+    connection.closeLook();
+    connection.openLook(rows.find((row) => row.kind === "pdf")!);
+    await settle();
+    expect(state().detail!.look!.content).toMatchObject({ state: "pdf" });
+    connection.closeLook();
+    connection.openLook(rows.find((row) => row.kind === "changes")!);
+    await settle();
+    connection.openLookFile(0);
+    connection.openLookFile(1);
+    await settle(1000);
+    const changes = state().detail!.look!.content;
+    if (changes.state !== "changes") throw new Error(`the change list is ${changes.state}`);
+    // Every sample file's lines count to what its row says.
+    changes.files.forEach((file, at) => {
+      const code = changes.code[at]!;
+      const of = (kind: string) => (code.state === "code" ? code.lines.filter((line) => line.kind === kind).length : -1);
+      expect([of("added"), of("removed")], file.path).toEqual([file.added, file.removed]);
+    });
   });
 
   it("answers a mission's decision, merges a pull request and hands one to an agent", async () => {

@@ -26,12 +26,13 @@ import type { Device, DeviceHost } from "../snapshot";
 import { homeFolderKey, useShellStore, type HomeListing, type ImportableProject } from "../store";
 import { useUiStore } from "../ui";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
+import { blankDevice } from "../blankRows";
 
 const STATES = ["start", "bot", "adding", "outside", "list", "clone", "clone-progress", "clone-failed", "create", "create-taken"] as const;
 type AddProjectState = (typeof STATES)[number];
 
 const host = (platform: string): DeviceHost => ({ consent: "granted", helper_root: "~/.hide/host-helper", cli_dir: "~/.local/bin", contract: 1, bound_identity: null, granted_at_unix_ms: 1, state: "ready", message: null, platform, helper_path: null });
-const device = (id: string, over: Partial<Device>): Device => ({ agent_scope: EMPTY_GALLERY_SCOPE, id, label: null, kind: "remote", state: "ready", message: null, ssh_alias: null, agent_count: 0, test: null, ...over });
+const device = (id: string, over: Partial<Device>): Device => ({ ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id, label: null, kind: "remote", state: "ready", message: null, ssh_alias: null, agent_count: 0, test: null, ...over });
 
 const LOCAL = "local";
 const BUILD = "build-box";

@@ -1,10 +1,14 @@
 //! Display history has no authority over the current pane or turn.
 
 use crate::links::ledger::SessionMetadata;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "RecordConnection"))]
 pub enum RecordConnection {
     Checking,
     Confirmed,

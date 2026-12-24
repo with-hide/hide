@@ -9,6 +9,7 @@ import { PaneView } from "./PaneView";
 import type { PaneHeader, PaneRow, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { blankPane } from "./blankRows";
 
 // The conversation's own content is the session thread's; this file checks only where it stands against the turn row.
 vi.mock("./PaneConversation", () => ({ PaneConversation: ({ paneId }: { paneId: string }) => <div data-conversation-body={paneId} /> }));
@@ -43,14 +44,14 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const PANE: PaneRow = {
+const PANE: PaneRow = { ...blankPane(),
   device_id: "local", device_pane_id: "p1", id: "p1", engine_label: null, terminal_title: "claude", cwd: "/work/app",
   status_code: "waiting", requires_close_confirmation: false, requires_close_status_check: false, identity_label: "실습 폴더 구성",
 };
 const HEADER: PaneHeader = {
   working: false, notice: null, band: null,
   request: { text: "실습 폴더 구성 맡겨줘", images: 0 },
-  waiting_on_children: 1, waiting_on_background: 1,
+  waiting_on_children: 1, waiting_on_background: 1, progress: null,
 };
 
 async function mount(mode: "one_line" | "two_lines" | "off") {
@@ -128,5 +129,107 @@ it("draws what the session made in one order: its views, then its work chip, the
   } finally {
     made.on = false;
     await unmount();
+  }
+});
+
+it("offers Retry beside Close pane on a failed restored pane and dispatches one reconnect_pane event", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  initializeInterfaceI18n("en");
+  useShellStore.setState({
+    agents: [],
+    rest: { status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: "off" }, terminal: { headers: {} } } as unknown as SnapshotRest,
+  });
+  useUiStore.setState({ screen: { kind: "workspace" } as never, overviewOpen: false, paneConversation: null });
+  const events: unknown[] = [];
+  const actions = createActions((event) => {
+    events.push(event);
+    return true;
+  });
+  const failedPane: PaneRow = { ...PANE, id: "h1:p3", device_pane_id: "h1:p3", failed_terminal_id: "terminal-h1-p3" };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={undefined} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const retry = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(retry).not.toBeNull();
+    expect(retry?.textContent).toBe("Retry");
+    expect(retry?.disabled).toBe(false);
+    await act(async () => {
+      retry?.click();
+    });
+    expect(events).toEqual([{ schema_version: 2, kind: "reconnect_pane", payload: { pane_id: "h1:p3" } }]);
+
+    // In-flight retry disables the button and shows Retrying… with aria-busy.
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: true, transport_generation: 0, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "" }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const retrying = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(retrying?.disabled).toBe(true);
+    expect(retrying?.getAttribute("aria-busy")).toBe("true");
+    expect(retrying?.textContent).toBe("Retrying…");
+
+    // Failed retry shows the pane-local reason on the pane body and re-enables Retry.
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={failedPane} transport={{ pane_id: "h1:p3", closed: false, exit_code: null, transport_state: "idle", transport_message: null, retrying: false, retry_error: "folder missing", transport_generation: 0, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "" }} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} />
+        </TooltipProvider>,
+      ),
+    );
+    const failedAgain = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='h1:p3']");
+    expect(failedAgain?.disabled).toBe(false);
+    expect(container.querySelector("[data-pane-restore-error='true']")?.textContent).toBe("folder missing");
+
+    // Offline connected device disables Retry so it cannot be pressed while disconnected.
+    const remotePane: PaneRow = { ...failedPane, id: "remote:mini:pane:h1:p3", device_id: "mini", device_pane_id: "h1:p3" };
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PaneView pane={remotePane} transport={undefined} focused={false} scale={1} actions={actions} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} local={false} offline />
+        </TooltipProvider>,
+      ),
+    );
+    const offlineRetry = container.querySelector<HTMLButtonElement>("[data-pane-restore-retry='remote:mini:pane:h1:p3']");
+    expect(offlineRetry?.disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("says a kept conversation goes on with Retry, and every other failure as before", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  initializeInterfaceI18n("en");
+  useShellStore.setState({
+    agents: [],
+    rest: { status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: "off" }, terminal: { headers: {} } } as unknown as SnapshotRest,
+  });
+  useUiStore.setState({ screen: { kind: "workspace" } as never, overviewOpen: false, paneConversation: null });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const card = async (kept: boolean) => {
+    const pane: PaneRow = { ...PANE, id: "h1:p3", device_pane_id: "h1:p3", failed_terminal_id: "terminal-h1-p3", ...(kept ? { conversation_kept: true } : {}) };
+    await act(async () => root.render(<TooltipProvider><PaneView pane={pane} transport={undefined} focused={false} scale={1} actions={createActions(() => true)} agentKind="claude" markSymbol="waiting" markTone="" paneCount={1} zoomed={false} /></TooltipProvider>));
+    return container.querySelector("[data-pane-restore-failed]")?.textContent;
+  };
+  try {
+    expect(await card(true)).toContain("Its conversation is kept; retry to continue it.");
+    const other = await card(false);
+    expect(other).toContain("Check its folder, then retry or close this pane.");
+    expect(other).not.toContain("conversation");
+  } finally {
+    await act(async () => root.unmount());
   }
 });

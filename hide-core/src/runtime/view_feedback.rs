@@ -31,6 +31,7 @@ use crate::model::{
     ViewOpenerSnapshot,
 };
 use crate::node_access::{LinkError, NodeLink, call_as};
+use crate::recover::Resident;
 use crate::view_feedback::{
     Anchor, COMMENTS_PER_CHECKOUT, COMMENTS_PER_VIEW, Comment, CommentState, Feedback, LetterItem,
     OpenedBy, Opener, Shot, Target, WAITING_SENDS, WaitingSend,
@@ -65,7 +66,7 @@ pub(super) struct FeedbackRuntime {
     reopens: Vec<Reopen>,
     jobs: VecDeque<Job>,
     running: bool,
-    workers: Vec<thread::JoinHandle<()>>,
+    workers: Vec<Resident>,
     stop: Arc<AtomicBool>,
     /// Machines whose orphaned feedback files this run has swept (D-16).
     swept: HashSet<String>,
@@ -246,6 +247,7 @@ impl Runtime {
             name: agent.identity_label.clone(),
             profile: self.launch_profile_of(agent),
             thread: None,
+            proved_terminal: None,
         })
     }
 
@@ -336,7 +338,7 @@ impl Runtime {
     /// An agent's own open of an outside file marks its tab, so another
     /// machine's screen of this one shows it (`ExternalFile::agent_opened`);
     /// a terminal link the operator pressed never comes here.
-    fn mark_outside_agent_opened(&mut self, key: &WorkspaceKey, view_id: &str) {
+    pub(super) fn mark_outside_agent_opened(&mut self, key: &WorkspaceKey, view_id: &str) {
         let marked = self.change_view(key, view_id, |layout, _| {
             let file = layout
                 .display_mut(view_id)
@@ -360,7 +362,8 @@ impl Runtime {
     /// A pane caller's `hide file open`, `hide diff open` or `hide browser
     /// open`, an outside file's included, marks the View
     /// it landed in. A checkout caller, and a pane with no agent, is nobody
-    /// (D-19), and the View is the operator's (PRD session-files D-28).
+    /// (D-19), and the View is the operator's (PRD session-files D-28). A
+    /// background session's is its own agent's ([`Runtime::view_caller`]).
     pub(super) fn stamp_control_opener(
         &mut self,
         key: &WorkspaceKey,
@@ -378,9 +381,36 @@ impl Runtime {
         ) {
             return;
         }
+        let proved = match Caller::parse(caller_id) {
+            Caller::Background { .. } => self.proved_scope(caller_id),
+            _ => None,
+        };
+        let viewer = self.view_caller(&key.0, &key.1, caller_id).into_owned();
+        if let (Caller::Background { proved, .. }, Caller::Checkout { .. }) =
+            (Caller::parse(caller_id), Caller::parse(&viewer))
+        {
+            // A checkout's id carries its folder, which no log names.
+            let pane = match Caller::parse(proved) {
+                Caller::Pane(pane) => Some(pane),
+                _ => None,
+            };
+            crate::diagnostic!(serde_json::json!({
+                "component": "view_feedback",
+                "kind": "opener.none",
+                "pane": pane,
+                "reason": "no_conversation",
+            }));
+        }
+        let caller_id = viewer.as_str();
         let opener = match Caller::parse(caller_id) {
-            Caller::Pane(pane) => self.opener_of_pane(pane),
-            Caller::Checkout { .. } | Caller::Access { .. } | Caller::Desk { .. } => None,
+            Caller::Pane(pane) => self.opener_of_pane(pane).map(|opener| Opener {
+                proved_terminal: proved.map(|scope| scope.terminal_id),
+                ..opener
+            }),
+            Caller::Checkout { .. }
+            | Caller::Access { .. }
+            | Caller::Desk { .. }
+            | Caller::Background { .. } => None,
         };
         // An agent's open is for the operator to look at (PRD
         // unseen-agent-views D-06); nobody's is the operator's own, and a
@@ -1733,10 +1763,9 @@ impl Runtime {
             .workers
             .retain(|worker| !worker.is_finished());
         let stop = Arc::clone(&self.view_feedback.stop);
-        match thread::Builder::new()
-            .name("hide-core-view-feedback".into())
-            .spawn(move || feedback_worker(context, stop))
-        {
+        match Resident::spawn("hide-core-view-feedback", move || {
+            feedback_worker(&context, &stop);
+        }) {
             Ok(worker) => {
                 self.view_feedback.running = true;
                 self.view_feedback.workers.push(worker);
@@ -1751,7 +1780,7 @@ impl Runtime {
 
     /// Stops the feedback worker for the core's end; the caller joins what
     /// this returns outside the lock.
-    pub(crate) fn take_view_feedback_workers(&mut self) -> Vec<thread::JoinHandle<()>> {
+    pub(crate) fn take_view_feedback_workers(&mut self) -> Vec<Resident> {
         self.view_feedback.stop.store(true, Ordering::Release);
         self.view_feedback.jobs.clear();
         std::mem::take(&mut self.view_feedback.workers)
@@ -1920,7 +1949,7 @@ impl Runtime {
     }
 }
 
-fn feedback_worker(context: RuntimeWorkerContext, stop: Arc<AtomicBool>) {
+fn feedback_worker(context: &RuntimeWorkerContext, stop: &AtomicBool) {
     loop {
         let Some(runtime) = context.runtime.upgrade() else {
             return;
@@ -1953,7 +1982,7 @@ fn feedback_worker(context: RuntimeWorkerContext, stop: Arc<AtomicBool>) {
                 }
             }
             Job::Send(job) => {
-                let outcome = run_send(&job, &context.runtime, &stop);
+                let outcome = run_send(&job, &context.runtime, stop);
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };

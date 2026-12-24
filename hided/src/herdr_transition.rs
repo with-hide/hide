@@ -280,8 +280,11 @@ pub(crate) fn cli_answer(
     let shown = core.herdr_import_shown()?;
     let action = shown
         .as_ref()
-        .filter(|shown| (shown.workspaces > 0 || shown.waiting > 0) && shown.stage != "moving")
-        .and_then(|shown| (shown.kind == "import").then_some("import"));
+        .filter(|shown| {
+            (shown.workspaces > 0 || shown.waiting > 0)
+                && shown.stage != hide_core::SaveImportStage::Moving
+        })
+        .and_then(|shown| (shown.kind == hide_core::SaveImportKind::Import).then_some("import"));
     let asked = match (yes, action) {
         (true, Some(action)) => {
             let event = json!({
@@ -356,6 +359,10 @@ mod tests {
     // its pane's id, the kept save is consumed, and a later start imports
     // nothing again while this machine's own save is still offered.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_device_s_asked_import_is_made_at_the_next_start_with_the_save_its_node_read() {
         let dir = tempfile::tempdir().unwrap();
         let (place, state) = place(dir.path());
@@ -398,6 +405,10 @@ mod tests {
     // keeps its conversations: the start imports them waiting, not opened
     // in two places.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_herdr_started_again_before_the_start_keeps_its_conversations_waiting() {
         let dir = tempfile::tempdir().unwrap();
         let (place, state) = place(dir.path());
@@ -424,6 +435,10 @@ mod tests {
     // B14, B16, D-8: a save Hide never used is only offered, to import; the
     // import asks for the move and the core's next start makes it.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the recorded saves name POSIX folders, which are not absolute on Windows"
+    )]
     fn a_save_hide_never_used_is_offered_and_its_import_moves_on_the_next_start() {
         let dir = tempfile::tempdir().unwrap();
         let (place, state) = place(dir.path());

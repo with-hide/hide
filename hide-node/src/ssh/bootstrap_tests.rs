@@ -461,6 +461,59 @@ fn a_packed_install_crosses_the_link_smaller_and_lands_whole() {
     }
 }
 
+/// A connection that notes how much each send carries and until when.
+struct Noted {
+    link: UnaskedStart,
+    sends: Vec<(usize, Instant)>,
+}
+
+impl Pipe for Noted {
+    fn send(&mut self, bytes: &[u8], until: Instant) -> Result<(), String> {
+        self.sends.push((bytes.len(), until));
+        self.link.send(bytes, until)
+    }
+
+    fn line(&mut self, until: Instant) -> Result<Vec<u8>, Stop> {
+        self.link.line(until)
+    }
+
+    fn bytes(&mut self, max: usize, until: Instant) -> Result<Vec<u8>, Stop> {
+        self.link.bytes(max, until)
+    }
+}
+
+/// A file larger than a slow link carries in the time one step has still
+/// arrives: it is sent in parts, and each part has that time anew.
+#[test]
+fn each_part_of_a_large_file_has_its_own_time_to_arrive() {
+    let helper = "h".repeat(3 * INSTALL_CHUNK + 1);
+    let device = Device::new();
+    let packages = device.packages(std::env::consts::OS, std::env::consts::ARCH, &helper);
+    let mut link = device.connect("");
+    let facts = probe(&mut link, soon()).unwrap();
+    let payload = packages.local(&facts.os, &facts.arch).unwrap();
+    let mut pipe = Noted {
+        link,
+        sends: Vec::new(),
+    };
+    let installed = install(&mut pipe, "~/.hide/helper", &facts.home, &payload, false).unwrap();
+    assert_eq!(
+        std::fs::read(&installed.helper_path).unwrap(),
+        helper.as_bytes()
+    );
+    let parts: Vec<Instant> = pipe
+        .sends
+        .iter()
+        .filter(|(size, _)| *size == INSTALL_CHUNK)
+        .map(|(_, until)| *until)
+        .collect();
+    assert_eq!(parts.len(), 3);
+    assert!(
+        parts.windows(2).all(|pair| pair[0] < pair[1]),
+        "the parts of one file share one deadline"
+    );
+}
+
 /// A packed file that does not unpack fails as one that did not arrive
 /// whole, and the script still read all of it: the next step answers.
 #[test]

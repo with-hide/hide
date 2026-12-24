@@ -134,6 +134,7 @@ export type CommandId =
   | "desk_terminal"
   | "keep_open"
   | "find_in_pane"
+  | "voice_input"
   | "save_file"
   | "move_to_trash"
   | "copy_path"
@@ -184,7 +185,7 @@ export type AreaCommandId = (typeof AREA_COMMANDS)[number];
  * a letter of their name (⇧⌘E Explorer, ⇧⌘G Changes), Alt+Shift with the same letter elsewhere
  * (PRD lane-two-columns D-08); the Project and Memory tools have no chord
  * until one is bound, because ⇧⌘L opens Memory without closing it
- * (`open_project_memory`) and ⇧⌘R the sidebar's PR list (`open_sidebar_prs`, B25).
+ * (`open_project_memory`) and ⇧⌘R Overview's PR tab (`open_sidebar_prs`, kept as the stored command id).
  */
 export type LaneToolCommandId = `toggle_lane_${RailItem}`;
 export const LANE_TOOL_COMMANDS: readonly LaneToolCommandId[] = RAIL_ITEMS.map((tool): LaneToolCommandId => `toggle_lane_${tool}`);
@@ -269,7 +270,7 @@ export type Command = {
 };
 
 /** Why a chord is not intercepted; the sheet and Settings word each in the operator's language. */
-export type Passthrough = "explorer" | "explorer_terminal_clears_line";
+export type Passthrough = "explorer" | "explorer_terminal_clears_line" | "message_box";
 
 export const REGISTRY: readonly Command[] = [
   { id: "new_tab", title: "New tab", group: "Tabs", browser: { code: "KeyT", alt: true }, electron: { code: "KeyT", meta: true }, moved: true },
@@ -286,8 +287,8 @@ export const REGISTRY: readonly Command[] = [
   { id: "previous_tab", title: "Previous tab", group: "Navigate", browser: null, electron: { code: "BracketLeft", meta: true, shift: true }, moved: false },
   { id: "recent_panel", title: "Next panel (all projects)", group: "Navigate", browser: null, electron: null, moved: false },
   { id: "previous_recent_panel", title: "Previous panel (all projects)", group: "Navigate", browser: null, electron: null, moved: false },
-  { id: "recent_project", title: "Next recent project", group: "Navigate", browser: { code: "Tab", alt: true }, electron: { code: "Tab", alt: true }, moved: false },
-  { id: "previous_recent_project", title: "Previous recent project", group: "Navigate", browser: { code: "Tab", alt: true, shift: true }, electron: { code: "Tab", alt: true, shift: true }, moved: false },
+  { id: "recent_project", title: "Next recent project or bot", group: "Navigate", browser: { code: "Tab", alt: true }, electron: { code: "Tab", alt: true }, moved: false },
+  { id: "previous_recent_project", title: "Previous recent project or bot", group: "Navigate", browser: { code: "Tab", alt: true, shift: true }, electron: { code: "Tab", alt: true, shift: true }, moved: false },
   ...NUMBERED_FAMILIES.flatMap(numberedEntries),
   { id: "search", title: "Search", group: "Navigate", browser: { code: "KeyK", meta: true }, electron: { code: "KeyK", meta: true }, moved: false },
   { id: "open_file", title: "Open file", group: "Navigate", browser: { code: "KeyP", meta: true }, electron: { code: "KeyP", meta: true }, moved: false },
@@ -310,6 +311,10 @@ export const REGISTRY: readonly Command[] = [
   { id: "open_sidebar_prs", title: "Open PR list", group: "Panels", browser: { code: "KeyR", alt: true, shift: true }, electron: { code: "KeyR", meta: true, shift: true }, moved: true },
   { id: "desk_terminal", title: "Conversation ⇄ terminal", group: "Navigate", browser: { code: "KeyJ", alt: true, shift: true }, electron: { code: "KeyJ", meta: true }, moved: true },
   { id: "find_in_pane", title: "Find in pane", group: "Panes", browser: { code: "KeyF", meta: true }, electron: { code: "KeyF", meta: true }, moved: false },
+  // Dictation in the message box that holds the keyboard (a bot room's, a thread's, Hide & Peek's): the box answers it,
+  // so a terminal keeps ⇧⌘S, and the window never runs it. Off macOS the rule makes it Alt+Shift+S, since Ctrl+Shift+S
+  // is Save file's there; no shell, agent CLI or Chrome keeps either.
+  { id: "voice_input", title: "Dictate", group: "Panes", browser: { code: "KeyS", meta: true, shift: true }, electron: { code: "KeyS", meta: true, shift: true }, moved: false, passthrough: "message_box" },
   { id: "save_file", title: "Save file", group: "Panes", browser: { code: "KeyS", meta: true }, electron: { code: "KeyS", meta: true }, moved: false },
   { id: "keep_open", title: "Keep open", group: "Panes", browser: { code: "KeyK", meta: true, shift: true }, electron: { code: "KeyK", meta: true, shift: true }, moved: false },
   { id: "split_right", title: "Split right", group: "Panes", browser: { code: "KeyD", meta: true }, electron: { code: "KeyD", meta: true }, moved: false },
@@ -396,7 +401,7 @@ export const PC_KEYS: Readonly<Partial<Record<CommandId, { chord?: Chord; browse
   move_to_trash: { chord: { code: "Delete" }, passthrough: "explorer" },
   // The rule would give Copy Relative Path the same Alt+Shift+C as Copy Path,
   // VS Code's own chord for it is a two-step sequence this registry cannot
-  // hold, and Alt+Shift+R opens the sidebar's PR list (PRD lane-two-columns B25), so
+  // hold, and Alt+Shift+R opens Overview's PR tab (command id `open_sidebar_prs`), so
   // it takes the free Alt+Shift+H.
   copy_relative_path: { chord: { code: "KeyH", alt: true, shift: true }, passthrough: "explorer" },
   // A terminal copies with Ctrl+Shift+C there, so Ctrl+C, X and V are free for the tree, as in every file manager.
@@ -559,6 +564,7 @@ export const EDITABLE_PANE_COMMANDS: readonly CommandId[] = [
   ...AREA_COMMANDS,
   "copy_path",
   "copy_relative_path",
+  "voice_input",
 ];
 
 /**
@@ -838,8 +844,8 @@ const RETIRED_KEYS: readonly string[] = ["toggle_sidebar_view", "project_home", 
 
 /**
  * Stored commands read as the command that took their place. The PRs tool
- * became the sidebar's PR list, and a chord the operator bound to it keeps
- * doing what it did, now there (PRD lane-two-columns B25). The new name, once
+ * became the PR list (now Overview's PR tab), and a chord the operator bound
+ * to it keeps doing what it did, via the stored `open_sidebar_prs` id. The new name, once
  * stored, wins over the old. `toggle_lane_memory` is a live command again,
  * so a chord stored under it toggles the Memory tool as it did before. The
  * Mission tool became the mission screen, and a chord bound to it opens that

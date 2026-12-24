@@ -7,8 +7,9 @@
 //! the orders for its seat and never waits on one, so a start, an end or a
 //! measure in one seat holds no other (D-06). What either learns reaches
 //! the runtime as a [`Report`] under a short lock. The worker ends every
-//! runner, and through it every process, on `Off`, when its channel closes
-//! (the runtime is gone) and with hided itself.
+//! runner, and through it every process, on `Off`. When the runtime is gone
+//! hided ends: each runner then ends a process at rest and leaves one at work
+//! in its room, for the hided that starts next (docs/adr/0073).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,10 +29,10 @@ use super::seat::{self, SeatOrder, SeatReport};
 use crate::desk::DeskPlatform;
 use crate::handle::ChangeNotifier;
 use crate::model::DeskAgentState;
+use crate::recover::Resident;
 
 pub(super) enum Order {
-    /// Look at every agent (its adapter, Node, its own CLI), install every
-    /// adapter not in place (D-80), and read the commands of each agent in
+    /// Look at every agent (its adapter, Node, its own CLI), and read the commands of each agent in
     /// place and switched on in Settings › Agents (`on`) whose list is not
     /// read yet or is stale against its last read ahead (`marks`,
     /// [`super::lists`]).
@@ -158,6 +159,8 @@ impl Reporter {
 
 pub(super) struct Handle {
     pub orders: Sender<Order>,
+    /// Closed once the worker and its runners have ended.
+    pub ended: Option<Receiver<()>>,
 }
 
 impl Drop for Handle {
@@ -168,15 +171,27 @@ impl Drop for Handle {
     }
 }
 
+/// What an earlier hided left, as this one's start found it.
+pub(super) struct Left {
+    /// The highest grant one of its agents acts under.
+    pub grant: u64,
+    /// The rooms taken over: every other one is ended. None while it is not
+    /// known whose turns go on, which ends no room.
+    pub taken: Option<Vec<String>>,
+}
+
 /// Starts the worker. It ends when every [`Handle`] is dropped.
 pub(super) fn start(
     platform: Arc<dyn DeskPlatform>,
     runtime: Weak<Mutex<Runtime>>,
     notifier: ChangeNotifier,
     tags: Arc<AtomicU64>,
+    mut left: Left,
 ) -> std::io::Result<Handle> {
     let (orders, received) = mpsc::channel();
-    let worker = Worker {
+    let (running, ended) = mpsc::channel::<()>();
+    let mut worker = Worker {
+        ended: false,
         platform,
         reporter: Reporter { runtime, notifier },
         orders: orders.clone(),
@@ -186,13 +201,21 @@ pub(super) fn start(
         lists: None,
         open: Arc::new(Mutex::new(BTreeMap::new())),
         runners: Vec::new(),
-        grants: Arc::new(AtomicU64::new(0)),
+        grants: Arc::new(AtomicU64::new(left.grant)),
         tags,
     };
-    std::thread::Builder::new()
-        .name("hide-core-desk".into())
-        .spawn(move || worker.run(received))?;
-    Ok(Handle { orders })
+    Resident::spawn("hide-core-desk", move || {
+        let _running = &running;
+        // Once: a run after a panic would end the rooms started since.
+        if let Some(taken) = left.taken.take() {
+            worker.end_left(&taken);
+        }
+        worker.run(&received);
+    })?;
+    Ok(Handle {
+        orders,
+        ended: Some(ended),
+    })
 }
 
 /// The agent each seat with an open session runs, by seat: the list reader
@@ -200,6 +223,8 @@ pub(super) fn start(
 pub(super) type OpenSessions = Arc<Mutex<BTreeMap<usize, AdapterId>>>;
 
 struct Worker {
+    /// Its last order came: a run after a panic takes no other.
+    ended: bool,
     platform: Arc<dyn DeskPlatform>,
     reporter: Reporter,
     /// The worker's own sender, for installs and the list reader.
@@ -221,8 +246,9 @@ struct Worker {
     /// ended it) and waits for the seat's next thread.
     runners: Vec<Option<seat::Runner>>,
     /// The number the next process start's identity takes
-    /// (`hide:desk:<grant>`): only grows, never reused, in memory, since a
-    /// hided start starts every process again (D-06).
+    /// (`hide:desk:<grant>`): only grows, never reused while a process acts
+    /// under one, so it starts past those of the rooms an earlier hided left
+    /// (D-06).
     grants: Arc<AtomicU64>,
     /// Desk's turn tags, shared with the runtime, which each runner takes
     /// one of for a turn its agent starts on its own.
@@ -230,16 +256,64 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self, received: Receiver<Order>) {
-        while let Ok(order) = received.recv() {
+    fn run(&mut self, received: &Receiver<Order>) {
+        while !self.ended
+            && let Ok(order) = received.recv()
+        {
             if matches!(order, Order::Shutdown) || self.reporter.gone() {
-                break;
+                self.ended = true;
+            } else {
+                self.handle(order);
             }
-            self.handle(order);
         }
         self.stop.store(true, Ordering::SeqCst);
         self.lists = None;
-        self.end_runners();
+        // hided ends, or another run of the worker takes no order.
+        for runner in self.runners.iter().flatten() {
+            runner.leave();
+        }
+        self.runners.clear();
+    }
+
+    /// Ends every room an earlier hided left that is not among `taken`: its
+    /// bot rests, its thread is gone, or it is over. They are found before
+    /// anything starts here, and ended on a thread of their own, since a
+    /// process that does not end at once holds up no other thread's start; the
+    /// next start of the same thread's waits for its own.
+    fn end_left(&self, taken: &[String]) {
+        let left = self.platform.house().and_then(|house| {
+            let found = house.rooms.find()?;
+            Ok((house.rooms, found))
+        });
+        let started = left.and_then(|(rooms, mut found)| {
+            found.retain(|found| !taken.contains(&found.record.room));
+            if found.is_empty() {
+                return Ok(());
+            }
+            std::thread::Builder::new()
+                .name("hide-core-desk-rooms".into())
+                .spawn(move || {
+                    for found in found {
+                        if let Err(error) = rooms.end(&found.record.room) {
+                            crate::diagnostic!(json!({
+                                "component": "desk",
+                                "kind": "desk.end_unconfirmed",
+                                "room": found.record.room,
+                                "error": error,
+                            }));
+                        }
+                    }
+                })
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        });
+        if let Err(error) = started {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.rooms_unended",
+                "error": error,
+            }));
+        }
     }
 
     fn handle(&mut self, order: Order) {
@@ -316,7 +390,10 @@ impl Worker {
         }
         if self.runners[seat].is_none() {
             // An order for a seat with no process asks nothing of it.
-            if !matches!(order, SeatOrder::Send(_) | SeatOrder::Open(_)) {
+            if !matches!(
+                order,
+                SeatOrder::Send(_) | SeatOrder::Open(_) | SeatOrder::TakeOver(_)
+            ) {
                 return;
             }
             match seat::Runner::start(
@@ -344,8 +421,8 @@ impl Worker {
     }
 
     /// Seat `seat` has no runner to take `order`: a `Send`'s turn ends as
-    /// one whose process did not start, and an `Open` as an open that
-    /// failed.
+    /// one whose process did not start, an `Open` as an open that failed, and
+    /// a process taken over ends as one that was lost.
     fn runner_failed(&self, seat: usize, order: SeatOrder, error: &str) {
         crate::diagnostic!(json!({
             "component": "desk",
@@ -356,6 +433,15 @@ impl Worker {
         let (adapter, turn) = match order {
             SeatOrder::Send(send) => (send.adapter, send.tag),
             SeatOrder::Open(open) => (open.adapter, open.tag),
+            SeatOrder::TakeOver(over) => {
+                if let Ok(house) = self.platform.house() {
+                    let _ = house.rooms.end(&over.taken.joined.record.room);
+                }
+                let grant = over.taken.note.grant;
+                let heard = super::take_over::Heard::Lost { got: true };
+                self.report(Report::Seat(seat, SeatReport::Before { grant, heard }));
+                return;
+            }
             _ => return,
         };
         self.report(Report::Seat(
@@ -386,7 +472,7 @@ impl Worker {
         }
         if self.lists.is_none() {
             let started = super::lists::Reader::start(
-                self.platform.places(),
+                Arc::clone(&self.platform),
                 self.orders.clone(),
                 Arc::clone(&self.open),
             );
@@ -470,9 +556,9 @@ impl Worker {
         self.reporter.report(report);
     }
 
-    /// Looks at every agent and installs each adapter that is not in
-    /// place, all at once (D-80): an agent is never left waiting for its
-    /// adapter until it is chosen.
+    /// Looks at every agent, and removes the installs other builds left
+    /// unused. It installs nothing: a turn that waits for an adapter not in
+    /// place fetches it (`desk_dispatch`).
     fn check(
         &mut self,
         marks: crate::agent_commands::ReadMarks,
@@ -505,6 +591,7 @@ impl Worker {
             .map(|(adapter, _, _)| *adapter)
             .collect();
         self.report(Report::Availability(states));
+        self.sweep(&places.adapters);
         // Every look replaces what the reader reads, so an agent switched
         // off since leaves it.
         self.read_ahead(super::lists::Wanted::Look {
@@ -514,6 +601,27 @@ impl Worker {
             signed_out,
             retry,
         });
+    }
+
+    /// Off this thread, which starts turns: an install is thousands of files.
+    fn sweep(&self, root: &std::path::Path) {
+        let now = std::time::SystemTime::now();
+        let unused: Vec<_> = AdapterId::all()
+            .flat_map(|adapter| install::unused(root, adapter, now))
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-desk-sweep".into())
+            .spawn(move || unused.iter().for_each(|dir| install::remove(dir)));
+        if let Err(error) = spawned {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.sweep_failed",
+                "error": error.to_string(),
+            }));
+        }
     }
 
     fn install(&mut self, adapter: AdapterId, asked: bool) {
@@ -692,6 +800,7 @@ mod tests {
         let (orders, _) = mpsc::channel();
         let platform: Arc<dyn DeskPlatform> = Arc::new(seat::tests::NoCapability);
         let mut worker = Worker {
+            ended: false,
             platform: Arc::clone(&platform),
             reporter: Reporter::for_test(&runtime),
             orders,
@@ -705,9 +814,8 @@ mod tests {
             tags: Arc::new(AtomicU64::new(0)),
         };
         let (zero, zero_process, zero_open) =
-            seat::tests::idle_runner(&runtime, root.path(), 0, tag, Arc::clone(&platform));
-        let (one, one_process, _) =
-            seat::tests::idle_runner(&runtime, root.path(), 1, tag, platform);
+            seat::tests::idle_runner(&runtime, 0, tag, Arc::clone(&platform));
+        let (one, one_process, _) = seat::tests::idle_runner(&runtime, 1, tag, platform);
         worker.runners = vec![Some(zero), Some(one)];
         let runners = |worker: &Worker| worker.runners.iter().flatten().count();
 
@@ -728,13 +836,13 @@ mod tests {
         ended
             .recv_timeout(std::time::Duration::from_secs(60))
             .expect("seat 1's runner ended while seat 0's end waited");
-        assert!(seat::tests::gone(one_process));
-        assert!(!seat::tests::gone(zero_process));
+        assert!(one_process.ended());
+        assert!(!zero_process.ended());
         drop(held);
 
         worker.handle(Order::Off);
         assert_eq!(runners(&worker), 0);
-        assert!(seat::tests::gone(zero_process));
+        assert!(zero_process.ended());
     }
 
     fn looked(

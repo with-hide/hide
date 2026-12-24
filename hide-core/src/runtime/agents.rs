@@ -1,4 +1,5 @@
 use super::*;
+use crate::recover::{Resident, lock};
 
 /// The agents phones may have open at once: hided serves at most four phones
 /// with two sockets each, so a longer list is not one hided sends.
@@ -157,7 +158,7 @@ impl Runtime {
                 // and runs, so the shell can ask for it where the files are
                 // (PRD S5.5 B50).
                 let host = self.host_snapshot(&target_id);
-                if host.state == "not_allowed" {
+                if host.state == crate::model::DeviceHostState::NotAllowed {
                     let helper_root = host.helper_root.unwrap_or_else(|| self.host_helper_root());
                     let cli_dir = host.cli_dir.unwrap_or_default();
                     let files = &mut self.snapshot.status.remote[status_index].files;
@@ -205,15 +206,12 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_remote_file_list_result(
-                        &worker_target_id,
-                        &worker_root_path,
-                        generation,
-                        result,
-                    ),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_remote_file_list_result(
+                    &worker_target_id,
+                    &worker_root_path,
+                    generation,
+                    result,
+                );
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1205,12 +1203,8 @@ impl Runtime {
 
     pub(crate) fn usage_activity(&self) -> crate::usage::UsageActivity {
         crate::usage::UsageActivity {
-            // Background Memory analysis reads the weekly figure with no
-            // window attached (D-10 b).
-            window_visible: self.usage_window_visible
-                || self.memory_reads_usage()
-                || self.limit_reads_usage(),
-            shown: self.usage_window_visible,
+            window_visible: self.usage_window_visible || self.reads_usage_headless(),
+            shown: self.usage_window_visible || self.usage_phone_shown,
             popover_open_generation: self.usage_popover_open_generation,
             hidden: self.snapshot.ui_state.usage.hidden.clone(),
             required: if self.memory_reads_usage() || self.limit_reads_usage() {
@@ -3514,6 +3508,7 @@ impl Runtime {
         let Some(context) = self.worker_context.clone() else {
             // Standalone runtimes have no shared mutex or worker context.
             let state = self.ui_state_to_save();
+            let after = std::mem::take(&mut self.after_state_save);
             let naming_round = self.device_naming_round;
             let result = persistence::save(
                 &self.state_path,
@@ -3525,6 +3520,7 @@ impl Runtime {
                     .collect(),
             );
             self.acknowledge_session_save(&state, result.is_ok());
+            self.run_after_save(after, result.is_ok());
             self.ingest_dormant_saved(&state.agent_sleep, result.is_ok());
             self.ingest_archive_saved(&state.session_archive, result.is_ok());
             self.acknowledge_project_settings_save(&state, result.is_ok());
@@ -3538,97 +3534,99 @@ impl Runtime {
             return Ok(());
         }
         self.state_save_active = true;
-        match thread::Builder::new()
-            .name("hide-state-save".into())
-            .spawn(move || {
-                let Some(runtime) = context.runtime.upgrade() else {
-                    return;
-                };
-                loop {
-                    let (path, state, naming_round, sizes) = {
-                        let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
-                        if !guard.state_save_pending {
-                            guard.state_save_active = false;
-                            return;
-                        }
-                        guard.state_save_pending = false;
-                        // The naming round is taken with the state it saves.
-                        (
-                            guard.state_path.clone(),
-                            guard.ui_state_to_save(),
-                            guard.device_naming_round,
-                            guard
-                                .terminal_sizes
-                                .iter()
-                                .map(|(id, size)| (id.clone(), *size))
-                                .collect(),
-                        )
-                    };
-                    // The existing save function serializes and writes outside the
-                    // runtime mutex. One pending flag coalesces newer UI state.
-                    let result = persistence::save(&path, &state, &sizes);
-                    let changed = {
-                        let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
-                        let resolution = state.resolved_sessions.iter().any(|(pane, record)| {
-                            guard.pending_session_resolutions.get(pane) == Some(record)
-                        });
-                        let resolving = resolution
-                            || guard.pending_revisit.iter().any(|(pane, pending)| {
-                                state.revisit_sessions.get(pane) == pending.as_ref()
-                            });
-                        let resolved_changed =
-                            guard.acknowledge_session_save(&state, result.is_ok());
-                        let archive_changed =
-                            guard.ingest_archive_saved(&state.session_archive, result.is_ok());
-                        let dormant_changed = guard
-                            .ingest_dormant_saved(&state.agent_sleep, result.is_ok())
-                            | archive_changed;
-                        let settings_changed =
-                            guard.acknowledge_project_settings_save(&state, result.is_ok());
-                        let naming_changed =
-                            guard.acknowledge_device_naming(&state, naming_round, result.is_ok())
-                                | guard.acknowledge_device_switch(&state, result.is_ok());
-                        guard.acknowledge_home_rename(&state, result.is_ok());
-                        if let Err(message) = &result {
-                            if settings_changed {
-                                guard.push_diagnostic(
-                                    "project_settings.save_failed",
-                                    message.clone(),
-                                );
-                            } else if resolving && !dormant_changed {
-                                guard.push_diagnostic(
-                                    if resolution {
-                                        "session.resolve.save_failed"
-                                    } else {
-                                        "revisit.save_failed"
-                                    },
-                                    message.clone(),
-                                );
-                            } else if archive_changed {
-                                // The archive said what the failed save left
-                                // closed and open; that notice stays.
-                                guard.push_diagnostic("ui_state.save_failed", message.clone());
-                            } else {
-                                guard.set_error("ui_state.save_failed", message.clone(), true);
-                            }
-                        }
-                        resolved_changed
-                            || dormant_changed
-                            || settings_changed
-                            || naming_changed
-                            || result.is_err()
-                    };
-                    if changed {
-                        context.notifier.notify();
+        match Resident::spawn("hide-state-save", move || {
+            let Some(runtime) = context.runtime.upgrade() else {
+                return;
+            };
+            loop {
+                let (path, state, after, naming_round, sizes) = {
+                    let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    if !guard.state_save_pending {
+                        guard.state_save_active = false;
+                        return;
                     }
+                    guard.state_save_pending = false;
+                    // The naming round and the work that waits for this
+                    // save are taken with the state it saves.
+                    (
+                        guard.state_path.clone(),
+                        guard.ui_state_to_save(),
+                        std::mem::take(&mut guard.after_state_save),
+                        guard.device_naming_round,
+                        guard
+                            .terminal_sizes
+                            .iter()
+                            .map(|(id, size)| (id.clone(), *size))
+                            .collect(),
+                    )
+                };
+                // The existing save function serializes and writes outside the
+                // runtime mutex. One pending flag coalesces newer UI state.
+                // A save that panics failed like any other, so what waits
+                // for it is told.
+                let result = crate::recover::caught(|| persistence::save(&path, &state, &sizes))
+                    .unwrap_or_else(|_| Err("UI state save panicked".to_owned()));
+                let changed = {
+                    let mut guard = runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    let resolution = state.resolved_sessions.iter().any(|(pane, record)| {
+                        guard.pending_session_resolutions.get(pane) == Some(record)
+                    });
+                    let resolving = resolution
+                        || guard.pending_revisit.iter().any(|(pane, pending)| {
+                            state.revisit_sessions.get(pane) == pending.as_ref()
+                        });
+                    let resolved_changed = guard.acknowledge_session_save(&state, result.is_ok());
+                    guard.run_after_save(after, result.is_ok());
+                    let archive_changed =
+                        guard.ingest_archive_saved(&state.session_archive, result.is_ok());
+                    let dormant_changed = guard
+                        .ingest_dormant_saved(&state.agent_sleep, result.is_ok())
+                        | archive_changed;
+                    let settings_changed =
+                        guard.acknowledge_project_settings_save(&state, result.is_ok());
+                    let naming_changed =
+                        guard.acknowledge_device_naming(&state, naming_round, result.is_ok())
+                            | guard.acknowledge_device_switch(&state, result.is_ok());
+                    guard.acknowledge_home_rename(&state, result.is_ok());
+                    if let Err(message) = &result {
+                        if settings_changed {
+                            guard.push_diagnostic("project_settings.save_failed", message.clone());
+                        } else if resolving && !dormant_changed {
+                            guard.push_diagnostic(
+                                if resolution {
+                                    "session.resolve.save_failed"
+                                } else {
+                                    "revisit.save_failed"
+                                },
+                                message.clone(),
+                            );
+                        } else if archive_changed {
+                            // The archive said what the failed save left
+                            // closed and open; that notice stays.
+                            guard.push_diagnostic("ui_state.save_failed", message.clone());
+                        } else {
+                            guard.set_error("ui_state.save_failed", message.clone(), true);
+                        }
+                    }
+                    resolved_changed
+                        || dormant_changed
+                        || settings_changed
+                        || naming_changed
+                        || result.is_err()
+                };
+                if changed {
+                    context.notifier.notify();
                 }
-            }) {
+            }
+        }) {
             Ok(worker) => {
                 self.state_save_worker = Some(worker);
                 Ok(())
             }
             Err(error) => {
                 self.state_save_active = false;
+                let after = std::mem::take(&mut self.after_state_save);
+                self.run_after_save(after, false);
                 Err(format!("UI state save worker could not start: {error}"))
             }
         }
@@ -3641,6 +3639,35 @@ impl Runtime {
         self.refresh_guardrail_policies();
         if let Err(message) = self.write_ui_state() {
             self.set_error("ui_state.save_failed", message, true);
+        }
+    }
+
+    /// Saves the state and runs `work` once the disk holds it as it is now,
+    /// or once that save failed, which `work` is told. It is the one way to
+    /// end a program only after what brings it back is on disk: the engine
+    /// forgets an ended program in a file and on a thread of its own, so a
+    /// daemon that dies between the two writes finds it in neither. `work`
+    /// runs under the runtime lock, as every answer of a save does.
+    pub(super) fn after_saved(&mut self, work: impl FnOnce(&mut Self, bool) + Send + 'static) {
+        self.after_state_save.push(Box::new(work));
+        self.persist_ui_state();
+    }
+
+    /// [`Self::after_saved`] for a worker, which waits for the answer off the
+    /// lock and for at most `latest_file::DISK_WAIT`: whether the disk holds
+    /// the state as it is now.
+    pub(crate) fn state_saved(&mut self) -> std::sync::mpsc::Receiver<bool> {
+        let (answer, saved) = std::sync::mpsc::channel();
+        self.after_saved(move |_, on_disk| {
+            // The worker may have stopped waiting.
+            let _ = answer.send(on_disk);
+        });
+        saved
+    }
+
+    fn run_after_save(&mut self, after: Vec<super::AfterStateSave>, saved: bool) {
+        for work in after {
+            work(self, saved);
         }
     }
 
@@ -3755,6 +3782,7 @@ impl Runtime {
                 (Some(tab_id), Some(path), Some(workspace_id)) => {
                     self.draw_created_tab(super::drawn_ahead::ProvisionalTab {
                         workspace_id: Some(workspace_id),
+                        opened: None,
                         tab_id: tab_id.to_owned(),
                         pane_id: pane_id.to_owned(),
                         cwd: path.to_owned(),
@@ -3932,6 +3960,9 @@ impl Runtime {
         elapsed_ms: u128,
     ) -> bool {
         let pending = self.forks_in_flight.remove(parent_pane_id);
+        // If `link_fork` could not reserve a fork wait (e.g. wait cap full),
+        // the pane is now an ordinary observed agent and can register as a root.
+        self.observe_unregistered_agents();
         let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
         // Either outcome leaves the process, because a fork that produced no
         // pane and no message is the report the operator brought: a modal
@@ -5067,6 +5098,7 @@ fn kept_lists(
         read.models = old.models.clone();
         read.model_labels = old.model_labels.clone();
         read.model_runs = old.model_runs.clone();
+        read.cli_default_model = old.cli_default_model.clone();
         read.models_fixed = old.models_fixed;
         read.models_unavailable_reason = old.models_unavailable_reason.clone();
         if read.profile_models.is_empty() {

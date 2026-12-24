@@ -14,7 +14,8 @@
 // Where each file lies is remembered on this computer alone, in the app's
 // data folder, readable by its user only (`outsideFilesPath`), so the tabs
 // outlive a restart of the app asleep; nothing of it reaches the core, the
-// log, a phone or another computer.
+// log, a phone or another computer. hided keeps the place of a file an agent
+// opened itself, for those (`hided/src/outside_files.rs`).
 //
 // The shell names the grants its tabs use on every sync, and one no tab names
 // is forgotten, so closing a tab ends what it may read (B14). A reload of the
@@ -35,6 +36,7 @@ import { constants, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { executableHeader } from "./localPath";
+import kinds from "../../../contracts/outside-kinds.json";
 import { HTML_EXTENSIONS } from "../../../web/src/address";
 import type { ExternalGrant, ExternalKind, ExternalRead } from "../../../web/src/host";
 import type { LogFields } from "./log";
@@ -92,23 +94,24 @@ export const WAKE_JUDGE_MS = 10_000;
  * one whose open never reached the core is let go after this.
  */
 export const UNNAMED_GRANT_GRACE_MS = 10_000;
-/** The largest file a viewer is handed, as `MAX_FILE_BYTES` caps a checkout file's bytes. */
-export const MAX_EXTERNAL_BYTES = 256 * 1024 * 1024;
+/** The largest file a viewer is handed, as `MAX_FILE_BYTES` caps a checkout file's bytes; hided's judgement reads the same table. */
+const MAX_EXTERNAL_BYTES = kinds.max_file_bytes;
 /** The largest text a tab holds, as `MAX_EDITABLE_BYTES` caps a checkout document; past it the tab is preview-only. */
 export const MAX_EXTERNAL_TEXT_BYTES = 16 * 1024 * 1024;
 /** How much of a file is read to tell a program, a PDF and text apart. */
 const HEAD_BYTES = 8192;
 
 
+// The extensions are `contracts/outside-kinds.json`'s, which hided reads too, as it judges a file with no window open.
 /** The image kinds a checkout file opens as (`hide-host/src/document.rs`); the extension decides. */
-const IMAGES = new Set(["png", "jpg", "jpeg", "gif", "webp", "tiff", "heic", "avif"]);
+const IMAGES = new Set(kinds.image);
 /** The videos the View plays (`web/src/viewers/video.ts`). */
-const VIDEOS = new Set(["mp4", "m4v", "webm", "mov"]);
+const VIDEOS = new Set(kinds.video);
 const HTML = new Set(HTML_EXTENSIONS);
 /** Audio has no player in the View (D-10). */
-const AUDIO = new Set(["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "ogg", "oga", "opus", "wma"]);
+const AUDIO = new Set(kinds.audio);
 /** Installers and packages a handler would install or run; revealed on every system. */
-const INSTALLERS = new Set(["pkg", "mpkg", "dmg", "app", "msi", "msix", "appx", "exe", "bat", "cmd", "com", "scr", "deb", "rpm", "appimage", "snap", "flatpak", "apk", "ipa", "jar"]);
+const INSTALLERS = new Set(kinds.installer);
 
 const PDF_SIGNATURE = "%PDF-";
 
@@ -154,20 +157,25 @@ export async function externalRoute(real: string, source: boolean): Promise<Exte
   }
   if (stat.isDirectory()) return { action: "system", reason: "folder" };
   if (!stat.isFile()) return { action: "system", reason: "special" };
-  if (stat.size > MAX_EXTERNAL_BYTES) return { action: "system", reason: "size" };
   let head: Uint8Array;
   try {
     head = await readHead(real);
   } catch {
     return { action: "grant", kind: byExtension(ext, source) };
   }
+  return contentRoute(ext, head, stat.size, source);
+}
+
+/** The route the first bytes of a file with extension `ext` decide, `size` being the whole file's. */
+function contentRoute(ext: string, head: Uint8Array, size: number, source: boolean): ExternalRoute {
+  if (size > MAX_EXTERNAL_BYTES) return { action: "system", reason: "size" };
   // A script's `#!` is text to read; a compiled program is not.
   if (executableHeader(head) && !(head[0] === 0x23 && head[1] === 0x21)) return { action: "reveal", reason: "program" };
   if (HTML.has(ext)) return { action: "grant", kind: source ? "text" : "html" };
   if (IMAGES.has(ext)) return { action: "grant", kind: "image" };
   if (new TextDecoder().decode(head.subarray(0, PDF_SIGNATURE.length)) === PDF_SIGNATURE) return { action: "grant", kind: "pdf" };
   if (VIDEOS.has(ext)) return { action: "grant", kind: "video" };
-  if (looksLikeText(head, stat.size <= head.length)) return { action: "grant", kind: "text" };
+  if (looksLikeText(head, size <= head.length)) return { action: "grant", kind: "text" };
   return { action: "system", reason: "binary" };
 }
 
@@ -288,22 +296,36 @@ const MAX_PATH_CHARS = 4096;
 
 type StoredFile = { id: string; kind: ExternalKind; path: string; seen: number };
 
+/** A file by its grant as the store or hided names it, `native` spelling its path this system's way, or null for one of another shape. */
+function storedFile(entry: unknown, native: (path: string) => string | null = (path) => path): StoredFile | null {
+  if (typeof entry !== "object" || entry === null) return null;
+  const { id, kind, path: named, seen } = entry as Record<string, unknown>;
+  if (typeof id !== "string" || !/^[0-9a-f]{32}$/u.test(id)) return null;
+  if (typeof kind !== "string" || !KINDS.has(kind as ExternalKind)) return null;
+  if (typeof named !== "string" || named.length > MAX_PATH_CHARS || named.includes("\0")) return null;
+  const real = native(named);
+  if (real === null || !path.isAbsolute(real)) return null;
+  if (typeof seen !== "number" || !Number.isFinite(seen)) return null;
+  return { id, kind: kind as ExternalKind, path: real, seen };
+}
+
 /** The files a store holds, every one checked; null when the store is not one this app wrote. */
 export function parseRemembered(value: unknown): { files: StoredFile[]; skipped: number } | null {
   if (typeof value !== "object" || value === null) return null;
   const { version, files } = value as Record<string, unknown>;
   if (version !== STORE_VERSION || !Array.isArray(files)) return null;
-  const kept: StoredFile[] = [];
-  for (const entry of files) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const { id, kind, path: real, seen } = entry as Record<string, unknown>;
-    if (typeof id !== "string" || !/^[0-9a-f]{32}$/u.test(id)) continue;
-    if (typeof kind !== "string" || !KINDS.has(kind as ExternalKind)) continue;
-    if (typeof real !== "string" || real.length > MAX_PATH_CHARS || real.includes("\0") || !path.isAbsolute(real)) continue;
-    if (typeof seen !== "number" || !Number.isFinite(seen)) continue;
-    kept.push({ id, kind: kind as ExternalKind, path: real, seen });
-  }
+  const kept = files.map((entry) => storedFile(entry)).filter((entry) => entry !== null);
   return { files: kept, skipped: files.length - kept.length };
+}
+
+/**
+ * The outside files hided holds, from its answer to this window's
+ * registration (`register_browser_control` in `hided/src/server.rs`), their
+ * wire paths spelled by `native`; none from a daemon that answers nothing.
+ */
+export function parseHandedOver(value: unknown, native: (wire: string) => string | null): StoredFile[] {
+  const files = typeof value === "object" && value !== null ? (value as Record<string, unknown>).outside_files : undefined;
+  return Array.isArray(files) ? files.map((entry) => storedFile(entry, native)).filter((entry) => entry !== null) : [];
 }
 
 export class ExternalFiles {
@@ -327,6 +349,24 @@ export class ExternalFiles {
     private readonly now: () => number = Date.now,
   ) {
     this.load();
+  }
+
+  /**
+   * Takes over the files hided holds that this window does not remember: the
+   * ones it granted while no window was open, whose tabs stand in the core
+   * already, and an agent's whose remembering was lost. Each is asleep until
+   * its tab is shown, which judges it as any wake does. One whose open was
+   * still under way may be named by no sync yet, so each has the grace of a
+   * grant just handed out, and is known to have a tab: only a sync past that
+   * grace which leaves it out lets go of it.
+   */
+  adopt(files: readonly StoredFile[]): void {
+    const unknown = files.filter((file) => !this.files.has(file.id));
+    if (unknown.length === 0) return;
+    this.rememberAsleep(unknown, this.now());
+    this.forgetPastCap();
+    this.remember();
+    this.log("external.adopted", { files: unknown.length });
   }
 
   /** Who destroys a page and clears its session when a file is let go: the browser displays. */
@@ -580,13 +620,14 @@ export class ExternalFiles {
   /**
    * The first `limit` bytes of the file, or with `file` (a relative name with
    * `/` between its parts) of a file in its folder that its page names, and
-   * the file's whole size: a read another computer's screen or a phone makes
-   * when it shows the agent's View, made now each time, so nothing is copied
-   * or kept (`hided/src/mobile/looks.rs`). It wakes the file as showing its
+   * the file's whole size: a read hided asks for another computer's screen or a
+   * phone when macOS keeps the file from hided itself, made now each time, so
+   * nothing is copied or kept (`hided/src/outside_files.rs`). It wakes the file as showing its
    * tab here does. A folder file is only an HTML file's, reached by the rule
    * its desktop page's files are (`within`, links resolved); the file itself
    * must still be its own physical spelling, so one swapped for a link is
-   * refused.
+   * refused, and what was read must still be what its viewer shows
+   * (`changed`).
    *
    * The host is not sandboxed on macOS (no app-sandbox entitlement, so no
    * security-scoped bookmark), and reading a remembered path needs nothing
@@ -605,10 +646,18 @@ export class ExternalFiles {
       if (reached === null) return { failure: "outside_folder" };
       target = reached;
     }
-    const read = await this.readFile(held, target, (stat) => Math.min(stat.size, limit));
+    const read = await this.readFile(held, target, (stat) => Math.min(stat.size, Math.max(limit, HEAD_BYTES)));
     if (!this.stillAwake(held, awake)) return { failure: "grant_gone" };
-    if ("total" in read) return read;
-    return "failure" in read ? read : { failure: "read_failed" };
+    if (!("total" in read)) return "failure" in read ? read : { failure: "read_failed" };
+    // An awake file may have turned into something its viewer does not show since it woke: what is judged is what was read.
+    if (file === null) {
+      const route = contentRoute(extension(held.real), read.bytes.subarray(0, HEAD_BYTES), read.total, held.kind !== "html");
+      if (route.action !== "grant" || route.kind !== held.kind) {
+        this.log("external.read_failed", { grant: held.id, kind: held.kind, reason: "changed" });
+        return { failure: "changed" };
+      }
+    }
+    return { bytes: read.bytes.subarray(0, limit), total: read.total };
   }
 
   /**
@@ -691,11 +740,19 @@ export class ExternalFiles {
       return;
     }
     const files = parsed.files.sort((a, b) => b.seen - a.seen).slice(0, MAX_REMEMBERED_FILES);
-    for (const { id, kind, path: real, seen } of files) {
-      // Not handed out now, so the first sync that names the core's tabs forgets one no tab stands on.
-      this.files.set(id, { id, name: path.basename(real), kind, real, folder: path.dirname(real), seen, named: true, known: true, at: 0, awake: null });
-    }
+    this.rememberAsleep(files, null);
     this.log("external.remembered", { files: this.files.size, skipped: parsed.skipped + parsed.files.length - files.length });
+  }
+
+  /**
+   * Remembers `files` asleep: handed out at `at`, or with none not handed out
+   * now, so the first sync that names the core's tabs forgets one no tab
+   * stands on.
+   */
+  private rememberAsleep(files: readonly StoredFile[], at: number | null): void {
+    for (const { id, kind, path: real, seen } of files) {
+      this.files.set(id, { id, name: path.basename(real), kind, real, folder: path.dirname(real), seen, named: at === null, known: true, at: at ?? 0, awake: null });
+    }
   }
 
   /** Writes the remembered files once the changes of the next moment are in. */

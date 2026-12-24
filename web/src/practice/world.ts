@@ -2,15 +2,12 @@
 // events it answers, applied here the way the core would apply them. Nothing
 // leaves the page: no daemon, no engine, no agent.
 
-import type { AccessCall } from "../accessCall";
 import type { AutomationCall, CallAnswer } from "../automationCall";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { NodeUsage } from "../generated/hided-ws";
 import type { PhoneAsk } from "../mobile/protocol";
-import type { SentAttachment } from "../deskComposer";
-import type { DrawnFile, FileNotice } from "../mobile/uploads";
 import type { Notice } from "../notices";
-import type { AccessSection, AgentRow, AutomationsSection, ChangesSnapshot, DeskJobsSection, DeskMentions, DeskSection, DeskThreadsSection, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
+import type { AgentRow, AutomationsSection, ChangesSnapshot, DeskJobsSection, DeskMentions, DeskSection, DeskThreadsSection, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
 import type { PairingResult, PairingView } from "../pairing";
 import type { DirectoryList, Documents, FileIndexResult } from "../store";
 
@@ -37,18 +34,14 @@ export const PRACTICE_OUTSIDE = "practice_outside";
  * editor tabs and their documents, ⌘K's session search, the record and link
  * record a desk's card tab shows, the Explorer's folder listings (keyed by
  * folder path) and the checkout's Git changes, and the Memory tool's Project
- * with the Hide AI tool's 제안 section it is drawn under, a bot overview's
- * connections and codes, and hided's `pairing` frame with its answer to
- * the last `pairing_*` press (a world without one has nothing under way).
+ * with the Hide AI tool's 제안 section it is drawn under, and hided's
+ * `pairing` frame with its answer to the last `pairing_*` press (a world
+ * without one has nothing under way).
  */
 export type WorldFrames = {
-  sessionThread?: import("../snapshot").SessionThreadSection | null;
-  sessionThreadHistory?: import("../snapshot").SessionThreadHistorySection | null;
-  threadInputResult?: import("../snapshot").SessionThreadSection["input"];
   fileIndex?: FileIndexResult | null; editor?: EditorSnapshot | null; documents?: Documents;
   sessionWorkSearch?: SessionWorkSearch | null; sessionRecord?: SessionRecordSection | null; linkPanel?: LinkPanel | null;
   listings?: Record<string, DirectoryList>; changes?: ChangesSnapshot | null; memory?: MemorySection | null; suggestions?: SuggestionsSection | null;
-  access?: AccessSection | null;
   pairing?: PairingView; pairingResult?: PairingResult | null;
 };
 
@@ -81,14 +74,6 @@ export type PracticePhoneScreen = {
   picked: string | null;
   answered: boolean;
   running: number | null;
-  /**
-   * The reply bar, for a chapter about a reply's files (Doop 08): the files on it, the line under them, its words, and whether it
-   * may be sent. Its `+` comes to the world as `practice_phone_attach`, a file's `×` as `practice_phone_remove` (`{ id }`) and the
-   * send as `practice_phone_send`. A world without one draws no bar.
-   */
-  reply?: { text: string; files: DrawnFile[]; notice: FileNotice | null; sendable: boolean };
-  /** The files over an operator's message, by its place in `said` (Doop 09). */
-  attached?: Record<number, SentAttachment[]>;
 };
 
 export type PracticeWorld<M> = {
@@ -124,12 +109,6 @@ export type PracticeWorld<M> = {
    * answer refuses every call as the core does with automations unavailable.
    */
   call?: (model: M, call: AutomationCall) => { model: M | null; answer: CallAnswer<unknown> };
-  /**
-   * A bot overview's call (`access_call`: make a connection, give it a new code, read
-   * its code again), answered as `call` is. A world with no answer refuses
-   * every one as the core does with bots unavailable.
-   */
-  access?: (model: M, call: AccessCall) => { model: M | null; answer: CallAnswer<unknown> };
   /**
    * Hide Bot's call (`desk_thread_call`: post, read a thread, list, make a bot), answered as `call` is. A world with no
    * answer refuses every one as the core does with Hide Bot unavailable.

@@ -50,6 +50,14 @@ pub fn device_bundle_cache(home: &Path) -> PathBuf {
     hide_home(home).join("cache/device-bundles")
 }
 
+/// The speech model dictation transcribes with (`hide_voice::model`): the
+/// one pinned file once its SHA-256 matched, its download in progress beside
+/// it, and the lock that keeps one download at a time across this account's
+/// daemons. Downloaded on the first request only, never with the app.
+pub fn voice_models(home: &Path) -> PathBuf {
+    hide_home(home).join("cache/voice-models")
+}
+
 /// Four GiB across all pins, including an in-progress installation.
 /// Crossing it refuses the run; it never evicts a CLI another run may use.
 pub const JOURNEY_CLI_CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -404,8 +412,9 @@ pub fn agent_commands(state_dir: &Path) -> PathBuf {
 }
 
 /// The ACP adapters Desk installs from their pinned locks, one folder per
-/// adapter version (`<id>-<version>`). Account-wide like the helper root: an
-/// installed version is the same for every state folder.
+/// adapter version and lock (`<id>-<version>-<lock digest>`). Account-wide
+/// like the helper root: one installed from a lock is the same for every
+/// state folder.
 pub fn desk_adapters(home: &Path) -> PathBuf {
     hide_home(home).join("desk-adapters")
 }
@@ -1160,6 +1169,32 @@ pub fn pane_owner_lock(state_dir: &Path) -> PathBuf {
 /// earlier start of the folder had.
 pub fn pane_incarnations(state_dir: &Path) -> PathBuf {
     pane_records(state_dir).join("next")
+}
+
+/// The folder a state folder's bot rooms listen, log and keep their lines
+/// in, beside the record each is found by (`crate::panes::rooms`). It is
+/// apart from [`holder_panes`], where every record is a pane's to every
+/// build, so a build from before rooms neither counts nor shows one.
+pub fn bot_rooms(state_dir: &Path) -> PathBuf {
+    state_dir.join("bot-rooms")
+}
+
+pub fn bot_room_record(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.json"))
+}
+
+pub fn bot_room_socket(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.sock"))
+}
+
+pub fn bot_room_log(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.log"))
+}
+
+/// What the room's program and hided said in the turn under way: the
+/// operator's words, readable by this account alone.
+pub fn bot_room_lines(state_dir: &Path, room: &str) -> PathBuf {
+    bot_rooms(state_dir).join(format!("{room}.lines"))
 }
 
 #[cfg(test)]

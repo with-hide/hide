@@ -58,6 +58,10 @@ fn with_mode<T>(mode: &str, body: impl FnOnce() -> T) -> T {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_completed_turn_returns_the_message_as_json_with_usage() {
     with_mode("ok", || {
         let backend = backend();
@@ -74,6 +78,10 @@ fn a_completed_turn_returns_the_message_as_json_with_usage() {
 /// The ledger counts the thread's running total with the cache categories
 /// taken out of `inputTokens`, under the model the server resolved.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_completed_turn_reports_the_thread_total_as_disjoint_ledger_tokens() {
     with_mode("ok", || {
         let response = backend()
@@ -98,6 +106,10 @@ fn a_completed_turn_reports_the_thread_total_as_disjoint_ledger_tokens() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn the_child_is_started_with_tools_disabled_and_stdio_listen() {
     with_mode("ok", || {
         let record = std::env::temp_dir().join(format!("hide-ai-args-{}.json", std::process::id()));
@@ -127,6 +139,10 @@ fn the_child_is_started_with_tools_disabled_and_stdio_listen() {
 /// The request's language reaches the thread's base instructions, the
 /// system prompt the server is given.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn the_thread_instructions_name_the_requests_language() {
     with_mode("ok", || {
         let record =
@@ -169,6 +185,10 @@ fn wait_for_turn(marker: &std::path::Path) {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_cancelled_request_interrupts_the_turn_and_keeps_the_child() {
     with_mode("slow", || {
         let marker =
@@ -201,6 +221,10 @@ fn a_cancelled_request_interrupts_the_turn_and_keeps_the_child() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn an_expired_deadline_interrupts_and_reports_timeout() {
     with_mode("slow", || {
         let error = backend()
@@ -211,6 +235,10 @@ fn an_expired_deadline_interrupts_and_reports_timeout() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_usage_limit_carries_the_reset_window() {
     with_mode("usage_limit", || {
         let error = backend()
@@ -230,6 +258,10 @@ fn a_usage_limit_carries_the_reset_window() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_non_json_message_is_invalid_output() {
     with_mode("garbage", || {
         let error = backend()
@@ -242,6 +274,10 @@ fn a_non_json_message_is_invalid_output() {
 /// A feature's effort for Codex reaches the turn when the caller picked
 /// none, and the attempt's log line names it (label-judgment-fixes B17).
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_features_codex_effort_is_sent_with_the_turn_and_logged() {
     with_mode("ok", || {
         let turn =
@@ -296,6 +332,10 @@ fn one_of_schema() -> serde_json::Value {
 /// `outputSchema`, so a schema strict mode refuses still gets an answer, read
 /// from a fenced message and checked against the schema by the router.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_plain_json_request_carries_its_schema_in_the_instructions_and_not_as_output_schema() {
     with_mode("ok", || {
         let instructions =
@@ -342,6 +382,10 @@ fn a_plain_json_request_carries_its_schema_in_the_instructions_and_not_as_output
 /// refusal with a code of its own, not an unknown completion: nothing ran,
 /// so it spends no unknown call.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_schema_the_api_refuses_is_a_refused_request_with_its_code() {
     with_mode("ok", || {
         let attempts = Arc::new(Attempts::default());
@@ -388,6 +432,10 @@ fn a_schema_the_api_refuses_is_a_refused_request_with_its_code() {
 /// 4xx is a refused request, an account status keeps its own class, and a
 /// server error or a message that is no API body stays an unknown completion.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn an_other_failure_is_classified_by_the_api_bodys_status_alone() {
     let body = |status: u64, code: Option<&str>| {
         json!({"type": "error", "status": status,
@@ -456,6 +504,10 @@ impl AiLogSink for Attempts {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_started_turn_that_ends_without_an_answer_is_one_unknown_call_without_retry() {
     for mode in [
         "interrupted_after_usage",
@@ -492,6 +544,10 @@ fn a_started_turn_that_ends_without_an_answer_is_one_unknown_call_without_retry(
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_definite_input_or_pre_response_connection_refusal_spends_no_unknown_call() {
     for (mode, expected_attempts) in [("bad_request", 2), ("connection_failed", 4)] {
         with_mode(mode, || {
@@ -523,6 +579,10 @@ fn a_definite_input_or_pre_response_connection_refusal_spends_no_unknown_call() 
 /// once `turn/start` is on the wire, answered or not, leaves the turn's fate
 /// unknown. Both restart the child on the next request.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_child_lost_around_turn_start_is_classified_by_what_was_submitted() {
     with_mode("exit_at_thread_start", || {
         let error = backend()
@@ -564,6 +624,10 @@ fn a_child_lost_around_turn_start_is_classified_by_what_was_submitted() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn availability_reports_login_model_and_install_state() {
     with_mode("no_account", || {
         assert_eq!(backend().availability(), Availability::NeedsLogin);
@@ -643,7 +707,10 @@ fn held_item(base_url: &str) -> (CodexAppServerBackend, serde_json::Value, (u32,
     );
     let catalog = backend.models();
     unsafe { std::env::remove_var("FAKE_ENV_FILE") };
-    assert_eq!(catalog, hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]));
+    assert_eq!(
+        catalog,
+        hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
+    );
     let seen: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&env_file).unwrap()).unwrap();
     let pid = u32::try_from(seen["pid"].as_u64().unwrap()).unwrap();
@@ -664,6 +731,10 @@ fn ended((pid, started): (u32, u64)) -> bool {
 /// window reads any more, and an edited item is read by a new app-server
 /// that runs with the edit.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn an_items_app_server_ends_with_its_backend_and_an_edit_starts_a_new_one() {
     let (first, seen, first_server) = held_item("https://first.example/v1");
     assert_eq!(seen["OPENAI_BASE_URL"], "https://first.example/v1");
@@ -689,9 +760,16 @@ fn an_items_app_server_ends_with_its_backend_and_an_edit_starts_a_new_one() {
 /// item's own account (its `auth.json`), with the item's variables, through
 /// its wrapper.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper() {
     let (default, seen) = models_of(hide_ai::ItemRun::default());
-    assert_eq!(default, hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]));
+    assert_eq!(
+        default,
+        hide_ai::ModelCatalog::plain(["gpt-5.6-luna"]).with_default(Some("gpt-5.6-luna"))
+    );
     assert_eq!(seen["FAKE_WRAPPED"], serde_json::Value::Null);
 
     let account = tempfile::tempdir().unwrap();
@@ -715,7 +793,10 @@ fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper()
             leading: Vec::new(),
         }),
     });
-    assert_eq!(profiled, hide_ai::ModelCatalog::plain(["deepseek-chat"]));
+    assert_eq!(
+        profiled,
+        hide_ai::ModelCatalog::plain(["deepseek-chat"]).with_default(Some("deepseek-chat"))
+    );
     assert_eq!(seen["FAKE_WRAPPED"], "1", "the wrapper ran the app-server");
     assert_eq!(seen["OPENAI_BASE_URL"], "https://gw.example/v1");
     let home = seen["CODEX_HOME"].as_str().unwrap();
@@ -728,6 +809,53 @@ fn an_items_model_list_is_read_with_its_accounts_login_and_through_its_wrapper()
         serde_json::Value::from(account.path().join("auth.json").display().to_string()),
         "the private home signs in with the item's account"
     );
+}
+
+/// with-hide/hide#3846: the default is the model the account's own
+/// `config.toml` names, itself or by the profile it selects, else the one
+/// Codex recommends, and none where that file cannot be read. No second
+/// app-server is started to ask.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
+fn the_default_model_is_the_one_the_accounts_configuration_names() {
+    let account = tempfile::tempdir().unwrap();
+    let starts = account.path().join("starts");
+    let read = |config: Option<&str>| {
+        let file = account.path().join("config.toml");
+        let _ = std::fs::remove_file(&file);
+        if let Some(config) = config {
+            std::fs::write(&file, config).unwrap();
+        }
+        let env = [
+            ("CODEX_HOME", account.path().display().to_string()),
+            ("FAKE_SECOND_MODEL", "gpt-6.2-sol".to_owned()),
+            ("FAKE_STARTS_FILE", starts.display().to_string()),
+        ];
+        let (catalog, _) = models_of(hide_ai::ItemRun {
+            env: env.map(|(name, value)| (name.to_owned(), value)).to_vec(),
+            program: None,
+        });
+        catalog
+    };
+    let listed = || hide_ai::ModelCatalog::plain(["gpt-5.6-luna", "gpt-6.2-sol"]);
+    for (config, default) in [
+        (None, Some("gpt-5.6-luna")),
+        (Some("approval_policy = \"never\""), Some("gpt-5.6-luna")),
+        (Some("model = \"gpt-6.2-sol\""), Some("gpt-6.2-sol")),
+        (
+            Some("profile = \"deep\"\n[profiles.deep]\nmodel = \"gpt-6.2-sol\""),
+            Some("gpt-6.2-sol"),
+        ),
+        (Some("model = \"gpt-unlisted\""), None),
+        (Some("model = "), None),
+    ] {
+        assert_eq!(read(config), listed().with_default(default), "{config:?}");
+    }
+    let started = std::fs::read_to_string(&starts).unwrap();
+    assert_eq!(started.lines().count(), 6, "one app-server a read");
 }
 
 /// One Hide AI request of the item `run`, and what its app-server recorded
@@ -761,6 +889,10 @@ fn turn_of(run: hide_ai::ItemRun) -> serde_json::Value {
 /// signs in with the item's account: the built-in default's is the account
 /// Codex reads by default, a profile's is its own folder.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in agent is a script its `#!` line starts"
+)]
 fn a_codex_items_request_runs_in_the_private_home_signed_in_as_that_items_account() {
     let default = turn_of(hide_ai::ItemRun::default());
     let default_account = std::env::var_os("CODEX_HOME")

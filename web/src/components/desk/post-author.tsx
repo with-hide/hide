@@ -15,6 +15,19 @@ import { Badge } from "../ui/badge";
 /** A post's writer; none is the operator's (a post from a core before writers were kept). */
 export type PostAuthor = DeskThreadOpener | null | undefined;
 
+/** Whether the post is the operator's own, which a bot's conversation draws as a bubble at the right (`ThreadMessage` `mine`). */
+export function authorMine(author: PostAuthor): boolean {
+  return !author || author.kind === "operator";
+}
+
+/**
+ * The name over a post: the writer's, and over the operator's own bubble (`mine`) none, unless it came through another
+ * program, whose caption says so (`나 · Muse에서`).
+ */
+export function postName(author: PostAuthor, mine: boolean): ReactNode {
+  return mine && !(author?.kind === "operator" && author.from) ? null : <AuthorName author={author} />;
+}
+
 /** One key per writer, so two posts of the same writer in a row join one message and two writers never do. */
 export function authorKey(author: PostAuthor): string {
   if (!author || author.kind === "operator") return author?.from ? `me:${author.from}` : "me";

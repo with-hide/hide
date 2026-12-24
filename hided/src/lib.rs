@@ -24,6 +24,7 @@ pub mod build_order;
 pub mod cli;
 pub mod cli_answer;
 pub mod cli_contract;
+pub mod command_shim;
 pub mod core;
 pub mod core_install;
 pub mod core_update;
@@ -55,6 +56,7 @@ pub mod node_pages;
 mod node_streams;
 pub mod node_uploads;
 pub mod notifier;
+mod outside_files;
 mod outside_open;
 pub mod page_forward;
 pub mod page_stills;
@@ -69,7 +71,7 @@ pub mod profile_cli;
 mod project_open;
 pub mod started_cores;
 pub mod wait_cli;
-// The stand-in `wsl.exe` and `hide` of `pairing_wsl`'s tests, ready before
+// The stand-ins of `pairing_wsl`'s tests and of the login item's, ready before
 // the deadlines those tests run them under.
 #[cfg(all(test, unix))]
 #[allow(dead_code)] // these tests place stand-ins and ready nothing else
@@ -113,6 +115,7 @@ pub mod thread_cli;
 pub mod state_move;
 mod supervisor;
 pub mod terminal_hub;
+mod voice;
 pub mod watch;
 mod work_names;
 pub mod workspace_cli;
@@ -306,13 +309,14 @@ pub async fn run_daemon(env: Env) -> Result<(), String> {
 const EXIT_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The daemon on a runtime of its own, ended within [`EXIT_WITHIN`] once its
-/// roles end: the one way `hided`, `hide serve` and `hide dev` run and exit.
+/// roles end. Only the `hided` program calls it: `hide serve` and `hide dev`
+/// run that program, so `hide` does not link the daemon.
 /// Blocks; called on the process's main thread, outside any runtime.
-pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
+pub fn run_daemon_process(env: Env) -> Result<(), String> {
     let runtime = hide_node::runtime::OwnedRuntime::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
-            .thread_name(thread_name)
+            .thread_name("hided")
             .build()
             .map_err(|error| error.to_string())?,
     );
@@ -330,8 +334,7 @@ pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
             "within_ms": EXIT_WITHIN.as_millis() as u64,
         }));
     }
-    // The exit's records reach the Logs file under every program that runs
-    // the daemon, `hide serve` and `hide dev` as much as `hided`.
+    // The exit's records reach the Logs file.
     hide_core::diagnostics::drain();
     ran
 }
@@ -621,8 +624,18 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // machine's files and pages beside this machine's desktops.
     let remote_screens = remote_screen::RemoteScreens::new();
     // The desktop windows' gateways, shared by `hide browser`, the phone's
-    // screenshot of a page and the outside files a view's routes read.
+    // screenshot of a page and the opens of outside files.
     let browser_control = Arc::new(browser_control::BrowserControl::default());
+    // The outside files agents opened, which a phone and another machine's
+    // view read whether a window is open or not.
+    let outside_files = Arc::new(outside_files::OutsideFiles::new(Arc::clone(
+        &browser_control,
+    )));
+    tokio::spawn(outside_files::follow(
+        Arc::clone(&outside_files),
+        Arc::clone(&core),
+        shutdown.clone(),
+    ));
     // What the desktop host hears of its screen requests (mission-156
     // takeover): a question settled in a thread (its card, Needs You, the
     // phone) reaches the host holding the request, off the core's owner
@@ -636,7 +649,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     let browser_routes = browser_routes::BrowserRoutes::new(
         Arc::new(browser_routes::MachinePages {
             core: Arc::clone(&core),
-            windows: Arc::clone(&browser_control),
+            outside: Arc::clone(&outside_files),
         }),
         Some(Arc::clone(&remote_screens) as Arc<dyn browser_routes::ScreenViews>),
     );
@@ -685,6 +698,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         boundary: Arc::clone(&boundary),
         roots: Arc::clone(&roots),
         browser_control: Arc::clone(&browser_control),
+        outside_files: Arc::clone(&outside_files),
         attachments: Arc::clone(&attachments),
         desk_calls: Arc::clone(&desk_calls),
         desk_talk: Arc::clone(&desk_talk),
@@ -740,12 +754,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         &core,
         &peers,
         &desktop_notices,
-        peer_core::OwnList {
-            agents: mobile.subscribe_projection(),
-            bots: mobile.subscribe_bots(),
-            asks: mobile.subscribe_own_asks(),
-            missions: mobile.subscribe_missions(),
-        },
+        mobile.subscribe_own_work(),
         &guests,
         shutdown.clone(),
     );
@@ -818,6 +827,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         pane_capabilities: Arc::clone(&pane_capabilities),
         browser_routes,
         browser_control,
+        outside_files,
         screen_notes,
         browser_comments: Arc::default(),
         page_stills: Arc::clone(&page_stills),
@@ -875,6 +885,10 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
             "core_instance": core_instance(),
         })),
         mobile: Arc::clone(&mobile),
+        voice: voice::Dictation::new(&env.home, env.voice_test_model.clone(), {
+            let core = Arc::clone(&core);
+            Box::new(move || core.note_feature_used(hide_core::product_analytics::Feature::Voice))
+        }),
         peers: Arc::clone(&peers),
         pairing: Arc::clone(&pairing),
         guests: Arc::clone(&guests),
@@ -1092,7 +1106,7 @@ pub async fn start_node_role(env: Env, seat: seat::SeatParts) -> Result<RunningN
                 .live()
             }),
         },
-        || false,
+        || None,
     );
     let app = node_daemon::router(daemon.state.clone());
     seat.mount(app);

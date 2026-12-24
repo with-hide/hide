@@ -2,6 +2,8 @@
 //! write-ahead claim for its external effect, never a saved prompt.
 use super::*;
 use crate::workspace_views;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -18,8 +20,10 @@ pub(crate) struct StartTarget {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum StartState {
+#[cfg_attr(test, schemars(rename = "AgentStartState"))]
+pub enum StartState {
     Pending,
     Failed,
     Ready,
@@ -125,12 +129,7 @@ pub(crate) fn receipts(
                 live_tab_id: start.live_tab_id.clone(),
                 pane_id: start.pane_id.clone(),
                 add_pane: start.add_pane,
-                state: match start.state {
-                    StartState::Pending => "pending",
-                    StartState::Failed => "failed",
-                    StartState::Ready => "ready",
-                }
-                .into(),
+                state: start.state,
                 agent_phase: start.agent_phase.clone(),
                 agent_kind: start.agent_kind.clone(),
             },

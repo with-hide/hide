@@ -277,14 +277,20 @@ const CLAUDE_TURN_END: &str = "turn_duration";
 /// works; that one runs under Claude Code's own supervisor, not in the pane.
 const CLAUDE_CONTINUED_IN: &str = "continued-in";
 
+/// The longest session id a `continued-in` record names here; Claude Code's
+/// are UUIDs, and a longer one is no session of its.
+const CONTINUED_IN_BYTES: usize = 128;
+
 pub(crate) fn claude(item: &Value) -> Mark {
     let role = item.get("type").and_then(Value::as_str);
     if role == Some(CLAUDE_CONTINUED_IN) {
-        let named = item
+        return Ok(item
             .get("continuedInSessionId")
             .and_then(Value::as_str)
-            .is_some_and(|session| !session.is_empty());
-        return Ok(named.then_some(TurnMark::ContinuedElsewhere));
+            .filter(|session| !session.is_empty() && session.len() <= CONTINUED_IN_BYTES)
+            .map(|session| TurnMark::ContinuedElsewhere {
+                session: session.to_owned(),
+            }));
     }
     if role == Some("system") {
         let end = item.get("subtype").and_then(Value::as_str) == Some(CLAUDE_TURN_END)

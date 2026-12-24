@@ -94,7 +94,10 @@ pub enum CommandKind {
     Status {
         json: bool,
     },
-    Stop,
+    Stop {
+        /// End the bots at work too, which otherwise work on in their rooms.
+        bots: bool,
+    },
     /// `hide restart --daemon <pid> --started <start>`: `stop`, then
     /// `connect`, for the daemon with that pid and start time only. A daemon runs it for itself when its pane holders
     /// died without saying why (`holder_restart`), so the start finds and
@@ -523,7 +526,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     Topic {
         word: "stop",
         shown: Shown::Row("Hide", "stop Hide's background service"),
-        usage: || "usage: hide stop".to_owned(),
+        usage: || STOP_USAGE.to_owned(),
     },
     Topic {
         word: "version",
@@ -722,7 +725,11 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             let json = iter.any(|arg| arg == "--json");
             Ok(CommandKind::Status { json })
         }
-        Some("stop") => Ok(CommandKind::Stop),
+        Some("stop") => match (iter.next().map(String::as_str), iter.next()) {
+            (None, _) => Ok(CommandKind::Stop { bots: false }),
+            (Some("--bots"), None) => Ok(CommandKind::Stop { bots: true }),
+            _ => Err(STOP_USAGE.to_owned()),
+        },
         Some("always-on") => crate::always_on::cli::parse(&args[2..]).map(CommandKind::AlwaysOn),
         Some("restart") => match (
             iter.next().map(String::as_str),
@@ -1508,14 +1515,14 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::Connect => connect_json(&env),
         CommandKind::Status { json: true } => status_json(&env.state_dir),
         CommandKind::Status { json: false } => status(&env.state_dir, env.idle_secs),
-        CommandKind::Stop => stop(&env.state_dir),
+        CommandKind::Stop { bots } => stop(&env.home, &env.state_dir, bots),
         CommandKind::AlwaysOn(command) => {
             crate::always_on::cli::run(&command, &env.home, &env.state_dir)
         }
         CommandKind::Restart { daemon, started } => restart(&env, daemon, started),
         CommandKind::ImportHerdr { yes } => import_herdr(&env, yes),
         CommandKind::RuntimePrepare => runtime_prepare(&env.home),
-        CommandKind::Serve { keep_alive } => serve(env, keep_alive),
+        CommandKind::Serve { keep_alive } => serve(&env, keep_alive),
         CommandKind::Dev => dev(env),
         CommandKind::BrowserOpen {
             target,
@@ -2003,7 +2010,9 @@ pub(crate) fn bootstrap_next_action(reason: &str) -> &'static str {
     }
     match reason {
         "checkout_not_registered" => crate::pane_auth::CHECKOUT_NEXT_ACTION,
-        crate::workspace_cli::DESK_ENDED => crate::pane_auth::DESK_ENDED_NEXT_ACTION,
+        crate::workspace_cli::DESK_ENDED => {
+            crate::pane_auth::desk_ended_next_action(crate::workspace_cli::sandbox_refused())
+        }
         "caller_unavailable" => "Retry from a live shell inside a registered project checkout",
         _ => "Open Hide, reconnect this pane, and retry the same command",
     }
@@ -2661,20 +2670,24 @@ fn await_core_link(state: &DaemonState) -> Result<(), ConnectError> {
 /// Tells the node daemon a window connects, which gives a core update
 /// that failed on the last connection this one's attempt.
 fn connect_again(state: &DaemonState) -> Result<(), String> {
+    ask_daemon(state, "/core-link/connect")
+        .map_err(|error| format!("the node did not take this connection: {error}"))
+}
+
+/// Asks the daemon `state` names for `path` with its token, for what is asked
+/// with no words and answered with none.
+fn ask_daemon(state: &DaemonState, path: &str) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(HEALTH_REQUEST))
         .proxy(None)
         .build()
         .into();
     agent
-        .post(&format!(
-            "http://127.0.0.1:{}/core-link/connect",
-            state.port
-        ))
+        .post(&format!("http://127.0.0.1:{}{path}", state.port))
         .header("Authorization", &format!("Bearer {}", state.token))
         .send_empty()
         .map(|_| ())
-        .map_err(|error| format!("the node did not take this connection: {error}"))
+        .map_err(|error| error.to_string())
 }
 
 /// The resources folder of the desktop package `program` runs from, as the
@@ -3242,9 +3255,9 @@ fn connect_json(env: &Env) -> Result<(), String> {
 /// about or stopped.
 fn needed_keys(kind: &CommandKind) -> Option<&'static [&'static str]> {
     match kind {
-        CommandKind::Stop | CommandKind::Status { json: true } | CommandKind::AlwaysOn(_) => {
-            Some(env::STATE_FOLDER_KEYS)
-        }
+        CommandKind::Stop { .. }
+        | CommandKind::Status { json: true }
+        | CommandKind::AlwaysOn(_) => Some(env::STATE_FOLDER_KEYS),
         CommandKind::RuntimePrepare => Some(&[env::HOME]),
         CommandKind::Status { json: false } => Some(env::STATUS_KEYS),
         _ => None,
@@ -3565,7 +3578,12 @@ fn daemon_to_restart(
         }))
 }
 
-fn stop(state_dir: &Path) -> Result<(), String> {
+const STOP_USAGE: &str = "usage: hide stop [--bots]
+A bot at work goes on without Hide, and the next Hide shows what it did; --bots ends its work too.";
+
+/// Stops the daemon of `state_dir`, and with `bots` the bots at work it
+/// leaves in their rooms (docs/adr/0073), as before Hide is removed.
+fn stop(home: &Path, state_dir: &Path, bots: bool) -> Result<(), String> {
     // First, so a login item does not start the core again (PRD
     // device-connect-iroh D-41); `hide connect` puts it back.
     crate::login_item::release(state_dir)?;
@@ -3579,6 +3597,24 @@ fn stop(state_dir: &Path) -> Result<(), String> {
             println!("Hide is not running.");
         }
         None => println!("Hide is not running."),
+    }
+    if bots {
+        let rooms = hide_kit::panes::rooms::Rooms::open(home, state_dir, |_| {})?;
+        let (mut ended, mut left) = (0, Vec::new());
+        for found in rooms.find()? {
+            match rooms.end(&found.record.room) {
+                Ok(_) => ended += usize::from(found.lives),
+                Err(error) => left.push(error),
+            }
+        }
+        println!("Ended the work of {ended} bot(s).");
+        if !left.is_empty() {
+            return Err(format!(
+                "{} bot(s) could not be ended: {}",
+                left.len(),
+                left.join("; ")
+            ));
+        }
     }
     Ok(())
 }
@@ -3596,11 +3632,12 @@ fn still_the_daemon(state: &DaemonState) -> bool {
     }
 }
 
-/// Ends the daemon `state` names: SIGTERM and five seconds for its graceful
-/// stop, which ends its AI requests and provider processes, then SIGKILL.
-/// An error only when it is still alive after that.
+/// Ends the daemon `state` names: asks it to stop and gives its graceful stop,
+/// which ends its AI requests and provider processes and writes what its core
+/// has not saved yet, five seconds, then ends it. An error only when it is
+/// still alive after that.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
-fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
+pub(crate) fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     // A pid that is gone, or is another process now, has nothing to stop:
     // only the state is cleared.
     if !still_the_daemon(state) {
@@ -3609,7 +3646,7 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     }
     // A damaged state's pid names no daemon (the platform layer refuses it),
     // so the state is only cleared.
-    let asked = process::terminate(state.pid);
+    let asked = ask_to_stop(state);
     if asked.is_err_and(|error| error.kind() == io::ErrorKind::InvalidInput) {
         state_file::forget_daemon(state_dir, state.pid);
         return Ok(());
@@ -3622,7 +3659,12 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     }
     if still_the_daemon(state) {
         // The daemon leads its own group, so its provider processes go too.
+        // On Windows its jobs end those with it, and its tree holds the pane
+        // holders, which outlive it.
+        #[cfg(unix)]
         let _ = process::kill_tree(state.pid);
+        #[cfg(windows)]
+        let _ = process::terminate(state.pid);
         for _ in 0..20 {
             if !still_the_daemon(state) {
                 break;
@@ -3642,12 +3684,26 @@ fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
     Ok(())
 }
 
-fn serve(mut env: Env, keep_alive: bool) -> Result<(), String> {
-    env.keep_alive = keep_alive || env.keep_alive;
-    // The daemon runs inside this CLI here; its build is the `hided` this
-    // CLI ships beside, the one `hide connect` compares against.
-    env.build = Some(crate::build_id::of_file(&daemon_binary()?)?);
-    crate::run_daemon_process(env, "hide-serve")
+/// Asks the daemon `state` names to stop: SIGTERM, or on Windows, which has no
+/// signal to send, its `/stop`. One that does not take the question there (an
+/// earlier build's, or one that hangs) is ended at once.
+fn ask_to_stop(state: &DaemonState) -> io::Result<()> {
+    if cfg!(windows) && ask_daemon(state, "/stop").is_ok() {
+        return Ok(());
+    }
+    process::terminate(state.pid)
+}
+
+/// Runs the `hided` beside this CLI in this process's stead and ends with its
+/// exit code. The daemon never runs inside the CLI: calling it here would link
+/// all of it into `hide` a second time, which made `hide` as large as `hided`
+/// and the slowest step of a release build (docs/build/build-output.md, The
+/// release profile).
+fn serve(env: &Env, keep_alive: bool) -> Result<(), String> {
+    let command = daemon_command(env, keep_alive || env.keep_alive)?;
+    let code = hide_platform::process::stand_in(command)
+        .map_err(|error| format!("hided could not start: {error}"))?;
+    std::process::exit(code)
 }
 
 fn dev(mut env: Env) -> Result<(), String> {
@@ -3663,7 +3719,7 @@ fn dev(mut env: Env) -> Result<(), String> {
         env.bind.port(),
         env.vite_origin.as_deref().unwrap_or("")
     );
-    serve(env, true)
+    serve(&env, true)
 }
 
 /// The `hided` beside this CLI's real file (`hided.exe` on Windows). A CLI
@@ -3681,16 +3737,25 @@ fn daemon_binary() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| format!("no hided beside {}", exe.display()))
 }
 
-fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
+/// The `hided` beside this CLI, told what this CLI decided; it reads the rest
+/// of its configuration from the environment it inherits.
+fn daemon_command(env: &Env, keep_alive: bool) -> Result<Command, String> {
     let mut command = Command::new(daemon_binary()?);
     command.env("HIDE_STATE_DIR", &env.state_dir);
+    if env.bind.port() != 0 {
+        command.env("HIDE_PORT", env.bind.port().to_string());
+    }
     if keep_alive {
         command.env("HIDE_KEEP_ALIVE", "1");
     }
     if let Some(origin) = &env.vite_origin {
         command.env("HIDE_VITE_ORIGIN", origin);
     }
-    spawn_owned(&mut command).map_err(|error| error.to_string())
+    Ok(command)
+}
+
+fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
+    spawn_owned(&mut daemon_command(env, keep_alive)?).map_err(|error| error.to_string())
 }
 
 /// How long `hide connect` waits, on the wall clock, for the daemon it
@@ -5729,6 +5794,10 @@ mod tests {
     /// in another folder); with no link it is the core's machine, where
     /// bare `hide` starts Hide.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture's home is HOME, and Windows' is USERPROFILE"
+    )]
     fn a_plain_shell_asks_its_device_s_link_wherever_its_binary_lives() {
         use hide_node_link::panes::ProofAnswer;
         struct Events(std::sync::mpsc::Sender<serde_json::Value>);

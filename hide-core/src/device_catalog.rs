@@ -32,8 +32,8 @@ use std::path::{Path, PathBuf};
 use hide_project::{ProjectFacts, ProjectKind};
 
 use crate::model::{
-    CheckoutSnapshot, DeviceCatalogRefusal, DeviceCatalogSnapshot, RemoteSessionSnapshot,
-    StripTabKind, TabSnapshot, WorkspaceSnapshot,
+    CheckoutSnapshot, DeviceCatalogRefusal, DeviceCatalogSnapshot, DeviceCatalogState,
+    RemoteSessionSnapshot, StripTabKind, TabSnapshot, WorkspaceSnapshot,
 };
 
 /// What the device's helper said about one directory.
@@ -115,14 +115,11 @@ pub(crate) fn catalog_state(
         .collect::<Vec<_>>();
     let missing = needed.iter().any(|path| !facts.facts.contains_key(path));
     let state = match (missing, &facts.unavailable) {
-        (false, _) => "ready",
-        (true, Some(_)) => "unavailable",
-        (true, None) => "resolving",
+        (false, _) => DeviceCatalogState::Ready,
+        (true, Some(_)) => DeviceCatalogState::Unavailable,
+        (true, None) => DeviceCatalogState::Resolving,
     };
-    DeviceCatalogSnapshot {
-        state: state.to_owned(),
-        refused,
-    }
+    DeviceCatalogSnapshot { state, refused }
 }
 
 pub(crate) fn project_id(target: &str, root: &Path) -> String {

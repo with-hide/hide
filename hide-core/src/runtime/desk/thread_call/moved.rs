@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use super::passes_filter;
+use super::{opened_in, passes_filter};
 use crate::agent_state::phone::pathless;
 use crate::desk::thread_store::{ThreadBody, ThreadLine, Within, read_body_within};
 use crate::handle::FindThreads;
@@ -131,6 +131,8 @@ struct ThreadsRead {
     threads: Vec<Thread>,
     /// A thread stands past the last of `threads`.
     more: bool,
+    /// How many threads the read takes, none for a find.
+    total: Option<u32>,
     rev: u64,
     needle: String,
     dir: Option<PathBuf>,
@@ -186,21 +188,51 @@ impl Runtime {
             .to_lowercase();
         let order = |line: &ThreadLine| (line.last_at_ms, line.number);
         let place = |spot: DeskThreadSpot| (spot.at_unix_ms, spot.thread);
+        let section = self.snapshot.desk_threads.as_deref();
         let unread: Option<HashSet<u64>> = read.unread.then(|| {
-            let section = self.snapshot.desk_threads.as_deref();
             section.map_or_else(HashSet::new, |section| {
                 section.reads.iter().copied().collect()
             })
         });
+        // The threads that go on: in 내 차례, 읽을 것 or 작업 중.
+        let ongoing: Option<(bool, HashSet<u64>)> = read.ongoing.map(|wanted| {
+            let going = section.map_or_else(HashSet::new, |section| {
+                [&section.asking, &section.reads, &section.active]
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect()
+            });
+            (wanted, going)
+        });
+        let opened = read.opened.as_ref();
+        // A thread a live automation still wakes rests between its runs and
+        // is not over (round-3, scenarios 정한 것 28, 41): one an automation
+        // opened leaves 끝남 to `자동화가`; a work thread a bot's follow-up
+        // wakes was opened in the room, so it stands in 진행 중 with its
+        // next time, the work it was given not done.
+        let automated = self.automation_threads();
+        let by_automation = |line: &ThreadLine| line.opener.automation().is_some();
+        let followed = |line: &ThreadLine| automated.contains(&line.number) && !by_automation(line);
+        let resting = read.ongoing == Some(false)
+            && !matches!(opened, Some(crate::model::DeskThreadsOpened::Automation));
         let mut lines: Vec<&ThreadLine> = self
             .desk
             .threads
-            .lines()
-            .filter(|line| !line.lasting())
+            .listed()
+            // The hotkey's conversations stand in the 스레드 tab with what
+            // else came from outside; the room's own never does.
+            .filter(|line| {
+                !line.lasting()
+                    || (read.place == DeskThreadsPlace::All
+                        && line.source == Some(crate::model::DeskThreadSource::Hotkey))
+            })
             .filter(|line| match read.place {
                 DeskThreadsPlace::Room => line.source.is_none(),
                 DeskThreadsPlace::Outside => line.source.is_some(),
+                DeskThreadsPlace::All => true,
             })
+            .filter(|line| opened_in(line, opened))
             .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
             .filter(|line| passes_filter(line, read.filter.as_ref()))
             .filter(|line| {
@@ -208,7 +240,16 @@ impl Runtime {
                     .as_ref()
                     .is_none_or(|unread| unread.contains(&line.number))
             })
+            .filter(|line| {
+                ongoing.as_ref().is_none_or(|(wanted, going)| {
+                    (going.contains(&line.number) || followed(line)) == *wanted
+                })
+            })
+            .filter(|line| !resting || !(automated.contains(&line.number) && by_automation(line)))
             .collect();
+        let total = needle
+            .is_empty()
+            .then(|| u32::try_from(lines.len()).unwrap_or(u32::MAX));
         lines.sort_unstable_by_key(|line| std::cmp::Reverse(order(line)));
         let spot = |line: &ThreadLine| DeskThreadSpot {
             at_unix_ms: line.last_at_ms,
@@ -269,6 +310,7 @@ impl Runtime {
         let page = ThreadsRead {
             threads,
             more,
+            total,
             rev: self.desk.threads.last_rev(),
             needle,
             dir: self.desk.threads.dir(),
@@ -285,6 +327,7 @@ impl ThreadsRead {
         let dir = self.dir.as_deref();
         let mut page = DeskThreadsPage {
             rev: self.rev,
+            total: self.total,
             ..DeskThreadsPage::default()
         };
         let mut budget = Budget::default();
@@ -724,6 +767,8 @@ mod tests {
                     attachments: Vec::new(),
                     author: Default::default(),
                     intent: None,
+                    spoken: false,
+                    call: None,
                 });
                 id
             })
@@ -805,6 +850,8 @@ mod tests {
             notice: crate::model::DeskNotice::Preparing,
             agent: None,
             detail: None,
+            bot: None,
+            limit: None,
         });
         let next = search_port(&mut runtime, first["next"].clone()).unwrap();
         assert_eq!(next["hits"].as_array().unwrap().len(), 1);
@@ -967,8 +1014,8 @@ mod tests {
         assert_eq!(
             bot["outside"],
             json!([
-                {"place": "connection", "id": "id-Hermes", "name": "Hermes", "threads": 2, "last_at_unix_ms": 2000},
-                {"place": "program", "name": "Muse", "threads": 1, "last_at_unix_ms": 500},
+                {"place": "connection", "id": "id-Hermes", "name": "Hermes", "threads": 2, "last_at_unix_ms": 2000, "last_words": "공개일"},
+                {"place": "program", "name": "Muse", "threads": 1, "last_at_unix_ms": 500, "last_words": "메모"},
             ])
         );
         let counted: Vec<u64> = bot["parts"]
@@ -979,12 +1026,110 @@ mod tests {
             .collect();
         assert_eq!(
             counted,
-            [even.len() as u64, (made.len() - even.len()) as u64],
+            // The talk from outside worked in no project, and counts there too.
+            [
+                even.len() as u64,
+                (made.len() - even.len() + outside.len()) as u64
+            ],
             "a project's number is what its filter lists"
         );
         assert_eq!(
             call(&mut runtime, json!({"threads": {"bot": "gone"}})),
             Err("desk_bot_unknown".into())
+        );
+    }
+
+    /// Mission-168 T1: the 스레드 tab reads every thread of the bot, the
+    /// hotkey's conversations among them, narrowed by where each was opened
+    /// as the kept filter says, in what goes on and what is over apart, each
+    /// read counting what it takes; the bot's numbers count each way in.
+    #[test]
+    fn the_thread_tab_reads_every_thread_by_where_it_was_opened_and_whether_it_goes_on() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let answered = |line: &mut ThreadLine| {
+            line.last_reply = Some(2);
+            line.last_reply_at_ms = Some(line.last_at_ms);
+        };
+        let here = thread(&mut runtime, "첫 장면", 10, |_| {});
+        let fresh = thread(&mut runtime, "썸네일", 20, answered);
+        let automated = thread(&mut runtime, "새 댓글", 30, |line| {
+            line.opener = DeskThreadOpener::Automation {
+                id: "auto-1".into(),
+                name: "새 댓글 확인".into(),
+                day: "12-18".into(),
+                run: None,
+            };
+        });
+        let hermes = thread(&mut runtime, "조회수", 40, from_connection("Hermes"));
+        let muse = thread(&mut runtime, "메모", 50, |line| {
+            line.opener = DeskThreadOpener::Operator {
+                from: Some("Muse".into()),
+            };
+            line.source = Some(DeskThreadSource::Program);
+        });
+        let hotkey = thread(&mut runtime, "댓글 답", 60, |line| {
+            line.source = Some(DeskThreadSource::Hotkey);
+        });
+        runtime.compose_desk_threads();
+
+        let all = |opened: Value| json!({"bot": "hide", "place": "all", "opened": opened});
+        let every = read(&mut runtime, json!({"bot": "hide", "place": "all"}));
+        assert_eq!(
+            numbers(&every),
+            [hotkey, muse, hermes, automated, fresh, here]
+        );
+        assert_eq!(every["total"], 6);
+        let page = read(&mut runtime, all(json!({"kind": "room"})));
+        assert_eq!(
+            (numbers(&page), &page["total"]),
+            (vec![fresh, here], &json!(2))
+        );
+        let page = read(&mut runtime, all(json!({"kind": "automation"})));
+        assert_eq!(numbers(&page), [automated]);
+        let page = read(&mut runtime, all(json!({"kind": "outside"})));
+        assert_eq!(numbers(&page), [hotkey, muse, hermes]);
+        let page = read(
+            &mut runtime,
+            all(json!({"kind": "place", "place": "connection", "id": "id-Hermes"})),
+        );
+        assert_eq!(numbers(&page), [hermes]);
+        let page = read(
+            &mut runtime,
+            all(json!({"kind": "place", "place": "program", "name": "Muse"})),
+        );
+        assert_eq!(numbers(&page), [muse]);
+        let page = read(
+            &mut runtime,
+            all(json!({"kind": "place", "place": "hotkey"})),
+        );
+        assert_eq!(numbers(&page), [hotkey]);
+
+        // 진행 중 is what stands in 내 차례, 읽을 것 or 작업 중; 끝남 the rest.
+        let going = read(
+            &mut runtime,
+            json!({"bot": "hide", "place": "all", "ongoing": true}),
+        );
+        assert_eq!((numbers(&going), &going["total"]), (vec![fresh], &json!(1)));
+        let over = read(
+            &mut runtime,
+            json!({"bot": "hide", "place": "all", "ongoing": false}),
+        );
+        assert_eq!(numbers(&over), [hotkey, muse, hermes, automated, here]);
+        // A find counts what it found, never what it takes.
+        let found = read(
+            &mut runtime,
+            json!({"bot": "hide", "place": "all", "find": "메모"}),
+        );
+        assert_eq!((numbers(&found), found.get("total")), (vec![muse], None));
+        // The room's own lists stay as an older screen reads them.
+        let room = read(&mut runtime, json!({"bot": "hide"}));
+        assert_eq!(numbers(&room), [automated, fresh, here]);
+
+        let section = serde_json::to_value(runtime.snapshot.desk_threads.as_deref()).unwrap();
+        assert_eq!(
+            section["bots"][0]["opened"],
+            json!({"room": 2, "automation": 1, "outside": 3})
         );
     }
 
@@ -1396,7 +1541,7 @@ mod tests {
         let compose = |stands: bool| {
             let mut outside = super::super::super::overview::Outside::default();
             for line in runtime.desk.threads.lines() {
-                outside.add(line);
+                outside.add(line, false);
             }
             let (places, more) = outside.compose(|id| stands && id == "id-Hermes");
             assert_eq!((places.len(), more), (crate::model::DESK_OUTSIDE_PLACES, 2));
@@ -1433,13 +1578,18 @@ mod tests {
         let every = json!({
             "bot": "hide", "place": "room", "filter": {"kind": "no_project"}, "find": "말",
             "from": {"at_unix_ms": 99, "thread": 99, "part": 1},
-            "since": 0, "unread": false,
+            "since": 0, "unread": false, "ongoing": true, "opened": {"kind": "outside"},
             "search": {"list": "list-1", "turn": 1},
         });
         assert_eq!(names(&every), names(&defs["deskThreadsRead"]["properties"]));
-        let page = read(&mut runtime, json!({"bot": "hide", "find": "첫"}));
+        let page = read(&mut runtime, json!({"bot": "hide"}));
         assert_eq!(names(&page), names(&defs["deskThreadsPage"]["properties"]));
         read(&mut runtime, every);
+        // The 스레드 tab's read, its filter as this Hide keeps it.
+        read(
+            &mut runtime,
+            json!({"bot": "hide", "place": "all", "filter": {"kind": "no_project"}, "opened": {"kind": "place", "place": "connection", "id": "id-Hermes"}}),
+        );
         let body = thread(&mut runtime, "제목", 200, |line| {
             line.text = "둘째 줄\n찾을 말".into();
             line.head_item = Some(1);

@@ -3,7 +3,7 @@
 // decided the groups; this only gathers them and words how reading stands.
 
 import { describe, expect, it } from "vitest";
-import { blockedLines, hasPullRequests, prListModel, prReading, readingOfStatuses, readingWarning, type PrReading } from "./prWork";
+import { blockedLines, findPrEntry, hasPullRequests, prReading, readingOfStatuses, readingWarning, type PrReading } from "./prWork";
 import { prsStatusLines } from "./mobile/prModel";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { PrBoard } from "./agentScope";
@@ -32,7 +32,7 @@ const row = (number: number, group: PrBoard["rows"][number]["group"], over: Part
   checkout_id: null,
   checkout_ids: [],
   issue: null,
-  ...over,
+  by_agent: false, ...over,
 });
 
 describe("prReading", () => {
@@ -194,31 +194,25 @@ describe("hasPullRequests", () => {
   });
 });
 
-describe("prListModel", () => {
+describe("findPrEntry", () => {
   const board: PrBoard = {
     rows: [row(1, "needs_you", { checkout_ids: ["c1"] }), row(2, "needs_you", { fold: "team", checkout_ids: ["c1"] }), row(3, "waiting", { checkout_ids: ["c2"] }), row(4, "merged")],
     groups: [{ group: "needs_you", numbers: [1, 2] }, { group: "waiting", numbers: [3] }, { group: "merged", numbers: [4] }],
     needs_you: 1,
   };
-  const scope = [{ workspace: project("p", { last_success_at_unix_ms: 1 }, board, [1, 2, 3, 4]), agents: [], device: null }];
+  const scope = { workspace: project("p", { last_success_at_unix_ms: 1 }, board, [1, 2, 3, 4]), agents: [], device: null };
 
-  it("keeps the core's groups in the screen order and folds team asks out of the rows and the count", () => {
-    const model = prListModel(scope, null, 0);
-    expect(model.groups.map((group) => group.group)).toEqual(["needs_you", "waiting", "merged"]);
-    expect(model.groups[0]!.entries.map((entry) => entry.pr.number)).toEqual([1]);
-    expect(model.groups[0]!.team.map((entry) => entry.pr.number)).toEqual([2]);
-    expect(model.needsYou.map((entry) => entry.pr.number)).toEqual([1]);
-    expect(model.total).toBe(4);
+  it("finds any board row with its pull request regardless of fold or group", () => {
+    expect(findPrEntry(scope, 1)?.pr.number).toBe(1);
+    expect(findPrEntry(scope, 2)?.row.fold).toBe("team");
+    expect(findPrEntry(scope, 4)?.row.group).toBe("merged");
+    expect(findPrEntry(scope, 99)).toBeNull();
   });
 
-  it("narrows to one checkout by the ids the core named", () => {
-    const model = prListModel(scope, "c2", 0);
-    expect(model.groups.flatMap((group) => group.entries.map((entry) => entry.pr.number))).toEqual([3]);
-    expect(model.needsYou).toEqual([]);
-  });
-
-  it("throws on a core row without its pull request instead of drawing a hole", () => {
-    const broken = [{ workspace: project("p", {}, board, [1]), agents: [], device: null }];
-    expect(() => prListModel(broken, null, 0)).toThrow(/without its pull request/);
+  it("returns null when the project has no pull requests or the pull request is absent", () => {
+    const missingPr = { workspace: project("p", {}, board, [1]), agents: [], device: null };
+    expect(findPrEntry(missingPr, 2)).toBeNull();
+    const noRemote = { workspace: { is_git: false, checkouts: [], pull_requests: [], agent_scope: { prs: board } } as unknown as Workspace, agents: [], device: null };
+    expect(findPrEntry(noRemote, 1)).toBeNull();
   });
 });

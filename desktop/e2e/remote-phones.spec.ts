@@ -9,8 +9,8 @@
 import { expect, type ElectronApplication } from "@playwright/test";
 import { WebSocket } from "ws";
 import { startLoopbackRelay, type LoopbackRelay } from "../../web/e2e/loopback-relay";
-import { onLoopback, pairCandidates } from "./device-lan-fixture";
-import { connectHome, isolate, launch, screenshot, shellPage, test } from "./fixture";
+import { onLoopback, openComputer, pairCandidates } from "./device-lan-fixture";
+import { connectHome, isolate, launch, screenshot, test } from "./fixture";
 import { finishNative } from "./native-teardown";
 
 test.describe.configure({ timeout: 120_000 }); // wait-ok: two candidates start, pair and load a screen
@@ -29,7 +29,8 @@ async function hostMobile(host: { origin: string; token: string }): Promise<{ qr
   return { qr: () => last?.qr, close: () => ws.terminate() };
 }
 
-test("another computer's screen shows its QR, and the code ends when it leaves the page", async () => {
+// @platform: another computer's screen is a sandboxed view the app draws in its own window, from a page and a socket that come over the peer link.
+test("another computer's screen shows its QR, and the code ends when it leaves the page", { tag: "@platform" }, async () => {
   const relay: LoopbackRelay = await startLoopbackRelay();
   const host = onLoopback(isolate({}, "phones-host"), "phones-host");
   host.env.HIDE_RELAY_URL = relay.url;
@@ -44,18 +45,7 @@ test("another computer's screen shows its QR, and the code ends when it leaves t
     await pairCandidates(hostDaemon, guest);
     mobile = await hostMobile(hostDaemon);
     ({ app } = await launch(guest.env));
-    // The window draws its shell, the core lists the paired machine in the
-    // rail, and the machine connects: three steps, each waited for on its own,
-    // so a failure names the one that did not happen. One five-second wait
-    // for a connected tile started while the window was still loading the
-    // shell (with-hide/hide#3501).
-    const window = await shellPage(app);
-    const tile = window.locator('[data-rail-tile="phones-host"]');
-    await expect(tile).toBeVisible();
-    await expect(tile).toHaveAttribute("data-rail-connected", "true");
-    await tile.click();
-    await expect.poll(() => app!.context().pages().some((page) => page.url() === "hide-remote://phones-host/")).toBe(true);
-    const screen = app.context().pages().find((page) => page.url() === "hide-remote://phones-host/")!;
+    const screen = await openComputer(app, "phones-host");
     await screen.locator("[data-open-settings]").click();
     await screen.locator('[data-settings-tab="devices"]').click();
     const group = screen.locator('[data-mobile-tab="true"]');

@@ -5,9 +5,9 @@
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::Dir;
 
-use crate::error::{ErrorCode, HostError, HostResult};
+use crate::error::{HostError, HostResult};
 pub use hide_node_link::document::{Document, DocumentKind, revision_of};
 
 /// The largest file the editor reads into a document. Past it the shell
@@ -26,27 +26,10 @@ pub const READ_ONLY_REASON: &str = "The file is read-only on disk; editing is di
 
 /// Opens `relative` under `dir` as a document; its name decides the language.
 pub fn open(dir: &Dir, relative: &Path) -> HostResult<Document> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use cap_std::fs::OpenOptionsExt;
-        // A FIFO must not stall the reader waiting for a writer.
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
-    }
-    let mut file = dir
-        .open_with(relative, &options)
-        .map_err(|error| HostError::io(&error, "The selected file could not be read"))?
-        .into_std();
+    let mut file = crate::bytes::open_regular(dir, relative)?;
     let metadata = file
         .metadata()
         .map_err(|error| HostError::io(&error, "The selected file could not be read"))?;
-    if !metadata.is_file() {
-        return Err(HostError::new(
-            ErrorCode::NotAFile,
-            "Only existing regular files can be opened",
-        ));
-    }
     let language = language_for(relative);
     let document = |kind, contents: Option<String>, readonly_reason: Option<&str>| Document {
         kind,

@@ -707,6 +707,123 @@ fn entries_an_agent_switched_off_took_with_its_own_are_put_back_by_their_owner()
     assert!(entries_of(&device_helper) > 0);
 }
 
+/// The desktop app once ran on a computer that is a device now
+/// (with-hide/hide#3848): its hooks and its `hide` command stay beside the
+/// device's own as long as its files do, whatever pass runs. What it left is
+/// listed first; taking it off leaves an entry changed by hand and
+/// everything that is not the app's, gives the device's own `hide` the name,
+/// finds nothing the second time, and an app opened again is back.
+#[test]
+fn an_app_that_is_gone_is_taken_off_by_the_installation_beside_it() {
+    let fixture = Fixture::new();
+    let package = fixture.root.join("Hide.app/Contents/Resources");
+    kit_program(&package, "hide");
+    kit_program(&package, "hide-agent-hooks");
+    let app = KitTarget {
+        kit_dir: package.clone(),
+        ..fixture.target.clone()
+    };
+    let helper_root = fixture.root.join("helper-root");
+    let helper_kit = helper_root.join("current");
+    kit_program(&helper_kit, "hide-agent-hooks");
+    std::fs::write(
+        helper_kit.join(format!("hide{}", std::env::consts::EXE_SUFFIX)),
+        "the device's own",
+    )
+    .unwrap();
+    let device = KitTarget {
+        install: hide_agent_hooks::route::install_of_root(&helper_root),
+        kit_dir: helper_kit.clone(),
+        ..fixture.target.clone()
+    };
+    let entries_of = |kit: &Path| {
+        fixture
+            .settings()
+            .matches(kit.join("hide-agent-hooks").to_str().unwrap())
+            .count()
+    };
+    apply(&app, &Scope::automatic());
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(state(&report, ComponentId::Cli), ComponentState::Absent);
+    let (apps, own) = (entries_of(&package), entries_of(&helper_kit));
+    assert!(apps > 0 && own > 0, "{}", fixture.settings());
+    assert_eq!(
+        crate::app_folders(fixture.home()),
+        std::slice::from_ref(&package)
+    );
+
+    let outcome = |report: &crate::RemoveReport, wanted: ComponentId| {
+        report
+            .components
+            .iter()
+            .find(|(id, _)| *id == wanted)
+            .map(|(_, outcome)| outcome.clone())
+            .unwrap()
+    };
+    // Someone made one of the app's entries log what it does.
+    let settings = fixture.home().join(".claude/settings.json");
+    let mut document: Value = serde_json::from_str(&fixture.settings()).unwrap();
+    let mine = document["hooks"]["Stop"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .flat_map(|group| group["hooks"].as_array_mut().unwrap())
+        .find(|hook| hook.to_string().contains("Hide.app"))
+        .unwrap();
+    let slot = if cfg!(windows) {
+        &mut mine["args"][3]
+    } else {
+        &mut mine["command"]
+    };
+    *slot = Value::from(format!("echo stopping; {}", slot.as_str().unwrap()));
+    std::fs::write(&settings, document.to_string()).unwrap();
+
+    let before = fixture.settings();
+    let left: Vec<String> = crate::app_pieces(&device)
+        .into_iter()
+        .map(|piece| piece.piece)
+        .collect();
+    assert_eq!(left[..2], ["cli", "claude_code_hook"], "{left:?}");
+    assert_eq!(fixture.settings(), before, "a list changes nothing");
+    let retired = crate::remove_app(&device);
+    assert!(
+        matches!(
+            outcome(&retired, ComponentId::ClaudeCodeHook),
+            crate::RemoveOutcome::Kept { .. }
+        ),
+        "{retired:?}"
+    );
+    assert_eq!(
+        outcome(&retired, ComponentId::Cli),
+        crate::RemoveOutcome::Removed
+    );
+    // Its path stands twice in the one entry left, the changed one.
+    assert_eq!(entries_of(&package), 2, "{}", fixture.settings());
+    assert!(fixture.settings().contains("echo stopping"));
+    assert_eq!(entries_of(&helper_kit), own);
+    assert!(fixture.settings().contains("/opt/other/notify.sh"));
+    assert_eq!(
+        state(&status(&device), ComponentId::Cli),
+        ComponentState::Installed
+    );
+
+    // Asked again, there is nothing more to take.
+    let after = fixture.settings();
+    let again = crate::remove_app(&device);
+    assert_eq!(
+        outcome(&again, ComponentId::Cli),
+        crate::RemoveOutcome::Absent
+    );
+    assert_eq!(fixture.settings(), after);
+    assert_eq!(
+        state(&status(&device), ComponentId::Cli),
+        ComponentState::Installed
+    );
+
+    apply(&app, &Scope::automatic());
+    assert_eq!(entries_of(&package), apps, "an app opened again is back");
+}
+
 /// Another machine's work on this account keeps its hook entries and
 /// nothing else (PRD device-connect-iroh D-77 (4), (5)). Its pass writes
 /// entries under its own installation's name beside the account's own

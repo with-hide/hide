@@ -57,6 +57,16 @@ macro_rules! listed {
                 serializer.serialize_str(self.wire())
             }
         }
+
+        #[cfg(test)]
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({ "type": "string", "enum": [$($wire),+] })
+            }
+        }
     };
 }
 
@@ -90,6 +100,7 @@ listed! {
         BotThreadReadWhileOff = "bot_thread_read_while_off", "A Hide Bot thread's read question, with Hide Bot turned off";
         PeerAgentTurn = "peer_agent_turn", "A paired machine's agent session waits on the operator";
         PeerOwnLine = "peer_own_line", "A paired machine's mission, automation or Hide Bot line in its 내 차례";
+        PeerDoneLine = "peer_done_line", "A paired machine's Hide Bot reply or ended automation run in its 읽을 것";
         PeerUpdateFailed = "peer_update_failed", "An update this computer asked of a paired machine that did not happen";
     }
 }
@@ -111,7 +122,10 @@ listed! {
         Push = "push", "A notice: the desktop's, another computer's or the phone's";
         AppBadge = "app_badge", "The number on the desktop app's icon";
         DeviceTile = "device_tile", "The machine's tile on the device rail: its number or done dot";
-        ScreenMini = "screen_mini", "The desktop's screen mini over other apps: only Hide's own question for using the screen";
+        OtherMachine = "other_machine", "The 내 차례 and 읽을 것, and this machine's tile, of a computer that may open this one: what this machine tells it of its own work";
+        ScreenMini = "screen_mini", "The desktop's screen mini over other apps: only Hide's own question for using the screen, stepping aside while Hide & Peek's small window shows that question's conversation";
+        DeskHide = "desk_hide", "Hide & Peek's desk Hide, its pose and the bubble over it: Hide's question for using the screen, and the Hide & Peek conversations' own question, work and answer not read";
+        PeekTray = "peek_tray", "Hide & Peek's face in the menu bar or tray: its dot and status line, which follow the desk Hide's pose";
     }
 }
 
@@ -160,27 +174,38 @@ pub struct Row {
     pub app_badge: Option<Place>,
     pub device_tile: Option<Place>,
     pub screen_mini: Option<Place>,
+    pub desk_hide: Option<Place>,
+    pub peek_tray: Option<Place>,
 }
 
-impl Row {
-    /// The cell on `surface`.
-    pub fn on(&self, surface: Surface) -> Option<Place> {
-        match surface {
-            Surface::Sidebar => self.sidebar,
-            Surface::Tasks => self.tasks,
-            Surface::RowMark => self.row_mark,
-            Surface::BotTile => self.bot_tile,
-            Surface::AutomationCount => self.automation_count,
-            Surface::Missions => self.missions,
-            Surface::PhoneMissions => self.phone_missions,
-            Surface::Phone => self.phone,
-            Surface::PhoneTab => self.phone_tab,
-            Surface::Push => self.push,
-            Surface::AppBadge => self.app_badge,
-            Surface::DeviceTile => self.device_tile,
-            Surface::ScreenMini => self.screen_mini,
-        }
+/// Where `kind` shows on `surface`.
+pub fn on(kind: NoticeKind, surface: Surface) -> Option<Place> {
+    let row = row(kind);
+    match surface {
+        Surface::Sidebar => row.sidebar,
+        Surface::Tasks => row.tasks,
+        Surface::RowMark => row.row_mark,
+        Surface::BotTile => row.bot_tile,
+        Surface::AutomationCount => row.automation_count,
+        Surface::Missions => row.missions,
+        Surface::PhoneMissions => row.phone_missions,
+        Surface::Phone => row.phone,
+        Surface::PhoneTab => row.phone_tab,
+        Surface::Push => row.push,
+        Surface::AppBadge => row.app_badge,
+        Surface::DeviceTile => row.device_tile,
+        Surface::OtherMachine => told(kind),
+        Surface::ScreenMini => row.screen_mini,
+        Surface::DeskHide => row.desk_hide,
+        Surface::PeekTray => row.peek_tray,
     }
+}
+
+/// The group a machine tells the machines that may open it of `kind` in: the
+/// one its own tile counts it in, unless [`KEPT_HERE`] says why it stays.
+pub fn told(kind: NoticeKind) -> Option<Place> {
+    let kept = KEPT_HERE.iter().any(|(one, _)| *one == kind);
+    row(kind).device_tile.filter(|_| !kept)
 }
 
 const NEEDS_YOU: Option<Place> = Some(Place::NEEDS_YOU);
@@ -208,6 +233,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // A pane of a connected device is the same as one of this machine.
         DeviceAgentTurn => Row {
@@ -224,6 +251,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AgentDone => Row {
             sidebar: DONE,
@@ -239,6 +268,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AgentWorking => Row {
             sidebar: None,
@@ -254,6 +285,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AgentResting => Row {
             sidebar: None,
@@ -269,6 +302,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         MissionAsk => Row {
             sidebar: NEEDS_YOU,
@@ -284,6 +319,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // A finished mission that still asks shows where an open one does
         // (operator decision 2026-12-05).
@@ -301,6 +338,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Put away, it leaves 내 차례 everywhere until a newer ask
         // (`docs/status-model/questions.md`).
@@ -318,6 +357,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Its question calls once, as its thread's line (BotThreadAsks),
         // never as the mission's own line as well (with-hide/hide#3802,
@@ -338,6 +379,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationPaused => Row {
             sidebar: NEEDS_YOU,
@@ -353,6 +396,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationPausedByOperator => Row {
             sidebar: None,
@@ -368,6 +413,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationLook => Row {
             sidebar: DONE,
@@ -383,6 +430,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Rests are the desktop's alone (`docs/ui-behavior/automations.md`).
         AutomationRest => Row {
@@ -399,6 +448,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         AutomationUnseenRun => Row {
             sidebar: None,
@@ -414,6 +465,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Past the frame's cap the phone lists it as a number of more lines,
         // and every count still counts it.
@@ -431,10 +484,13 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
-        // A bot automation's results are the bot's: its post is a thread
-        // (PRD bot-automation D-18, B14), whose reply is that thread's line
-        // (`BotThreadUnreadReply`), never an automation's.
+        // A bot automation's results are the bot's: each run wakes its one
+        // thread (ADR 0070), whose reply is no line to read; what a run
+        // found reaches the operator as the main bot's reply (round-3
+        // decision 21), never as an automation's.
         BotAutomationPosted => Row {
             sidebar: None,
             tasks: None,
@@ -449,6 +505,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // With no post it is read as an agent's run is
         // (`docs/ui-behavior/automations.md`).
@@ -466,6 +524,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         BotAutomationPaused => Row {
             sidebar: NEEDS_YOU,
@@ -481,16 +541,25 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Hide's own question for using the screen stands where the
         // thread's question does, and in the desktop's screen mini too
         // (mission-156 takeover); read, it never rests as a read question
         // does, but stays a turn until answered: its agent waits on it,
         // stopped, and it is a permission no screen may miss (verify O-V5).
+        // The desk Hide and the tray take it from the thread's question
+        // (any thread's, the screen being one), and the small window too
+        // while it shows that thread, the mini then stepping aside.
         BotThreadScreenAsks => Row {
             screen_mini: NEEDS_YOU,
             ..row(BotThreadAsks)
         },
+        // The desk Hide and the tray show a thread's own question, work and
+        // unread reply only for Hide & Peek's conversations (`hotkeyActivity`),
+        // every one of the default bot's, the one shown or not, and Hide's
+        // `보기` opens the one that asks or answered (`AskActivity.about`).
         BotThreadAsks => Row {
             sidebar: NEEDS_YOU,
             tasks: NEEDS_YOU,
@@ -505,6 +574,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: NEEDS_YOU,
+            peek_tray: NEEDS_YOU,
         },
         // A thread is a session whose parent is its bot: its finished reply
         // not read stands where a session's finished turn does (mission-132
@@ -525,6 +596,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: DONE,
             screen_mini: None,
+            desk_hide: DONE,
+            peek_tray: DONE,
         },
         // It rests on the phone as on the desktop (operator decision
         // 2026-12-05).
@@ -542,6 +615,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // A thread at work stands in the 태스크 list's 작업 중 and the
         // phone's as its own row, for itself and every session it started,
@@ -561,6 +636,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: WORKING,
+            peek_tray: WORKING,
         },
         // Off, Hide Bot calls no one (PRD bot-automation D-17): its ask is
         // drawn as a read one.
@@ -578,6 +655,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         BotThreadReadWhileOff => Row {
             sidebar: None,
@@ -593,6 +672,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Only this computer's Help on that machine's screen asks again,
         // so it rings nothing and no phone shows it (with-hide/hide#3786).
@@ -610,6 +691,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         // Beside this machine's own work, never in its numbers or its phone
         // (PRD device-connect-iroh D-50); its own machine rings this one.
@@ -627,6 +710,8 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
         },
         PeerOwnLine => Row {
             sidebar: NEEDS_YOU,
@@ -642,9 +727,45 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: NEEDS_YOU,
             screen_mini: None,
+            desk_hide: None,
+            peek_tray: None,
+        },
+        // A result to read rings nowhere, on its own machine or here.
+        PeerDoneLine => Row {
+            sidebar: DONE,
+            tasks: DONE,
+            push: None,
+            device_tile: DONE,
+            ..row(PeerOwnLine)
         },
     }
 }
+
+/// The kinds a machine's own tile counts that it does not tell the machines
+/// that may open it, each with why. Every other counted kind is told
+/// ([`told`]), so a kind added later is told or says here why not.
+pub const KEPT_HERE: &[(NoticeKind, &str)] = &[
+    (
+        NoticeKind::DeviceAgentTurn,
+        "this core's work on another machine, which whose_work keeps here",
+    ),
+    (
+        NoticeKind::PeerAgentTurn,
+        "another machine's own work: nothing told is told on",
+    ),
+    (
+        NoticeKind::PeerOwnLine,
+        "another machine's own work: nothing told is told on",
+    ),
+    (
+        NoticeKind::PeerDoneLine,
+        "another machine's own work: nothing told is told on",
+    ),
+    (
+        NoticeKind::PeerUpdateFailed,
+        "only the computer that asked for the update asks again, from its own Help",
+    ),
+];
 
 /// Where a gap is decided: in a list of the core's, which every screen then
 /// draws, or in a screen's own derivation from the raw sections while the
@@ -703,12 +824,15 @@ pub fn contract() -> Value {
         "kinds": NoticeKind::ALL
             .iter()
             .map(|kind| {
-                let row = row(*kind);
                 let mut cells = serde_json::Map::new();
                 for surface in Surface::ALL {
-                    cells.insert(surface.wire().to_owned(), cell(row.on(*surface)));
+                    cells.insert(surface.wire().to_owned(), cell(on(*kind, *surface)));
                 }
-                json!({ "kind": kind, "says": kind.says(), "shows": cells })
+                let mut entry = json!({ "kind": kind, "says": kind.says(), "shows": cells });
+                if let Some((_, reason)) = KEPT_HERE.iter().find(|(kept, _)| kept == kind) {
+                    entry["kept_here"] = json!(reason);
+                }
+                entry
             })
             .collect::<Vec<_>>(),
         "known_gaps": KNOWN_GAPS
@@ -740,6 +864,20 @@ mod tests {
             contract(),
             "contracts/notice-surfaces.json differs from the table; write it again as contracts/README.md, Notice surfaces, says"
         );
+    }
+
+    /// mission-181: only a kind its machine's own tile counts could be told,
+    /// so only such a kind says why it stays, once.
+    #[test]
+    fn a_kind_that_stays_is_counted_on_its_own_tile_and_says_why_once() {
+        for (at, (kind, _)) in KEPT_HERE.iter().enumerate() {
+            assert!(row(*kind).device_tile.is_some(), "{}", kind.wire());
+            assert!(
+                KEPT_HERE[..at].iter().all(|(one, _)| one != kind),
+                "{} is kept here twice",
+                kind.wire()
+            );
+        }
     }
 
     /// The gaps of the notice map of 2026-12-05, each with what it shows
@@ -774,7 +912,7 @@ mod tests {
     fn a_gap_differs_from_its_row_and_stands_once() {
         for (at, gap) in KNOWN_GAPS.iter().enumerate() {
             assert_ne!(
-                row(gap.kind).on(gap.surface),
+                on(gap.kind, gap.surface),
                 gap.today,
                 "{gap:?} shows what its row says: strike it"
             );

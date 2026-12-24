@@ -56,18 +56,22 @@ A Hide AI request reads no settings either and does reach the network, so for it
 
 The pure parser (`hide-core/src/usage/limits/`) reads the endpoint's `five_hour` and `seven_day` as the account's two windows and each `weekly_scoped` limit naming a model as that model's weekly row; a null `five_hour` is `NotOffered`, because that window depends on the plan.
 From `/usage` text it reads `Current session` as five hours and `Current week (all models)` as seven days; other weekly scopes become model rows, and a missing `Current session` line is `NotOffered` too.
+A line is its percent, then any number of ` · ` segments in any order: `resets <time>` is the reset, and every other segment is ignored, such as the `day <n> of 7` Claude Code 2.1.352 added to the all-models line.
+A line whose percent is not first, that prints two different resets, or that speaks of a reset only in other words is `Unreadable` rather than guessed.
 Percentages may say `used` or `left`; the latter is converted to used percent.
 A zero session line without a reset is `NotStarted`, never a displayed zero; another missing or malformed reset is `Unreadable` for that window alone.
 A reset that passed becomes `Expired` and carries no percent.
 Missing Codex five-hour data is `NotOffered`, because that window depends on the account plan; durations of 18,000 and 604,800 seconds identify its two windows regardless of their primary/secondary position.
 A whole response with no recognized window fails as `FormatChanged`, immediately discarding retained values.
 Readers cap the result at sixteen windows and a model label at 64 bytes.
+A fresh `NotOffered` window drops its sidebar pin, since a window the plan lacks would hold one of the three slots unseen; an `Unreadable` one, like a failed or retained read, leaves the pin as the operator set it, and they can still unpin it (`hide-core/src/usage/prefs.rs`).
 
 Claude reset times use the printed year and IANA zone, or the next wall-clock match when the year is absent; a match that passed within the last window is the reset that just passed.
 `hide-core/src/zoneinfo.rs` uses `jiff`, with system zoneinfo on macOS and Linux and its bundled database on Windows.
-The observed 2.1.274 `/usage` output and the endpoint's windows from 2026-11-06 are fixed as fixtures under `hide-core/tests/fixtures/claude-usage/`, and the endpoint's whole answer under `hide-host/tests/fixtures/`.
+The observed 2.1.274 `/usage` output, the 2.1.353 line shapes with invented figures, and the endpoint's windows from 2026-11-06 are fixed as fixtures under `hide-core/tests/fixtures/claude-usage/`, and the endpoint's whole answer under `hide-host/tests/fixtures/`.
 Only English output is parsed; an unrecognized response is unavailable.
 Only the summary a CLI with no subscription sign-in prints (its `Total duration (API):` line, fixed as `cost-2.1.274.json` and `cost-2.1.329.json`) means signed out; any other text with no `Current` line, an empty one included, is a changed format, and the core logs its length and line count, never its words (`usage.claude_usage_text_unrecognized`); transport failures and timeouts retain a recent success for up to fifteen minutes.
+So an expired login whose `/usage` also outlives its 30 seconds keeps the last figures for fifteen minutes and then reads as unavailable until a read answers again.
 The snapshot carries cause codes, not screen wording: the web gives a sign-in action only for an authentication failure and keeps network diagnostics out of the screen.
 
 For Antigravity, the core's own node runs `agy --log-file <log> -p /usage --output-format json` through `AntigravityCliBackend::usage_text`, with the same environment as a request and no model turn (`hide-host/src/usage.rs`).

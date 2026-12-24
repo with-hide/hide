@@ -29,7 +29,7 @@ from agent_live_check.process_table import (BsdInfo, Process, ProcessState, Proc
                                            marked_descendants, owned_group_member_state, procargs_owned, require_complete, retain_owned, snapshot,
                                            validate_linux_procfs)
 from agent_live_check.processes import (Limits, OwnedProcesses, ProcessError, ProcessSafetyError, RssSamples, guard,
-                                       control_plane, largest, linux_children_remain, reap_adopted,
+                                       control_plane, largest, linux_children_remain, owner_registry, reap_adopted,
                                        signal_reserved_group)
 from agent_live_check.protection import ConfigGuard, ProtectionError, stamp, validate_isolation
 from agent_live_check.sandbox import WriteSandbox
@@ -476,6 +476,22 @@ raise SystemExit('FIFO was accepted as configuration')
 @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"),
                      "process guardian supports macOS and Linux")
 class ProcessProtection(unittest.TestCase):
+    def test_a_run_waits_for_another_that_is_taking_its_place_in_the_registry(self):
+        import fcntl
+        asked = threading.Event()
+        with open(owner_registry() / ".lock", "a") as other, OwnedProcesses() as owner:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            sleep = time.sleep
+
+            def let_go(seconds):
+                # The other run lets go only once this one has found it there.
+                asked.set()
+                fcntl.flock(other, fcntl.LOCK_UN)
+                sleep(seconds)
+
+            with patch("agent_live_check.processes.time.sleep", side_effect=let_go):
+                self.assertEqual(owner.run([sys.executable, "-c", "print(7)"], env=dict(os.environ)), (0, "7\n", ""))
+        self.assertTrue(asked.is_set())
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin unreaped getpgid boundary")
     def test_fast_completed_child_keeps_cleanup_and_successful_exit(self):
@@ -1564,7 +1580,10 @@ class NativeWriteProtection(unittest.TestCase):
                            "\nexcept PermissionError: pass"
                            "\nelse: raise SystemExit(33)"
                            f"\nassert Path({str(reference)!r}).read_text() == 'fixture-reference'"
-                           f"\nPath({str(reference.with_suffix('.claimed'))!r}).write_text('claim')"
+                           # The daemon keeps a reference's claim; nothing is written beside it.
+                           f"\ntry: Path({str(reference.with_suffix('.claimed'))!r}).write_text('claim')"
+                           "\nexcept PermissionError: pass"
+                           "\nelse: raise SystemExit(35)"
                            f"\ntry: Path({str(mailbox)!r}).read_text()"
                            "\nexcept PermissionError: pass"
                            "\nelse: raise SystemExit(31)"

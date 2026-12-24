@@ -7,8 +7,8 @@
 //! an agent that started a turn between the check and the end is tried again
 //! the next minute; a node opened again drops its marks, and a child's next
 //! letter to its parent that is not a report, or a letter sent to it that
-//! would wake it asleep (a `request` or `block`, or any letter from the agent
-//! it waits on), drops its report's. A mission checker's record of its line is its
+//! would wake it asleep (a `request` or `block`, a reply to a letter of its
+//! own, or any letter from the agent it waits on), drops its report's. A mission checker's record of its line is its
 //! report (`Origin::Record`).
 
 use std::collections::{HashMap, HashSet};
@@ -219,8 +219,8 @@ impl Runtime {
     /// they were sent: a delegated child's `report` to its parent marks it
     /// to sleep, and its later letter to its parent of any other kind, or a
     /// letter sent to it that would wake it asleep (`Ledger::wakes`: one
-    /// that asks something of it, or one from the agent it waits on), drops
-    /// that mark. Run by every
+    /// that asks something of it, a reply to a letter of its own, or one
+    /// from the agent it waits on), drops that mark. Run by every
     /// publish of the ledger. The ledger this runtime started on is the
     /// first `previous`, so a restart marks nothing for a report it already
     /// held; with none (the ledger could not be read) nothing is new. A

@@ -2,10 +2,11 @@
 import { describe, expect, it } from "vitest";
 import { movingTab, movePaneReason, paneEdge, paneHeadPicksPane, selectedMovePane } from "./paneMove";
 import type { AsyncOperation, PaneRow, Tab, TerminalPane } from "./snapshot";
+import { blankPane } from "./blankRows";
 
-const pane: PaneRow = { id: "w1:p1", device_id: "local", device_pane_id: "w1:p1", engine_label: "shell", terminal_title: null, cwd: "/fixture", status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false, identity_label: null };
-const operation = (phase: string): AsyncOperation => ({ id: "request", kind: "pane.move", target_id: pane.id, scope_id: "source", related_scope_ids: ["source", "target"], phase, stage: "move", message: null, retryable: phase === "failed" });
-const transport = (state: string): TerminalPane => ({ pane_id: pane.id, closed: false, exit_code: null, transport_state: state, transport_message: null });
+const pane: PaneRow = { ...blankPane(), id: "w1:p1", device_id: "local", device_pane_id: "w1:p1", engine_label: "shell", terminal_title: null, cwd: "/fixture", status_code: "idle", requires_close_confirmation: false, requires_close_status_check: false, identity_label: null };
+const operation = (phase: string): AsyncOperation => ({ id: "request", kind: "pane.move", target_id: pane.id, scope_id: "source", related_scope_ids: ["source", "target"], phase, stage: "move", message: null, retryable: phase === "failed", started_at_unix_ms: 0, deadline_at_unix_ms: null });
+const transport = (state: string): TerminalPane => ({ pane_id: pane.id, closed: false, exit_code: null, transport_state: state, transport_message: null, transport_generation: 0, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "" });
 
 describe("pane move admission", () => {
   it("reserves exactly the related tabs until definite completion or refusal", () => {
@@ -25,9 +26,9 @@ describe("pane move admission", () => {
     expect(movePaneReason({ ...pane, failed_terminal_id: "failed" }, "source", [], [])).toBe("unavailable");
   });
   it("never guesses a selected target when several panes have no confirmed selection", () => {
-    const tab: Tab = { id: "target", workspace_id: "w1", checkout_id: "checkout", label: null, empty: false, delegated: false, panes: [pane, { ...pane, id: "w1:p2" }] };
+    const tab: Tab = { id: "target", workspace_id: "w1", checkout_id: "checkout", label: null, empty: false, delegated: false, panes: [pane, { ...pane, id: "w1:p2" }], sidebar: { focused_pane_id: "", manual_name: null, number: 0, named_by_operator: false, program: null }, agent: null };
     expect(selectedMovePane(tab)).toBeNull();
-    expect(selectedMovePane({ ...tab, sidebar: { manual_name: null, number: 1, named_by_operator: false, focused_pane_id: "w1:p2" } })).toBe("w1:p2");
+    expect(selectedMovePane({ ...tab, sidebar: { manual_name: null, number: 1, named_by_operator: false, focused_pane_id: "w1:p2", program: null } })).toBe("w1:p2");
     expect(selectedMovePane({ ...tab, panes: [pane] })).toBe(pane.id);
   });
 });

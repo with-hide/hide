@@ -3,15 +3,15 @@
 // which agent a post goes to, a box with none asking for one before a send, and a refusal in words.
 
 import type { TFunction } from "i18next";
-import { refusalText } from "./attachments";
-import { deskTakesMessage } from "./desk";
-import type { DeskAgent, DeskSection } from "./snapshot";
+import { fileRefusal } from "./attachments";
+import { deskTakesMessage, type DeskSelection } from "./desk";
+import type { DeskAgent } from "./snapshot";
 
 /**
  * The agent a box's next post goes to: the one its selection names among the agents the box offers, else none. A
  * box with none asks for one under it before anything is sent, since the core refuses that post (`no_agent`).
  */
-export function deskChosenAgent(selection: DeskSection["selection"], agents: readonly DeskAgent[]): DeskAgent | undefined {
+export function deskChosenAgent(selection: DeskSelection, agents: readonly DeskAgent[]): DeskAgent | undefined {
   return selection.agent === null ? undefined : agents.find((one) => one.id === selection.agent);
 }
 
@@ -40,6 +40,7 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
     case "desk_threads_unreadable":
     case "desk_ask_not_waiting":
     case "desk_thread_unsaved":
+    case "agent_not_ready":
       return t(`desk.send.${code}`);
     // The window's own answer, with or without a file: the send never left it.
     case "not_connected":
@@ -48,6 +49,17 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
     case "no_agent":
       return t("desk.composer.pickAgent");
+    // Bots talking to bots (PRD bot-to-bot-talk 5): a third bot, calls turned off, `3번 더` with calls left, a bot gone.
+    case "desk_thread_two_bots":
+    case "desk_talk_off":
+    case "desk_talk_not_out":
+    case "desk_bot_unknown":
+      return t(`botTalk.refused.${code}`);
+    // A bot of another device that nothing reaches now (PRD bot-other-device 5).
+    case "machine_unavailable":
+    case "machine_not_permitted":
+    case "update_needed":
+      return t(`deviceBot.send.${code}`);
     // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
     case "profile_gone":
     case "profile_removing":
@@ -55,6 +67,6 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
     case "profile_program":
       return t(PROFILE_REFUSED_HINT[code]);
     default:
-      return refusalText(code, t) ?? t("desk.send.failed");
+      return fileRefusal(code, t) ?? t("desk.send.failed");
   }
 }

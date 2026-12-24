@@ -18,6 +18,9 @@
 // says it rests (`listedRests`, `notices.ts`).
 
 import { missionNumber, type MissionAsk } from "./missions";
+import { askThread } from "./botTalk";
+import type { TFunction } from "i18next";
+import { placedName } from "./deviceBots";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
 import type { OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
@@ -233,9 +236,11 @@ export type DeskAskWords =
   | Omit<Extract<DeskThreadAsk["ask"], { kind: "session" }>, "pane_id">;
 
 /** The second line of a bot's ask, `배포 점검 · 서명 키를 새로 만들까요?`: its bot's name, then what it asks. */
-export function askBotLine(ask: { ask: DeskAskWords }, bot: { name: string } | null, t: (key: MessageKey) => string): string {
+export function askBotLine(ask: AskOf, bot: { name: string } | null, t: TFunction<"translation">): string {
   const line = deskAskLine(ask, t);
-  return bot ? `${bot.name} · ${line}` : line;
+  // An approval on another device names that device in its own words.
+  const name = ask.device_bot && ask.ask.kind !== "approval" ? placedName(ask.device_bot, t) : (ask.device_bot ?? bot)?.name;
+  return name ? `${name} · ${line}` : line;
 }
 
 /** The item a Hide Bot line is named after (`desk:<thread>:<item>`): the waiting card's, or the reply read as a question. */
@@ -244,10 +249,14 @@ export function deskAskItem(id: string): number | null {
   return item === undefined ? null : Number(item);
 }
 
-export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => string): string {
+/** What an ask's line reads of it: its words, the bot of another device that asks, and that its work went with that device (PRD bot-other-device). */
+export type AskOf = { ask: DeskAskWords } & Pick<DeskThreadAsk, "device_bot" | "lost">;
+
+export function deskAskLine(ask: AskOf, t: TFunction<"translation">): string {
+  if (ask.lost) return t("deviceBot.lost.line");
   switch (ask.ask.kind) {
     case "approval":
-      return t(CARD_ASK[ask.ask.card]);
+      return ask.device_bot ? t("deviceBot.approval.line", { device: ask.device_bot.device }) : t(CARD_ASK[ask.ask.card]);
     case "session": {
       // A stop on a screen only a person ends is said by what stopped it, as the session's row says it (with-hide/hide
       // issue 3841); a letter it left unanswered carries no line of its own: the session's name says who waits.
@@ -267,6 +276,11 @@ export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => 
 /** When a once automation's result came, which its line stands by: its run's end, else its start, else none known. */
 export function lookRunSince(run: Pick<AutomationRun, "started_at_unix_ms" | "ended_at_unix_ms"> | null | undefined): number {
   return run ? (run.ended_at_unix_ms ?? run.started_at_unix_ms) : 0;
+}
+
+/** A run's answer as the line to read quotes it, on this computer's row and another computer's alike. */
+export function quotedAnswer(answer: string): string {
+  return `"${answer}"`;
 }
 
 /**
@@ -353,7 +367,8 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
       return actions.openAutomation(own.ask.automation.id, own.ask.run?.number ?? own.ask.automation.look_run ?? null);
     case "desk":
     case "desk_thread":
-      return actions.openDeskThread(own.ask.thread);
+      // A guest's card opens the thread it stands in (PRD bot-to-bot-talk 5).
+      return actions.openDeskThread(askThread(own.ask));
     case "peer_update":
       return actions.showScreen(own.ask.peer);
   }

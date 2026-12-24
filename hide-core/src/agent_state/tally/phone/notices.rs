@@ -32,7 +32,7 @@ impl PhoneNotices {
                 .iter()
                 .any(|device| device.connected && device.device_id == notice.place.device())
         };
-        let shows = |notice: &Notice, surface| notice_table::row(notice.kind).on(surface).is_some();
+        let shows = |notice: &Notice, surface| notice_table::on(notice.kind, surface).is_some();
         let mut needs_you = 0;
         let mut items = Vec::new();
         for notice in notices.items.iter().filter(|notice| listed(notice)) {

@@ -1,23 +1,30 @@
 // What the phone app shows, as one store the socket writes and the screens
 // read (PRD mobile-companion D-08). The list survives a lost connection so it
-// can stay dimmed under the unreachable line (B23); the detail keeps the
+// can stay on screen while the phone connects again (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
-import { standingFolds, type QuestionFolds } from "../deskBoxes";
+import type { AnsweredHere } from "../answeredHere";
+import type { BotPick } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
-import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
+import type { DeskAgentId, InputQueue, SessionThreadFindSection, ThreadLeftover } from "../snapshot";
+import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
-import { resultContent, type LookContent } from "./lookContent";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
+import { resultContent, sameContent, type LookContent } from "./lookContent";
+import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
+import type { KeptFrame, KeptFrameType } from "./keptList";
+import { overReadings } from "./usageModel";
+import { reread, searched, type SessionFind } from "./sessionFind";
+import type { Away } from "./link";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -84,7 +91,8 @@ export type BotPage = {
 };
 
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
-export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId };
+/** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
+export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId; bots?: readonly BotPick[] };
 
 /**
  * The open bot's threads past the frame's rows: read by `list`, from the bot's newest back, or carried by the conversation's pages
@@ -107,7 +115,7 @@ function holdsOn(confirm: MergeConfirm, pr: PhonePr | null, projects: readonly P
   return pr !== null && holds(confirm, pr, prHostOf(pr, projects));
 }
 
-/** The open pull requests as the last `prs` frame carried them; kept across a lost connection, dimmed under the unreachable line (B45). */
+/** The open pull requests as the last `prs` frame carried them; kept across a lost connection, dimmed under the line once it is out of reach (B45). */
 export type PrsState = { projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted: number };
 
 /**
@@ -145,17 +153,29 @@ export type Rows = { state: RowsState; text: string; lines: number; more: boolea
 /** The agent's open Views, as the last `looks` frame carried them; `omitted` are the ones past hided's cap. */
 export type Looks = { rows: LookRow[]; omitted: number };
 
+/** Which copy of a View is on screen: `kept` while it is the one this phone kept from an earlier look, `receivedAt` when the computer sent it. */
+export type LookCopy = { kept: boolean; receivedAt: number | null };
+
 /**
  * One View opened full screen (B13). `requestId` names the read in flight, so a late frame of an earlier read, or of one the
- * phone retried, is ignored; `shown` is set once the phone told hided it saw the content (D-15).
+ * phone retried, is ignored; `shown` is set once the phone told hided it saw the content (D-15). `reading` is the changed file
+ * whose lines are being read under a request of their own, one at a time; a file asked meanwhile waits as `loading`. `order` is
+ * the order the rows it was pressed among stood in, which its head pages through (`lookPages.ts`), and `copy` which copy of it is on screen.
  */
-export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean };
+export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean; reading: { requestId: string; file: number } | null; order: readonly string[]; copy: LookCopy };
+
+/** A copy not read yet, or read from the computer on this connection. */
+export const freshCopy = (receivedAt: number | null = null): LookCopy => ({ kept: false, receivedAt });
 
 /**
  * A Hide Bot thread's 볼 것 (mission-135): the Views of what its sessions and its bot made (`thread_looks`), null until hided
  * listed them, and the one opened full screen, as an agent's detail holds its own; `refused` when hided reads none for it.
+ * `direct` when the View was pressed in the conversation itself, whose back returns there and not to the list.
  */
-export type ThreadLooks = { thread: number; looks: Looks | null; look: Viewing | null; refused: boolean };
+export type ThreadLooks = { thread: number; looks: Looks | null; look: Viewing | null; refused: boolean; direct?: true };
+
+/** A View kept on this phone, opened while its computer is out of reach and no list of it is on screen (`KeptLooks.tsx`). */
+export type KeptOpen = { scope: LookScope; look: Viewing };
 
 /** Whose Views a 볼 것 read names: an agent's pane, or a Hide Bot thread's. */
 export type LookScope = { device_id: string; pane_id: string } | { thread: number };
@@ -186,6 +206,8 @@ export type Detail = {
   queue: InputQueue | null;
   /** The words the pane's terminal input holds, which the strip over the reply shows; null while it holds none or the computer sends none. */
   leftover: ThreadLeftover | null;
+  /** The find in its conversation, from its first search until its bar closes. */
+  find?: SessionFind | null;
   /**
    * A session that may leave a bounded list frame (a mission a Hide Bot thread started, mission-147), with its name, "" for
    * none. Kept from its first open, even while listed, and in back history: only the computer can say it is gone (`rows`
@@ -215,7 +237,7 @@ export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" 
 export const MAX_WAITING_KEYS = 8;
 
 /** What waits behind the input on its way, emptied: pressed for one pane on one connection, it goes to no other. */
-export const NOTHING_WAITS: { waitingKeys: readonly QuickKey[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
+export const NOTHING_WAITS: { waitingKeys: readonly string[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
 
 /**
  * A choice picked on an agent's ask (`askIdentity`): sending, sent, or refused with why. `inTerminal` says nothing more is sent
@@ -267,7 +289,7 @@ export function withoutEnded(answers: Record<string, ChoiceState>, key: AgentKey
   return Object.fromEntries(Object.entries(answers).filter(([identity]) => !gone.has(identity)));
 }
 
-type PhoneState = QuestionFolds & {
+type PhoneState = {
   /** The sample host is open (demoSocket.ts): every host name is marked as sample data and nothing is stored. */
   demo: boolean;
   screen: Screen;
@@ -276,8 +298,8 @@ type PhoneState = QuestionFolds & {
   refusal: Refusal | null;
   /** A live, authenticated socket. */
   connected: boolean;
-  /** At least one attempt failed and the socket is retrying (B23). */
-  unreachable: boolean;
+  /** While not `connected`, how far the loss has come (`link.ts`), written by the connection's one clock; screens read `outOfReach` and `quietRetry`. */
+  away: Away;
   /** Empty when the page address names no Mac. */
   macName: string;
   /** The room of the computer this page is open on, set where it is entered (`connection.ts`); null on a page with no relay computer. */
@@ -289,8 +311,14 @@ type PhoneState = QuestionFolds & {
   colorTheme: string | null;
   notifications: Notifications;
   vapidKey: string | null;
-  /** Null until the first list arrives; kept across a lost connection. */
+  /** Null until the first list arrives, this phone's kept copy of the last one or the computer's own; kept across a lost connection. */
   groups: AgentGroup[] | null;
+  /**
+   * The frames on screen the open connection has not sent: this phone's kept copies (`keptList.ts`), or what was sent before a loss.
+   * Each leaves as its own comes, and the rest once the computer has said everything it says at first (`dropUnheard`). Usage is never
+   * one: a computer sends it at first only when it knows it, so its silence says nothing.
+   */
+  unheard: readonly ListFrameType[];
   /**
    * The sessions of the missions Hide Bot's threads started, each with its children, which no group lists (the frame's
    * `folded`, mission-147): opened from a thread's 내 차례 line or a mission's page, never drawn as rows.
@@ -308,7 +336,7 @@ type PhoneState = QuestionFolds & {
   /**
    * What this phone's operator chose on the list, which the desktop's sidebar never sees (PRD mobile-companion-ui D-03): a parent's
    * children opened or closed against what the core opened by default, keyed by `device|pane`; and the folds that were opened, keyed
-   * `group:<id>` or `children:<device|pane>`. Both keep only rows and groups the list still has.
+   * `group:<id>`, `gather:<id>` on 모든 기기, or `children:<device|pane>`. Both keep only rows and groups the list still has.
    */
   childrenOpen: Record<string, boolean>;
   foldsOpen: Record<string, true>;
@@ -326,9 +354,9 @@ type PhoneState = QuestionFolds & {
   threadLook: boolean;
   /**
    * Whether the open computer answers from the phone (`answer` in its hello on this page): a reply of several lines, the open detail's
-   * question card and running line, a pick of a choice. False until it says so, so a computer before it keeps the one-line reply.
+   * question card and running line, a pick of a choice. Null until it said hello (`takesLines`).
    */
-  answer: boolean;
+  answer: boolean | null;
   /** Whether the open computer takes files attached to a reply (`attachments` in its hello on this page); false until it says so, so a computer before it shows no `+`. */
   takesFiles: boolean;
   /**
@@ -341,8 +369,33 @@ type PhoneState = QuestionFolds & {
   switches: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
+  /**
+   * Whether the open computer keeps a Hide Bot message's 🎤 (`spoken` in its hello on this page, mission-167); false until it says
+   * so, so talk mode's turns go to a computer before it unmarked, since it refuses a send field it does not know.
+   */
+  spokenPosts: boolean;
+  /** Whether the open computer takes a person's `@` of bots (`send.to`) and `3번 더` (`talk_more`): `bot_talk` in its hello on this page (PRD bot-to-bot-talk 3); false until it says so, since one before it refuses both. */
+  botTalks: boolean;
+  /** Whether the open computer takes the answer to a Hide Bot thread's approval card (`bot_approval` in its hello on this page, PRD bot-other-device); false until it says so, so a card on a computer before it is shown alone. */
+  botApprovals: boolean;
+  /** Whether the open computer takes ■ on a Hide Bot turn (`bot_stop` in its hello on this page); false until it says so, so a bot's box on a computer before it shows no ■. */
+  botStops: boolean;
+  /** Whether the open computer folds a Hide Bot thread's question card in its core (`ask_fold` in its hello on this page, `bot_ask_fold`); false until it says so, so a card on a computer before it shows no `×`. */
+  askFolds: boolean;
+  /** Whether it folds several of them in one message (`ask_fold_many` in its hello); false until it says so, so one before it gets a message for each. */
+  askFoldsMany: boolean;
+  /** Whether the open computer puts an agent's own question away from the phone (`session_ask_fold` in its hello); false until it says so, so its tray shows no `×`. */
+  sessionAskFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
   terminalKeys: boolean;
+  /** The computer takes a key with Ctrl, Alt or Shift, so the rows' keys are this phone's to choose. */
+  terminalChords: boolean;
+  /** The computer finds words in a whole conversation, so a conversation's head has a way to its find. */
+  finds: boolean;
+  /** Whether the open computer sends the changed lines of a change list's files (`look_code` in its hello on this page); false until it says so, so a list from one before it is its names and counts alone. */
+  looksCode: boolean;
+  /** The agents' usage on the open computer, from its last `usage` frame; null until one came and from a computer that sends none. */
+  usage: PhoneUsage | null;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
   /** The one line under a box's files: what was left out, or why an upload stopped. */
@@ -350,7 +403,7 @@ type PhoneState = QuestionFolds & {
   /** The other machines the open computer opens that run work of their own, as its last meta frame named them (B56). */
   otherMachines: readonly OtherMachine[];
   missionOpen: string | null;
-  /** Null until the first missions frame; kept across a lost connection, dimmed under the unreachable line (B45). */
+  /** Null until the first missions frame; kept across a lost connection, dimmed under the line once it is out of reach (B45). */
   missions: PhoneMission[] | null;
   /** The record could not be read on the Mac. */
   missionsFailed: boolean;
@@ -366,7 +419,7 @@ type PhoneState = QuestionFolds & {
   missionNetError: { mission: string; notice: Notice } | null;
   /** The press on a closed decision View the page waits on: open again, the agent's 볼 것 opens; refused, its notice shows. */
   missionReopen: MissionReopenSent | null;
-  /** Null until the first `automations` frame; kept across a lost connection, dimmed under the unreachable line (PRD automations B35). */
+  /** Null until the first `automations` frame; kept across a lost connection, dimmed under the line once it is out of reach (PRD automations B35). */
   automations: PhoneAutomation[] | null;
   /** The zone the computer reads schedules in, so a time reads as the schedule does; undefined reads in the phone's own. */
   automationsZone: string | undefined;
@@ -380,6 +433,10 @@ type PhoneState = QuestionFolds & {
   noticeStanding: NoticeStanding | null;
   /** The 볼 것 of the thread on screen, while its `뷰 N` list is up (mission-135); null otherwise. */
   threadLooks: ThreadLooks | null;
+  /** The Views of the Hide Bot conversation on screen, which its replies draw theirs from (`askTalkLooks`): `looks` null until hided listed them. */
+  talkLooks: { thread: number; looks: Looks | null } | null;
+  /** A kept View opened from the list of an unreachable computer; null otherwise. */
+  keptOpen: KeptOpen | null;
   /**
    * A file the operator sent, opened full screen from its chip in a conversation (mission-135 tray-phone), by the name the
    * computer's Hide kept it under, and what the viewer draws of it; null while none is open.
@@ -389,9 +446,13 @@ type PhoneState = QuestionFolds & {
   automationOpen: string | null;
   /**
    * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35); null before the first `bots` frame and on a computer that sends
-   * none, so the 에이전트 tab's bot section stands only where a frame listed a bot. Kept across a lost connection, dimmed under the unreachable line.
+   * none, so the 에이전트 tab's bot section stands only where a frame listed a bot. Kept across a lost connection, dimmed under the line once it is out of reach.
    */
   bots: PhoneBotsState | null;
+  /** The find open over a Hide Bot conversation or thread, its hits newest first; `press` moves with each step. */
+  botFind: { thread: number; section: SessionThreadFindSection; hits: readonly number[]; press: number } | null;
+  /** What each running turn does now, by thread, in the shape a working line reads (`threadTurnLine`); empty on a computer that sends none. */
+  botTurns: Readonly<Record<string, LiveTurnFacts>>;
   /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
   backTrail: PhonePlace[];
   /** The bot open on the 에이전트 tab, and the one page open over its conversation: a thread, a new thread from a message (its item), or the bot's threads. */
@@ -412,16 +473,20 @@ type PhoneState = QuestionFolds & {
   botRoomOlder: BotRoomOlder | null;
   /** What was written in each box (`bot:<id>` a bot's conversation, `thread:<n>` a thread, `start:<conversation>:<item>` a new thread, `ask:<n>:<id>` a card's own answer), kept across a lost connection until the core takes it (B36). */
   botDrafts: Record<string, BotDraft>;
+  /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere.ts`). */
+  answeredHere: readonly AnsweredHere[];
   /** The box whose words are on their way, and why the last send from a box was not taken. */
   botSending: { requestId: string; box: string } | null;
   botRefusal: { box: string; code: string } | null;
+  /** The thread whose ■ this phone pressed and hided has not answered; its button is drawn taken. */
+  botStopping: number | null;
   /** A tapped notice of a thread's question (B37), by its ask's id, waiting for the first `bots` frame to name its thread. */
   botNoticed: string | null;
   /** A press sent from the tab that hided has not answered yet; its buttons wait. */
   automationPending: { requestId: string; id: string; action: AutomationAction } | null;
   /** The line under an automation's buttons for a press hided refused or the connection lost. */
   automationNotice: { id: string; notice: Notice } | null;
-  /** Null until the first `prs` frame; kept across a lost connection, dimmed under the unreachable line (B45). */
+  /** Null until the first `prs` frame; kept across a lost connection, dimmed under the line once it is out of reach (B45). */
   prs: PrsState | null;
   /** The pull request whose page is open on the PR tab, by `PhonePr.key`. */
   prOpen: string | null;
@@ -438,7 +503,7 @@ type PhoneState = QuestionFolds & {
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
-  waitingKeys: readonly QuickKey[];
+  waitingKeys: readonly string[];
   /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
   stopWaits: boolean;
   inputError: Notice | null;
@@ -466,7 +531,7 @@ const initial: PhoneState = {
   deviceProtocol: null,
   refusal: null,
   connected: false,
-  unreachable: false,
+  away: "retrying",
   macName: "",
   room: null,
   otherPhones: 0,
@@ -475,6 +540,7 @@ const initial: PhoneState = {
   notifications: "unasked",
   vapidKey: null,
   groups: null,
+  unheard: [],
   folded: [],
   devices: [],
   agentsOmitted: 0,
@@ -487,12 +553,23 @@ const initial: PhoneState = {
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
   threadLook: false,
-  answer: false,
+  answer: null,
   takesFiles: false,
   sentFiles: false,
   switches: false,
+  spokenPosts: false,
+  botTalks: false,
+  botApprovals: false,
+  botStops: false,
+  askFolds: false,
+  askFoldsMany: false,
+  sessionAskFolds: false,
   queues: false,
   terminalKeys: false,
+  terminalChords: false,
+  finds: false,
+  looksCode: false,
+  usage: null,
   files: [],
   fileNotices: {},
   otherMachines: [],
@@ -511,9 +588,13 @@ const initial: PhoneState = {
   notices: null,
   noticeStanding: null,
   threadLooks: null,
+  talkLooks: null,
+  keptOpen: null,
   sentLook: null,
   automationOpen: null,
   bots: null,
+  botTurns: {},
+  botFind: null,
   botOpen: null,
   threadOpen: null,
   startOpen: null,
@@ -524,10 +605,11 @@ const initial: PhoneState = {
   botPage: null,
   botTalk: null,
   botRoomOlder: null,
-  foldedQuestions: {},
   botDrafts: {},
+  answeredHere: [],
   botSending: null,
   botRefusal: null,
+  botStopping: null,
   botNoticed: null,
   automationPending: null,
   automationNotice: null,
@@ -553,6 +635,19 @@ const initial: PhoneState = {
 };
 
 export const usePhone = create<PhoneState>(() => initial);
+
+/**
+ * Whether a reply may have several lines. A computer that has said nothing yet is taken for one that takes them, as every one from
+ * 1.2.12 on is, so the field a reply is begun in before its answer is the field it is finished in: another element would close the
+ * phone's keyboard. Only an older one's hello makes it the one-line field.
+ */
+export const takesLines = (state: Pick<PhoneState, "answer">): boolean => state.answer !== false;
+
+/** The computer has been out of reach long enough to say so in words: its last list stands dimmed under them, and what needs it is off. */
+export const outOfReach = (state: Pick<PhoneState, "connected" | "away">): boolean => !state.connected && state.away !== "retrying";
+
+/** The connection is being made or made again and nothing needs saying yet: the dot beside the title alone tells it. */
+export const quietRetry = (state: Pick<PhoneState, "connected" | "away">): boolean => !state.connected && state.away === "retrying";
 
 export function patch(next: Partial<PhoneState>): void {
   usePhone.setState(next);
@@ -581,6 +676,7 @@ export function setListScope(scope: "all" | "one"): void {
 /** Applies one frame from hided; the socket owns what the frame asks it to do next. */
 export function applyFrame(frame: ServerFrame): void {
   const state = usePhone.getState();
+  if (state.unheard.some((type) => type === frame.type)) patch({ unheard: state.unheard.filter((type) => type !== frame.type) });
   switch (frame.type) {
     case "paired":
       patch({ screen: "app", installHint: true });
@@ -589,7 +685,6 @@ export function applyFrame(frame: ServerFrame): void {
       patch({
         screen: "app",
         connected: true,
-        unreachable: false,
         refusal: null,
         macName: frame.mac_name ?? "",
         vapidKey: frame.vapid_public_key,
@@ -600,9 +695,28 @@ export function applyFrame(frame: ServerFrame): void {
         takesFiles: frame.attachments === true,
         sentFiles: frame.sent_files === true,
         switches: frame.switch === true,
+        spokenPosts: frame.spoken === true,
+        botTalks: frame.bot_talk === true,
+        botApprovals: frame.bot_approval === true,
+        botStops: frame.bot_stop === true,
+        askFolds: frame.ask_fold === true,
+        askFoldsMany: frame.ask_fold_many === true,
+        sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
+        terminalChords: frame.terminal_chords === true,
+        finds: frame.find === true,
+        looksCode: frame.look_code === true,
+        unheard: heldFrames(state),
+        botTurns: {},
+        // A search ended with the connection that asked it: the next press searches the term again.
+        ...(state.detail?.find ? { detail: { ...state.detail, find: null } } : {}),
+        // Usage and `look_code` came in one release: a computer put back to an older one sends neither, so its last usage goes.
+        ...(frame.look_code === true ? {} : { usage: null }),
       });
+      return;
+    case "usage":
+      patch({ usage: overReadings({ preferences: frame.preferences, agents: frame.agents }, state.usage) });
       return;
     case "queue":
       // Only the open detail's: a frame for one that closed since is not this one's.
@@ -646,8 +760,16 @@ export function applyFrame(frame: ServerFrame): void {
       });
       return;
     }
+    case "input_lost": {
+      // The keys behind the lost one were tapped over a screen it never reached.
+      if (state.detail && sameKey(state.detail.key, frame)) patch({ inputError: inputFailure(frame.kind), waitingKeys: [] });
+      return;
+    }
+    case "bot_turns":
+      patch({ botTurns: Object.fromEntries(Object.entries(frame.threads).map(([thread, turn]) => [thread, { text: turn.writing ? "…" : "", step: turn.step, loading: turn.loading, started_at_ms: turn.since_unix_ms }])) });
+      return;
     case "bots": {
-      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents && frame.added_agents ? [...frame.agents, ...frame.added_agents] : frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
+      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents && frame.added_agents ? [...frame.agents, ...frame.added_agents] : frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable, device_bots: frame.device_bots };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
       const open = state.botOpen !== null && bots.bots.some((bot) => bot.id === state.botOpen) ? state.botOpen : null;
       // A thread opened by its number before the bots were known may be the bot's conversation, which is no page of its own.
@@ -655,7 +777,6 @@ export function applyFrame(frame: ServerFrame): void {
       const thread = open === null || state.threadOpen === talk ? null : state.threadOpen;
       patch({
         bots,
-        foldedQuestions: standingFolds(state.foldedQuestions, bots),
         botOpen: open,
         threadOpen: thread,
         ...(open === null ? { startOpen: null, threadsOpen: false, talkSeek: null, botTalk: null } : {}),
@@ -715,7 +836,15 @@ export function applyFrame(frame: ServerFrame): void {
       const current = detail.conversation === "none" ? null : detail.conversation;
       const conversation = frame.state === "ok" ? mergeConversation(current, frame) : "none";
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
-      patch({ detail: { ...detail, conversation, running } });
+      const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
+      patch({ detail: { ...detail, conversation, running, find } });
+      return;
+    }
+    case "found": {
+      const detail = state.detail;
+      if (!detail?.find || !sameKey(detail.key, frame) || !detail.conversation || detail.conversation === "none") return;
+      // The record was replaced under the search: the next press searches it again.
+      if (frame.unavailable === "record_changed" || frame.term === detail.find.section.term) patch({ detail: { ...detail, find: searched(detail.find, detail.conversation, frame) } });
       return;
     }
     case "ask": {
@@ -732,22 +861,25 @@ export function applyFrame(frame: ServerFrame): void {
     case "looks": {
       const looks = { rows: frame.views, omitted: frame.omitted };
       if ("thread" in frame) {
+        if (state.talkLooks?.thread === frame.thread) patch({ talkLooks: { thread: frame.thread, looks: frame.refused === true ? null : looks } });
         const shown = state.threadLooks;
         // A View opened from the tray before its list came takes the list's own facts of it (its kind, when it was opened).
         const listed = shown?.look ? frame.views.find((one) => one.id === shown.look!.row.id) : undefined;
-        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true, look: listed && shown.look ? { ...shown.look, row: listed } : shown.look } });
+        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true, look: listed && shown.look ? { ...shown.look, row: listed, order: shown.look.order.length > 0 ? shown.look.order : listOrder(frame.views, shown.look.row) } : shown.look } });
         return;
       }
       const detail = state.detail;
       if (!detail || !sameKey(detail.key, frame)) return;
-      patch({ detail: { ...detail, looks } });
+      // A View opened before the list came takes the list's order to page through.
+      const look = detail.look && detail.look.order.length === 0 ? { ...detail.look, order: listOrder(frame.views, detail.look.row) } : detail.look;
+      patch({ detail: { ...detail, looks, look } });
       return;
     }
     case "look_result":
-      showLook(frame.request_id, resultContent(frame.state, frame.url, frame.reason));
+      showLook(frame.request_id, resultContent(frame.state, frame.url, frame.reason, frame.opens_at));
       return;
     case "look_changes":
-      showLook(frame.request_id, { state: "changes", files: frame.files, count: frame.count, added: frame.added, removed: frame.removed });
+      showLook(frame.request_id, { state: "changes", list: frame.request_id, files: frame.files, opened: frame.opened, count: frame.count, added: frame.added, removed: frame.removed, code: {} });
       return;
     case "start_catalog":
       patch({ startCatalog: { targets: frame.targets, core_platform: frame.core_platform, kinds: frame.kinds, remembered: frame.remembered, omitted: frame.omitted ?? 0 } });
@@ -760,11 +892,60 @@ export function applyFrame(frame: ServerFrame): void {
   }
 }
 
+/** The frames a computer always sends at first. */
+type ListFrameType = Exclude<KeptFrameType, "usage">;
+
+/** Each such frame's part of the store, empty: what stands while the computer sent none. */
+const NONE_SENT = {
+  meta: { otherPhones: 0, otherMachines: [] },
+  agents: { groups: null, folded: [], devices: [], agentsOmitted: 0 },
+  missions: { missions: null, missionsFailed: false, missionsOmitted: 0 },
+  prs: { prs: null },
+  automations: { automations: null, automationsZone: undefined },
+  bots: { bots: null, botTurns: {} },
+  notices: { notices: null },
+} satisfies Record<ListFrameType, Partial<PhoneState>>;
+
+/** The kinds of frame the screen draws something from now. */
+function heldFrames(state: PhoneState): ListFrameType[] {
+  const held: Record<ListFrameType, boolean> = {
+    meta: state.otherPhones > 0 || state.otherMachines.length > 0,
+    agents: state.groups !== null, missions: state.missions !== null || state.missionsFailed, prs: state.prs !== null, automations: state.automations !== null,
+    bots: state.bots !== null, notices: state.notices !== null,
+  };
+  return (Object.keys(held) as ListFrameType[]).filter((type) => held[type]);
+}
+
+/**
+ * The computer has sent everything it sends at first: what it did not say again it has none of now (an older Hide put back on it), so what was drawn of it goes. Returns the kinds that went, whose kept copies go too.
+ */
+export function dropUnheard(): readonly ListFrameType[] {
+  const { unheard } = usePhone.getState();
+  if (unheard.length > 0) patch({ ...Object.assign({}, ...unheard.map((type) => NONE_SENT[type])), unheard: [] });
+  return unheard;
+}
+
+/** Whether the computer itself said what its list, notices and own lines are now, which a notification is closed by; a kept copy never closes one. */
+export const heardLists = (state: Pick<PhoneState, "connected" | "unheard">): boolean => state.connected && state.unheard.every((type) => type === "prs" || type === "meta");
+
+/**
+ * Draws what this phone kept of the computer being opened, before its connection is made. A page the address asked for stays asked
+ * for: the kept copy may be from before it, and only the computer's own frame can say it is gone.
+ */
+export function applyKept(frames: readonly KeptFrame[]): void {
+  if (frames.length === 0) return;
+  const { missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed } = usePhone.getState();
+  patch({ botNoticed: null });
+  for (const frame of frames) applyFrame(frame);
+  patch({ unheard: heldFrames(usePhone.getState()), missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed });
+}
+
 /**
  * The 볼 것 on screen and its View opened full screen: a Hide Bot thread's while its list is up, else the open detail's; null
  * with neither. Every read of a View goes through it, so the two share one viewer.
  */
 export function lookOn(state: PhoneState = usePhone.getState()): { scope: LookScope; look: Viewing | null } | null {
+  if (state.keptOpen) return state.keptOpen;
   if (state.threadLooks) return { scope: { thread: state.threadLooks.thread }, look: state.threadLooks.look };
   if (state.detail) return { scope: { device_id: state.detail.key.device_id, pane_id: state.detail.key.pane_id }, look: state.detail.look };
   return null;
@@ -772,22 +953,35 @@ export function lookOn(state: PhoneState = usePhone.getState()): { scope: LookSc
 
 /** Puts `look` on the 볼 것 on screen (`lookOn`). */
 export function putLook(look: Viewing | null): void {
-  const { threadLooks, detail } = usePhone.getState();
-  if (threadLooks) patch({ threadLooks: { ...threadLooks, look } });
+  const { threadLooks, detail, keptOpen } = usePhone.getState();
+  if (keptOpen) patch({ keptOpen: look ? { ...keptOpen, look } : null });
+  else if (threadLooks) patch({ threadLooks: { ...threadLooks, look } });
   else if (detail) patch({ detail: { ...detail, look } });
 }
 
-/** Puts `content` on the View the phone is looking at, when it is the answer to the read in flight. */
+/** The answers that say nothing new of a View: the copy this phone kept stays on screen under them. */
+const HELD_OVER: ReadonlySet<LookContent["state"]> = new Set(["failed", "budget_spent", "device_unreachable", "no_window", "page"]);
+
+/** Whether an answer leaves a kept copy standing (`HELD_OVER`), rather than replacing it or saying the View is gone. */
+export const heldOver = (content: LookContent): boolean => HELD_OVER.has(content.state);
+
+/** Puts `content` on the View the phone is looking at, or on its changed file, when it is the answer to the read in flight. */
 export function showLook(requestId: string, content: LookContent): void {
   const look = lookOn()?.look;
+  if (look?.reading?.requestId === requestId && look.content.state === "changes") {
+    putLook({ ...look, reading: null, content: { ...look.content, code: { ...look.content.code, [look.reading.file]: content } } });
+    return;
+  }
   if (!look || look.requestId !== requestId) return;
-  putLook({ ...look, content, refreshing: false });
+  if (look.copy.kept && heldOver(content)) putLook({ ...look, refreshing: false });
+  // The same content read again keeps the object on screen, so the page or the PDF drawn from it is not drawn anew under the reader.
+  else putLook({ ...look, content: sameContent(look.content, content) ? look.content : content, copy: freshCopy(Date.now()), refreshing: false });
 }
 
 /** The choices this phone made that still name a row or group of the new list, so a long session keeps no stale ones. */
 function keptChoices(state: PhoneState, groups: AgentGroup[]): Pick<PhoneState, "childrenOpen" | "foldsOpen"> {
   const rows = new Set(listedAgents(groups).map((agent) => keyTag(agent)));
-  const folds = new Set([...groups.map((group) => foldKey.group(group.group)), ...[...rows].map(foldKey.children)]);
+  const folds = new Set([...GROUP_ORDER.map(foldKey.gathered), ...groups.map((group) => foldKey.group(group.group)), ...[...rows].map(foldKey.children)]);
   return {
     childrenOpen: Object.fromEntries(Object.entries(state.childrenOpen).filter(([tag]) => rows.has(tag))),
     foldsOpen: Object.fromEntries(Object.entries(state.foldsOpen).filter(([key]) => folds.has(key))),
@@ -796,6 +990,8 @@ function keptChoices(state: PhoneState, groups: AgentGroup[]): Pick<PhoneState, 
 
 export const foldKey = {
   group: (id: string) => `group:${id}`,
+  /** The same group on 모든 기기, whose computers may fold what the open one does not. */
+  gathered: (id: string) => `gather:${id}`,
   children: (tag: string) => `children:${tag}`,
 };
 
@@ -977,9 +1173,26 @@ export function startSent(bot: string, item: number, thread: number | null): voi
   usePhone.setState((state) => {
     if (state.botOpen !== bot || state.startOpen !== item) return {};
     if (thread !== null) return placeFields(state, { kind: "thread", bot, thread });
-    const trail = state.backTrail.at(-1)?.kind === "bot" ? state.backTrail.slice(0, -1) : state.backTrail;
-    return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: trail };
+    return toTalk(state, bot);
   });
+}
+
+/**
+ * Thread `thread` left with its one message, whose words ■ put back in the box they were written in: its page becomes the new
+ * thread's from message `item` in place, or the bot's conversation; a screen gone elsewhere since stays.
+ */
+export function threadLeft(bot: string, thread: number, item: number | null): void {
+  usePhone.setState((state) => {
+    if (state.threadOpen !== thread) return {};
+    if (item !== null) return placeFields(state, { kind: "start", bot, item });
+    return toTalk(state, bot);
+  });
+}
+
+/** The page open over `bot`'s conversation gives way to it, a step back to where it was opened from there, so back never walks in circles. */
+function toTalk(state: PhoneState, bot: string): Partial<PhoneState> {
+  const at = state.backTrail.findLastIndex((place) => place.kind === "bot" && place.id === bot);
+  return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: at < 0 ? state.backTrail : state.backTrail.slice(0, at) };
 }
 
 /** Opens the bot's threads, from the pill of its conversation. */
@@ -1034,12 +1247,19 @@ export function closeBot(): void {
 
 const NO_DRAFT: BotDraft = { text: "" };
 
+/** What two boxes hold as one, `first`'s words before `then`'s. */
+export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefined): BotDraft {
+  return { text: [first?.text, then?.text].filter(Boolean).join("\n"), quote: first?.quote ?? then?.quote, next: first?.next ?? then?.next, bots: [...(first?.bots ?? []), ...(then?.bots ?? [])] };
+}
+
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {
   usePhone.setState((state) => {
-    const { text, quote, next } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
+    const { text, quote, next, bots } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
     const drafts = { ...state.botDrafts };
-    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}) };
+    // The bots picked with `@` stay while there are words to hold their names; the send reads which still do (`pickedBots`).
+    const picked = text && bots?.length ? { bots } : {};
+    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}), ...picked };
     else delete drafts[box];
     return { botDrafts: drafts, botRefusal: state.botRefusal?.box === box ? null : state.botRefusal };
   });

@@ -985,7 +985,7 @@ fn a_contract_2_consent_is_carried_to_the_kit_on_its_next_connection() {
     let shared = device_runtime(Some(consent.clone()), None);
     assert_eq!(
         shared.lock().unwrap().host_snapshot(DEVICE).consent,
-        "granted"
+        crate::model::HostConsentState::Granted
     );
     shared
         .lock()
@@ -1012,7 +1012,10 @@ fn a_contract_2_consent_is_carried_to_the_kit_on_its_next_connection() {
         .unwrap()
         .start_device_host(DEVICE, hosts::HostAttempt::Background);
     let runtime = shared.lock().unwrap();
-    assert_eq!(runtime.host_snapshot(DEVICE).consent, "outdated");
+    assert_eq!(
+        runtime.host_snapshot(DEVICE).consent,
+        crate::model::HostConsentState::Outdated
+    );
     assert_eq!(
         runtime
             .snapshot
@@ -1045,7 +1048,10 @@ fn a_contract_3_consent_is_carried_and_bound_to_the_machine_that_answers() {
     consent.identity = Some(legacy.clone());
     let shared = device_runtime(Some(consent), None);
     let mut runtime = shared.lock().unwrap();
-    assert_eq!(runtime.host_snapshot(DEVICE).consent, "granted");
+    assert_eq!(
+        runtime.host_snapshot(DEVICE).consent,
+        crate::model::HostConsentState::Granted
+    );
     runtime.start_device_host(DEVICE, hosts::HostAttempt::Background);
     let generation = runtime.device_host_generation(DEVICE);
     let mut connected = established_with_terminals();
@@ -1096,7 +1102,7 @@ fn a_consent_for_the_old_default_root_moves_to_the_new_one_without_asking() {
     {
         let runtime = shared.lock().unwrap();
         let snapshot = runtime.host_snapshot(DEVICE);
-        assert_eq!(snapshot.consent, "granted");
+        assert_eq!(snapshot.consent, crate::model::HostConsentState::Granted);
         assert_eq!(snapshot.helper_root.as_deref(), Some(HELPER_ROOT));
     }
     let connecting = shared
@@ -1127,7 +1133,7 @@ fn a_consent_for_the_old_default_root_moves_to_the_new_one_without_asking() {
     assert_eq!(kept.helper_root, "~/elsewhere");
     assert_eq!(
         shared.lock().unwrap().host_snapshot(DEVICE).consent,
-        "outdated"
+        crate::model::HostConsentState::Outdated
     );
 
     // An isolated daemon told its own root asks again for the old default.
@@ -1135,7 +1141,7 @@ fn a_consent_for_the_old_default_root_moves_to_the_new_one_without_asking() {
     shared.lock().unwrap().host_helper_root = "~/.cache/hide-test/helper".to_owned();
     assert_eq!(
         shared.lock().unwrap().host_snapshot(DEVICE).consent,
-        "outdated"
+        crate::model::HostConsentState::Outdated
     );
     let kept = shared.lock().unwrap().carried_consent(DEVICE, consent);
     assert_eq!(kept.helper_root, LEGACY_HELPER_ROOT);
@@ -1452,7 +1458,7 @@ fn a_device_added_again_during_its_removal_waits_to_connect() {
     runtime.device_kit_removing.insert(DEVICE.to_owned());
     runtime.start_device_host(DEVICE, hosts::HostAttempt::Background);
     let host = runtime.host_snapshot(DEVICE);
-    assert_eq!(host.state, "unavailable");
+    assert_eq!(host.state, crate::model::DeviceHostState::Unavailable);
     assert!(
         host.message
             .as_deref()
@@ -3006,6 +3012,8 @@ fn a_paired_machine_ready_over_ssh_sends_path_ssh_once() {
         usage_days: false,
         agent_catalog: false,
         project_kind: false,
+        bot_talk: false,
+        bot_asks: false,
         path: Some(path),
         reason: None,
         update: None,
@@ -3137,6 +3145,8 @@ fn a_paired_machine_that_comes_and_goes_sends_one_ready_and_no_failure() {
         usage_days: false,
         agent_catalog: false,
         project_kind: false,
+        bot_talk: false,
+        bot_asks: false,
         path: connected.then_some(PeerPath::Relay),
         reason: None,
         update: None,

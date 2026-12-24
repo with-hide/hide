@@ -22,8 +22,9 @@ use super::desk::AcpTest;
 use super::*;
 use crate::model::{
     AddedAgentSnapshot, AddedTalkSnapshot, AgentDefinitionsSnapshot, CopiedDefinitionSnapshot,
-    RejectedDefinitionSnapshot,
+    RejectedDefinitionSnapshot, TalkTest,
 };
+use crate::recover::lock;
 use hide_agent_adapter::definition::{Catalog, Source};
 use hide_desk::AdapterId;
 
@@ -196,16 +197,16 @@ impl Runtime {
                 };
                 let talk = definition.acp_run.as_ref().map(|_| {
                     let (test, reason, cause) = match agent.map(|agent| self.acp_test(agent)) {
-                        Some(AcpTest::Passed) => ("passed", None, None),
-                        Some(AcpTest::Failed(why)) => ("failed", Some(why), None),
+                        Some(AcpTest::Passed) => (TalkTest::Passed, None, None),
+                        Some(AcpTest::Failed(why)) => (TalkTest::Failed, Some(why), None),
                         Some(AcpTest::Untested(why)) => (
-                            "untested",
+                            TalkTest::Untested,
                             Some(why.program().unwrap_or_default().to_owned()),
-                            Some(why.code()),
+                            Some(why.cause()),
                         ),
                         // A file just read is not Hide Bot's until the
                         // read is handed to it.
-                        Some(AcpTest::Pending) | None => ("pending", None, None),
+                        Some(AcpTest::Pending) | None => (TalkTest::Pending, None, None),
                     };
                     AddedTalkSnapshot {
                         test,
@@ -374,15 +375,12 @@ impl Runtime {
                     return;
                 };
                 let mut moved = false;
-                if let Some(changed) = changed
-                    && let Ok(mut guard) = runtime.lock()
-                {
+                if let Some(changed) = changed {
+                    let mut guard = lock(&runtime);
                     moved = guard.settle_folder_change(changed);
                 }
                 let settled = settle_and_hand_off(&runtime, home, read);
-                let asked = runtime
-                    .lock()
-                    .is_ok_and(|mut guard| guard.ask_untested_added());
+                let asked = lock(&runtime).ask_untested_added();
                 if settled || moved || asked {
                     context.notifier.notify();
                 }
@@ -432,9 +430,7 @@ pub(crate) fn settle_and_hand_off(
     // other test of its binary.
     #[cfg(test)]
     crate::test_tables::settling();
-    let Ok(mut guard) = runtime.lock() else {
-        return false;
-    };
+    let mut guard = lock(runtime);
     let changed = guard.settle_agent_definitions(home, read);
     // The whole table at once, from the read just settled: which kinds are
     // copies of a built-in agent here (`hide_agent_adapter::adapter`).

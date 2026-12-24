@@ -5,12 +5,14 @@
 //! resume arguments, a Codex on its own server (`--no-daemon`, see
 //! `codex_launch`). Nothing is ended before everything a start needs is known,
 //! so a refusal that is known first leaves the pane exactly as it was. A start
-//! that is refused after the end does not: the pane is left without an agent
-//! (`ReopenFailure::ended`), the conversation is kept, and the runtime tells
-//! the operator once through `last_error` (`pane_reopen.not_restarted`), which
-//! the shell turns into a notice. Every call here runs on a worker thread,
-//! never under `Mutex<Runtime>`; the answer is a code the pane's popover turns
-//! into one line, and the engine's own words stay in the diagnostic.
+//! that is refused after the end does not: the agent's row stays, asleep, the
+//! conversation is kept, and the runtime tells the operator once through
+//! `last_error` (`pane_reopen.not_restarted`), which the shell turns into a
+//! notice. Before the end the agent's sleep record is put on disk, so a daemon
+//! that dies before the new agent runs draws the row asleep too. Every call
+//! here runs on a worker thread, never under `Mutex<Runtime>`; the answer is a
+//! code the pane's popover turns into one line, and the engine's own words
+//! stay in the diagnostic.
 
 use std::thread;
 
@@ -18,9 +20,11 @@ use crate::engine::Engine;
 
 use crate::agent_sleep::WakeMode;
 use crate::agent_sleep_engine::{self, EndError, WakeOutcome, WakeRequest};
+use crate::latest_file::DISK_WAIT;
 use crate::live::LiveContext;
 use crate::model::PaneReopenFailure;
 use crate::recent_closed::ClosedAgent;
+use crate::recover::lock;
 
 /// What a reopen needs, gathered under the lock before the worker starts.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -47,16 +51,16 @@ pub(crate) struct ReopenRequest {
 pub(crate) struct ReopenFailure {
     pub(crate) code: PaneReopenFailure,
     pub(crate) detail: String,
-    /// The agent was ended before the start was refused, so the pane no
-    /// longer holds the conversation and its chip cannot carry the failure.
-    pub(crate) ended: bool,
+    /// How the end went, once the reopen put down the agent's sleep record
+    /// (`Runtime::note_reopen`), which the runtime settles as a sleep's end.
+    pub(crate) end: Option<Result<u64, EndError>>,
 }
 
 fn failure(code: PaneReopenFailure, detail: impl Into<String>) -> ReopenFailure {
     ReopenFailure {
         code,
         detail: detail.into(),
-        ended: false,
+        end: None,
     }
 }
 
@@ -65,11 +69,14 @@ fn failure(code: PaneReopenFailure, detail: impl Into<String>) -> ReopenFailure 
 /// Order is the contract: every refusal that can be known first (an unread
 /// Codex, a conversation without resume arguments, a profile its machine
 /// refuses, a folder that is gone) is answered before the agent is touched; the agent is ended only then, and the
-/// start follows only once the shell holds the terminal again.
+/// start follows only once the shell holds the terminal again. `note` runs
+/// between the two: it puts on disk what brings the conversation back, and a
+/// refusal of it ends nothing.
 pub(crate) fn reopen(
     engine: &dyn Engine,
     node: &dyn crate::node_access::NodeLink,
     request: &ReopenRequest,
+    note: impl FnOnce() -> Result<(), ReopenFailure>,
 ) -> Result<(), ReopenFailure> {
     if crate::codex_launch::start_arguments(&request.kind, request.codex_daemon, Vec::new())
         .is_err()
@@ -120,38 +127,67 @@ pub(crate) fn reopen(
         WakeOutcome::Failed { detail, .. } => failure(PaneReopenFailure::StartRefused, detail),
         WakeOutcome::Started => failure(PaneReopenFailure::StartRefused, "no start"),
     })?;
-    agent_sleep_engine::end_agent(engine, node, &request.pane_id, &request.kind).map_err(
-        |error| {
-            match error {
-                // The decision was made on a list up to a second old, so an agent
-                // that started working since is told as busy, and nothing was
-                // signalled.
-                EndError::Busy(detail) => failure(PaneReopenFailure::AgentBusy, detail),
-                EndError::Failed(detail) => failure(PaneReopenFailure::EndRefused, detail),
-            }
-        },
-    )?;
+    note()?;
+    let ended_seq = agent_sleep_engine::end_agent(engine, node, &request.pane_id, &request.kind)
+        .map_err(|error| ReopenFailure {
+            code: match &error {
+                // The decision was made on a list up to a second old, so an
+                // agent that started working since is told as busy, and
+                // nothing was signalled.
+                EndError::Busy(_) => PaneReopenFailure::AgentBusy,
+                EndError::Unread(_) | EndError::Failed(_) => PaneReopenFailure::EndRefused,
+            },
+            detail: error.to_string(),
+            end: Some(Err(error)),
+        })?;
     match agent_sleep_engine::start_launched(engine, node, &wake, launch) {
         WakeOutcome::Started => Ok(()),
         WakeOutcome::Failed { detail, .. } => Err(ReopenFailure {
-            ended: true,
+            end: Some(Ok(ended_seq)),
             ..failure(PaneReopenFailure::StartRefused, detail)
         }),
     }
 }
 
-pub(crate) fn spawn_reopen(context: LiveContext, request: ReopenRequest) -> Result<(), String> {
+/// Puts down the agent's sleep record and waits, off the lock, until the
+/// disk holds it.
+fn note(context: &LiveContext, pane_id: &str) -> Result<(), ReopenFailure> {
+    let saved = context
+        .runtime
+        .upgrade()
+        .ok_or("Hide is closing")
+        .and_then(|runtime| lock(&runtime).note_reopen(pane_id))
+        .map_err(|why| failure(PaneReopenFailure::EndRefused, why))?;
+    if saved.recv_timeout(DISK_WAIT) == Ok(true) {
+        return Ok(());
+    }
+    let why = "the agent's row could not be saved, so it was not ended";
+    Err(ReopenFailure {
+        end: Some(Err(EndError::Failed(why.to_owned()))),
+        ..failure(PaneReopenFailure::EndRefused, why)
+    })
+}
+
+pub(crate) fn spawn_reopen(context: LiveContext, mut request: ReopenRequest) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-pane-reopen".into())
         .spawn(move || {
-            let result = reopen(context.engine.as_ref(), context.node.as_ref(), &request);
+            request.codex_daemon = crate::codex_launch::refresh_for_pane(
+                &context.runtime,
+                &request.pane_id,
+                &request.kind,
+                request.codex_daemon,
+            );
+            let result = reopen(
+                context.engine.as_ref(),
+                context.node.as_ref(),
+                &request,
+                || note(&context, &request.pane_id),
+            );
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
-            let changed = match runtime.lock() {
-                Ok(mut guard) => guard.ingest_pane_reopen(&request.pane_id, result),
-                Err(_) => return,
-            };
+            let changed = lock(&runtime).ingest_pane_reopen(&request.pane_id, result);
             drop(runtime);
             if changed {
                 context.notifier.notify();
@@ -238,10 +274,11 @@ mod tests {
                 fake.engine().as_ref(),
                 &hide_node::Local::of_process(),
                 &request(kind, daemon),
+                || Ok(()),
             )
             .expect_err(case);
             assert_eq!(error.code, expected, "{case}");
-            assert!(!error.ended, "{case}");
+            assert_eq!(error.end, None, "{case}");
             assert!(fake.methods().is_empty(), "{case}");
         }
         let fake = FakeEngine::start(|method, _| panic!("unexpected {method}"));
@@ -251,6 +288,7 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &gone,
+            || Ok(()),
         )
         .expect_err("folder gone");
         assert_eq!(error.code, PaneReopenFailure::StartRefused);
@@ -268,6 +306,7 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &request("claude", CodexDaemon::Unknown),
+            || Ok(()),
         )
         .expect_err("working");
         assert_eq!(error.code, PaneReopenFailure::AgentBusy);
@@ -278,6 +317,7 @@ mod tests {
     /// does the start run, resuming the same conversation; Codex goes
     /// first with `--no-daemon`.
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture starts /bin/sleep")]
     fn the_agent_ends_and_then_starts_again_with_its_own_conversation() {
         for (kind, daemon, resume_prefix) in [
             ("claude", CodexDaemon::Unknown, vec!["--resume"]),
@@ -317,6 +357,7 @@ mod tests {
                 fake.engine().as_ref(),
                 &hide_node::Local::of_process(),
                 &request(kind, daemon),
+                || Ok(()),
             )
             .expect("reopened");
             reaper.join().expect("reaped");
@@ -359,6 +400,7 @@ mod tests {
     /// A start the engine refuses after the end is reported as one, with the engine's
     /// words kept for the log.
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture starts /bin/sleep")]
     fn a_refused_start_is_a_start_refused_with_the_engine_s_words_in_the_detail() {
         let mut child =
             process::OwnedChild::spawn(Command::new("/bin/sleep").arg("60")).expect("sleep starts");
@@ -394,6 +436,7 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &request("claude", CodexDaemon::Unknown),
+            || Ok(()),
         )
         .expect_err("refused");
         reaper.join().expect("reaped");
@@ -403,8 +446,9 @@ mod tests {
             "{}",
             error.detail
         );
-        assert!(
-            error.ended,
+        assert_eq!(
+            error.end,
+            Some(Ok(7)),
             "the agent was ended before the start was refused"
         );
         let methods = fake.methods();
@@ -423,6 +467,7 @@ mod tests {
     /// are refused as `agent_name_taken`; the reopen waits that out instead
     /// of leaving the pane on its shell.
     #[test]
+    #[cfg_attr(windows, ignore = "the fixture starts /bin/sleep")]
     fn a_name_the_engine_has_not_released_yet_is_waited_out_and_the_session_starts() {
         let mut child =
             process::OwnedChild::spawn(Command::new("/bin/sleep").arg("60")).expect("sleep starts");
@@ -459,6 +504,7 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &request("claude", CodexDaemon::Unknown),
+            || Ok(()),
         )
         .expect("reopened");
         reaper.join().expect("reaped");

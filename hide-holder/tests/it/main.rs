@@ -6,6 +6,7 @@ mod clipboard;
 mod connections;
 #[cfg(windows)]
 mod conpty;
+mod desk;
 mod fixture_v1;
 mod folders;
 mod idle;
@@ -16,6 +17,7 @@ mod node;
 mod queues;
 mod records;
 mod role;
+mod rooms;
 mod screen;
 mod support;
 mod watch;

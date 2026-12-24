@@ -12,11 +12,13 @@
 //! (`Send`) or ahead of one, while its box is written in (`Open`,
 //! mission-132). The process ends on `End` (its seat
 //! closed or was taken), when its turn crosses its cap, when it dies, and
-//! with the runner, which ends on `Shutdown`, when the worker drops it (on
-//! `Off` and with the worker) and when the runtime is gone; hided's own end
-//! ends it too, since it is started tied. Each process start takes a new
-//! grant (`hide:desk:<grant>`), the identity its `hide` presents, revoked
-//! with the process.
+//! with the runner, which ends on `Shutdown`, when the worker drops it on
+//! `Off`. It runs in a room (docs/adr/0073), so hided's own end does not end
+//! it: a runner that ends with hided leaves a process at work in its room
+//! ([`SeatOrder::Leave`]), and the next hided's runner takes it over
+//! ([`SeatOrder::TakeOver`]). Each process start takes a new grant
+//! (`hide:desk:<grant>`), the identity its `hide` presents, revoked with the
+//! process.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -30,11 +32,15 @@ use hide_desk::adapter;
 use hide_desk::context::{self, Usage};
 use hide_desk::host::{Host, MAX_DESCENDANTS, MAX_RSS_BYTES};
 use hide_desk::permission;
-use hide_desk::rpc::{CallError, Incoming, Sink};
+use hide_desk::rpc::{CallError, Incoming, Message, Sink};
 use hide_desk::session::{self, Choices, OpenError, Update};
+use hide_holder_protocol::room::Side;
 use serde_json::{Value, json};
 
+use super::limit;
+use super::take_over::Heard;
 use super::worker::{OpenSessions, Report, Reporter, launch_for};
+use crate::desk::left_rooms::{RoomNote, TakenRoom};
 use crate::desk::{DeskCredential, DeskPlatform};
 use crate::labels::worker::SightedMemoryReceipt;
 
@@ -54,6 +60,17 @@ pub(super) enum SeatOrder {
     /// follows for the same thread, agent, profile and bot finds it open,
     /// and a new post's thread takes a process its bot's box opened.
     Open(Box<Open>),
+    /// Goes on with a process at work an earlier hided left in its room.
+    TakeOver(Box<TakeOver>),
+    /// Gives a waiting message to the turn under way ([`session::steer`]),
+    /// answered by [`SeatReport::Handed`].
+    Hand(Box<Hand>),
+    /// What the agent of the process that took `grant` said of `message`.
+    Handed {
+        grant: u64,
+        message: u64,
+        steered: session::Steered,
+    },
     /// Ends the turn under way.
     Cancel,
     /// Answers a permission request with `outcome`.
@@ -70,8 +87,8 @@ pub(super) enum SeatOrder {
     /// Measures the process's tree and tells it ([`SeatReport::Measured`]),
     /// for the memory all seats hold together (D-07).
     Measure,
-    /// A message from the agent of the process that took `grant`,
-    /// numbered as it arrived ([`session::Arrivals`]).
+    /// A message from the agent of the process that took `grant`, numbered by
+    /// the line of its room it came in.
     Incoming {
         grant: u64,
         number: u64,
@@ -85,11 +102,13 @@ pub(super) enum SeatOrder {
     },
     /// The work the record of the process `grant` says its agent started
     /// and has not ended, oldest first, each time it changes
-    /// ([`super::record::Record::running`]).
+    /// ([`super::record::Record::running`]), and whether the record proves
+    /// that nothing runs.
     Running {
         grant: u64,
         work: Vec<super::record::Started>,
         unlisted: super::record::Unlisted,
+        idle: bool,
     },
     /// What the record of the process `grant` says its session ran with,
     /// each time it changes ([`super::record::Record::choice`]).
@@ -99,6 +118,37 @@ pub(super) enum SeatOrder {
     },
     /// The runner ends, and its process with it.
     Shutdown,
+    /// The runner ends with hided: a process at work goes on in its room for
+    /// the next hided, and one at rest ends.
+    Leave,
+}
+
+/// A waiting message for the running turn.
+pub(super) struct Hand {
+    pub(super) message: u64,
+    pub(super) grant: u64,
+    pub(super) text: String,
+    pub(super) files: Vec<String>,
+    pub(super) node: Arc<dyn crate::node_access::NodeLink>,
+    /// The thread's file with the message marked as given, which is on disk
+    /// before the agent gets it, so a restart never sends it a second time.
+    pub(super) receipt: Option<crate::latest_file::Written>,
+}
+
+impl Hand {
+    /// Gives it to the turn of session `session_id`, once its mark is on
+    /// disk; one that is not, or whose file is gone, is given to nobody and
+    /// waits for a turn of its own, which says why.
+    fn give(&self, connection: &hide_desk::rpc::Connection, session_id: &str) -> session::Steered {
+        let marked = self
+            .receipt
+            .as_ref()
+            .is_none_or(|written| written.wait(crate::latest_file::DISK_WAIT).is_ok());
+        if !marked || !self.files.is_empty() && files_gone(self.node.as_ref(), &self.files) {
+            return session::Steered::NotTaken;
+        }
+        session::steer(connection, session_id, self.message, &self.text)
+    }
 }
 
 /// What a seat's runner tells the runtime of its process.
@@ -127,7 +177,15 @@ pub(super) enum SeatReport {
         session_id: String,
         resume_failed: bool,
         choices: Choices,
+        /// The agent takes a message into its running turn.
+        steers: bool,
         grant: u64,
+    },
+    /// What became of a message given to the turn under way.
+    Handed {
+        grant: u64,
+        message: u64,
+        steered: session::Steered,
     },
     /// The session did not open, or the agent refused it for its sign-in.
     /// `turn` is the turn whose message the agent never took, which ends
@@ -136,6 +194,11 @@ pub(super) enum SeatReport {
         adapter: AdapterId,
         error: OpenError,
         turn: u64,
+    },
+    /// The prompt of turn `tag` went into the agent's session, which holds
+    /// its message from now, however the turn ends.
+    Prompted {
+        tag: u64,
     },
     Text {
         tag: u64,
@@ -168,10 +231,12 @@ pub(super) enum SeatReport {
         line: Value,
     },
     /// The work the agent of the process `grant` still runs in the
-    /// background, named by the call that started it.
+    /// background, named by the call that started it; `idle` once its record
+    /// proves that it runs none ([`super::seats::Seat::idle_since_ms`]).
     Running {
         grant: u64,
         work: crate::model::DeskRunningWork,
+        idle: bool,
     },
     TurnEnded {
         tag: u64,
@@ -185,6 +250,14 @@ pub(super) enum SeatReport {
         grant: u64,
         tag: u64,
         adapter: AdapterId,
+        /// The line of its room it began with.
+        line: u64,
+    },
+    /// What the room of the process `grant`, which an earlier Hide started,
+    /// holds beside the turn's own words and calls, or that it is read.
+    Before {
+        grant: u64,
+        heard: Heard,
     },
     /// A file the message names is gone (Desk's folder dropped it past its
     /// cap), so the agent was not asked; the turn ends next.
@@ -273,6 +346,8 @@ pub(super) struct Runner {
     orders: Sender<SeatOrder>,
     /// Ends asked of the runner so far ([`SeatWorker::ends`]).
     ends: Arc<AtomicU64>,
+    /// hided ends ([`SeatWorker::leaving`]).
+    leaving: Arc<AtomicBool>,
     /// A `Measure` waits in the runner's channel: piled ones fold into it.
     measuring: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -294,13 +369,15 @@ impl Runner {
             reporter,
             orders: orders.clone(),
             queued: Arc::new(AtomicUsize::new(0)),
-            arrivals: session::Arrivals::default(),
+            handled: 0,
             signed_out: Arc::new(AtomicBool::new(false)),
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open,
             grants,
             tags,
+            at: 0,
             ends: Arc::new(AtomicU64::new(0)),
+            leaving: Arc::new(AtomicBool::new(false)),
             measuring: Arc::new(AtomicBool::new(false)),
             running: None,
         };
@@ -311,6 +388,7 @@ impl Runner {
     fn spawn(worker: SeatWorker, received: Receiver<SeatOrder>) -> std::io::Result<Self> {
         let orders = worker.orders.clone();
         let ends = Arc::clone(&worker.ends);
+        let leaving = Arc::clone(&worker.leaving);
         let measuring = Arc::clone(&worker.measuring);
         let thread = std::thread::Builder::new()
             .name(format!("hide-core-desk-seat-{}", worker.seat))
@@ -318,6 +396,7 @@ impl Runner {
         Ok(Self {
             orders,
             ends,
+            leaving,
             measuring,
             thread: Some(thread),
         })
@@ -331,6 +410,7 @@ impl Runner {
             SeatOrder::End | SeatOrder::Shutdown => {
                 self.ends.fetch_add(1, Ordering::SeqCst);
             }
+            SeatOrder::TakeOver(over) => over.ends = self.ends.load(Ordering::SeqCst),
             SeatOrder::Send(send) => send.ends = self.ends.load(Ordering::SeqCst),
             SeatOrder::Open(open) => open.ends = self.ends.load(Ordering::SeqCst),
             // One measure answers every one asked before it.
@@ -344,6 +424,13 @@ impl Runner {
     /// runner first and then waits for each, so they end side by side.
     pub(super) fn stop(&self) {
         let _ = self.send(SeatOrder::Shutdown);
+    }
+
+    /// Asks the runner to end with hided, leaving a process at work, whatever
+    /// order the runner is in.
+    pub(super) fn leave(&self) {
+        self.leaving.store(true, Ordering::SeqCst);
+        let _ = self.send(SeatOrder::Leave);
     }
 }
 
@@ -368,9 +455,9 @@ struct SeatWorker {
     /// The runner's own sender, for the agent's messages and its record.
     orders: Sender<SeatOrder>,
     queued: Arc<AtomicUsize>,
-    /// Numbers every message of every process this runner starts, so a
-    /// turn reads only what arrived after its prompt went out.
-    arrivals: session::Arrivals,
+    /// The last line of the process's room carried out here: through it
+    /// nothing need be heard again once the thread's file holds the turn.
+    handled: u64,
     /// The running agent said it is signed out ([`session::sign_in_status`]),
     /// so a call it refuses then is refused for the sign-in, whatever code
     /// the refusal carries.
@@ -385,6 +472,8 @@ struct SeatWorker {
     /// this runner for a turn the agent starts on its own, so no two turns
     /// share one.
     tags: Arc<AtomicU64>,
+    /// The line of the room being read, or read last.
+    at: u64,
     /// Counts the ends asked of the runner, bumped as each is handed to it:
     /// a `Send` handed over before an end ([`Send::ends`] behind this count)
     /// is a turn the runtime gave up, so it opens nothing, and a process it
@@ -392,6 +481,9 @@ struct SeatWorker {
     /// the runtime's own check of each report against the seat's turn and
     /// grant is the rule.
     ends: Arc<AtomicU64>,
+    /// hided ends: an order under way that an end cuts short leaves its
+    /// process, which the next hided takes over, in place of ending it.
+    leaving: Arc<AtomicBool>,
     measuring: Arc<AtomicBool>,
     running: Option<Running>,
 }
@@ -400,6 +492,9 @@ struct SeatWorker {
 pub(super) struct Send {
     pub receipt: Option<crate::latest_file::Written>,
     pub tag: u64,
+    /// The id its prompt goes to the agent under: when the turn started, as
+    /// its mark on disk says (`ThreadTurn::at_ms`).
+    pub prompt: u64,
     /// The thread the message is in: a process runs one thread's session,
     /// so a message of another thread ends it first (D-08).
     pub thread: u64,
@@ -481,6 +576,32 @@ pub(super) struct Open {
     pub node: Arc<dyn crate::node_access::NodeLink>,
     pub ends: u64,
     pub bot: Box<SeatBot>,
+}
+
+/// A process at work an earlier hided left in its room, for the seat of its
+/// thread to go on with.
+pub(super) struct TakeOver {
+    pub tag: u64,
+    pub prompt: Began,
+    /// When the turn started: what its agent's record says of before is no
+    /// part of it.
+    pub since_ms: u64,
+    pub taken: TakenRoom,
+    pub node: Arc<dyn crate::node_access::NodeLink>,
+    /// As [`Send::ends`].
+    pub ends: u64,
+}
+
+/// How a turn began, by which its room tells it from the ones before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Began {
+    /// With the prompt that went under this id.
+    Prompt(u64),
+    /// By its agent itself, with this line of the room.
+    Own(u64),
+    /// None is under way: every turn up to this line of the room is over and
+    /// kept. What comes after began with no Hide there.
+    Before(u64),
 }
 
 /// What a turn takes from its thread's bot.
@@ -603,6 +724,8 @@ impl SeatReport {
             | SeatReport::Choice { grant, .. }
             | SeatReport::Running { grant, .. }
             | SeatReport::OwnTurn { grant, .. }
+            | SeatReport::Before { grant, .. }
+            | SeatReport::Handed { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
         }
@@ -617,11 +740,17 @@ pub(super) struct TurnEnd {
 
 pub(super) enum TurnOutcome {
     Done,
+    /// The agent ended it as done without a word to the person. Whether that
+    /// leaves a message unanswered is the runtime's to say.
+    Silent,
     Cancelled,
     /// The turn failed, with the agent's own one-line reason when it gave
     /// one (a provider's refusal, a model it cannot reach), which the
     /// operator can act on; the rest is in the diagnostic log.
     Failed(Option<String>),
+    /// The turn failed because the agent's account has no usage left, with
+    /// the agent's own words of it.
+    Limited(Option<String>, limit::Limit),
     /// The process ended under it.
     Ended,
 }
@@ -639,11 +768,43 @@ fn reason(error: &CallError) -> Option<String> {
     first_line(&rejected.message)
 }
 
-/// The first line of the agent's own words with any text in it, cut to
-/// [`MAX_REASON_CHARS`].
+/// How a turn `adapter` answered with `error` ended: past its account's
+/// limit when the refusal says so, with the agent's own words of it, else as
+/// a failure. `opens` is when the account opens, where the agent told that
+/// apart from the refusal.
+fn failure(adapter: AdapterId, error: &CallError, opens: Option<u64>) -> TurnOutcome {
+    let now_ms = crate::links::now_ms();
+    let CallError::Rejected(rejected) = error else {
+        return TurnOutcome::Failed(None);
+    };
+    let zone = jiff::tz::TimeZone::system();
+    let Some(refused) = limit::refused(adapter, rejected, now_ms, &zone) else {
+        return TurnOutcome::Failed(reason(error));
+    };
+    let words = limit::words(rejected)
+        .and_then(first_line)
+        .or_else(|| reason(error));
+    let opens_at_unix_ms = refused
+        .opens_at_unix_ms
+        .or(opens.filter(|opens| *opens > now_ms));
+    TurnOutcome::Limited(
+        words,
+        limit::Limit {
+            opens_at_unix_ms,
+            ..refused
+        },
+    )
+}
+
+/// The first line of the agent's own words with any text in it, at most
+/// [`MAX_REASON_CHARS`], ending with `…` when cut.
 fn first_line(words: &str) -> Option<String> {
     let line = words.lines().map(str::trim).find(|line| !line.is_empty())?;
-    Some(line.chars().take(MAX_REASON_CHARS).collect())
+    if line.chars().count() <= MAX_REASON_CHARS {
+        return Some(line.to_owned());
+    }
+    let kept: String = line.chars().take(MAX_REASON_CHARS - 1).collect();
+    Some(format!("{}…", kept.trim_end()))
 }
 
 /// The work of each kind a thread's row names at most; the rest it counts
@@ -745,6 +906,8 @@ struct Running {
     /// default bot.
     made: Option<String>,
     session_id: String,
+    /// Its agent takes a message into the running turn ([`session::steers`]).
+    steers: bool,
     credential: DeskCredential,
     /// The tool calls the session announced, by id.
     announced: HashMap<String, Value>,
@@ -753,6 +916,9 @@ struct Running {
     /// tells its context in a prompt's answer
     /// ([`AdapterId::context_in_reply`]).
     windows: Option<context::Windows>,
+    /// When the account it runs on opens again, as its adapter told it
+    /// ahead of the refusal ([`limit::told_opens`]).
+    opens_at_unix_ms: Option<u64>,
     /// The running turn, its reply and its tool calls; it owns only what
     /// arrived after its prompt went out, so a `session/load`'s replay still
     /// waiting in the channel is no turn's.
@@ -766,6 +932,8 @@ struct Running {
     /// The receipt of the bot's Memory the guide carries, until the message
     /// carrying it goes into the session ([`SeatReport::MemoryGiven`]).
     memory: Option<SightedMemoryReceipt>,
+    /// What the next hided is told of its room.
+    note: RoomNote,
     /// The folder its session opened in: Desk's working folder, or its
     /// bot's (PRD Hide Bot 2 D-17).
     work: PathBuf,
@@ -795,7 +963,11 @@ struct Now {
 impl SeatWorker {
     fn run(mut self, received: &Receiver<SeatOrder>) {
         while let Ok(order) = received.recv() {
-            if self.reporter.gone() || !self.handle(order) {
+            if self.reporter.gone() {
+                self.leave();
+                break;
+            }
+            if !self.handle(order) {
                 break;
             }
         }
@@ -811,6 +983,17 @@ impl SeatWorker {
                     self.ready(&open);
                 }
             }
+            SeatOrder::TakeOver(over) => self.take_over(*over),
+            SeatOrder::Hand(hand) => self.hand(*hand),
+            SeatOrder::Handed {
+                grant,
+                message,
+                steered,
+            } => self.tell(SeatReport::Handed {
+                grant,
+                message,
+                steered,
+            }),
             SeatOrder::Cancel => {
                 if let Some(running) = &self.running
                     && running.turn.running().is_some()
@@ -832,6 +1015,10 @@ impl SeatWorker {
             SeatOrder::SetChoice { config_id, value } => self.set_choice(&config_id, &value),
             SeatOrder::End => self.end_process(),
             SeatOrder::Shutdown => return false,
+            SeatOrder::Leave => {
+                self.leave();
+                return false;
+            }
             SeatOrder::Measure => {
                 self.measuring.store(false, Ordering::SeqCst);
                 self.measure();
@@ -853,6 +1040,7 @@ impl SeatWorker {
                     .is_some_and(|running| running.grant == grant)
                 {
                     self.incoming(number, incoming);
+                    self.handled = number;
                 }
             }
             SeatOrder::Background { tag, line } => {
@@ -862,17 +1050,26 @@ impl SeatWorker {
                 grant,
                 work,
                 unlisted,
+                idle,
             } => {
                 // A list of a process the seat already ended is no one's.
                 let Some(running) = self
                     .running
-                    .as_ref()
+                    .as_mut()
                     .filter(|running| running.grant == grant)
                 else {
                     return true;
                 };
                 let work = running_work(&work, unlisted, &running.announced);
-                self.tell(SeatReport::Running { grant, work });
+                let named = match work.named() {
+                    true => work.clone(),
+                    false => crate::model::DeskRunningWork::default(),
+                };
+                if running.note.running != named {
+                    running.note.running = named;
+                    running.noted(self.seat);
+                }
+                self.tell(SeatReport::Running { grant, work, idle });
             }
             SeatOrder::Choice { grant, choice } => {
                 // A choice of a process the seat already ended is no one's.
@@ -904,20 +1101,27 @@ impl SeatWorker {
         self.ends.load(Ordering::SeqCst) != ends
     }
 
-    fn send(&mut self, send: Send) {
-        if self.given_up(send.ends) {
-            return;
+    /// Whether an end was asked after the message of `send` was handed over,
+    /// which goes no further. As hided ends, the room of its thread stays: it
+    /// says that the agent never got the message, so the next hided gives it
+    /// again.
+    fn unsent(&mut self, send: &Send) -> bool {
+        if !self.given_up(send.ends) {
+            return false;
         }
-        if let Some(receipt) = &send.receipt
-            && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
-        {
-            crate::diagnostic!(serde_json::json!({
-                "component":"desk", "kind":"desk.result_unsaved", "thread":send.thread, "code":reason
-            }));
-            self.tell(SeatReport::TurnEnded {
-                tag: send.tag,
-                outcome: TurnOutcome::Failed(None),
-            });
+        let own = |running: &Running| running.thread == Some(send.thread);
+        if self.leaving() && self.running.as_ref().is_some_and(own) {
+            self.leave_room();
+        }
+        true
+    }
+
+    fn leaving(&self) -> bool {
+        self.leaving.load(Ordering::SeqCst)
+    }
+
+    fn send(&mut self, send: Send) {
+        if self.unsent(&send) {
             return;
         }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
@@ -928,7 +1132,23 @@ impl SeatWorker {
             });
             return;
         }
-        if !self.ready(&send.opening()) || self.given_up(send.ends) {
+        let ready = self.ready(&send.opening());
+        if self.unsent(&send) || !ready {
+            return;
+        }
+        // The turn's mark is on disk before its agent hears of it, so an end
+        // of Hide from here on finds the turn (ADR 0074).
+        // The write goes on while the session opens.
+        if let Some(receipt) = &send.receipt
+            && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component":"desk", "kind":"desk.turn_unsaved", "thread":send.thread, "code":reason
+            }));
+            self.tell(SeatReport::TurnEnded {
+                tag: send.tag,
+                outcome: TurnOutcome::Failed(None),
+            });
             return;
         }
         let history = if send.kind == hide_desk::commands::Kind::Message
@@ -941,7 +1161,7 @@ impl SeatWorker {
         } else {
             None
         };
-        if self.given_up(send.ends) {
+        if self.unsent(&send) {
             return;
         }
         let Some(running) = &mut self.running else {
@@ -960,11 +1180,16 @@ impl SeatWorker {
             .message(send.place, send.placement, send.kind, &send.text);
         running.node = Some(Arc::clone(&send.node));
         running.since_ms = crate::links::now_ms();
-        let from = self.arrivals.next();
+        let connection = running.host.connection();
+        // What was said until now is on disk with this turn's mark: the room
+        // need not keep it.
+        let _ = connection.taken(self.handled);
+        let from = connection.next_line();
         match session::prompt(
-            running.host.connection(),
+            connection,
             &running.session_id,
             &text,
+            send.prompt,
             send.tag,
         ) {
             Ok(()) => {
@@ -976,6 +1201,7 @@ impl SeatWorker {
                     .carried_guide()
                     .then(|| running.memory.take())
                     .flatten();
+                self.tell(SeatReport::Prompted { tag: send.tag });
                 if let Some(given) = given {
                     self.tell(SeatReport::MemoryGiven(given));
                 }
@@ -996,6 +1222,64 @@ impl SeatWorker {
         }
     }
 
+    /// Gives a waiting message to the turn under way. Its mark reaching the
+    /// disk, the look at its files and the agent's word can each take a
+    /// while, so a thread of its own waits for them (one per seat at most,
+    /// each wait bounded) while the turn's messages, a stop and a card's
+    /// answer still go through here.
+    fn hand(&mut self, hand: Hand) {
+        let ready = self
+            .running
+            .as_ref()
+            .filter(|running| running.grant == hand.grant)
+            .filter(|running| running.turn.running().is_some() && running.turn.own().is_none());
+        let not_taken = SeatOrder::Handed {
+            grant: hand.grant,
+            message: hand.message,
+            steered: session::Steered::NotTaken,
+        };
+        let Some(running) = ready else {
+            let _ = self.orders.send(not_taken);
+            return;
+        };
+        let connection = Arc::clone(running.host.connection());
+        let session_id = running.session_id.clone();
+        let (grant, message) = (hand.grant, hand.message);
+        let given = move || hand.give(&connection, &session_id);
+        if !self.hear_steered(grant, message, given) {
+            let _ = self.orders.send(not_taken);
+        }
+    }
+
+    /// Has a thread of its own wait for `word`, the agent's on `message`;
+    /// whether it does.
+    fn hear_steered(
+        &self,
+        grant: u64,
+        message: u64,
+        word: impl FnOnce() -> session::Steered + std::marker::Send + 'static,
+    ) -> bool {
+        let orders = self.orders.clone();
+        let started = std::thread::Builder::new()
+            .name("hide-desk-steer".into())
+            .spawn(move || {
+                let steered = word();
+                let _ = orders.send(SeatOrder::Handed {
+                    grant,
+                    message,
+                    steered,
+                });
+            });
+        if let Err(error) = &started {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.steer_unstarted",
+                "error": error.to_string(),
+            }));
+        }
+        started.is_ok()
+    }
+
     /// Makes a process run for `open`, as its first message or ahead of it;
     /// whether one does. A process runs one thread's session of one agent
     /// in one profile for one bot; it never deletes a session, so the
@@ -1013,7 +1297,11 @@ impl SeatWorker {
             self.end_process();
         }
         if let Some(running) = &mut self.running {
-            running.thread = running.thread.or(open.thread);
+            if running.thread.is_none() && open.thread.is_some() {
+                running.thread = open.thread;
+                running.note.thread = open.thread;
+                running.noted(self.seat);
+            }
             if open.retell {
                 running.prepare_guide(open, false);
             }
@@ -1047,9 +1335,14 @@ impl SeatWorker {
     ) -> bool {
         if self.given_up(send.ends) {
             self.running = Some(running);
-            self.end_process();
+            // As hided ends, its message's order decides (`unsent`), and one
+            // opened ahead of a message rests.
+            if !self.leaving() {
+                self.end_process();
+            }
             return false;
         }
+        running.noted(self.seat);
         let fresh = send.resume.is_none() || resume_failed;
         if fresh || send.retell {
             running.prepare_guide(send, fresh);
@@ -1060,6 +1353,7 @@ impl SeatWorker {
             session_id: running.session_id.clone(),
             resume_failed,
             choices,
+            steers: running.steers,
             grant: running.grant,
         });
         self.open
@@ -1099,6 +1393,12 @@ impl SeatWorker {
         // is written to.
         let account = crate::launch::LaunchProfile::account_of(resolved.record().as_ref());
         let profiled = resolved.desk_run().map_err(OpenError::Failed)?;
+        let house = self.platform.house().map_err(OpenError::Failed)?;
+        // Two agents never open one session: what is left of the thread's
+        // last one is gone before this one starts.
+        if let Some(thread) = send.thread {
+            end_left(&house.rooms, thread).map_err(OpenError::Failed)?;
+        }
         let credential = self.platform.issue(grant).map_err(OpenError::Failed)?;
         let launch = match launch_for(
             adapter,
@@ -1113,7 +1413,23 @@ impl SeatWorker {
             }
         };
         self.signed_out.store(false, Ordering::SeqCst);
-        let host = match Host::start(&launch, self.sink(grant)) {
+        self.handled = 0;
+        let mut note = RoomNote {
+            thread: send.thread,
+            grant,
+            nonce: credential.nonce.clone(),
+            adapter,
+            profile: send.profile.target.profile.clone(),
+            account: account.clone(),
+            made: send.bot.made.clone(),
+            session: None,
+            steers: false,
+            loads: false,
+            windows: None,
+            running: Default::default(),
+            over: None,
+        };
+        let host = match Host::start(&house, &launch, note.written(), self.sink(grant)) {
             Ok(host) => host,
             Err(error) => {
                 self.platform.revoke(&credential);
@@ -1123,11 +1439,10 @@ impl SeatWorker {
             }
         };
         let close = |platform: &Arc<dyn DeskPlatform>, host: Host, error: OpenError| {
-            let tail = host.stderr_tail();
-            let _ = host.end();
+            let tail = host.end().unwrap_or_default();
             platform.revoke(&credential);
             match error {
-                OpenError::Failed(detail) if !tail.is_empty() => {
+                OpenError::Failed(detail) if !tail.is_empty() && !detail.contains(&tail) => {
                     OpenError::Failed(format!("{detail}: {tail}"))
                 }
                 other => other,
@@ -1140,18 +1455,9 @@ impl SeatWorker {
             tag: send.tag,
             grant,
         });
-        let work = match &send.bot.made {
-            Some(bot) => match crate::desk::bots::bot_folder(&places.desk, bot, true) {
-                Ok(Some(work)) => work,
-                refused => {
-                    return Err(close(
-                        &self.platform,
-                        host,
-                        OpenError::Failed(format!("the bot's folder: {refused:?}")),
-                    ));
-                }
-            },
-            None => adapter::work_dir(&places.desk),
+        let work = match self.work_dir(send.bot.made.as_deref()) {
+            Ok(work) => work,
+            Err(error) => return Err(close(&self.platform, host, OpenError::Failed(error))),
         };
         let opened = match session::open(host.connection(), &work, send.resume.as_deref()) {
             Ok(opened) => opened,
@@ -1178,23 +1484,13 @@ impl SeatWorker {
                 merge_choices(&mut choices, answer);
             }
         }
-        let record = super::record::Record::of(
-            adapter,
-            &opened.session_id,
-            &hide_platform::path::to_wire_lossy(&work),
-            account,
-        )
-        .and_then(|record| {
-            super::record::Follow::start(record, self.orders.clone(), grant)
-                .inspect_err(|error| {
-                    crate::diagnostic!(json!({
-                        "component": "desk",
-                        "kind": "desk.record_unfollowed",
-                        "error": error.to_string(),
-                    }));
-                })
-                .ok()
-        });
+        let record = self.follow_record(adapter, &opened.session_id, &work, account, grant);
+        let windows = adapter.context_in_reply().then_some(opened.windows);
+        note.session = Some(opened.session_id.clone());
+        note.steers = opened.steers;
+        note.loads = opened.loads;
+        note.windows.clone_from(&windows);
+        let opened_at = host.connection().next_line();
         Ok((
             Running {
                 host,
@@ -1204,17 +1500,20 @@ impl SeatWorker {
                 thread: send.thread,
                 made: send.bot.made.clone(),
                 session_id: opened.session_id,
+                steers: opened.steers,
                 credential,
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
-                windows: adapter.context_in_reply().then_some(opened.windows),
+                windows,
+                opens_at_unix_ms: None,
                 // What arrived before the session opened, a load's replay,
                 // begins no turn of the agent's own.
                 turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark())
-                    .own_turns(adapter.own_turn_end(), self.arrivals.next()),
+                    .own_turns(adapter.own_turn_end(), opened_at),
                 unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
                 memory: None,
+                note,
                 record,
                 node: None,
                 since_ms: 0,
@@ -1226,13 +1525,48 @@ impl SeatWorker {
         ))
     }
 
+    /// Follows the record of session `session_id`, for an agent whose record
+    /// Hide reads.
+    fn follow_record(
+        &self,
+        adapter: AdapterId,
+        session_id: &str,
+        work: &std::path::Path,
+        account: hide_agent_adapter::AccountKey,
+        grant: u64,
+    ) -> Option<super::record::Follow> {
+        let work = hide_platform::path::to_wire_lossy(work);
+        let record = super::record::Record::of(adapter, session_id, &work, account)?;
+        super::record::Follow::start(record, self.orders.clone(), grant)
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.record_unfollowed",
+                    "error": error.to_string(),
+                }));
+            })
+            .ok()
+    }
+
+    /// The folder a session of the bot `made` opens in, or of the default bot.
+    fn work_dir(&self, made: Option<&str>) -> Result<PathBuf, String> {
+        let desk = self.platform.places().desk;
+        match made {
+            Some(bot) => match crate::desk::bots::bot_folder(&desk, bot, true) {
+                Ok(Some(work)) => Ok(work),
+                refused => Err(format!("the bot's folder: {refused:?}")),
+            },
+            None => Ok(adapter::work_dir(&desk)),
+        }
+    }
+
     /// What the reader of the process that took `grant` sends the runner.
     fn sink(&self, grant: u64) -> Sink {
         let orders = Mutex::new(self.orders.clone());
         let queued = Arc::clone(&self.queued);
         let reported = Arc::clone(&self.dropped_reported);
         let signed_out = Arc::clone(&self.signed_out);
-        self.arrivals.sink(move |number, incoming: Incoming| {
+        Arc::new(move |number, incoming: Incoming| {
             // Read here, on the connection's reader, so it is known before
             // the answer to the call it came ahead of.
             if let Incoming::Notification { method, params } = &incoming
@@ -1291,9 +1625,9 @@ impl SeatWorker {
     }
 
     fn incoming(&mut self, number: u64, incoming: Incoming) {
-        if self.running.is_none() {
-            return;
-        }
+        self.at = number;
+        // What was said before this Hide came has no time of its own.
+        let seen = (!self.taking_over()).then(crate::links::now_ms);
         match incoming {
             Incoming::Notification { method, params } if method == "session/update" => {
                 let update = session::read_update(&params);
@@ -1305,6 +1639,9 @@ impl SeatWorker {
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
                 let adapter = running.adapter;
+                if let Some(opens) = limit::told_opens(&params) {
+                    running.opens_at_unix_ms = Some(opens);
+                }
                 let (grant, thread) = (running.grant, running.thread);
                 match update {
                     Update::Tool { id, call } => {
@@ -1317,7 +1654,7 @@ impl SeatWorker {
                             .filter(|_| running.turn.made(&id))
                             .and_then(|tag| {
                                 let call = running.announced.get(&id)?;
-                                Some((tag, crate::desk::kept_call(call, crate::links::now_ms())))
+                                Some((tag, crate::desk::kept_call(call, seen)))
                             });
                         let made = line.as_ref().map(|(tag, _)| *tag);
                         if let Some((tag, call)) = line {
@@ -1392,11 +1729,20 @@ impl SeatWorker {
                     );
                 }
             }
+            // The connection closed under the call: its end comes right
+            // after (`rpc.rs`) and tells this turn's with the process's, so
+            // the message behind it waits for the operator rather than go
+            // before the thread is known to have stopped.
+            Incoming::Reply {
+                result: Err(CallError::Closed(_)),
+                ..
+            } => {}
             Incoming::Reply { tag, result } => {
                 let Some(running) = &mut self.running else {
                     return;
                 };
                 let adapter = running.adapter;
+                let opens = running.opens_at_unix_ms;
                 let usage = running
                     .windows
                     .as_ref()
@@ -1413,6 +1759,7 @@ impl SeatWorker {
                 let failed = answered
                     .as_ref()
                     .and_then(|answered| answered.failed.clone());
+                let wrote = answered.as_ref().is_some_and(|answered| answered.wrote);
                 if let Some(answered) = answered {
                     // The reply's last words, an escape string that never
                     // ended, come before the turn closes.
@@ -1447,7 +1794,8 @@ impl SeatWorker {
                             }));
                             TurnOutcome::Failed(None)
                         }
-                        _ => TurnOutcome::Done,
+                        _ if wrote => TurnOutcome::Done,
+                        _ => TurnOutcome::Silent,
                     },
                     Err(error)
                         if current
@@ -1462,7 +1810,7 @@ impl SeatWorker {
                     }
                     Err(error) => {
                         self.turn_failed(adapter, &error);
-                        TurnOutcome::Failed(reason(&error))
+                        failure(adapter, &error, opens)
                     }
                 };
                 if current {
@@ -1471,7 +1819,7 @@ impl SeatWorker {
                     // a turn that did not end done leaves it owed for the
                     // next ordinary message on this process, as the core
                     // keeps the thread's instructions untold (ADR 0032).
-                    if matches!(outcome, TurnOutcome::Done)
+                    if matches!(outcome, TurnOutcome::Done | TurnOutcome::Silent)
                         && let Some(running) = &mut self.running
                     {
                         running.guide.told();
@@ -1481,12 +1829,7 @@ impl SeatWorker {
                 self.turn_ended(tag, outcome, past_cap);
             }
             Incoming::Closed { why } => {
-                let Some(running) = &self.running else {
-                    return;
-                };
-                let tail = running.host.stderr_tail();
-                let detail = if tail.is_empty() { why } else { tail };
-                self.end_process_with(EndCause::Crashed, Some(detail), None);
+                self.end_process_with(EndCause::Crashed, Some(why), None);
             }
         }
     }
@@ -1522,6 +1865,7 @@ impl SeatWorker {
             grant,
             tag,
             adapter,
+            line: number,
         });
     }
 
@@ -1571,20 +1915,14 @@ impl SeatWorker {
         }
     }
 
-    /// Records a failed turn with what the adapter last wrote to its error
-    /// output, which the screen never shows.
+    /// Records a failed turn, which the screen shows only by the agent's own
+    /// first line.
     fn turn_failed(&self, adapter: AdapterId, error: &dyn std::fmt::Display) {
-        let tail = self
-            .running
-            .as_ref()
-            .map(|running| running.host.stderr_tail())
-            .unwrap_or_default();
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.turn_failed",
             "adapter": adapter.as_str(),
             "error": error.to_string(),
-            "stderr_tail": tail,
         }));
     }
 
@@ -1614,7 +1952,7 @@ impl SeatWorker {
             .pointer("/toolCall/toolCallId")
             .and_then(Value::as_str);
         let announced = call_id.and_then(|id| running.announced.get(id));
-        let request = permission::read_request(params, announced);
+        let request = permission::read_request(params, announced).run_by(running.adapter);
         let places = self.platform.places();
         let hide = places.hide_dir.join(hide_program());
         let cwd = hide_platform::path::to_wire_lossy(&running.work);
@@ -1629,7 +1967,7 @@ impl SeatWorker {
         // A line that would have Hide run a command line of the agent's, or
         // names a plan that cannot be read, is the operator's to approve
         // (D2, D3, mission-151); a plan file is read here, off the lock.
-        let (card, hide_line) = permission::ask(&request.action, &place);
+        let (card, hide_line) = request.ask(&place);
         let grant = running.grant;
         self.tell(SeatReport::Permission {
             grant,
@@ -1690,6 +2028,15 @@ impl SeatWorker {
     /// and the next queued message waits for that rather than start
     /// another process.
     fn turn_ended(&mut self, tag: u64, outcome: TurnOutcome, past_cap: Option<String>) {
+        if let Some(running) = &mut self.running {
+            running.note.over = Some(self.at);
+            // Before the runtime takes the thread's mark of the turn away. A
+            // bot that runs nothing on is at rest, and its room is read no
+            // more.
+            if !running.note.running.is_empty() {
+                running.noted(self.seat);
+            }
+        }
         match past_cap {
             Some(detail) => self.end_process_with(
                 EndCause::CapCrossed,
@@ -1697,6 +2044,229 @@ impl SeatWorker {
                 Some(TurnEnd { tag, outcome }),
             ),
             None => self.tell(SeatReport::TurnEnded { tag, outcome }),
+        }
+    }
+
+    /// Whether what was said before this Hide came is still being read.
+    fn taking_over(&self) -> bool {
+        let running = self.running.as_ref();
+        running.is_some_and(|running| running.host.has_old())
+    }
+
+    /// Goes on with a process an earlier hided left at work: gives it its
+    /// identity again, reads what was said in the turn from its start, both
+    /// sides, and then hears the agent from here on. Nothing goes to the
+    /// agent while it reads, but the answers it waited for go after.
+    fn take_over(&mut self, over: TakeOver) {
+        let TakenRoom {
+            note,
+            joined,
+            credential,
+            ..
+        } = over.taken;
+        let credential = credential.unwrap_or_else(|| DeskCredential {
+            reference: PathBuf::new(),
+            nonce: note.nonce.clone(),
+        });
+        if self.given_up(over.ends) {
+            // As hided ends, the next one takes it; else its owner is gone,
+            // and so is it.
+            if !self.leaving() {
+                self.platform.revoke(&credential);
+                if let Ok(house) = self.platform.house() {
+                    let _ = Host::take_over(house.rooms, joined).end();
+                }
+            }
+            return;
+        }
+        let welcome = joined.welcome.clone();
+        let grant = note.grant;
+        let lost = |worker: &Self, got: bool, why: &str| {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.take_over_lost",
+                "seat": worker.seat,
+                "grant": grant,
+                "got": got,
+                "why": why,
+            }));
+            let heard = Heard::Lost { got };
+            worker.tell(SeatReport::Before { grant, heard });
+        };
+        let house = match self.platform.house() {
+            Ok(house) => house,
+            Err(error) => return lost(self, true, &error),
+        };
+        let mut host = Host::take_over(house.rooms, joined);
+        let Some(session_id) = note.session.clone() else {
+            // Its session was still opening as its note was written last. The
+            // room says whether the prompt went all the same.
+            let got = welcome.from > welcome.turn || holds_prompt(&mut host, over.prompt);
+            drop(host);
+            return lost(self, got, "no session");
+        };
+        let work = match self.work_dir(note.made.as_deref()) {
+            Ok(work) => work,
+            Err(error) => {
+                drop(host);
+                return lost(self, true, &error);
+            }
+        };
+        let adapter = note.adapter;
+        let mark = adapter.failed_turn_mark();
+        self.running = Some(Running {
+            host,
+            grant,
+            adapter,
+            profile: note.profile.clone(),
+            thread: note.thread,
+            made: note.made.clone(),
+            steers: note.steers,
+            credential,
+            announced: HashMap::new(),
+            announced_order: Vec::new(),
+            windows: note.windows.clone(),
+            opens_at_unix_ms: None,
+            turn: session::TurnReader::new(None, mark)
+                .own_turns(adapter.own_turn_end(), welcome.from),
+            unprompted_logged: false,
+            guide: hide_desk::Guide::resumed(),
+            memory: None,
+            record: self.follow_record(adapter, &session_id, &work, note.account.clone(), grant),
+            node: Some(over.node),
+            since_ms: over.since_ms,
+            now: None,
+            work,
+            session_id,
+            note,
+        });
+        self.open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(self.seat, adapter);
+        let mut before = Before::new(over.tag, over.prompt);
+        if welcome.from > welcome.turn {
+            before.front_gone(self, welcome.from);
+        }
+        loop {
+            // An end asked meanwhile is not kept waiting by a long turn.
+            if self.given_up(over.ends) {
+                return match self.leaving() {
+                    true => self.leave_room(),
+                    false => self.end_process(),
+                };
+            }
+            let Some(running) = &mut self.running else {
+                // The agent had refused the turn for its sign-in, which ended
+                // the process.
+                return;
+            };
+            match running.host.old() {
+                Ok(Some(old)) => before.read(self, old),
+                Ok(None) => break,
+                Err(error) => {
+                    self.let_go_of_process();
+                    return lost(self, true, &error);
+                }
+            }
+        }
+        if !before.began && !matches!(before.prompt, Began::Before(_)) {
+            self.let_go_of_process();
+            return lost(self, false, "its prompt is not in the room");
+        }
+        self.go_on(before);
+    }
+
+    /// Hears the agent of the process taken over from here on: the calls the
+    /// earlier hided left unanswered find their place, and what the agent
+    /// asked that nobody answered is asked now.
+    fn go_on(&mut self, before: Before) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let grant = running.grant;
+        let connection = Arc::clone(running.host.connection());
+        if let Began::Prompt(id) = before.prompt
+            && running.turn.running() == Some(before.tag)
+            && running.turn.own().is_none()
+        {
+            let _ = connection.reply_to(id, before.tag);
+        }
+        let steered = before.steered.and_then(|message| {
+            let awaited = connection.answer_to(session::steer_id(message)).ok()?;
+            Some((message, awaited))
+        });
+        // What was said before the turn is over and kept.
+        if let Some(line) = before.line {
+            let _ = connection.taken(line.saturating_sub(1));
+        }
+        self.handled = connection.next_line().saturating_sub(1);
+        let sink = self.sink(grant);
+        let followed = self
+            .running
+            .as_mut()
+            .map(|running| running.host.follow(sink));
+        if let Some(Err(error)) = followed {
+            let detail = format!("its lines could not be read: {error}");
+            return self.end_process_with(EndCause::Crashed, Some(detail), None);
+        }
+        for id in before.unknown {
+            let _ = connection.respond_error(&id, -32601, "Desk offers no client methods");
+        }
+        if let Some((message, awaited)) = steered {
+            self.hear_steered(grant, message, move || {
+                session::steer_answer(&connection, &awaited)
+            });
+        }
+        self.tell(SeatReport::Before {
+            grant,
+            heard: Heard::All,
+        });
+        // Work it left may have ended with no Hide there.
+        if let Began::Before(_) = before.prompt {
+            self.read_record(before.tag);
+        }
+        self.measure();
+    }
+
+    /// Ends the process without telling a turn's end: its turn is told
+    /// otherwise.
+    fn let_go_of_process(&mut self) {
+        self.open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.seat);
+        if let Some(running) = self.running.take() {
+            self.platform.revoke(&running.credential);
+            let _ = running.host.end();
+        }
+    }
+
+    /// hided ends: a process whose turn runs, or that runs on work a finished
+    /// turn left, goes on in its room, and one at rest is ended below with the
+    /// runner.
+    fn leave(&mut self) {
+        let works = |running: &Running| running.note.works(running.turn.running().is_some());
+        if self.running.as_ref().is_some_and(works) {
+            self.leave_room();
+        }
+    }
+
+    /// Lets the process go on in its room, for the hided that comes next.
+    fn leave_room(&mut self) {
+        self.open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.seat);
+        if let Some(running) = self.running.take() {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.left_at_work",
+                "seat": self.seat,
+                "grant": running.grant,
+                "room": running.host.room(),
+            }));
+            running.host.leave();
         }
     }
 
@@ -1736,7 +2306,7 @@ impl SeatWorker {
                 "component": "desk",
                 "kind": "desk.end_unconfirmed",
                 "seat": self.seat,
-                "error": error.to_string(),
+                "error": error,
             }));
         }
         self.tell(SeatReport::Ended {
@@ -1748,7 +2318,50 @@ impl SeatWorker {
     }
 }
 
+/// Whether the room `host` holds, of which nothing was read yet, has the
+/// prompt a turn began with; one that cannot be read may.
+fn holds_prompt(host: &mut Host, prompt: Began) -> bool {
+    loop {
+        match host.old() {
+            Ok(Some(old)) => {
+                if let Message::Request { id, method, .. } = &old.message
+                    && method == session::PROMPT
+                    && prompt == Began::Prompt(number_of(id))
+                {
+                    return true;
+                }
+            }
+            Ok(None) => return false,
+            Err(_) => return true,
+        }
+    }
+}
+
+/// Ends every room of thread `thread`'s that is left: one of an earlier Hide
+/// at rest, and one whose end could not be confirmed when it was asked for.
+fn end_left(rooms: &hide_kit::panes::rooms::Rooms, thread: u64) -> Result<(), String> {
+    for found in rooms.find()? {
+        if RoomNote::read(&found.record.note).is_some_and(|note| note.thread == Some(thread)) {
+            rooms.end(&found.record.room)?;
+        }
+    }
+    Ok(())
+}
+
 impl Running {
+    /// Keeps what the next hided is told of the process with its room. One
+    /// that cannot be written leaves the room to be closed at the next start.
+    fn noted(&self, seat: usize) {
+        if let Err(error) = self.host.note(&self.note.written()) {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.room_unnoted",
+                "seat": seat,
+                "error": error,
+            }));
+        }
+    }
+
     /// A changed brief reaches an open conversation the same way as a
     /// loaded session whose guide was written by an older build.
     fn prepare_guide(&mut self, send: &Open, fresh: bool) {
@@ -1840,6 +2453,159 @@ impl Running {
     }
 }
 
+/// What was said in a room before this hided took it over, read in order.
+struct Before {
+    tag: u64,
+    prompt: Began,
+    /// The turn's first line was read, or its front is gone; with no turn
+    /// under way, what is read is past the finished ones.
+    began: bool,
+    /// The line of the turn's prompt.
+    line: Option<u64>,
+    /// The front of the turn may be gone.
+    gone: bool,
+    /// The message given to the turn whose answer has not come.
+    steered: Option<u64>,
+    /// The agent's requests of methods Desk does not offer that nobody
+    /// refused yet.
+    unknown: Vec<Value>,
+}
+
+impl Before {
+    fn new(tag: u64, prompt: Began) -> Self {
+        Self {
+            tag,
+            prompt,
+            began: false,
+            line: None,
+            gone: false,
+            steered: None,
+            unknown: Vec::new(),
+        }
+    }
+
+    /// The room let its oldest lines go, and `from` is the first it holds. The
+    /// turn's own first line may be among them, so what is read counts as the
+    /// turn's until that line comes after all.
+    fn front_gone(&mut self, worker: &mut SeatWorker, from: u64) {
+        let Some(running) = &mut worker.running else {
+            return;
+        };
+        match self.prompt {
+            Began::Own(line) if line >= from => return,
+            Began::Before(_) => return,
+            Began::Own(_) => running.turn.start_own(self.tag, from),
+            Began::Prompt(_) => running.turn.start(self.tag, from),
+        }
+        self.gone = true;
+        self.began = true;
+        let grant = running.grant;
+        worker.tell(SeatReport::Before {
+            grant,
+            heard: Heard::Missed,
+        });
+    }
+
+    fn read(&mut self, worker: &mut SeatWorker, old: hide_desk::host::Old) {
+        worker.at = old.number;
+        if let Message::Notification { method, params } = &old.message
+            && old.side == Side::Program
+            && let Some(signed_in) = session::sign_in_status(method, params)
+        {
+            worker.signed_out.store(!signed_in, Ordering::SeqCst);
+        }
+        let Some(running) = &mut worker.running else {
+            return;
+        };
+        let (grant, number) = (running.grant, old.number);
+        let tell = |worker: &SeatWorker, heard: Heard| {
+            worker.tell(SeatReport::Before { grant, heard });
+        };
+        if let Began::Before(over) = self.prompt {
+            self.began = number > over;
+        }
+        if self.prompt == Began::Own(number) {
+            running.turn.start_own(self.tag, number);
+            self.began = true;
+        }
+        match (old.side, old.message) {
+            (Side::Hided, Message::Request { id, method, .. }) => {
+                if method == session::PROMPT && self.prompt == Began::Prompt(number_of(&id)) {
+                    running.turn.start(self.tag, number);
+                    self.began = true;
+                    self.line = Some(number);
+                    self.gone = false;
+                    self.steered = None;
+                    self.unknown.clear();
+                    worker.tell(SeatReport::Prompted { tag: self.tag });
+                } else if let Some(message) = session::steered_message(&id)
+                    && self.began
+                {
+                    self.steered = Some(message);
+                    tell(worker, Heard::Steered { message });
+                }
+            }
+            (Side::Hided, Message::Notification { method, .. }) => {
+                if method == session::CANCEL && self.began {
+                    tell(worker, Heard::Stopped);
+                    // No prompt answers for a turn of the agent's own.
+                    if let Some(tag) = worker.running.as_ref().and_then(|one| one.turn.own()) {
+                        worker.own_turn_ended(tag, TurnOutcome::Cancelled);
+                    }
+                }
+            }
+            (Side::Hided, Message::Response { id, result }) => {
+                self.unknown.retain(|unknown| *unknown != id);
+                if let (true, Ok(outcome)) = (self.began, result) {
+                    let rpc_id = id;
+                    tell(worker, Heard::Answered { rpc_id, outcome });
+                }
+            }
+            (Side::Program, message) if !self.began => {
+                // An earlier turn's, but for the calls that name work still
+                // running.
+                if let Message::Notification { method, params } = &message
+                    && method == "session/update"
+                    && let Update::Tool { id, call } = session::read_update(params)
+                {
+                    running.remember(id, call);
+                }
+            }
+            (Side::Program, Message::Request { id, method, params }) => {
+                if method == "session/request_permission" {
+                    worker.permission(id, &params);
+                } else {
+                    self.unknown.push(id);
+                }
+            }
+            (Side::Program, Message::Notification { method, params }) => {
+                let notice = Incoming::Notification { method, params };
+                worker.incoming(number, notice);
+            }
+            (Side::Program, Message::Response { id, result }) => {
+                let result = result.map_err(CallError::Rejected);
+                if self.prompt == Began::Prompt(number_of(&id)) {
+                    let tag = self.tag;
+                    worker.incoming(number, Incoming::Reply { tag, result });
+                } else if let Some(message) = session::steered_message(&id) {
+                    self.steered = self.steered.filter(|given| *given != message);
+                    worker.tell(SeatReport::Handed {
+                        grant,
+                        message,
+                        steered: session::steered(&result),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// A request's id as the number it is; 0, which no request takes, for any
+/// other.
+fn number_of(id: &Value) -> u64 {
+    id.as_u64().unwrap_or(0)
+}
+
 fn merge_choices(choices: &mut Choices, answer: Choices) {
     if answer.model.is_some() {
         choices.model = answer.model;
@@ -1884,46 +2650,15 @@ fn hide_program() -> &'static str {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::ffi::OsString;
     use std::path::PathBuf;
 
+    use super::super::test_room::TestRoom;
     use super::*;
     use crate::desk::DeskPlaces;
     use crate::model::DeskHostState;
     use crate::model::{DeskItem, DeskNotice};
     use crate::runtime::Runtime;
     use crate::runtime::desk::tests::{event, items, opened, runtime, say, sends, sent};
-
-    /// The variable that puts this test binary in a waiting process's role.
-    const IDLE: &str = "HIDE_CORE_DESK_IDLE_PROCESS";
-    /// The file the idle process writes what it reads to, when set.
-    const IDLE_RECORD: &str = "HIDE_CORE_DESK_IDLE_RECORD";
-
-    /// A process that only reads its input until it closes: this binary run
-    /// again with [`IDLE`], so a worker test ends a real process. Run as a
-    /// test without it, it returns at once.
-    #[test]
-    fn idle_process() {
-        if std::env::var_os(IDLE).is_some() {
-            match std::env::var_os(IDLE_RECORD) {
-                Some(path) => {
-                    let mut file = std::fs::File::create(path).unwrap();
-                    let mut input = std::io::stdin().lock();
-                    let mut line = String::new();
-                    // A line at a time, so a test reads each request as it
-                    // comes.
-                    while std::io::BufRead::read_line(&mut input, &mut line).unwrap_or(0) > 0 {
-                        std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
-                        std::io::Write::flush(&mut file).unwrap();
-                        line.clear();
-                    }
-                }
-                None => {
-                    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-                }
-            }
-        }
-    }
 
     pub(in crate::runtime::desk) struct NoCapability;
 
@@ -1934,6 +2669,9 @@ pub(super) mod tests {
         fn bind(&self, _: &DeskCredential, _: u32, _: u64) -> Result<(), String> {
             Ok(())
         }
+        fn issue_again(&self, _: u64, _: &str, _: u32, _: u64) -> Result<DeskCredential, String> {
+            Err("not in this test".into())
+        }
         fn revoke(&self, _: &DeskCredential) {}
         fn places(&self) -> DeskPlaces {
             DeskPlaces {
@@ -1942,18 +2680,37 @@ pub(super) mod tests {
                 hide_dir: PathBuf::new(),
             }
         }
+        fn house(&self) -> Result<hide_desk::host::House, String> {
+            Err("not in this test".into())
+        }
     }
 
-    /// [`NoCapability`] that says each identity an open asks for.
-    struct Issues(Mutex<Sender<u64>>);
+    /// [`NoCapability`] with a house of no rooms, that says each identity an
+    /// open asks for.
+    struct Issues {
+        issued: Mutex<Sender<u64>>,
+        state: Arc<tempfile::TempDir>,
+    }
+
+    impl Issues {
+        fn new(issued: Sender<u64>) -> Arc<Self> {
+            Arc::new(Self {
+                issued: Mutex::new(issued),
+                state: super::super::test_room::state_folder(),
+            })
+        }
+    }
 
     impl DeskPlatform for Issues {
         fn issue(&self, grant: u64) -> Result<DeskCredential, String> {
-            let _ = self.0.lock().unwrap().send(grant);
+            let _ = self.issued.lock().unwrap().send(grant);
             NoCapability.issue(grant)
         }
         fn bind(&self, credential: &DeskCredential, pid: u32, started: u64) -> Result<(), String> {
             NoCapability.bind(credential, pid, started)
+        }
+        fn issue_again(&self, _: u64, _: &str, _: u32, _: u64) -> Result<DeskCredential, String> {
+            Err("not in this test".into())
         }
         fn revoke(&self, credential: &DeskCredential) {
             NoCapability.revoke(credential);
@@ -1961,51 +2718,32 @@ pub(super) mod tests {
         fn places(&self) -> DeskPlaces {
             NoCapability.places()
         }
+        fn house(&self) -> Result<hide_desk::host::House, String> {
+            Ok(house_of(self.state.path()))
+        }
     }
 
-    /// Seat 0's runner whose process is the idle one, speaking for
+    /// The house of state folder `state`, whose holder program starts nothing.
+    pub(in crate::runtime::desk) fn house_of(state: &std::path::Path) -> hide_desk::host::House {
+        let rooms = hide_kit::panes::rooms::Rooms::open(state, state, |_| {}).unwrap();
+        hide_desk::host::House {
+            rooms: Arc::new(rooms),
+            holder: hide_kit::holders::Source {
+                program: PathBuf::new(),
+                conpty: None,
+                identity: None,
+            },
+        }
+    }
+
+    /// Seat 0's runner whose process is played by a [`TestRoom`], speaking for
     /// `adapter`, running the turn `tag` under the grant the runtime holds
     /// for that seat, and reporting to `runtime`.
-    fn worker_running(
-        runtime: &Arc<Mutex<Runtime>>,
-        cwd: &std::path::Path,
-        adapter: AdapterId,
-        tag: u64,
-    ) -> SeatWorker {
-        worker_recording(runtime, cwd, adapter, tag, None)
-    }
-
-    /// [`worker_running`] over a process that writes every request it gets
-    /// to `record`, when one is named.
-    fn worker_recording(
-        runtime: &Arc<Mutex<Runtime>>,
-        cwd: &std::path::Path,
-        adapter: AdapterId,
-        tag: u64,
-        record: Option<&std::path::Path>,
-    ) -> SeatWorker {
-        let mut env = vec![(OsString::from(IDLE), OsString::from("1"))];
-        if let Some(record) = record {
-            env.push((IDLE_RECORD.into(), record.into()));
-        }
-        let launch = adapter::Launch {
-            program: std::env::current_exe().unwrap(),
-            args: [
-                "--exact",
-                "runtime::desk::seat::tests::idle_process",
-                "-q",
-                "--test-threads=1",
-            ]
-            .map(OsString::from)
-            .to_vec(),
-            env,
-            cwd: cwd.to_owned(),
-        };
-        let arrivals = session::Arrivals::default();
-        let host = Host::start(&launch, arrivals.sink(|_, _| {})).unwrap();
+    fn worker_running(runtime: &Arc<Mutex<Runtime>>, adapter: AdapterId, tag: u64) -> SeatWorker {
+        let host = TestRoom::play("").host();
         let mut turn = session::TurnReader::new(None, adapter.failed_turn_mark())
-            .own_turns(adapter.own_turn_end(), arrivals.next());
-        turn.start(tag, arrivals.next());
+            .own_turns(adapter.own_turn_end(), 1);
+        turn.start(tag, 1);
         let (orders, _) = mpsc::channel();
         let grant = runtime
             .lock()
@@ -2020,13 +2758,15 @@ pub(super) mod tests {
             reporter: Reporter::for_test(runtime),
             orders,
             queued: Arc::new(AtomicUsize::new(0)),
-            arrivals,
+            handled: 0,
             signed_out: Arc::new(AtomicBool::new(false)),
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             grants: Arc::new(AtomicU64::new(grant)),
             tags: Arc::clone(&runtime.lock().unwrap().desk.tags),
+            at: 0,
             ends: Arc::new(AtomicU64::new(0)),
+            leaving: Arc::new(AtomicBool::new(false)),
             measuring: Arc::new(AtomicBool::new(false)),
             running: Some(Running {
                 host,
@@ -2036,6 +2776,7 @@ pub(super) mod tests {
                 thread: Some(1),
                 made: None,
                 session_id: "s1".into(),
+                steers: false,
                 credential: DeskCredential {
                     reference: PathBuf::new(),
                     nonce: String::new(),
@@ -2043,10 +2784,26 @@ pub(super) mod tests {
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then(Default::default),
+                opens_at_unix_ms: None,
                 turn,
                 unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
                 memory: None,
+                note: RoomNote {
+                    thread: Some(1),
+                    grant,
+                    nonce: String::new(),
+                    adapter,
+                    profile: hide_agent_adapter::ProfileId::default_profile(),
+                    account: Default::default(),
+                    made: None,
+                    session: Some("s1".into()),
+                    steers: false,
+                    loads: true,
+                    windows: None,
+                    running: Default::default(),
+                    over: None,
+                },
                 record: None,
                 node: None,
                 since_ms: 0,
@@ -2057,29 +2814,27 @@ pub(super) mod tests {
     }
 
     /// Seat `seat`'s runner over a process of its own, as the worker holds
-    /// it, with the process's pid and start, and the seat's map of open
-    /// sessions, which held keeps that runner from ending its process.
+    /// it, with the process's room, and the seat's map of open sessions, which
+    /// held keeps that runner from ending its process.
     pub(in crate::runtime::desk) fn idle_runner(
         runtime: &Arc<Mutex<Runtime>>,
-        cwd: &std::path::Path,
         seat: usize,
         tag: u64,
         platform: Arc<dyn DeskPlatform>,
-    ) -> (Runner, (u32, u64), OpenSessions) {
-        let mut worker = worker_running(runtime, cwd, AdapterId::CLAUDE, tag);
+    ) -> (Runner, TestRoom, OpenSessions) {
+        let mut worker = worker_running(runtime, AdapterId::CLAUDE, tag);
         worker.seat = seat;
         worker.platform = platform;
         let (orders, received) = mpsc::channel();
         worker.orders = orders;
-        let host = &worker.running.as_ref().expect("its process").host;
-        let process = (host.pid(), host.started());
+        let process = room_of(&worker);
         let open = Arc::clone(&worker.open);
         (Runner::spawn(worker, received).unwrap(), process, open)
     }
 
-    /// Whether the process `(pid, started)` is gone.
-    pub(in crate::runtime::desk) fn gone((pid, started): (u32, u64)) -> bool {
-        hide_platform::process::start_time(pid).ok() != Some(started)
+    /// The room of the process `worker` runs.
+    fn room_of(worker: &SeatWorker) -> TestRoom {
+        TestRoom::of(&worker.running.as_ref().expect("its process").host)
     }
 
     /// A runtime with a turn under way on `adapter` and one message behind
@@ -2132,7 +2887,7 @@ pub(super) mod tests {
         let one = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         let runtime = Arc::new(Mutex::new(runtime));
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one.tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one.tag);
         let update = |update: Value| Incoming::Notification {
             method: "session/update".into(),
             params: json!({"sessionId": "s1", "update": update}),
@@ -2232,7 +2987,15 @@ pub(super) mod tests {
     fn a_process_that_dies_under_a_turn_sends_no_queued_message() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
+        // As `rpc.rs` tells a connection that closed: the open call first.
+        worker.incoming(
+            u64::MAX,
+            Incoming::Reply {
+                tag,
+                result: Err(CallError::Closed("the agent exited".into())),
+            },
+        );
         worker.incoming(
             u64::MAX,
             Incoming::Closed {
@@ -2267,7 +3030,7 @@ pub(super) mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
         let usage = |used: u64| Incoming::Notification {
             method: "session/update".into(),
             params: json!({"sessionId": "s1", "update": {"sessionUpdate": "usage_update",
@@ -2276,7 +3039,7 @@ pub(super) mod tests {
         for adapter in [AdapterId::GROK, AdapterId::ANTIGRAVITY] {
             let other = tempfile::tempdir().unwrap();
             let (rt, _orders, turn) = a_turn_and_one_waiting(other.path(), adapter);
-            let mut seat = worker_running(&rt, other.path(), adapter, turn);
+            let mut seat = worker_running(&rt, adapter, turn);
             assert_eq!(live(&rt.lock().unwrap()).unwrap().context, None);
             seat.incoming(1, usage(800_000));
             assert_eq!(
@@ -2308,7 +3071,7 @@ pub(super) mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::GROK);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::GROK, tag);
+        let mut worker = worker_running(&runtime, AdapterId::GROK, tag);
         worker.incoming(1, grok_models());
         worker.incoming(
             2,
@@ -2333,7 +3096,7 @@ pub(super) mod tests {
     fn an_ended_process_s_close_leaves_the_next_process_running() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
         let grant = worker.running.as_ref().unwrap().grant;
         let closed = |grant| SeatOrder::Incoming {
             grant,
@@ -2354,6 +3117,113 @@ pub(super) mod tests {
         worker.handle(closed(grant));
         assert!(worker.running.is_none());
         assert_eq!(sends(&received), Vec::<String>::new());
+    }
+
+    /// The thread of a room taken over went before its runner came to the
+    /// room: nobody holds it any more, so it ends. hided's own end leaves it
+    /// to the next.
+    #[test]
+    fn a_room_whose_thread_went_before_it_was_read_ends() {
+        struct Rooms(PathBuf);
+        impl DeskPlatform for Rooms {
+            fn issue(&self, grant: u64) -> Result<DeskCredential, String> {
+                NoCapability.issue(grant)
+            }
+            fn bind(&self, _: &DeskCredential, _: u32, _: u64) -> Result<(), String> {
+                Ok(())
+            }
+            fn issue_again(
+                &self,
+                _: u64,
+                _: &str,
+                _: u32,
+                _: u64,
+            ) -> Result<DeskCredential, String> {
+                Err("not in this test".into())
+            }
+            fn revoke(&self, _: &DeskCredential) {}
+            fn places(&self) -> DeskPlaces {
+                NoCapability.places()
+            }
+            fn house(&self) -> Result<hide_desk::host::House, String> {
+                Ok(house_of(&self.0))
+            }
+        }
+        for leaving in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, _received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+            let node = runtime.lock().unwrap().own_node();
+            let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one);
+            let note = worker.running.as_ref().unwrap().note.clone();
+            worker.running = None;
+            let room = TestRoom::play("");
+            worker.platform = Arc::new(Rooms(room.state_dir.clone()));
+            worker.ends.fetch_add(1, Ordering::SeqCst);
+            worker.leaving.store(leaving, Ordering::SeqCst);
+            worker.handle(SeatOrder::TakeOver(Box::new(TakeOver {
+                tag: one,
+                prompt: Began::Prompt(1),
+                since_ms: 0,
+                taken: TakenRoom {
+                    rests: false,
+                    note,
+                    joined: room.joined(),
+                    credential: None,
+                },
+                node,
+                ends: 0,
+            })));
+            assert_eq!(room.ended(), !leaving);
+        }
+    }
+
+    /// hided ends before a message handed over went: its agent never got it,
+    /// and the room stays to say so to the next hided. Asked by the runtime,
+    /// the same end ends the process.
+    #[test]
+    fn an_end_of_hided_before_a_message_went_leaves_the_room_that_says_so() {
+        for leaving in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+            let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one);
+            let room = room_of(&worker);
+            let two = the_next_message(&runtime, &received, one);
+            worker.running.as_mut().unwrap().turn.end(one);
+            worker.ends.fetch_add(1, Ordering::SeqCst);
+            worker.leaving.store(leaving, Ordering::SeqCst);
+            worker.handle(SeatOrder::Send(Box::new(two)));
+            worker.end_process();
+            assert_eq!(room.ended(), !leaving);
+            assert!(room.heard(Some("session/prompt")).is_empty());
+        }
+    }
+
+    /// hided's own end leaves a bot at work in its room, a turn under way or
+    /// a build it left running, and ends one at rest.
+    #[test]
+    fn hided_s_end_leaves_a_bot_at_work_and_ends_one_at_rest() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let build = json!({"background": 1, "background_rows": [{"id": "bg:b1"}]});
+        for (turn, work, stays) in [
+            (true, json!({}), true),
+            (false, build, true),
+            (false, json!({}), false),
+        ] {
+            let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
+            let running = worker.running.as_mut().unwrap();
+            running.note.running = serde_json::from_value(work).unwrap();
+            if !turn {
+                running.turn.end(tag);
+            }
+            let room = room_of(&worker);
+            let (orders, received) = mpsc::channel();
+            worker.orders = orders;
+            let runner = Runner::spawn(worker, received).unwrap();
+            runner.leave();
+            drop(runner);
+            assert_eq!(room.ended(), !stays);
+        }
     }
 
     /// The message behind turn `one` goes, as the runtime sends it once
@@ -2381,7 +3251,7 @@ pub(super) mod tests {
     fn a_message_handed_over_before_an_end_is_never_prompted_nor_opened() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one);
         let two = the_next_message(&runtime, &received, one);
         worker.ends.fetch_add(1, Ordering::SeqCst);
         assert!(worker.handle(SeatOrder::Send(Box::new(two))));
@@ -2402,10 +3272,10 @@ pub(super) mod tests {
         let held = runtime.lock().unwrap().desk.test_seat().grant;
         let mut opened = worker.running.take().unwrap();
         opened.grant = held.unwrap() + 1;
-        let process = (opened.host.pid(), opened.host.started());
+        let process = TestRoom::of(&opened.host);
         assert!(!worker.start_opened(&three.opening(), opened, false, Choices::default()));
         assert!(worker.running.is_none());
-        assert!(gone(process));
+        assert!(process.ended());
         let runtime = runtime.lock().unwrap();
         assert_eq!(runtime.desk.test_seat().grant, held, "the open was told");
         assert_eq!(
@@ -2423,15 +3293,14 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let (issued, issues) = mpsc::channel();
-        let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
-        let (before, before_process, _) =
-            idle_runner(&runtime, root.path(), 0, one, Arc::clone(&platform));
-        let (after_end, _, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let platform: Arc<dyn DeskPlatform> = Issues::new(issued);
+        let (before, before_process, _) = idle_runner(&runtime, 0, one, Arc::clone(&platform));
+        let (after_end, _, _) = idle_runner(&runtime, 0, one, platform);
         let two = the_next_message(&runtime, &received, one);
         assert!(before.send(SeatOrder::Send(Box::new(two))).is_ok());
         assert!(before.send(SeatOrder::End).is_ok());
         drop(before);
-        assert!(gone(before_process));
+        assert!(before_process.ended());
         assert!(issues.try_recv().is_err(), "the given-up message opened");
 
         let two = {
@@ -2459,8 +3328,8 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let (issued, issues) = mpsc::channel();
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
-        worker.platform = Arc::new(Issues(Mutex::new(issued)));
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one);
+        worker.platform = Issues::new(issued);
         let first = the_next_message(&runtime, &received, one).opening();
         let fresh = |thread: u64| Open {
             tag: first.tag,
@@ -2481,17 +3350,17 @@ pub(super) mod tests {
             let running = worker.running.as_mut().unwrap();
             // Opened ahead of a post: no thread yet.
             running.thread = None;
-            (running.host.pid(), running.host.started())
+            TestRoom::of(&running.host)
         };
         assert!(worker.ready(&fresh(7)));
         assert_eq!(worker.running.as_ref().unwrap().thread, Some(7));
-        assert!(!gone(process), "the same process serves the new thread");
+        assert!(!process.ended(), "the same process serves the new thread");
         assert!(issues.try_recv().is_err(), "nothing opened again");
 
         let mut other = fresh(7);
         other.bot.made = Some("b1".into());
         assert!(!worker.ready(&other));
-        assert!(gone(process), "another bot's message ends it");
+        assert!(process.ended(), "another bot's message ends it");
         assert!(issues.try_recv().is_ok(), "and opens its own");
     }
 
@@ -2503,16 +3372,21 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let (issued, issues) = mpsc::channel();
-        let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
-        let (runner, process, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let platform: Arc<dyn DeskPlatform> = Issues::new(issued);
+        let (runner, process, held) = idle_runner(&runtime, 0, one, platform);
         let mut open = the_next_message(&runtime, &received, one).opening();
         // Another thread's session, which the running process does not hold.
         open.thread = Some(9);
         open.resume = Some("s9".into());
+        // The runner waits in an end before it, so both are handed over
+        // before it reaches the open.
+        let waits = held.lock().unwrap();
+        assert!(runner.send(SeatOrder::End).is_ok());
         assert!(runner.send(SeatOrder::Open(Box::new(open))).is_ok());
         assert!(runner.send(SeatOrder::End).is_ok());
+        drop(waits);
         drop(runner);
-        assert!(gone(process));
+        assert!(process.ended());
         assert!(issues.try_recv().is_err(), "the given-up open opened");
     }
 
@@ -2527,10 +3401,9 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let (issued, issues) = mpsc::channel();
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
-        worker.platform = Arc::new(Issues(Mutex::new(issued)));
-        let host = &worker.running.as_ref().unwrap().host;
-        let process = (host.pid(), host.started());
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one);
+        worker.platform = Issues::new(issued);
+        let process = room_of(&worker);
         {
             let mut guard = runtime.lock().unwrap();
             // The machine lists the profile; its node, asked when the seat
@@ -2548,7 +3421,7 @@ pub(super) mod tests {
         let next = the_next_message(&runtime, &received, one);
         assert_eq!(next.profile.target.profile.0, "p-work");
         worker.handle(SeatOrder::Send(Box::new(next)));
-        assert!(gone(process), "the old profile's process still runs");
+        assert!(process.ended(), "the old profile's process still runs");
         assert!(worker.running.is_none());
         assert!(issues.try_recv().is_err(), "a process was started");
         let runtime = runtime.lock().unwrap();
@@ -2573,7 +3446,7 @@ pub(super) mod tests {
     fn a_turn_past_the_cap_ends_with_its_process_and_sends_no_queued_message() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
         worker.running.as_mut().unwrap().turn.end(tag);
         worker.turn_ended(
             tag,
@@ -2586,7 +3459,7 @@ pub(super) mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
         worker.running.as_mut().unwrap().turn.end(tag);
         worker.turn_ended(tag, TurnOutcome::Done, None);
         assert_eq!(sends(&received), ["two"]);
@@ -2650,7 +3523,7 @@ pub(super) mod tests {
     fn a_turn_its_adapter_marked_failed_ends_failed_and_the_next_message_goes() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CODEX);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CODEX, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CODEX, tag);
         let update = |update: Value| Incoming::Notification {
             method: "session/update".into(),
             params: json!({"sessionId": "s1", "update": update}),
@@ -2689,6 +3562,46 @@ pub(super) mod tests {
         worker.end_process();
     }
 
+    /// pi-acp 0.0.34 answers a turn its provider refused (a 401 for the key,
+    /// 2026-12-23) as `end_turn` with nothing but its own status around it:
+    /// the message is not answered, and the thread says so.
+    #[test]
+    fn a_turn_a_connector_ended_without_a_word_did_not_finish() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::PI);
+        let mut worker = worker_running(&runtime, AdapterId::PI, tag);
+        for (number, running) in [(100, true), (101, false)] {
+            let update = json!({"sessionUpdate": "session_info_update",
+                "_meta": {"piAcp": {"queueDepth": 0, "running": running}}});
+            worker.incoming(
+                number,
+                Incoming::Notification {
+                    method: "session/update".into(),
+                    params: json!({"sessionId": "s1", "update": update}),
+                },
+            );
+        }
+        worker.incoming(
+            102,
+            Incoming::Reply {
+                tag,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+        );
+        let items = items(&runtime.lock().unwrap());
+        assert!(items.iter().any(|item| matches!(
+            item,
+            DeskItem::Notice {
+                notice: DeskNotice::TurnFailed,
+                detail: None,
+                limit: None,
+                ..
+            }
+        )));
+        assert_eq!(sends(&received), ["two"], "what waited still goes");
+        worker.end_process();
+    }
+
     /// Review F4-R2: a loaded session told older instructions gets the
     /// current ones with every ordinary message on the same process until a
     /// turn carrying them ends done. A prompt the agent refused leaves them
@@ -2698,9 +3611,8 @@ pub(super) mod tests {
     fn replaced_instructions_go_again_on_the_same_process_until_a_turn_ends_done() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CODEX);
-        let record = root.path().join("requests.jsonl");
-        let mut worker =
-            worker_recording(&runtime, root.path(), AdapterId::CODEX, tag, Some(&record));
+        let mut worker = worker_running(&runtime, AdapterId::CODEX, tag);
+        let room = room_of(&worker);
         let done = |tag: u64| Incoming::Reply {
             tag,
             result: Ok(json!({"stopReason": "end_turn"})),
@@ -2710,6 +3622,7 @@ pub(super) mod tests {
             result: Err(CallError::Rejected(hide_desk::rpc::RpcError {
                 code: -32603,
                 message: "Internal error".into(),
+                data: None,
             })),
         };
         let told = |runtime: &Arc<Mutex<Runtime>>| {
@@ -2718,15 +3631,12 @@ pub(super) mod tests {
         };
         let process = |worker: &SeatWorker| {
             let running = worker.running.as_ref().expect("the process stays");
-            (running.host.pid(), running.session_id.clone())
+            (running.host.room().to_owned(), running.session_id.clone())
         };
         // The prompts the agent process received, in order.
         let prompts = || -> Vec<String> {
-            std::fs::read_to_string(&record)
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter(|request| request["method"] == "session/prompt")
+            room.heard(Some(session::PROMPT))
+                .iter()
                 .map(|request| {
                     request["params"]["prompt"][0]["text"]
                         .as_str()
@@ -2779,7 +3689,13 @@ pub(super) mod tests {
 
         // Carried again, and told once its turn ends done.
         let four = next(&runtime, &mut worker, "four");
-        worker.incoming(104, done(four));
+        let said = Incoming::Notification {
+            method: "session/update".into(),
+            params: json!({"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "Four."}}}),
+        };
+        worker.incoming(104, said);
+        worker.incoming(105, done(four));
         assert_eq!(process(&worker), opened);
         assert_eq!(told(&runtime), Some(hide_desk::instructions_digest()));
 
@@ -2808,7 +3724,7 @@ pub(super) mod tests {
     fn the_working_step_follows_the_newest_call_and_starts_over_after_text() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
         let update = |update: Value| Incoming::Notification {
             method: "session/update".into(),
             params: json!({"sessionId": "s1", "update": update}),
@@ -2873,7 +3789,7 @@ pub(super) mod tests {
     fn the_next_turn_tells_its_first_step_even_when_the_last_turn_ended_on_it() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
         let read = |id: &str| {
             session::read_update(
                 &json!({"sessionId": "s1", "update": {"sessionUpdate": "tool_call",
@@ -2910,7 +3826,7 @@ pub(super) mod tests {
     fn a_turn_s_calls_and_thoughts_reach_the_answer_being_written() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CODEX);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CODEX, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CODEX, tag);
         let update = |worker: &mut SeatWorker, number: u64, update: Value| {
             worker.incoming(
                 number,
@@ -3022,7 +3938,7 @@ pub(super) mod tests {
     fn a_background_end_the_record_holds_reaches_the_turn_where_it_stood_then() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CLAUDE, tag);
         // The reader's lines, in the shape `hide_session::thread` makes them.
         let call = |id: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Bash", "kind": "execute", "status": "completed"});
         let start = |at: u64| {
@@ -3051,7 +3967,8 @@ pub(super) mod tests {
         worker.orders = orders;
         let running = worker.running.as_mut().unwrap();
         running.record = Some(
-            super::super::record::Follow::start(
+            // No read but the ones asked for.
+            super::super::record::Follow::start_every(
                 super::super::record::Record::of(
                     AdapterId::CLAUDE,
                     "s1",
@@ -3061,6 +3978,7 @@ pub(super) mod tests {
                 .unwrap(),
                 worker.orders.clone(),
                 running.grant,
+                std::time::Duration::from_secs(3_600),
             )
             .unwrap(),
         );
@@ -3196,7 +4114,7 @@ pub(super) mod tests {
     fn a_cancelled_turn_its_adapter_marked_failed_reads_as_stopped() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CODEX);
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CODEX, tag);
+        let mut worker = worker_running(&runtime, AdapterId::CODEX, tag);
         worker.incoming(
             100,
             Incoming::Notification {
@@ -3233,16 +4151,16 @@ pub(super) mod tests {
             CallError::Rejected(hide_desk::rpc::RpcError {
                 code: -32603,
                 message: message.into(),
+                data: None,
             })
         };
         assert_eq!(
             reason(&rejected("Rate limit reached\n  at provider.ts:12")),
             Some("Rate limit reached".into())
         );
-        assert_eq!(
-            reason(&rejected(&"x".repeat(500))).map(|line| line.chars().count()),
-            Some(MAX_REASON_CHARS)
-        );
+        let long = reason(&rejected(&"x".repeat(500))).unwrap();
+        assert_eq!(long.chars().count(), MAX_REASON_CHARS);
+        assert!(long.ends_with("x…"), "a cut reason says so: {long}");
         assert_eq!(reason(&rejected("  ")), None);
         for nothing_to_act_on in [
             CallError::Unanswered,
@@ -3262,6 +4180,7 @@ pub(super) mod tests {
             CallError::Rejected(hide_desk::rpc::RpcError {
                 code,
                 message: "Internal error".into(),
+                data: None,
             })
         };
         assert!(session::signs_in(&rejected(session::AUTH_REQUIRED), false));
@@ -3372,9 +4291,8 @@ pub(super) mod tests {
         assert!(expired.is_none());
 
         // The thread's next message opens a new session of the bot.
-        let record = root.path().join("requests.jsonl");
-        let mut worker =
-            worker_recording(&runtime, root.path(), AdapterId::GROK, one, Some(&record));
+        let mut worker = worker_running(&runtime, AdapterId::GROK, one);
+        let room = room_of(&worker);
         let mut two = the_next_message(&runtime, &received, one);
         two.resume = None;
         two.bot.memory = Some(memory);
@@ -3428,17 +4346,10 @@ pub(super) mod tests {
         assert_eq!(card.aging, hide_memory::Aging::Fresh);
         // The index names the bot's card by the bot, apart from its
         // project's bare `m1`, while the receipt keeps the store's name.
-        let first = std::fs::read_to_string(&record)
-            .unwrap()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .find(|request| request["method"] == "session/prompt")
-            .and_then(|request| {
-                request["params"]["prompt"][0]["text"]
-                    .as_str()
-                    .map(str::to_owned)
-            })
-            .expect("the first message");
+        let first = room.wait_heard(Some(session::PROMPT), 1)[0]["params"]["prompt"][0]["text"]
+            .as_str()
+            .expect("the first message")
+            .to_owned();
         assert!(first.contains("\nb1:m1 "), "{first}");
         assert!(first.contains("items=\"m1@"), "{first}");
         let running = worker.running.as_mut().unwrap();

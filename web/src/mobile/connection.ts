@@ -10,6 +10,7 @@
 // timer per connection, below.
 
 import {
+  ASKS,
   MAX_MESSAGES,
   MAX_UPDATES,
   messageCount,
@@ -38,23 +39,30 @@ import {
   type PhoneMessage,
   type PhoneMission,
   type Notice,
-  type QuickKey,
   type ServerFrame,
 } from "./protocol";
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
-import type { DeskOutputKind, QueueAction } from "../snapshot";
+import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
+import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { listOrder, talkOrder } from "./lookPages";
+import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
+import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
+import { awayClock } from "./link";
+import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
+import { searching, stepped } from "./sessionFind";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
+import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
@@ -98,6 +106,8 @@ let attempt = 0;
 let retryTimer: number | null = null;
 /** Set when hided refused the phone for good: no retry until the page reloads. */
 let stopped = false;
+/** How long this computer has been out of reach, as every screen says it (`link.ts`): counted while the page is looked at. */
+const clock = awayClock((away) => patch({ away }));
 /** At most one sleep command from this phone waits for a dispatch answer. */
 let sleepTimer: number | null = null;
 
@@ -171,8 +181,9 @@ function askHided(w: Watch): void {
 function checkWatch(w: Watch): void {
   if (watch !== w) return;
   w.timer = null;
-  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again.
-  if (hidden()) {
+  // A hidden page may have been suspended; its silence proves nothing, and the way back asks again. One under the app's own browser
+  // still runs and is watched as a seen one, so hided keeps hearing it.
+  if (hidden() && !underWebPage()) {
     armWatch(w, IDLE_MS);
     return;
   }
@@ -259,6 +270,7 @@ export function send(message: PhoneMessage): boolean {
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
+bindBoxes(keptBy);
 bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
@@ -287,7 +299,7 @@ function connect(): void {
   if (socket && socket.readyState <= WebSocket.OPEN) return;
   // Nothing to present: the unpaired screen stays, no socket is opened.
   if (!demo && !pairCode && !credential) return;
-  const first = pairCode ? { client_kind: "phone", pair: pairCode, ...ASKS_ACKS } : { client_kind: "phone", token: credential, ...ASKS_ACKS };
+  const first = pairCode ? { client_kind: "phone", pair: pairCode, ...ASKS_ACKS, ...ASKS } : { client_kind: "phone", token: credential, ...ASKS_ACKS, ...ASKS };
   let refused = false;
   const host = relayHost;
   if (!demo && !host) return;
@@ -309,6 +321,7 @@ function connect(): void {
     else if (reason === "unsupported_version") { stopped = true; patch({ screen: "version" }); }
   });
   socket = ws;
+  if (!hidden()) clock.lost();
   startWatch(ws);
   ws.onopen = () => {
     ws.send(JSON.stringify(first));
@@ -334,6 +347,7 @@ function connect(): void {
     }
     if (frame.type === "refused") {
       refused = true;
+      acks.refused();
       onRefused(frame.reason);
       return;
     }
@@ -343,10 +357,19 @@ function connect(): void {
       credential = frame.credential;
       storeCredential(frame.credential);
     }
-    if (frame.type === "pong") return;
+    const by = keptBy();
+    if (frame.type === "pong") {
+      if (frame.id === FIRST_LISTS_PING) {
+        const gone = dropUnheard();
+        if (by) dropFrames(by, gone);
+      }
+      return;
+    }
+    if (by) keepFrame(by, frame);
     if (frame.type === "hello") {
       acks.hello(frame);
       attempt = 0;
+      clock.rest();
       pushConnected();
       if (relayHost) {
         // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
@@ -361,10 +384,14 @@ function connect(): void {
         watch.silentLimit = typeof frame.silent_limit_ms === "number" && frame.silent_limit_ms > 0 ? frame.silent_limit_ms : null;
       }
       applyFrame(frame);
+      if (by && frame.look_code !== true) dropFrames(by, ["usage"]);
+      // Something from before this connection stands: the answer says when all of it has been said anew or is gone.
+      if (usePhone.getState().unheard.length > 0) send({ type: "ping", id: FIRST_LISTS_PING });
       // A computer that takes no files (an older one, or one put back) keeps none of the bar's.
       if (frame.attachments === true) uploadsConnected();
       else dropFiles();
       reopenDetail();
+      renewKeptLook();
       reopenStartSheet();
       reopenPr();
       pumpStills();
@@ -375,10 +402,10 @@ function connect(): void {
       if (onStillFrame(frame, confirm)) return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
-      onLookTransfer(frame, confirm);
-      markLookSeen();
-      // A View's read that ended lets the pictures waiting behind it go.
-      if (frame.type === "look_end") pumpStills();
+      const ended = onLookTransfer(frame, confirm);
+      settleLook();
+      // A read that ended lets the changed files and the pictures waiting behind it go.
+      if (ended || frame.type === "look_end") nextLookRead();
       return;
     }
     if (frame.type === "input_result") {
@@ -434,11 +461,15 @@ function connect(): void {
       return;
     }
     applyFrame(frame);
+    // The hits are counted: the newest one is shown, where the phone holds it or as the computer brings it.
+    if (frame.type === "found") stepFind(1);
+    if (frame.type === "looks") forgetUnlisted(frame);
     if (frame.type === "look_result" || frame.type === "look_changes") {
-      markLookSeen();
-      pumpStills();
+      settleLook();
+      nextLookRead();
     }
     if (frame.type === "paired") {
+      if (relayHost) void startKeeping(relayHost.room);
       try { patch({ installHint: localStorage.getItem("hide.phone.installed-hint") !== "seen" }); }
       catch { storageFailed(); }
     }
@@ -464,7 +495,7 @@ function acknowledge(ws: PhoneSocket, ack: string): void {
   } catch { lose(ws); }
 }
 
-/** The socket is gone, closed or given up: the screen says so and the retries go on (B23). */
+/** The socket is gone, closed or given up: the retries go on, and the screen says so by how long it lasts (`link.ts`, B23). */
 function settleLoss(ws: PhoneSocket, refused: boolean): void {
   // A socket another one has replaced settles nothing of the new one.
   if (socket !== ws) return;
@@ -473,9 +504,8 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   const state = usePhone.getState();
   failPendingSleep();
   failLoadingLook();
-  stillsLost();
   uploadsLost(null);
-  refuseWaitingBotCalls();
+  answerWaiting();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
   if (state.missionReopen) patch({ missionReopen: null, missionAnswerError: { mission: state.missionReopen.mission, notice: missionReopenFailure("offline") } });
   if (lastNow) patch({ missionAnswerError: { mission: lastNow.mission, notice: missionAnswerFailure("offline") } });
@@ -488,8 +518,24 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   if (state.prPending) patch({ prPending: null, prNotice: { key: state.prPending.key, notice: prFailure("offline") } });
   if (state.automationPending) patch({ automationPending: null, automationNotice: { id: state.automationPending.id, notice: automationFailure("offline") } });
   if (state.prDelegate?.pending) patch({ prDelegate: { ...state.prDelegate, pending: null, error: startFailure("offline") } });
-  patch({ connected: false, unreachable: !refused || state.refusal === "mobile_off", ...NOTHING_WAITS, ...(state.stopWaits ? { inputError: inputFailure("stop_unsent") } : {}) });
-  if (!refused || state.refusal === "mobile_off") scheduleRetry();
+  const retries = !refused || state.refusal === "mobile_off";
+  // The count starts first, so no screen sees this loss at the step the last one ended at.
+  if (retries && !hidden()) clock.lost();
+  patch({ connected: false, ...NOTHING_WAITS, ...(state.stopWaits ? { inputError: inputFailure("stop_unsent") } : {}) });
+  if (retries) scheduleRetry();
+}
+
+/**
+ * Answers everything still waiting on the socket that is gone, as unsent: the pictures, the bot calls and a card's press. Each holds
+ * back the next ask of its kind or name, on this computer or on the one switched to.
+ */
+function answerWaiting(): void {
+  stillsLost();
+  refuseWaitingBotCalls();
+  for (const [id, answer] of cardCalls) {
+    cardCalls.delete(id);
+    answer(false);
+  }
 }
 
 function onRefused(reason: string): void {
@@ -497,17 +543,20 @@ function onRefused(reason: string): void {
   const refusal = refusalOf(reason);
   if (refusal === "mobile_off") {
     // Mobile was switched off on the Mac: the phone stays paired and keeps retrying (B7).
-    patch({ refusal: "mobile_off", connected: false, unreachable: true });
+    clock.refused();
+    patch({ refusal: "mobile_off", connected: false });
     return;
   }
   stopped = true;
+  clock.rest();
   stopWatch();
   if (refusal === "revoked") {
     credential = null;
     storeCredential(null);
     void forgetPush();
   }
-  patch({ screen: "refused", refusal, connected: false, unreachable: false });
+  // What stands over the screens, a kept View and a sent file, is this computer's too: it leaves with them.
+  patch({ screen: "refused", refusal, connected: false, keptOpen: null, sentLook: null });
 }
 
 function openPending(): void {
@@ -572,7 +621,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
-  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  patch({ pendingOpen: null, detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
 }
@@ -611,14 +660,173 @@ export function closeDetail(): void {
   send({ type: "close" });
 }
 
-/** Opens one View full screen and asks hided for its content by id alone (B13, D-16), an agent's or a Hide Bot thread's (`lookOn`). */
-export function openLook(row: LookRow): void {
+/** The pairing this page's Views and its boxes' words are kept under: none for the sample host, nor before this phone is let in. */
+function keptBy(): KeptBy | null {
+  return !demo && relayHost && credential ? { room: relayHost.room, credential } : null;
+}
+
+/** The rows the View on screen is one of: an agent's list or a thread's. */
+export function lookRows(): readonly LookRow[] {
+  const { keptOpen, threadLooks, detail } = usePhone.getState();
+  return (keptOpen ? null : threadLooks ? threadLooks.looks : detail?.looks)?.rows ?? [];
+}
+
+/**
+ * Opens one View full screen and asks hided for its content by id alone (B13, D-16), an agent's or a Hide Bot thread's (`lookOn`). A
+ * copy this phone kept shows at once and stays under a read that brings nothing newer, or with no connection to read over; a page on
+ * the internet is reached here only by paging, so it says its address and waits for a press (`pressLook`). `drawn` are the Views the
+ * conversation it was pressed in draws, in its order; from the 볼 것 list and the tray there are none, and the pages stand as the list does.
+ */
+export function openLook(row: LookRow, drawn?: readonly string[]): void {
   const on = lookOn();
   if (!on) return;
   const requestId = newRequestId();
   dropTransfer();
+  const order = on.look?.order ?? (drawn ? talkOrder(drawn, lookRows()) : listOrder(lookRows(), row));
+  const opened = { row, requestId, shown: false, refreshing: false, reading: null, order, copy: freshCopy() };
+  if (row.public && row.url) {
+    putLook({ ...opened, content: { state: "web", url: row.url, viewId: row.id } });
+    pumpStills();
+    return;
+  }
   const sent = send({ type: "look_open", request_id: requestId, ...on.scope, view_id: row.id });
-  putLook({ row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false });
+  const by = keptBy();
+  putLook({ ...opened, content: sent || by ? { state: "loading" } : { state: "failed" } });
+  if (!by) return;
+  void readKept(by, on.scope, row.id).then((kept) => {
+    const look = lookOn()?.look;
+    if (look?.requestId !== requestId || look.copy.kept) return;
+    const waits = look.content.state === "loading";
+    const connected = usePhone.getState().connected;
+    if (kept && (waits || heldOver(look.content))) {
+      putLook({ ...look, content: kept.content, copy: { kept: true, receivedAt: kept.at }, refreshing: waits && sent && connected });
+      markLookSeen();
+      // The computer came back while the copy was being read, so nothing has asked it for a newer one yet.
+      if (!sent && connected) renewKeptLook();
+    } else if (waits && !sent) {
+      if (connected) openLook(row);
+      else putLook({ ...look, content: { state: "failed" } });
+    }
+  });
+}
+
+/**
+ * A press on a View, wherever it stands: in the conversation, on the tray's 볼 것 line, on the 볼 것 list. A page on the internet opens in
+ * the phone's own browser, back at once to where it was pressed; any other opens in the viewer, whose back returns there too.
+ */
+export function pressLook(row: LookRow, drawn?: readonly string[]): void {
+  if (row.public && row.url) openPublic(row.id, row.url);
+  else openLook(row, drawn);
+}
+
+/** Opens a page of the internet, which is then seen as one the phone drew is. */
+export function openPublic(viewId: string, url: string): void {
+  openWebPage(url);
+  const on = lookOn();
+  if (on) send({ type: "look_seen", ...on.scope, view_id: viewId });
+}
+
+/** `‹` and `›` in the viewer's head: another of the Views this one was pressed among, in the order they stood. */
+export function pageLook(row: LookRow): void {
+  openLook(row);
+}
+
+/** What this phone keeps of the open computer, newest first (`KeptLooks.tsx`). */
+export function readKeptRows(): Promise<KeptRow[]> {
+  const by = keptBy();
+  return by ? listKept(by) : Promise.resolve([]);
+}
+
+/** A View kept on this phone, opened while its computer is out of reach and no list of it stands (`KeptLooks.tsx`). */
+export function openKept(kept: KeptRow): void {
+  const look: Viewing = { row: kept.row, requestId: "", content: { state: "loading" }, shown: false, refreshing: false, reading: null, order: [], copy: freshCopy() };
+  patch({ keptOpen: { scope: kept.scope, look } });
+  openLook(kept.row);
+}
+
+/** What the answer to a read leaves: the View seen, and its copy kept, or dropped when the computer says it is gone. */
+function settleLook(): void {
+  markLookSeen();
+  const by = keptBy();
+  const on = lookOn();
+  const look = on?.look;
+  if (!by || !on || !look || look.refreshing || look.reading) return;
+  if (GONE.has(look.content.state)) void dropKept(by, on.scope, look.row.id);
+  else if (!look.copy.kept && look.copy.receivedAt !== null) void keepLook(by, { scope: on.scope, row: look.row, content: look.content, at: look.copy.receivedAt });
+}
+
+/** The answers after which a copy would outlive its View: it cannot be read again, or it is now something this phone draws none of. */
+const GONE: ReadonlySet<LookContent["state"]> = new Set(["other", "too_large", "closed", "not_found", "outside_roots", "grant_expired", "file_replaced", "refused"]);
+
+/** A whole list came: the copies of its agent's or thread's Views that it no longer has go. A list past hided's cap leaves some out, so it says nothing of them. */
+function forgetUnlisted(frame: Extract<ServerFrame, { type: "looks" }>): void {
+  const by = keptBy();
+  if (!by || frame.omitted > 0 || ("refused" in frame && frame.refused)) return;
+  const scope: LookScope = "thread" in frame ? { thread: frame.thread } : { device_id: frame.device_id, pane_id: frame.pane_id };
+  void dropUnlisted(by, scope, frame.views.map((view) => view.id));
+}
+
+/** Connected again with a kept copy on screen: it is read anew under it. */
+function renewKeptLook(): void {
+  const on = lookOn();
+  const look = on?.look;
+  if (!on || !look?.copy.kept) return;
+  const requestId = newRequestId();
+  if (send({ type: "look_open", request_id: requestId, ...on.scope, view_id: look.row.id })) putLook({ ...look, requestId, refreshing: true, reading: null });
+}
+
+/**
+ * Asks for the changed lines of file `file` of the change list on screen, which come to its `code`: held already or on their way,
+ * nothing is asked; a read that failed is asked again. The computer sends one read at a time, so files asked together are read one
+ * after another. Nothing on a computer that sends no lines (`looksCode`).
+ */
+export function openLookFile(file: number): void {
+  const look = lookOn()?.look;
+  if (!look || look.content.state !== "changes" || !look.content.files[file] || !usePhone.getState().looksCode) return;
+  const held = look.content.code[file]?.state;
+  if (held && !AGAIN.has(held)) return;
+  // A kept list is of an earlier look, which the computer no longer holds: asking by it would only be answered to read the list
+  // again, so its file says it could not be read, and asking once more reads the list anew.
+  if (look.copy.kept && !look.refreshing && held) {
+    renewKeptLook();
+    return;
+  }
+  putLook({ ...look, content: { ...look.content, code: { ...look.content.code, [file]: { state: "loading" } } } });
+  nextLookRead();
+}
+
+/** What a file's lines were answered with that asking again may change. */
+const AGAIN: ReadonlySet<LookContent["state"]> = new Set(["failed", "device_unreachable", "budget_spent"]);
+
+/**
+ * The computer's one transfer is free: the next changed file waiting is asked, else the next picture. A list the computer no longer
+ * holds, or that no longer has the file, is read again whole, since every other place in it is as old.
+ */
+function nextLookRead(): void {
+  const on = lookOn();
+  const look = on?.look;
+  // A kept list being read anew keeps the computer's one transfer until the new one comes: its files are asked by that one.
+  if (on && look?.content.state === "changes" && look.reading === null && !look.refreshing) {
+    if (look.copy.kept) {
+      failLoadingLook();
+      pumpStills();
+      return;
+    }
+    const { list, code } = look.content;
+    if (Object.values(code).some((lines) => lines.state === "list_changed")) {
+      openLook(look.row);
+      return;
+    }
+    const next = Object.keys(code).map(Number).find((file) => code[file]!.state === "loading");
+    if (next !== undefined) {
+      const requestId = newRequestId();
+      dropTransfer();
+      if (send({ type: "look_code", request_id: requestId, ...on.scope, view_id: look.row.id, list, file: next })) putLook({ ...look, reading: { requestId, file: next } });
+      else failLoadingLook();
+      return;
+    }
+  }
+  pumpStills();
 }
 
 /**
@@ -647,9 +855,13 @@ export function retryLook(): void {
   if (row) openLook(row);
 }
 
-/** Back to the list; a read still going is dropped. */
+/** Back to where the View was opened: the list, or the conversation it was pressed in; a read still going is dropped. */
 export function closeLook(): void {
   if (!lookOn()?.look) return;
+  if (usePhone.getState().threadLooks?.direct && !usePhone.getState().keptOpen) {
+    closeThreadLooks();
+    return;
+  }
   dropTransfer();
   putLook(null);
   pumpStills();
@@ -660,18 +872,49 @@ export function closeLook(): void {
  * agent's are, asked of hided by the thread alone. Asked again while it stays up when the thread's row says its Views moved.
  */
 export function openThreadLooks(thread: number): void {
-  const shown = usePhone.getState().threadLooks;
-  if (shown?.thread !== thread) patch({ threadLooks: { thread, looks: null, look: null, refused: false } });
+  const { threadLooks: shown, talkLooks } = usePhone.getState();
+  // The conversation's own list, when it holds one, stands at once under the read that follows it.
+  const held = talkLooks?.thread === thread ? talkLooks.looks : null;
+  if (shown?.thread !== thread) patch({ threadLooks: { thread, looks: held, look: null, refused: false } });
+  send({ type: "thread_looks", thread });
+}
+
+/** A thread's row says its sessions have no View open: nothing of it is listed, and nothing kept of it stays. */
+export function noTalkLooks(thread: number): void {
+  const { talkLooks } = usePhone.getState();
+  if (talkLooks?.thread === thread && talkLooks.looks?.rows.length) patch({ talkLooks: { thread, looks: { rows: [], omitted: 0 } } });
+  const by = keptBy();
+  if (by) void dropUnlisted(by, { thread }, []);
+}
+
+/** The conversation on screen reads its Views, which its replies draw theirs from, and again when its row says they moved. */
+export function askTalkLooks(thread: number): void {
+  if (usePhone.getState().talkLooks?.thread !== thread) patch({ talkLooks: { thread, looks: null } });
   send({ type: "thread_looks", thread });
 }
 
 /**
- * Opens one View of a thread's 볼 것 full screen, the list behind it (the tray's row, mission-135 tray-phone): the list is read
- * as `뷰 N` reads it, and the View's row takes the list's facts once it comes (`applyFrame`).
+ * A View pressed in a Hide Bot conversation, on its reply or on the tray's row (mission-135 tray-phone): full screen, its back to
+ * the conversation. Its row is the conversation's own list's; one pressed before that list came stands by what the thread's row says
+ * of it, and takes the list's facts once it comes (`applyFrame`).
  */
 export function openThreadLook(thread: number, view: { id: string; kind: DeskOutputKind; label: string; seen: boolean }): void {
+  const { talkLooks } = usePhone.getState();
+  const listed = talkLooks?.thread === thread ? talkLooks.looks?.rows.find((row) => row.id === view.id) : undefined;
+  if (listed) pressThreadLook(thread, listed);
+  else pressThreadLook(thread, { id: view.id, kind: view.kind === "image" ? "image" : view.kind === "page" ? "page" : "doc", name: view.label, unseen: !view.seen, at: Date.now() });
+}
+
+export function pressThreadLook(thread: number, row: LookRow, drawn?: readonly string[]): void {
+  if (row.public && row.url) {
+    openWebPage(row.url);
+    send({ type: "look_seen", thread, view_id: row.id });
+    return;
+  }
   openThreadLooks(thread);
-  openLook({ id: view.id, kind: view.kind === "image" ? "image" : view.kind === "page" ? "page" : "doc", name: view.label, unseen: !view.seen, at: Date.now() });
+  const { threadLooks } = usePhone.getState();
+  if (threadLooks) patch({ threadLooks: { ...threadLooks, direct: true } });
+  openLook(row, drawn);
 }
 
 /** Back from a thread's 볼 것 to its replies; a View's read still going is dropped. */
@@ -690,6 +933,13 @@ function failLoadingLook(): void {
     putLook({ ...look, refreshing: false });
     return;
   }
+  if (look?.content.state === "changes") {
+    // The list stands; the lines still on their way are each a failed read of their own.
+    dropTransfer();
+    const code = Object.fromEntries(Object.entries(look.content.code).map(([file, lines]) => [file, lines.state === "loading" ? { state: "failed" as const } : lines]));
+    putLook({ ...look, reading: null, content: { ...look.content, code } });
+    return;
+  }
   if (look?.content.state !== "loading") return;
   dropTransfer();
   putLook({ ...look, content: { state: "failed" } });
@@ -703,8 +953,12 @@ function failLoadingLook(): void {
  * Every state answers, so a new one cannot be left out by accident.
  */
 const SEEN: Record<LookContent["state"], boolean> = {
-  loading: false, text: true, image: true, changes: true, shot: true, html: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
-  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false,
+  // Its address is not the page: it is seen once it is opened (`openPublic`).
+  web: false,
+  loading: false, text: true, image: true, changes: true, shot: true, html: true, pdf: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
+  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false, budget_spent: false,
+  // A changed file's own: its list is what is seen.
+  code: true, binary: true, list_changed: false,
 };
 
 function seen(content: LookContent): boolean {
@@ -737,6 +991,40 @@ export function loadOlder(): void {
   if (before === null || messageCount(conversation) >= MAX_MESSAGES || conversation.updates.length >= MAX_UPDATES || detail.olderAskedAt === before) return;
   patch({ detail: { ...detail, olderAskedAt: before } });
   send({ type: "older", before });
+}
+
+/**
+ * The find bar's search or step (docs/ui-behavior/phone-app.md): a term not searched yet, or one that found nothing, is searched over
+ * the whole record by the computer; else the next older hit (`1`) or newer (`-1`) is shown.
+ */
+export function findInConversation(term: string, by: -1 | 1): void {
+  const detail = usePhone.getState().detail;
+  if (!detail || !detail.conversation || detail.conversation === "none") return;
+  const { find } = detail;
+  if (find?.section.term === term && find.section.searching) return;
+  if (find?.section.term === term && find.section.total > 0) return stepFind(by);
+  if (send({ type: "find", term })) patch({ detail: { ...detail, find: searching(term, find?.press ?? 0) } });
+}
+
+function stepFind(by: -1 | 1): void {
+  const detail = usePhone.getState().detail;
+  if (!detail?.find || detail.find.section.searching || !detail.conversation || detail.conversation === "none") return;
+  const { find, ask } = stepped(detail.find, detail.conversation, by);
+  if (ask === null) patch({ detail: { ...detail, find } });
+  else send({ type: "find", show: ask });
+}
+
+/** The find bar closed: nothing is lit, and the conversation stays where the last hit took it (`readLatest`). */
+export function endFind(): void {
+  const detail = usePhone.getState().detail;
+  if (!detail?.find) return;
+  send({ type: "find", term: "" });
+  patch({ detail: { ...detail, find: null } });
+}
+
+/** `최신으로`: the conversation's newest page again, after a hit took it elsewhere. */
+export function readLatest(): void {
+  send({ type: "find", latest: true });
 }
 
 let requestCounter = 0;
@@ -956,12 +1244,15 @@ export function sendReply(text: string): boolean {
   // The files picked on the reply bar; a bot box's are its own.
   const attached = replyFiles(REPLY_BAR);
   if (!attached) return false;
-  const problem = replyProblem(text, state.answer, detail.key, attached.stages.length);
+  const lines = takesLines(state);
+  const problem = replyProblem(text, lines, detail.key, attached.stages.length);
   if (problem) {
-    patch({ inputError: inputFailure(problem, state.answer) });
+    patch({ inputError: inputFailure(problem, lines) });
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is still the same reply's.
+  // What is said goes at the session's end, so the conversation goes back there from where a find took it.
+  if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const intent = `${text}\u0000${attached.ids.join(",")}`;
   const requestId = lastReply?.intent === intent ? lastReply.requestId : newRequestId();
   lastReply = { intent, files: attached.ids, requestId };
@@ -970,24 +1261,28 @@ export function sendReply(text: string): boolean {
   return sent;
 }
 
+/** `×` or `되돌리기` on question `id` agent `key`'s session put to the operator, kept by the computer. */
+export function foldSessionAsk(key: AgentKey, id: string, status: "open" | "dismissed"): void {
+  send({ type: "session_ask_fold", device_id: key.device_id, pane_id: key.pane_id, id, status });
+}
+
 /**
  * A key tapped over the terminal. Keys tapped faster than the computer answers wait in order, at most `MAX_WAITING_KEYS`, and each
  * is sent once the one before it was taken, so `↓ ↓ Enter` picks the row two down however slow the link. Whatever waits is
  * forgotten when one is refused, the connection or the computer changes, or the detail closes or opens another pane, since a key
- * is pressed for the screen it was tapped over.
+ * is pressed for the screen it was tapped over. False when it was not taken: something else is on its way, or as many wait as may.
  */
-export function sendKey(key: QuickKey): void {
+export function sendKey(key: string): boolean {
   const { detail, pendingInput, waitingKeys, stopWaits } = usePhone.getState();
-  if (!detail || stopWaits) return;
-  if (pendingInput) {
-    if (pendingInput.kind === "key" && waitingKeys.length < MAX_WAITING_KEYS) patch({ waitingKeys: [...waitingKeys, key] });
-    return;
-  }
-  pressKey(detail.key, key, []);
+  if (!detail || stopWaits) return false;
+  if (!pendingInput) pressKey(detail.key, key, []);
+  else if (pendingInput.kind === "key" && waitingKeys.length < MAX_WAITING_KEYS) patch({ waitingKeys: [...waitingKeys, key] });
+  else return false;
+  return true;
 }
 
 /** Sends one key to the open detail's pane and leaves `waiting` behind it, in one change, so nothing else is sent between two of them. */
-function pressKey(pane: AgentKey, key: QuickKey, waiting: readonly QuickKey[]): void {
+function pressKey(pane: AgentKey, key: string, waiting: readonly string[]): void {
   const requestId = newRequestId();
   const sent = send({ type: "input", request_id: requestId, device_id: pane.device_id, pane_id: pane.pane_id, key });
   patch(sent ? { pendingInput: { requestId, kind: "key" }, waitingKeys: waiting, inputError: null } : { pendingInput: null, waitingKeys: [], inputError: inputFailure("offline") });
@@ -1062,7 +1357,7 @@ export function sendChoice(choice: string): void {
   const sent = send(choiceMessage(detail.key, ask, choice, requestId));
   patch(
     sent
-      ? { pendingInput: { requestId, kind: "choice" }, answering: { ...state.answering, [requestId]: identity }, answers: sending }
+      ? { pendingInput: { requestId, kind: "choice" }, inputError: null, answering: { ...state.answering, [requestId]: identity }, answers: sending }
       : { answers: withAnswer(state.answers, identity, { choice, state: "failed", notice: inputFailure("offline"), inTerminal: false }) ?? state.answers },
   );
 }
@@ -1138,9 +1433,10 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
   // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
   const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
-  // A stop that was taken leaves the line the input before it was refused with.
-  const said = pending.kind === "interrupt" ? usePhone.getState().inputError : null;
-  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, usePhone.getState().answer) });
+  // What was sent took its own line away, so one that stands now came after it: keys the pane did not take (`input_lost`), or, for
+  // a stop that was taken, what the input before it was refused with.
+  const said = usePhone.getState().inputError;
+  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, takesLines(usePhone.getState())) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
     if (ok && detail && lastReply) filesTaken(lastReply.files);
@@ -1337,6 +1633,24 @@ export function pressAutomation(id: string, action: AutomationAction): boolean {
   return sent;
 }
 
+/** The answers a card's register or change waits on, by request id; the socket closing answers each no. */
+const cardCalls = new Map<string, (ok: boolean) => void>();
+
+/**
+ * A bot automation's card pressed on the phone (round-3): a draft registered (`add`, its card naming it) or its 알림 or 끝
+ * changed (`edit`). It answers whether the Mac took it; an older Mac refuses it, and what the Mac did shows on the automation.
+ */
+export function phoneAutomationCall(call: { action: "add"; card: AutomationOrigin; schedule: AutomationSchedule; run_now?: boolean; notify?: AutomationNotify; until?: AutomationUntil | null } | { action: "edit"; id: string; notify?: AutomationNotify; until?: AutomationUntil | null }): Promise<boolean> {
+  const requestId = newRequestId();
+  return new Promise((resolve) => {
+    cardCalls.set(requestId, resolve);
+    if (!send({ type: "automation", request_id: requestId, ...call } as PhoneMessage)) {
+      cardCalls.delete(requestId);
+      resolve(false);
+    }
+  });
+}
+
 /**
  * A once automation's line of 내 차례 opened (mission-104 S-5): its ended run is looked at, so the core takes the line away, as
  * opening that run does on the desktop. Sent once per open beside the page it opens, never queued behind a button's press; one
@@ -1347,6 +1661,12 @@ export function seeAutomationLook(id: string, run: number): boolean {
 }
 
 function onAutomationResult(frame: Extract<ServerFrame, { type: "automation_result" }>): void {
+  const card = frame.request_id === undefined ? undefined : cardCalls.get(frame.request_id);
+  if (card) {
+    cardCalls.delete(frame.request_id!);
+    card(frame.ok);
+    return;
+  }
   const pending = usePhone.getState().automationPending;
   // Only the answer to the press the tab is waiting on.
   if (!pending || frame.request_id !== pending.requestId) return;
@@ -1487,7 +1807,7 @@ function startDemo(): void {
   demo = true;
   stopped = false;
   document.documentElement.dataset.phoneDemo = "true";
-  patch({ demo: true, screen: "app", macName: translate("mobile.demo.host"), unreachable: false });
+  patch({ demo: true, screen: "app", macName: translate("mobile.demo.host") });
   connect();
 }
 
@@ -1516,10 +1836,14 @@ async function startRelay(): Promise<void> {
       patch({ screen: "pair", macName: pair.name, room: pair.room });
       if (query.get("connect") === "1") pairNow();
     } else {
-      const host = (await hostStore().list()).find((saved) => saved.room === query.get("host"));
+      const saved = await hostStore().list();
+      const host = saved.find((one) => one.room === query.get("host"));
       if (ask !== asked) return;
       if (!host) { window.location.replace("/"); return; }
-      enter(host);
+      const kept = await keptOf(host);
+      if (ask !== asked) return;
+      enter(host, kept);
+      void sweepKept(saved.filter((one) => one.credential).map((one) => one.room));
     }
   } catch { if (ask === asked) patch({ screen: "unpaired", relayError: "storage" }); }
 }
@@ -1531,15 +1855,26 @@ function listenToPage(): void {
   // A network change ends every direct door's rest after a failure: the next attempt tries it first again.
   window.addEventListener("online", () => { directMayRetry(); wake(); });
   window.addEventListener("offline", () => { if (socket) lose(socket); });
-  document.addEventListener("visibilitychange", () => { if (!hidden()) { directMayRetry(); wake(); } });
+  document.addEventListener("visibilitychange", () => {
+    if (hidden()) {
+      // The way back starts a count of its own: how long nobody looked is not how long the person has waited.
+      if (!usePhone.getState().connected && usePhone.getState().refusal !== "mobile_off") { clock.rest(); patch({ away: "retrying" }); }
+      writeKept();
+      return;
+    }
+    directMayRetry();
+    wake();
+    // Only while a connection is being made: a page that waits for a press, as a pairing does before 연결, has lost nothing.
+    if (socket && !usePhone.getState().connected) clock.lost();
+  });
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
   // Back and forward between computers this page switched to in place follow the address as a load of it would.
   window.addEventListener("popstate", () => {
     const query = new URLSearchParams(window.location.search);
     if (query.get("host") === relayHost?.room) { asked += 1; return; }
-    void keptHost(query.get("host")).then((host) => {
-      if (host !== undefined) { if (host) switchTo(host, query); else window.location.reload(); }
+    void keptHost(query.get("host")).then((found) => {
+      if (found !== undefined) { if (found) switchTo(found.host, query, found.kept); else window.location.reload(); }
     });
   });
 }
@@ -1567,15 +1902,22 @@ function openAsked(query: URLSearchParams): void {
   }
 }
 
-/** Connects this page to a saved computer: the one path a page load and an in-place switch take. */
-function enter(host: PairedHost): void {
+/** The last list this phone kept of `host`, read before the page is put on it so both are drawn at once. */
+async function keptOf(host: PairedHost): Promise<KeptFrame[]> {
+  return host.credential ? keptFrames({ room: host.room, credential: host.credential }) : [];
+}
+
+/** Connects this page to a saved computer, on its last list (`kept`): the one path a page load and an in-place switch take. */
+function enter(host: PairedHost, kept: readonly KeptFrame[]): void {
   relayHost = host;
   credential = host.credential;
   // A revoked device opened from a link or a notification says so without dialing it.
   if (!credential) { stopped = true; patch({ screen: "refused", refusal: "revoked" }); return; }
   stopped = false;
   attempt = 0;
-  patch({ screen: "app", macName: host.name, room: host.room, unreachable: !navigator.onLine });
+  applyKept(kept);
+  patch({ screen: "app", macName: host.name, room: host.room });
+  void restoreWords();
   connect();
 }
 
@@ -1585,19 +1927,29 @@ function enter(host: PairedHost): void {
  * from nothing of the old computer, and the new one is entered. A computer of another phone protocol is found at its join, before
  * anything is sent, and loads the start page then (`connect`).
  */
-function switchTo(host: PairedHost, query: URLSearchParams): void {
+function switchTo(host: PairedHost, query: URLSearchParams, kept: readonly KeptFrame[]): void {
+  leaveHost(listScopeOf(query));
+  openAsked(query);
+  enter(host, kept);
+}
+
+/** Leaves the open computer with nothing of it in this page: what `switchTo` ends and forgets before the next one is entered. */
+export function leaveHost(listScope: "all" | "one"): void {
   stop();
   // A pairing this page was making is the computer before's: its one-time code never reaches the next one.
   relayPair = null;
   pairCode = null;
+  relayHost = null;
+  credential = null;
+  attempt = 0;
   forgetRequests();
   dropTransfer();
+  answerWaiting();
   forgetUploads();
+  leaveWords();
   forgetPushResult();
   forgetAppPushResult();
-  resetForHost(listScopeOf(query));
-  openAsked(query);
-  enter(host);
+  resetForHost(listScope);
 }
 
 /** The wait for an agent this phone just started to appear in the list. */
@@ -1635,27 +1987,31 @@ export function openAddress(address: string): void {
     openAsked(query);
     return;
   }
-  void keptHost(room).then((host) => {
-    if (host === undefined) return;
-    if (!host) { window.location.assign(address); return; }
+  void keptHost(room).then((found) => {
+    if (found === undefined) return;
+    if (!found) { window.location.assign(address); return; }
     window.history.pushState(null, "", `${window.location.pathname}?${query}`);
-    switchTo(host, query);
+    switchTo(found.host, query, found.kept);
   });
 }
 
 /** Every ask for a computer, counted: the saved list is read before one is entered, and an ask made meanwhile replaces it. */
 let asked = 0;
 
-/** The saved computer `room` names, null when this phone keeps none (or cannot read its list), undefined when a newer ask came first. */
-async function keptHost(room: string | null): Promise<PairedHost | null | undefined> {
+/** The saved computer `room` names with its last list, null when this phone keeps none (or cannot read which it keeps), undefined when a newer ask came first. */
+async function keptHost(room: string | null): Promise<{ host: PairedHost; kept: KeptFrame[] } | null | undefined> {
   const ask = ++asked;
   const host = await hostStore().list().then((hosts) => hosts.find((saved) => saved.room === room) ?? null, () => null);
-  return ask === asked ? host : undefined;
+  const kept = host ? await keptOf(host) : [];
+  if (ask !== asked) return undefined;
+  return host ? { host, kept } : null;
 }
 
 /** End timers and sockets before a host switch; no pending command crosses hosts. */
 export function stop(): void {
   stopped = true;
+  clock.rest();
+  writeKept();
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   clearSleepTimer();

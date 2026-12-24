@@ -15,7 +15,7 @@ vi.hoisted(() => {
 });
 
 const host = (alias: string, over: Partial<SshHost> = {}): SshHost => ({ alias, address: `fixture@${alias}.example.invalid:22`, added_as: null, problem: null, ...over });
-const hosts = (list: SshHost[], over: Partial<SshHosts> = {}): SshHosts => ({ state: "ready", truncated: false, hosts: list, ...over });
+const hosts = (list: SshHost[], over: Partial<SshHosts> = {}): SshHosts => ({ state: "ready", truncated: false, hosts: list, wsl: [], wsl_problem: null, ...over });
 const distro = (name: string, over: Partial<WslDistribution> = {}): WslDistribution => ({ name, device_name: `WSL ${name}`, wsl_version: 2, default: false, added_as: null, problem: null, ...over });
 
 afterEach(() => {

@@ -2,18 +2,22 @@
 //! body of [`crate::core::CoreMessage::Work`] (PRD device-connect-iroh D-50,
 //! B49).
 //!
-//! Its agent rows that wait on a person or are done, and its own mission,
-//! automation and Hide Bot lines that wait on a person (mission-135 peer),
-//! each as two counts and the first rows with bounded text. The sending core
-//! reads it from its own list (`hide_core::peer_work::told`); the receiving
+//! Its agent rows, and its own mission, automation and Hide Bot lines, that
+//! wait on a person or are to read (mission-135 peer, mission-181), each as
+//! its counts and the first rows with bounded text. The sending core reads it
+//! from its one notice list (`hide_core::peer_work::told`); the receiving
 //! core keeps it only when [`valid`] holds. Every field after the first
 //! three is one an older reader skips: a list from a build before `lines`
-//! has none, and that machine is shown and counted by its agent rows alone.
+//! has none, and that machine is shown and counted by its agent rows alone;
+//! one from a build before `done_lines` has none to read. The two groups'
+//! lines are two lists because a build before `done_lines` refuses a list
+//! whose `lines` are more than its `lines_needs_you`.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The most agent rows, and the most lines, one machine tells; the counts
-/// say how many there are.
+/// The most agent rows, and the most lines of a group, one machine tells, the
+/// ones on top of its own lists; the counts say how many there are.
 pub const MAX_ROWS: usize = 64;
 
 const MAX_ID_BYTES: usize = 256;
@@ -29,12 +33,15 @@ pub const MAX_ROW_LINE_BYTES: usize = 1024;
 /// The most bytes one mission line's mission takes, written as JSON: a
 /// mission past it goes without, and its line says its kind.
 pub const MAX_LINE_MISSION_BYTES: usize = 16 * 1024;
+/// The most bytes a line's reply takes, written as JSON: a reply past it goes
+/// without, and its line says its kind.
+pub const MAX_LINE_REPLY_BYTES: usize = 4 * 1024;
 /// The most bytes the missions of one list take together, which a sender
 /// keeps to so the list stays well within one message
 /// ([`crate::frame::MAX_MESSAGE`]); a line past it goes without its mission.
-pub const LINE_MISSIONS_BUDGET: usize = 384 * 1024;
+pub const LINE_MISSIONS_BUDGET: usize = 128 * 1024;
 
-/// The groups a machine tells its agent rows of: the ones a person acts on.
+/// The groups a machine tells of: the ones a person acts on.
 pub const GROUPS: [&str; 2] = ["needs_you", "done"];
 
 /// The kinds of line a machine of this build tells: the place its own list
@@ -43,7 +50,8 @@ pub const GROUPS: [&str; 2] = ["needs_you", "done"];
 pub const LINE_KINDS: [&str; 3] = ["mission", "automation", "bot"];
 
 /// One agent row of a machine's own work that waits on a person or is done.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PeerWorkRow")]
 pub struct WorkRow {
     /// The work's id on its own machine: the pane its core knows it by. The
     /// machine that opens the row hands it back to say which work to show.
@@ -66,6 +74,15 @@ pub struct WorkRow {
     pub read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at_unix_ms: Option<u64>,
+    /// When its ask began, else when it last changed: the time its machine's
+    /// own lists stand its own lines among its rows by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_since_unix_ms: Option<u64>,
+    /// Where its task stands in its machine's 태스크 list, as one key that
+    /// sorts as text (`tasks::Standing::key`), as its phones receive it. Both
+    /// are absent from a build before them, whose rows keep the told order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<String>,
     /// The row's second line as its machine's phones receive it (the
     /// phone's row `line`: its text, mode, tone, pull request and subject),
     /// and with it the rest of what the shared row rules read to word it
@@ -115,14 +132,17 @@ fn small_object(value: &serde_json::Value, bytes: usize) -> bool {
 }
 
 /// One of a machine's own mission, automation or Hide Bot lines in its
-/// 내 차례: the line its own notifier rings, as it words it.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// 내 차례 or its 읽을 것, as that machine words it.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[schemars(rename = "PeerWorkLine")]
 pub struct WorkLine {
     /// What the line is about there ([`LINE_KINDS`]).
     pub kind: String,
-    /// Its id there, the one its notice names it by: a mission's or an
-    /// automation's id, a Hide Bot question's. The machine that opens the
-    /// line hands the two back to say what to show.
+    /// Its id there: a mission's, an automation's or a Hide Bot question's
+    /// (`desk:<thread>:<item>`), the one its notice names it by; in 읽을 것, a
+    /// thread's (`desk:<thread>`) or an automation's with the ended run
+    /// (`<automation>:<run>`). The machine that opens the line hands the two
+    /// back to say what to show.
     pub id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,8 +150,9 @@ pub struct WorkLine {
     /// Since when it waits, when its core knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at_unix_ms: Option<u64>,
-    /// The project it works in, as its own row names it; absent when it
-    /// names none, and from a build before it.
+    /// The project it works in, as its own row names it, or the bot whose
+    /// thread a reply is in; absent when it names none, and from a build
+    /// before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     /// A mission line's mission as its machine's phones receive it (the
@@ -142,12 +163,37 @@ pub struct WorkLine {
     /// whole: a change there is a change to this wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission: Option<serde_json::Value>,
+    /// What a Hide Bot thread asks as its own row there reads it: `ask`,
+    /// `device_bot` and `lost` as its machine's phones receive them
+    /// (hide-core's `PhoneBotAsk`), and `bot`, the name of the bot whose room
+    /// it is in, absent where the title is that name. The reader words it by
+    /// the rule of its own rows; `detail` keeps its notice's words, which a
+    /// build before it draws. At most [`MAX_ROW_LINE_BYTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<serde_json::Value>,
+    /// The mark its own row there wears when its group alone does not say
+    /// it: a thread's reply to read, finished (`done`) or cut (`unread`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+    /// A thread's last reply as its own row reads it (`summary` and
+    /// `preview` of hide-core's `DeskThreadRow`, a session it started already
+    /// named), which the reader words by the rule of its own rows; at most
+    /// [`MAX_LINE_REPLY_BYTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<serde_json::Value>,
+    /// An automation's ended run as its machine's phones receive it
+    /// (hide-core's `PhoneRun`), which says how it ended by the rule of the
+    /// reader's own rows; at most [`MAX_ROW_LINE_BYTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<serde_json::Value>,
 }
 
 /// What one machine tells: how many of its own top agent rows stand in
 /// Needs You and in Done and the first [`MAX_ROWS`] of them, and how many of
-/// its own lines stand in Needs You and the first [`MAX_ROWS`] of those.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+/// its own lines stand in each and the newest [`MAX_ROWS`] of those, all in
+/// the order its own lists stand them. The reader stands the lines among the
+/// rows by the rule of those lists, which its own lists follow too.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
 pub struct Told {
     pub needs_you: u32,
     pub done: u32,
@@ -159,6 +205,12 @@ pub struct Told {
     pub lines_needs_you: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<WorkLine>,
+    /// How many of its own lines stand in Done: absent from a build before
+    /// them, which tells none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lines_done: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub done_lines: Vec<WorkLine>,
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -167,7 +219,7 @@ fn is_zero(number: &u32) -> bool {
 
 /// Whether `told` is what a machine may tell: bounded, each row in a group
 /// a machine tells of, no work twice, every line one short word of a kind
-/// and an id, and no line twice. A receiver keeps nothing of a list that is
+/// and an id, and no line twice in its group. A receiver keeps nothing of a list that is
 /// not, whoever sent it.
 pub fn valid(told: &Told) -> bool {
     let mut ids = std::collections::HashSet::new();
@@ -199,30 +251,47 @@ pub fn valid(told: &Told) -> bool {
                     .as_ref()
                     .is_none_or(|ask| small_object(ask, MAX_ROW_LINE_BYTES))
                 && row.wait.as_deref().is_none_or(name)
+                && row.standing.as_deref().is_none_or(name)
         });
-    let mut lines = std::collections::HashSet::new();
-    rows && told.lines.len() <= MAX_ROWS
-        && told.lines.len() <= told.lines_needs_you as usize
-        && told.lines.iter().all(|line| {
-            !line.kind.is_empty()
-                && line.kind.len() <= MAX_KIND_BYTES
-                && line
-                    .kind
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
-                && id(&line.id)
-                && lines.insert((line.kind.as_str(), line.id.as_str()))
-                && name(&line.title)
-                && detail(line.detail.as_deref())
-                && line.place.as_deref().is_none_or(name)
-                && line.mission.as_ref().is_none_or(|mission| {
-                    line.kind == "mission"
-                        && mission.get("id").and_then(serde_json::Value::as_str)
-                            == Some(line.id.as_str())
-                        && serde_json::to_vec(mission)
-                            .is_ok_and(|bytes| bytes.len() <= MAX_LINE_MISSION_BYTES)
-                })
-        })
+    let lines = |lines: &[WorkLine], count: u32| {
+        let mut told = std::collections::HashSet::new();
+        lines.len() <= MAX_ROWS
+            && lines.len() <= count as usize
+            && lines.iter().all(|line| {
+                !line.kind.is_empty()
+                    && line.kind.len() <= MAX_KIND_BYTES
+                    && line
+                        .kind
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+                    && id(&line.id)
+                    && told.insert((line.kind.clone(), line.id.clone()))
+                    && name(&line.title)
+                    && detail(line.detail.as_deref())
+                    && line.place.as_deref().is_none_or(name)
+                    && line.mark.as_deref().is_none_or(name)
+                    && line
+                        .ask
+                        .as_ref()
+                        .is_none_or(|ask| small_object(ask, MAX_ROW_LINE_BYTES))
+                    && line
+                        .reply
+                        .as_ref()
+                        .is_none_or(|reply| small_object(reply, MAX_LINE_REPLY_BYTES))
+                    && line
+                        .run
+                        .as_ref()
+                        .is_none_or(|run| small_object(run, MAX_ROW_LINE_BYTES))
+                    && line.mission.as_ref().is_none_or(|mission| {
+                        line.kind == "mission"
+                            && mission.get("id").and_then(serde_json::Value::as_str)
+                                == Some(line.id.as_str())
+                            && serde_json::to_vec(mission)
+                                .is_ok_and(|bytes| bytes.len() <= MAX_LINE_MISSION_BYTES)
+                    })
+            })
+    };
+    rows && lines(&told.lines, told.lines_needs_you) && lines(&told.done_lines, told.lines_done)
 }
 
 #[cfg(test)]
@@ -252,10 +321,8 @@ mod tests {
             kind: kind.to_owned(),
             id: id.to_owned(),
             title: "Fix the bug".into(),
-            detail: None,
             changed_at_unix_ms: Some(7),
-            place: None,
-            mission: None,
+            ..Default::default()
         }
     }
 
@@ -266,6 +333,7 @@ mod tests {
             rows,
             lines_needs_you: lines.len() as u32,
             lines,
+            ..Default::default()
         }
     }
 
@@ -373,5 +441,159 @@ mod tests {
             serde_json::to_value(&plain).unwrap(),
             json!({"needs_you": 1, "done": 0, "rows": [serde_json::to_value(row("w1:p1", "needs_you")).unwrap()]})
         );
+    }
+
+    /// mission-181, mixed builds: a build before the lines to read takes a
+    /// list that has them as it took one before, by its own rule for `lines`,
+    /// and its list reads here as having none.
+    #[test]
+    fn the_lines_to_read_are_fields_an_older_reader_skips() {
+        /// A line and `Told` as the build before the lines to read had them.
+        #[derive(Debug, Deserialize, PartialEq, Serialize)]
+        struct LineBefore {
+            kind: String,
+            id: String,
+            title: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            detail: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            changed_at_unix_ms: Option<u64>,
+        }
+        #[derive(Debug, Deserialize, PartialEq, Serialize)]
+        struct Before {
+            needs_you: u32,
+            done: u32,
+            #[serde(default)]
+            rows: Vec<WorkRow>,
+            #[serde(default)]
+            lines_needs_you: u32,
+            #[serde(default)]
+            lines: Vec<LineBefore>,
+        }
+        let asks = || LineBefore {
+            kind: "bot".into(),
+            id: "desk:7:12".into(),
+            title: "Fix the bug".into(),
+            detail: None,
+            changed_at_unix_ms: Some(7),
+        };
+        let mut reply = line("bot", "desk:9");
+        reply.mark = Some("unread".into());
+        reply.reply = Some(json!({"summary": "Fixed.", "preview": null}));
+        let newer = Told {
+            lines_done: 2,
+            done_lines: vec![reply, line("automation", "migrate")],
+            ..told(vec![row("w1:p1", "done")], vec![line("bot", "desk:7:12")])
+        };
+        assert!(valid(&newer));
+        let read: Before = serde_json::from_value(serde_json::to_value(&newer).unwrap()).unwrap();
+        assert_eq!((read.needs_you, read.done, read.rows.len()), (1, 0, 1));
+        assert_eq!(read.lines, [asks()]);
+        // Its rule, which a line more in `lines` would break for the whole list.
+        assert!(read.lines.len() <= read.lines_needs_you as usize);
+
+        // The other way: what that build sends.
+        let older = Before {
+            needs_you: 0,
+            done: 0,
+            rows: Vec::new(),
+            lines_needs_you: 1,
+            lines: vec![asks()],
+        };
+        let read: Told = serde_json::from_value(serde_json::to_value(&older).unwrap()).unwrap();
+        assert!(valid(&read));
+        assert_eq!((read.lines_done, read.done_lines.len()), (0, 0));
+        // A list with none to read is the bytes that build sent.
+        assert_eq!(
+            serde_json::to_value(told(Vec::new(), vec![line("bot", "desk:7:12")])).unwrap(),
+            json!({"needs_you": 0, "done": 0, "lines_needs_you": 1, "lines": [asks()]})
+        );
+    }
+
+    /// Every row and line a list may hold, each as long as Korean words make
+    /// it, with the missions' whole budget, is one message: a longer one
+    /// would be refused with everything in it. The lines to read are replies,
+    /// the longest a line tells: its words after its summary (`reply` in
+    /// `hide_core::peer_work`).
+    #[test]
+    fn the_fullest_list_is_one_message() {
+        let name = "가".repeat(MAX_NAME_CHARS);
+        let detail = "가".repeat(MAX_DETAIL_CHARS);
+        let shape = json!({"text": "x".repeat(MAX_ROW_LINE_BYTES - 11)});
+        let rows = (0..MAX_ROWS)
+            .map(|at| WorkRow {
+                title: name.clone(),
+                place: Some(name.clone()),
+                detail: Some(detail.clone()),
+                line: Some(shape.clone()),
+                turn: Some(shape.clone()),
+                ask: Some(shape.clone()),
+                changed_at_unix_ms: Some(u64::MAX),
+                request_since_unix_ms: Some(u64::MAX),
+                standing: Some("9".repeat(MAX_NAME_CHARS)),
+                ..row(&format!("w1:p{at}"), "needs_you")
+            })
+            .collect();
+        let lines = |said: WorkLine| -> Vec<WorkLine> {
+            (0..MAX_ROWS)
+                .map(|at| WorkLine {
+                    id: format!("{at:0>MAX_ID_BYTES$}"),
+                    title: name.clone(),
+                    place: Some(name.clone()),
+                    ..said.clone()
+                })
+                .collect()
+        };
+        let asks = lines(WorkLine {
+            detail: Some(detail.clone()),
+            ask: Some(shape.clone()),
+            ..line("bot", "")
+        });
+        let replies = lines(WorkLine {
+            mark: Some("unread".into()),
+            reply: Some(json!({
+                "summary": detail,
+                "preview": {"kind": "handed", "name": name, "line": detail},
+            })),
+            ..line("bot", "")
+        });
+        let full = Told {
+            lines_done: MAX_ROWS as u32,
+            done_lines: replies,
+            ..told(rows, asks)
+        };
+        assert!(valid(&full));
+        let bytes = serde_json::to_vec(&full).unwrap().len();
+        // Its envelope, the message's own fields, is a few hundred bytes.
+        assert!(bytes + LINE_MISSIONS_BUDGET + 1024 <= crate::frame::MAX_MESSAGE);
+    }
+
+    #[test]
+    fn the_lines_to_read_are_held_to_the_same_bounds() {
+        let done = |count: u32, lines: Vec<WorkLine>| Told {
+            lines_done: count,
+            done_lines: lines,
+            ..Default::default()
+        };
+        assert!(valid(&done(70, vec![line("bot", "desk:9")])));
+        assert!(!valid(&done(0, vec![line("bot", "desk:9")])));
+        assert!(!valid(&done(
+            2,
+            vec![line("bot", "desk:9"), line("bot", "desk:9")]
+        )));
+        let mut long = line("bot", "desk:9");
+        long.reply = Some(json!({"summary": "x".repeat(MAX_LINE_REPLY_BYTES)}));
+        assert!(!valid(&done(1, vec![long])));
+        assert!(!valid(&done(
+            100,
+            (0..=MAX_ROWS)
+                .map(|at| line("bot", &format!("desk:{at}")))
+                .collect()
+        )));
+        // An automation stopped with an ended run to read is a line of each.
+        let mut both = done(1, vec![line("automation", "a")]);
+        both.lines_needs_you = 1;
+        both.lines = vec![line("automation", "a")];
+        assert!(valid(&both));
     }
 }

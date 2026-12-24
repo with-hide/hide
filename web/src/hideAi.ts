@@ -5,8 +5,6 @@
 // never offers a change the core would refuse.
 import { profileCatalog, type ModelCatalog } from "./agentPicker";
 import { listedProfiles } from "./agentProfiles";
-import { formatDateTime } from "./i18n/format";
-import type { InterfaceLanguage } from "./i18n/locale";
 import type { AiProvider, BackgroundAi, Device, KitAgent, MachineAgentProfiles } from "./snapshot";
 
 /** A select cannot carry an empty value, so the default, `기본` (the agent asked with no `--model`) is this. */
@@ -309,11 +307,4 @@ export function nobodySignedIn(ai: BackgroundAi): boolean {
 export function firstRunAgent(ai: BackgroundAi | undefined, on: ReadonlySet<string>): AiProvider | null {
   // `on` is this machine's choice, so only this machine's rows answer it.
   return ai?.providers.find((provider) => !provider.device_id && on.has(provider.agent) && provider.state === "ready" && provider.login_checked !== false) ?? null;
-}
-
-/** When a usage limit ends: the time of day today, with the weekday on another day. */
-export function resetTime(language: InterfaceLanguage, unixMs: number, now = new Date()): string {
-  const sameDay = new Date(unixMs).toDateString() === now.toDateString();
-  const options: Intl.DateTimeFormatOptions = sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" };
-  return formatDateTime(language, unixMs, options);
 }

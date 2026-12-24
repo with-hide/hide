@@ -140,7 +140,7 @@ impl Runtime {
         }
     }
 
-    /// Pin or Unpin on a session's row (with-hide/hide#3587): a root
+    /// Pin or Unpin on a session's row (issue 3587): a root
     /// session's pane stands first in its project, in the order pins were
     /// made, on every screen and the phone. Pinning a pinned row keeps its
     /// place; a delegated child is not pinned, since it stands under its

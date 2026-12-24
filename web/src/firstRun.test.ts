@@ -11,10 +11,10 @@ const agent = (id: string, overrides: Partial<KitAgent> = {}): KitAgent => ({
   skill: { state: "off", why: null, location: `/home/me/.${id}/skills/hide`, repairs: false },
   hook: null,
   doc_url: "https://example.test",
-  ...overrides,
+  partial: false, features: [], sessions: null, update: null, ...overrides,
 });
 
-const provider = (agentId: string, state: string): AiProvider => ({ id: agentId, label: agentId, agent: agentId, state, headline: "", message: null, installed: true, selectable: state === "ready", retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: true, models_unavailable_reason: null });
+const provider = (agentId: string, state: string): AiProvider => ({ id: agentId, label: agentId, agent: agentId, state, headline: "", message: null, installed: true, selectable: state === "ready", retry_at_ms: null, model: "", models: [], models_fixed: false, cli_default: true, models_unavailable_reason: null, device_id: null, login_checked: true, weekly: null, past_limit: false });
 
 const rest = (first_run: unknown) => ({ ui_state: { first_run } }) as unknown as SnapshotRest;
 

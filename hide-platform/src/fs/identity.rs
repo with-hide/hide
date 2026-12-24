@@ -84,6 +84,12 @@ pub fn stamp_of(handle: &impl Handle) -> io::Result<Stamp> {
     sys::stamp_of(handle)
 }
 
+/// The identity and stamp of the file `path` leads to, links followed,
+/// read together from one metadata lookup.
+pub fn id_and_stamp(path: &Path) -> io::Result<(FileId, Stamp)> {
+    sys::id_and_stamp(path)
+}
+
 /// Whether the two paths lead to one file.
 pub fn same_file(left: &Path, right: &Path) -> io::Result<bool> {
     Ok(file_id(left)? == file_id(right)?)
@@ -150,6 +156,12 @@ pub fn on_a_local_volume(path: &Path) -> bool {
 /// has none on Linux (`NotFound`).
 pub fn path_of(handle: &impl Handle) -> io::Result<PathBuf> {
     sys::path_of(handle)
+}
+
+/// [`path_of`] in [`canonical`]'s spelling.
+#[cfg(windows)]
+pub(crate) fn canonical_path_of(handle: &impl Handle) -> io::Result<PathBuf> {
+    sys::path_of(handle).map(sys::short)
 }
 
 /// Whether `folder` tells `Name` from `name`. It is a property of the folder
@@ -304,13 +316,21 @@ mod sys {
         Ok(metadata_of(handle)?.nlink())
     }
 
-    pub(super) fn stamp_of(handle: &impl Handle) -> io::Result<Stamp> {
-        let metadata = metadata_of(handle)?;
-        Ok(Stamp {
+    fn stamp(metadata: &fs::Metadata) -> Stamp {
+        Stamp {
             len: metadata.len(),
             written: (metadata.mtime(), metadata.mtime_nsec()),
             changed: (metadata.ctime(), metadata.ctime_nsec()),
-        })
+        }
+    }
+
+    pub(super) fn stamp_of(handle: &impl Handle) -> io::Result<Stamp> {
+        Ok(stamp(&metadata_of(handle)?))
+    }
+
+    pub(super) fn id_and_stamp(path: &Path) -> io::Result<(FileId, Stamp)> {
+        let metadata = fs::metadata(path)?;
+        Ok((id(&metadata), stamp(&metadata)))
     }
 
     pub(super) fn entry_id(dir: &impl Handle, name: &std::ffi::OsStr) -> io::Result<FileId> {
@@ -517,6 +537,11 @@ mod sys {
         })
     }
 
+    pub(super) fn id_and_stamp(path: &Path) -> io::Result<(FileId, Stamp)> {
+        let handle = crate::fs::open_for_query(path, true)?;
+        Ok((id_of_handle(&handle)?, stamp_of(&handle)?))
+    }
+
     #[allow(
         clippy::disallowed_methods,
         reason = "this is `hide_platform::fs::identity::canonical`'s own system call, whose result it then spells the one way"
@@ -530,7 +555,7 @@ mod sys {
     }
 
     /// The path without the `\\?\` prefix wherever it means the same.
-    fn short(real: PathBuf) -> PathBuf {
+    pub(super) fn short(real: PathBuf) -> PathBuf {
         real.to_str()
             .and_then(super::strip_verbatim)
             .map_or(real, PathBuf::from)

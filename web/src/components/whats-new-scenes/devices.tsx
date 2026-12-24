@@ -166,6 +166,6 @@ export function DevicesScene({ at }: SceneProps) {
 }
 
 /** The machine the Host connected as: a paired Hide, each opening the other, connected. */
-const PEER: Peer = { key: "scene-home-server", device_id: "home-server", name: HOST_ALIAS, system: "linux", opens: "active", opened_by: "active", connected: true, path: "direct" };
+const PEER: Peer = { key: "scene-home-server", device_id: "home-server", name: HOST_ALIAS, named: false, settings_copy: false, reason: null, update: null, ssh: null, system: "linux", opens: "active", opened_by: "active", connected: true, path: "direct" };
 
 const noop = () => undefined;

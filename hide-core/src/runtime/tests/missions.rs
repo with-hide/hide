@@ -738,6 +738,7 @@ impl Resumed {
             project: Some(PROJECT.into()),
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: Some(format!("t-{}", actor.pane_id)),
             forked: false,
             successor: None,
@@ -939,6 +940,7 @@ fn a_new_conversation_in_the_conductors_pane_takes_its_mission_over() {
             project: Some(PROJECT.into()),
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -3582,9 +3584,8 @@ fn a_mission_book_that_cannot_be_read_is_never_written_over() {
 }
 
 /// A device's catalog never answers an empty model list as if it read one:
-/// each agent that takes a model says its models are read on the core's
-/// machine only, and an unknown or disconnected machine is refused
-/// (PRD software-factory-conductor B10).
+/// each agent that takes a model says its list is unread, and an unknown or
+/// disconnected machine is refused (PRD software-factory-conductor B10).
 #[test]
 fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     let fixture = conducting();
@@ -3620,10 +3621,7 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     for item in items {
         if item["takes_model"] == true {
             assert!(item["models"].is_null(), "{item}");
-            assert_eq!(
-                item["models_unavailable_reason"], "models_read_on_this_machine_only",
-                "{item}"
-            );
+            assert_eq!(item["models_unavailable_reason"], "models_unread", "{item}");
         }
     }
     assert!(items.iter().any(|item| item["takes_model"] == true));
@@ -3632,10 +3630,10 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
 /// The catalog on the core's own machine asks for one read of the model
 /// lists when a list is unread, as the start panel does, and says a read is
 /// pending; once the read lands it names the models and asks no more, and
-/// a caller whose wait is over gets `models_read_timeout` beside the CLI's
-/// default model, so a plan made from it is never empty (mission fixes (b)).
+/// a caller whose wait is over gets `models_read_timeout`, with no default
+/// model named that nobody read (with-hide/hide#3846).
 #[test]
-fn the_catalog_asks_for_one_model_read_and_names_the_default_when_it_times_out() {
+fn the_catalog_asks_for_one_model_read_and_says_when_it_times_out() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let node = crate::node::TEST_NODE;
@@ -3661,23 +3659,16 @@ fn the_catalog_asks_for_one_model_read_and_names_the_default_when_it_times_out()
     assert_eq!(claude["takes_model"], true);
     assert!(claude["models"].is_null());
     assert_eq!(claude["models_unavailable_reason"], "models_unread");
-    assert_eq!(
-        claude["cli_default_model"],
-        hide_ai::ProviderId::CLAUDE.default_model(),
-        "the measured CLI default stands in while the list is unread"
-    );
+    assert!(claude["cli_default_model"].is_null());
 
-    // The caller's wait is over: an unread list says so, beside the default.
+    // The caller's wait is over: an unread list says so.
     let late = runtime.agent_catalog(node, None, true).unwrap();
     assert_eq!(late["models_read_pending"], false);
     assert_eq!(
         item(&late, "claude-code")["models_unavailable_reason"],
         "models_read_timeout"
     );
-    assert_eq!(
-        item(&late, "claude-code")["cli_default_model"],
-        hide_ai::ProviderId::CLAUDE.default_model()
-    );
+    assert!(item(&late, "claude-code")["cli_default_model"].is_null());
     assert!(
         runtime.ai_request().observing,
         "the ask stands until a read lands"
@@ -3977,10 +3968,10 @@ fn candidate_of(agent: &str) -> crate::missions::Candidate {
     }
 }
 
-/// `plan()` with its node `fix`, not started, worked by `agent` on the
-/// model its CLI keeps by default.
+/// `plan()` with its node `fix`, not started, worked by `agent` on a model
+/// it takes.
 fn plan_fix_by(agent: &str) -> Value {
-    let model = crate::missions::cli_default_model(agent);
+    let model = "gpt-5.6-luna";
     json!({"op": "plan", "plan": {"nodes": [
         {"key": "cause", "title": "Find the cause", "kind": "research", "criteria": ["it works"]},
         {"key": "fix", "title": "Fix it", "kind": "change", "criteria": ["it works"], "delivery": "pr",
@@ -5168,6 +5159,7 @@ pub(super) fn with_worker_and_reviewer(runtime: &mut Runtime) {
             project: None,
             actor: runtime.delivery_observations[pane].actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -6797,7 +6789,7 @@ fn a_git_mission_in_a_repository_with_no_remote_follows_its_branches_into_main()
         None,
         None,
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     )
     .unwrap();
     assert_eq!(listed.base_branch.as_deref(), Some("trunk"));
@@ -7387,7 +7379,7 @@ fn a_plan_of_more_outside_branches_than_one_read_takes_is_read_whole_when_admitt
         None,
         None,
         &hide_host::worktrees::Measured::default(),
-        false,
+        hide_host::worktrees::Remeasure::Every,
     )
     .unwrap();
     let root = hide_platform::path::to_wire(&repo).unwrap();
@@ -8994,6 +8986,7 @@ fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -9884,6 +9877,7 @@ fn far_agent(id: &str, pane: &str) -> (Actor, crate::coordination::AgentRecord) 
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -13158,6 +13152,7 @@ fn a_decisions_closed_view_opens_again_as_its_agents_and_a_press_ends_on_what_op
         name: "worker".into(),
         profile: None,
         thread: None,
+        proved_terminal: None,
     };
     let url = "https://example.test/screens";
     let page = runtime
@@ -13516,6 +13511,7 @@ fn a_decision_lists_the_views_named_or_opened_for_it_and_nothing_else() {
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -13702,6 +13698,7 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -13849,6 +13846,7 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
             project: None,
             actor: worker,
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -17060,8 +17058,8 @@ fn operators_raise() -> Expected {
 
 /// The table every raise reason joins (hide-private docs/missions.md, the
 /// principle of 2026-11-11, question 2): an `AttentionReason` added without
-/// a row here fails to compile, and the contract's list of reasons
-/// (`contracts/snapshot-wire-enums.json`) is what the test walks.
+/// a row here fails to compile, and the contract's list of reasons is what
+/// the test walks.
 fn expected_for(reason: crate::missions::AttentionReason) -> Expected {
     use crate::missions::AttentionReason;
     match reason {
@@ -17132,11 +17130,7 @@ fn five_raised(
 fn one_cause_on_five_nodes_shows_the_operator_one_card_at_most() {
     use crate::missions::AttentionReason;
     const MINUTE: u64 = 60_000;
-    let contract: Value = serde_json::from_str(include_str!(
-        "../../../../contracts/snapshot-wire-enums.json"
-    ))
-    .unwrap();
-    let reasons = contract["mission_attention_reason"].as_array().unwrap();
+    let reasons = crate::schema::words("MissionAttentionReason");
     assert!(!reasons.is_empty());
     // Every row is judged before the test answers, so a defect shows each
     // row it breaks.
@@ -17803,6 +17797,7 @@ fn a_closed_missions_map_draws_after_its_ended_workers_registration_was_dropped(
         project: None,
         actor,
         ended: true,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -20963,6 +20958,7 @@ fn what_a_registered_conductor_saw_outlives_a_restart_of_the_core() {
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -21353,6 +21349,7 @@ fn a_blocked_childs_cell_the_parent_read_is_not_handed_again_after_a_restart() {
             project: None,
             actor: actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -22176,6 +22173,7 @@ fn a_checkers_record_ends_its_parents_watch_and_sleeps_it_until_the_next_round()
             project: None,
             actor: actor(&runtime, pane),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -23748,6 +23746,67 @@ fn a_ready_node_with_no_review_decision_tells_its_conductor_to_merge_it_once_per
     );
 }
 
+/// A check recorded on a node with no live checker rings the Conductor, who
+/// binds one, even when it already saw an earlier cell of the node that
+/// still stands.
+#[test]
+fn a_check_with_no_checker_rings_a_conductor_that_saw_an_earlier_cell_of_the_node() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"agent_id": "agent-2", "pr": 7}}),
+    )
+    .unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now, Some(now));
+    runtime.take_conductor_cells("mission-1");
+    assert!(runtime.status_rings_due().is_empty());
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": HEAD})),
+    )
+    .unwrap();
+    let rings = runtime.status_rings_due();
+    assert!(
+        rings
+            .iter()
+            .any(|ring| ring.line.contains("no live checker holds it")),
+        "{:?}",
+        rings.iter().map(|ring| &ring.line).collect::<Vec<_>>()
+    );
+}
+
+/// mission-177: a node ready for its merge rings its resting Conductor even
+/// when the Conductor already saw an earlier cell of the node that still
+/// stands, since the merge is its move now; the same head rings once.
+#[test]
+fn a_ready_node_rings_a_conductor_that_saw_an_earlier_cell_of_it() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    merge_owner_mission(&mut runtime, "merge", None);
+    let now = crate::runtime::unix_milliseconds();
+    warn_stopped(&mut runtime, "fix", now, Some(now));
+    assert_eq!(runtime.take_conductor_cells("mission-1").len(), 1);
+    let rings = |runtime: &mut Runtime| {
+        runtime
+            .status_rings_due()
+            .into_iter()
+            .filter(|ring| ring.line.contains(" is ready on commit "))
+            .count()
+    };
+    assert_eq!(rings(&mut runtime), 0);
+    runtime.drive_mission_health(now + 1);
+    assert_eq!(rings(&mut runtime), 1);
+    assert_eq!(ready_lines(&mut runtime).len(), 1);
+    runtime.drive_mission_health(now + 2);
+    assert_eq!(rings(&mut runtime), 0, "told once per head");
+}
+
 /// A CI that passes after a failure is recorded for its effects, no news
 /// of its own: the failure's standing cell goes, the pass counts as told on
 /// its head, and the Conductor is rung for nothing (no letter, no cell).
@@ -24109,6 +24168,7 @@ fn net_registration(id: &str, actor: &Actor) -> crate::coordination::AgentRecord
         project: None,
         actor: actor.clone(),
         ended: false,
+        ended_explicitly: false,
         forked: false,
         successor: None,
         end: None,

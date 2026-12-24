@@ -17,8 +17,9 @@ use std::time::Duration;
 use super::devices::{DeviceReach, Retiring};
 use super::*;
 use crate::agent_state::header::LinkWait;
-use crate::model::{DeviceHostSnapshot, HostConsent};
+use crate::model::{DeviceHostSnapshot, DeviceHostState, HostConsent, HostConsentState};
 use crate::node_access::NodeLink;
+use crate::recover::lock;
 use crate::remote::{
     Attempt, Cancel, EstablishError, Established, HOST_CONSENT_CARRIED_FROM, HOST_CONSENT_CONTRACT,
     NodeReady, OnClose, SshFailure, SshProblem, Wake,
@@ -682,9 +683,8 @@ impl Runtime {
                     let spawned = thread::Builder::new()
                         .name("hide-core-device-attempt-ended".to_owned())
                         .spawn(move || {
-                            if let Some(runtime) = runtime.upgrade()
-                                && let Ok(mut guard) = runtime.lock()
-                            {
+                            if let Some(runtime) = runtime.upgrade() {
+                                let mut guard = lock(&runtime);
                                 guard.forget_ended_attempts(&ended_device);
                             }
                         });
@@ -709,12 +709,8 @@ impl Runtime {
                     let Some(runtime) = close_context.runtime.upgrade() else {
                         return;
                     };
-                    let changed = match runtime.lock() {
-                        Ok(mut guard) => {
-                            guard.ingest_host_closed(&close_device, generation, reason)
-                        }
-                        Err(_) => return,
-                    };
+                    let changed =
+                        lock(&runtime).ingest_host_closed(&close_device, generation, reason);
                     drop(runtime);
                     if changed {
                         close_context.notifier.notify();
@@ -767,10 +763,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_host_established(&device, generation, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_host_established(&device, generation, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1778,11 +1771,10 @@ impl Runtime {
         let current = consent.is_some_and(|consent| self.consent_current(consent));
         let mut snapshot = DeviceHostSnapshot {
             consent: match consent {
-                None => "none",
-                Some(_) if current => "granted",
-                Some(_) => "outdated",
-            }
-            .to_owned(),
+                None => HostConsentState::None,
+                Some(_) if current => HostConsentState::Granted,
+                Some(_) => HostConsentState::Outdated,
+            },
             helper_root: Some(
                 consent
                     .filter(|_| current)
@@ -1800,7 +1792,7 @@ impl Runtime {
                 .and_then(|consent| consent.identity.as_ref())
                 .map(|identity| identity.describe()),
             granted_at_unix_ms: consent.map(|consent| consent.granted_at_unix_ms),
-            state: "not_allowed".to_owned(),
+            state: DeviceHostState::NotAllowed,
             message: None,
             platform: None,
             helper_path: None,
@@ -1809,11 +1801,11 @@ impl Runtime {
         let phase = self.device_hosts.get(device_id).map(|host| &host.phase);
         let (state, message) = match (consent, current, phase) {
             (None, _, _) => (
-                "not_allowed",
+                DeviceHostState::NotAllowed,
                 Some("Allow Hide's helper on this device in Settings to use its files and Git".to_owned()),
             ),
             (Some(_), false, _) => (
-                "not_allowed",
+                DeviceHostState::NotAllowed,
                 Some("This version of Hide needs a wider permission on this device; review and allow it again in Settings".to_owned()),
             ),
             (Some(_), true, Some(HostPhase::Ready { host, platform, helper_path, windows_drives })) => {
@@ -1821,21 +1813,21 @@ impl Runtime {
                 snapshot.helper_path = helper_path.clone();
                 snapshot.windows_drives = windows_drives.clone();
                 match host.closed_reason() {
-                    None => ("ready", None),
-                    Some(reason) => ("unavailable", Some(format!("The device helper disconnected: {reason}"))),
+                    None => (DeviceHostState::Ready, None),
+                    Some(reason) => (DeviceHostState::Unavailable, Some(format!("The device helper disconnected: {reason}"))),
                 }
             }
-            (Some(_), true, Some(HostPhase::Connecting)) => ("connecting", Some("Connecting to the device helper…".to_owned())),
-            (Some(_), true, Some(HostPhase::IdentityChanged(message))) => ("identity_changed", Some(message.clone())),
-            (Some(_), true, Some(HostPhase::Unsupported(message))) => ("unsupported", Some(message.clone())),
-            (Some(_), true, Some(HostPhase::Unavailable(message))) => ("unavailable", Some(message.clone())),
-            (Some(_), true, Some(HostPhase::Away)) => ("unavailable", Some(hide_node_link::device::PEER_NOT_CONNECTED.to_owned())),
+            (Some(_), true, Some(HostPhase::Connecting)) => (DeviceHostState::Connecting, Some("Connecting to the device helper…".to_owned())),
+            (Some(_), true, Some(HostPhase::IdentityChanged(message))) => (DeviceHostState::IdentityChanged, Some(message.clone())),
+            (Some(_), true, Some(HostPhase::Unsupported(message))) => (DeviceHostState::Unsupported, Some(message.clone())),
+            (Some(_), true, Some(HostPhase::Unavailable(message))) => (DeviceHostState::Unavailable, Some(message.clone())),
+            (Some(_), true, Some(HostPhase::Away)) => (DeviceHostState::Unavailable, Some(hide_node_link::device::PEER_NOT_CONNECTED.to_owned())),
             (Some(_), true, Some(HostPhase::NotAllowed) | None) => (
-                "unavailable",
+                DeviceHostState::Unavailable,
                 Some("The device helper has not connected yet".to_owned()),
             ),
         };
-        snapshot.state = state.to_owned();
+        snapshot.state = state;
         snapshot.message = message;
         // A paired machine's system is known from its hello before its node
         // answers, and while it is away.
@@ -1855,15 +1847,15 @@ impl Runtime {
         };
         let (state, message, platform) = match phase {
             Some(HostPhase::Ready { host, platform, .. }) => match host.closed_reason() {
-                None => ("ready", None, Some(platform.clone())),
+                None => (DeviceHostState::Ready, None, Some(platform.clone())),
                 Some(reason) => (
-                    "unavailable",
+                    DeviceHostState::Unavailable,
                     Some(format!("The machine's link ended: {reason}")),
                     Some(platform.clone()),
                 ),
             },
             Some(HostPhase::Connecting) => (
-                "connecting",
+                DeviceHostState::Connecting,
                 Some("Connecting to the machine…".to_owned()),
                 None,
             ),
@@ -1871,26 +1863,26 @@ impl Runtime {
                 HostPhase::Unavailable(message)
                 | HostPhase::IdentityChanged(message)
                 | HostPhase::Unsupported(message),
-            ) => ("unavailable", Some(message.clone()), None),
+            ) => (DeviceHostState::Unavailable, Some(message.clone()), None),
             Some(HostPhase::Away) => (
-                "unavailable",
+                DeviceHostState::Unavailable,
                 Some(hide_node_link::device::PEER_NOT_CONNECTED.to_owned()),
                 None,
             ),
             Some(HostPhase::NotAllowed) | None => (
-                "unavailable",
+                DeviceHostState::Unavailable,
                 Some("The machine has not connected to this core yet".to_owned()),
                 None,
             ),
         };
         DeviceHostSnapshot {
-            consent: "granted".to_owned(),
+            consent: HostConsentState::Granted,
             helper_root: None,
             cli_dir: None,
             contract: HOST_CONSENT_CONTRACT,
             bound_identity: None,
             granted_at_unix_ms: None,
-            state: state.to_owned(),
+            state,
             message,
             platform,
             helper_path: None,
@@ -1927,7 +1919,7 @@ fn now_unix_ms() -> u64 {
 pub(crate) fn device_links(runtime: Weak<Mutex<Runtime>>) -> crate::ai::DeviceLinks {
     Arc::new(move |device: &str| {
         let runtime = runtime.upgrade()?;
-        let guard = runtime.lock().ok()?;
+        let guard = lock(&runtime);
         let (_, link) = guard.linked_node(device).ok()?;
         Some(crate::ai::DeviceLink {
             generation: guard.device_host_generation(device),

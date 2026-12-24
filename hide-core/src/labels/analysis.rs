@@ -8,6 +8,8 @@
 //! more only when the end's timed out (D-33); a `goal_update: keep` answer
 //! keeps the goal verbatim.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -137,6 +139,7 @@ pub(crate) enum GoalUpdate {
 /// block, an unfinished turn and a wait on something other than a pull
 /// request move a row's verb; the rest come from the engine and GitHub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum LabelEnd {
     Working,

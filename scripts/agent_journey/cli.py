@@ -251,12 +251,19 @@ def package(runtime):
 def wait_kit(daemon, ids):
     """The candidate kit's own report, as Settings reads it: Hide's hook for
     each agent in the private home, once each is installed or failed.
-    Returns each failed piece's reason by agent."""
+    Returns each failed piece's reason by agent. A hook still not installed
+    when KIT_SECONDS have passed is that agent's failure too, with the kit's
+    state and reason, so the run goes on with the others: an agy whose
+    `~/.gemini/config` was not there at the first-run pass stays `absent`
+    (`not_created_yet`) until a later pass, and that once timed the whole
+    run out (#4221). Only a kit that never lists an agent stops the run."""
+    end = time.monotonic() + KIT_SECONDS
+
     def report(rest):
         devices = (rest.get("navigator") or {}).get("devices") or []
         device = next((device for device in devices if device.get("kind") == "local"), None)
         rows = {row.get("id"): row for row in ((device or {}).get("kit") or {}).get("agents") or []}
-        failed = {}
+        failed, waiting = {}, {}
         for key in ids:
             row = rows.get(key)
             if not row:
@@ -268,9 +275,12 @@ def wait_kit(daemon, ids):
             if piece.get("state") == "failed":
                 failed.setdefault(key, []).append(f"hook: {piece.get('reason')}")
             elif piece.get("state") != "installed":
-                return None
-        return {"failed": failed}
-    return daemon.wait(report, KIT_SECONDS, "the kit to install each agent's hook")["failed"]
+                waiting[key] = [f"hook: {piece.get('state')} after {KIT_SECONDS}s: {piece.get('reason')}"]
+        if waiting and time.monotonic() < end:
+            return None
+        return {"failed": {**failed, **waiting}}
+    # The predicate is read at least every half second, so it answers at `end`.
+    return daemon.wait(report, KIT_SECONDS + 30, "the kit to list each agent's hook")["failed"]
 
 
 def prepare_local(runtime, report, table, rows, measured, operator, root, fake, fake_key, dedicated=False):

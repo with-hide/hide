@@ -3,7 +3,7 @@ import { PaneMoveProvider, PaneMovePreview, PaneMovePlus } from "./PaneMoveContr
 import { useMemo, useState } from "react";
 import type { Actions } from "./actions";
 import { AreaEmpty } from "./AreaEmpty";
-import { createAreaTree, type AreaAdapter } from "./AreaTree";
+import { createAreaTree, type AreaAdapter, type AreaEdges } from "./AreaTree";
 import { AGENT_WORDS, agentMenu, remoteGroupReason, type AgentCommand, type AgentItem, type AgentLayout } from "./agentLayout";
 import { noteAreaFrame } from "./areaFrames";
 import { Button } from "./components/ui/button";
@@ -31,7 +31,7 @@ import { deskOn } from "./desk";
 
 const SharedAgentTree = createAreaTree<AgentItem>("agent");
 /** `remoteBody` draws a device tab's panes: the tab an area shows, or `null` for the one its engine has in front. */
-export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checkout: Checkout; actions: Actions; deviceId?: string; remoteBody?: (tabId: string | null) => React.ReactNode }) {
+export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checkout: Checkout; actions: Actions; deviceId?: string; remoteBody?: (tabId: string | null, edges?: AreaEdges) => React.ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [renaming, setRenaming] = useState<string | null>(null);
   const saved = useShellStore((s) => workspaceViewOf(s.rest)?.agent_layout);
@@ -90,9 +90,9 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
     // A tab whose pane is alive always shows that pane, whatever its start's
     // receipt says; the start's progress and failure are the start notice's
     // and the tab's status (`WorkspaceNotices`), never a form over the terminal.
-    body: (item, area) => isDraft(item.id) ? startForm(item.id, area.id) : <div className="relative flex min-h-0 flex-1 flex-col">
+    body: (item, area, edges) => isDraft(item.id) ? startForm(item.id, area.id) : <div className="relative flex min-h-0 flex-1 flex-col">
       <PaneMovePreview areaId={area.id} />
-      {remote ? remoteBody?.(single ? null : item.id) : <PaneCanvas key={item.id} tab={checkout.tabs.find((tab) => tab.id === item.id) ?? null} actions={actions} />}
+      {remote ? remoteBody?.(single ? null : item.id, edges) : <PaneCanvas key={item.id} tab={checkout.tabs.find((tab) => tab.id === item.id) ?? null} actions={actions} edges={edges} />}
     </div>,
     empty: (area) => layout.groups ? startForm(null, area.id) : <AreaEmpty state="no-agent-tab" text={t("panes.agent.noTab")}><Button variant="secondary" onClick={() => actions.createTab(area.id)} data-empty-new-tab="true">{t("panes.area.newTab")}</Button></AreaEmpty>,
     floating: (item) => <span className="truncate">{label(item.id)}</span>,

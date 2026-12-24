@@ -652,11 +652,13 @@ enum Started {
 }
 
 /// What a queued start's answer is for the queue: a busy line is waited
-/// out with `wait` (off the runtime's lock), never the job's failure; a line
-/// a panicked start poisoned refuses every start, so its answer stands.
-fn after_start(result: Result<Value, String>, wait: impl FnOnce() -> bool) -> Started {
+/// out with `wait` (off the runtime's lock), never the job's failure.
+fn after_start(result: Result<Value, String>, wait: impl FnOnce()) -> Started {
     match result {
-        Err(code) if code == SPAWN_BUSY && wait() => Started::LineFreed,
+        Err(code) if code == SPAWN_BUSY => {
+            wait();
+            Started::LineFreed
+        }
         answer => Started::Answered(answer),
     }
 }
@@ -2696,36 +2698,31 @@ pub(super) mod tests {
         behind_a_start(&mut runtime, "b");
         admit(&mut runtime, "c").expect("queued");
         assert_eq!(runtime.desk.launched, ["intent-b"]);
-        let busy = after_start(Err(SPAWN_BUSY.into()), || true);
+        let busy = after_start(Err(SPAWN_BUSY.into()), || ());
         assert!(runtime.desk_queued_answered("intent-b", busy));
         assert_eq!(runtime.desk.launched, ["intent-b", "intent-b"]);
         assert_eq!(card(&runtime, "b").state, DeskJobState::Starting);
         assert_eq!(card(&runtime, "c").queue_position, Some(1));
     }
 
-    /// A busy start line is waited out and the job asked again; a line a
-    /// panicked start poisoned, or any other refusal, is the start's answer.
+    /// A busy start line is waited out and the job asked again; any other
+    /// refusal is the start's answer.
     #[test]
     fn a_busy_line_is_waited_out_and_any_other_answer_stands() {
         assert_eq!(
-            after_start(Err(SPAWN_BUSY.into()), || true),
+            after_start(Err(SPAWN_BUSY.into()), || ()),
             Started::LineFreed
-        );
-        assert_eq!(
-            after_start(Err(SPAWN_BUSY.into()), || false),
-            Started::Answered(Err(SPAWN_BUSY.into()))
         );
         let waited = std::cell::Cell::new(false);
         assert_eq!(
             after_start(Err("branch_in_use".into()), || {
                 waited.set(true);
-                true
             }),
             Started::Answered(Err("branch_in_use".into()))
         );
         assert!(!waited.get(), "only a busy line is waited for");
         assert_eq!(
-            after_start(Ok(json!({"id": "child"})), || true),
+            after_start(Ok(json!({"id": "child"})), || ()),
             Started::Answered(Ok(json!({"id": "child"})))
         );
     }
@@ -2927,6 +2924,10 @@ pub(super) mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         runtime.compose_desk();
         // Each chip as the window reads it: its row's mark now.
@@ -3007,6 +3008,10 @@ pub(super) mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         runtime.compose_desk_jobs();
 
@@ -3574,6 +3579,10 @@ pub(super) mod tests {
             missions: Vec::new(),
             automations: Vec::new(),
             files: Vec::new(),
+            automation_drafts: Vec::new(),
+            told_threads: Vec::new(),
+            changed_automations: Vec::new(),
+            bot: None,
         });
         runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
         runtime.refresh_desk_jobs();

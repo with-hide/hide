@@ -2,8 +2,10 @@
 //! D-53): one mode for the window, kept in `workspace-views.json` with its
 //! divider's ratio (`PairMode`). While it is on, the pane the operator is on
 //! is drawn on the left: beside its tab's desk, with the View its agent
-//! opened in front (the View named, else its unseen View, else its last
-//! View, B17, B18) and the rest of its Views behind it, or alone at the
+//! opened in front (the View named, else the one of its Views the operator
+//! last had in front, else its newest, operator decision 2026-12-19,
+//! replacing B17, B18 and D-49's unseen first) and the rest of its Views
+//! behind it, or alone at the
 //! body's full width while its agent has no View to show (a shell, an agent
 //! that opened none), and beside the desk once its agent opens one (D-53). Going to another pane by any way (a
 //! pane chord, the sidebar, a tab switch) takes the mode with it
@@ -874,9 +876,12 @@ impl Runtime {
     /// What pair view shows beside `pane` (B17, B19, D-49, D-54): of the
     /// Views its agent opened, those the operator opened from its terminal's
     /// links, and the record cards of its session the operator put on a
-    /// desk, the newest the operator has not looked at, else the newest; none for a pane with nothing to show, such as a shell or an
-    /// agent that opened nothing, which is drawn alone (D-53). No card is
-    /// opened for it.
+    /// desk, the one the operator last had in front, else the newest, so
+    /// entering, coming back to the pane and leaving and entering again all
+    /// show what the operator was looking at, as ⌘E's fold does (operator
+    /// decision 2026-12-19, replacing D-49's unseen first); none for a pane
+    /// with nothing to show, such as a shell or an agent that opened
+    /// nothing, which is drawn alone (D-53). No card is opened for it.
     fn pair_content(&self, key: &WorkspaceKey, pane: &str, reads: &PairReads) -> Option<String> {
         let scope = self.session_scope_of_pane(pane);
         let own: Vec<&crate::view_layout::Display> =
@@ -896,9 +901,7 @@ impl Runtime {
                 })
                 .collect();
         own.iter()
-            .filter(|display| display.unseen.is_some())
-            .max_by_key(|display| display.opened_stamp)
-            .or_else(|| own.iter().max_by_key(|display| display.opened_stamp))
+            .max_by_key(|display| (display.last_focused_unix_ms, display.opened_stamp))
             .map(|display| display.id.clone())
     }
 

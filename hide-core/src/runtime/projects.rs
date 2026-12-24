@@ -1,6 +1,8 @@
 use super::worktree_command::{RemovalConsent, RemovalRefused, RemovalStart};
 use super::*;
 use crate::model::GithubReadOutcome;
+use crate::recover::lock;
+use crate::worktree_cleanup::{CleanupOutcome, DiskCleanupPhase};
 
 /// How old a good answer must be before the operator looking at its project
 /// asks for another (`read_when_looked_at`): a burst of window focuses inside
@@ -548,6 +550,11 @@ impl Runtime {
                     .get(path)
                     .copied()
                     .unwrap_or(0),
+                turn_ends: self
+                    .worktree_turn_ends
+                    .get(path)
+                    .cloned()
+                    .unwrap_or_default(),
                 base_override: crate::project_settings::base_choice(
                     &self.snapshot.ui_state.project_settings,
                     &self.snapshot.ui_state.project_base_branches,
@@ -872,15 +879,15 @@ impl Runtime {
         }
         // What was removed is news for the catalog and the sizes once the run
         // has finished, not on every progress step.
-        let removed = answer.phase == "complete"
+        let removed = answer.phase == DiskCleanupPhase::Complete
             && (answer
                 .rows
                 .iter()
-                .any(|row| row.result.as_deref() == Some("removed"))
+                .any(|row| row.result == Some(CleanupOutcome::Removed))
                 || answer
                     .cell_results
                     .iter()
-                    .any(|cell| cell.outcome == "removed"));
+                    .any(|cell| cell.outcome == CleanupOutcome::Removed));
         let node = self.cleanup_node(&answer.workspace_id);
         let proved = self.keep_review_merge_proofs(node.as_deref(), &answer);
         self.cleanup = Some(answer);
@@ -973,10 +980,12 @@ impl Runtime {
 
     pub(super) fn review_cleanup(&mut self, workspace_id: &str) -> bool {
         if self.cleanup_worker.is_some()
-            || self
-                .cleanup
-                .as_ref()
-                .is_some_and(|r| matches!(r.phase.as_str(), "loading" | "removing"))
+            || self.cleanup.as_ref().is_some_and(|r| {
+                matches!(
+                    r.phase,
+                    DiskCleanupPhase::Loading | DiskCleanupPhase::Removing
+                )
+            })
         {
             return false;
         }
@@ -993,7 +1002,7 @@ impl Runtime {
             id: self.next_cleanup_id,
             workspace_id: workspace_id.to_owned(),
             repository_root: input.repository_root.clone(),
-            phase: "loading".into(),
+            phase: DiskCleanupPhase::Loading,
             ..Default::default()
         };
         self.cleanup = Some(review.clone());
@@ -1008,7 +1017,7 @@ impl Runtime {
             self.cleanup_worker = Some(review.id);
         }
         if let Err(message) = started {
-            review.phase = "failed".into();
+            review.phase = DiskCleanupPhase::Failed;
             review.usage_error = Some(message.clone());
             review.message = Some(message);
             self.cleanup = Some(review);
@@ -1026,7 +1035,10 @@ impl Runtime {
             return false;
         }
         let Some(review) = self.cleanup.clone().filter(|r| {
-            r.id == payload.id && r.phase == "review" && r.usage_error.is_none() && r.usage_ready
+            r.id == payload.id
+                && r.phase == DiskCleanupPhase::Review
+                && r.usage_error.is_none()
+                && r.usage_ready
         }) else {
             return false;
         };
@@ -1074,7 +1086,7 @@ impl Runtime {
         let Some((node, input)) = self.cleanup_input(&review.workspace_id) else {
             return false;
         };
-        self.cleanup.as_mut().unwrap().phase = "removing".into();
+        self.cleanup.as_mut().unwrap().phase = DiskCleanupPhase::Removing;
         let started = self
             .cleanup_place(node.as_deref(), &review.repository_root)
             .and_then(|place| {
@@ -1085,7 +1097,7 @@ impl Runtime {
         }
         if let Err(message) = started {
             let active = self.cleanup.as_mut().unwrap();
-            active.phase = "failed".into();
+            active.phase = DiskCleanupPhase::Failed;
             active.message = Some(message);
         }
         self.publish_cleanup(node.as_deref());
@@ -2359,21 +2371,26 @@ impl Runtime {
                     payload,
                 )));
             }
-            match device.as_deref() {
-                Some(device) => {
-                    self.request_device_worktrees(device, true);
-                }
-                None => self.refresh_worktrees(),
-            }
+            self.reread_worktrees_on(device.as_deref());
             return Err(RemovalRefused::new(
                 "worktree.remove_unknown",
                 format!("Worktree is no longer listed: {}", payload.checkout_path),
             ));
         };
-        if let Some(consent) = consent {
-            consent(&worktree, &mut payload)?;
+        let judged = consent
+            .map_or(Ok(()), |consent| consent(&worktree, &mut payload))
+            .and_then(|()| Self::worktree_removal_allowed(&worktree, &payload));
+        if let Err(refused) = judged {
+            // What the folder would lose is what the row last read there, and
+            // a file deleted since moves no Git file: the retry is judged on
+            // a new read.
+            if worktree.deletion_gate.discard.is_some()
+                || worktree.ignored_scan_unavailable.is_some()
+            {
+                self.reread_worktrees_on(device.as_deref());
+            }
+            return Err(refused);
         }
-        Self::worktree_removal_allowed(&worktree, &payload)?;
         if let Some(device) = device.as_deref() {
             self.device_worktree_target(device)
                 .map_err(Self::device_unavailable)?;
@@ -2387,6 +2404,17 @@ impl Runtime {
         );
         self.start_worktree_preflight(id, device, payload.close_descendant_pane_ids);
         Ok(RemovalStart::Started(id))
+    }
+
+    /// Has every worktree of `device`, or of this machine for none, measured
+    /// again after a removal there was refused.
+    fn reread_worktrees_on(&mut self, device: Option<&str>) {
+        match device {
+            Some(device) => {
+                self.request_device_worktrees(device, true);
+            }
+            None => self.refresh_worktrees(),
+        }
     }
 
     fn device_unavailable(message: String) -> RemovalRefused {
@@ -2557,12 +2585,7 @@ impl Runtime {
             removal.phase = "failed".to_owned();
             removal.notice = Some(failure.notice);
             let device = removal.device_id.clone();
-            match device.as_deref() {
-                Some(device) => {
-                    self.request_device_worktrees(device, true);
-                }
-                None => self.refresh_worktrees(),
-            };
+            self.reread_worktrees_on(device.as_deref());
             return true;
         }
         removal.phase = "closing".to_owned();
@@ -3339,6 +3362,7 @@ impl Runtime {
         self.forget_recent_checkouts(|held| checkout_ids.contains(&held.checkout_id));
         if let Some(path) = local_path {
             self.worktree_project_generations.remove(&path);
+            self.worktree_turn_ends.remove(&path);
         }
         if let Some(device) = device {
             self.refresh_device_catalog(&device);
@@ -5743,11 +5767,9 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => {
-                        guard.ingest_row_registration(registration, generation, answer)
-                    }
-                    Err(_) => return,
+                let changed = {
+                    let mut guard = lock(&runtime);
+                    guard.ingest_row_registration(registration, generation, answer)
                 };
                 drop(runtime);
                 if changed {

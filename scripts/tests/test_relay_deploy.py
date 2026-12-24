@@ -477,9 +477,19 @@ class DeviceRelayBundle(unittest.TestCase):
     def test_only_categorical_alerts_leave_the_machine(self):
         collector = (BUNDLE / "fluent-bit.conf").read_text()
         allowed = set(re.search(r"Regex event \^\((.*)\)\$", collector)[1].split("|"))
-        self.assertEqual(allowed, {"cap_exceeded", "server_failed", "collector_canary", "device_relay_budget_warning",
-                                   "device_relay_stopped", "device_relay_meter_failed"})
+        self.assertEqual(allowed, {"cap_exceeded", "server_failed", "collector_canary", "forwarded_bytes",
+                                   "device_relay_budget_warning", "device_relay_stopped", "device_relay_meter_failed"})
+        self.assertEqual(re.findall(r"Allowlist_Key (\S+)", collector), ["event", "cap", "size"])
         self.assertIn("Systemd_Filter _SYSTEMD_UNIT=hide-iroh-relay-meter.service", collector)
+
+    def test_a_cap_leaves_only_under_one_of_the_relays_own_names(self):
+        collector = (BUNDLE / "fluent-bit.conf").read_text()
+        kept = re.search(r"Condition Key_value_does_not_match cap \^\((.*)\)\$\n    Remove cap\n", collector)[1]
+        names = re.search(r"pub enum Cap \{(.*?)\n\}", (ROOT / "hide-relay/src/event.rs").read_text(), re.S)[1]
+        self.assertEqual(sorted(kept.split("|")),
+                         sorted(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+                                for name in re.findall(r"(?m)^    (\w+),$", names)))
+        self.assertIn("Condition Key_value_does_not_equal event forwarded_bytes\n    Remove size\n", collector)
 
     def test_clients_include_the_published_relay_and_proxy_security_fixes(self):
         # GHSA-rqw2-29g8-jwxw fixes the ping queue in 1.4.2; GHSA-9v2v-w4v3-3qqq

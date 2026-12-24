@@ -10,6 +10,8 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
         attachments: Vec::new(),
         author: Default::default(),
         intent: None,
+        spoken: false,
+        call: None,
     }
 }
 
@@ -68,6 +70,10 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         missions: Vec::new(),
         automations: Vec::new(),
         files: Vec::new(),
+        automation_drafts: Vec::new(),
+        told_threads: Vec::new(),
+        changed_automations: Vec::new(),
+        bot: None,
     }
 }
 
@@ -84,6 +90,10 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         intent: None,
         hotkey: None,
         turn: None,
+        spoken: false,
+        call: None,
+        placed: false,
+        handing: false,
     }
 }
 
@@ -137,7 +147,14 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
 
 fn start(threads: &Path, file: &Path) -> (ThreadsRestored, Stored) {
     let mut stored = super::super::DeskStore::new(file.to_owned()).restore();
-    let restored = restore(threads, file, &backup_of(file), &mut stored, None);
+    let restored = restore(
+        threads,
+        file,
+        &backup_of(file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     (restored, stored)
 }
 
@@ -425,7 +442,14 @@ fn a_new_folder_with_no_conversation_is_empty_and_writes_nothing() {
     let threads = root.path().join("desk/threads");
     let file = root.path().join("desk/desk.json");
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     assert_eq!(restored.index, ThreadIndex::default());
     assert!(!threads.exists() && !file.exists());
 }
@@ -552,6 +576,9 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
         conversation: Conversation::default(),
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
+        turn: None,
+        given: Default::default(),
     });
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
@@ -580,6 +607,9 @@ fn a_reply_preview_keeps_its_time_after_a_newer_operator_message() {
         },
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
+        turn: None,
+        given: Default::default(),
     };
     line.last_at_ms = 1;
     line.summarize(&body);
@@ -621,6 +651,9 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         conversation,
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
+        turn: None,
+        given: Default::default(),
     });
     assert_eq!(
         line.preview,
@@ -645,6 +678,9 @@ fn a_reply_opening_with_a_code_fence_previews_the_words_past_it() {
         },
         queued: Vec::new(),
         settled_ask: 0,
+        heard: Vec::new(),
+        turn: None,
+        given: Default::default(),
     });
     assert_eq!(
         line.preview,
@@ -681,6 +717,9 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         }),
         replaced,
         screen: None,
+        bot: None,
+        lost: None,
+        no_result: false,
     };
     let line_asking = |asked: Option<u64>| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
@@ -707,6 +746,9 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             conversation,
             queued: Vec::new(),
             settled_ask,
+            heard: Vec::new(),
+            turn: None,
+            given: Default::default(),
         }
     };
     // Thread 1's index and body as a stop left them, read at a start.
@@ -727,7 +769,14 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         )
         .unwrap();
         let mut stored = Stored::default();
-        let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+        let restored = restore(
+            &threads,
+            &file,
+            &backup_of(&file),
+            &mut stored,
+            None,
+            &mut LeftRooms::default(),
+        );
         let line = restored.index.lines[0].clone();
         let body = restored.bodies.get(&1).cloned();
         (line, body, restored.rebuilt)
@@ -798,7 +847,14 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     let _ = started(Some(3), Vec::new(), 0);
     std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 1)).unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     assert_eq!(
         restored.index.lines[0].ask.as_ref().map(|ask| ask.item),
         Some(3)
@@ -807,6 +863,169 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
     assert_eq!(waiting(&body), [3]);
     assert!(body.conversation.next_id() > 3);
     assert_eq!(restored.rebuilt, [1]);
+}
+
+/// A question belongs to the automation whose run the thread worked for as it
+/// was asked, though the thread works for another's since; a call to the one
+/// it names, and one asked before any run or by Hide about lost work to none
+/// (with-hide/hide#4436).
+#[test]
+fn a_question_belongs_to_the_automation_whose_run_asked_it() {
+    let ask = |item: u64| ThreadAsk {
+        item,
+        at_ms: item,
+        question: format!("Question {item}?"),
+        choices: Vec::new(),
+        session: None,
+        screen: None,
+        screen_host: None,
+        call: None,
+        by: None,
+        lost: None,
+        automation: None,
+    };
+    let works_for = |automation: &str, item: u64| {
+        Some(ThreadRun {
+            automation: automation.into(),
+            item,
+            ended: None,
+        })
+    };
+    let mut line = ThreadLine::new(1, None, "watch", &[]);
+    line.hold_ask(ask(1));
+    line.run = works_for("a", 2);
+    line.hold_ask(ThreadAsk {
+        lost: Some(crate::model::DeskLostWork { at_unix_ms: 3 }),
+        ..ask(3)
+    });
+    line.hold_ask(ask(4));
+    line.run = works_for("b", 5);
+    line.hold_ask(ThreadAsk {
+        call: Some("c".into()),
+        ..ask(6)
+    });
+    let of = |id: &str| line.open_ask_of(id).map(|ask| ask.item);
+    assert_eq!((of("a"), of("b"), of("c")), (Some(4), None, Some(6)));
+    assert_eq!(line.open_ask().map(|ask| ask.item), Some(1));
+}
+
+/// The main conversation's several questions: each settles by its own card,
+/// so whatever a stop cut of a newer one leaves an older waiting, and a body
+/// that went gets every card back.
+#[test]
+fn each_of_several_questions_settles_by_its_own_card() {
+    use crate::model::DeskAskAnswer;
+    let card = |item: u64, answered: bool| DeskItem::Ask {
+        id: item,
+        question: format!("Question {item}?"),
+        choices: Vec::new(),
+        session: None,
+        at_ms: item,
+        answer: answered.then(|| DeskAskAnswer {
+            choice: None,
+            text: "yes".into(),
+            at_ms: 20,
+            message: 20,
+            author: Default::default(),
+        }),
+        replaced: false,
+        screen: None,
+        bot: None,
+        lost: None,
+        no_result: false,
+    };
+    let asking = |items: &[u64]| {
+        let mut line = ThreadLine::new(1, None, "talk", &[]);
+        for item in items {
+            line.hold_ask(ThreadAsk::of(&card(*item, false)).unwrap());
+        }
+        line
+    };
+    let body_of = |items: Vec<DeskItem>| {
+        let mut body = ThreadBody::centre(&asking(&[]));
+        for item in items {
+            body.conversation.keep(item);
+        }
+        body
+    };
+    let waits = |line: &ThreadLine, body: &ThreadBody| {
+        let cards: Vec<u64> = body
+            .conversation
+            .items
+            .iter()
+            .filter(|item| item.waits_for_answer())
+            .map(DeskItem::id)
+            .collect();
+        let asks: Vec<u64> = line.waiting_asks().map(|ask| ask.item).collect();
+        assert_eq!(asks, cards, "the line and the cards agree");
+        asks
+    };
+
+    // Both files whole: nothing changes.
+    let mut line = asking(&[3, 5, 9]);
+    let mut body = body_of(vec![card(3, false), card(5, false), card(9, false)]);
+    assert!(!line.settle_ask(&mut body));
+    assert_eq!(waits(&line, &body), [3, 5, 9]);
+
+    // The newest or a middle one answered, the index not written since.
+    for gone in [9, 5] {
+        let mut line = asking(&[3, 5, 9]);
+        let cards = [3, 5, 9].map(|item| card(item, item == gone));
+        let mut body = body_of(cards.to_vec());
+        assert!(line.settle_ask(&mut body));
+        let left: Vec<u64> = [3, 5, 9].into_iter().filter(|one| *one != gone).collect();
+        assert_eq!(waits(&line, &body), left);
+    }
+
+    // The newest answered, both files written, then the body gone: the
+    // number it was settled by passes no question that still waits.
+    let mut line = asking(&[3, 5, 9]);
+    let mut kept = body_of(vec![card(3, false), card(5, false), card(9, false)]);
+    line.take_ask(&mut kept, 9).unwrap();
+    let mut body = body_of(Vec::new());
+    body.settled_ask = kept.settled_ask;
+    assert!(line.settle_ask(&mut body));
+    assert_eq!(waits(&line, &body), [3, 5]);
+    // Then the older two: an index that still holds one lets it go.
+    let stale = line.clone();
+    line.take_ask(&mut kept, 3).unwrap();
+    line.take_ask(&mut kept, 5).unwrap();
+    assert!(line.ask.is_none() && line.earlier_asks.is_empty());
+    let mut line = stale;
+    let mut body = body_of(Vec::new());
+    body.settled_ask = kept.settled_ask;
+    assert!(line.settle_ask(&mut body));
+    assert!(waits(&line, &body).is_empty());
+
+    // The body gone with every question: each card is made again.
+    let mut line = asking(&[3, 5, 9]);
+    let body = ThreadBody::lost(&mut line);
+    assert_eq!(waits(&line, &body), [3, 5, 9]);
+    assert!(body.conversation.next_id >= 9);
+
+    // An ask cut before its index was never told to its agent.
+    let mut line = asking(&[3]);
+    let mut body = body_of(vec![card(3, false), card(5, false)]);
+    assert!(line.settle_ask(&mut body));
+    assert_eq!(waits(&line, &body), [3]);
+}
+
+/// A line an older Hide wrote holds one question, which reads as it is and
+/// is written the same again.
+#[test]
+fn a_line_with_one_question_reads_and_writes_as_before() {
+    let mut line = ThreadLine::new(1, None, "talk", &[]);
+    line.ask = Some(
+        serde_json::from_value(
+            serde_json::json!({"item": 3, "at_ms": 7, "question": "Which day?"}),
+        )
+        .unwrap(),
+    );
+    let written = serde_json::to_value(&line).unwrap();
+    assert!(written.get("earlier_asks").is_none());
+    let read: ThreadLine = serde_json::from_value(written).unwrap();
+    assert_eq!(read, line);
+    assert_eq!(read.waiting_asks().count(), 1);
 }
 
 /// A thread's file as this build writes it, its line naming `bot`.
@@ -849,7 +1068,14 @@ fn an_index_an_older_hide_wrote_gets_each_made_bot_s_line_back_from_its_file() {
     let mut stored = Stored::default();
 
     // The first bot was made when thread 2 was next.
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, Some(2));
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        Some(2),
+        &mut LeftRooms::default(),
+    );
     let bots: Vec<(u64, Option<&str>)> = restored
         .index
         .lines
@@ -865,7 +1091,14 @@ fn an_index_an_older_hide_wrote_gets_each_made_bot_s_line_back_from_its_file() {
     // Before any bot was made, every line is Hide's and no file is asked.
     std::fs::remove_file(hide_kit::layout::desk_thread_file(&threads, 2)).unwrap();
     std::fs::write(hide_kit::layout::desk_threads_index(&threads), OLDER_INDEX).unwrap();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     assert!(restored.index.lines.iter().all(|line| line.bot.is_none()));
     assert!(restored.marked);
 }
@@ -1100,7 +1333,14 @@ fn an_older_index_s_session_projects_become_the_line_s_record_once() {
     )
     .unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     let line = &restored.index.lines[0];
     assert_eq!(
         line.projects,
@@ -1144,7 +1384,14 @@ fn an_older_line_with_a_project_on_each_of_its_most_sessions_folds_every_one() {
     std::fs::create_dir_all(&threads).unwrap();
     std::fs::write(hide_kit::layout::desk_threads_index(&threads), index).unwrap();
     let mut stored = Stored::default();
-    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut stored,
+        None,
+        &mut LeftRooms::default(),
+    );
     let line = &restored.index.lines[0];
     assert_eq!(line.projects.len(), MAX_SPAWNED);
     assert_eq!(
@@ -1497,6 +1744,9 @@ fn an_open_question_stays_answerable_in_place_across_parts_and_a_restart() {
         answer: None,
         replaced: false,
         screen: None,
+        bot: None,
+        lost: None,
+        no_result: false,
     });
     for id in 3..=599 {
         body.conversation.push(user(id, "next", id));
@@ -1768,6 +2018,9 @@ fn a_stale_index_cannot_restore_a_replaced_question_already_in_a_part() {
         answer: None,
         replaced: true,
         screen: None,
+        bot: None,
+        lost: None,
+        no_result: false,
     };
     line.ask = ThreadAsk::of(&card);
     body.conversation.keep(card);
@@ -2060,4 +2313,372 @@ fn a_single_long_reply_cannot_block_the_next_update_or_join_unrelated_quotes() {
         ]}))
     });
     assert!(spliced.is_err());
+}
+
+/// PRD bot-to-bot-talk 5 (옛 Hide가 새 스레드 파일을 읽음): a line an older
+/// Hide wrote names no lead, guest, host or talk, so it is its room bot's
+/// thread, run by that bot's seat, with no talk; and a line with none of
+/// them writes none of their keys, so the bytes an older Hide reads of every
+/// thread no bot called in stay the ones it wrote.
+#[test]
+fn an_older_line_is_its_room_bot_s_thread_and_a_plain_line_writes_no_talk() {
+    let read: ThreadIndex = decode(OLDER_INDEX.as_bytes()).unwrap();
+    for line in &read.lines {
+        assert_eq!(line.lead, None);
+        assert_eq!(line.guest, None);
+        assert_eq!(line.host, None);
+        assert_eq!(line.talk, None);
+        assert!(line.away.is_empty() && line.asked.is_none());
+        assert_eq!(line.seat_bot(), line.bot.as_deref());
+        assert!(!line.is_guest_seat());
+    }
+    let mut plain = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    plain.number = 1;
+    plain.bot = Some("b1".into());
+    let text = serde_json::to_string(&plain).unwrap();
+    for key in [
+        "\"lead\"",
+        "\"guest\"",
+        "\"host\"",
+        "\"talk\"",
+        "\"away\"",
+        "\"asked\"",
+    ] {
+        assert!(!text.contains(key), "{key} in {text}");
+    }
+}
+
+/// PRD bot-other-device 4 (옛 형식): a thread with a bot of another device and
+/// the hidden seat of one, each across its file; and what a Hide from before
+/// them reads of both: a lead that is no bot of its own machine, which it
+/// shows as the room's, a guest with no seat here, and a seat of no thread it
+/// has, which it lists nowhere.
+#[test]
+fn a_thread_with_a_bot_of_another_device_is_kept_and_an_older_hide_reads_past_it() {
+    use super::away::{
+        AskedEnd, AskedSaid, AskedSeat, AwayBot, AwaySaid, AwaySeat, ELSEWHERE, away_id,
+    };
+    let mut line = ThreadLine::new(1, None, "글", &[]);
+    line.number = 7;
+    line.lead = Some(away_id("mini", "b1"));
+    line.away = vec![
+        AwayBot {
+            id: away_id("mini", "b1"),
+            device: "맥미니".into(),
+            name: "빌드".into(),
+            look: None,
+            seat: Some(AwaySeat {
+                key: "a1".repeat(32),
+                seat: "7.1".into(),
+                read: 2,
+                handed: 1,
+                said: vec![AwaySaid {
+                    id: "7.1/2".into(),
+                    item: 2,
+                    since: 0,
+                    taken: true,
+                    called: false,
+                    lost: Some(crate::model::DeskLostWork { at_unix_ms: 12 }),
+                }],
+                state: Some(hide_peer_protocol::bots::SeatState::Thinking),
+                agent: Some("claude".into()),
+                model: Some("Sonnet 5.5".into()),
+                effort: None,
+                cards: vec![super::away::AwayCard {
+                    id: "5.12".into(),
+                    item: 6,
+                    since_ms: 12,
+                    answer: Some((
+                        "7.1/answer/6".into(),
+                        hide_peer_protocol::bots::Answer {
+                            to: "5.12".into(),
+                            option: Some("allow".into()),
+                            text: None,
+                        },
+                    )),
+                }],
+                stop: None,
+                told: None,
+            }),
+        },
+        AwayBot {
+            id: away_id("pc", "b1"),
+            device: "PC".into(),
+            name: "시험".into(),
+            look: None,
+            seat: None,
+        },
+    ];
+    assert_eq!(written(line.clone()), line);
+
+    let mut seat = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+    seat.number = 8;
+    seat.host = Some(ELSEWHERE);
+    seat.asked = Some(AskedSeat {
+        key: "b2".repeat(32),
+        seat: "151.1".into(),
+        thread: 151,
+        said: vec![
+            AskedSaid {
+                id: "151.1/1".into(),
+                item: 1,
+                end: Some(AskedEnd::Told),
+            },
+            AskedSaid {
+                id: "151.1/3".into(),
+                item: 3,
+                end: Some(AskedEnd::Reply {
+                    id: "151.1/3/end".into(),
+                    item: Some(4),
+                    reason: None,
+                    cut: false,
+                }),
+            },
+        ],
+        stopped: Some("151.1/stop/1".into()),
+        behind: true,
+    });
+    assert_eq!(written(seat.clone()), seat);
+    assert!(!seat.listed() && seat.host_here().is_none());
+
+    /// The fields a Hide from before bots of other devices reads a line by.
+    #[derive(serde::Deserialize)]
+    struct Earlier {
+        lead: Option<String>,
+        host: Option<u64>,
+        agent: Option<AdapterId>,
+    }
+    let earlier =
+        |line: &ThreadLine| serde_json::from_value::<Earlier>(serde_json::to_value(line).unwrap());
+    let read = earlier(&line).unwrap();
+    let own = crate::desk::bots::BotList::of(&crate::desk::Stored::default());
+    assert!(
+        own.get(read.lead.as_deref().unwrap()).is_none(),
+        "it names no bot of the reader's own"
+    );
+    assert_eq!(read.agent, None);
+    assert!(earlier(&seat).unwrap().host.is_some(), "on no list there");
+}
+
+/// PRD bot-to-bot-talk 5 (재시작, 업데이트 중): a thread's lead, its guest's
+/// seat, the guest line's host and its talk with the count it used are on
+/// its index line, so a restart reads them back as they were, and the same
+/// call retried after it answers the call it made and counts nothing more.
+#[test]
+fn a_talk_and_its_bots_are_kept_across_the_index_and_a_retry_after_counts_once() {
+    use super::talk::{Called, TalkStart, ThreadGuest, ThreadTalk};
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    line.number = 7;
+    line.lead = Some("b2".into());
+    line.guest = Some(ThreadGuest {
+        bot: "b3".into(),
+        line: 8,
+        read: 4,
+        owed: vec![5],
+    });
+    let mut talk = ThreadTalk::new(
+        TalkStart::Message {
+            thread: 1,
+            item: 12,
+        },
+        6,
+    );
+    talk.expect = Some("공지 문구 한 줄".into());
+    assert_eq!(talk.call("hide", "b2", "open-1"), Ok(Called::New(1)));
+    talk.placed("hide", "open-1", 2);
+    assert_eq!(talk.call("b2", "hide", "ask-hide"), Ok(Called::New(2)));
+    line.talk = Some(talk);
+    let mut read = written(line.clone());
+    assert_eq!(read, line);
+    assert_eq!(read.seat_bot(), Some("b2"));
+    let talk = read.talk.as_mut().unwrap();
+    assert_eq!((talk.used, talk.left()), (2, 4));
+    let Ok(Called::Again(again)) = talk.call("hide", "b2", "open-1") else {
+        panic!("the call retried after a restart is the first one");
+    };
+    assert_eq!((again.n, again.item), (1, Some(2)));
+    assert_eq!(talk.used, 2);
+    let mut seat = ThreadLine::new(1, Some(AdapterId::CODEX), "", &[]);
+    seat.number = 8;
+    seat.host = Some(7);
+    let seat = written(seat);
+    assert!(seat.is_guest_seat());
+    assert_eq!(seat.host, Some(7));
+}
+
+/// A thread with a bot of another device keeps that device's id and the key
+/// of its connection, the hidden seat it asked for keeps the calling one's,
+/// and `desk.json` keeps the bots each told and the seats to let go: written
+/// by this build over every folder a release wrote, a second start changes
+/// none of it and the loaders read it back (docs/TESTING.md, Upgrading a
+/// released state folder). No release writes them yet.
+#[test]
+fn a_bot_of_another_device_over_a_released_state_folder_is_the_same_at_the_next_start() {
+    use super::away::{AskedSeat, AwayBot, AwaySeat, ELSEWHERE, away_id};
+    use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+    use crate::runtime::{PeerBots, SeatGone};
+    let key = "a1".repeat(32);
+    let device = "de510000000000000000000000000002";
+    let folders = fixtures();
+    assert!(!folders.is_empty(), "no released state folder was found");
+    for folder in folders {
+        let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+        let state = started(&folder);
+        let desk = hide_kit::layout::desk_store(state.path());
+        let threads = hide_kit::layout::desk_threads_dir(state.path());
+        hide_platform::fs::private::create_dir_all(&threads).unwrap();
+
+        let mut stored = crate::desk::DeskStore::new(desk.clone()).restore();
+        stored.peer_bots = vec![PeerBots {
+            key: key.clone(),
+            bots: vec![hide_peer_protocol::bots::Bot {
+                id: "b1".into(),
+                name: "빌드".into(),
+                look: None,
+                role: Some("밤마다 빌드해요.".into()),
+            }],
+        }];
+        stored.seats_gone = vec![SeatGone {
+            key: key.clone(),
+            seat: "3.1".into(),
+        }];
+        hide_platform::fs::atomic::write_file(
+            &desk,
+            &crate::desk::encode(&stored).unwrap(),
+            hide_platform::fs::Access::Private,
+        )
+        .unwrap();
+
+        let path = hide_kit::layout::desk_threads_index(&threads);
+        let mut index: ThreadIndex = match std::fs::read(&path) {
+            Ok(bytes) => decode(&bytes).unwrap(),
+            Err(_) => ThreadIndex::default(),
+        };
+        let mut thread = ThreadLine::new(1, None, "글", &[]);
+        thread.number = index.next_number;
+        thread.lead = Some(away_id(device, "b1"));
+        thread.away = vec![AwayBot {
+            id: away_id(device, "b1"),
+            device: "맥미니".into(),
+            name: "빌드".into(),
+            look: None,
+            seat: Some(AwaySeat {
+                key: key.clone(),
+                seat: "7.1".into(),
+                read: 0,
+                handed: 0,
+                said: Vec::new(),
+                state: None,
+                agent: None,
+                model: None,
+                effort: None,
+                cards: Vec::new(),
+                stop: None,
+                told: None,
+            }),
+        }];
+        let mut seat = ThreadLine::new(1, Some(AdapterId::CLAUDE), "", &[]);
+        seat.number = index.next_number + 1;
+        seat.host = Some(ELSEWHERE);
+        seat.asked = Some(AskedSeat {
+            key: key.clone(),
+            seat: "151.1".into(),
+            thread: 151,
+            said: Vec::new(),
+            stopped: None,
+            behind: false,
+        });
+        let mut body = ThreadBody::lost(&mut thread);
+        body.hear("7.1/1", Some(4));
+        let file = hide_kit::layout::desk_thread_file(&threads, thread.number);
+        write(&file, &ThreadFile::Body(Box::new(body.clone()))).unwrap();
+        index.next_number += 2;
+        index.lines.extend([thread.clone(), seat.clone()]);
+        write(&path, &ThreadFile::index(index)).unwrap();
+
+        assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+        let read = crate::desk::DeskStore::new(desk).restore();
+        assert_eq!(read.peer_bots, stored.peer_bots, "{tag}");
+        assert_eq!(read.seats_gone, stored.seats_gone, "{tag}");
+        let read: ThreadIndex = decode(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(read.lines.contains(&thread), "{tag}: the thread");
+        assert!(read.lines.contains(&seat), "{tag}: the hidden seat");
+        let read = decode_body(&std::fs::read(&file).unwrap(), thread.number).unwrap();
+        assert_eq!(read.heard, body.heard, "{tag}");
+    }
+}
+
+/// The files of a turn under way, both ways: one an older Hide left names no
+/// mark and asks nothing, whatever it cut; and an older Hide reads past the
+/// mark, of a turn that runs, of one that was cut and of a field a later
+/// Hide adds to it, with the thread, its session and what waits in it.
+#[test]
+fn a_turn_s_mark_is_kept_and_an_older_file_and_an_older_hide_read_without_it() {
+    use super::turn::ThreadTurn;
+    let root = tempfile::tempdir().unwrap();
+    let dir = hide_kit::layout::desk_threads_dir(root.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "일", &[]);
+    line.number = 1;
+    line.session = Some("s1".into());
+    let mut body = ThreadBody::lost(&mut line);
+    body.conversation.items = serde_json::from_value(serde_json::json!([
+        {"kind": "user", "id": 1, "text": "일", "at_ms": 1, "mentions": []}
+    ]))
+    .unwrap();
+    let save = |line: &ThreadLine, body: &ThreadBody| {
+        let index = ThreadIndex {
+            next_number: 2,
+            migrated: None,
+            bots: true,
+            lines: vec![line.clone()],
+        };
+        write(
+            &hide_kit::layout::desk_threads_index(&dir),
+            &ThreadFile::index(index),
+        )
+        .unwrap();
+        write(
+            &hide_kit::layout::desk_thread_file(&dir, 1),
+            &ThreadFile::Body(Box::new(body.clone())),
+        )
+        .unwrap();
+    };
+    let start = || {
+        let restored = crate::desk::restore(root.path()).threads_restored;
+        assert_eq!(restored.unreadable, None);
+        let mut lines = restored.index.lines.into_iter();
+        lines.find(|line| line.number == 1).expect("the thread")
+    };
+    save(&line, &body);
+    assert_eq!(start().turn, None, "an older file asks nothing");
+
+    line.turn = Some(ThreadTurn {
+        message: Some(1),
+        from: 2,
+        ..ThreadTurn::default()
+    });
+    assert_eq!(written(line.clone()), line);
+    save(&line, &body);
+    let cut = start();
+    assert!(cut.cut_turn().is_some());
+
+    /// The fields a Hide from before the mark reads a line by.
+    #[derive(serde::Deserialize)]
+    struct Earlier {
+        number: u64,
+        session: Option<String>,
+        queued: u32,
+    }
+    for line in [&line, &cut] {
+        let mut value = serde_json::to_value(line).unwrap();
+        let read: Earlier = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            (read.number, read.session.as_deref(), read.queued),
+            (1, Some("s1"), 0)
+        );
+        value["turn"]["files"] = serde_json::json!(["later"]);
+        let read: ThreadLine = serde_json::from_value(value).unwrap();
+        assert_eq!(read.turn, line.turn);
+    }
 }

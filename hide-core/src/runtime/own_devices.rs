@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::model::DeviceRegistration;
+use crate::recover::lock;
 use hide_node_link::NodeLink;
 
 /// What a core whose devices run on its own engine needs to open one.
@@ -138,19 +139,17 @@ impl Runtime {
                 // An engine not installed is let go after the lock, where its
                 // last save is written, and so are the coordinators the
                 // install retired, whose end takes the lock.
-                let (changed, unused, retired) = match runtime.lock() {
-                    Ok(mut guard) => {
-                        let (mut changed, unused) =
-                            guard.install_own_device_engine(&device, generation, opened);
-                        if let (Some(mover), Some(seen)) = (mover, seen)
-                            && guard.device_link_current(&device, generation)
-                        {
-                            changed |=
-                                guard.install_device_herdr_import(&device, Arc::new(mover), seen);
-                        }
-                        (changed, unused, guard.take_retired_remote_syncs())
+                let (changed, unused, retired) = {
+                    let mut guard = lock(&runtime);
+                    let (mut changed, unused) =
+                        guard.install_own_device_engine(&device, generation, opened);
+                    if let (Some(mover), Some(seen)) = (mover, seen)
+                        && guard.device_link_current(&device, generation)
+                    {
+                        changed |=
+                            guard.install_device_herdr_import(&device, Arc::new(mover), seen);
                     }
-                    Err(_) => return,
+                    (changed, unused, guard.take_retired_remote_syncs())
                 };
                 drop(runtime);
                 drop(retired);
@@ -224,6 +223,9 @@ impl Runtime {
         if let Some(state) = self.agent_definitions.as_ref() {
             engine.set_agent_definitions(Arc::new(state.catalog.clone()));
         }
+        if self.kit_states.contains_key(device_id) {
+            engine.set_codex_daemon(self.codex_daemon(device_id));
+        }
         (changed, None)
     }
 
@@ -284,6 +286,21 @@ impl Runtime {
             device_id,
             Err(live::SessionFetchError::Unreachable(reason.to_owned())),
         ) | import_changed
+    }
+
+    /// The engine for `device_id` (this machine's own engine or a connected
+    /// device's engine), if one is open now.
+    pub(crate) fn engine_for_machine(
+        &self,
+        device_id: &str,
+    ) -> Option<crate::engine::SharedEngine> {
+        if device_id == self.node.as_str() {
+            self.live.as_ref().map(|live| Arc::clone(&live.engine))
+        } else {
+            self.remote_controls
+                .get(device_id)
+                .map(live::RemoteControlContext::engine)
+        }
     }
 
     /// This machine's engine and every device's on the core's own engine.

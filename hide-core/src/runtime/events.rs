@@ -453,7 +453,7 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
-/// Pin or Unpin on a session's row (with-hide/hide#3587).
+/// Pin or Unpin on a session's row (issue 3587).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SessionPinSetPayload {
@@ -497,6 +497,10 @@ pub(super) struct PhoneViewingPayload {
     /// The Hide Bot threads phones have open, by number.
     #[serde(default)]
     pub(super) threads: Vec<u64>,
+    /// A connected phone shows the agents' usage, so the core reads it as it
+    /// does for a window on screen (`usage_activity`).
+    #[serde(default)]
+    pub(super) usage: bool,
 }
 
 /// Every paired machine whose view of this one shows now, by its key, and
@@ -1848,41 +1852,6 @@ pub(super) struct LinkOpenSetPayload {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct TerminalScrollPayload {
-    pub(super) pane_id: String,
-    pub(super) direction: String,
-    pub(super) lines: u16,
-    #[serde(default)]
-    pub(super) column: Option<u16>,
-    #[serde(default)]
-    pub(super) row: Option<u16>,
-    #[serde(default)]
-    pub(super) modifiers: u8,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TerminalMousePayload {
-    pub(super) pane_id: String,
-    pub(super) action: hide_node_link::terminal::MouseAction,
-    #[serde(default)]
-    pub(super) button: Option<hide_node_link::terminal::MouseButton>,
-    pub(super) column: u16,
-    pub(super) row: u16,
-    #[serde(default)]
-    pub(super) modifiers: u8,
-    #[serde(default)]
-    pub(super) outside: Option<OutsideCell>,
-}
-
-/// The cell under the pointer when a held button dragged it past the pane's
-/// grid: a column or row below zero or past the last one.
-#[derive(Debug, Deserialize)]
-pub(super) struct OutsideCell {
-    pub(super) column: i32,
-    pub(super) row: i32,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct TerminalResizePayload {
     pub(super) pane_id: String,
     pub(super) cols: u16,
@@ -1980,6 +1949,8 @@ pub(super) enum Event {
     SidebarLensSet(super::detail::SidebarLensPayload),
     AddProjectFolderSet(super::add_project::AddProjectFolderPayload),
     TaskViewSet(super::detail::TaskViewPayload),
+    TaskPrOnlySet(super::detail::TaskPrOnlyPayload),
+    SidebarSectionsSet(super::detail::SidebarSectionsPayload),
     SidebarProjectSet(super::detail::SidebarProjectPayload),
     PracticeProgressSet(super::detail::PracticeProgressPayload),
     PracticeInviteClose,
@@ -2073,8 +2044,6 @@ pub(super) enum Event {
     DeviceSwitch(DeviceSwitchPayload),
     AiSettings(AiSettingsPayload),
     TerminalResize(TerminalResizePayload),
-    TerminalScroll(TerminalScrollPayload),
-    TerminalMouse(TerminalMousePayload),
     PaneFind(PaneFindPayload),
     PaneFindOpen(PaneFindOpenPayload),
     PaneTextScale(PaneTextScalePayload),
@@ -2325,6 +2294,10 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
             )
         }
         "task_view_set" => decode!(super::detail::TaskViewPayload, TaskViewSet),
+        "task_pr_only_set" => decode!(super::detail::TaskPrOnlyPayload, TaskPrOnlySet),
+        "sidebar_sections_set" => {
+            decode!(super::detail::SidebarSectionsPayload, SidebarSectionsSet)
+        }
         "sidebar_project_set" => decode!(super::detail::SidebarProjectPayload, SidebarProjectSet),
         "practice_progress_set" => {
             decode!(super::detail::PracticeProgressPayload, PracticeProgressSet)
@@ -2508,8 +2481,6 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         }
         "ai_settings" => decode!(AiSettingsPayload, AiSettings),
         "terminal_resize" => decode!(TerminalResizePayload, TerminalResize),
-        "terminal_scroll" => decode!(TerminalScrollPayload, TerminalScroll),
-        "terminal_mouse" => decode!(TerminalMousePayload, TerminalMouse),
         "pane_find" => decode!(PaneFindPayload, PaneFind),
         "pane_find_open" => decode!(PaneFindOpenPayload, PaneFindOpen),
         "pane_text_scale" => decode!(PaneTextScalePayload, PaneTextScale),
@@ -2908,6 +2879,14 @@ impl Runtime {
                     .navigator
                     .workspaces
                     .iter()
+                    .chain(
+                        self.snapshot
+                            .status
+                            .remote
+                            .iter()
+                            .filter_map(|status| status.session.as_ref())
+                            .flat_map(|session| session.workspaces.iter()),
+                    )
                     .flat_map(|workspace| workspace.checkouts.iter())
                     .flat_map(|checkout| checkout.tabs.iter())
                     .flat_map(|tab| tab.panes.iter())
@@ -2919,6 +2898,9 @@ impl Runtime {
                         false,
                     );
                     return true;
+                }
+                if self.failed_terminal_id(&pane_id).is_some() {
+                    return self.request_failed_pane_retry(&pane_id);
                 }
                 self.reconnect_terminal(&pane_id);
                 true
@@ -2964,7 +2946,17 @@ impl Runtime {
                 if attached {
                     self.session_thread_screen_attached();
                 }
-                false
+                // The window opens on an empty Hide while the state it lost
+                // is still there to put back.
+                let told = payload.attached && std::mem::take(&mut self.state_set_aside);
+                if told {
+                    self.set_error(
+                        "ui_state.set_aside",
+                        "The saved state was set aside; ui_state.unread names where",
+                        false,
+                    );
+                }
+                told
             }
             Event::GuestPanes(payload) => {
                 // A tap can read the flag before resume ends and collect a
@@ -2993,13 +2985,19 @@ impl Runtime {
                 let mut machines = payload.machines;
                 self.name_helper_devices(&mut machines);
                 let changed = self.snapshot.navigator.peers != machines;
+                let first = !self.core_machines_known();
+                // Told from here on: who is paired no longer is read below,
+                // from a first list that names no one too.
+                self.core_machines_told();
+                let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                 if changed {
-                    let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                     self.list_peer_work();
                     self.reconcile_peer_devices(&before);
                     self.feed_usage_sources();
                 }
-                self.core_machines_told();
+                if changed || first {
+                    self.desk_peers_moved((!first).then_some(&before));
+                }
                 let failed = changed && self.note_peer_update_failures();
                 changed || failed
             }
@@ -3523,9 +3521,13 @@ impl Runtime {
                 }
                 // Rule 11: reaching for the tab already showing, with nothing
                 // in flight, converges on the state it is already in and
-                // sends the engine no second notification.
+                // sends the engine no second notification. An Agent layout
+                // brings its tab forward here before the engine hears of it,
+                // so the engine has to be on that tab, or asked for it: one
+                // left on another tab puts that tab back in front after a
+                // restart (with-hide/hide#3442).
                 if already_visible
-                    && self.view_focus_settled_on(ViewFocusSlot::Tab, &payload.tab_id)
+                    && (self.live.is_none() || self.engine_told_of_tab(&payload.tab_id))
                 {
                     return true;
                 }
@@ -4474,43 +4476,6 @@ impl Runtime {
                     inode: payload.inode,
                 },
             }),
-            Event::TerminalMouse(payload) => {
-                // The pane's holder knows the program's mouse mode and
-                // encodes the event for it, or drops it, as Ghostty does.
-                self.mouse_pane(super::terminal::MouseRequest {
-                    pane_id: payload.pane_id,
-                    action: payload.action,
-                    button: payload.button,
-                    column: payload.column,
-                    row: payload.row,
-                    modifiers: payload.modifiers,
-                    outside: payload.outside.map(|cell| (cell.column, cell.row)),
-                });
-                false
-            }
-            Event::TerminalScroll(payload) => {
-                if !matches!(payload.direction.as_str(), "up" | "down") || payload.lines == 0 {
-                    self.set_error(
-                        "terminal.invalid_scroll",
-                        "Scroll needs a direction and positive line count",
-                        false,
-                    );
-                    return true;
-                }
-                // The engine owns the pane's history, so the wheel is a request it
-                // answers with a fresh frame rather than a local buffer move.
-                let lines =
-                    i32::from(payload.lines) * if payload.direction == "up" { 1 } else { -1 };
-                self.scroll_pane(
-                    &payload.pane_id,
-                    terminal::ScrollRequest {
-                        lines,
-                        column: payload.column,
-                        row: payload.row,
-                        modifiers: payload.modifiers,
-                    },
-                )
-            }
             Event::TerminalResize(payload) => {
                 if payload.rows == 0 || payload.cols == 0 {
                     self.set_error(
@@ -4692,6 +4657,7 @@ impl Runtime {
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
             Event::PhoneViewing(payload) => {
+                self.usage_phone_shown = payload.usage;
                 self.set_phone_viewing(payload.pane_ids, payload.threads)
             }
             Event::RemoteViews(payload) => {
@@ -5079,6 +5045,8 @@ impl Runtime {
             Event::SidebarLensSet(payload) => self.set_sidebar_lens(payload),
             Event::AddProjectFolderSet(payload) => self.set_add_project_folder(payload),
             Event::TaskViewSet(payload) => self.set_task_view(payload),
+            Event::TaskPrOnlySet(payload) => self.set_task_pr_only(payload),
+            Event::SidebarSectionsSet(payload) => self.set_sidebar_sections(payload),
             Event::SidebarProjectSet(payload) => self.set_sidebar_project(payload),
             Event::PracticeProgressSet(payload) => self.set_practice_progress(payload),
             Event::PracticeInviteClose => self.close_practice_invite(),
@@ -5173,6 +5141,8 @@ impl Runtime {
                     sidebar_lens: current.sidebar_lens,
                     task_view: current.task_view,
                     sidebar_project: current.sidebar_project,
+                    task_pr_only: current.task_pr_only,
+                    sidebar_sections: current.sidebar_sections,
                     practice: current.practice,
                     practice_invite_closed: current.practice_invite_closed,
                     moving_cards: current.moving_cards,
@@ -5353,14 +5323,14 @@ impl Runtime {
 }
 
 impl Event {
-    /// Terminal input and output, which arrive per keystroke and per chunk
-    /// and never move a Workspace's areas.
+    /// What a terminal's screen sends the core often and which never moves a
+    /// Workspace's areas: its grid while it is dragged, and a paste's steps.
+    /// Keys, the wheel and pointer events go to the pane's node beside the
+    /// core.
     pub(super) fn is_terminal_io(&self) -> bool {
         matches!(
             self,
             Event::TerminalResize(_)
-                | Event::TerminalScroll(_)
-                | Event::TerminalMouse(_)
                 | Event::Attachment(_)
                 | Event::AttachmentReady(_)
                 | Event::AttachmentAction(_)

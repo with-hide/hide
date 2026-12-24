@@ -18,6 +18,7 @@ use crate::model::{
     MemoryQuestionSnapshot, MemoryRowSnapshot, MemorySearchSnapshot, MemorySnapshot,
     MemorySourceSnapshot, MemoryUnavailableSnapshot, ProjectMemorySnapshot,
 };
+use crate::recover::lock;
 use hide_agent_hooks::HookStatus;
 use hide_memory::{MemoryLifecycle, MemoryStore};
 use serde_json::json;
@@ -208,7 +209,8 @@ impl Runtime {
                 .unwrap_or_default(),
             crate::workspace_control::Caller::Checkout { .. }
             | crate::workspace_control::Caller::Access { .. }
-            | crate::workspace_control::Caller::Desk { .. } => Vec::new(),
+            | crate::workspace_control::Caller::Desk { .. }
+            | crate::workspace_control::Caller::Background { .. } => Vec::new(),
         };
         // The pane's agent on the caller's own machine: a node's pane is
         // found among that node's agents, never this machine's. A pane is a
@@ -232,7 +234,8 @@ impl Runtime {
             },
             crate::workspace_control::Caller::Checkout { .. }
             | crate::workspace_control::Caller::Access { .. }
-            | crate::workspace_control::Caller::Desk { .. } => {
+            | crate::workspace_control::Caller::Desk { .. }
+            | crate::workspace_control::Caller::Background { .. } => {
                 crate::memory_command::MemoryCaller::Checkout
             }
         };
@@ -583,9 +586,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                if let Ok(mut guard) = runtime.lock() {
-                    guard.refresh_project_memory();
-                };
+                lock(&runtime).refresh_project_memory();
             });
         if let Err(error) = spawn {
             self.push_diagnostic(
@@ -663,10 +664,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.ingest_project_memory(generation, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).ingest_project_memory(generation, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();
@@ -1122,9 +1120,8 @@ impl Runtime {
                 // is started, which can take tens of seconds: the read that
                 // shows them is asked for as soon as they are.
                 let reserved = || {
-                    if let Some(runtime) = context.runtime.upgrade()
-                        && let Ok(mut guard) = runtime.lock()
-                    {
+                    if let Some(runtime) = context.runtime.upgrade() {
+                        let mut guard = lock(&runtime);
                         guard.refresh_project_memory();
                     }
                 };
@@ -1140,10 +1137,7 @@ impl Runtime {
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
-                let changed = match runtime.lock() {
-                    Ok(mut guard) => guard.finish_memory_action(action, number, result),
-                    Err(_) => return,
-                };
+                let changed = lock(&runtime).finish_memory_action(action, number, result);
                 drop(runtime);
                 if changed {
                     context.notifier.notify();

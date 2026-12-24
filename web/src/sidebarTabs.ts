@@ -1,6 +1,6 @@
 import type { BoardRow } from "./projectBoard";
 import type { AgentRow, Checkout, Tab } from "./snapshot";
-import type { AgentGroup } from "./agentLayout";
+import type { AgentGroupSnapshot } from "./generated/snapshot";
 import { isBotGroup, threadTabOf } from "./threadTabs";
 
 /**
@@ -10,7 +10,7 @@ import { isBotGroup, threadTabOf } from "./threadTabs";
 export type SidebarTabGroup = { tab: Tab | null; rows: BoardRow[]; count: number; glyph: boolean; line: boolean };
 
 /** One collection of a checkout's agent tree: the core's own group, its drawn tab segments and its draft ids. */
-export type SidebarCollection = { group: AgentGroup; segments: SidebarTabGroup[]; drafts: string[] };
+export type SidebarCollection = { group: AgentGroupSnapshot; segments: SidebarTabGroup[]; drafts: string[] };
 
 /** A tab on the strip the operator named through Rename is kept when its last agent leaves, so it stays a segment of its checkout with no rows; a spawn's name does not keep it. */
 function namedOnStrip(tab: Tab): boolean {
@@ -48,8 +48,22 @@ export function sidebarTabGroups(checkout: Checkout, device: string, rows: reado
 }
 
 /**
+ * The number an unnamed terminal tab whose shell waits takes in its checkout's sidebar: the second such tab, in the
+ * checkout's tab order, is 2 and so on, the first keeping no number, and with only one there is none to tell apart.
+ * Null for any other tab: one the operator named, one running a program (its line says the program), a thread's or an
+ * automation's, or one holding an agent of this device, whose agents stand for it.
+ */
+export function waitingTerminalNumber(checkout: Pick<Checkout, "tabs" | "agent_groups">, device: string, agents: readonly AgentRow[], tabId: string): number | null {
+  const agentPanes = new Set(agents.filter((agent) => agent.device_id === undefined || agent.device_id === device).map((agent) => agent.pane_id));
+  const waiting = checkout.tabs.filter((tab) => tab.id !== null && tab.sidebar !== undefined && !tab.sidebar.manual_name && !tab.sidebar.program && !tab.delegated && !tab.automation
+    && threadTabOf(checkout, tab.id) === null && !tab.panes.some((pane) => agentPanes.has(pane.id)));
+  const index = waiting.findIndex((tab) => tab.id === tabId);
+  return waiting.length < 2 || index <= 0 ? null : index + 1;
+}
+
+/**
  * The checkout's one tab when nothing tells it apart: no other tab or draft, no group of the operator's own, and no name
- * the operator gave it. Holding no agent, it draws no line, since the checkout's own row opens it and `Tab 1` would only repeat that row.
+ * the operator gave it. Holding no agent, it draws no line, since the checkout's own row opens it and a `Terminal` line would only repeat that row.
  */
 function loneBareTab(checkout: Checkout): string | null {
   const collections = checkout.agent_groups;

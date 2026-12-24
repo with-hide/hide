@@ -14,7 +14,7 @@ const QUESTION: { label: string; header: PaneHeader; agent: AgentRow } = {
     working: false,
     notice: null,
     band: { kind: "answer", reason: "Keep the old endpoint for one release?", since_unix_ms: minutesAgo(2), read: false, action: null, more: 0 },
-    request: { text: "Move the orders API to v2", images: 0 },
+    request: { text: "Move the orders API to v2", images: 0 }, progress: null,
   },
   agent: docsAgent("docs-question", {
     request: {
@@ -34,7 +34,7 @@ const ANSWER: { label: string; header: PaneHeader; agent: AgentRow } = {
       verb: "result", verb_since_unix_ms: minutesAgo(6), end: "done", line: "Renamed the button and its test", pull_requests: [], later_by: null,
       request: { text: "Rename the export button to Download CSV", cut: false, images: 0, at_unix_ms: minutesAgo(22), sender: operator },
       request_summary: "Rename the export button",
-      answer: { offset: 1, end: "done", line: "The button now says Download CSV", head: "Done. The button says Download CSV in the toolbar and in the menu, and its test checks the new label.", whole: false, at_unix_ms: minutesAgo(6) },
+      answer: { offset: 1, end: "done", line: "The button now says Download CSV", head: "Done. The button says Download CSV in the toolbar and in the menu, and its test checks the new label.", whole: false, at_unix_ms: minutesAgo(6) }, recent_turns: [],
     },
   }),
 };

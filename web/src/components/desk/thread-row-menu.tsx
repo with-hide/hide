@@ -7,6 +7,7 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import { rowBot, rowBotFace } from "../../deskBots";
+import { deviceAtWork } from "../../deviceBots";
 import { threadRowReference } from "../../agentReference";
 import { threadQuote } from "../../deskQuote";
 import { botBox } from "../../deskBoxes";
@@ -26,26 +27,44 @@ import { cn } from "../../lib/utils";
 type DeleteFailure = "thread" | "sessions";
 
 /** What a thread's menu offers. */
-export type ThreadRowAction = "open" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
+export type ThreadRowAction = "open" | "repeat" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
 type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
-  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending">>;
+  & Partial<Pick<DeskThreadRow, "text" | "text_cut" | "ending" | "source" | "participants" | "device_bots" | "reconnecting">>;
+
+/**
+ * What a bot's lasting conversation leaves out where it stands in a list as its bot's own work (operator 2026-12-18):
+ * it has no first post to quote or copy, and it is never deleted (the core refuses it).
+ */
+const THREAD_ONLY: ReadonlySet<ThreadRowAction> = new Set(["repeat", "quote", "copy", "delete"]);
 
 /**
  * The thread's menu, each pick dimmed with its reason where it cannot apply. `읽음으로 표시` is a 내 차례 line's
  * 무시하기: a question Hide AI read leaves 내 차례 for 쉬는 중, and `안 읽음으로 표시` brings it back.
  */
 export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
+  const entries = threadMenuEntries(row, t);
+  return row.source === "conversation" ? entries.filter((entry) => !THREAD_ONLY.has(entry.id)) : entries;
+}
+
+/** Whether a card of a bot of another device stands in thread `number`: its turn waits on it, and only this menu stops it while that device is away. */
+function deviceApproval(number: number): boolean {
+  return useShellStore.getState().deskThreads?.asks.some((one) => one.thread === number && one.ask.kind === "approval" && one.device_bot !== undefined) === true;
+}
+
+function threadMenuEntries(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
   return [
     { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
+    // `반복하기` (round-3, S4, 정한 것 4): the bot is asked for a draft of what this thread did, which it answers with its card.
+    { id: "repeat", label: t("autoCard.repeat"), menuLabel: t("autoCard.repeatMenu"), icon: "automation", unavailable: null },
     { id: "read", label: t("deskBots.row.read"), unavailable: row.unread ? null : t("deskBots.row.readAlready") },
     { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread && !row.mark_read ? t("deskBots.row.unreadAlready") : null },
     { id: "quote", label: t("deskBots.row.quote"), unavailable: null, separated: true },
     // The words a session row's `이름·ID 복사` copies, in a thread's shape, which an agent reads with `hide thread read`.
     { id: "reference", label: t("panes.menu.copyReference"), unavailable: null },
     { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
-    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" ? null : t("deskBots.row.stopNone"), separated: true },
-    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" ? null : t("deskBots.row.cancelNone") },
+    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" || deviceAtWork(row, deviceApproval(row.number)) ? null : t("deskBots.row.stopNone"), separated: true },
+    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" && !deviceAtWork(row) ? null : t("deskBots.row.cancelNone") },
     { id: "delete", label: t("deskBots.row.delete"), unavailable: null, separated: true, destructive: true },
   ];
 }
@@ -57,6 +76,7 @@ export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterf
  * asks does not wait for a seat.
  */
 export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => void): { select: (row: ThreadMenuRow, action: ThreadRowAction) => void; dialog: ReactNode } {
+  const { t } = useInterfaceTranslation();
   const [deleting, setDeleting] = useState<{ row: ThreadMenuRow; busy: boolean; failed: DeleteFailure | null; ask: number } | null>(null);
   const deleteAsks = useRef(0);
   const confirmDelete = (endSessions: boolean) => {
@@ -90,6 +110,8 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
         return actions.deskThreadRead(row.number);
       case "unread":
         return actions.deskThreadUnread(row.number);
+      case "repeat":
+        return void repeatInRoom(actions, row, t("autoCard.repeatAsk", { thread: row.number }));
       case "quote":
         return void quoteInRoom(actions, row);
       case "reference": {
@@ -114,8 +136,19 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
 }
 
 /**
+ * `반복하기` (round-3, S4): the thread's bot is asked, in its conversation, to make what thread `row` did an automation; its
+ * answer is a draft card whose 할 일 and 확인 it fills from that thread, 언제 left for the operator. That room comes forward.
+ */
+async function repeatInRoom(actions: Actions, row: ThreadMenuRow, text: string): Promise<void> {
+  const bot = rowBot(row);
+  actions.openDeskBot(bot);
+  const answer = await callDeskThreads({ send: { bot, source: "conversation", intent: crypto.randomUUID(), text, mentions: [] } });
+  if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk thread repeat: ${answer.code}`);
+}
+
+/**
  * `인용해 말하기` (mission-135): the thread's last reply, its first post when it has none, quoted over its bot's
- * conversation's box as `인용해 답글` quotes a post over a thread's box, replacing a quote the box held; that room comes forward.
+ * conversation's box as `답하기` quotes a post over a thread's box, replacing a quote the box held; that room comes forward.
  */
 async function quoteInRoom(actions: Actions, row: ThreadMenuRow): Promise<void> {
   const page = await callDeskThreads({ read: { thread: row.number } });
@@ -123,7 +156,7 @@ async function quoteInRoom(actions: Actions, row: ThreadMenuRow): Promise<void> 
   const bot = rowBot(row);
   useUiStore.getState().setDeskBox(botBox(bot), { quote: threadQuote(row.number, page.value, rowBotFace(row, useShellStore.getState().desk).name) });
   actions.openDeskBot(bot);
-  actions.deskUnfold("centre");
+  actions.deskEnterBox("centre");
 }
 
 /** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */

@@ -14,7 +14,7 @@ const ended = (task: string): AcpSessionUpdate => ({ sessionUpdate: "tool_call",
 const row = (subagents: number, background: number, rows: RunningRow["subagent_rows"] = []): RunningRow => ({
   subagents: subagents || undefined,
   subagent_rows: rows.length ? rows : undefined,
-  turn: { phase: "working", left: { background, children: 0, subagents } },
+  turn: { phase: "working", left: { background, children: 0, subagents } }, lineage_child_pane_ids: [],
 });
 
 describe("runningWork", () => {

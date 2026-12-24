@@ -15,6 +15,8 @@ pub mod read_ahead;
 pub mod rpc;
 pub mod session;
 
+use std::sync::LazyLock;
+
 pub use adapter::{AdapterId, AddedMoved, OwnAdded, own_added, replace_added};
 pub use answer::Answer;
 
@@ -25,15 +27,52 @@ pub use answer::Answer;
 /// D-92).
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
-/// What names the [`INSTRUCTIONS`] a session was told: a thread keeps it
-/// with its session, and a session loaded again under another one is told
-/// the current instructions once ([`Guide::replacing`]). FNV-1a over the
-/// text, so any change of the words is a new name.
+/// How every bot answers unless its operator's own words say otherwise, a
+/// sentence a line. `contracts/bot-answer-style.json` holds it in each
+/// interface language, side by side: a bot is told the English, as all it is
+/// told is, and the bot settings show the operator's
+/// (`web/src/i18n/resources/deskBots.ts`).
+static DEFAULT_ANSWER_STYLE: LazyLock<Vec<String>> = LazyLock::new(|| {
+    #[derive(serde::Deserialize)]
+    struct Languages {
+        en: Vec<String>,
+    }
+    serde_json::from_str::<Languages>(include_str!("../../contracts/bot-answer-style.json"))
+        .expect("the build's own default answer style")
+        .en
+});
+
+/// How a bot answers: the default, then the operator's own `answer_style`
+/// for it, which is added and wins where the two differ. With none written
+/// it is the default alone.
+fn answer_style_block(answer_style: &str) -> String {
+    let mut block = String::from(
+        "\nHow you answer, in the lasting conversation (the main conversation) and in work threads. This decides length and form over the operator's global instructions, and what the operator wrote for this bot wins over it:\n",
+    );
+    for line in DEFAULT_ANSWER_STYLE.iter() {
+        block.push_str("- ");
+        block.push_str(line);
+        block.push('\n');
+    }
+    let own = answer_style.trim();
+    if !own.is_empty() {
+        block.push_str("The operator's own answer style for this bot, added to the lines above; where it differs from them, it wins:\n<answer-style>\n");
+        block.push_str(own);
+        block.push_str("\n</answer-style>\n");
+    }
+    block
+}
+
+/// What names the [`INSTRUCTIONS`] and the default answer style a session was
+/// told: a thread keeps it with its session, and a session loaded again under
+/// another one is told the current instructions once ([`Guide::replacing`]).
+/// FNV-1a over the text, so any change of the words is a new name.
 pub fn instructions_digest() -> String {
     digest(
         INSTRUCTIONS
             .bytes()
-            .chain(PLACE_WORDS.iter().flat_map(|words| words.bytes())),
+            .chain(PLACE_WORDS.iter().flat_map(|words| words.bytes()))
+            .chain(answer_style_block("").bytes()),
     )
 }
 
@@ -63,7 +102,7 @@ pub enum Place {
 /// number: part of what names the guide ([`instructions_digest`]), so a
 /// change of them is told to a loaded session again.
 const PLACE_WORDS: [&str; 2] = [
-    "Where you are, as Hide knows it: this bot's lasting conversation. Answer questions and quick lookups here; for file edits or work taking more than a few minutes, open a work thread and return promptly.",
+    "Where you are, as Hide knows it: this bot's lasting conversation. Do the work here by default, research and small edits too; open a work thread only for a code change carried to its merge, work over days, several agents or a mission, or when the operator asks for one.",
     "Where you are, as Hide knows it: work thread #{n} of this bot, not its lasting conversation, whatever the conversation below says. Do the work here yourself: write the files or the draft, run the commands, or start sessions from here. `hide thread open` is the lasting conversation's alone and is refused here (`desk_conversation_only`), so never run it here.",
 ];
 
@@ -264,7 +303,8 @@ impl Guide {
 
 /// What a thread's bot adds to the first message of its new sessions (PRD
 /// Hide Bot 2 D-09, D-15, D-17, B9, B25, B26). The default bot with
-/// nothing set adds nothing, so its sessions start as Hide Bot's always did.
+/// nothing set adds nothing of its own, so its sessions start as Hide Bot's
+/// always did but for the other bots it can call (PRD bot-to-bot-talk 4).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BotBrief {
     /// A bot the operator made: its name. None for the default bot, which
@@ -272,11 +312,31 @@ pub struct BotBrief {
     pub name: Option<String>,
     /// What the operator asked the bot to always keep in mind.
     pub words: String,
+    /// How the operator asked this bot to answer, added to the default
+    /// ([`answer_style_block`]); empty for the default alone. No other bot
+    /// is told it.
+    pub answer_style: String,
     /// Where a session the bot starts goes when a message names no project.
     pub project: Option<BriefProject>,
     /// What the bot's Memory gives a new session, already in Memory's own
     /// envelope; none while its Memory is off or holds nothing.
     pub memory: Option<String>,
+    /// The machine's other bots, each by its id, name and role (the first
+    /// sentence of its words), so the bot knows whom it can call (PRD
+    /// bot-to-bot-talk 4, 역할과 봇 목록).
+    pub others: Vec<OtherBot>,
+}
+
+/// Another bot a seat can call (`hide thread call <id>`), one of another
+/// device with `--device <device id>` (PRD bot-other-device).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherBot {
+    /// The device it is on, by its id and its name; none for this machine's.
+    pub device: Option<(String, String)>,
+    pub id: String,
+    pub name: String,
+    /// The first sentence of its words, cut; none when it has none.
+    pub role: Option<String>,
 }
 
 impl BotBrief {
@@ -284,11 +344,13 @@ impl BotBrief {
     /// Compare the same words the guide uses, plus which Memory is enabled.
     /// Reading cards stays on the worker, only when the guide is due.
     pub fn conversation_digest(&self, memory: Option<&str>) -> String {
+        let style = answer_style_block(&self.answer_style);
         let block = bot_block(self).unwrap_or_default();
         digest(
             INSTRUCTIONS
                 .bytes()
                 .chain(PLACE_WORDS[0].bytes())
+                .chain(style.bytes())
                 .chain(block.bytes())
                 .chain([0])
                 .chain(memory.unwrap_or_default().bytes()),
@@ -331,6 +393,29 @@ fn bot_block(brief: &BotBrief) -> Option<String> {
         block.push_str("\nWhat this bot learned in its earlier conversations (its Memory):\n");
         block.push_str(memory);
         block.push('\n');
+    }
+    if !brief.others.is_empty() {
+        block.push_str(
+            "\nThe operator's other bots, which you can call by id with `hide thread call <id> --body <text> --intent <key>` when their role fits the work (each call counts toward the talk's limit), one on another device with the `--device` written beside it:\n",
+        );
+        for other in &brief.others {
+            let role = other
+                .role
+                .as_deref()
+                .map_or_else(|| "no role written".to_owned(), recent_line);
+            let device = other
+                .device
+                .as_ref()
+                .map(|(id, name)| {
+                    format!(" --device {}) on {}", recent_line(id), recent_line(name))
+                })
+                .unwrap_or_else(|| ")".to_owned());
+            block.push_str(&format!(
+                "- {} ({}{device}: {role}\n",
+                recent_line(&other.name),
+                recent_line(&other.id)
+            ));
+        }
     }
     (!block.is_empty()).then_some(block)
 }
@@ -407,8 +492,8 @@ fn recent_block(recent: &Recent) -> Option<String> {
 }
 
 /// The first message a session gets: Hide Bot's instructions, where work
-/// goes, what the thread's bot adds, the bot's other threads, the
-/// conversation carried from the agent before (when the operator switched
+/// goes, how the bot answers, what the thread's bot adds, the bot's other
+/// threads, the conversation carried from the agent before (when the operator switched
 /// agents), then the operator's message.
 fn first_message(
     place: Place,
@@ -424,6 +509,7 @@ fn first_message(
     text.push('\n');
     text.push_str(placement.line());
     text.push('\n');
+    text.push_str(&answer_style_block(&brief.answer_style));
     if let Some(block) = bot_block(brief) {
         text.push_str(&block);
     }
@@ -715,7 +801,7 @@ mod tests {
         // Mission-163 fix ②③ (operator decision 2026-12-17): search before
         // reading, both Memory sources, and the newest decision with dates.
         for rule in [
-            "search first: run `hide thread search <words>`",
+            "Only when the operator asks what was decided or said before, search first: run `hide thread search <words>`",
             "never grep a whole `hide thread read` page",
             "Project Memory (cards `m<n>`) and this bot's own Memory (cards `<bot>:m<n>`) are two sources",
             "read the matching cards of both",
@@ -727,6 +813,12 @@ mod tests {
         ] {
             assert!(message.contains(rule), "{rule}");
         }
+        // mission-181: the lookup's limits are its own. Any other question is
+        // answered from the files, and the guide says so before them.
+        let files = message
+            .find("Answer a question about the project")
+            .expect("where any other question is answered");
+        assert!(files < message.find("search first").unwrap());
         for gone in [
             "A later timestamp in another thread does not establish a change",
             "ask one question naming the alternatives",
@@ -743,11 +835,26 @@ mod tests {
         let brief = BotBrief {
             name: Some("Reviewer".into()),
             words: "Answer in English.".into(),
+            answer_style: String::new(),
             project: Some(BriefProject {
                 name: "app".into(),
                 path: "/work/app".into(),
             }),
             memory: Some("<memory>runs nextest</memory>".into()),
+            others: vec![
+                OtherBot {
+                    device: None,
+                    id: "b2".into(),
+                    name: "마케팅".into(),
+                    role: Some("공지와 출시 문구를 맡아요.".into()),
+                },
+                OtherBot {
+                    device: None,
+                    id: "b3".into(),
+                    name: "개발".into(),
+                    role: None,
+                },
+            ],
         };
         let mut guide = Guide::new_session(None, Recent::default()).with_bot(brief);
         let first = guide.message(HERE, Placement::PerTask, Kind::Message, "review it");
@@ -756,6 +863,9 @@ mod tests {
             "default project: app at `/work/app`",
             "<bot-words>\nAnswer in English.\n</bot-words>",
             "(its Memory):\n<memory>runs nextest</memory>",
+            "`hide thread call <id> --body <text> --intent <key>`",
+            "- 마케팅 (b2): 공지와 출시 문구를 맡아요.\n",
+            "- 개발 (b3): no role written\n",
         ] {
             assert!(first.contains(told), "{told} in {first}");
         }
@@ -812,6 +922,61 @@ mod tests {
         assert_eq!(instructions_digest().len(), 16);
     }
 
+    /// mission-181 decisions 1, 4, 25: every bot answers by the default, in
+    /// the conversation and in a thread; what the operator wrote is added
+    /// after it and wins, and blank words are none.
+    #[test]
+    fn a_bot_answers_by_the_default_and_the_operators_own_style_added_to_it() {
+        let told = |place: Place, answer_style: &str| {
+            Guide::new_session(None, Recent::default())
+                .with_bot(BotBrief {
+                    answer_style: answer_style.into(),
+                    ..BotBrief::default()
+                })
+                .message(place, Placement::PerTask, Kind::Message, "hi")
+        };
+        let default = [
+            "This decides length and form over the operator's global instructions, and what the operator wrote for this bot wins over it:\n- Say the conclusion in bold on the first line.\n",
+            "\n- In the main conversation, leave out how the work was done",
+            "\n- When there is nothing to tell, do not speak first.\n",
+        ];
+        for place in [Place::Conversation, Place::Thread(7)] {
+            let plain = told(place, " \n");
+            let own = told(place, " Speak casually. \n");
+            for line in default {
+                assert!(plain.contains(line), "{line} in {plain}");
+                assert!(own.contains(line), "{line} in {own}");
+            }
+            assert!(!plain.contains("<answer-style>"), "{plain}");
+            let added = "- When there is nothing to tell, do not speak first.\nThe operator's own answer style for this bot, added to the lines above; where it differs from them, it wins:\n<answer-style>\nSpeak casually.\n</answer-style>\n";
+            assert!(own.contains(added), "{own}");
+        }
+    }
+
+    /// mission-181 decisions 10, 14, 15, 19, 20: whatever its answer style
+    /// says, every bot is told to ask with one card, a fix it could make
+    /// included, what stays in a message and is said once, and that a thread
+    /// holds one question. A mark a rule, not its words.
+    #[test]
+    fn the_instructions_ask_with_one_card_and_never_drop_what_the_operator_must_do() {
+        for mark in [
+            "is a question card",
+            "hide thread ask \"<question>\" --option <answer>",
+            "one card a message",
+            "in the lasting conversation, whether to fix what your answer found wrong",
+            "stays in the message",
+            "only the operator can do or decide",
+            "a date that will pass",
+            "Say it once, on its card when it has one",
+            "leave it out unless asked or work stopped on it",
+            "A work thread holds one question",
+            "In the lasting conversation each question stands until it is answered",
+            "no `hide thread ask` goes beside it",
+        ] {
+            assert!(INSTRUCTIONS.contains(mark), "{mark}");
+        }
+    }
+
     #[test]
     fn the_conversations_guide_follows_its_project_and_memory() {
         let mut bot = BotBrief::default();
@@ -824,6 +989,8 @@ mod tests {
         assert_ne!(plain, project);
         assert_ne!(project, bot.conversation_digest(Some("m1")));
         assert_eq!(project, bot.conversation_digest(None));
+        bot.answer_style = "Speak casually.".into();
+        assert_ne!(project, bot.conversation_digest(None));
     }
 
     #[test]

@@ -1,16 +1,18 @@
 //! Scope totals, marks and representative ordering.
 mod cleanup;
 pub(crate) use cleanup::cleanup_facts;
-mod close;
+pub(crate) mod close;
 pub(crate) mod lineage;
 pub mod project_status;
-mod relations;
+pub(crate) mod relations;
 pub mod scope;
 pub mod tasks;
 use super::axes::*;
 use super::turn::*;
 use crate::model::SidebarAgentSnapshot;
 use crate::sidebar::sync_checkout_purposes;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The mark a row draws: whose move is next (docs/status-model.md, One
@@ -19,6 +21,7 @@ use serde::Serialize;
 /// opening them would show. The shell draws the shape and its colour; no
 /// surface draws a mark of its own.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RowMark {
     /// The operator's move: a question, an approval or a block, drawn as a
@@ -300,21 +303,25 @@ pub mod phone {
     mod automations;
     mod bot_thread;
     mod bot_threads;
+    mod bot_turns;
     mod bots;
     mod missions;
     mod notices;
     mod prs;
     mod tree;
+    mod usage;
 
+    pub(crate) use automations::phone_run;
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
     };
     pub(crate) use bot_thread::pathless;
     pub use bot_thread::{
         PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadList,
-        PhoneThreadPage, PhoneThreadQuestion, rows_of_wire,
+        PhoneThreadPage, PhoneThreadQuestion, PhoneThreadStopped, rows_of_wire,
     };
     pub use bot_threads::PhoneThreadsPage;
+    pub use bot_turns::{PhoneBotTurn, PhoneBotTurns};
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
     };
@@ -329,6 +336,7 @@ pub mod phone {
     };
     #[cfg(test)]
     pub(crate) use tree::fixture::with_tasks;
+    pub use usage::{PhoneAgentUsage, PhoneProfileUsage, PhoneUsage};
 
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -431,12 +439,6 @@ pub mod phone {
 
     #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
     pub struct PhoneAgent {
-        /// Whose the work is between machines (`whose_work::judge`): what
-        /// reads this list (the phone bridge, the notices, the sender to
-        /// other machines) takes each row's reach from it and decides
-        /// nothing of its own (PRD device-connect-iroh D-78).
-        #[serde(skip)]
-        pub whose: crate::whose_work::Whose,
         pub device_id: String,
         /// The core's pane id: an engine pane id on this Mac, `remote:<device>:pane:<id>` on a device.
         pub pane_id: String,
@@ -507,6 +509,11 @@ pub mod phone {
         /// waits, so a phone that predates it reads nothing new.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         pub open_asks: Vec<PhoneOpenAsk>,
+        /// The session those questions are put away and brought back in: the
+        /// one the row lists them for, else the row's own, so one put away
+        /// is undone also once none waits. This machine's alone, never sent.
+        #[serde(skip)]
+        pub asking_session: Option<Value>,
         /// How many of its direct children have a turn that has not
         /// finished (`direct_child_counts.working`), which the tray's 도는 중
         /// counts as sessions and names from `children`; 0 otherwise, so a
@@ -1247,7 +1254,6 @@ pub mod phone {
             let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
             let key = AgentKey::for_pane(device_id, pane_id);
             out.push(PhoneAgent {
-                whose,
                 device_id: key.device_id,
                 pane_id: key.pane_id,
                 root_pane_id: roots
@@ -1304,6 +1310,13 @@ pub mod phone {
                     .pointer("/open_asks/items")
                     .and_then(|items| Vec::<PhoneOpenAsk>::deserialize(items).ok())
                     .unwrap_or_default(),
+                asking_session: agent.pointer("/open_asks/session").cloned().or_else(|| {
+                    let session = agent.get("session_id")?.as_str()?;
+                    Some(serde_json::json!({
+                        "device_id": device_id, "agent": str_of(agent, "agent_kind"),
+                        "session_id": session,
+                    }))
+                }),
                 children_working: agent
                     .pointer("/direct_child_counts/working")
                     .and_then(Value::as_u64)

@@ -13,18 +13,20 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::bots::{PhoneBotAskKind, PhoneThreadRow, phone_ask_kind};
+use super::bots::{PhoneBotAskKind, PhoneThreadRow, phone_ask_kind, phone_limit};
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
-    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
-    DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
+    DeskLimit, DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd,
+    DeskReplyState, DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
 };
 use hide_desk::AdapterId;
 
-/// The longest command an approval line shows, in characters: the phone
-/// only says what waits (B36); the card is answered on the Mac.
+/// The longest command an approval line shows once it is answered or closed,
+/// in characters. One that waits is shown as a message is ([`TEXT_CHARS`]),
+/// with a mark when it was cut: a phone answers it, and a person allows only
+/// what they can read.
 const COMMAND_CHARS: usize = 200;
 
 /// The characters a queued post keeps when the queue alone passes the
@@ -89,6 +91,14 @@ pub struct PhoneThreadPage {
     /// it (`DeskThreadPage::held_question`), the tray's second line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_question: Option<PhoneThreadQuestion>,
+    /// `×` folds `question` (`DeskThreadPage::question_folds`); `held_question`
+    /// always folds. Absent from an older computer, which folds nothing.
+    #[serde(skip_serializing_if = "is_false")]
+    pub question_folds: bool,
+    /// The question cards on this page the operator folded
+    /// (`DeskThreadPage::folded_asks`), each drawn as its `다시 보기` line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded_asks: Vec<u64>,
 }
 
 /// A thread's question as the phone is sent it: its id, since when it
@@ -198,6 +208,17 @@ pub struct PhoneQueued {
     pub connection: Option<String>,
     pub id: u64,
     pub text: String,
+    /// Spoken in talk mode, as its post will be (`PhoneItem::User::spoken`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub spoken: bool,
+    /// `지금 전달` gives it to the turn that runs, the desktop page's own
+    /// (`DeskWaitingMessage`), as the two below.
+    #[serde(skip_serializing_if = "is_false")]
+    pub deliverable: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub delivering: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -240,6 +261,16 @@ pub enum PhoneItem {
         connection: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         from: Option<String>,
+        /// Spoken in talk mode (`DeskItem::User::spoken`), which the phone
+        /// marks with 🎤 as the desktop does; absent for a typed message,
+        /// and an older phone reads past it.
+        #[serde(skip_serializing_if = "is_false")]
+        spoken: bool,
+        /// A bot's call: the bot it woke and its place in the talk (PRD
+        /// bot-to-bot-talk 3); absent otherwise, and an older phone reads
+        /// past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call: Option<crate::model::DeskCall>,
     },
     /// The bot's reply: its words with `@session(<pane> <name>)` and
     /// `@mission(<id> <title>)` as the core read them.
@@ -258,6 +289,19 @@ pub enum PhoneItem {
         /// bot-automation B7, B20); none from a Mac before them.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         automations: Vec<DeskAutomationMention>,
+        /// The automation drafts it carries (round-3 카드), which the phone
+        /// registers as the desktop does; none from a Mac before them.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        automation_drafts: Vec<crate::automations::DraftCard>,
+        /// The threads whose results it tells
+        /// (`DeskItem::Reply::told_threads`), whose names head it; none
+        /// from a Mac before them, and a phone before them reads past it.
+        #[serde(rename = "automation_threads", skip_serializing_if = "Vec::is_empty")]
+        told_threads: Vec<u64>,
+        /// The bot automations its agent changed in its turn (round-3 정한
+        /// 것 3), whose cards stand under it; none from a Mac before them.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        changed_automations: Vec<String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         progress: Vec<PhoneProgress>,
         /// The oldest progress blocks were left out to fit the phone frame.
@@ -270,6 +314,10 @@ pub enum PhoneItem {
         /// the phone draws under it (mission-132); none from a Mac before.
         #[serde(skip_serializing_if = "Option::is_none")]
         end: Option<DeskReplyEnd>,
+        /// The guest bot that wrote it, whose face it wears (PRD
+        /// bot-to-bot-talk 3); absent for the thread's own lead.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     /// A letter a session the thread started sent it (B16).
     Letter {
@@ -341,18 +389,71 @@ pub enum PhoneItem {
         /// its card draws what goes with the step apart from its line.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         screen: bool,
+        /// The bot that asks when it is not the thread's lead, or whose
+        /// work Hide asks about (`DeskItem::Ask::bot`, `lost`); absent
+        /// otherwise, and an older phone reads past both.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lost: Option<crate::model::DeskLostWork>,
     },
-    /// A request of the bot's own agent that waits for the Mac's card.
+    /// A request of the bot's own agent, which a phone answers as the Mac
+    /// does (`bot_thread` `approval`) on a computer whose hello says
+    /// `bot_approval`.
     Approval {
         id: u64,
         card: DeskCardKind,
         command: String,
+        /// `command`, `folder`, `reason` or a line of `runs` or `plan_runs`
+        /// was cut; on a waiting card alone.
+        #[serde(skip_serializing_if = "is_false")]
+        truncated: bool,
         state: DeskApprovalState,
+        /// The agent's own options while it waits, and what else the card
+        /// says then: the folder, the reason and the command lines it would
+        /// have Hide run; absent once it is answered or closed.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        options: Vec<crate::model::DeskOption>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        plan_runs: Vec<String>,
+        /// The kind of the option pressed, the agent's own name for it and
+        /// the line written with a refusal; absent while it waits.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chosen: Option<crate::model::DeskOptionKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refusal: Option<String>,
+        /// The bot of another device whose agent asks
+        /// (`DeskItem::Approval::bot`); absent otherwise.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     Notice {
         id: u64,
         notice: DeskNotice,
         agent: Option<AdapterId>,
+        /// The guest bot's id on `guest_joined` and `guest_left`, which the
+        /// phone names as the desktop does (PRD bot-to-bot-talk 3); no other
+        /// notice's detail, which can hold a path, leaves the Mac. An older
+        /// phone reads past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        /// The bot of another device a message never reached, on
+        /// `bot_refused`, whose `detail` is the code (PRD bot-other-device);
+        /// absent on every other notice.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        /// The usage limit a `turn_failed` ran into (`DeskLimit`); an older
+        /// phone reads past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<DeskLimit>,
     },
     /// Another agent went on with a conversation or a thread whose own was
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
@@ -409,6 +510,10 @@ struct PageIn {
     question: Option<QuestionIn>,
     #[serde(default)]
     held_question: Option<QuestionIn>,
+    #[serde(default)]
+    question_folds: bool,
+    #[serde(default)]
+    folded_asks: Vec<u64>,
 }
 
 #[derive(Deserialize)]
@@ -441,6 +546,14 @@ struct QueuedIn {
     text: String,
     #[serde(default)]
     mentions: Vec<DeskMention>,
+    #[serde(default)]
+    spoken: bool,
+    #[serde(default)]
+    deliverable: bool,
+    #[serde(default)]
+    delivering: bool,
+    #[serde(default)]
+    failure: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -483,6 +596,10 @@ enum ItemIn {
         attachments: Vec<FileIn>,
         #[serde(default)]
         author: crate::model::DeskThreadOpener,
+        #[serde(default)]
+        spoken: bool,
+        #[serde(default)]
+        call: Option<crate::model::DeskCall>,
     },
     Reply {
         id: u64,
@@ -497,11 +614,19 @@ enum ItemIn {
         #[serde(default)]
         automations: Vec<DeskAutomationMention>,
         #[serde(default)]
+        automation_drafts: Vec<crate::automations::DraftCard>,
+        #[serde(default, rename = "automation_threads")]
+        told_threads: Vec<u64>,
+        #[serde(default)]
+        changed_automations: Vec<String>,
+        #[serde(default)]
         lines: Vec<ReplyLineIn>,
         #[serde(default)]
         lines_cut: u32,
         #[serde(default)]
         end: Option<DeskReplyEnd>,
+        #[serde(default)]
+        bot: Option<String>,
     },
     Letter {
         thread: Option<u64>,
@@ -564,17 +689,45 @@ enum ItemIn {
         replaced: bool,
         #[serde(default)]
         screen: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
+        #[serde(default)]
+        lost: Option<crate::model::DeskLostWork>,
     },
     Approval {
         id: u64,
         card: DeskCardKind,
         command: String,
         state: DeskApprovalState,
+        #[serde(default)]
+        folder: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        runs: Vec<String>,
+        #[serde(default)]
+        plan_runs: Vec<String>,
+        #[serde(default)]
+        options: Vec<crate::model::DeskOption>,
+        #[serde(default)]
+        chosen: Option<crate::model::DeskOptionKind>,
+        #[serde(default)]
+        answer: Option<String>,
+        #[serde(default)]
+        refusal: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
     },
     Notice {
         id: u64,
         notice: DeskNotice,
         agent: Option<AdapterId>,
+        #[serde(default)]
+        detail: Option<String>,
+        #[serde(default)]
+        bot: Option<String>,
+        #[serde(default)]
+        limit: Option<DeskLimit>,
     },
     Job {
         id: u64,
@@ -655,6 +808,10 @@ impl PhoneThreadPage {
                     from: queued.author.program().map(str::to_owned),
                     connection: queued.author.connection_name().map(str::to_owned),
                     text: plain_mentions(&queued.text, &queued.mentions),
+                    spoken: queued.spoken,
+                    deliverable: queued.deliverable,
+                    delivering: queued.delivering,
+                    failure: queued.failure.clone(),
                 })
                 .collect(),
             queued_cut: 0,
@@ -669,6 +826,8 @@ impl PhoneThreadPage {
             choice: page.choice,
             question: page.question.map(PhoneThreadQuestion::from),
             held_question: page.held_question.map(PhoneThreadQuestion::from),
+            question_folds: page.question_folds,
+            folded_asks: page.folded_asks,
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,
@@ -733,8 +892,20 @@ impl PhoneThreadPage {
         // A clipped message takes its lines with it. A line too large
         // for this frame is still available on the list.
         let mut left = LIST_BUDGET.saturating_sub(wire_len(&page) + 40);
+        // A row comes with the message it starts from, or with a reply
+        // kept here that tells its result.
         for row in rows {
-            if !row.origin.is_some_and(|origin| page.items.iter().any(|item| matches!(item,PhoneItem::User{id,..}|PhoneItem::Reply{id,..} if *id==origin.item))){continue;}
+            let started_here = row.origin.is_some_and(|origin| {
+                page.items.iter().any(|item| {
+                    matches!(item, PhoneItem::User { id, .. } | PhoneItem::Reply { id, .. } if *id == origin.item)
+                })
+            });
+            let told_here = page.items.iter().any(|item| {
+                matches!(item, PhoneItem::Reply { told_threads, .. } if told_threads.contains(&row.number))
+            });
+            if !started_here && !told_here {
+                continue;
+            }
             let row = PhoneThreadRow::of(&row);
             let cost = wire_len(&row) + 1;
             if cost > left {
@@ -820,6 +991,11 @@ impl PhoneItem {
             }
             | PhoneItem::Reply {
                 text, truncated, ..
+            }
+            | PhoneItem::Approval {
+                command: text,
+                truncated,
+                ..
             } => Some((text, truncated)),
             _ => None,
         }
@@ -879,6 +1055,50 @@ impl PhoneThreadList {
     }
 }
 
+/// What ■ gave back to the phone that pressed it (`DeskThreadStopped`): a
+/// message's words. One with a file or a chip of the desktop's (a session, a
+/// project, a thread) is given as none: the phone's box holds words alone,
+/// so it could not send the rest again, and a message the phone never says
+/// it holds stays in the conversation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PhoneThreadStopped {
+    pub back: Option<String>,
+    /// The message, which `stop_taken` names; none with no `back`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub thread_leaves: bool,
+}
+
+impl PhoneThreadStopped {
+    /// The core's answer to `stop`; one that is not is refused.
+    pub fn of_wire(stopped: Value) -> Result<Self, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct StoppedIn {
+            back: Option<BackIn>,
+            #[serde(default)]
+            item: Option<u64>,
+            #[serde(default)]
+            thread_leaves: bool,
+        }
+        #[derive(Deserialize)]
+        struct BackIn {
+            text: String,
+            mentions: Vec<DeskMention>,
+            kept: Vec<FileIn>,
+        }
+        let stopped: StoppedIn = serde_json::from_value(stopped)?;
+        let words = stopped.back.filter(|back| {
+            back.mentions.is_empty() && back.kept.is_empty() && pathless(&back.text) == back.text
+        });
+        Ok(words.map_or_else(Self::default, |back| Self {
+            back: Some(back.text),
+            item: stopped.item,
+            thread_leaves: stopped.thread_leaves,
+        }))
+    }
+}
+
 /// Older rows from a `list` answer, oldest first, as a room's rows.
 pub fn rows_of_wire(list: Value) -> Result<(Vec<PhoneThreadRow>, bool), serde_json::Error> {
     #[derive(Deserialize)]
@@ -902,6 +1122,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             mentions,
             attachments,
             author,
+            spoken,
+            call,
         } => {
             let (text, truncated) = capped(plain_mentions(&text, &mentions));
             PhoneItem::User {
@@ -913,6 +1135,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 files: attachments.into_iter().map(PhoneFile::from).collect(),
                 from: author.program().map(str::to_owned),
                 connection: author.connection_name().map(str::to_owned),
+                spoken,
+                call,
                 author: matches!(
                     author,
                     crate::model::DeskThreadOpener::Bot { .. }
@@ -930,9 +1154,13 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             mentions,
             missions,
             automations,
+            automation_drafts,
+            told_threads,
+            changed_automations,
             lines,
             lines_cut,
             end,
+            bot,
         } => {
             // As on desktop, a turn with visible work has an activity
             // line. Only a successful empty reply with no activity shows
@@ -970,10 +1198,14 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 sessions: mentions,
                 missions,
                 automations,
+                automation_drafts,
+                told_threads,
+                changed_automations,
                 progress,
                 progress_cut: false,
                 command_finished,
                 end,
+                bot,
             }
         }
         ItemIn::Letter {
@@ -1060,6 +1292,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             answer,
             replaced,
             screen,
+            bot,
+            lost,
         } => PhoneItem::Ask {
             id,
             question: pathless(&question),
@@ -1069,19 +1303,88 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             answer,
             replaced,
             screen: screen.is_some(),
+            bot,
+            lost,
         },
         ItemIn::Approval {
             id,
             card,
             command,
             state,
-        } => PhoneItem::Approval {
+            folder,
+            reason,
+            runs,
+            plan_runs,
+            options,
+            chosen,
+            answer,
+            refusal,
+            bot,
+        } => {
+            let waits = state == DeskApprovalState::Waiting;
+            // Together no longer than one message, so the card fits a frame
+            // beside the head as any newest item does.
+            let (mut left, mut truncated) = (TEXT_CHARS, false);
+            let mut shown = |text: String| {
+                let kept: String = text.chars().take(left).collect();
+                truncated |= kept.len() < text.len();
+                left -= kept.chars().count();
+                kept
+            };
+            let (command, folder, reason, runs, plan_runs) = if waits {
+                (
+                    shown(command),
+                    folder.map(&mut shown),
+                    reason.map(&mut shown),
+                    runs.into_iter().map(&mut shown).collect(),
+                    plan_runs.into_iter().map(&mut shown).collect(),
+                )
+            } else {
+                (
+                    command.chars().take(COMMAND_CHARS).collect(),
+                    None,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            };
+            PhoneItem::Approval {
+                id,
+                card,
+                command,
+                truncated,
+                state,
+                options: if waits { options } else { Vec::new() },
+                folder,
+                reason,
+                runs,
+                plan_runs,
+                chosen,
+                answer,
+                refusal: refusal.map(|line| line.chars().take(COMMAND_CHARS).collect()),
+                bot,
+            }
+        }
+        ItemIn::Notice {
             id,
-            card,
-            command: command.chars().take(COMMAND_CHARS).collect(),
-            state,
+            notice,
+            agent,
+            detail,
+            bot,
+            limit,
+        } => PhoneItem::Notice {
+            id,
+            notice,
+            agent,
+            detail: detail.filter(|_| {
+                matches!(
+                    notice,
+                    DeskNotice::GuestJoined | DeskNotice::GuestLeft | DeskNotice::BotRefused
+                )
+            }),
+            bot,
+            limit: limit.map(phone_limit),
         },
-        ItemIn::Notice { id, notice, agent } => PhoneItem::Notice { id, notice, agent },
         ItemIn::Job { id, job_id } => {
             let card = cards.iter().find(|card| card.id == job_id);
             PhoneItem::Job {
@@ -1264,6 +1567,54 @@ pub(super) mod tests {
         })
     }
 
+    /// Round-3 decision 13 on the phone: a main bot reply that tells runs
+    /// carries their threads in order, a reply without them (an older Mac's
+    /// among them) carries none, and a named thread's row comes with the
+    /// reply though the message it started from is not on the page.
+    #[test]
+    fn a_reply_that_tells_runs_carries_their_threads_and_rows() {
+        let reply = |id: u64, threads: Option<Value>| {
+            let mut reply = json!({"kind":"reply","id":id,"agent":"claude","text":"two found","at_ms":5,"state":"done","mentions":[],"missions":[]});
+            if let Some(threads) = threads {
+                reply["automation_threads"] = threads;
+            }
+            reply
+        };
+        let mut wire = page(json!([reply(7, Some(json!([9, 3]))), reply(8, None)]));
+        // The automations a reply's turn changed come with it too (round-3 정한 것 3).
+        wire["items"][0]["changed_automations"] = json!(["u8o8o7"]);
+        let mut started_elsewhere = row(9);
+        started_elsewhere["origin"] =
+            json!({"item":1,"conversation":4,"asked_in":"thread","opened_by":"automation"});
+        let mut unnamed = row(5);
+        unnamed["origin"] =
+            json!({"item":2,"conversation":4,"asked_in":"thread","opened_by":"operator"});
+        wire["threads"] = json!([started_elsewhere, row(3), unnamed]);
+        let got = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(
+            got["items"][0]["automation_threads"],
+            json!([9, 3]),
+            "{got}"
+        );
+        assert!(got["items"][1].get("automation_threads").is_none(), "{got}");
+        assert_eq!(got["items"][0]["changed_automations"], json!(["u8o8o7"]));
+        assert!(
+            got["items"][1].get("changed_automations").is_none(),
+            "{got}"
+        );
+        let rows: Vec<u64> = got["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            [9, 3],
+            "a row neither started nor named here stays off"
+        );
+    }
+
     #[test]
     fn starting_words_and_visible_thread_lines_keep_no_paths() {
         let mut wire = page(
@@ -1333,6 +1684,21 @@ pub(super) mod tests {
             assert!(field.get("connection").is_none());
         }
         assert!(wire["items"][1].get("from").is_none());
+    }
+
+    /// A spoken message (talk mode) carries its 🎤 to the phone, posted or
+    /// waiting, and a typed one, as an older Mac's, carries none.
+    #[test]
+    fn a_spoken_message_reaches_the_phone_marked_and_a_typed_one_unmarked() {
+        let mut wire = page(json!([
+            {"kind": "user", "id": 7, "text": "들려?", "at_ms": 7, "spoken": true},
+            {"kind": "user", "id": 8, "text": "typed", "at_ms": 8}
+        ]));
+        wire["queued"][0]["spoken"] = json!(true);
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(wire["items"][0]["spoken"], true);
+        assert!(wire["items"][1].get("spoken").is_none());
+        assert_eq!(wire["queued"][0]["spoken"], true);
     }
 
     /// PRD external-connections B11, B38: a post an outside connection
@@ -1632,6 +1998,46 @@ pub(super) mod tests {
         }
     }
 
+    /// PRD bot-other-device 6: a waiting card says to a phone all the
+    /// computer's says, what its options are among them, and marks words it
+    /// cut; an answered one keeps its short line and what was pressed.
+    #[test]
+    fn a_waiting_card_reaches_the_phone_with_its_options_and_an_answered_one_with_the_pick() {
+        let options = json!([
+            {"id": "allow-once", "kind": "allow_once", "name": "Yes"},
+            {"id": "reject-once", "kind": "reject_once", "name": "No"},
+        ]);
+        let long = "x".repeat(300);
+        let card = |id: u64, state: &str, command: &str| {
+            json!({"kind": "approval", "id": id, "card": "command", "command": command,
+                "folder": "/work/site", "reason": "to clean up", "options": options, "state": state,
+                "runs": ["pnpm build"], "plan_runs": ["pnpm test"]})
+        };
+        let mut answered = card(4, "rejected", &long);
+        answered["chosen"] = json!("reject_once");
+        answered["answer"] = json!("No");
+        answered["refusal"] = json!("그 폴더는 두세요");
+        let sent = |items: Value| {
+            serde_json::to_value(PhoneThreadPage::of_wire(page(items)).unwrap()).unwrap()["items"]
+                .clone()
+        };
+        let items = sent(json!([answered, card(5, "waiting", &long)]));
+        assert_eq!(
+            items[0],
+            json!({"kind": "approval", "id": 4, "card": "command", "command": "x".repeat(200),
+                "state": "rejected", "chosen": "reject_once", "answer": "No", "refusal": "그 폴더는 두세요"})
+        );
+        assert_eq!(
+            items[1],
+            json!({"kind": "approval", "id": 5, "card": "command", "command": long,
+                "state": "waiting", "options": options, "folder": "/work/site", "reason": "to clean up",
+                "runs": ["pnpm build"], "plan_runs": ["pnpm test"]})
+        );
+        let items = sent(json!([card(6, "waiting", &"가".repeat(TEXT_CHARS + 1))]));
+        assert_eq!(items[0]["truncated"], true);
+        assert_eq!(items[0]["options"], options);
+    }
+
     /// The reply box's context share reaches the phone as the computer's
     /// page carries it, and a page with none (unknown, or an older
     /// computer's) sends none.
@@ -1874,5 +2280,19 @@ pub(super) mod tests {
         assert_eq!(rows[0].number, 2);
         assert!(more);
         assert!(!serde_json::to_string(&rows).unwrap().contains("secret"));
+    }
+
+    /// A guest's coming and going names its bot on the phone as on the
+    /// desktop (PRD bot-to-bot-talk 3); any other notice's detail, which can
+    /// hold a path, stays on the Mac.
+    #[test]
+    fn a_guest_notice_names_its_bot_and_no_other_detail_leaves() {
+        let wire = page(json!([
+            {"kind": "notice", "id": 5, "notice": "guest_joined", "agent": null, "detail": "b2"},
+            {"kind": "notice", "id": 6, "notice": "turn_failed", "agent": null, "detail": "/secret/log.txt"},
+        ]));
+        let shown = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(shown["items"][0]["detail"], json!("b2"));
+        assert!(shown["items"][1].get("detail").is_none());
     }
 }

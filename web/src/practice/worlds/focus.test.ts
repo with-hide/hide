@@ -17,8 +17,8 @@ describe("the focus flow's world (UI_BEHAVIOR, Practice window)", () => {
     const model = FOCUS_WORLD.initial();
     expect(FOCUS_WORLD.panes(model)).toEqual([BUILDER, OTHER]);
     const start = view(model);
-    expect(start.pair_mode).toEqual({ on: false, ratio: null });
-    expect(start.tray.pair).toBeNull();
+    expect(start.pair_mode).toEqual({ on: false });
+    expect(start.tray.pair).toBeUndefined();
     expect(start.panes_with_views).toEqual([BUILDER]);
     expect(start.layout!.display_count).toBe(1);
     expect(start.open).toBe(false);
@@ -28,7 +28,7 @@ describe("the focus flow's world (UI_BEHAVIOR, Practice window)", () => {
   it("draws the builder beside its page once focus mode is asked for on it, as the core publishes it", () => {
     const model = apply(FOCUS_WORLD.initial(), pairView(BUILDER));
     const drawn = view(model);
-    expect(drawn.pair_mode).toEqual({ on: true, ratio: null });
+    expect(drawn.pair_mode).toEqual({ on: true });
     expect(drawn.tray.pair).toEqual({ tab_id: "t1", pane_id: BUILDER, alone: false, shown: 1, folded: [] });
     expect(drawn.layout!.root).toMatchObject({ area: { active: "view1" } });
     expect(doneAt("enter", model)).toBe(true);
@@ -66,7 +66,7 @@ describe("the focus flow's world (UI_BEHAVIOR, Practice window)", () => {
     const on = apply(FOCUS_WORLD.initial(), pairView(BUILDER));
     const off = apply(on, pairView());
     expect(view(off).pair_mode!.on).toBe(false);
-    expect(view(off).tray.pair).toBeNull();
+    expect(view(off).tray.pair).toBeUndefined();
     expect(doneAt("leave", off)).toBe(true);
     expect(FOCUS_WORLD.apply(off, pairView())).toBeNull();
     expect(FOCUS_WORLD.apply(on, pairView(BUILDER))).toBeNull();

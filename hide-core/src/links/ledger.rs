@@ -2,6 +2,8 @@
 //! exclusively owned by `hide-links`.
 
 use crate::labels::analysis::LabelEnd;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const REQUEST_LIMIT: usize = 2_000;
@@ -44,6 +46,7 @@ pub const PENDING_BACKLOG_LIMIT: usize = 32;
 pub const LEDGER_DEPTH_LIMIT: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MissedSource {
     pub session: SessionIdentity,
@@ -265,6 +268,7 @@ pub const BACKLOG_KEYS_LIMIT: usize = 1024;
 
 /// A Local backlog flag belongs to a device; a GitHub flag is shared by repository/number.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct BacklogMissedKey {
     pub task_key: String,
     pub device_id: Option<String>,
@@ -289,7 +293,9 @@ pub enum LedgerAnswer {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "WorkSession"))]
 pub struct SessionIdentity {
     pub device_id: String,
     pub agent: String,
@@ -354,6 +360,7 @@ impl SessionIdentity {
 /// D-09, D-10, D-14): what its chip draws (the bot's face, `지킬 #75`) and
 /// where a press goes. `contracts/hided-ws.schema.json`, `threadSource`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct ThreadSource {
     /// The bot's id, whose face the chip draws.
     pub bot: String,
@@ -386,6 +393,7 @@ pub struct SessionMetadata {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WorkAuthor {
     #[default]
@@ -397,7 +405,9 @@ pub enum WorkAuthor {
 /// Hide envelope, or the doorbell's `🦉` line) names its sender and is no
 /// request of the operator's (D-18, D-19).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "WorkRequest"))]
 pub struct RecordedRequest {
     pub offset: u64,
     pub at_unix_ms: u64,
@@ -475,6 +485,7 @@ pub struct WorkChapter {
 
 /// How a turn ended and its one line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct TurnOutcome {
     pub end: LabelEnd,
     pub line: String,
@@ -484,6 +495,7 @@ pub struct TurnOutcome {
 /// The record's top state (D-10): the last turn that was not stopped by a
 /// usage limit, and the limit's line when the newest turn was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RecordStatus {
     pub end: LabelEnd,
     pub line: String,
@@ -502,6 +514,7 @@ pub struct RecordStatus {
 /// Every pull request a flow made, merged or closed, from the stored PR
 /// facts and never from a label (PRD session-record-fact-status D-01).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PrSettlement {
     pub state: SettledState,
     /// The merged ones when any merged, else the closed ones.
@@ -511,6 +524,7 @@ pub struct PrSettlement {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SettledState {
     Merged,
@@ -520,6 +534,7 @@ pub enum SettledState {
 /// What a flow's result line shows, newest knowledge first (PRD
 /// session-record-fact-status D-01, D-02, D-04).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FlowResult {
     /// Its last finished turn, else its last turn a limit did not stop,
@@ -537,6 +552,7 @@ pub enum FlowResult {
 /// One goal flow (D-03, D-05): the requests sent while it was open, placed
 /// by time, and for a past flow the result of its turns (D-11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorkFlow {
     pub id: String,
     pub name: String,
@@ -549,6 +565,7 @@ pub struct WorkFlow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MissedKind {
     /// Read only from records `context_label.v9` wrote; v10 no longer asks
@@ -563,6 +580,7 @@ pub enum MissedKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MissedStatus {
     Open,
@@ -582,6 +600,7 @@ pub enum MissedStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MissedWork {
     pub id: String,
     pub kind: MissedKind,
@@ -827,6 +846,7 @@ pub struct LedgerContext {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct WorkOutput {
     pub kind: String,
     pub repository: String,
@@ -848,6 +868,7 @@ pub struct WorkOutput {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionRecord {
     pub session: SessionIdentity,
     pub title: String,
@@ -897,6 +918,7 @@ pub struct SessionRecord {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionRecordSection"))]
 pub struct SessionRecordSnapshot {
     pub session: Option<SessionIdentity>,
     pub loading: bool,
@@ -913,6 +935,7 @@ pub struct SessionRecordSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionWorkSummary {
     pub session: SessionIdentity,
     pub title: String,
@@ -974,6 +997,7 @@ impl LedgerUpdate {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionSearchHit {
     pub session: SessionIdentity,
     pub title: String,
@@ -982,15 +1006,26 @@ pub struct SessionSearchHit {
     pub cwd: Option<String>,
     pub project_root: Option<String>,
     /// Current core/archival evidence, never the last recorded native state.
-    pub status: String,
+    pub status: SessionSearchStatus,
     pub matches: Vec<SessionSearchMatch>,
     pub match_count: usize,
     pub request_count: usize,
 }
 
+/// What of a session a search matched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionSearchKind {
+    Request,
+    Title,
+    Flow,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct SessionSearchMatch {
-    pub kind: String,
+    pub kind: SessionSearchKind,
     pub text: String,
     pub at_unix_ms: u64,
     pub request_offset: Option<u64>,
@@ -998,6 +1033,7 @@ pub struct SessionSearchMatch {
 
 /// A total order even when devices/providers reuse a native session id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SessionSearchCursor {
     pub at_unix_ms: u64,
@@ -1007,6 +1043,7 @@ pub struct SessionSearchCursor {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionSearchOptions {
     pub request_id: Option<String>,
@@ -1038,6 +1075,7 @@ impl SessionSearchOptions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionSearchStatus {
     Current,
@@ -1053,7 +1091,7 @@ pub enum SessionSearchStatus {
 #[derive(Clone, Debug, Serialize)]
 pub struct SessionSearchPresence {
     pub session: SessionIdentity,
-    pub status: String,
+    pub status: SessionSearchStatus,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1063,6 +1101,7 @@ pub struct SessionSearchPage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct OutputCreator {
     pub source: SessionIdentity,
     pub kind: String,
@@ -1081,6 +1120,7 @@ pub struct OutputCreator {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SessionWorkSearch"))]
 pub struct SessionSearchSnapshot {
     pub query: String,
     pub options: SessionSearchOptions,

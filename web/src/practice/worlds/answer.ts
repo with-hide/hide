@@ -1,4 +1,4 @@
-// Flow 10's world: one invented project with an agent that asks which way to
+// Flow 8's world: one invented project with an agent that asks which way to
 // go, and the learner's phone beside the screen, open on that agent's
 // conversation. The phone's choice is answered as the computer answers it:
 // the agent's own screen takes the keys for the choice (↓ to its row, then
@@ -93,7 +93,7 @@ function snapshot(model: AnswerModel, nowMs: number): WorldSnapshot {
   const rest = moved(model) ? drawn.rest : counted(drawn.rest, "needs_you");
   const header: PaneHeader = moved(model)
     ? { working: true, notice: null, band: null, request: { text: TITLE, images: 0 }, progress: `Running ${COMMAND}` }
-    : { working: false, notice: null, band: { kind: "answer", reason: QUESTION, since_unix_ms: model.askedAt, read: false, action: null, more: 0 }, request: { text: TITLE, images: 0 } };
+    : { working: false, notice: null, band: { kind: "answer", reason: QUESTION, since_unix_ms: model.askedAt, read: false, action: null, more: 0 }, request: { text: TITLE, images: 0 }, progress: null };
   return { ...drawn, rest: { ...rest, terminal: { headers: { [ASKING]: header } } } };
 }
 

@@ -2,10 +2,11 @@
 // Switching computers on the phone (docs/ui-behavior/phone-app.md, the device sheet): a computer of the open bundle's phone protocol
 // takes the open one's place on this page, with nothing of the old one carried over; another protocol loads the start page. The page
 // runs as the app ships it, with the encrypted socket (proved by the phone e2e) and the app's Keychain and push bridge substituted.
+import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./appImport";
+import { freshPage, importAppFirst } from "./testPage";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import type { PhoneAgent, PhoneBot, PhoneMission, PhoneThreadRow } from "./protocol";
 import { notice } from "../../test/notices";
@@ -14,9 +15,7 @@ vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
-importAppFirst(class {});
+importAppFirst();
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -137,12 +136,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
-  vi.resetModules();
 });
 
 /** A fresh page open on computer A, its list drawn, its agent's detail open with words typed in the reply. */
 async function pageOnA() {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   page = connection;
   const { usePhone, patch } = await import("./store");
@@ -195,13 +193,42 @@ it("switches to a computer of the same version in place: the old one's socket en
   expect(usePhone.getState().groups).toBeNull();
   // The new computer greets and lists; its agent of the same name opens with an empty reply.
   await act(async () => b.open());
-  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true });
+  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true, usage: true, pdf: true });
   await serve(b, hello("Mac B"));
   await serve(b, AGENTS);
   expect(usePhone.getState()).toMatchObject({ connected: true, macName: "Mac B" });
   expect(container.querySelector('[data-phone-list-state="connecting"]')).toBeNull();
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   expect(field()!.value).toBe("");
+});
+
+// Operator, 2026-12-22: words ■ took out of a conversation stand in the phone's box alone, so they outlive another computer opened here.
+it("holds the words ■ took back in a bot's box through another computer and back, and shows the other one none of them", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const { connection, usePhone, hosts, a, serve } = await pageOnA();
+  const { boxKey, stopBot } = await import("./botThreads");
+  const talk = { type: "bots", bots: [{ id: "hide", name: "Hide", conversation: { number: 9, rev: 1 } }], rows: [], asks: [] };
+  const words = () => usePhone.getState().botDrafts[boxKey({ kind: "talk", bot: "hide" })]?.text;
+  const calls = (socket: FakeSocket) => socket.sent.filter((one) => one.type === "bot_thread") as { request_id: string; call: object }[];
+  await serve(a, { ...hello("Mac A"), bot_stop: true });
+  await serve(a, talk);
+  stopBot(9);
+  await serve(a, { type: "bot_thread_result", request_id: calls(a)[0]!.request_id, ok: true, value: { back: "잘못 보냄", item: 7 } });
+  await vi.waitFor(() => expect(calls(a).at(-1)!.call).toEqual({ stop_taken: { thread: 9, item: 7 } }));
+  const open = async (room: string, name: string) => {
+    await act(async () => connection.openAddress(hosts.hostLink({ room })));
+    await vi.waitFor(() => expect(FakeSocket.all.at(-1)!.host.room).toBe(room));
+    const socket = FakeSocket.all.at(-1)!;
+    await act(async () => socket.open());
+    await serve(socket, hello(name));
+    await serve(socket, talk);
+    const { readList } = await import("./keptStore");
+    await readList({ room, credential: "" });
+  };
+  await open(B, "Mac B");
+  expect(words()).toBeUndefined();
+  await open(A, "Mac A");
+  await vi.waitFor(() => expect(words()).toBe("잘못 보냄"));
 });
 
 it("saves this bundle's protocol for a computer saved at an older one once its hello comes, so the start page opens it without asking", async () => {
@@ -219,7 +246,7 @@ it("shows a computer by the name its hello gives, so a phone paired before shows
     { room: A, name: "mac-a.local", protocol: PHONE_PROTOCOL, lastSeen: null },
     { room: B, name: "mac-b.local", protocol: PHONE_PROTOCOL, lastSeen: null },
   ]));
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   page = connection;
   const { App } = await import("./App");
@@ -384,6 +411,41 @@ it("sends the new computer nothing of the old one's uploads or replies, and its 
   expect(inputs(b)[0]!.request_id).not.toBe(inputs(a)[0]!.request_id);
 });
 
+it("reads the new computer's pictures when the old one's was still being read, and asks it for none of the old one's", async () => {
+  const { connection, usePhone, hosts, a, serve } = await pageOnA();
+  const { readPhoneStill } = await import("./stills");
+  usePhone.setState({ pendingInput: null });
+  const asked = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "still_open").map((message) => message.still);
+  // On A: one picture being read and one behind it in line.
+  const old = Promise.allSettled([readPhoneStill("a-1"), readPhoneStill("a-2")]);
+  expect(asked(a)).toEqual(["a-1"]);
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  void readPhoneStill("b-1").catch(() => undefined);
+  expect(asked(b)).toEqual(["b-1"]);
+  expect((await old).map((one) => one.status), "nobody waits on the computer that was left").toEqual(["rejected", "rejected"]);
+});
+
+it("reads a thread of the new computer whose number the old one's was still being read under, and answers a card's press of the old one no", async () => {
+  const { connection, hosts, a, serve } = await pageOnA();
+  const { readThread } = await import("./botThreads");
+  const asked = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);
+  readThread(12);
+  const card = connection.phoneAutomationCall({ action: "edit", id: "a1", until: null });
+  expect(asked(a)).toEqual([{ read: { thread: 12 } }]);
+  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  readThread(12);
+  expect(asked(b)).toEqual([{ read: { thread: 12 } }]);
+  expect(await card).toBe(false);
+});
+
 it("keeps the head and tabs in the app while another computer opened on one of its agents connects, then opens that agent", async () => {
   const { connection, hosts, serve } = await pageOnA();
   await act(async () => connection.closeDetail());
@@ -417,6 +479,7 @@ it.each([
   ["automation", "agents", { type: "automations", items: [] }],
 ] as const)("draws the list screen of a computer opened on its %s while its record is on the way, and says when it is out of reach", async (kind, tab, frame) => {
   const { connection, hosts, serve } = await pageOnA();
+  const { patch } = await import("./store");
   const link = kind === "mission" ? hosts.missionLink({ room: B }, "x1") : hosts.automationLink({ room: B }, "x1");
   await act(async () => connection.openAddress(link));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
@@ -427,6 +490,8 @@ it.each([
   expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
   // Out of reach before its record came: the screen says so and stays.
   await act(async () => { b.readyState = 3; b.onclose?.(); });
+  expect(container.querySelector('[data-phone-unreachable="true"]')).toBeNull();
+  await act(async () => patch({ away: "reconnecting" }));
   expect(tabs()).not.toBeNull();
   expect(container.querySelector('[data-phone-unreachable="true"]')).not.toBeNull();
   // Its record came without the one asked for: the list stays, the waiting line goes.
@@ -447,7 +512,7 @@ it.each([
 it("drops the View read in flight on the old computer: its late chunk shows and confirms nothing", async () => {
   const { connection, usePhone, hosts, a, serve } = await pageOnA();
   const { onLookTransfer } = await import("./lookTransfer");
-  await act(async () => connection.openLook({ id: "v1", kind: "file", name: "a.txt" } as never));
+  await act(async () => connection.openLook({ id: "v1", kind: "doc", name: "a.txt", unseen: true, at: 1 }));
   const requestId = usePhone.getState().detail!.look!.requestId!;
   await serve(a, { type: "look_head", request_id: requestId, view_id: "v1", mode: "text", size: 3, total: 3, truncated: false, chunks: 1 });
   await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
@@ -492,7 +557,7 @@ it("does not say the notifications of the new computer failed when the old one's
 });
 
 it("opens the computer a notification names when the page's own load is still reading", async () => {
-  vi.resetModules();
+  await freshPage();
   const connection = await import("./connection");
   page = connection;
   const hosts = await import("./hosts");
@@ -534,7 +599,7 @@ it("opens what a pressed address of the open computer asks in front of its detai
 it.each(["the pairing is read after", "the pairing is read before", "the pairing fails after"] as const)(
   "keeps the notification's computer when %s it is opened, and never sends it the pairing's code",
   async (order) => {
-    vi.resetModules();
+    await freshPage();
     let settle!: (pair: unknown) => void;
     let refuse!: () => void;
     pairing.next = new Promise((resolve, reject) => { settle = resolve; refuse = () => reject(new Error("qr")); });
@@ -555,7 +620,7 @@ it.each(["the pairing is read after", "the pairing is read before", "the pairing
     expect(FakeSocket.all.map((socket) => socket.host.room)).toEqual([B]);
     const b = FakeSocket.all[0]!;
     await act(async () => b.open());
-    expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true });
+    expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true, usage: true, pdf: true });
     expect(connection.currentHost()?.room).toBe(B);
     expect(usePhone.getState()).toMatchObject({ screen: "app", room: B, macName: "Mac B", relayError: null });
     await act(async () => b.receive(hello("Mac B")));
@@ -566,7 +631,7 @@ it.each(["the pairing is read after", "the pairing is read before", "the pairing
 );
 
 it("sends a computer reached by Back from a pairing page its own credential, never the pairing's code", async () => {
-  vi.resetModules();
+  await freshPage();
   const P = "p".repeat(43);
   pairing.next = Promise.resolve({ v: 2, room: P, noise_key: "n".repeat(43), name: "Mac P", code: "one-time-code" });
   address.search = `?host=${P}&connect=1`;
@@ -576,11 +641,11 @@ it("sends a computer reached by Back from a pairing page its own credential, nev
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
   const p = FakeSocket.all[0]!;
   await act(async () => p.open());
-  expect(p.sent[0]).toEqual({ client_kind: "phone", pair: "one-time-code", acks: true });
+  expect(p.sent[0]).toEqual({ client_kind: "phone", pair: "one-time-code", acks: true, usage: true, pdf: true });
   address.search = `?host=${B}`;
   await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   const b = FakeSocket.all[1]!;
   await act(async () => b.open());
-  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true });
+  expect(b.sent[0]).toEqual({ client_kind: "phone", token: "credential-b", acks: true, usage: true, pdf: true });
 });

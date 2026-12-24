@@ -2,10 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ThreadAutos } from "../components/desk/thread-face";
+import { PHONE_THREAD_AUTOS } from "./botAutomations";
 import { GatheredList, usePresences, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import { watchHost } from "./presence";
-import { type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type ServerFrame } from "./protocol";
+import { type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type PhoneThreadRow, type ServerFrame } from "./protocol";
 import { patch, usePhone } from "./store";
 import { notice } from "../../test/notices";
 
@@ -46,7 +48,7 @@ function Gathered({ hosts, activeRoom, watch }: { hosts: ConnectableHost[]; acti
 }
 
 /** A computer's notice list frame standing these items in 내 차례, counted as its core counts them. */
-function listing(items: [string, PhoneNotices["items"][number]["place"]][]): Extract<ServerFrame, { type: "notices" }> {
+function listing(items: [PhoneNotices["items"][number]["kind"], PhoneNotices["items"][number]["place"]][]): Extract<ServerFrame, { type: "notices" }> {
   return { type: "notices", items: items.map(([kind, place]) => notice(kind, place, "needs_you")), omitted: 0, needs_you: items.length };
 }
 
@@ -98,6 +100,21 @@ it("gathers another computer's missions that are their own 내 차례 item from 
   expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
 });
 
+// Operator 2026-12-22: the computer waits to hear that its refusal was read and closes the socket then; a watcher that closed it
+// first could take that word with it.
+it("confirms the refusal of a computer that let this phone go and leaves the closing to it", async () => {
+  const changed = vi.fn();
+  const stop = watchHost(MINI, changed);
+  const socket = sockets[0]! as (typeof sockets)[number] & { onclose: () => void; close: () => void };
+  const closed = vi.spyOn(socket, "close");
+  socket.onmessage!({ data: JSON.stringify({ type: "refused", reason: "revoked" }) });
+  expect(socket.sent.map((text) => JSON.parse(text))).toEqual([{ type: "ack", received: 1 }]);
+  expect(closed).not.toHaveBeenCalled();
+  socket.onclose();
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ online: false, revoked: true }));
+  stop();
+});
+
 // mission-131: another computer's row in 모두 carries the mission chip of the mission it conducts there, read from that computer's
 // own missions frame, as its own list would draw it.
 it("gives another computer's row the chip of the mission it conducts there, from that computer's missions frame", async () => {
@@ -135,6 +152,31 @@ it("gives another computer's thread row the chips of its missions from that comp
   expect(chip).not.toBeNull();
   await act(async () => row().querySelector<HTMLElement>('[data-phone-row-mission-open="mission-1"]')!.click());
   expect(assign).toHaveBeenCalledWith(`/?${new URLSearchParams({ host: MINI.room, mission: "mission-1" })}`);
+});
+
+// Operator 2026-12-23: a thread an automation keeps wears its mark on the bot's face. A thread's number is its own computer's, so
+// in 모두 another computer's row is marked by that computer's automations, never by the open computer's of the same number.
+it("marks each computer's thread rows by that computer's own automations", async () => {
+  const deploy: PhoneBot = { id: "deploy", name: "배포 점검", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false };
+  const thread: PhoneThreadRow = { number: 12, bot: "deploy", at_unix_ms: 1_000, last_at_unix_ms: 1_000, last_reply_at_unix_ms: 1_000, agent: "claude", title: "수강생 증가 알림", files: 0, replies: 1, sessions: 0, state: "thinking", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1, line: null };
+  const daily = { id: "a1", name: "수강생 증가 알림", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: 1, running: true, unseen: 0, records: [], bot: "deploy", thread: { number: 12, bot: "deploy", state: "working" } } as PhoneAutomation;
+  const working = notice("bot_thread_working", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "working");
+  await act(async () => patch({ bots: { bots: [deploy], rows: [thread], asks: [] }, notices: { items: [working], omitted: 0, needs_you: 0 }, automations: [daily] }));
+  // As the app provides it: the open computer's automations for its own rows.
+  await act(async () => root.render(<ThreadAutos.Provider value={PHONE_THREAD_AUTOS}><Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} /></ThreadAutos.Provider>));
+  const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
+  await send({ type: "hello" });
+  await send({ type: "bots", bots: [deploy], rows: [thread], asks: [] });
+  await send({ type: "notices", items: [working], omitted: 0, needs_you: 0 });
+  await send({ type: "agents", groups: [], devices: [] });
+  const marked = () => ({
+    there: container.querySelector('[data-phone-gathered-bot-works] [data-phone-bot-work="12"] [data-automation-face]') !== null,
+    all: container.querySelectorAll("[data-phone-bot-work] [data-automation-face]").length,
+  });
+  expect(container.querySelectorAll('[data-phone-bot-work="12"]')).toHaveLength(2);
+  expect(marked()).toEqual({ there: false, all: 1 });
+  await send({ type: "automations", items: [daily], zone: "UTC" });
+  expect(marked()).toEqual({ there: true, all: 2 });
 });
 
 // mission-147, review round 3 S1: another computer's thread line that its mission's session asks opens that session on that computer,
@@ -207,12 +249,39 @@ it("asks the computer it watches to pace its list and confirms every message onc
   const [paced, older] = sockets;
   const sent = (socket: typeof paced) => socket!.sent.map((text) => JSON.parse(text) as Record<string, unknown>);
   for (const socket of [paced, older]) socket!.onopen!();
-  expect(sent(paced)[0]).toEqual({ client_kind: "phone", token: "mini", acks: true });
+  expect(sent(paced)[0]).toEqual({ client_kind: "phone", token: "mini", acks: true, usage: true, pdf: true });
   paced!.onmessage!({ data: JSON.stringify({ type: "hello", acks: true }) });
   paced!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
   older!.onmessage!({ data: JSON.stringify({ type: "hello" }) });
   older!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
-  expect(sent(paced).slice(1)).toEqual([{ type: "ack", received: 1 }, { type: "ack", received: 2 }]);
-  expect(sent(older).slice(1)).toEqual([]);
+  expect(sent(paced).slice(1).filter((message) => message.type !== "ping")).toEqual([{ type: "ack", received: 1 }, { type: "ack", received: 2 }]);
+  expect(sent(older).slice(1).filter((message) => message.type !== "ping")).toEqual([]);
   for (const stop of stops) stop();
+});
+
+it("says a watched computer has sent all its first lists once the ping behind its hello is answered", () => {
+  const seen: Record<string, unknown>[] = [];
+  const stop = watchHost(MINI, (presence) => seen.push(presence));
+  const send = (frame: unknown) => sockets[0]!.onmessage!({ data: JSON.stringify(frame) });
+  send({ type: "hello" });
+  expect(sockets[0]!.sent.map((text) => JSON.parse(text) as object)).toContainEqual({ type: "ping", id: 0 });
+  send({ type: "agents", groups: [], devices: [] });
+  expect(seen.at(-1)).not.toHaveProperty("whole");
+  send({ type: "pong", id: 0 });
+  expect(seen.at(-1)).toMatchObject({ online: true, whole: true, gathered: [] });
+  stop();
+});
+
+it("keeps the usage a watched computer sends for its place in the gathered view, and none from one that sends none", () => {
+  const seen: Record<string, unknown>[] = [];
+  const stop = watchHost(MINI, (presence) => seen.push(presence));
+  const send = (frame: unknown) => sockets[0]!.onmessage!({ data: JSON.stringify(frame) });
+  send({ type: "hello" });
+  send({ type: "agents", groups: [], devices: [] });
+  expect(seen.at(-1), "a computer from before it").toMatchObject({ usage: null });
+  send({ type: "hello", look_code: true });
+  const usage = { preferences: { pinned: [], hidden: [] }, agents: [{ agent: "codex", limits: { state: "loading" } }] };
+  send({ type: "usage", ...usage });
+  expect(seen.at(-1)).toMatchObject({ online: true, usage });
+  stop();
 });

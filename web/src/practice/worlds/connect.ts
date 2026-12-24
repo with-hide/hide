@@ -1,4 +1,4 @@
-// Flow 9's world: one invented project with the learner's agent at work, and
+// Flow 7's world: one invented project with the learner's agent at work, and
 // the Hosts of this computer's ~/.ssh/config, the What's new devices card's:
 // `home-server` and `nas`, each a Linux machine that runs Hide. The machines
 // cannot be on a practice screen, so hided's side is staged: the Hosts are
@@ -12,6 +12,7 @@ import type { PairingResult, Peer } from "../../pairing";
 import type { Device, SshHost } from "../../snapshot";
 import type { CoreEvent, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, deskSnapshot, oneTabDesk, type DeskModel, type PracticePlace } from "./kit";
+import { blankPeer } from "../../blankRows";
 
 const PLACE: PracticePlace = { project: "hide-practice", label: "hide-practice", branch: "main" };
 
@@ -78,7 +79,7 @@ function snapshot(model: ConnectModel, nowMs: number): WorldSnapshot {
   const alias = model.paired?.alias ?? null;
   // The core makes a device of a machine this one opens, under that machine's key (`peer_devices`).
   const key = "4f".repeat(32);
-  const peer: Peer | null = alias ? { key, device_id: alias, name: alias, system: "linux", opens: "active", opened_by: "active", connected: true, path: "direct", reason: null, update: null } : null;
+  const peer: Peer | null = alias ? { ...blankPeer(), key, device_id: alias, name: alias, system: "linux", opens: "active", opened_by: "active", connected: true, path: "direct", reason: null, update: null } : null;
   const machine: Device | null = alias ? { ...local, id: alias, label: alias, kind: "remote", state: "ready", ssh_alias: null, agent_count: 0, peer_key: key } : null;
   return {
     ...drawn,
@@ -87,8 +88,8 @@ function snapshot(model: ConnectModel, nowMs: number): WorldSnapshot {
       navigator: { ...navigator, devices: machine ? [local, machine] : [local], peers: peer ? [peer] : [], peer_work: [] },
       status: {
         ...drawn.rest.status,
-        remote: alias ? [{ target_id: alias, state: "connected", message: null }] : [],
-        ssh_hosts: { state: "ready", hosts: HOSTS.map((host) => (host.alias === alias ? { ...host, added_as: alias } : host)), truncated: false, wsl: [] },
+        remote: alias ? [{ target_id: alias, state: "connected", message: null, session: null, files: { root_path: null, state: "", entries: [], message: null, generation: 0 }, catalog: { state: "unavailable", refused: [] } }] : [],
+        ssh_hosts: { state: "ready", hosts: HOSTS.map((host) => (host.alias === alias ? { ...host, added_as: alias } : host)), truncated: false, wsl: [], wsl_problem: null },
       },
       ui_state: { ...drawn.rest.ui_state, device_rail_visible: true },
     },

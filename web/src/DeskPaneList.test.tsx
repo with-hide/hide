@@ -13,13 +13,14 @@ import { ViewAreas } from "./ViewAreas";
 import type { WorkspaceView } from "./workspace";
 import type { DispatchFn } from "./ws";
 import { emptyScope } from "../test/legacyAgentScope";
+import { blankWorkspaceView } from "./blankRows";
 
 // Mission-152 (operator decision 2026-12-12, Hide Bot thread 105): on a Workspace the file tree is the viewing
 // column's list column, which the head's folder, the rail's folder and ⇧⌘E turn on and off together; with nothing
 // open yet its desk says where a file opens.
 
-const view = (explorer: boolean): WorkspaceView => ({
-  device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool: null, explorer, document_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+const view = (explorer: boolean): WorkspaceView => ({ ...blankWorkspaceView(),
+  device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 0, floats: false }, tool: null, explorer, document_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
   layout: { root: { area: { id: "a1", active: "", displays: [] } }, active_area: "a1", display_count: 0, limits: { areas: 6, depth: 3, displays: 32 } },
 });
 const rest = (explorer: boolean) => ({
@@ -82,6 +83,13 @@ describe("the file tree in the viewing column's list column", () => {
     await act(async () => back.click());
     await act(async () => q('[data-lane-tool="explorer"]')!.click());
     expect(sentLane()).toEqual([{ explorer: false }, { explorer: false }]);
+    // The head's fold beside the list icon puts the column away: the tree goes and the list column folds to its rail,
+    // in one event (operator, 2026-12-19).
+    const fold = q('[data-pane-list-head="tree"] [data-list-fold="fold"]')!;
+    expect(fold.getAttribute("aria-label")).toBe("Fold the list");
+    await act(async () => fold.click());
+    expect(sentLane().at(-1)).toEqual({ explorer: false, list_folded: true });
+    expect(events.filter((event) => event.kind === "desk_lane")).toEqual([]);
   });
 
   it("opens the tree from the rail's folder while no list stands, the Explorer no tool of the tool column", async () => {

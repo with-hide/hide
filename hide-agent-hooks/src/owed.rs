@@ -6,9 +6,9 @@
 //! pane runs on. The hook's deadline is the agent's, so no later hook is
 //! a better place to send them: the node of that machine hands the record
 //! over when the core asks for it ([`take`]), which the core does once the
-//! pane rests, and the core confirms the letters then. Without it the
-//! letters, handed and never belled again, stayed pending until another
-//! hook happened to confirm them or their deadline passed.
+//! pane rests or before ringing a retry bell, and the core confirms the
+//! letters then. Without it a printed letter whose hook died or missed its
+//! confirmation would stay pending and be belled a second time.
 //!
 //! One record per pane holds one bundle and the session it reached; the
 //! core takes only the ids of letters to that session. A record older than
@@ -26,6 +26,12 @@
 //! never handed over, replaced or removed for being unreadable, only once
 //! the file is older than a letter's deadline, when no build has a letter
 //! left to confirm by it.
+//!
+//! `owe` and `clear` use atomic replacement with `WriteOptions::UntilReboot`
+//! without a per-pane lock; if two tool hooks of the same pane race, or a new
+//! session's first letter overwrites an ended session's uncollected record,
+//! the worst outcome is a single repeated delivery of the same letter id (or
+//! the ended letter remaining `no_recipient`), never a lost letter.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -150,9 +156,55 @@ pub fn owe_in(
         return Err("owed_record");
     }
     hide_platform::fs::private::create_dir_all(folder).map_err(|_| "owed_record")?;
-    hide_platform::fs::atomic::write_file(&path, &bytes, hide_platform::fs::Access::Private)
-        .map(drop)
-        .map_err(|_| "owed_record")
+    hide_platform::fs::atomic::write_file(
+        &path,
+        &bytes,
+        hide_platform::fs::atomic::WriteOptions::UntilReboot(hide_platform::fs::Access::Private),
+    )
+    .map(drop)
+    .map_err(|_| "owed_record")
+}
+
+/// Removes `ids` from what `pane` owes for `session` once the hook's direct
+/// confirmation succeeded or received a permanent core refusal. Another
+/// session's record or a record this build cannot read is left untouched.
+pub fn clear(home: &Path, pane: &str, session: &str, ids: &[String]) {
+    let Ok(folder) = folder(home) else {
+        return;
+    };
+    clear_in(&folder, pane, session, ids);
+}
+
+/// [`clear`] in a records folder named directly.
+pub fn clear_in(folder: &Path, pane: &str, session: &str, ids: &[String]) {
+    let path = path(folder, pane);
+    let Ok(Some(mut record)) = read(&path) else {
+        return;
+    };
+    if record.session != session {
+        return;
+    }
+    let before = record.ids.len();
+    record.ids.retain(|id| !ids.contains(id));
+    if record.ids.len() == before {
+        return;
+    }
+    if record.ids.is_empty() && record.later.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(&record) else {
+        return;
+    };
+    if bytes.len() as u64 <= RECORD_LIMIT {
+        let _ = hide_platform::fs::atomic::write_file(
+            &path,
+            &bytes,
+            hide_platform::fs::atomic::WriteOptions::UntilReboot(
+                hide_platform::fs::Access::Private,
+            ),
+        );
+    }
 }
 
 /// Hands over what `pane` owes, from the records in `folder`, and forgets
@@ -542,5 +594,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(count(&folder_of_home(home.path())), 1);
+    }
+
+    /// Clearing confirmed ids removes the pane's owed file when nothing else
+    /// remains, keeps other unconfirmed ids for the same session, and never
+    /// touches another session's record or one this build cannot read.
+    #[test]
+    fn clear_removes_only_matching_confirmed_ids() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = folder_of_home(home.path());
+        owe(
+            home.path(),
+            "w1:p1",
+            "s1",
+            &ids(&["letter-1", "letter-2"]),
+            NOW,
+        )
+        .unwrap();
+        // Another session does not clear s1's record.
+        clear_in(&folder, "w1:p1", "s2", &ids(&["letter-1", "letter-2"]));
+        assert_eq!(count(&folder), 1);
+        // Partial clear keeps the remaining id.
+        clear_in(&folder, "w1:p1", "s1", &ids(&["letter-1"]));
+        assert_eq!(
+            take(&folder, "w1:p1", NOW),
+            Some(Owed {
+                session: "s1".to_owned(),
+                ids: ids(&["letter-2"]),
+            })
+        );
+        // Full clear removes the file altogether.
+        owe(home.path(), "w1:p1", "s1", &ids(&["letter-3"]), NOW).unwrap();
+        clear_in(&folder, "w1:p1", "s1", &ids(&["letter-3"]));
+        assert_eq!(count(&folder), 0);
+        assert_eq!(take(&folder, "w1:p1", NOW), None);
     }
 }

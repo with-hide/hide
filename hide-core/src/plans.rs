@@ -17,6 +17,8 @@
 //! order, the evidence its output asks for and the delegated child's report
 //! (D-13, D-14), for `node` and `set` alike.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -47,7 +49,9 @@ pub const STALE_AFTER_MS: u64 = 30 * 60 * 1000;
 /// Where one step stands (D-03). A dropped step counts as finished for the
 /// steps below it (D-26) and is left out of the count (D-25).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "PlanStepStatus"))]
 pub enum StepStatus {
     Planned,
     Working,
@@ -63,7 +67,9 @@ impl StepStatus {
 
 /// What a step leaves behind, drawn as the tail of its card (D-02).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "PlanOutput"))]
 pub enum Output {
     Pr,
     File,
@@ -74,7 +80,9 @@ pub enum Output {
 /// with `--ask` is proposed until the agent records the operator's answer
 /// with `hide task approve`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "PlanReview"))]
 pub enum Review {
     #[default]
     Approved,
@@ -85,7 +93,9 @@ pub enum Review {
 /// hide-plan-delegate D-13, D-19): a pull request by repository and number,
 /// or a file by its path below the session's checkout.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "PlanEvidence"))]
 pub enum Evidence {
     /// `repo` is empty while the claim waits for its check.
     Pr {
@@ -112,7 +122,9 @@ impl Evidence {
 /// its end say (D-07, D-22): working, its success report came, it sent a
 /// `block`, or its pane closed for good without a report.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "PlanDelegationState"))]
 pub enum DelegationState {
     Working,
     Reported,
@@ -1031,6 +1043,7 @@ pub fn finished(plan: &Plan) -> bool {
 /// What a plan says at a glance (D-08, D-25): the current step, the step
 /// after it, and `done` of `total`, where a dropped step counts in neither.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PlanProgress"))]
 pub struct Progress {
     pub current: Option<String>,
     pub next: Option<String>,
@@ -1040,6 +1053,7 @@ pub struct Progress {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PlanView {
     /// The pane as the agent rows name it; empty in a session's record.
     pub pane_id: String,
@@ -1053,6 +1067,7 @@ pub struct PlanView {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PlanStep"))]
 pub struct StepView {
     pub key: String,
     pub title: String,
@@ -1095,6 +1110,7 @@ impl dag::Node for StepView {
 /// who it is, and its pane and session while Hide knows them, so the
 /// screen reads the child's own plan by its session (D-12, D-33).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PlanDelegation"))]
 pub struct DelegationView {
     pub state: DelegationState,
     pub attempt: u32,
@@ -1263,7 +1279,7 @@ pub fn next_action(code: &str) -> &'static str {
             "A step is handed to your own child: run hide agent spawn --parent here --plan-node <key> ..."
         }
         "plan_delegate_full" => {
-            "Three children of your plans are working already; wait for one to report and finish its step, or do this step yourself"
+            "Three children of your plans are working already; nothing was started or sent, so run the same command again once one has ended or gone to sleep, as finishing its step makes it, or do this step yourself"
         }
         "plan_delegate_not_permitted" => {
             "An agent a plan or a mission started does its own work and starts no agents; do the step yourself, or tell your parent with hide letter send"

@@ -9,6 +9,7 @@ import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { WorkspaceDialogs } from "./WorkspaceDialogs";
 import type { DispatchFn } from "./ws";
+import { blankCheckout, blankWorkspace } from "./blankRows";
 
 // No terminal is rendered in this dialog. Answer xterm's browser capability
 // probe without substituting the confirmation, actions or snapshot store.
@@ -28,17 +29,17 @@ function row(): WorktreeRow {
     deletion_gate: {
       blocked: null, warnings: [], pane_count: 0, can_delete_branch: true, branch_loss: null,
       discard: { changed_files: null, nested: false, status_unknown: false, ignored_repositories: names },
-    },
+    }, last_commit_subject: null, last_commit_unix_seconds: null, nested: false, merged: null, upstream_state: "", behind_upstream: null, created_at_unix_ms: null, unavailable_reason: null, last_fetch_at_unix_ms: null, measured_at_unix_ms: null, agent_line: { agents: [], uninstrumented_reason: null, uninstrumented_label: null, uninstrumented_code: null }, disk: { measured_at_unix_ms: null, path: null, total_bytes: null, largest_child_name: null, largest_child_bytes: null, unavailable_reason: null }, pull_request: null, github: { failure_category: null, available: false, loading: false, stale: false, last_success_at_unix_ms: null, unread_queries: [], host: null }, open_error: null, base_branch: null, ahead: 0, behind: 0, added_lines: 0, removed_lines: 0, unpushed: null,
   };
 }
 function catalog(worktree: WorktreeRow): SnapshotRest {
-  const checkout: Checkout = { agent_scope: emptyScope(),
+  const checkout: Checkout = { ...blankCheckout(), agent_scope: emptyScope(),
     id: "checkout:task", workspace_id: "project:example", label: "task", path: worktree.path,
     branch: worktree.branch, purpose: null, is_worktree: true, exists: true, has_panes: false,
     pull_request: null, active_tab_id: null, strip: [], next_tab_label: "1", tabs: [], worktree,
   };
   return legacyRest({
-    navigator: { workspaces: [{ agent_scope: emptyScope(),
+    navigator: { workspaces: [{ ...blankWorkspace(), agent_scope: emptyScope(),
       id: "project:example", label: "Example", path: "/projects/example", device_id: "local",
       registered: true, temporary: false, pinned: false, checkouts: [checkout],
       inactive_checkouts: { expanded: false, checkout_ids: [] },
@@ -122,7 +123,7 @@ describe("worktree Discard confirmation", () => {
     await act(async () => confirm()?.click());
     const after = catalog(row());
     after.navigator!.workspaces![0]!.checkouts = [];
-    after.worktree_removal = { id: 1, device_id: "local", repository_root: "/projects/example", checkout_path: row().path, branch: "feature/delete", delete_branch: false, phase: "finished", notice: { code: "removed", branch: "kept" } };
+    after.worktree_removal = { id: 1, device_id: "local", repository_root: "/projects/example", checkout_path: row().path, branch: "feature/delete", delete_branch: false, phase: "finished", notice: { code: "removed", branch: "kept" }, expected_head_sha: null, expected_branch: null, protected_base_branch: null, force_delete_branch: false, discard_changes: false, expected_ignored_repositories: [] };
     await act(async () => useShellStore.setState({ rest: legacyRest(after, []) }));
     expect(document.querySelector('[data-delete-result="finished"]')?.textContent).toBe("Worktree removed. Its local branch was kept.");
     expect(document.querySelector('[data-delete-confirm]')).toBeNull();

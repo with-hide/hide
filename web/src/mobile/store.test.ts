@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { ServerFrame } from "./protocol";
-import { foldQuestion } from "../deskBoxes";
 import { applyFrame, resetForHost, usePhone } from "./store";
 
 // A Hide ahead of this bundle under the same phone protocol may send what the
@@ -35,17 +34,4 @@ it("lists the agents a definition file adds after the catalog's, and reads a com
   applyFrame({ type: "bots", bots: [], rows: [] });
   expect(listed()).toBeUndefined();
   resetForHost("one");
-});
-
-it("retires finished card folds on bots frames, keeps a read question outside the row budget, and clears on host switch", () => {
-  const question = { id: "desk:4:9", thread: 4, bot: "hide", title: "Test", since_unix_ms: 1, ask: { kind: "bot" as const, line: "Ready?" } };
-  usePhone.setState(foldQuestion(4, 9));
-  usePhone.setState(foldQuestion(5, 9));
-  applyFrame({ type: "bots", bots: [], rows: [], resting: [question], omitted: 1 });
-  expect(usePhone.getState().foldedQuestions).toEqual({ 4: 9 });
-  applyFrame({ type: "bots", bots: [], rows: [], asks: [{ ...question, id: "desk:4:10" }] });
-  expect(usePhone.getState().foldedQuestions).toEqual({});
-  usePhone.setState(foldQuestion(4, 10));
-  resetForHost("one");
-  expect(usePhone.getState().foldedQuestions).toEqual({});
 });

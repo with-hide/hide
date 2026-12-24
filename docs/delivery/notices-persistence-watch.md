@@ -13,12 +13,13 @@ A cell is standing (a warning, a failed CI, changes requested, a raise, a blocke
 
 The receiver is given only the cells that changed since it last looked: at its turn start, in the prompt hook's context beside the letters and the plan hint, under the heading `Hide status, changed since you last looked:`, at most 3 KiB of them with the rest waiting for the next turn, and in `hide inbox` as `status`, at most 64.
 An agent whose prompt hook cannot hand it context (Grok) takes nothing at its prompt, so no cell is used up unseen; it reads them with `hide inbox`.
-Both mark what they gave as seen, and what each registration saw is the one thing kept, in the delivery store (`status_seen`, the `seen` table: a subject and the revision seen, one row per agent); an agent with no parent is given no child cells, since no one is responsible for it.
+Both mark what they gave as seen, and what each registration saw is kept in the delivery store (`status_seen`, the `seen` table: a subject and the revision seen, one row per agent); an agent with no parent is given no child cells, since no one is responsible for it.
 Before the first successful store read, a prompt or `hide inbox` can still hand the recorded Conductor its pending repository notice in the same device, pane and session.
 The prompt says letters could not be read, and the inbox reports `letters_error` without an acknowledgement command.
 Without a notice to hand over, the read error stands.
 When the store opens, the core combines the notices already given with the revisions the store kept.
 A resting receiver is rung once, with a bell from `Hide`, when a cell it has neither seen nor been rung for appears, never for an update of one still standing; a receiver its own letter's bell already rang this episode is not rung again.
+News that makes a node's next move the Conductor's, a merge to make or a checker to bind (`RoundWake::hands_the_conductor_a_move`), begins an episode of its own, so it rings a Conductor that already saw an earlier cell of the node (`runtime::missions::push_wake`).
 The ring passes the gate a letter's bell does: a possible draft is read against the screen and the ring goes once the composer reads empty ([Reading the composer](bell-and-composer.md#reading-the-composer)), each reason it waits is logged once per change (`status.ring_held`, with the receiver, the pane and the reason) and published with the letters' holds, with since when it waits and the cells it is for (`held::NoticeHold`), so the operator sees a held notice where a held letter shows ([Delivering a held letter now](intake.md#delivering-a-held-letter-now)) and `hide mission show` says a Conductor was told a node's warning only once it took the node's cell (`ConductorNotice`), and right before its line is typed the core checks again that the pane has not moved, no operator line waits there and the receiver has not taken every cell of the ring meanwhile (`Runtime::status_ring_current`).
 A mission's cell for a node's worker or checker asks it to act on its node now, so it does not wait for the receiver's rest: its bell goes as a `--now` letter's does, at the receiver's next safe gap while it works (after its current tool call for Claude Code and Codex, never typed over a draft and never forced), and a kind that takes letters at its tools takes such cells there too, after the letters in the same context, marked seen when handed over as a prompt's are; every other cell, the Conductor's included, waits for its receiver's turn as before.
 Each cell carries its episode, the revision it began with, kept while facts update it and new once it went and comes back, so a cell that resolved and comes back rings and is given again even when nothing passed between the two; a news cell's seen and rung record goes once the news was given, so that memory holds standing cells only; past 256 subjects for one receiver the records of cells that no longer stand go first, oldest first, and a standing cell's never, and a receiver that ended keeps nothing.
@@ -30,7 +31,10 @@ An agent's own wait (`hide wait`, PRD core-wait) is a news cell of its own subje
 Whom the operator is told about follows from the cells: an observer that did not look at a watch's warning cell within the hour, and its target is the operator's (`observer_unconfirmed`, [Watch activity and completion](#watch-activity-and-completion)); a mission's safety net counts what only its Conductor moves and it left unresolved, a raise (a waiting node's failed wait among them) or a stopped worker's warning, never a failed CI its working worker answers, and only while the Conductor itself rests, one card per mission ([status-model.md](../status-model.md)).
 What the operator reads, the safety-net card's row and the phone, words the cell's typed fact in the operator's language; the English line is for agents only.
 
-Known limit: the cells of the notices judged in memory (a blocked child, an unconfirmed input, a spent bell, an unreadable session, a failed wake) are memory only, so a restart of hided loses their news, while the facts behind a standing one are judged again and stand again.
+A restart of hided, and a second one before the agent's next turn, loses no news of a registered agent: the news posted and not given yet, and what a heal still owes (an agent's line to go on, a parent's count of its children), are kept in the delivery store's one row (`Ledger::owed_notices`, `delivery/owed_notices.rs`, which owns their cap), written when they change and, for news an agent was given, in the same write that records what it saw.
+A core that dies between handing news over and that write gives it once more; what is owed to an agent that ended is dropped, when the store is read back too.
+A count taken over from the core before waits for this core's first read of the child's engine, so a child still being brought back is never said to be back.
+A standing cell is not kept, since the fact behind it is judged again and stands again, and neither is news for a pane with no registration, since nobody can say after a restart that the pane holds the same agent.
 
 ## A child that ends without a word
 
@@ -45,7 +49,8 @@ An end waits while anything below the child in the registrations' lineage still 
 A child that left a shell before the core restarted still holds the ends above it until its pane closes.
 The core judges each end while its row still rests on that turn: the child spoke when its registration's record of its last ringing letter to its parent (`AgentRecord::said_at`, written in the same ledger change as the letter, which the store publishes before the send returns) is no older than the turn's start, so neither how long the turn ran nor how long the ledger keeps the letter changes the answer.
 A ledger an older build wrote reads `said_at` from its letters when the store opens it and writes it at once, refusing to open if the write fails.
-A hand-over that gives a child a new parent reads it again from the letters to that parent, those handed on with it included; the store records a turn spoken only while `said_at` still says so, so a hand-over in the same upkeep leaves it silent.
+A `progress` letter is such a word from when it becomes the answer to its parent's request, since it rings from then on.
+A hand-over that gives a child a new parent, or a new agent the pane of one, reads it again from the letters to that parent, those handed on with it included; the store records a turn spoken only while `said_at` still says so, so a hand-over in the same upkeep leaves it silent.
 The core keeps each delegated session's current turn number on its registration and resumes it on restart.
 The number is independent of the start time a delayed session read gives the row.
 The confirmed request gives the start used to attribute a report.
@@ -90,7 +95,10 @@ Each letter, registration and spawn record is a row of its own table, its JSON e
 What each registered agent saw of its status cells is a row per agent in the `seen` table, which is additive: every open makes it when it is missing and the schema version stays 1, so a build that does not know it, such as 1.2.11, reads the ledger as before and leaves the table alone; after such a build ran, what the table holds may be older than the cells, which only means a cell is given once more.
 An admitted mutation is committed to the file, with SQLite WAL and full synchronous commits, before the daemon publishes it or returns success.
 The store writes only when a batch of up to 32 admitted requests changed what it holds, and then only the rows that differ from what the file holds, found by comparing each record by id, in one transaction; an unchanged pass, such as a watch tick that moved nothing, writes nothing.
-A failed write answers each request of its batch `ledger_unavailable` and logs `ledger.write_failed` with the ids of the records it was to put or take away (B29); a write SQLite refused leaves the file as it was, and a failed commit, which may or may not have kept the rows, disables further delivery effects until a validated restart.
+A failed write answers each request of its batch `ledger_unavailable` and logs `ledger.write_failed` with the ids of the records it was to put or take away (B29); a write SQLite refused leaves the file as it was.
+A failed commit may or may not have kept the rows, so the store closes the file, opens it again as a start does and goes on from the ledger it holds (`worker::reread`, `ledger.reread` in the log), never from the memory the commit left in doubt; the same command sent again is then one letter whichever it was.
+While the file cannot be read, every letter command and bell is refused `ledger_unavailable`, and the store's own pass tries it again, at most once a second, so letters go again once the disk is back, with no restart; a file that is gone or empty is waited for, never made again.
+The log tells a new reason (`ledger.unread`) and the read that ends it, and an upkeep that fails the same way on every pass once.
 The file's page cap sits above everything the size limit below lets through, so it only stops a write that limit did not bound, which then fails as any failed write does.
 
 The first start of a build with the store imports `delivery-ledger.json`, where builds before it kept the ledger (`hide_kit::layout::delivery_ledger`), in the one transaction that makes the tables (D-08, D-20).
@@ -122,7 +130,7 @@ Every `capacity` refusal of a letter writes one `letter.capacity_refused` diagno
 
 | Resource or clock | Bound |
 | --- | --- |
-| Pending letter | No deadline: it waits for its agent, asleep, away on another machine or at rest, until the agent takes it or ends (then `delivered` when a hook handed it, else passed to the agent after it in its pane or `no_recipient`) |
+| Pending letter | No deadline: it waits for its agent, asleep, away on another machine or at rest, until intake is confirmed (`delivered`/`acknowledged`) or the agent ends (passed to the agent after it in its pane, or `no_recipient`) |
 | Quiet period | 30 seconds since hide last routed a key and since the engine last changed the pane's status |
 | Doorbell reservations per letter | Three total, persisted across restart |
 | First inactivity warning | 20 minutes without activity (30 for a code-owned observer); one minute (one tick) when the target stopped on a question or is held at an engine-blocked prompt and the observer is a pane |
@@ -141,7 +149,7 @@ A bell reserved and then lost with its machine's link spends one of the letter's
 A letter an earlier build acknowledged without a receipt stops awaiting intake when its agent ends: the hook no longer hands it over, its receipt reads `null` like the legacy acknowledged records below, and it no longer counts against the open-letter limit unless it still awaits a reply.
 Legacy records with missing or null `hook_confirmed` prove intake only in `delivered` state; older `acknowledged` records remain unknown, excluded from pull and subject to their previous closed-state retention rules unless still awaiting a reply.
 The 24-hour answer deadline is judged in the store's same maintenance pass, which runs when some letter or registration needs it: a wait past its deadline counts as such work, so no new thread or timer exists.
-A registration ending hands the letters still awaiting intake to the agent after it, or ends them as above, and only a letter the recipient took in has its answer wait ended.
+A registration ending hands the letters still awaiting intake to the agent after it, or ends them as above, and only a letter the recipient took in has its answer wait ended; one taken in after its asker ended keeps its wait to the 24-hour deadline.
 The first pass of a build that has this rule closes every wait older than 24 hours in the ledger it finds and leaves the younger ones; the ledger stays at version 1, and an older build ignores the new field and drops it at its next save.
 Each closed wait logs one `delivery` diagnostic `answer_wait.ended` with the letter id, both agents' names and panes and the reason, never the body, and nothing reaches the screen.
 `expired` is reached only at the update above; no letter end reaches the operator, the sender reads it in `hide letter show` and `hide inbox`.

@@ -1,6 +1,6 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
 import { useUnableAgents } from "../../addedAgents";
-import { useContext, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
@@ -10,7 +10,7 @@ import type { AgentUsage } from "../../generated/hided-ws";
 import type { DeskProfileRefusal, ThreadChoice, ThreadChoiceValue } from "../../snapshot";
 import { shownValue, type ShownChoice } from "../../threadChoice";
 import { AgentItemLabel, agentItemName, itemLeftWord } from "../agent-picker";
-import { traySendable, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
+import { traySendable, wireMentions, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
 import { fileIcon } from "../../fileIcons";
 import { SentFileOpenerContext, sentPicture } from "../../sentPictures";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -35,16 +35,22 @@ import { composingKey } from "../../keys";
 import { keySystem } from "../../host";
 import { holdsFieldModifier } from "../../shortcuts";
 import { fieldLabel } from "../../shortcutLabels";
-import { RowOverlayButton } from "../ui/row-button";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { DeskDraft } from "../../deskBoxes";
 import type { DeskContextUsage } from "../../snapshot";
 import { DESK_MENU_DROPDOWN, DESK_MENU_GAP, DESK_MENU_PANEL } from "./desk-menu";
 import { ContextMeter } from "./context-meter";
 import { useFileDropOver } from "./file-drop";
-import { caretOnEdgeLine } from "./caret-line";
+import { caretOnEdgeLine, wordRects } from "./caret-line";
 import { MentionInput, type MentionInputHandle } from "./mention-input";
 import { recallStep, type RecallPlace, type Recalled } from "./recall";
+import { useVoiceBox } from "../../voice/useVoiceBox";
+import { clearVoiceLine, prewarmVoice, useVoiceStore } from "../../voice/dictation";
+import { ListeningDot, TalkBar, TalkButton, VoiceBar, VoiceButton, VoiceStop, VoiceWords, voiceLine, Waveform } from "./voice-parts";
+import { talkBusy, talkPhase, type TalkSend } from "../../voice/talk";
+
+/** A ↵ this soon after the one that sent the box's words is a double tap, never `지금 전달` (operator 2026-12-22). */
+const DOUBLE_TAP_MS = 500;
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
 
@@ -53,7 +59,9 @@ const MIB = MAX_FILE_BYTES / (1024 * 1024);
  * rest, growing with the words up to about eight lines, then scrolling
  * inside, so the files above and the bar under them stay in view.
  */
-const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
+/** The room box's frame, beside its colour: the scenes of What's new draw the box in it too. */
+export const BOX_FRAME = "gap-xs rounded-xl border px-md py-sm";
+export const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
 /** The small window's one line, growing with the words as the box does, its line as tall as send's middle asks (`inline`). */
 const INLINE_TEXT = "min-w-0 flex-1 max-h-(--size-desk-composer-text-max) text-subhead leading-[calc(20/14)] pb-xs";
 /** The words of a box that says over them where they go (`to`): one line at rest, so the box keeps its height. */
@@ -174,7 +182,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, folded = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, band = null, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, voice = null, talkSend, talkCompact = false, busy = false, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onEnterEmpty, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -187,8 +195,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   tray?: ComposerTray;
   /** Files a cancelled post gave back, which Hide holds for the box (PRD hide-bot-threads B24): drawn before the tray's, each with its `✕`. */
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
+  /** The question the next message answers (`AnswerBand`), at the box's top. */
+  band?: ReactNode;
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
+  /** What leads the row under the words, before the paperclip of a box that takes files (the small ask window's `앱 붙이기`). */
+  lead?: ReactNode;
   /**
    * The small window's one-line box (mission-156 round 2, Doop 리디자인 ②): one line of words with send at its end, the send
    * lime once there is something to send, and the waiting line or the notice inside the frame under the words. A box with
@@ -213,6 +225,24 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   notice?: ReactNode;
   /** A quiet line under the box that says what it waits for, never a refusal: no agent to post on yet. */
   hint?: string | null;
+  /**
+   * The box's key for dictation (docs/ui-behavior/voice-input.md): 🎤 and its chord listen, show the words phrase by
+   * phrase in the box, and insert them at the caret once the person ends it, never sending them. Without it, no 🎤.
+   */
+  voice?: string | null;
+  /**
+   * Sends talk mode's turns from this box, its words marked spoken (docs/ui-behavior/voice-input.md, Talk mode): with it
+   * the waveform stands before send and the dictation chord pressed twice talks; while it talks, the talk bar stands in
+   * the box's place. Without it, no talk.
+   */
+  talkSend?: TalkSend;
+  /** The talk bar's short form (`끝` for `대화 끝 esc`), the small window's. */
+  talkCompact?: boolean;
+  /**
+   * The conversation the box sends to is busy, as the core says: its turn runs, opens or waits, or a send is on its
+   * way. Talk mode's bar says 답하는 중 then (`talkPhase`).
+   */
+  busy?: boolean;
   menu?: ReactNode;
   menuOpen?: boolean;
   /** The open menu's list and highlighted row, which the box points at while the keyboard stays in it (`DeskMenuList`). */
@@ -225,8 +255,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   sent?: readonly Recalled[];
   /** Where the words go, on a line over them, while another box stands on screen (contract B21, drawing 00). */
   to?: string | null;
-  /** The box folded to one line while the cursor is in the screen's other box: what that line says and the press that unfolds it. */
-  folded?: FoldedBox | null;
+  /**
+   * The cursor is in the screen's other box (contract B21): this one keeps its size and everything in it, dimmed. A press
+   * in it that reaches no control calls this, for the box to give its words the cursor where they were left; its ■ stops
+   * the turn and leaves the cursor where it was.
+   */
+  dimmed?: (() => void) | null;
   /** The words changed, and where the caret stands in them. */
   onChange: (value: string, caret: number) => void;
   /** ↑ or ↓ called back `words`, chips and all, with the caret after them; a plain box takes them as `onChange` with the caret at their end. */
@@ -240,27 +274,121 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   onSendApart?: () => void;
   /** The box cannot send now but takes the words: send's name says they wait and go once the way is open (contract, Q-5). */
   waits?: string | null;
+  /** ↵ pressed once more in the empty box: the first waiting message goes to the running turn (`지금 전달`, with-hide/hide issue 4185); absent when none can. */
+  onEnterEmpty?: () => void;
   onStop?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
   children?: ReactNode;
 }) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const picker = useRef<HTMLInputElement>(null);
   const files = tray?.files ?? [];
   const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
   const recalled = useRef<RecallPlace | null>(null);
+  // When ↵ last sent the box's words, by the event's own clock.
+  const sentAt = useRef(-Infinity);
+  // Where the caret stands in the words, which dictation inserts at: every change and move the box reports.
+  const caretAt = useRef(value.length);
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+  const frame = useRef<HTMLDivElement>(null);
+  const mention = useRef<MentionInputHandle | null>(null);
+  const [wash, setWash] = useState<{ start: number; end: number; id: number } | null>(null);
+  // A finished dictation's words go in at the caret, a space kept on each side where words meet; the box takes the
+  // keyboard back after them, and they light once (`FillWash`).
+  const fill = (words: string) => {
+    const { value: now, onChange: change } = latest.current;
+    const at = Math.min(caretAt.current, now.length);
+    const before = now.slice(0, at);
+    const after = now.slice(at);
+    const lead = before !== "" && !/\s$/u.test(before) ? " " : "";
+    const trail = after !== "" && !/^\s/u.test(after) ? " " : "";
+    const start = at + lead.length;
+    const end = start + words.length;
+    caretAt.current = end;
+    change(before + lead + words + trail + after, end);
+    setWash({ start, end, id: Date.now() });
+  };
+  const dictation = useVoiceBox(voice, fill, talkSend);
+  const dictating = dictation?.session ?? null;
+  const talking = dictation?.talk ?? null;
+  // The conversation says it answers: a turn the core took is shown by that from now (`talkBusy`).
+  const talks = talking !== null;
+  useEffect(() => {
+    if (busy && talks && voice) talkBusy(voice);
+  }, [busy, talks, voice]);
+  const changed = (text: string, caret: number) => {
+    caretAt.current = caret;
+    if (voice) clearVoiceLine(voice);
+    onChange(text, caret);
+  };
+  const caretMoved = (caret: number) => {
+    caretAt.current = caret;
+    onCaret?.(caret);
+  };
+  // The keyboard goes to the frame while the words are hidden under the listening view or the talk bar, and back to the
+  // words, at the caret, once it ends.
+  const listening = dictating !== null || talking !== null;
+  const heard = useRef({ listening, wash: wash?.id });
+  useEffect(() => {
+    const before = heard.current;
+    heard.current = { listening, wash: wash?.id };
+    if (listening) {
+      if (!before.listening) frame.current?.focus();
+      return;
+    }
+    // Only as a listening ends or its words land, never as the box first draws.
+    if (!before.listening && before.wash === wash?.id) return;
+    // Unless the keyboard went elsewhere meanwhile: a stop pressed and gone leaves it nowhere, which counts as here.
+    const holder = document.activeElement;
+    if (!frame.current || (holder !== null && holder !== document.body && !frame.current.contains(holder))) return;
+    const field = frame.current.querySelector<HTMLElement>("[data-desk-composer-input]");
+    if (field instanceof HTMLTextAreaElement) {
+      field.focus();
+      field.setSelectionRange(caretAt.current, caretAt.current);
+    } else mention.current?.focus(caretAt.current);
+  }, [listening, wash?.id]);
+  // esc ends the listening or the talk before anything else it would do (a ■ beside the box, the small window's close).
+  useEscapeLayer(listening, () => (talking ? dictation?.endTalk() : dictation?.cancel()), false, true);
+  const voiceKeys = (event: KeyboardEvent<HTMLElement>) => {
+    if (!dictation || event.defaultPrevented || composingKey(event)) return;
+    if (dictation.isChord(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      // A held chord's repeats are the same press: held a little long it must not read as the second press of two.
+      if (!event.repeat) dictation.chordPress();
+      return;
+    }
+    if (talking) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        dictation.endTalk();
+      }
+      return;
+    }
+    if (!dictating) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      dictation.stop();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      dictation.cancel();
+    }
+  };
   // ↑ and ↓ call back what the operator sent, from the first or last line the box draws; the menu over the box keeps its arrows.
   const recall = (event: KeyboardEvent<HTMLElement>) => {
     if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || composingKey(event) || menuOpen) return;
     const target = event.currentTarget;
     const edge = event.key === "ArrowUp" ? "first" : "last";
-    const step = recallStep(event.key, { text: value, mentions: draft?.mentions ?? [], onEdgeLine: () => caretOnEdgeLine(target, edge) }, sent, recalled.current);
+    const step = recallStep(event.key, { text: value, mentions: wireMentions(draft?.mentions ?? []), onEdgeLine: () => caretOnEdgeLine(target, edge) }, sent, recalled.current);
     if (!step) return;
     event.preventDefault();
     recalled.current = step.place;
     if (onRecall) onRecall(step.show);
-    else onChange(step.show.text, step.show.text.length);
+    else changed(step.show.text, step.show.text.length);
   };
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     onKeyDown?.(event);
@@ -268,8 +396,16 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     // Enter sends and Shift+Enter starts a line, while Desk answers too (the message waits for its turn); a key that ends an IME composition only commits it, and the `@` menu takes its own Enter.
     if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || composingKey(event) || (menuOpen && !menuEmpty)) return;
     event.preventDefault();
+    // A press of its own, bare: a key held since the send and a chord give nothing.
+    if (empty && onEnterEmpty && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // A double tap on the send is one send, so a ↵ right after it gives nothing either.
+      if (event.timeStamp - sentAt.current >= DOUBLE_TAP_MS) onEnterEmpty();
+      return;
+    }
     // ↵ while send waits sends nothing and the words stay.
-    if (!blocked) (onSendApart && holdsFieldModifier(event, keySystem()) ? onSendApart : onSend)();
+    if (blocked) return;
+    sentAt.current = event.timeStamp;
+    (onSendApart && holdsFieldModifier(event, keySystem()) ? onSendApart : onSend)();
   };
   // Escape is ■'s press while ■ stands, and nothing otherwise; a menu over the box and an input method's composition keep
   // their own Escape. On Hide Bot's screen it reaches the ■ of the place the keyboard is in (`useEscapeStop`); the
@@ -302,7 +438,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           <span className="flex gap-xs">{t("desk.talk.sendThread")}<span className="text-muted-foreground">{fieldLabel("Enter")}</span></span>
         </span>
       ) : undefined}
-      contentClassName={onSendApart && !waits ? "max-w-none" : undefined}
+      contentClassName={onSendApart && !waits ? "max-w-max" : undefined}
     >
       {inline ? (
         // At rest it is a quiet round fill, not a dimmed button: the box holds nothing to send yet, which is no fault to show.
@@ -314,69 +450,126 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   );
   // The plain box, in its own row or beside send in the one-line form (`inline`).
   const plain = (
-    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto", !inline && "py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => caretMoved(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto", !inline && "py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => changed(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
   );
   const line = cn("text-caption", inline ? "leading-[calc(16/12)]" : "px-xs");
-  const under = notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
+  // While the first session after a start waits for the model to load, the line says why no words come yet.
+  const loading = dictating !== null && dictation?.model?.state === "loading" ? { words: t("voice.loading"), warns: false } : null;
+  const spoken = loading ?? (dictation?.line ? voiceLine(dictation.line, dictation.model, { onDownload: dictation.download, onCancelDownload: dictation.cancelDownload }, t, i18n.language) : null);
+  // The box's own warning (a send refused) outranks a line that only tells (the model's download); a voice warning
+  // outranks the quiet hint.
+  const voiceFirst = spoken !== null && (spoken.warns || notice === null);
+  const under = voiceFirst && spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={loading ? "loading" : (dictation?.line ?? "")}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
-  // The frame goes as the box folds, and its blur with it, so the box forgets the keyboard itself.
-  const isFolded = folded !== null;
-  useEffect(() => {
-    if (isFolded) setInside(false);
-  }, [isFolded]);
+  // 🎤: after 📎 in the bar, before send in the one-line box; the waveform just before send, in a box that talks.
+  const voiceButton = dictation ? <VoiceButton chord={dictation.chord} on={dictation.line !== null} downloading={dictation.model?.state === "downloading" ? (dictation.model.percent ?? 0) : null} twice={dictation.talks} onPress={dictation.press} /> : null;
+  const talkButton = dictation?.talks ? <TalkButton chord={dictation.chord} onPress={dictation.talkPress} /> : null;
+  // With no voice to read with (Linux without one), talk still listens and sends, and the line under the bar says why
+  // answers only show.
+  const unread = talking?.state.voice === false ? <p role="status" className={cn(line, "text-muted-foreground")} data-talk-no-voice="true">{t("voice.talk.noVoice")}</p> : null;
   const stopButton = (
     <Hint label={stopHint ?? t("desk.composer.stopHint")}>
-      <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
+      <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onMouseDown={dimmed ? (event) => event.preventDefault() : undefined} onClick={onStop}><SquareIcon className="fill-current" /></Button>
     </Hint>
   );
-  if (folded) return <div ref={box} data-desk-composer={answering ? "answering" : "idle"}><FoldedLine folded={folded} over={over} stop={answering ? stopButton : null} /></div>;
   return (
-    <div ref={box} className="flex min-w-0 flex-col gap-xs" data-desk-composer={answering ? "answering" : "idle"}>
+    <div
+      ref={box}
+      className={cn("flex min-w-0 flex-col gap-xs transition-opacity", dimmed && "cursor-text opacity-(--opacity-dimmed)")}
+      data-desk-composer={answering ? "answering" : "idle"}
+      data-desk-composer-dimmed={dimmed ? "true" : undefined}
+      onClick={dimmed ? (event) => { if (!(event.target as Element).closest(PRESSABLE)) dimmed(); } : undefined}
+    >
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
         <PopoverAnchor asChild>
           <div
+            ref={frame}
+            // While it listens the frame holds the keyboard for ↵, esc and the chord, its words hidden under what is heard.
+            tabIndex={listening ? -1 : undefined}
+            onKeyDown={voiceKeys}
             // A quiet border at rest, one grey step brighter while the keyboard is in the box (no ring, no accent), and the
             // ring's color only while files are dragged over it.
             // The small window's one box keeps its quiet edge: the keyboard is always in it.
-            className={cn("relative flex min-w-0 flex-col bg-background", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn("gap-xs rounded-xl border px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
+            className={cn("relative isolate flex min-w-0 flex-col bg-background outline-none", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn(BOX_FRAME, over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
             data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
             onPasteCapture={paste}
-            onFocus={() => setInside(true)}
+            onFocus={(event) => {
+              setInside(true);
+              if (dictation && !event.currentTarget.contains(event.relatedTarget)) prewarmVoice();
+            }}
             onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
           >
-            {files.length + kept.length > 0 || target !== null ? (
+            {band}
+            {/* A spoken turn takes no files: while it talks only what the words are about stands over the bar. */}
+            {(!talking && files.length + kept.length > 0) || target !== null ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.
               <ul className={cn("flex min-w-0 flex-wrap gap-sm", inline ? "-ml-xs" : "pt-xs pr-xs pb-sm")} data-desk-attachments={files.length + kept.length}>
                 {target !== null ? <li className="relative flex min-w-0 shrink" data-desk-composer-target="true">{target}</li> : null}
-                {kept.map((file) => <AttachmentTile key={`kept:${file.path}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
-                {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
+                {talking ? null : kept.map((file) => <AttachmentTile key={`kept:${file.path}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
+                {talking ? null : files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
               </ul>
             ) : null}
             {to ? <p className="truncate text-micro font-medium text-subtle-foreground" data-desk-composer-to="true">{to}</p> : null}
-            {inline ? (
+            {inline && talking ? (
               <>
-                <div className="flex min-w-0 items-end gap-sm">
+                <div className="flex min-h-(--size-control-sm) min-w-0 items-center" data-talk-row="true">
+                  <TalkBar compact phase={talkPhase(talking.state, talking.session, busy)} wave={<HeardWave tall />} onEnd={dictation!.endTalk} />
+                </div>
+                {notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : unread}
+              </>
+            ) : inline ? (
+              <>
+                {dictating ? (
+                  <div className="flex min-w-0 items-center gap-sm" data-voice-row="true">
+                    <ListeningDot />
+                    <VoiceWords session={dictating} className={cn(INLINE_TEXT, "pb-0")} />
+                    {dictating.phase === "finishing" ? <LoaderCircleIcon aria-label={t("voice.finishing")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : <VoiceStop compact onStop={dictation!.stop} />}
+                  </div>
+                ) : null}
+                <div className={cn("flex min-w-0 items-end gap-sm", dictating && "hidden")}>
                   {plain}
+                  {voiceButton}
+                  {talkButton}
                   {sendButton}
                 </div>
                 {under}
               </>
-            ) : draft ? (
-              <MentionInput ref={inputRef} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
             ) : (
-              plain
+              <>
+                {dictating ? <VoiceWords session={dictating} className={cn(text, "overflow-y-auto py-xxs text-body")} /> : null}
+                <div className={dictating || talking ? "hidden" : "contents"}>
+                  {draft ? (
+                    <MentionInput ref={(handle) => { mention.current = handle; assignRef(inputRef, handle); }} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={changed} onCaret={caretMoved} onKeyDown={keyDown} />
+                  ) : (
+                    plain
+                  )}
+                </div>
+              </>
             )}
-            {inline ? null : <div className="flex min-w-0 items-center gap-xs">
+            {wash ? <FillWash key={wash.id} frame={frame} start={wash.start} end={wash.end} onEnd={() => setWash(null)} /> : null}
+            {inline ? null : talking ? (
+              <div className="flex min-h-(--size-control-sm) min-w-0 items-center" data-talk-row="true">
+                <TalkBar compact={talkCompact} phase={talkPhase(talking.state, talking.session, busy)} wave={<HeardWave tall />} onEnd={dictation!.endTalk} />
+              </div>
+            ) : dictating ? (
+              <div className="flex min-h-(--size-control-sm) min-w-0 items-center gap-xs">
+                <VoiceBar session={dictating} wave={<HeardWave />} onStop={dictation!.stop} />
+              </div>
+            ) : <div className="flex min-w-0 items-center gap-xs">
+              {lead}
               {tray ? (
                 <Hint label={t("desk.composer.attach")}>
-                  <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
+                  <Button variant="ghost" size="icon-sm" className={cn(!lead && "-ml-xs", "text-muted-foreground")} aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
                 </Hint>
               ) : null}
-              {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first. */}
-              <span className="flex min-w-0 flex-auto items-center justify-end">{children}</span>
+              {voiceButton ? <span className={cn("flex shrink-0", !tray && !lead && "-ml-xs")}>{voiceButton}</span> : null}
+              {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first; after
+                  a lead it stands beside it, and send keeps the row's end. */}
+              <span className={cn("flex min-w-0 flex-auto items-center", lead ? "justify-start" : "justify-end")}>{children}</span>
               {preparing ? <PreparingWord /> : null}
               {context ? <ContextMeter usage={context} /> : null}
+              {talkButton}
               {answering ? (
                 <span className="flex shrink-0 items-center gap-xs">
                   {inside && stop !== undefined ? <Kbd aria-hidden="true" className="text-micro" data-desk-composer-esc="true">esc</Kbd> : null}
@@ -394,7 +587,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           </PopoverContent>
         ) : null}
       </Popover>
-      {inline ? null : under}
+      {inline ? null : talking ? (notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : unread) : under}
       {tray ? (
         <Input
           ref={picker}
@@ -412,29 +605,45 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   );
 }
 
-/** A box folded to one line: whose it is (`lead`), what it says, and whether those are words written there and not sent. */
-export type FoldedBox = { lead: ReactNode; words: string; written: boolean; label: string; onUnfold: () => void };
+/** The waveform of what the microphone hears now, drawn from the window's dictation (`Waveform`). */
+function HeardWave({ tall = false }: { tall?: boolean }) {
+  const levels = useVoiceStore((s) => s.levels);
+  return <Waveform levels={levels} tall={tall} />;
+}
 
 /**
- * The box the cursor is not in (contract B21, drawing 00): one line as tall as it needs, with what was being written there, or
- * where its words would go; a press, or Tab reaching it, unfolds it where the words were left. Its ■ stands here too, so a
- * turn is stopped without unfolding.
+ * The words dictation just put in the box, lit once behind them wherever they wrap: the accent at
+ * `--opacity-dictated-fill`, fading over `--motion-quote-found` as a found message's does (`animate-dictated`); the
+ * frame holds it as `relative isolate`, so it lies over the frame's surface and under the words.
  */
-function FoldedLine({ folded, over, stop }: { folded: FoldedBox; over: boolean; stop: ReactNode }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <div className={cn("relative flex h-xxxl min-w-0 items-center gap-sm rounded-xl border pr-sm pl-md text-body", over ? "border-ring" : "border-border hover:border-input")} data-desk-composer-frame={over ? "drop" : "folded"}>
-      {/* The press unfolds on its click; focus alone, from Tab, does the same, and the press's own focus is left out. */}
-      <RowOverlayButton hover={false} className="cursor-text rounded-xl" aria-label={folded.label} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={folded.onUnfold} onFocus={folded.onUnfold} data-desk-composer-unfold="true" />
-      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
-        {folded.lead}
-        {folded.written ? <span className="shrink-0 text-caption text-muted-foreground" data-desk-composer-written="true">{t("desk.talk.draft")}</span> : null}
-        <span className={cn("min-w-0 truncate", folded.written ? "text-subtle-foreground" : "text-muted-foreground")} data-desk-composer-folded-words="true">{folded.words}</span>
-      </span>
-      {stop ? <span className="relative flex shrink-0">{stop}</span> : null}
-    </div>
-  );
+function FillWash({ frame, start, end, onEnd }: { frame: RefObject<HTMLDivElement | null>; start: number; end: number; onEnd: () => void }) {
+  const [rects, setRects] = useState<DOMRect[]>([]);
+  useLayoutEffect(() => {
+    const box = frame.current;
+    const field = box?.querySelector<HTMLElement>("[data-desk-composer-input]");
+    if (!box || !field) return;
+    // The field's place in the frame, in layout units: a frame drawn scaled (the small window's card as it opens)
+    // measures scaled, which its own layout width undoes.
+    const origin = box.getBoundingClientRect();
+    const place = field.getBoundingClientRect();
+    const scale = box.offsetWidth > 0 ? origin.width / box.offsetWidth : 1;
+    const left = (place.left - origin.left) / scale;
+    const top = (place.top - origin.top) / scale;
+    setRects(wordRects(field, start, end).map((rect) => new DOMRect(left + rect.left, top + rect.top, rect.width, rect.height)));
+  }, [frame, start, end]);
+  return rects.map((rect, index) => (
+    <span key={index} aria-hidden="true" className="pointer-events-none absolute -z-10 animate-dictated rounded-xs" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onAnimationEnd={index === 0 ? onEnd : undefined} data-voice-filled="true" />
+  ));
 }
+
+/** Points a ref a caller handed in at `value`, whichever kind of ref it is. */
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
+  if (typeof ref === "function") ref(value);
+  else if (ref) (ref as { current: T | null }).current = value;
+}
+
+/** What takes a press of its own inside a box: its words, which take the keyboard where pressed, and its controls. */
+const PRESSABLE = "button, a, input, label, [contenteditable='true'], [role='button']";
 
 const AGENT_WORD: Record<DeskAgentWord, MessageKey> = {
   signed_in: "desk.agentState.signed_in",

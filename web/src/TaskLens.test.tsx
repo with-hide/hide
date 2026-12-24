@@ -14,7 +14,7 @@ import { clientI18n } from "./i18n/translator";
 import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, DeskSection, DeskThreadRow, DeskThreadsSection, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
 import { notice, noticesOf } from "../test/notices";
 import { useShellStore } from "./store";
-import { TaskLens } from "./TaskLens";
+import { SidebarLensSwitch, TaskLens } from "./TaskLens";
 import { useUiStore } from "./ui";
 
 // The sidebar's 태스크 list over a device scope the core already decided
@@ -87,7 +87,7 @@ const rows = (container: HTMLElement) => [...container.querySelectorAll("[data-t
 
 // The core orders 쉬는 중 by the time each row shows (`tasks::Standing`, the phone's order too); the list keeps that order.
 it.each(["status", "project"] as const)("in %s draws 쉬는 중 in the core's order, which no time a row shows moves", async (view) => {
-  const agents = [row("recent", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 300 }), row("old", { last_prompt_at_unix_ms: 200, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: null })];
+  const agents = [row("recent", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 300 }), row("old", { last_prompt_at_unix_ms: 200, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: undefined })];
   const cards = agents.map((agent) => card(agent.pane_id, "resting", "hide-main"));
   const { container } = await render(snapshot(agents, cards, view), agents);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
@@ -125,7 +125,7 @@ it("groups the device's tasks as 내 차례 (a block included), 읽을 것 and �
   expect(heads(container)).toEqual(["내 차례2", "읽을 것1", "작업 중2"]);
   // Each group in the core's order, cut by the group each card names.
   expect(rows(container)).toEqual(["ask", "stuck", "done", "works", "waits"]);
-  expect(container.querySelector("[data-task-count]")?.textContent).toBe("태스크 5");
+  expect(container.querySelector("[data-task-count]")?.getAttribute("aria-label")).toBe("태스크 5개 묶기");
   const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`);
   const project = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-session-row-foot] [data-task-project]`)?.textContent;
   // A question says only what it asks, as the sidebar row does: its ! and colour say whose turn it is; the project stands on line three.
@@ -316,7 +316,7 @@ it.each(["status", "project"] as const)("in %s lists the 내 차례 tasks and mi
   rest.missions!.items![0] = { ...rest.missions!.items![0]!, device_id: "mini", workspace_id: "api" };
   const { container, sent } = await render(rest, agents);
   expect(rows(container)).toEqual(view === "status" ? ["ask", "far", "works"] : ["ask", "works", "far"]);
-  expect(container.querySelector("[data-task-count]")?.textContent).toBe("태스크 2");
+  expect(container.querySelector("[data-task-count]")?.getAttribute("aria-label")).toBe("태스크 2개 묶기");
   expect(container.querySelector('[data-task-row="far"] [data-device-chip]')?.textContent).toBe("Mac mini");
   expect(container.querySelector('[data-task-row="ask"] [data-device-chip]')).toBeNull();
   expect(container.querySelector('[data-mission-ask] [data-device-chip]')?.textContent).toBe("Mac mini");
@@ -584,6 +584,14 @@ it("lists a connected machine's own Needs You on a computer that has no project,
   expect(lineNoTask.container.querySelector("[data-tasks-empty]")).toBeNull();
   expect(lineNoTask.container.querySelector("[data-peer-line='macbook:mission:mission-1']")?.textContent).toContain("Ship it");
   await cleanup?.();
+  // Nothing but a reply its bot finished: its 읽을 것 is drawn for it alone (mission-181).
+  const replyOnly = await render(hosting({
+    peer_work: [{ device_id: "macbook", key: KEY, needs_you: 0, done: 0, lines_done: 1, done_lines: [{ kind: "bot", id: "desk:7", title: "#7 Ship it" }] }],
+    notices: { items: [{ kind: "peer_done_line", place: { kind: "peer_line", device: "macbook", line: "bot", id: "desk:7" }, group: "done", alerts: { dot: false, count: true, push: false } }], tiles: [] },
+  }), []);
+  expect(replyOnly.container.querySelector("[data-peer-section='done'] [data-peer-line='macbook:bot:desk:7']")?.textContent).toContain("#7 Ship it");
+  expect(replyOnly.container.querySelector("[data-peer-section='needs_you']")).toBeNull();
+  await cleanup?.();
   // Nothing of another machine's: the first step, as before.
   const none = await render(hosting({}), []);
   expect(none.container.querySelector("[data-tasks-no-project]")).not.toBeNull();
@@ -599,9 +607,10 @@ it("counts a connected machine's Needs You rows in the group's head and says why
     { id: "w1:p2", group: "needs_you", title: "Ship docs", agent_kind: "codex", mark: "turn", status_code: "question", changed_at_unix_ms: 1 },
     { id: "w1:p3", group: "done", title: "Old work", agent_kind: "claude", mark: "unread", status_code: "done", changed_at_unix_ms: 1 },
   ];
-  const rest = { ...base, navigator: { ...base.navigator, peers: [{ key: KEY, device_id: "mini", name: "Mac-mini", connected: true }], peer_work: [{ device_id: "mini", key: KEY, needs_you: 2, done: 1, rows: told }] } } as unknown as SnapshotRest;
+  const rest = { ...base, navigator: { ...base.navigator, peers: [{ key: KEY, device_id: "mini", name: "Mac-mini", connected: true }], peer_work: [{ device_id: "mini", key: KEY, needs_you: 9, done: 1, rows: told }] } } as unknown as SnapshotRest;
   const { container } = await render(rest, agents);
-  expect(container.querySelector('[data-task-group-head="needs_you"]')?.textContent).toBe("내 차례3");
+  // The number is the one that machine counted, past the rows it told.
+  expect(container.querySelector('[data-task-group-head="needs_you"]')?.textContent).toBe("내 차례10");
   expect(container.querySelector("[data-peer-row='mini:w1:p1'] [data-peer-elapsed]")).not.toBeNull();
   expect(container.querySelector("[data-peer-row='mini:w1:p1']")?.textContent).toContain("권한 요청에서 멈춤");
   expect(container.querySelector("[data-peer-row='mini:w1:p2']")?.textContent).toContain("답을 기다림");
@@ -742,7 +751,7 @@ it("draws a middle child's whole pull request list on its child row, its grandch
   // A -> B -> C: B made #41 and C made #42. The core lays one list on each
   // session (with-hide/hide-private docs/task-identity.md, One list per session); B's is both.
   const pull = (number: number, state: SessionPull["state"], holder: string, own: boolean): SessionPull => ({
-    url: `https://github.com/acme/app/pull/${number}`, number, title: `PR ${number}`, state, own, holders: [holder], stale: false, last_read_at_unix_ms: null,
+    url: `https://github.com/acme/app/pull/${number}`, number, title: `PR ${number}`, state, own, holders: [holder], stale: false, last_read_at_unix_ms: null, reference: null,
   });
   const agents = [
     row("a", { lineage_child_pane_ids: ["b"], pulls: { pulls: [pull(41, "mergeable", "작업 b", false), pull(42, "merged", "작업 c", false)] } }),
@@ -794,7 +803,7 @@ it("starts an automation run's lines under its title, past the mark that stands 
   const task = container.querySelector('[data-task-row="run"] [data-session-row-body]')!;
   // The marks stand in their own column; every line under the title stands in the title's column beside them.
   const [marks, text] = [...task.children];
-  expect(marks!.querySelector('[data-automation-mark="repeat"]')).not.toBeNull();
+  expect(marks!.querySelector('[data-automation-mark]')).not.toBeNull();
   expect(text!.querySelector("[data-session-row-foot] [data-task-origin=\"automation\"]")).not.toBeNull();
   expect(text!.querySelector("[data-task-project]")).toBeNull();
 });
@@ -805,7 +814,7 @@ it("keeps the agent's mark beside a read ask's dimmed turn mark and a starred ta
   const agents = [row("asked", { ...run, demand: "question", revisit: { starred: false, read_ask: true, since_unix_ms: 1 } } as Partial<AgentRow>), row("kept", { ...run, revisit: { starred: true, read_ask: false, since_unix_ms: 1 } } as Partial<AgentRow>)];
   const { container } = await render(snapshot(agents, [{ ...card("asked", "resting", "hide-main"), read: true }, card("kept", "revisit", "hide-main")]), agents);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
-  for (const pane of ["asked", "kept"]) expect(container.querySelector(`[data-task-row="${pane}"] [data-automation-mark="repeat"]`)).not.toBeNull();
+  for (const pane of ["asked", "kept"]) expect(container.querySelector(`[data-task-row="${pane}"] [data-automation-mark]`)).not.toBeNull();
 });
 
 /** A finished run as the automations section lists it; `has_results` when its agent opened something for the operator. */
@@ -850,7 +859,7 @@ it("rests each automation's run the core lists in 쉬는 중, and opens that run
   await act(async () => fold().querySelector<HTMLButtonElement>("button")!.click());
   const drawn = [...fold().querySelectorAll("[data-task-row], [data-automation-rest]")].map((element) => element.getAttribute("data-task-row") ?? `run:${element.getAttribute("data-automation-rest")}#${element.getAttribute("data-automation-look-run")}`);
   expect(drawn).toEqual(["run:brief#2", "rest", "run:migrate#1"]);
-  expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-mark]')?.getAttribute("data-automation-mark")).toBe("repeat");
+  expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-mark]')).not.toBeNull();
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).toContain("자동화");
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).not.toContain("한 번");
   await act(async () => fold().querySelector<HTMLButtonElement>('[data-automation-rest="brief"] [data-automation-look-open]')!.click());
@@ -876,7 +885,7 @@ it("rests an automation's run under the group outside projects in 프로젝트�
  */
 it("stands each Hide Bot thread at work in 작업 중 as its own row and opens it in its bot's room", async () => {
   const agents = [row("works")];
-  const thread = (number: number, state: "thinking" | "working", mark: "going" | "waiting") => ({ number, bot: "hide", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: number * 1_000, agent: "claude", title: `스레드 ${number}`, text: `스레드 ${number}`, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, running: state === "working" ? 1 : 0, state, wait: null, unread: false, mark, mark_read: false, blocked: null, rev: 1 }) as DeskThreadRow;
+  const thread = (number: number, state: "thinking" | "working", mark: "going" | "waiting") => ({ number, bot: "hide", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: number * 1_000, agent: "claude", title: `스레드 ${number}`, text: `스레드 ${number}`, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, running: state === "working" ? 1 : 0, projects: [], waiting_since_unix_ms: null, moved_at_unix_ms: number * 1_000, state, wait: null, unread: false, mark, mark_read: false, blocked: null, rev: 1 }) as DeskThreadRow;
   const threads = { rows: [thread(41, "thinking", "going"), thread(42, "working", "waiting")], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 2 }, asking: [], active: [41, 42], unread: false, asks: [], unreadable: false } as unknown as DeskThreadsSection;
   const base = snapshot(agents, [card("works", "working", "hide-main")]);
   const at = (number: number) => notice("bot_thread_working", { kind: "bot", device: "local", bot: "hide", thread: number }, "working");
@@ -900,4 +909,86 @@ it("opens the pane itself even when a former handoff row still names a thread", 
   await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
   expect(sent.map((event) => event.kind)).toEqual(["focus_pane"]);
   expect(sent[0]?.payload.pane_id).toBe("conductor");
+});
+
+it("offers only 프로젝트 and 태스크 in the sidebar switch, maps a stored prs lens to 태스크, and toggles between the two", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await clientI18n.changeLanguage("ko");
+  const shell = useShellStore.getState();
+  const ui = useUiStore.getState();
+  const base = snapshot([], []);
+  base.ui_state = { ...base.ui_state!, sidebar_lens: "prs" as unknown as "tasks" };
+  useShellStore.setState({ rest: base, agents: [], connection: "live", pairing: NOTHING_UNDER_WAY });
+  const sent: Sent[] = [];
+  const actions = createActions((event) => { sent.push(event as Sent); return true; });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<TooltipProvider><SidebarLensSwitch actions={actions} /></TooltipProvider>));
+    const options = [...container.querySelectorAll("[data-sidebar-lens-option]")].map((el) => el.getAttribute("data-sidebar-lens-option"));
+    expect(options).toEqual(["projects", "tasks"]);
+    expect(container.querySelector('[data-sidebar-lens]')?.getAttribute("data-sidebar-lens")).toBe("tasks");
+    expect(container.querySelector('[data-sidebar-lens-option="tasks"]')?.getAttribute("aria-checked")).toBe("true");
+    // ⇧⌘B toggles strictly between the two lenses
+    actions.toggleSidebarLens();
+    expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_lens_set", payload: { lens: "projects" } });
+    await act(async () => useShellStore.setState({ rest: { ...base, ui_state: { ...base.ui_state!, sidebar_lens: "projects" } } }));
+    actions.toggleSidebarLens();
+    expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_lens_set", payload: { lens: "tasks" } });
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    useShellStore.setState(shell, true);
+    useUiStore.setState(ui, true);
+    await clientI18n.changeLanguage("en");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("filters 태스크 rows by the PR 있는 것 chip across 내 차례, 작업 중 and 쉬는 중, clears on second press, and restores from ui_state", async () => {
+  const pull = (number: number): SessionPull => ({ number, title: `PR ${number}`, url: `https://github.com/acme/hide/pull/${number}`, state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null, reference: null });
+  const agents = [
+    row("turn-pr", { mark: "turn", group: "needs_you", pulls: { pulls: [pull(4179)] } }),
+    row("turn-plain", { mark: "turn", group: "needs_you" }),
+    row("work-pr", { pulls: { pulls: [pull(4171)] } }),
+    row("work-plain"),
+    row("rest-pr", { mark: "quiet", group: "seen", pulls: { pulls: [pull(3589)] } }),
+    row("rest-plain", { mark: "quiet", group: "seen" }),
+  ];
+  const cards = [
+    card("turn-pr", "needs_you", "hide-main"),
+    card("turn-plain", "needs_you", "hide-main"),
+    card("work-pr", "working", "hide-main"),
+    card("work-plain", "working", "hide-main"),
+    card("rest-pr", "resting", "hide-main"),
+    card("rest-plain", "resting", "hide-main"),
+  ];
+  const base = snapshot(agents, cards);
+  const { container, sent } = await render(base, agents);
+
+  const chip = () => container.querySelector<HTMLButtonElement>("[data-task-pr-filter]")!;
+  // The PR mark and its count on the chip, its name the accessible name.
+  expect(chip().textContent).toBe("3");
+  expect(chip().getAttribute("aria-label")).toBe("PR 있는 것 3");
+  expect(chip().getAttribute("aria-pressed")).toBe("false");
+  expect(rows(container)).toEqual(["turn-pr", "turn-plain", "work-pr", "work-plain"]);
+
+  // Pressing dispatches task_pr_only_set: true
+  await act(async () => chip().click());
+  expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "task_pr_only_set", payload: { only_prs: true } });
+
+  // Snapshot arrives with task_pr_only: true (the same state a reload restores)
+  await act(async () => useShellStore.setState({ rest: { ...base, ui_state: { ...base.ui_state!, task_pr_only: true } } }));
+  expect(chip().getAttribute("aria-pressed")).toBe("true");
+  expect(heads(container)).toEqual(["내 차례1", "작업 중1"]);
+  expect(rows(container)).toEqual(["turn-pr", "work-pr"]);
+  // 쉬는 중 fold keeps only its PR row too
+  expect(container.querySelector('[data-task-fold="rest"]')?.textContent).toContain("쉬는 중 1");
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-task-fold="rest"] > button')!.click());
+  expect(rows(container)).toEqual(["turn-pr", "work-pr", "rest-pr"]);
+
+  // Pressing again clears the filter
+  await act(async () => chip().click());
+  expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "task_pr_only_set", payload: { only_prs: false } });
 });

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { botDraft, botEditOf, botTiles, handingCard, passesFilter, roomProjects, rowBot, rowProjectNames } from "./deskBots";
+import { nowSections } from "./deskNow";
 import type { Notice, Notices } from "./notices";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
-import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow } from "./snapshot";
+import type { DeskBot, DeskBotPart, DeskBotThreads, DeskJob, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const row = (number: number, bot: string | undefined, projects: { id: string; label: string }[] = []) => ({ number, bot, projects }) as unknown as DeskThreadRow;
 const ROWS = [row(1, undefined), row(2, "b1", [{ id: "ws-app", label: "app" }]), row(3, "b1"), row(4, "b1", [{ id: "ws-app", label: "app" }, { id: "ws-api", label: "api" }]), row(5, "hide", [{ id: "ws-api", label: "api" }])];
@@ -15,6 +16,14 @@ describe("a bot's room", () => {
     expect(kept(null)).toEqual([1, 2, 3, 4, 5]);
     expect(kept({ kind: "project", id: "ws-app" })).toEqual([2, 4]);
     expect(kept({ kind: "no_project" })).toEqual([1, 3]);
+  });
+
+  it("lists a guest's card as the line of the thread it takes part in, the one that asked first of two", () => {
+    const card = { thread: 40, in_thread: 5, bot: "hide", asker: "b1" };
+    const own = { thread: 5, bot: "hide" };
+    const listed = (...asks: object[]) => nowSections({ rows: ROWS, live_rows: [], asking: [5], reads: [], active: [], asks, bots: [{ bot: "hide", outside: [], counts: { asking: 1, reads: 0, active: 0 } }] } as unknown as DeskThreadsSection, "hide");
+    expect(listed(card)).toMatchObject([{ group: "needs_you", count: 1, lines: [{ thread: 5, ask: card, row: ROWS[4] }] }]);
+    expect(listed(own, card)[0]!.lines.map((line) => line.ask)).toEqual([own]);
   });
 
   it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
@@ -33,13 +42,15 @@ describe("a bot's room", () => {
 const BOT: DeskBot = {
   id: "b2", name: "배포 점검", default: false, look: { animal: "penguin", color: "teal" }, look_picked: true, photo: { name: "me.png", bytes: 9, path: "/sent/me.png" },
   agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: { id: "ws-app", name: "app", gone: false },
-  words: "세 줄로", memory: true, threads: 3, running: 1,
+  words: "세 줄로", memory: true, threads: 3, running: 1, profile: null, role: null, answer_style: "", talk_limit: 6, memory_problem: null,
 };
 
 describe("a bot's settings as a save sends them", () => {
   it("sends every field of a new bot, its face only when one was picked", () => {
     const draft = { ...botDraft(null, { agent: "codex", model: null, effort: null }), name: "  리뷰  " };
     expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, profile: null, project: null, words: "", memory: true });
+    expect(botEditOf(null, { ...draft, talkLimit: 6 }, null)).toMatchObject({ talk_limit: 6 });
+    expect(botEditOf(null, { ...draft, answerStyle: "반말로" }, null)).toMatchObject({ words: "", answer_style: "반말로" });
     const picked = { ...draft, look: { animal: "fox", color: "sage" } as const };
     expect(botEditOf(null, picked, null)).toMatchObject({ look: { animal: "fox", color: "sage" } });
     expect(botEditOf(null, { ...draft, photo: { kind: "new", url: "blob:x" } }, "stage-0")).toMatchObject({ photo: "stage-0" });
@@ -53,9 +64,24 @@ describe("a bot's settings as a save sends them", () => {
     expect(botEditOf(BOT, { ...draft, profile: "p-work" }, null)).toEqual({ profile: "p-work" });
   });
 
+  it("sends an answer style only once changed, an emptied one as empty, and none to a core that keeps none", () => {
+    const styled: DeskBot = { ...BOT, answer_style: "반말로" };
+    const draft = botDraft(styled, { agent: null, model: null, effort: null });
+    expect(draft.answerStyle).toBe("반말로");
+    expect(botEditOf(styled, draft, null)).toEqual({});
+    expect(botEditOf(styled, { ...draft, answerStyle: "" }, null)).toEqual({ answer_style: "" });
+    const older = botDraft({ ...BOT, answer_style: undefined } as unknown as DeskBot, { agent: null, model: null, effort: null });
+    expect(older.answerStyle).toBeNull();
+    expect(botEditOf(BOT, { ...older, words: "두 줄로" }, null)).toEqual({ words: "두 줄로" });
+  });
+
   it("takes the picture away with a picked look or the name's, and keeps it while only the name changes", () => {
     const draft = botDraft(BOT, { agent: null, model: null, effort: null });
     expect(botEditOf(BOT, { ...draft, name: "배포" }, null)).toEqual({ name: "배포" });
+    // The count goes only once changed, and never to a core that keeps none (PRD bot-to-bot-talk 3).
+    expect(botEditOf({ ...BOT, talk_limit: 6 }, { ...botDraft({ ...BOT, talk_limit: 6 }, { agent: null, model: null, effort: null }), talkLimit: 9 }, null)).toEqual({ talk_limit: 9 });
+    expect(botEditOf({ ...BOT, talk_limit: 6 }, botDraft({ ...BOT, talk_limit: 6 }, { agent: null, model: null, effort: null }), null)).toEqual({});
+    expect(botEditOf(BOT, { ...draft, talkLimit: null }, null)).toEqual({});
     expect(botEditOf(BOT, { ...draft, look: { animal: "cat", color: "teal" }, photo: { kind: "none" } }, null)).toEqual({ look: { animal: "cat", color: "teal" } });
     expect(botEditOf(BOT, { ...draft, look: null, photo: { kind: "none" } }, null)).toEqual({ look: null });
   });
@@ -131,7 +157,7 @@ describe("개요's projects", () => {
 // draws only that.
 describe("a bot's tile", () => {
   const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
-  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, reads: 0, active: 1 }, more: false });
+  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, reads: 0, active: 1 }, more: false }) as DeskBotThreads;
   const working = (bot: string, thread: number): Notice => ({ kind: "bot_thread_working", place: { kind: "bot", device: "local", bot, thread }, group: "working", alerts: { dot: true, count: false, push: false } });
 
   it("works only while the notice list says a thread of it works, and its turn is the section's", () => {

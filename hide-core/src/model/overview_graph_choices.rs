@@ -9,13 +9,15 @@
 //! state. Every list keeps the most recently changed record last and holds at
 //! most [`OVERVIEW_GRAPH_LIST_LIMIT`]; past it the least recently changed goes.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const OVERVIEW_GRAPH_LIST_LIMIT: usize = 512;
 
-/// Which sessions the map lights (`contracts/snapshot-wire-enums.json`:
-/// `overview_graph_focus`).
+/// Which sessions the map lights.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum OverviewGraphFocus {
     #[default]
@@ -26,6 +28,7 @@ pub enum OverviewGraphFocus {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GraphProjectKey {
     pub device_id: String,
@@ -36,6 +39,7 @@ pub struct GraphProjectKey {
 /// digest of its native session (or the native id where no digest is known),
 /// so a pane that later hosts another session is not taken for this one.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GraphSessionKey {
     pub device_id: String,
@@ -49,6 +53,7 @@ pub struct GraphSessionKey {
 /// outside connection no longer has (PRD external-connections B35), names a
 /// `tool` this scope does not read, so loading skips it as unreadable.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GraphScope {
     All {
@@ -61,6 +66,7 @@ pub enum GraphScope {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GraphTeamFold {
     pub session: GraphSessionKey,
@@ -70,7 +76,9 @@ pub struct GraphTeamFold {
 /// Where something was dropped, in map units at an interface scale of one
 /// (D-08).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, schemars(rename = "GraphPlaceOf{K}"))]
 pub struct GraphPlace<K> {
     pub scope: GraphScope,
     pub key: K,
@@ -79,6 +87,7 @@ pub struct GraphPlace<K> {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct OverviewGraphChoices {
     #[serde(default)]
     pub focus: OverviewGraphFocus,

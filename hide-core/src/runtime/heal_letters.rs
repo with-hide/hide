@@ -23,10 +23,11 @@
 //! (`Body::Children`), once each has an outcome: it came back
 //! (`Lost::Back`: it reported after its resume, or its engine is done with
 //! it and its registration stands) or its engine could not resume it
-//! (`Lost::NotWoken`); a child whose registration ended before its line
-//! could go is said there too (`Lost::NotTold`). A mission worker the
-//! engine could not resume is its Conductor's `worker_ended` raise already,
-//! so it is not said twice.
+//! (`Lost::NotWoken`), one whose pane still holds it for a Retry included,
+//! which is said again as `Lost::Back` once it does; a child whose
+//! registration ended before its line could go is said there too
+//! (`Lost::NotTold`). A mission worker the engine could not resume is its
+//! Conductor's `worker_ended` raise already, so it is not said twice.
 //!
 //! Every line is owed to a registration, never to a pane, so a line never
 //! reaches another agent that took the pane; it stays owed until the ledger
@@ -34,13 +35,14 @@
 //! does not start leave it to the next tick, sent again under the same
 //! intent, which the ledger takes once. The intent names the heal it belongs
 //! to (the moment it was owed), so a second cut of the same conversation is
-//! a new line. What is owed is memory only, one entry of each kind per
+//! a new line. What is owed is one entry of each kind per
 //! registration (a line to go on, a parent's count, a child said not woken
-//! or not told), so it is bounded by the registrations, and an entry whose
-//! recipient ended is dropped. A resume whose registration is still owed
-//! the line of an earlier heal stays taken and unsettled, its cut unspent,
-//! until that line is admitted; so does one met while the ledger cannot be
-//! read.
+//! or not told), so it is bounded by the registrations, and an entry or a
+//! count whose recipient ended is dropped. It is kept in the ledger until it
+//! goes (`delivery::owed_notices`), so a second restart loses none of it. A
+//! resume whose registration is still owed the line of an earlier heal stays
+//! taken and unsettled, its cut unspent, until that line is admitted; so does
+//! one met while the ledger cannot be read.
 
 use std::collections::BTreeMap;
 
@@ -49,6 +51,7 @@ use serde_json::json;
 use super::Runtime;
 use super::delivery::Observation;
 use crate::coordination::AgentRecord;
+use crate::delivery::owed_notices::{Body, Child, Lost, Outcome, Owed, OwedNotices, Resumed};
 use crate::engine::ResumedPane;
 use crate::model::InterfaceLanguage;
 
@@ -73,6 +76,10 @@ pub(in crate::runtime) struct HealLetters {
     /// The children each parent's count waits on, by the parent's
     /// registration id.
     resumed: BTreeMap<String, Resumed>,
+    /// Whether `owed` or `resumed` may have moved since the ledger was last
+    /// compared with them (`Runtime::save_owed_notices`). Every change goes
+    /// through [`Self::owed_mut`] or [`Self::resumed_mut`], which set it.
+    moved: bool,
     /// The last batch a parent's lost children were named in: each batch is
     /// a new letter, later than every one before, even after a restart.
     last_batch: u64,
@@ -140,77 +147,8 @@ struct Cut {
     name: String,
 }
 
-struct Owed {
-    /// The letter's key, the intent after `heal:`: the entry's key and,
-    /// for a heal's own lines, the moment it was owed, so a second heal is
-    /// a new letter and a retry is the same.
-    letter: String,
-    /// The registration the line goes to.
-    to: String,
-    body: Body,
-}
-
-enum Body {
-    /// Go on with the work that was cut. Its parent is told when the
-    /// registration ends before the line goes.
-    GoOn {
-        parent: Option<String>,
-        name: String,
-    },
-    /// What became of these children in the heal, oldest first; the ones past
-    /// [`CHILDREN_SAID`] only counted. `batch` names this entry's letters
-    /// apart from every earlier entry's to the same parent; `told` is how
-    /// many of its children were said before.
-    Children {
-        batch: u64,
-        told: usize,
-        lost: Vec<(Lost, String)>,
-        more: usize,
-    },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lost {
-    /// The child came back.
-    Back,
-    /// The child could not be brought back.
-    NotWoken,
-    /// The child came back but ended before it could be told to go on.
-    NotTold,
-}
-
 /// The most children a parent's entry names; the rest are counted.
 const CHILDREN_SAID: usize = 32;
-
-/// A parent's count: its children the heal is bringing back, by id.
-struct Resumed {
-    children: BTreeMap<String, Child>,
-}
-
-struct Child {
-    name: String,
-    machine: String,
-    /// The pane by its machine's own id.
-    pane: String,
-    outcome: Outcome,
-}
-
-/// What is known of a child in its parent's count.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Outcome {
-    /// Its resume is said; its engine has not named its pane healing yet.
-    Said,
-    /// Its engine named its pane healing: once it names it no more (or the
-    /// core gives the pane up), the engine is done with it.
-    Named,
-    /// It reported after its resume: it came back.
-    Back,
-    /// Its engine could not resume it.
-    NotWoken,
-    /// A mission's worker its engine could not resume: its Conductor hears
-    /// it as `worker_ended`, so the count does not say it.
-    Raised,
-}
 
 /// A pane its engine names healing.
 struct Healing {
@@ -270,6 +208,59 @@ impl Body {
                     });
                 }
                 lines.join("\n")
+            }
+        }
+    }
+}
+
+impl HealLetters {
+    fn owed_mut(&mut self) -> &mut BTreeMap<String, Owed> {
+        self.moved = true;
+        &mut self.owed
+    }
+
+    fn resumed_mut(&mut self) -> &mut BTreeMap<String, Resumed> {
+        self.moved = true;
+        &mut self.resumed
+    }
+
+    /// Whether what is owed may have moved since this was last asked.
+    pub(in crate::runtime) fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// What is owed, for the ledger to keep.
+    pub(in crate::runtime) fn keep(&self, owed: &mut OwedNotices) {
+        owed.lines = self.owed.clone();
+        owed.counts = self.resumed.clone();
+    }
+
+    /// Takes up what a core before this one owed. An entry whose recipient
+    /// ended goes at the next tick ([`Runtime::heal_notes_due`]).
+    pub(in crate::runtime) fn take_up(&mut self, owed: &OwedNotices) {
+        for (key, line) in &owed.lines {
+            if let Body::Children { batch, .. } = &line.body {
+                self.last_batch = self.last_batch.max(*batch);
+            }
+            self.owed_mut()
+                .entry(key.clone())
+                .or_insert_with(|| line.clone());
+        }
+        for (parent, count) in &owed.counts {
+            let children = &mut self
+                .resumed_mut()
+                .entry(parent.clone())
+                .or_default()
+                .children;
+            for (id, child) in &count.children {
+                let outcome = match child.outcome {
+                    Outcome::Said | Outcome::Named => Outcome::Carried,
+                    known => known,
+                };
+                children.entry(id.clone()).or_insert_with(|| Child {
+                    outcome,
+                    ..child.clone()
+                });
             }
         }
     }
@@ -395,11 +386,9 @@ impl Runtime {
         }));
         if let Some(parent) = &record.parent {
             self.heal_letters
-                .resumed
+                .resumed_mut()
                 .entry(parent.clone())
-                .or_insert_with(|| Resumed {
-                    children: BTreeMap::new(),
-                })
+                .or_default()
                 .children
                 .insert(
                     record.id.clone(),
@@ -425,7 +414,7 @@ impl Runtime {
                     name: agent_name(record),
                 },
             };
-            self.heal_letters.owed.insert(key, owed);
+            self.heal_letters.owed_mut().insert(key, owed);
         }
         true
     }
@@ -444,7 +433,7 @@ impl Runtime {
             }));
             for child in self
                 .heal_letters
-                .resumed
+                .resumed_mut()
                 .values_mut()
                 .flat_map(|resumed| resumed.children.values_mut())
             {
@@ -471,20 +460,33 @@ impl Runtime {
         }
     }
 
-    /// The registrations the engine could not resume: each leaves its
-    /// parent's count and its line to go on, and its parent is told by name,
-    /// once, unless it is a mission's worker, whose Conductor hears it as
-    /// `worker_ended`.
+    /// The registrations the engine could not resume and that end: each
+    /// loses its line to go on, and its parent is told
+    /// ([`Self::tell_not_woken`]).
     pub(in crate::runtime) fn heal_not_woken(&mut self, ended: &[String]) {
+        for id in ended {
+            self.heal_letters.owed_mut().remove(&format!("go-on:{id}"));
+        }
+        self.tell_not_woken(ended);
+    }
+
+    /// The registrations whose agent did not come back: each leaves its
+    /// parent's count, and its parent is told by name, once, unless it is a
+    /// mission's worker, whose Conductor hears it as `worker_ended`. One its
+    /// pane still holds keeps its line to go on for the Retry that brings it
+    /// back, which its parent hears as it does of any resume.
+    pub(in crate::runtime) fn tell_not_woken(&mut self, lost: &[String]) {
+        if lost.is_empty() {
+            return;
+        }
         let Ok(ledger) = self.delivery_ledger.clone() else {
             return;
         };
-        for id in ended {
+        for id in lost {
             let Some(record) = ledger.agents.iter().find(|record| &record.id == id) else {
                 continue;
             };
             let letters = &mut self.heal_letters;
-            letters.owed.remove(&format!("go-on:{id}"));
             let Some(parent) = &record.parent else {
                 continue;
             };
@@ -495,7 +497,7 @@ impl Runtime {
             });
             // A child in its parent's count is said with the count.
             if let Some(child) = letters
-                .resumed
+                .resumed_mut()
                 .get_mut(parent)
                 .and_then(|resumed| resumed.children.get_mut(id))
             {
@@ -522,7 +524,7 @@ impl Runtime {
             letters.last_batch = crate::links::now_ms().max(letters.last_batch + 1);
         }
         let batch = letters.last_batch;
-        let owed = letters.owed.entry(key).or_insert_with(|| Owed {
+        let owed = letters.owed_mut().entry(key).or_insert_with(|| Owed {
             letter: String::new(),
             to: parent.to_owned(),
             body: Body::Children {
@@ -565,13 +567,15 @@ impl Runtime {
             .collect();
         for child in self
             .heal_letters
-            .resumed
+            .resumed_mut()
             .values_mut()
             .flat_map(|resumed| resumed.children.values_mut())
+            .filter(|child| child.machine == device)
         {
-            if child.outcome == Outcome::Said
-                && child.machine == device
-                && named.contains_key(&child.pane)
+            // The engine's restore names what it is still to bring back from
+            // its first read, so one it does not name then it is done with.
+            if child.outcome == Outcome::Carried
+                || (child.outcome == Outcome::Said && named.contains_key(&child.pane))
             {
                 child.outcome = Outcome::Named;
             }
@@ -599,7 +603,7 @@ impl Runtime {
 
     /// Whether `device`'s engine names `pane` (its own id) healing and the
     /// core still reads it so.
-    fn still_healing(&self, device: &str, pane: &str) -> bool {
+    pub(in crate::runtime) fn still_healing(&self, device: &str, pane: &str) -> bool {
         self.heal_letters
             .healing
             .get(device)
@@ -652,7 +656,7 @@ impl Runtime {
     /// Settles the lines the ledger admitted, by their letters. A parent's
     /// lost children named since its letter left stay owed.
     pub(in crate::runtime) fn heal_lines_admitted(&mut self, admitted: &[String]) {
-        self.heal_letters.owed.retain(|key, owed| {
+        self.heal_letters.owed_mut().retain(|key, owed| {
             if admitted.contains(&owed.letter) {
                 return false;
             }
@@ -686,6 +690,21 @@ impl Runtime {
         });
     }
 
+    /// Drops each count whose parent ended: nobody is left to hear it, and
+    /// one of its children may be on a machine that never connects again.
+    pub(in crate::runtime) fn drop_ended_counts(&mut self) {
+        let ended: Vec<String> = self
+            .heal_letters
+            .resumed
+            .keys()
+            .filter(|parent| self.registration(parent).is_none())
+            .cloned()
+            .collect();
+        for parent in ended {
+            self.heal_letters.resumed_mut().remove(&parent);
+        }
+    }
+
     /// The notes to send now. The pending resumes are settled first, as
     /// their earlier lines allow; each parent's count is owed once each of
     /// its children was seen in its pane, could not be woken or is healing
@@ -703,7 +722,7 @@ impl Runtime {
             .iter()
             .filter(|(_, resumed)| {
                 resumed.children.values().all(|child| match child.outcome {
-                    Outcome::Said => false,
+                    Outcome::Said | Outcome::Carried => false,
                     Outcome::Named => !self.still_healing(&child.machine, &child.pane),
                     Outcome::Back | Outcome::NotWoken | Outcome::Raised => true,
                 })
@@ -711,7 +730,7 @@ impl Runtime {
             .map(|(parent, _)| parent.clone())
             .collect();
         for parent in settled {
-            let Some(resumed) = self.heal_letters.resumed.remove(&parent) else {
+            let Some(resumed) = self.heal_letters.resumed_mut().remove(&parent) else {
                 continue;
             };
             for (id, child) in resumed.children {
@@ -738,7 +757,7 @@ impl Runtime {
             .map(|(key, _)| key.clone())
             .collect();
         for key in unreachable {
-            let Some(owed) = self.heal_letters.owed.remove(&key) else {
+            let Some(owed) = self.heal_letters.owed_mut().remove(&key) else {
                 continue;
             };
             let ended = self.registration(&owed.to).is_none();

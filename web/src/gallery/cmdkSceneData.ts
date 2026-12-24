@@ -4,9 +4,10 @@
 // mark draws it, whose parent sits in `main`, and a second agent in `main`
 // outside that lineage.
 
-import type { AgentRequest, AgentRow, AutomationsSection, GithubSearchResult, RequestVerb, SnapshotRest } from "../snapshot";
+import type { AgentRequest, AgentRow, AutomationsSection, DeskSection, DeskThreadRow, DeskThreadsSection, GithubSearchResult, RequestVerb, SnapshotRest } from "../snapshot";
 import scopes from "./cmdkScopes.json";
 import { galleryAgentState } from "./agentStates";
+import { blankAgentRow, turnOf } from "../blankRows";
 
 /** When the fixture's projects were last read from GitHub; the gallery scene moves it to a few minutes before it opens. */
 export const READ_AT = 1_000_000;
@@ -20,11 +21,11 @@ export const PR_260 = { number: 260, title: "Terminal links click path", url: "h
 /** The core's request block for an agent tied to each of `pulls` (its branch has it), as its PR mark draws them. */
 export const requestWith = (verb: RequestVerb, pulls: { number: number; title: string; url: string; head_branch: string }[]): AgentRequest => ({
   verb, verb_since_unix_ms: 0, request: null, later_by: null,
-  pull_requests: pulls.map(({ number, title, url, head_branch }) => ({ number, title, url, head_branch, badge: "open", checks: "pending", closing_issues: [], live: true, duty: true, created: false, settled_at_unix_ms: null })),
+  pull_requests: pulls.map(({ number, title, url, head_branch }) => ({ number, title, url, head_branch, badge: "open", checks: "pending", review: null, closing_issues: [], live: true, duty: true, created: false, settled_at_unix_ms: null })), request_summary: null, recent_turns: [],
 });
 
 const agent = (pane: string, label: string, extra: Partial<AgentRow> = {}): AgentRow =>
-  ({ state: galleryAgentState(pane, extra.detail, Date.now() - 60_000), id: `a-${pane}`, pane_id: pane, identity_label: label, agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: Date.now() - 60_000, emphasized: false, unread: false, activity: "working", ...extra }) as AgentRow;
+  ({ ...blankAgentRow(), turn: turnOf("working"), state: galleryAgentState(pane, extra.detail, Date.now() - 60_000), id: `a-${pane}`, pane_id: pane, identity_label: label, agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: Date.now() - 60_000, activity: "working", ...extra });
 
 export const PARENT = agent("p-parent", "codex workspace-write 원인 조사", { lineage_child_pane_ids: ["p-child"] });
 export const CHILD = agent("p-child", "mailbox 쓰기 명령 sandbox 오류 해결", { group: "done", status_code: "done", activity: "stopped", emphasized: true, lineage_parent_pane_id: "p-parent", request: requestWith("result", [PR_275]) });
@@ -83,8 +84,29 @@ export const COURSE_AUTOMATIONS = {
   items: [{ id: "auto-reviews", name: "인프런 수강평 정리", task: "새 수강평을 모아 고칠 점을 정리해 줘", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [] }],
 } as unknown as AutomationsSection;
 
+/** The scene's bots, and what the operator last asked of their threads, a bot's own conversation and the sessions, for 이어서. */
+export const CMDK_DESK = {
+  settings: { enabled: true }, selection: { agent: null }, lane: {},
+  bots: [{ id: "hide", default: true, name: "Hide", look: null, photo: null }, { id: "creator", default: false, name: "크리에이터", look: { animal: "frog", color: "teal" }, photo: null }, { id: "keeper", default: false, name: "지킬", look: { animal: "cat", color: "coral" }, photo: null }],
+} as unknown as DeskSection;
+export function cmdkThreads(now: number): DeskThreadsSection {
+  const row = (number: number, bot: string, title: string, minutes: number, extra: Partial<DeskThreadRow>): DeskThreadRow => ({
+    number, bot, opener: { kind: "operator" }, at_unix_ms: now - minutes * 60_000, last_at_unix_ms: now - minutes * 60_000, operator_at_unix_ms: now - minutes * 60_000,
+    agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 2, sessions: 0,
+    state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: now - minutes * 60_000, ...extra,
+  });
+  const none = { asking: 0, reads: 0, active: 0 };
+  return {
+    rows: [row(41, "creator", "인프런 상세 페이지 문구 다듬기", 3, { state: "working", mark: "going" }), row(118, "keeper", "부엉이 창 위치 버그 확인", 25, { unread: true, mark: "done" })],
+    more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: none, asking: [], active: [], unread: true, asks: [], unreadable: false,
+    bots: [{ bot: "creator", unread: false, turn: false, counts: none, more: false, conversation: row(900, "creator", "크리에이터", 130, { source: "conversation" }), desk: 4_503_599_627_370_497, rows_rev: 1, parts: [], listed: 0, opened: { room: 0, automation: 0, outside: 0 }, outside: [], outside_unread: false }], sources: [], resting: [], reads: [],
+  };
+}
+/** When the scene's sessions were last asked something, in minutes before it opens. */
+export const CMDK_ASKED: Readonly<Record<string, number>> = { "p-child": 1, "p-dag": 12, "p-parent": 60 };
+
 /** What the explicit GitHub search finds for the scene: a pull request and an issue this Mac does not hold. */
 export const CMDK_RESULTS: GithubSearchResult[] = [
   { kind: "pr", repository: "acme/hide", number: 118, title: "Close stale sandbox watches", state: "merged", url: "https://github.com/acme/hide/pull/118", pr_state: "merged" },
-  { kind: "issue", repository: "acme/hide", number: 96, title: "mailbox sandbox 거부 로그가 비어 있음", state: "closed", url: "https://github.com/acme/hide/issues/96" },
+  { kind: "issue", repository: "acme/hide", number: 96, title: "mailbox sandbox 거부 로그가 비어 있음", state: "closed", url: "https://github.com/acme/hide/issues/96", pr_state: null },
 ];

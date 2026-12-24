@@ -26,8 +26,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hide_agent_adapter::AccountKey;
 use hide_core::engine::{EngineHandle, PaneSessionKind};
+use hide_core::recover::lock;
 use hide_session::thread::{
     HideCall, LetterAnswer, ThreadCursor, ThreadRead, ThreadRequest, read_pane_thread,
 };
@@ -36,6 +38,7 @@ use serde_json::{Map, Value, json};
 
 use super::pane::PaneError;
 use hide_core::agent_state::phone::FRAME_LIMIT;
+use hide_core::{FoundWords, RecordHit, RecordUnread};
 
 /// The messages one page carries at most: the operator's and the agent's.
 pub const PAGE_MESSAGES: usize = 30;
@@ -131,6 +134,10 @@ const READS_PER_PAGE: usize = 8;
 const PROOF_READS: usize = 2
     * (hide_session::thread::THREAD_PAGE_BYTES / hide_session::thread::THREAD_TAIL_BYTES) as usize
     + 1;
+/// The messages after a found one its page holds at most.
+const AFTER_HIT: usize = 8;
+/// The thread pages the read of one picture goes back through at most.
+const PICTURE_READS: usize = 64;
 /// The characters one message carries; the rest is cut and marked.
 pub const MESSAGE_CHARS: usize = hide_session::thread::TEXT_LIMIT_CHARS;
 /// The tokens one tool call is sent at most (its input's words, its places
@@ -226,9 +233,21 @@ pub struct Source {
     agent: Agent,
     identity: SessionIdentity,
     cwd: Option<String>,
+    /// The background session the conversation went on in, which is read in
+    /// place of the session its agent reports.
+    continued_in: Option<String>,
 }
 
 impl Source {
+    /// The same session, its conversation read where the core says it went
+    /// on (`hide_core::PaneConversation`).
+    pub fn read_in(self, background: Option<String>) -> Self {
+        Self {
+            continued_in: background,
+            ..self
+        }
+    }
+
     /// The session as its agent reported it, the native session its
     /// registration keeps: whose letters the conversation's replies are.
     pub fn session(&self) -> String {
@@ -240,9 +259,9 @@ impl Source {
 
     /// The thread of this session, read in `account`.
     pub fn thread_request(&self, account: AccountKey) -> ThreadRequest {
-        let (reference_kind, reference_value) = match &self.identity {
-            SessionIdentity::Id(id) => ("id", id.clone()),
-            SessionIdentity::Path(path) => ("path", path.to_string_lossy().into_owned()),
+        let (reference_kind, reference_value) = match (&self.continued_in, &self.identity) {
+            (Some(id), _) | (None, SessionIdentity::Id(id)) => ("id", id.clone()),
+            (None, SessionIdentity::Path(path)) => ("path", path.to_string_lossy().into_owned()),
         };
         ThreadRequest {
             agent: self.agent,
@@ -283,6 +302,7 @@ pub fn source(engine: &EngineHandle, pane_id: &str) -> Result<Option<Source>, Pa
         agent,
         identity,
         cwd,
+        continued_in: None,
     }))
 }
 
@@ -318,6 +338,13 @@ struct Reader {
 }
 
 impl Reader {
+    fn of(accounts: &Accounts, account: &AccountKey, source: &Source) -> Result<Self, ReadError> {
+        Ok(Self {
+            accounts: accounts.reading(source.agent, account).map_err(refused)?,
+            request: source.thread_request(account.clone()),
+        })
+    }
+
     fn read(&self, read: ThreadRead) -> Result<hide_session::thread::ThreadPage, ReadError> {
         let request = ThreadRequest {
             read,
@@ -454,6 +481,9 @@ pub struct Transcript {
     /// which an appended record may continue.
     newest: Option<MessageKey>,
     older: Arc<Mutex<Older>>,
+    /// Opened around a found message rather than at the session's end, so
+    /// it follows nothing.
+    apart: bool,
 }
 
 /// Where the live page starts and what the phone was sent of it.
@@ -689,14 +719,23 @@ impl Transcript {
         source: Source,
         form: Form,
     ) -> Result<(Self, Page), ReadError> {
-        let accounts = accounts.reading(source.agent, account).map_err(refused)?;
-        let reader = Reader {
-            accounts,
-            request: source.thread_request(account.clone()),
-        };
+        let reader = Reader::of(accounts, account, &source)?;
         let newest = reader.read(ThreadRead::Newest)?;
-        let end = newest.end.clone();
         let read = updates_of(&newest);
+        Self::holding(source, reader, form, read, &newest, false)
+    }
+
+    /// The conversation whose newest updates are `read`, of the thread page
+    /// `newest`, and its first page.
+    fn holding(
+        source: Source,
+        reader: Reader,
+        form: Form,
+        read: Vec<Value>,
+        newest: &hide_session::thread::ThreadPage,
+        apart: bool,
+    ) -> Result<(Self, Page), ReadError> {
+        let end = newest.end.clone();
         let (live_start, newest_len) = (newest.start.clone(), read.len());
         let older = Arc::new(Mutex::new(Older {
             held: read,
@@ -721,6 +760,7 @@ impl Transcript {
             next_id: FIRST_ID,
             newest: None,
             older,
+            apart,
         };
         let page = open.pager().page(None)?;
         open.newest = page
@@ -735,6 +775,104 @@ impl Transcript {
         open.live.sent = page.entries[page.entries.len() - sent..].to_vec();
         open.remember_replies(&page);
         Ok((open, page))
+    }
+
+    /// Searches the session `source` names whole for `term`, by a window's
+    /// find's own rule.
+    pub fn find(
+        accounts: &Accounts,
+        account: &AccountKey,
+        source: &Source,
+        term: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<FoundWords<RecordHit>, ReadError> {
+        let reader = Reader::of(accounts, account, source)?;
+        Ok(hide_core::find_in_record(
+            |read| {
+                reader.read(read).map_err(|error| match error {
+                    ReadError::Refused(reason) if reason == "thread_cursor_stale" => {
+                        RecordUnread::Replaced
+                    }
+                    _ => RecordUnread::Unavailable,
+                })
+            },
+            term,
+            cancel,
+        ))
+    }
+
+    /// The conversation around `hit`, in place of its newest page: up to
+    /// [`AFTER_HIT`] messages after the one found, and as many before it as
+    /// fill a page, whose pulls go on from there. It follows nothing the
+    /// agent writes ([`Transcript::apart`]). Answers the found update's
+    /// entry id too.
+    pub fn open_at(
+        accounts: &Accounts,
+        account: &AccountKey,
+        source: Source,
+        form: Form,
+        hit: &RecordHit,
+    ) -> Result<(Self, Page, u64), ReadError> {
+        let reader = Reader::of(accounts, account, &source)?;
+        let found = reader.read(hit.read.clone())?;
+        let mut held = updates_of(&found);
+        if hit.update >= held.len() {
+            return Err(ReadError::Refused("thread_cursor_stale".to_owned()));
+        }
+        // As many messages after it as leave the found one on the page.
+        let parts = hide_core::thread_page_parts(&held, &BTreeMap::new());
+        let mut ends = held
+            .iter()
+            .enumerate()
+            .skip(hit.update + 1)
+            .filter(|(_, update)| message_key(update).is_some())
+            .map(|(at, _)| at + 1)
+            .take(AFTER_HIT)
+            .collect::<Vec<_>>();
+        ends.insert(0, hit.update + 1);
+        let end = ends
+            .into_iter()
+            .rfind(|end| page_start(&held[..*end], &parts).is_none_or(|start| start <= hit.update))
+            .unwrap_or(hit.update + 1);
+        held.truncate(end);
+        let id = FIRST_ID - (end - hit.update) as u64;
+        let (open, page) = Self::holding(source, reader, form, held, &found, true)?;
+        Ok((open, page, id))
+    }
+
+    /// It stands apart from the session's end, around a found message.
+    pub fn apart(&self) -> bool {
+        self.apart
+    }
+
+    /// The picture of the operator's own that the phone was sent as `name`
+    /// ([`picture_name`]) in the session `source` names, read again from the
+    /// record, newest page first: a phone holds so few messages that it is
+    /// near the end. `None` past [`PICTURE_READS`] pages, or once the record
+    /// no longer holds it.
+    pub fn picture(
+        accounts: &Accounts,
+        account: &AccountKey,
+        source: &Source,
+        name: &str,
+    ) -> Result<Option<Vec<u8>>, ReadError> {
+        let reader = Reader::of(accounts, account, source)?;
+        let mut next = Some(ThreadRead::Newest);
+        for _ in 0..PICTURE_READS {
+            let Some(read) = next else { break };
+            let page = reader.read(read)?;
+            let updates = updates_of(&page);
+            let found = updates
+                .iter()
+                .find(|update| picture_name(update).as_deref() == Some(name))
+                .and_then(picture_data)
+                .and_then(|data| STANDARD.decode(data).ok());
+            if found.is_some() {
+                return Ok(found);
+            }
+            next = page.before.map(ThreadRead::Before);
+        }
+        Ok(None)
     }
 
     pub fn source(&self) -> &Source {
@@ -765,8 +903,11 @@ impl Transcript {
 
     /// What changed since the last read.
     pub fn poll(&mut self) -> Result<Tail, ReadError> {
-        if self.older.lock().map_or(true, |older| older.stale) {
+        if lock(&self.older).stale {
             return Ok(Tail::Reset);
+        }
+        if self.apart {
+            return Ok(Tail::Entries(Page::default()));
         }
         match self.form {
             Form::Messages => self.poll_on(),
@@ -858,10 +999,11 @@ impl Transcript {
                     ..Page::default()
                 };
                 self.remember_replies(&sent);
-                if let Ok(mut older) = self.older.lock()
-                    && older.oldest.is_some()
                 {
-                    older.remember_answers(&sent);
+                    let mut older = lock(&self.older);
+                    if older.oldest.is_some() {
+                        older.remember_answers(&sent);
+                    }
                 }
                 return Ok(Tail::Entries(sent));
             }
@@ -1002,10 +1144,7 @@ impl Pager {
     }
 
     fn page(&self, cursor: Option<u64>) -> Result<Page, ReadError> {
-        let mut older = self
-            .older
-            .lock()
-            .map_err(|_| ReadError::Refused("conversation_poisoned".to_owned()))?;
+        let mut older = lock(&self.older);
         if older.stale || (cursor.is_some() && cursor != older.oldest) {
             return Err(ReadError::Refused("conversation_cursor_stale".to_owned()));
         }
@@ -1423,6 +1562,22 @@ fn redact_block(block: &Value) -> Option<Value> {
     }
 }
 
+/// The base64 bytes of a picture the operator's own message holds.
+fn picture_data(update: &Value) -> Option<&str> {
+    (update["sessionUpdate"] == "user_message_chunk"
+        && update["_meta"]["hide"]["origin"].is_null()
+        && update["content"]["type"] == "image")
+        .then(|| update["content"]["data"].as_str())
+        .flatten()
+        .filter(|data| !data.is_empty())
+}
+
+/// What a phone asks for such a picture by ([`Transcript::picture`]): a
+/// token of its bytes, which says nothing of where they are.
+fn picture_name(update: &Value) -> Option<String> {
+    picture_data(update).map(token)
+}
+
 /// The operator's stop as a thread bundle from before the end mark draws
 /// it: the words Claude Code writes, marked `interrupted`, which it shows as
 /// its own `중단됨`; a refusal, which it never drew, is sent nothing.
@@ -1486,6 +1641,9 @@ fn redact(update: &Value, parts: &BTreeMap<String, HideCall>, form: Form) -> Opt
         kind @ ("user_message_chunk" | "agent_message_chunk") => {
             let mut out =
                 json!({"sessionUpdate": kind, "content": redact_block(&update["content"])?});
+            if let Some(name) = picture_name(update) {
+                out["content"]["_meta"] = json!({"hide": {"picture": name}});
+            }
             if let Some(message) = update["messageId"].as_str() {
                 out["messageId"] = json!(wire_id(message));
             }
@@ -2005,6 +2163,7 @@ mod tests {
                     None => SessionIdentity::path(self.path.clone()),
                 },
                 cwd: Some(self.cwd.to_str().unwrap().to_owned()),
+                continued_in: None,
             }
         }
 
@@ -2071,6 +2230,113 @@ mod tests {
         let oldest = pager.before(older.before.unwrap()).unwrap();
         assert_eq!(words(&oldest), texts("m", 0..10));
         assert_eq!(oldest.before, None);
+    }
+
+    /// A find reads the whole record, newest hit first, and a hit off the
+    /// pages the phone holds opens the conversation around it: a page with
+    /// the words found on it, some of what came after, and pulls of what
+    /// came before, which follows nothing the agent writes meanwhile.
+    #[test]
+    fn a_found_message_opens_the_conversation_around_it_and_older_pages_go_on_from_there() {
+        let session = Session::new(&[]);
+        let filler = "x".repeat(4 * 1024);
+        let said = |at: u32| match at {
+            40 | 1200 => format!("m{at} the Needle {filler}"),
+            _ => format!("m{at} {filler}"),
+        };
+        session.append(
+            &(0..1300)
+                .map(|at| session.assistant(&said(at), at))
+                .collect::<Vec<_>>(),
+        );
+        let accounts = Accounts::new(&session.home);
+        let found = Transcript::find(
+            &accounts,
+            &AccountKey::Default,
+            &session.source(),
+            "needle",
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!((found.hits.len(), found.unavailable), (2, None));
+        let (mut open, page, id) = Transcript::open_at(
+            &accounts,
+            &AccountKey::Default,
+            session.source(),
+            Form::ThreadTurnEnds,
+            &found.hits[1],
+        )
+        .unwrap();
+        let name = |text: &str| text.split(' ').next().unwrap().to_owned();
+        let names = |page: &Page| {
+            words(page)
+                .iter()
+                .map(|text| name(text))
+                .collect::<Vec<_>>()
+        };
+        let hit = page.entries.iter().find(|entry| entry.id == id).unwrap();
+        assert_eq!(name(hit.update["content"]["text"].as_str().unwrap()), "m40");
+        let shown = names(&page);
+        assert_eq!(shown.last().unwrap(), &format!("m{}", 40 + AFTER_HIT));
+        assert!(entries_len(&page.entries, &page.parts) <= FRAME_BYTES);
+        let older = open.pager().before(page.before.unwrap()).unwrap();
+        let first: u32 = shown[0][1..].parse().unwrap();
+        assert_eq!(names(&older).last().unwrap(), &format!("m{}", first - 1));
+        session.append(&[session.assistant("m1300", 1300)]);
+        assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
+    }
+
+    /// A picture pasted into the agent's own input is in its record alone:
+    /// the phone is sent a name for it, none of its bytes, and reads it back
+    /// by that name wherever in the record it is. One in a letter's words,
+    /// which are no message of the operator's, has none.
+    #[test]
+    fn a_pasted_picture_is_named_to_the_phone_and_read_back_by_that_name() {
+        let session = Session::new(&[]);
+        let png = [0x89, b'P', b'N', b'G', 1, 2, 3];
+        let pasted = json!([
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": STANDARD.encode(png)}},
+            {"type": "text", "text": "이 화면 봐 줘"},
+        ]);
+        session.append(&[session.record("user", pasted, 1)]);
+        // Enough after it that it is no longer on the newest page.
+        let filler = "x".repeat(16 * 1024);
+        session.append(
+            &(2..300)
+                .map(|at| session.assistant(&filler, at))
+                .collect::<Vec<_>>(),
+        );
+        let (open, newest) = session.open(Form::ThreadTurnEnds);
+        let pager = open.pager();
+        let mut page = newest;
+        while let Some(before) = page.before {
+            page = pager.before(before).unwrap();
+        }
+        let sent = page
+            .entries
+            .iter()
+            .filter_map(|entry| redact(&entry.update, &page.parts, Form::ThreadTurnEnds))
+            .find(|update| update["content"]["type"] == "image")
+            .unwrap();
+        assert_eq!(sent["content"]["data"], "");
+        let name = sent["content"]["_meta"]["hide"]["picture"]
+            .as_str()
+            .unwrap();
+        let read = |name: &str| {
+            Transcript::picture(
+                &Accounts::new(&session.home),
+                &AccountKey::Default,
+                &session.source(),
+                name,
+            )
+            .unwrap()
+        };
+        assert_eq!(read(name).as_deref(), Some(&png[..]));
+        assert_eq!(read("0123456789abcdef01234567"), None);
+        let mut letter = sent.clone();
+        letter["content"]["data"] = json!("aGk=");
+        letter["_meta"]["hide"]["origin"] = json!("letter");
+        assert_eq!(picture_name(&letter), None);
     }
 
     #[test]
@@ -2731,6 +2997,7 @@ mod tests {
         "mission",
         "pane_id",
         "machine",
+        "picture",
     ];
 
     /// Every key of `value` but those of the parts' and the sessions' maps,
@@ -3614,6 +3881,31 @@ mod tests {
 
     /// Where background work started stays on the Mac: no phone, whatever it
     /// draws, is sent the mark a screen joins to the end.
+    /// The phone opens the conversation where the core says it went on, anew
+    /// from the open one, and its letters stay the pane's own session's.
+    #[test]
+    fn a_conversation_that_went_on_in_a_background_session_is_read_there() {
+        let own = Source {
+            agent: Agent::Claude,
+            identity: SessionIdentity::id("own".to_owned()),
+            cwd: None,
+            continued_in: None,
+        };
+        let moved = own.clone().read_in(Some("background".to_owned()));
+        assert_ne!(own, moved);
+        for (source, read) in [(&own, "own"), (&moved, "background")] {
+            let request = source.thread_request(AccountKey::Default);
+            assert_eq!(
+                (
+                    request.reference_kind.as_str(),
+                    request.reference_value.as_str()
+                ),
+                ("id", read)
+            );
+            assert_eq!(source.session(), "own");
+        }
+    }
+
     #[test]
     fn where_background_work_started_reaches_no_phone() {
         let start = json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:task-3",

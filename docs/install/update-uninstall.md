@@ -24,8 +24,10 @@ Only an app that has this behavior follows the line: 1.2.8 and earlier show an o
 
 Settings > About shows the update row under the hide version: up to date with when it last looked and **Check now**, looking, downloading with its progress, ready with **Restart now**, or that it could not look or download with **Check again**; the reason is in the app's log.
 **Check for updates…** in the app menu on macOS, or the Help menu on Windows and Linux, opens that row and looks at once.
-A download whose SHA-512 digest does not match the release's update file is discarded and nothing is installed; on macOS the update must also carry the same Developer ID signature as the app.
-Windows and Linux releases are unsigned, so there the digest in the release's update file is the only check of where an update came from.
+On macOS, Windows and Linux alike the release's update file must be signed with one of two keys the app was built with, one in use and one spare, and must name the version the release is tagged with; that file names the installer's SHA-512 digest, so the signature covers what is installed.
+A release with no signature is passed over, and an update whose signature is not by one of those keys reads as a look that failed: nothing is downloaded, an update that was ready stays ready, and the app keeps its version.
+A download whose digest does not match the signed update file is discarded and nothing is installed; on macOS the update must also carry the same Developer ID signature as the app.
+An app from before the signatures reads the same files as ever and checks only the digest, so the protection starts with the update after the first version that has it.
 
 The **Get preview versions (rc)** switch in About, off at first, also takes release candidates (`v<version>-rc.<n>`) from the next check on.
 Turning it off never installs a lower version: an app on a release candidate waits for the next stable release above it.
@@ -35,6 +37,7 @@ A CLI-only install ([Install only the hide command](install-release.md#install-o
 The window is the only thing an update closes.
 The core and the agents keep running; the new app replaces a `hided` still running from the previous build with one of its own build, and a `hided` that will not stop makes the app show its start failure instead of attaching to the old one.
 Every pane keeps running: its holder runs from a folder of its own build under `~/.hide/holders`, never from the app, and the new daemon attaches to it as it does after a restart; new panes start from the new build's folder, and an old build's folder is removed once no holder runs from it.
+A Hide Bot at work goes on through the update the same way ([A bot's room](../adr/0073-bot-room.md)): the new build shows its reply, its steps and its waiting card as they went on, and starts it with its own build once that work is done.
 The first start of this version does not move the Herdr an earlier Hide started into Hide; its saved work stays read only, to import as [First launch](first-launch.md#first-launch) says.
 State under `~/.hide/state` and the desktop profile (`~/Library/Application Support/hide-desktop` on macOS, `%APPDATA%\hide-desktop` on Windows, `~/.config/hide-desktop` on Linux) both persist across an update.
 Files the previous Swift app left under `~/Library/Application Support/hide/` are not read by the current app, apart from `state.json`'s shortcut bindings, which are imported once, and can be deleted by hand.
@@ -49,6 +52,7 @@ A published release is never changed; a bad one is replaced by a higher version,
 If the app does not open after an update, install the previous release from the Releases page by hand, as in [Install a release](install-release.md#install-a-release); `~/.hide` and the desktop profile stay as they are.
 After you have used a profile in the agent list (Settings › Models by purpose) or Hide AI's agent items, 1.2.6 or earlier cannot read those choices; 1.2.5 or earlier also drops a session's profile from its launch record when it saves.
 Read the profile rows of [What each system supports](systems.md#what-each-system-supports) before installing one of them by hand.
+Before installing 1.5.2 or earlier by hand, let the bots finish or run `hide stop --bots`: those builds do not know the room a bot works in, read its turn as cut or ended, and can open its session a second time while it still works.
 While a mission holds a stalled node (`멈춤` in 내 차례), 1.2.6 or earlier cannot read the missions at all, since it does not know that reason; settle the card, or wait for its move, before installing one of them by hand. A phone app from 1.2.6 or earlier shows such a card's reason as a raw key until it updates.
 The app never installs a lower version by itself.
 An install cut off partway is finished by installing again:
@@ -65,16 +69,17 @@ An update from v1.1.1 or older to this version does not move the Herdr an earlie
 ## Uninstall
 
 Quit hide and move `/Applications/hide.app` to the Trash.
+A Hide Bot at work works on without Hide until its work is done or it comes to a step that needs leave, which it waits at, and ends once it has said nothing for a day; run `~/.local/bin/hide stop --bots` before you remove the app to end it at once, on macOS and Linux (the Windows uninstaller does it).
 This removes the application but keeps `~/.hide` and the desktop profile, `~/Library/Application Support/hide-desktop`.
 A machine that holds a core moved to it before 1.2.0, or that is connected to another computer, keeps its login item running until you remove it with `launchctl bootout gui/$(id -u)/dev.withhide.core` and delete `~/Library/LaunchAgents/dev.withhide.core.plist` on that machine.
 Delete both directories only when you deliberately want to reset hide's saved state.
-A machine that was paired with another keeps its core running under a login item; before you move the app to the Trash, run `hide stop && hide always-on remove`, which removes the item, its marker and the builds under `~/.hide/core`.
+A machine that was paired with another keeps its core running under a login item; before you move the app to the Trash, run `hide stop --bots && hide always-on remove`, which removes the item, its marker and the builds under `~/.hide/core`.
 Each agent's piece stays and does nothing once the app is gone ([agent-hooks.md](../agent-hooks.md#what-is-written-and-where) lists them): delete the Claude Code and Codex entries whose command carries `hide-subagents@`, any legacy Cursor entries carrying `hide-guidance@`, Grok's `~/.grok/hooks/hide.json`, the Pi and omp extensions named `hide`, and the `hide`, `hide-mission` and `hide-issue` skill stubs (and an earlier build's `hide-browser`, `hide-conductor`, `hide-plan` or `hide-task` stub, if an edit kept it); Codex's trust records stay in `~/.codex/config.toml` and match only Hide's own command, the folder trust Hide recorded for its own worktrees stays in `~/.claude.json`, `~/.codex/config.toml`, agy's `settings.json`, Grok's `~/.grok/trusted_folders.toml`, Pi's `~/.pi/agent/trust.json` and Qwen Code's `~/.qwen/trustedFolders.json` and names only those folders (Grok's names the main checkout of each repository Hide made a Grok worktree from), and a Herdr integration entry you edited or installed yourself stays until `herdr integration uninstall <agent>`.
 `~/.local/bin/hide` stays as well until you remove it.
 On Windows, remove hide from Settings > Apps.
-That removes the app, its Start menu entry and its Apps entry, stops `hided`, and removes a paired machine's login item and its builds; Windows then asks once for permission to remove Hide's firewall rules, and a declined prompt leaves them in the `Hide` rule group until you remove it in Windows Defender Firewall; the panes' holders and the agents in them keep running, so no work is ended without you.
+That removes the app, its Start menu entry and its Apps entry, stops `hided` and ends the bots at work, and removes a paired machine's login item and its builds; Windows then asks once for permission to remove Hide's firewall rules, and a declined prompt leaves them in the `Hide` rule group until you remove it in Windows Defender Firewall; the panes' holders and the agents in them keep running, so no work is ended without you.
 Close the panes in Hide before you uninstall, or end the `hide-holder.exe` processes yourself when you are done with them.
-Then delete `%USERPROFILE%\.hide\runtime`, `%USERPROFILE%\.local\bin\hide.cmd` and, if an earlier build left one, the `.hide-kit` junction beside it (the junction itself, not the directory it leads to), and the `HKCU\Software\Classes\CLSID` key whose default value is `Electron Notification Activator` and whose `LocalServer32` names hide's `hide.exe`.
+Then delete `%USERPROFILE%\.hide\runtime`, `%USERPROFILE%\.local\bin\hide.exe` and `hide.shim` (`hide.cmd` from an earlier build) and, if an earlier build left one, the `.hide-kit` junction beside them (the junction itself, not the directory it leads to), and the `HKCU\Software\Classes\CLSID` key whose default value is `Electron Notification Activator` and whose `LocalServer32` names hide's `hide.exe`.
 On Linux, run `hide stop`, then `sudo apt remove hide` or `sudo dnf remove hide`, which also stops each local account's `dev.withhide.core` user unit and, running as that account, removes the unit, its marker and `~/.hide/core`, and remove `~/.local/bin/hide`; an account from a directory service (LDAP, SSSD) runs `hide stop && hide always-on remove` first.
 As on the other systems the panes' holders and the agents in them keep running, so close the panes in Hide first or end the `hide-holder` processes yourself.
 On every system the agents' pieces and `~/.hide` remain until you delete them.

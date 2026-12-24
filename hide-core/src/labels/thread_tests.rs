@@ -83,6 +83,8 @@ fn user(id: u64, text: &str) -> DeskItem {
         attachments: Vec::new(),
         author: DeskThreadOpener::default(),
         intent: None,
+        spoken: false,
+        call: None,
     }
 }
 

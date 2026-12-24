@@ -237,6 +237,16 @@
       "sections": []
     },
     {
+      "name": "voice-input",
+      "title": "Dictation in a message box",
+      "code": [
+        "web/src/voice/",
+        "web/src/components/desk/voice-parts.tsx",
+        "desktop/src/main/pagePermissions.ts"
+      ],
+      "sections": []
+    },
+    {
       "name": "session-thread",
       "title": "The session thread and its waiting line",
       "code": [
@@ -290,6 +300,16 @@
       "sections": [
         "The mission screen"
       ]
+    },
+    {
+      "name": "mission-node-panel",
+      "title": "A mission node's panel",
+      "code": [
+        "web/src/MissionNodePanel.tsx",
+        "web/src/components/mission-session-line.tsx",
+        "web/src/MissionMap.tsx"
+      ],
+      "sections": []
     },
     {
       "name": "automations",
@@ -470,6 +490,8 @@
         "web/src/GuestWorkRows.tsx",
         "web/src/settings/PhoneRows.tsx",
         "web/src/mobile/HostList.tsx",
+        "web/src/mobile/link.ts",
+        "web/src/mobile/keptList.ts",
         "web/src/mobile/demoSocket.ts"
       ],
       "sections": [
@@ -501,6 +523,7 @@
         "web/src/agentPicker.ts",
         "web/src/components/agent-picker.tsx",
         "web/src/components/usage.tsx",
+        "web/src/components/usage-windows.tsx",
         "web/src/UsageOverview.tsx",
         "web/src/usageHistory.ts"
       ],

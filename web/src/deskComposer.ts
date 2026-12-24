@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
 import { markedMention, type AcpContentBlock, type DeskMention } from "./desk";
 import type { DeskCommand, DeskMentions } from "./snapshot";
-import { boxStart, isStartBox, type DeskDraft } from "./deskBoxes";
+import { boxStart, isStartBox, type DeskDraft, type DraftMention } from "./deskBoxes";
 
 export type MentionSession = DeskMentions["sessions"][number];
 export type MentionProject = DeskMentions["projects"][number];
@@ -113,17 +113,43 @@ export function mentionTree(section: DeskMentions, query: string, folds: Readonl
   return { rows, found, threads, projects: section.projects.filter((project) => hit(project.name)) };
 }
 
+/** How many rows each group of an `@` list shows while nothing follows `@`, so every group stands in one look (operator 2026-12-21). */
+export const MENTION_GROUP_CAP = 3;
+
+/** What an `@` group's title says at its right: how many it holds behind `n개 모두 보기`, `접기` once it is open, nothing when it shows whole. */
+export type MentionMore = number | "open";
+
+/**
+ * The rows an `@` group shows: its first three until `모두 보기` opened it, every one while a search is on (`whole`).
+ * Only what `counts` is counted and cut, so a session's opened children come along with it.
+ */
+export function mentionGroup<T>(rows: readonly T[], { whole, open, counts = () => true }: { whole: boolean; open: boolean; counts?: (row: T) => boolean }): { rows: readonly T[]; more: MentionMore } {
+  const counted = rows.flatMap((row, at) => (counts(row) ? [at] : []));
+  if (whole || counted.length <= MENTION_GROUP_CAP) return { rows, more: 0 };
+  return open ? { rows, more: "open" } : { rows: rows.slice(0, counted[MENTION_GROUP_CAP]), more: counted.length };
+}
+
 /** A title as a chip carries it in `@thread(<n> <title>)`: no brackets and no line breaks, so the token stays whole (D-14, B20). */
 export function chipTitle(title: string): string {
   return title.replace(/[()[\]{}]/gu, "").replace(/\s+/gu, " ").trim();
 }
 
 /** A mention picked into the box, where its token stands in the text. */
-export type DraftChip = { start: number; end: number; mention: DeskMention };
+export type DraftChip = { start: number; end: number; mention: DraftMention };
+
+/** The picks the core reads in the words: every one but a bot's, whose `@<name>` is plain words to it. */
+export function wireMentions(mentions: readonly DraftMention[]): DeskMention[] {
+  return mentions.filter((mention): mention is DeskMention => mention.kind !== "bot");
+}
+
+/** How a box's words hold a pick: a bot as `@<name>` (PRD bot-to-bot-talk 3), anything else as its token (`markedMention`). */
+export function draftToken(mention: DraftMention): string {
+  return mention.kind === "bot" ? `@${mention.name}` : markedMention(mention);
+}
 
 /** Where each picked mention stands in the draft as its token, the longest token first so a name inside a longer one is not taken for it. */
 export function draftChips(draft: DeskDraft): DraftChip[] {
-  const tokens = draft.mentions.map((mention) => ({ mention, token: markedMention(mention) })).sort((a, b) => b.token.length - a.token.length);
+  const tokens = draft.mentions.map((mention) => ({ mention, token: draftToken(mention) })).sort((a, b) => b.token.length - a.token.length);
   const chips: DraftChip[] = [];
   for (let at = draft.text.indexOf("@"); at >= 0; at = draft.text.indexOf("@", at + 1)) {
     const hit = tokens.find((one) => draft.text.startsWith(one.token, at));
@@ -135,9 +161,9 @@ export function draftChips(draft: DeskDraft): DraftChip[] {
 }
 
 /** The draft once a mention is picked for the `@` word: the word becomes the mention's token and one space, the caret goes after the space, and the mention is kept once. */
-export function pickMention(draft: DeskDraft, at: { start: number; query: string }, mention: DeskMention): { draft: DeskDraft; caret: number } {
+export function pickMention(draft: DeskDraft, at: { start: number; query: string }, mention: DraftMention): { draft: DeskDraft; caret: number } {
   const after = draft.text.slice(at.start + 1 + at.query.length);
-  const token = markedMention(mention);
+  const token = draftToken(mention);
   const word = `${token}${/^\s/.test(after) ? "" : " "}`;
   const text = draft.text.slice(0, at.start) + word + after;
   const known = draft.mentions.some((one) => one.kind === mention.kind && one.id === mention.id);
@@ -180,14 +206,22 @@ export function chipStep(draft: DeskDraft, caret: number, forward: boolean): num
   return chip ? (forward ? chip.end : chip.start) : null;
 }
 
-/** What a send carries (B49): the words as written, each chip as its token, and the mentions whose chips are still there, in the order they stand; one the operator deleted is not sent. */
-export function outgoing(draft: DeskDraft): { text: string; mentions: DeskMention[] } {
+/**
+ * What a send carries (B49): the words as written, each chip as its token, and the mentions whose chips are still there,
+ * in the order they stand; one the operator deleted is not sent. A bot's chip goes as its id in `to` (PRD
+ * bot-to-bot-talk 3), its `@<name>` staying in the words only to be read.
+ */
+export function outgoing(draft: DeskDraft): { text: string; mentions: DeskMention[]; to: string[] } {
   const text = draft.text.trim();
   const mentions: DeskMention[] = [];
+  const to: string[] = [];
   for (const chip of draftChips({ ...draft, text })) {
-    if (!mentions.some((one) => one.kind === chip.mention.kind && one.id === chip.mention.id)) mentions.push(chip.mention);
+    const mention = chip.mention;
+    if (mention.kind === "bot") {
+      if (!to.includes(mention.id)) to.push(mention.id);
+    } else if (!mentions.some((one) => one.kind === mention.kind && one.id === mention.id)) mentions.push(mention);
   }
-  return { text, mentions };
+  return { text, mentions, to };
 }
 
 // Attachments (PRD desk-2-ui D-27, B41, B42): what a composer's tray holds,
@@ -546,7 +580,7 @@ export function keepSent(stage: string, name: string, image: Blob | string | nul
  * when it kept one, and the name Hide gave the file when its path has one, by which a picture is read back
  * (`useSentPictures`).
  */
-export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null };
+export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null; /** What a picture only the session's record holds, such as one pasted into the agent's own input, is read back by (`recordPicture`); a phone's alone, which is sent no bytes with the message. */ record?: string };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** The staged file name hided makes: `<stage>-<name>`, the stage a UUID and, from a composer, the file's place in its send. */
@@ -564,17 +598,29 @@ export function sentAttachment(path: string, size: number | null = null): SentAt
 }
 
 /**
- * The files an operator's message attached, read from the front of its words: each a path in double quotes, as the computer types an
+ * One path in quotes at the front of `text`, as `typed_path` (`hide-shell/src/quote.rs`) writes it: a Windows path as it is in
+ * double quotes, or in single quotes with each quote PowerShell reads doubled; any other with its escapes. A record from before
+ * with-hide/hide issue 4376 holds a Windows path with each `\` doubled, which its first ones tell.
+ */
+const TYPED_PATH = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[A-Za-z]:|\/\/|\\\\)(?:[^'\u2018-\u201B]|(['\u2018-\u201B])\3)*)')(?: |$)/;
+
+function typedPath(double: string | undefined, single: string | undefined): string {
+  if (double === undefined) return single!.replace(/(['\u2018-\u201B])\1/g, "$1");
+  return /^(?:[A-Za-z]:\\|\\\\)(?!\\)/.test(double) ? double : double.replace(/\\(.)/g, "$1");
+}
+
+/**
+ * The files an operator's message attached, read from the front of its words: each a path in quotes, as the computer types an
  * attached file, then the words, with each file's path as written. A message that does not start with one is all words.
  */
 export function attachedOf(text: string): { paths: string[]; words: string } {
   const paths: string[] = [];
   let rest = text;
   for (;;) {
-    const match = /^"((?:[^"\\]|\\.)*)"(?: |$)/.exec(rest);
+    const match = TYPED_PATH.exec(rest);
     if (!match) break;
-    const path = match[1]!.replace(/\\(.)/g, "$1");
-    if (!/^(?:\/|[A-Za-z]:[\\/])/.test(path)) break;
+    const path = typedPath(match[1], match[2]);
+    if (!/^(?:\/|\\\\|[A-Za-z]:[\\/])/.test(path)) break;
     paths.push(path);
     rest = rest.slice(match[0].length);
   }
@@ -591,13 +637,14 @@ export function sentWords(text: string): { files: SentAttachment[]; words: strin
  * The files an operator's line sent: the quoted paths a composer typed before its words, then each file the record names by its
  * path with no picture in it (what a phone is sent of a picture its agent recorded beside the words, as Codex does); where it
  * names none, one `photo` for each picture the record holds that this page was not sent the bytes of (a phone is sent a
- * picture's type alone), a picture the record left out for its size drawing nothing.
+ * picture's type and, from a computer that reads it back, its name in the record), a picture the record left out for its size
+ * drawing nothing.
  */
 export function lineFiles(line: { text: string; images: readonly AcpContentBlock[] }, photo: string): { files: SentAttachment[]; words: string } {
   const typed = sentWords(line.text);
   const named = line.images.flatMap((block) => (block.type === "image" && !block.data && block.uri ? [sentAttachment(block.uri)] : []));
   const files = [...typed.files, ...named];
   // A picture the record left out for its size is no one's to draw, here or anywhere (`_meta.hide.truncated`).
-  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null }] : []));
+  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null, ...(block._meta?.hide?.picture ? { record: block._meta.hide.picture } : {}) }] : []));
   return { files: [...files, ...unsent], words: typed.words };
 }

@@ -83,9 +83,12 @@ jobs:
       - name: Install web dependencies
         timeout-minutes: 5
         run: bash scripts/verify-web.sh install
+      # Only the bundle the release `hided` embeds: the commit's typecheck is
+      # `verify`'s, and on this runner it took 2.5 to 3 minutes of the step's
+      # five before the bundle began (run 49931405253, 2026-12-16).
       - name: Build the web shell
         timeout-minutes: 5
-        run: bash scripts/verify-web.sh web build
+        run: bash scripts/verify-web.sh web bundle
       - name: Build the release hided
         # The measured daemon alone: release `hided` embeds `web/dist`, and
         # run.sh starts nothing else this workspace builds. It lands at the

@@ -1,5 +1,6 @@
 //! The git shapes a request carries.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The further diffs one read answers at most: one per View area the shell
@@ -79,7 +80,7 @@ pub struct Diff {
 
 /// Why a diff is short or absent, as a code the page words
 /// (docs/LOCALIZATION.md, Translation boundary).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum DiffNotice {
     /// Larger than `limit_kb` and shown cut short.

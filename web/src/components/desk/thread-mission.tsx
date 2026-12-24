@@ -9,7 +9,7 @@ import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
-import type { DeskItem, LinkedView, Mission, MissionNode, MissionNodePr } from "../../snapshot";
+import type { DeskItem, LinkedView, Mission, MissionNode, BriefPull } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { answerLineSent, pendingAnswer, threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
 import { useUiStore } from "../../ui";
@@ -103,7 +103,7 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
     />
   ) : null;
   // A pull request opens in its own repository's project, by the address the core carries for it: two repositories' #12 are two cards (PRD mission-multi-repo D-18, review S2).
-  const openPull = (one: Mission, node: MissionNode, pr: MissionNodePr) => {
+  const openPull = (one: Mission, node: MissionNode, pr: BriefPull) => {
     const card = missionPullCard(one, node, pr);
     if (card && "url" in card) actions.openSessionPullRequest(card.url, "here");
     else if (card) actions.openPrCard(card.number.workspace_id, card.number.number);
@@ -123,6 +123,27 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
     </div>
   ) : null;
   return { ask, foot, missionAnswer };
+}
+
+/**
+ * Mission `id` of thread `thread` as `확인할 것` over a bot's main box holds it: the thread's own card, answered here as
+ * there. `line`, the check's plain line with its press, stands instead while this window holds no record of the mission
+ * or nothing to answer in it.
+ */
+export function MissionCheckCard({ id, thread, actions, line }: { id: string; thread: number; actions: Actions; line: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const mission = useShellStore((s) => (s.rest?.missions?.failed ? null : (s.rest?.missions?.items.find((one) => one.id === id) ?? null)));
+  const device = useShellStore((s) => (mission?.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
+  const escalationOf = useWorkerEscalation();
+  const { view, send } = useMissionAnswer(mission, device, actions);
+  if (!mission) return line;
+  const shown = threadMissionView(mission, view, turnItems(mission, escalationOf));
+  if (!shown.decision && shown.others.length === 0) return line;
+  return (
+    <div className="px-md py-sm" data-desk-check-card={id}>
+      <ThreadMissionAsk key={`${id}:${view.key}`} mission={mission} thread={thread} decision={shown.decision} others={shown.others} device={device} actions={actions} onSend={send} onOpen={() => actions.openMission(id)} />
+    </div>
+  );
 }
 
 /** An answer line of the thread's conversation (`DeskItem` `mission_answer`). */
@@ -224,7 +245,7 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
 }
 
 /** ② The mission's end: its mark, `미션 완료 · 13/13`, what it left waiting, and its report and pull requests. */
-export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (node: MissionNode, pr: MissionNodePr) => void }) {
+export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (node: MissionNode, pr: BriefPull) => void }) {
   const { t } = useInterfaceTranslation();
   if (ended.status === "merge_wait") return <MissionMergeCard mission={mission} onOpen={onReport} onPull={onPull} />;
   const pulls = missionPulls(mission);

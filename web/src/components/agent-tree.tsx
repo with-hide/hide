@@ -115,6 +115,11 @@ export type TreePlace = { depth: number; last: boolean; rails: boolean[]; chain?
  */
 export type TreeChain = { pass: boolean; on: boolean };
 
+/** Whether two places draw the same rails: a list makes its places anew each time it is laid out. */
+export function samePlace(a: TreePlace, b: TreePlace): boolean {
+  return a.depth === b.depth && a.last === b.last && a.rails.join() === b.rails.join() && a.chain?.pass === b.chain?.pass && a.chain?.on === b.chain?.on;
+}
+
 /**
  * The rails of a flattened tree in display order: each row is the last of
  * its siblings when no later row at its depth comes before a shallower one,

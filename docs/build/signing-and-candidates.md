@@ -1,6 +1,6 @@
 # Signing, release candidates and the asset gate
 
-- Code: `desktop/scripts/macos-signing.mjs`, `desktop/resources/entitlements/`, `.github/workflows/release-candidate.yml`, `scripts/release-candidate.mjs`, `scripts/check-release-assets.mjs`
+- Code: `desktop/scripts/macos-signing.mjs`, `desktop/resources/entitlements/`, `.github/workflows/release-candidate.yml`, `scripts/release-candidate.mjs`, `scripts/check-release-assets.mjs`, `scripts/update-signature.mjs`
 - Index: [BUILD.md](../BUILD.md)
 
 ## Developer ID signing
@@ -39,15 +39,16 @@ The command installs nothing; [The installed app is the operator's](../dev-runti
 `release-candidate.yml` is a manual preparation workflow on protected `main`.
 It creates no tag or release and reads no signing credential.
 Its four required string inputs are `public_sha` (a full lowercase commit SHA), `tag` (`vX.Y.Z` or `vX.Y.Z-rc.N`), `verification_run_id` (the `pr.yml` push/main run of that exact source, pending, queued, running or passed), and `build_order` (a positive decimal integer no larger than 9007199254740991); `macos_runner` picks where [the Mac binaries](#the-candidates-mac-build) compile, `mini` unless the operator chooses `hosted`.
-The source must already be an ancestor of main; a branch, fork, PR run or different source is refused before building, and so is a verify run that failed.
-A verify run that still waits behind another main run (`pending`) is read again every 30 seconds, for up to 45 minutes, until it starts, and the job summary says how long `validate` waited; main merges queue their verify runs behind each other, so a fresh merge's run is usually pending when a release starts.
+The source must already be an ancestor of main; a branch, fork, PR run or different source is refused by `validate` before building, and so is a verify run that failed or that a later main run replaced (`check` in `scripts/release-candidate.mjs`).
+A verify run that still waits behind another main run (`pending`) passes `validate`, so the builds and the journey start at once; main merges queue their verify runs behind each other, so a fresh merge's run is usually pending when a release starts.
+The `verify started` job, beside the builds, reads that run again every 30 seconds, for up to 45 minutes, until it starts, says in its summary how long it waited, and only then writes the source part of the receipt (`source`); the phone upload and the receipt wait for it.
 When the next push to main replaces that pending run, it ends `cancelled` and the candidate is refused, so the source stays a commit whose verify actually runs; a run still pending after 45 minutes refuses the candidate too.
 The candidate does not wait for that verify run to finish: it may build while the source's push verify runs, and the publish, not the candidate, requires that the run it names concluded success.
 The workflow revision is main's dispatch revision and may differ from the source revision it builds.
 `package.yml`, `device-helpers.yml` and `agent-journey.yml` run their steps from that dispatch revision on the source's checkout, so the workflow refuses a source at which any of them or the phone deployment script differs from main; choose a newer source instead.
 
-The workflow first uploads and confirms [the hosted phone app](phone-and-relays.md#the-hosted-phone-release), stopping desktop preparation if that fails.
-It then reuses `package.yml` for unsigned Linux and Windows installers, including their installation, packaged-window and update checks, and for the [device kits](desktop-app.md#device-helper-release-bundles) a candidate makes: both Linux kits, built beside them on public runners, and the Windows kit from the Windows app's own compile.
+Once the verify run has started, the workflow uploads and confirms [the hosted phone app](phone-and-relays.md#the-hosted-phone-release); the builds do not wait for it, since they read nothing it makes, but a failure there stops the receipt.
+Right after `validate` it reuses `package.yml` for unsigned Linux and Windows installers, including their installation, packaged-window and update checks, and for the [device kits](desktop-app.md#device-helper-release-bundles) a candidate makes: both Linux kits, built beside them on public runners, and the Windows kit from the Windows app's own compile.
 Beside them it compiles the Mac app's release binaries on the Mac mini ([The candidate's Mac build](#the-candidates-mac-build)).
 It runs the existing `agent-journey.yml` on the same source, with stand-ins on Linux and macOS, Windows form checks, and fake-model lanes on all three systems.
 It signs no agent in: since 2026-10-27, by the operator's decision, a real login is measured only by the daily real-login journey on the Mac mini's journey account, which a release runs once more on its source ([CONTRIBUTING.md: Releases](../../CONTRIBUTING.md#releases)), so the workflow summary records signed-in providers as **not measured**; a package failure blocks the receipt, and a stand-in or fake-model failure fails the run, which no consumer takes.
@@ -107,6 +108,22 @@ To bring the runner back after the hook stopped it, read why in the system log, 
 When the Mac mini does not answer (a queued `compile (macos)` waits up to a day for it), cancel the candidate and dispatch it again with `macos_runner: hosted`, which compiles the same binaries on GitHub's `macos-15`, free for this public repository, and the receipt checks them the same way.
 The private publisher's signing job has the same choice, but a hosted macOS minute of a private repository counts ten times against the plan and the organization's Actions budget is $0, so it starts only after the operator raises that budget.
 
+## Update signatures
+
+An installed app takes an update only when the release's update file is signed with one of the two public keys in `UPDATE_PUBLIC_KEYS` of `scripts/update-signature.mjs`: the one in use, and a spare whose private key is never in GitHub.
+The publisher signs with the first of the two only; a spare that has to sign moves to the first place first, with a new spare after it.
+`scripts/update-signature.mjs` is the one owner of the format, for the app, the gate and the private publisher: `<update file>.sig` holds the base64 of an Ed25519 signature over the update file's name and exact bytes, which name the version and every installer's SHA-512.
+The app checks it inside electron-updater's own read of the file (`desktop/src/main/signedFeed.ts`), so the bytes that were checked are the ones the download follows, and refuses a file whose version is not the tag's.
+Public runs make no signature: the private publisher signs the three update files in a job of their own, the only one that reads the key, and then assembles the packages and checks each signature against them; the gate refuses a release whose signature is missing or by another key, because no app that asks for one could take that release.
+An app passes over a release with no signature and takes the next signed one above it; one signed with a key the app does not hold reads as a failed look until a newer one it accepts is out.
+A release therefore needs the public source it is made from to carry both keys, and a source from before them, or with a key the publisher does not sign with, is refused.
+`HIDE_UPDATE_FEED_URL` does not skip the check: a feed on this machine is checked against the one key `HIDE_UPDATE_FEED_KEY` has to name beside it, which `desktop/e2e/packaged-update.spec.ts` makes and throws away.
+Whoever can set those two already runs code as the account; a release cannot set either.
+
+The signature covers the desktop app's own update and nothing else a release carries.
+A device kit is checked only against `device-bundles.json` of the same release, and that is enough: a core reads the release of its own version alone, and GitHub lets no one change the files of a published immutable release or use its tag again.
+The script that installs the `hide` command alone reads that file of the latest release, so whoever can publish a release can still give it another program ([Install only the hide command](../install/install-release.md#install-only-the-hide-command)).
+
 ## Release asset gate
 
 Official release assets use a `vX.Y.Z` or `vX.Y.Z-rc.N` tag (`N` at least 1, no leading zeros) whose source commit is already an ancestor of protected `main`.
@@ -116,8 +133,8 @@ Its packages report the version without the `v`, such as `0.4.0-rc.1`, and are n
 The publisher assembles all three systems' packages before `node scripts/release-draft.mjs <tag> <event-commit-sha> <directory>` prepares the matching draft.
 A release that fixes a problem no one should keep running requires the update of every older app by naming the oldest version that may keep running in its notes, `<!-- hide-min-version: X.Y.Z -->`, never above its own version; the line can be added after publishing with `gh release edit <tag> --notes-file <file>`, and removed the same way ([INSTALL.md: Update](../INSTALL.md#update)).
 The file-only entrypoint is `node scripts/check-release-assets.mjs <tag> <directory> [release-pages.json]`.
-The directory must contain exactly that tag's twenty files (`expectedAssetNames`): the macOS ARM64 dmg and zip, the Windows x64 `setup.exe`, the Linux x64 deb and rpm, one SHA-256 sidecar per installer, `latest-mac.yml`, `latest.yml`, `latest-linux.yml`, the zip's and the setup's `.blockmap`, the device kit of every platform `contracts/device-kits.json` carries and `device-bundles.json`.
-The gate rejects a missing target, extra or mixed-version files, symbolic links, empty files, an incorrectly named sidecar, and a mismatched digest, and reads each update file strictly: its version must be the tag's, and every file it names must be in the release with the SHA-512 digest and size it states, since the app's updater refuses a download that differs; hashing streams bytes rather than retaining each package in memory.
+The directory must contain exactly that tag's twenty-three files (`expectedAssetNames`): the macOS ARM64 dmg and zip, the Windows x64 `setup.exe`, the Linux x64 deb and rpm, one SHA-256 sidecar per installer, `latest-mac.yml`, `latest.yml`, `latest-linux.yml` and a `.sig` beside each, the zip's and the setup's `.blockmap`, the device kit of every platform `contracts/device-kits.json` carries and `device-bundles.json`.
+The gate rejects a missing target, extra or mixed-version files, symbolic links, empty files, an incorrectly named sidecar, and a mismatched digest, and reads each update file strictly: its version must be the tag's, and every file it names must be in the release with the SHA-512 digest and size it states, since the app's updater refuses a download that differs; it also checks each update file's signature as the app does ([Update signatures](#update-signatures)); hashing streams bytes rather than retaining each package in memory.
 Before any release write, the writer checks that the current tag still resolves to the event commit; the workflow passes its contents-write token as `GH_TOKEN`.
 A missing credential, moved tag, or failed initial API read blocks preparation before writes; package workflow artifacts remain available.
 An API failure after an append may leave a partial or complete draft, including an upload whose success response was lost.

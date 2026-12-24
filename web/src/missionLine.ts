@@ -17,7 +17,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { PR_LOOK } from "./prMark";
-import type { ChangeRequestRef, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
+import type { ChangeRequestRef, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionDelivery, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
 import type { NodeLook } from "./missions";
 import { pullHost, pullLabel } from "./codeHost";
 
@@ -31,7 +31,7 @@ export type LineNode = Pick<MissionNodeBrief, "kind" | "preset" | "status" | "pr
   base_state?: PrState | null;
   /** The worker's branch; absent where the frame carries none. */
   branch?: string | null;
-  external?: MissionExternal | null;
+  external?: MissionWaitTarget | null;
   /** The branch the current pull request merges into, as GitHub last answered; absent until it answered. */
   pr_base?: string | null;
   /** How many pull requests the node holds besides its current one (`+N`). */
@@ -233,9 +233,19 @@ function waitAim(node: LineNode, repo: string | null): WaitAim | null {
   if (!target) return null;
   const pr = (number: number) => [repo, pullLabel({ number, reference: node.outside?.reference ?? null })].filter(Boolean).join(" ");
   const mark: LineMark = node.status === "done" ? "merged" : (node.outside?.state ?? "pull");
+  return aimOf(target, pr, mark, node.outside?.base ?? null);
+}
+
+/** What `target` waits on with nothing read of it yet: a bot automation's wait (mission-169), whose 언제 names it. */
+export function targetAim(target: MissionWaitTarget): WaitAim | null {
+  return aimOf(target, (number) => pullLabel({ number, reference: null }), "pull", null);
+}
+
+/** The aim of `target`, its pull request named by `pr`, marked `mark`, a branch judged against `to`. */
+function aimOf(target: NonNullable<LineNode["wait_target"] | LineNode["external"]>, pr: (number: number) => string, mark: LineMark, to: string | null): WaitAim | null {
   if ("pr" in target) return { kind: "pr", pr: pr(target.pr), mark };
   if ("ci" in target) return { kind: "ci", pr: pr(target.ci), mark };
-  if ("branch" in target) return { kind: "branch", branch: target.branch, to: node.outside?.base ?? null };
+  if ("branch" in target) return { kind: "branch", branch: target.branch, to };
   if ("mission" in target) return { kind: "mission", mission: target.mission };
   if ("memory" in target) return { kind: "memory", ask: target.memory };
   if ("run" in target) return { kind: "run", ask: target.run, last: null };
@@ -401,7 +411,7 @@ export function branchLineWords(line: BranchLine, t: TFunction<"translation">): 
 export function resultLineWords(line: ResultLine, t: TFunction<"translation">): string {
   switch (line.shows) {
     case "kind":
-      return t(nodeKindWord({ kind: "general", preset: line.preset }));
+      return t(nodeKindWord({ kind: "general", preset: line.preset ?? undefined }));
     case "line":
       return line.line;
     case "verdict":

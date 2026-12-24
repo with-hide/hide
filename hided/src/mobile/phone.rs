@@ -34,7 +34,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{CloseFrame, Message};
+use axum::extract::ws::Message;
 use hide_core::agent_state::phone::{DormantPhase, FRAME_LIMIT, SleepId, wire_len};
 use hide_holder_protocol::{MAX_COLS, MAX_READ_BYTES, styled};
 use serde_json::{Value, json};
@@ -47,7 +47,7 @@ use super::looks;
 use super::pace::{self, Pace};
 use super::pane::{self, PaneError};
 use super::projection::{
-    AgentKey, PhoneAutomations, PhoneMissions, PhoneNotices, PhonePrs, Projection,
+    AgentKey, PhoneAutomations, PhoneMissions, PhoneNotices, PhonePrs, PhoneUsage, Projection,
 };
 use super::prs;
 use super::store::{ApnsRegistration, FcmRegistration, Notifications, PushSubscription};
@@ -59,8 +59,6 @@ use hide_session::thread::HideCall;
 const DETAIL_INTERVAL: Duration = Duration::from_secs(1);
 /// The largest frame a phone may send.
 pub(super) const MAX_FRAME: usize = 16 * 1024;
-/// The close code for a refused phone: the PWA shows why from the frame before it.
-const CLOSE_REFUSED: u16 = 4001;
 /// How often this loop checks the phone's silence.
 const PING_INTERVAL: Duration = Duration::from_secs(20);
 /// A phone that sent nothing for this long is gone: a socket can stay
@@ -151,12 +149,19 @@ const WAITING: usize = 64;
 /// What the socket loop is to send the phone, oldest first: every frame
 /// passes here and leaves as the connection's ledger has room for it.
 #[derive(Default)]
-struct Outbox(std::collections::VecDeque<String>);
+struct Outbox(std::collections::VecDeque<Waiting>);
+
+struct Waiting {
+    text: String,
+    /// It carries a View's content (`looks::is_content`).
+    content: bool,
+}
 
 impl Outbox {
     fn queue(&mut self, frame: &Value, phone_id: &str) {
         if let Some(text) = wire_text(frame, phone_id) {
-            self.0.push_back(text);
+            let content = looks::is_content(frame);
+            self.0.push_back(Waiting { text, content });
         }
     }
 
@@ -167,18 +172,29 @@ impl Outbox {
         self.0.is_empty()
     }
 
-    /// Sends what the phone has room for, in order; false when the
+    /// Sends what the phone has room for, in order, and charges a View's
+    /// content to the Views' share of the relay's day; false when the
     /// connection should end.
-    async fn flush(&mut self, socket: &mut Socket, pace: &Pace, phone_id: &str) -> bool {
-        while let Some(text) = self.0.front() {
-            if !pace.take(pace::envelopes(text.len())) {
+    async fn flush(
+        &mut self,
+        socket: &mut Socket,
+        pace: &Pace,
+        mobile: &Arc<Mobile>,
+        phone_id: &str,
+    ) -> bool {
+        while let Some(next) = self.0.front() {
+            if !pace.take(pace::envelopes(next.text.len())) {
                 break;
             }
-            let Some(text) = self.0.pop_front() else {
+            let Some(next) = self.0.pop_front() else {
                 break;
             };
-            if !send_text(socket, text, phone_id).await {
+            let before = socket.sent;
+            if !send_text(socket, next.text, phone_id).await {
                 return false;
+            }
+            if next.content && socket.road == Road::Relay {
+                mobile.charge_look(socket.sent - before);
             }
         }
         if self.0.len() > WAITING {
@@ -261,6 +277,9 @@ pub(super) struct Socket {
     timer: tokio::time::Interval,
     connection: u32,
     road: Road,
+    /// Bytes of the envelopes handed to the carrier, which the relay counts
+    /// as they are.
+    sent: u64,
 }
 impl Socket {
     pub(super) fn new(
@@ -280,6 +299,7 @@ impl Socket {
             timer,
             connection,
             road,
+            sent: 0,
         }
     }
     /// Queues one envelope on the carrier, waiting for a place in its queue,
@@ -287,14 +307,16 @@ impl Socket {
     /// than failing the connection.
     async fn send(&mut self, message: Message) -> Result<(), ()> {
         match message {
-            Message::Binary(bytes) => self
-                .outgoing
-                .send(super::relay::Output::Frame {
-                    connection: self.connection,
-                    bytes: bytes.to_vec(),
-                })
-                .await
-                .map_err(|_| ()),
+            Message::Binary(bytes) => {
+                self.sent += bytes.len() as u64;
+                self.outgoing
+                    .send(super::relay::Output::Frame {
+                        connection: self.connection,
+                        bytes: bytes.to_vec(),
+                    })
+                    .await
+                    .map_err(|_| ())
+            }
             // Liveness uses the phone protocol's JSON ping. Closing the
             // serving task tells the carrier to close the phone's socket.
             Message::Ping(_) | Message::Close(_) => Ok(()),
@@ -360,18 +382,39 @@ pub(super) fn refusal_logged(kind: &str, phone_id: Option<&str>, reason: &str) {
     }));
 }
 
-async fn refuse(socket: &mut Socket, reason: &str) {
+/// How long a refused phone has to say it read why before its connection is
+/// closed. The relay's routing close goes ahead of what it still holds for
+/// the phone (`hide-relay/src/server.rs`), so closing at once can cut the
+/// refusal off.
+const REFUSAL_READ_LIMIT: Duration = Duration::from_secs(3);
+
+/// Tells the phone why it is refused, the message after the `before` this
+/// connection was sent, and waits for the phone to confirm it (`ack`, by
+/// count): true only then. A socket that closed proves nothing, since a
+/// network that drops closes it too, and a phone of an older bundle that
+/// confirms no refusal is given the whole wait. Whatever else the phone still
+/// says is read past, since it is let in no more.
+async fn refuse(socket: &mut Socket, reason: &str, before: u64) -> bool {
     let refusal = json!({"type": "refused", "reason": reason});
-    let _ = tokio::time::timeout(SEND_LIMIT, async {
-        let _ = send_frame(socket, &refusal, "unadmitted").await;
-        let _ = socket
-            .send(Message::Close(Some(CloseFrame {
-                code: CLOSE_REFUSED,
-                reason: reason.to_owned().into(),
-            })))
-            .await;
+    let sent = tokio::time::timeout(SEND_LIMIT, send_frame(socket, &refusal, "unadmitted")).await;
+    if !matches!(sent, Ok(true)) {
+        return false;
+    }
+    tokio::time::timeout(REFUSAL_READ_LIMIT, async {
+        while let Some(Ok(message)) = socket.recv().await {
+            if let Message::Text(text) = message
+                && text.len() <= MAX_FRAME
+                && let Ok(said) = serde_json::from_str::<Value>(&text)
+                && said["type"] == "ack"
+                && said["received"].as_u64() == Some(before + 1)
+            {
+                return true;
+            }
+        }
+        false
     })
-    .await;
+    .await
+    .unwrap_or(false)
 }
 
 /// Whether a first frame is a phone's.
@@ -463,6 +506,16 @@ pub(super) fn automations_frame(automations: &PhoneAutomations) -> Value {
     })
 }
 
+/// The agents' usage for a phone that shows it (`PhoneUsage`); none for one
+/// that did not ask, and none before the core was read.
+fn usage_frame(usage: &PhoneUsage, asked: bool) -> Option<Value> {
+    (asked && !usage.agents.is_empty()).then(|| {
+        json!({
+            "type": "usage", "preferences": usage.preferences, "agents": usage.agents,
+        })
+    })
+}
+
 fn meta_frame(meta: &PhoneMeta) -> Value {
     let mut frame = json!({
         "type": "meta",
@@ -505,7 +558,6 @@ struct Ask {
 /// What a phone has open: at most one agent's detail, the start sheet, at
 /// most one start waiting for the core's answer, and at most one input being
 /// written.
-#[derive(Default)]
 struct Open {
     detail: Option<Detail>,
     /// The sheet gets the catalog as it changes.
@@ -532,13 +584,36 @@ struct Open {
     /// phone confirms it. It ends with the detail or with the next request:
     /// it only reads, so nothing is owed to a request id.
     look: Option<looks::Transfer>,
+    /// Where that content goes, and what holds it. Its ledger is the
+    /// connection's, of what was sent and the phone has not confirmed, every
+    /// transfer's included: it outlives `look`, since a transfer that ended
+    /// leaves its frames in the relay's queue ahead of the next one's.
+    outlet: looks::Outlet,
+    /// What this phone's bundle draws of a View.
+    reads: looks::Reads,
+    /// The change list it was sent last, whose files it may ask the lines of.
+    lists: looks::Lists,
     /// The kept pictures the mission frame this connection last sent names:
     /// a `still_open` reads only one of them (`looks::picture_names`).
     sent_stills: std::collections::HashSet<String>,
-    /// What this connection sent and the phone has not confirmed, every
-    /// transfer's included: it outlives `look`, since a transfer that ended
-    /// leaves its frames in the relay's queue ahead of the next one's.
-    pace: Arc<Pace>,
+}
+
+impl Open {
+    fn new(reads: looks::Reads, outlet: looks::Outlet) -> Self {
+        Self {
+            detail: None,
+            sheet: false,
+            start: None,
+            input: None,
+            bot_calls: Vec::new(),
+            unlisted: None,
+            look: None,
+            outlet,
+            reads,
+            lists: looks::Lists::default(),
+            sent_stills: std::collections::HashSet::new(),
+        }
+    }
 }
 
 /// Runs one slow piece of a phone's work beside the socket loop, so the loop
@@ -577,7 +652,112 @@ struct Detail {
     shown: tokio::sync::watch::Receiver<Option<ask::Shown>>,
     /// The cursors of older conversation pages the phone pulled for.
     older: mpsc::Sender<u64>,
+    /// The find in its conversation, as the phone last asked it.
+    find: tokio::sync::watch::Sender<FindAsk>,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// What a phone asks of the find in the open conversation, the last word
+/// alone: it asks for a hit only once it was told how many there are.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum FindAsk {
+    /// None: the conversation stays where a hit took it.
+    #[default]
+    Over,
+    /// The conversation's newest page again, after a hit took it elsewhere.
+    Latest,
+    Search(String),
+    /// The hit counted from the newest, 1 first, of the last search, whose
+    /// conversation takes the place of what the phone holds.
+    Show(usize),
+}
+
+impl FindAsk {
+    fn of(message: &Value) -> Option<Self> {
+        if message.get("latest") == Some(&Value::Bool(true)) {
+            return Some(Self::Latest);
+        }
+        match (message.get("term"), message.get("show")) {
+            (Some(term), None) => term.as_str().map(|term| match term.trim() {
+                "" => Self::Over,
+                _ => Self::Search(term.to_owned()),
+            }),
+            (None, Some(show)) => show
+                .as_u64()
+                .and_then(|at| usize::try_from(at).ok())
+                .filter(|at| *at > 0)
+                .map(Self::Show),
+            _ => None,
+        }
+    }
+}
+
+/// A search of the open conversation, which stops reading once dropped.
+struct Search {
+    term: String,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// None once it was answered with `hits`.
+    walk: Option<tokio::task::JoinHandle<Option<hide_core::FoundWords<hide_core::RecordHit>>>>,
+    hits: Vec<hide_core::RecordHit>,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Search {
+    fn start(mobile: &Arc<Mobile>, key: &AgentKey, term: String) -> Self {
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let walk = tokio::task::spawn_blocking({
+            let (mobile, cancel) = (Arc::clone(mobile), Arc::clone(&cancel));
+            let (pane_id, term) = (key.engine_pane_id().to_owned(), term.clone());
+            move || {
+                let (source, account) = conversation_source(&mobile, &pane_id).ok()??;
+                Transcript::find(
+                    &mobile.session_accounts(),
+                    &account,
+                    &source,
+                    &term,
+                    &cancel,
+                )
+                .ok()
+            }
+        });
+        Self {
+            term,
+            cancel,
+            walk: Some(walk),
+            hits: Vec::new(),
+        }
+    }
+
+    /// Waits for the answer and tells it, how many hits there are and never
+    /// where; pends once it was told.
+    async fn told(&mut self, key: &AgentKey) -> Value {
+        let Some(walk) = self.walk.as_mut() else {
+            return std::future::pending().await;
+        };
+        let found = walk.await.ok().flatten();
+        self.walk = None;
+        let mut frame = json!({
+            "type": "found", "device_id": key.device_id, "pane_id": key.pane_id,
+            "term": self.term, "total": 0, "truncated": false,
+        });
+        match found {
+            Some(found) => {
+                frame["total"] = json!(found.hits.len());
+                frame["truncated"] = json!(found.truncated);
+                if let Some(reason) = found.unavailable {
+                    frame["unavailable"] = json!(reason);
+                }
+                self.hits = found.hits;
+            }
+            None => frame["unavailable"] = json!("unavailable"),
+        }
+        frame
+    }
 }
 
 impl Drop for Detail {
@@ -586,16 +766,26 @@ impl Drop for Detail {
     }
 }
 
+/// What the phone asks of its open detail, at the ends [`Detail`] sends to.
+struct DetailAsks {
+    ask: tokio::sync::watch::Receiver<Ask>,
+    older: mpsc::Receiver<u64>,
+    find: tokio::sync::watch::Receiver<FindAsk>,
+}
+
 /// Serves the open detail once a second: the conversation while the phone
 /// shows it and the pane has one, the pane's rows otherwise, so a pane
 /// without a transcript still shows its terminal.
 fn spawn_detail(
     mobile: Arc<Mobile>,
     key: AgentKey,
-    form: Form,
+    (form, reads): (Form, looks::Reads),
     frames: mpsc::Sender<Value>,
-    mut asks: tokio::sync::watch::Receiver<Ask>,
-    mut older: mpsc::Receiver<u64>,
+    DetailAsks {
+        ask: mut asks,
+        mut older,
+        find: mut finds,
+    }: DetailAsks,
     shown: tokio::sync::watch::Sender<Option<ask::Shown>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -613,10 +803,11 @@ fn spawn_detail(
         let mut told_queue: Option<Value> = None;
         // The words the pane's terminal input holds the phone was last told.
         let mut told_leftover: Option<Value> = None;
+        let mut search: Option<Search> = None;
         loop {
             let ask = *asks.borrow_and_update();
             let mut outgoing = Vec::new();
-            outgoing.extend(looks_step(&mobile, &key, &mut told_looks).await);
+            outgoing.extend(looks_step(&mobile, &key, reads, &mut told_looks).await);
             outgoing.extend(queue_step(&mobile, &key, &mut told_queue).await);
             outgoing.extend(leftover_step(&mobile, &key, &mut told_leftover).await);
             if ask.view == View::Conversation {
@@ -680,6 +871,37 @@ fn spawn_detail(
             tokio::select! {
                 _ = tokio::time::sleep(DETAIL_INTERVAL) => {}
                 changed = asks.changed() => if changed.is_err() { return },
+                frame = async { search.as_mut().unwrap().told(&key).await }, if search.is_some() => {
+                    if frames.send(frame).await.is_err() { return; }
+                }
+                changed = finds.changed() => {
+                    if changed.is_err() { return; }
+                    let asked = finds.borrow_and_update().clone();
+                    match asked {
+                        FindAsk::Over => search = None,
+                        // The next pass opens the newest page.
+                        FindAsk::Latest => transcript = transcript.filter(|open| !open.apart()),
+                        FindAsk::Search(term) => search = Some(Search::start(&mobile, &key, term)),
+                        FindAsk::Show(index) => {
+                            let hit = search.as_ref().and_then(|search| search.hits.get(index - 1));
+                            let Some(hit) = hit.cloned() else { continue };
+                            let Some((open, mut frame)) = show_hit(&mobile, &key, form, hit).await else {
+                                // The record changed under the search: the
+                                // phone is told, and searches it again.
+                                let term = search.take().map(|search| search.term.clone());
+                                let frame = json!({
+                                    "type": "found", "device_id": key.device_id, "pane_id": key.pane_id,
+                                    "term": term, "total": 0, "truncated": false, "unavailable": "record_changed",
+                                });
+                                if frames.send(frame).await.is_err() { return; }
+                                continue;
+                            };
+                            frame["found"]["index"] = json!(index);
+                            transcript = Some(open);
+                            if frames.send(frame).await.is_err() { return; }
+                        }
+                    }
+                }
                 Some(cursor) = older.recv() => {
                     let Some((pager, session)) = transcript.as_ref().map(|open| (open.pager(), open.source().session())) else { continue };
                     let reader = Arc::clone(&mobile);
@@ -705,6 +927,35 @@ fn spawn_detail(
             }
         }
     })
+}
+
+/// The conversation around one hit of a find, in place of what the phone
+/// holds: a `reset` of its own that says which update was found.
+async fn show_hit(
+    mobile: &Arc<Mobile>,
+    key: &AgentKey,
+    form: Form,
+    hit: hide_core::RecordHit,
+) -> Option<(Transcript, Value)> {
+    let (reader, pane_id) = (Arc::clone(mobile), key.engine_pane_id().to_owned());
+    let opened = tokio::task::spawn_blocking(move || {
+        let (source, account) = conversation_source(&reader, &pane_id).ok()??;
+        let session = source.session();
+        let (open, mut page, found) =
+            Transcript::open_at(&reader.session_accounts(), &account, source, form, &hit)
+                .map_err(|error| conversation_failed(&format!("find: {error}")))
+                .ok()?;
+        let sessions = sessions_of(&reader, &session, &mut page, form);
+        Some((open, page, sessions, found))
+    })
+    .await
+    .ok()
+    .flatten()?;
+    let (open, page, sessions, found) = opened;
+    let mut frame = conversation_frame(key, "reset", &page, form, sessions);
+    frame["before"] = json!(page.before);
+    frame["found"] = json!({"id": found});
+    Some((open, frame))
 }
 
 /// The Views the agent in the pane `key` names has open, asked of the core on
@@ -771,14 +1022,19 @@ async fn scope_looks(
 /// head it pressed `뷰 N` on, sent once; the phone asks again when the
 /// thread's row says its Views moved. A thread it may read none of is
 /// answered `refused`, recorded as `scope.refused`.
-async fn thread_looks_frame(mobile: &Arc<Mobile>, phone_id: &str, message: &Value) -> Value {
+async fn thread_looks_frame(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    reads: looks::Reads,
+) -> Value {
     let Some(thread) = message.get("thread").and_then(Value::as_u64) else {
         refusal_logged("scope.refused", Some(phone_id), "thread_looks");
         return json!({"type": "looks", "thread": message.get("thread"), "views": [], "omitted": 0, "refused": true});
     };
     let scope = looks::Scope::Thread(thread);
     let refused = || {
-        let mut frame = looks::list_frame(&scope, &hide_core::LookViews::default());
+        let mut frame = looks::list_frame(&scope, &hide_core::LookViews::default(), reads);
         frame["refused"] = json!(true);
         frame
     };
@@ -786,7 +1042,7 @@ async fn thread_looks_frame(mobile: &Arc<Mobile>, phone_id: &str, message: &Valu
         return refused();
     }
     match thread_looks(mobile, thread).await {
-        Ok(Some(looks)) => looks::list_frame(&scope, &looks),
+        Ok(Some(looks)) => looks::list_frame(&scope, &looks, reads),
         Ok(None) => {
             refusal_logged("scope.refused", Some(phone_id), "thread_not_readable");
             refused()
@@ -804,6 +1060,7 @@ async fn thread_looks_frame(mobile: &Arc<Mobile>, phone_id: &str, message: &Valu
 async fn looks_step(
     mobile: &Arc<Mobile>,
     key: &AgentKey,
+    reads: looks::Reads,
     told: &mut Option<hide_core::LookViews>,
 ) -> Option<Value> {
     let looks = match agent_looks(mobile, key).await {
@@ -816,7 +1073,7 @@ async fn looks_step(
     if told.as_ref() == Some(&looks) {
         return None;
     }
-    let frame = looks::list_frame(&looks::Scope::Agent(key.clone()), &looks);
+    let frame = looks::list_frame(&looks::Scope::Agent(key.clone()), &looks, reads);
     *told = Some(looks);
     Some(frame)
 }
@@ -1020,11 +1277,8 @@ async fn conversation_step(
     let reader = Arc::clone(mobile);
     let pane_id = key.engine_pane_id().to_owned();
     let (transcript, calls, page) = tokio::task::spawn_blocking(move || {
-        let source = reader
-            .engine(reader.node().as_str())
-            .and_then(|engine| conversation::source(&engine, &pane_id));
-        let source = match source {
-            Ok(Some(source)) => source,
+        let (source, account) = match conversation_source(&reader, &pane_id) {
+            Ok(Some(found)) => found,
             Ok(None) | Err(PaneError::Gone) => return (None, None, None),
             Err(error) => {
                 if let PaneError::Unavailable(message) = &error {
@@ -1032,11 +1286,6 @@ async fn conversation_step(
                 }
                 return (transcript, calls, None);
             }
-        };
-        // The core says which account the pane's agent runs in; until a row
-        // shows the agent, there is nothing to open yet.
-        let Some(account) = reader.core().pane_account(&pane_id) else {
-            return (None, None, None);
         };
         let calls = follow_calls(&reader, &source, &account, calls, follow);
         let session = source.session();
@@ -1080,6 +1329,41 @@ async fn conversation_step(
         frame
     });
     (transcript, calls, frame)
+}
+
+/// The session pane `pane_id`'s conversation is read from and the account its
+/// agent runs in, as the core says them: `None` while the pane has no
+/// conversation to read.
+fn conversation_source(
+    mobile: &Mobile,
+    pane_id: &str,
+) -> Result<Option<(conversation::Source, hide_agent_adapter::AccountKey)>, PaneError> {
+    let source = mobile
+        .engine(mobile.node().as_str())
+        .and_then(|engine| conversation::source(&engine, pane_id))?;
+    // The core says which account the pane's agent runs in and where its
+    // conversation went on; until a row shows the agent, there is nothing
+    // to open yet.
+    Ok(source
+        .zip(mobile.core().pane_conversation(pane_id))
+        .map(|(source, of)| (source.read_in(of.continued_in), of.account)))
+}
+
+/// The picture a message of pane `pane_id`'s conversation was sent as `name`.
+pub(super) fn picture(mobile: &Mobile, pane_id: &str, name: &str) -> Option<Vec<u8>> {
+    let read = conversation_source(mobile, pane_id)
+        .map_err(|error| error.reason().to_owned())
+        .and_then(|found| {
+            let Some((source, account)) = found else {
+                return Ok(None);
+            };
+            Transcript::picture(&mobile.session_accounts(), &account, &source, name)
+                .map_err(|error| error.to_string())
+        });
+    read.unwrap_or_else(|reason| {
+        conversation_failed(&format!("picture: {reason}"));
+        None
+    })
 }
 
 /// Where the sessions a page names run, for a phone that reads the thread:
@@ -1220,6 +1504,18 @@ impl RowsReader {
     }
 }
 
+/// Keys the open detail's pane did not take, as the desktop's input-lost
+/// notice says them by their kind; none for another pane's. An older bundle
+/// passes the frame by.
+fn input_lost_frame(lost: &super::KeysLost, open: &Detail) -> Option<Value> {
+    (lost.pane_id == open.key.pane_id).then(|| {
+        json!({
+            "type": "input_lost", "device_id": open.key.device_id,
+            "pane_id": open.key.pane_id, "kind": lost.kind,
+        })
+    })
+}
+
 /// The `rows` frame of a read, within [`FRAME_LIMIT`]: what the text takes
 /// as JSON (an escape byte takes six) is measured against what the frame's
 /// other fields leave, and whole lines are kept newest first
@@ -1314,7 +1610,7 @@ pub(super) async fn serve_socket(
                 (phone, Some(paired))
             }
             Err(refusal) => {
-                refuse(&mut socket, refusal.reason()).await;
+                refuse(&mut socket, refusal.reason(), 0).await;
                 return;
             }
         }
@@ -1323,13 +1619,15 @@ pub(super) async fn serve_socket(
             Ok(phone) => (phone, None),
             Err(reason) => {
                 refusal_logged("phone.refused", None, reason);
-                refuse(&mut socket, reason).await;
+                if refuse(&mut socket, reason, 0).await {
+                    mobile.credential_heard_goodbye(token);
+                }
                 return;
             }
         }
     } else {
         refusal_logged("phone.refused", None, "no_credential");
-        refuse(&mut socket, "revoked").await;
+        refuse(&mut socket, "revoked", 0).await;
         return;
     };
     // Registered before anything is sent, then checked again: a revoke or a
@@ -1343,23 +1641,50 @@ pub(super) async fn serve_socket(
     }
     let _registration = Registration(Arc::clone(&mobile), connection);
     if let Err(reason) = mobile.still_admitted(&phone.id) {
-        refuse(&mut socket, reason).await;
+        if refuse(&mut socket, reason, 0).await {
+            mobile.phone_heard_goodbye(&phone.id);
+        }
         return;
     }
-    // A bundle that confirms every message it reads says so in its first
-    // frame (an addition: an older computer ignores the field and never asks
-    // for one), and this connection then paces every message by it.
-    let pace = Arc::new(Pace::new(first.get("acks") == Some(&Value::Bool(true))));
+    let asked = Asked::of(&first);
+    if asked.usage {
+        mobile.set_shows_usage(connection);
+    }
     run(
         &mut socket,
         &mobile,
         connection,
         &phone.id,
         close,
-        pace,
+        asked,
         paired,
     )
     .await;
+}
+
+/// What a phone's first frame says its bundle does beyond an older one's, so
+/// an older one is sent nothing it would misread. Each is an addition: an
+/// older computer ignores the field.
+#[derive(Clone, Copy)]
+struct Asked {
+    /// It confirms every message it reads, and this connection then paces
+    /// every message by it (`pace.rs`).
+    acks: bool,
+    reads: looks::Reads,
+    /// It shows the agents' usage: it is sent it, and the core reads it for
+    /// as long as the phone is connected.
+    usage: bool,
+}
+
+impl Asked {
+    fn of(first: &Value) -> Self {
+        let says = |field: &str| first.get(field) == Some(&Value::Bool(true));
+        Self {
+            acks: says("acks"),
+            reads: looks::Reads { pdf: says("pdf") },
+            usage: says("usage"),
+        }
+    }
 }
 
 async fn run(
@@ -1368,23 +1693,34 @@ async fn run(
     connection: u64,
     phone_id: &str,
     close: Arc<tokio::sync::Notify>,
-    pace: Arc<Pace>,
+    asked: Asked,
     paired: Option<Value>,
 ) {
+    let pace = Arc::new(Pace::new(asked.acks));
     let mut projection = mobile.subscribe_projection();
     let mut missions = mobile.subscribe_missions();
     let mut prs = mobile.subscribe_prs();
     let mut automations = mobile.subscribe_automations();
     let mut bots = mobile.subscribe_bots();
+    let mut bot_turns = mobile.subscribe_bot_turns();
+    // One raised before this phone connected was about no screen of its.
+    let mut keys_lost = mobile.subscribe_keys_lost();
     let mut notices = mobile.subscribe_notices();
     let mut meta = mobile.subscribe_meta();
+    let mut usage = mobile.subscribe_usage();
     let mut notice_moves = mobile.subscribe_notice_moves();
     notice_moves.mark_changed();
     let (frames_tx, mut frames) = mpsc::channel::<Value>(8);
-    let mut open = Open {
+    // A View's content comes on a channel of its own, read only while no
+    // other frame is there to send: a conversation waits for what the window
+    // already holds and never for the rest of a large View.
+    let (looks_tx, mut look_frames) = mpsc::channel::<Value>(8);
+    let outlet = looks::Outlet {
+        frames: looks_tx,
         pace: Arc::clone(&pace),
-        ..Open::default()
+        budget: (socket.road == Road::Relay).then(|| Arc::clone(mobile.look_budget())),
     };
+    let mut open = Open::new(asked.reads, outlet);
     let mut catalog = mobile.subscribe_catalog();
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1422,6 +1758,30 @@ async fn run(
     // `새 주제로 시작` (`bot_thread` `topic`) only on a computer that takes
     // them; an older bundle ignores the field.
     hello["switch"] = json!(true);
+    // An addition (mission-167): a bundle marks talk mode's turn spoken
+    // (`bot_thread` `send.spoken`) only for a computer that keeps the mark;
+    // to one before it the turn goes unmarked, since it refuses the field.
+    hello["spoken"] = json!(true);
+    // It folds a thread's question card in the core (`bot_ask_fold`), so a
+    // fold stands on every screen; to an older one the phone shows no `×`.
+    hello["ask_fold"] = json!(true);
+    // It folds several in one message (`bot_ask_fold` with `ids`); to an
+    // older one the phone sends one message for each.
+    hello["ask_fold_many"] = json!(true);
+    // It puts a question an agent's session asked away (`session_ask_fold`);
+    // to an older one the phone shows no `×` over an agent's reply bar.
+    hello["session_ask_fold"] = json!(true);
+    // It takes a person's `@` of bots and `3번 더` (`to`, `talk_more`; PRD
+    // bot-to-bot-talk), which a computer before it refuses.
+    hello["bot_talk"] = json!(true);
+    // It answers a Hide Bot thread's approval card from the phone
+    // (`bot_thread` `approval`) and sends a waiting card's options with it;
+    // from an older one the phone shows the card alone.
+    hello["bot_approval"] = json!(true);
+    // It takes ■ on a Hide Bot turn from the phone (`bot_thread` `stop`,
+    // `stop_taken`) and says which rows it stands on (`answering`); to an
+    // older one a bot's box shows no ■.
+    hello["bot_stop"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build
@@ -1438,6 +1798,15 @@ async fn run(
     // for a computer that says it takes them; an older bundle ignores the
     // field.
     hello["terminal_keys"] = json!(true);
+    // An addition: it takes a key with Ctrl, Alt or Shift, and Home, End and
+    // their like (`hide_core::engine::keys::chord_bytes`), so a bundle draws
+    // those keys and lets the person choose the row; to an older computer
+    // the phone shows the keys it takes.
+    hello["terminal_chords"] = json!(true);
+    // An addition: it finds words in the open detail's whole conversation
+    // (`find`) and in a Hide Bot thread's (`bot_thread` `find`); from an
+    // older computer the phone shows no way to a find.
+    hello["find"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // holds the automations tab's place for a computer that says it sends
     // the `automations` frame, before that frame comes; an older bundle
@@ -1447,6 +1816,10 @@ async fn run(
     // (`bot_viewing`), as it reads an open agent; to an older one the phone
     // keeps marking the replies it shows (`bot_seen`). An addition.
     hello["thread_look"] = json!(true);
+    // It sends the changed lines of a file of a change list (`look_code`,
+    // docs/adr/0059-mobile-companion/files-and-input.md); a list from an
+    // older one is its names and counts alone. An addition.
+    hello["look_code"] = json!(true);
     // This computer's product device id, which another computer's
     // `machines` names it by, so the phone knows which of those it has.
     hello["machine"] = json!(mobile.node().as_str());
@@ -1492,8 +1865,10 @@ async fn run(
         // An addition: an older bundle passes an unknown frame by, and draws
         // no bot tab (PRD Hide Bot 2 B35).
         Some(super::bots::bots_frame(&bots.borrow_and_update())),
+        Some(super::bots::turns_frame(&bot_turns.borrow_and_update())),
         // After the lists it names, so the phone finds each item's words.
         Some(notices_frame(&notices.borrow_and_update())),
+        usage_frame(&usage.borrow_and_update(), asked.usage),
     ];
     // The first lists wait for the phone's room like any message: a phone
     // that confirms what it reads is sent them as it reads them.
@@ -1503,18 +1878,53 @@ async fn run(
     }
     open.sent_stills = stills_first;
     loop {
-        if !outbox.flush(socket, &pace, phone_id).await {
+        if !outbox.flush(socket, &pace, mobile, phone_id).await {
             return;
         }
         // While something waits for the phone's room, a list that changes is
         // left in its watch, which keeps its newest value, and the detail and
-        // View frames wait in `frames`, which holds their producers back.
+        // View frames wait in `frames` and `look_frames`, which hold their
+        // producers back. The arms are asked in order: what the phone says,
+        // which makes room, then every list and detail frame, then a View's.
         let idle = outbox.is_empty();
         tokio::select! {
+            biased;
             _ = close.notified() => {
-                let reason = if mobile.phone(phone_id).is_some() { "mobile_off" } else { "revoked" };
-                refuse(socket, reason).await;
+                // What the phone had open stops with its admission.
+                drop(open);
+                mobile.stop_viewing(connection);
+                let revoked = mobile.phone(phone_id).is_none();
+                let reason = if revoked { "revoked" } else { "mobile_off" };
+                if refuse(socket, reason, pace.messages()).await && revoked {
+                    mobile.phone_heard_goodbye(phone_id);
+                }
                 return;
+            }
+            incoming = socket.recv() => {
+                heard = tokio::time::Instant::now();
+                let text = match incoming {
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                    Some(Ok(Message::Pong(_) | Message::Ping(_))) => continue,
+                    Some(Ok(_)) => {
+                        refusal_logged("scope.refused", Some(phone_id), "binary");
+                        continue;
+                    }
+                };
+                if text.len() > MAX_FRAME {
+                    refusal_logged("scope.refused", Some(phone_id), "too_large");
+                    continue;
+                }
+                let Ok(message) = serde_json::from_str::<Value>(&text) else {
+                    refusal_logged("scope.refused", Some(phone_id), "not_json");
+                    continue;
+                };
+                // A clone of the current list: a watch borrow must not be held across an await.
+                let current = Arc::clone(&projection.borrow());
+                let reply = handle(mobile, connection, phone_id, &message, &mut open, &frames_tx, &current).await;
+                if let Some(reply) = reply {
+                    outbox.queue(&reply, phone_id);
+                }
             }
             changed = notice_moves.changed(), if idle => {
                 if changed.is_err() { return; }
@@ -1550,6 +1960,17 @@ async fn run(
                 if changed.is_err() { return; }
                 outbox.queue(&super::bots::bots_frame(&bots.borrow_and_update()), phone_id);
             }
+            changed = keys_lost.changed(), if idle => {
+                if changed.is_err() { return; }
+                let lost = keys_lost.borrow_and_update().clone();
+                if let Some(frame) = lost.and_then(|lost| input_lost_frame(&lost, open.detail.as_ref()?)) {
+                    outbox.queue(&frame, phone_id);
+                }
+            }
+            changed = bot_turns.changed(), if idle => {
+                if changed.is_err() { return; }
+                outbox.queue(&super::bots::turns_frame(&bot_turns.borrow_and_update()), phone_id);
+            }
             changed = notices.changed(), if idle => {
                 if changed.is_err() { return; }
                 outbox.queue(&notices_frame(&notices.borrow_and_update()), phone_id);
@@ -1565,11 +1986,13 @@ async fn run(
                     outbox.queue(&frame, phone_id);
                 }
             }
-            Some(frame) = frames.recv(), if idle => {
-                if !pace.stale(&frame) {
+            changed = usage.changed(), if idle && asked.usage => {
+                if changed.is_err() { return; }
+                if let Some(frame) = usage_frame(&usage.borrow_and_update(), true) {
                     outbox.queue(&frame, phone_id);
                 }
             }
+            Some(frame) = frames.recv(), if idle => outbox.queue(&frame, phone_id),
             _ = ping.tick() => {
                 if heard.elapsed() >= SILENT_LIMIT {
                     hide_core::diagnostic!(json!({
@@ -1579,30 +2002,9 @@ async fn run(
                 }
                 if !send(socket, Message::Ping(Default::default()), phone_id).await { return; }
             }
-            incoming = socket.recv() => {
-                heard = tokio::time::Instant::now();
-                let text = match incoming {
-                    Some(Ok(Message::Text(text))) => text,
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
-                    Some(Ok(Message::Pong(_) | Message::Ping(_))) => continue,
-                    Some(Ok(_)) => {
-                        refusal_logged("scope.refused", Some(phone_id), "binary");
-                        continue;
-                    }
-                };
-                if text.len() > MAX_FRAME {
-                    refusal_logged("scope.refused", Some(phone_id), "too_large");
-                    continue;
-                }
-                let Ok(message) = serde_json::from_str::<Value>(&text) else {
-                    refusal_logged("scope.refused", Some(phone_id), "not_json");
-                    continue;
-                };
-                // A clone of the current list: a watch borrow must not be held across an await.
-                let current = Arc::clone(&projection.borrow());
-                let reply = handle(mobile, connection, phone_id, &message, &mut open, &frames_tx, &current).await;
-                if let Some(reply) = reply {
-                    outbox.queue(&reply, phone_id);
+            Some(frame) = look_frames.recv(), if idle => {
+                if !pace.stale(&frame) {
+                    outbox.queue(&frame, phone_id);
                 }
             }
         }
@@ -1639,8 +2041,9 @@ async fn handle(
                     mobile.set_viewing(connection, None);
                     if mobile.still_admitted(phone_id).is_ok() {
                         let (mobile, frames) = (Arc::clone(mobile), frames.clone());
+                        let reads = open.reads;
                         open.unlisted = Some(Unlisted(tokio::spawn(async move {
-                            if let Some(frame) = looks_step(&mobile, &key, &mut None).await {
+                            if let Some(frame) = looks_step(&mobile, &key, reads, &mut None).await {
                                 let _ = frames.send(frame).await;
                             }
                         })));
@@ -1660,6 +2063,7 @@ async fn handle(
             });
             let (older, older_asks) = mpsc::channel(1);
             let (told, shown) = tokio::sync::watch::channel(None);
+            let (find, finds) = tokio::sync::watch::channel(FindAsk::default());
             // Opening it is a look: the core reads it as the desktop's focus
             // would while it stays open, and wakes nothing.
             mobile.set_viewing(connection, Some(key.clone()));
@@ -1670,10 +2074,13 @@ async fn handle(
             let task = spawn_detail(
                 Arc::clone(mobile),
                 key.clone(),
-                form,
+                (form, open.reads),
                 frames.clone(),
-                asks,
-                older_asks,
+                DetailAsks {
+                    ask: asks,
+                    older: older_asks,
+                    find: finds,
+                },
                 told,
             );
             open.detail = Some(Detail {
@@ -1681,6 +2088,7 @@ async fn handle(
                 ask,
                 shown,
                 older,
+                find,
                 task,
             });
             None
@@ -1722,21 +2130,32 @@ async fn handle(
             }
             None
         }
+        "find" => {
+            match (open.detail.as_ref(), FindAsk::of(message)) {
+                (Some(detail), Some(ask)) => {
+                    detail.find.send_replace(ask);
+                }
+                (_, None) => refusal_logged("scope.refused", Some(phone_id), "find"),
+                (None, Some(_)) => {}
+            }
+            None
+        }
         "close" => {
             open.detail = None;
             open.look = None;
             mobile.set_viewing(connection, None);
             None
         }
-        "look_open" => look_open(mobile, phone_id, message, open, frames).await,
-        "thread_looks" => Some(thread_looks_frame(mobile, phone_id, message).await),
-        "still_open" => still_open(mobile, phone_id, message, open, frames),
+        "look_open" => look_open(mobile, phone_id, message, open).await,
+        "look_code" => look_code(mobile, phone_id, message, open).await,
+        "thread_looks" => Some(thread_looks_frame(mobile, phone_id, message, open.reads).await),
+        "still_open" => still_open(mobile, phone_id, message, open),
         "look_ack" => {
             match (
                 message.get("request_id").and_then(Value::as_str),
                 message.get("seq").and_then(Value::as_u64),
             ) {
-                (Some(request_id), Some(seq)) => open.pace.look_ack(request_id, seq),
+                (Some(request_id), Some(seq)) => open.outlet.pace.look_ack(request_id, seq),
                 _ => refusal_logged("scope.refused", Some(phone_id), "look_ack"),
             }
             None
@@ -1745,7 +2164,7 @@ async fn handle(
         // makes room for the next (`pace.rs`).
         "ack" => {
             let read = message.get("received").and_then(Value::as_u64);
-            match read.map(|received| open.pace.ack(received)) {
+            match read.map(|received| open.outlet.pace.ack(received)) {
                 Some(Ok(())) => {}
                 Some(Err(reason)) => refusal_logged("scope.refused", Some(phone_id), reason),
                 None => refusal_logged("scope.refused", Some(phone_id), "ack"),
@@ -1768,7 +2187,9 @@ async fn handle(
         "automation" => Some(automation_request(mobile, phone_id, message).await),
         "queue" => Some(queue_request(mobile, phone_id, message, projection).await),
         "bot_thread" => {
-            if message.pointer("/call/send").is_some() {
+            if message.pointer("/call/send").is_some()
+                || message.pointer("/call/approval").is_some()
+            {
                 mobile.note_phone_active(connection);
             }
             super::bots::bot_thread(mobile, phone_id, message, frames, &mut open.bot_calls)
@@ -1800,6 +2221,38 @@ async fn handle(
                         &format!("bot_select:{reason}"),
                     );
                 }
+            }
+            None
+        }
+        "bot_ask_fold" => {
+            match super::bots::ask_fold_event(message, &mobile.bots()) {
+                Ok(event) => {
+                    if mobile.config.core.dispatch(event).is_err() {
+                        refusal_logged("scope.refused", Some(phone_id), "bot_ask_fold:unavailable");
+                    }
+                }
+                Err(reason) => {
+                    refusal_logged(
+                        "scope.refused",
+                        Some(phone_id),
+                        &format!("bot_ask_fold:{reason}"),
+                    );
+                }
+            }
+            None
+        }
+        "session_ask_fold" => {
+            match session_ask_fold_event(message, projection) {
+                Some(event) => {
+                    if mobile.config.core.dispatch(event).is_err() {
+                        refusal_logged(
+                            "scope.refused",
+                            Some(phone_id),
+                            "session_ask_fold:unavailable",
+                        );
+                    }
+                }
+                None => refusal_logged("scope.refused", Some(phone_id), "session_ask_fold"),
             }
             None
         }
@@ -2161,7 +2614,6 @@ async fn look_open(
     phone_id: &str,
     message: &Value,
     open: &mut Open,
-    frames: &mpsc::Sender<Value>,
 ) -> Option<Value> {
     let (request_id, view) = match look_target(mobile, phone_id, message).await {
         Ok(target) => target,
@@ -2173,10 +2625,51 @@ async fn look_open(
     }
     open.look = Some(looks::open(
         mobile,
-        &open.pace,
+        &open.outlet,
         &request_id,
         view,
-        frames.clone(),
+        open.reads,
+        &open.lists,
+    ));
+    None
+}
+
+/// `look_code`: starts sending the changed lines of one file of the change
+/// list this connection sent last, by the View it read, still open for that
+/// pane or thread, that list and the file's place in it
+/// (`looks::open_code`). It is the connection's one transfer, as a View's.
+async fn look_code(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    open: &mut Open,
+) -> Option<Value> {
+    let (code, named) = match looks::code_request(message) {
+        Ok(request) => request,
+        Err(error) => {
+            let reason = match error {
+                looks::Malformed::Beyond(field) => format!("code_field:{field}"),
+                looks::Malformed::Invalid => "code_request".to_owned(),
+            };
+            refusal_logged("scope.refused", Some(phone_id), &reason);
+            return Some(look_refused(message, ScopeAnswer::Refused));
+        }
+    };
+    let (request_id, view) = match look_target(mobile, phone_id, &named).await {
+        Ok(target) => target,
+        Err(answer) => return Some(answer),
+    };
+    if request_id.is_empty() {
+        refusal_logged("scope.refused", Some(phone_id), "code_request");
+        return Some(look_refused(message, ScopeAnswer::Refused));
+    }
+    open.look = Some(looks::open_code(
+        mobile,
+        &open.outlet,
+        &request_id,
+        view,
+        &code,
+        &open.lists,
     ));
     None
 }
@@ -2195,15 +2688,35 @@ fn still_open(
     phone_id: &str,
     message: &Value,
     open: &mut Open,
-    frames: &mpsc::Sender<Value>,
 ) -> Option<Value> {
     let sent = message.get("sent").is_some();
+    let named = ["sent", "picture"]
+        .into_iter()
+        .find(|field| message.get(field).is_some())
+        .unwrap_or("still");
     let refused = || {
         Some(json!({
             "type": "look_result", "request_id": message.get("request_id"),
-            "view_id": message.get(if sent { "sent" } else { "still" }), "state": "refused",
+            "view_id": message.get(named), "state": "refused",
         }))
     };
+    if named == "picture" {
+        // Only the open conversation's pane: a name says which message's
+        // picture it is and never whose.
+        let (Ok(request), Some(detail)) = (looks::picture_request(message), open.detail.as_ref())
+        else {
+            refusal_logged("scope.refused", Some(phone_id), "picture_request");
+            return refused();
+        };
+        if mobile.still_admitted(phone_id).is_err()
+            || detail.key.device_id != mobile.node().as_str()
+        {
+            return refused();
+        }
+        let look = looks::open_picture(mobile, &open.outlet, request, detail.key.engine_pane_id());
+        open.look = Some(look);
+        return None;
+    }
     if sent {
         // A picture the operator sent, read by the name Hide kept it under
         // from its folders of sent files alone (mission-135 phone-files).
@@ -2225,12 +2738,7 @@ fn still_open(
         if mobile.still_admitted(phone_id).is_err() {
             return refused();
         }
-        open.look = Some(looks::open_sent(
-            mobile,
-            &open.pace,
-            &request,
-            frames.clone(),
-        ));
+        open.look = Some(looks::open_sent(mobile, &open.outlet, &request));
         return None;
     }
     let request = match looks::still_request(message) {
@@ -2257,10 +2765,9 @@ fn still_open(
     }
     open.look = Some(looks::open_still(
         mobile,
-        &open.pace,
+        &open.outlet,
         request.request_id,
         request.still,
-        frames.clone(),
     ));
     None
 }
@@ -2686,36 +3193,85 @@ async fn dispatch_action(
 /// What a phone's `automation` press asks, once it names a listed
 /// automation: the one `automation_run`, `automation_pause` or
 /// `automation_resume` event the desktop's buttons send (PRD automations
-/// B34), or `automation_look_seen` with the `run` a once automation's line
-/// names, when the phone opens that line (mission-104 review m6). A run
+/// B34), `automation_look_seen` with the `run` a once automation's line
+/// names, when the phone opens that line (mission-104 review m6), an
+/// `automation_edit` of its notify or its end, or, naming no automation, an
+/// `automation_add` registering a bot's draft card (round-3 S3, S18). A run
 /// while one goes is refused here as the desktop's button is off (B19); the
 /// core refuses it too.
 fn automation_event(message: &Value, listed: &PhoneAutomations) -> Result<Vec<u8>, &'static str> {
     let action = match message.get("action").and_then(Value::as_str) {
-        Some(action @ ("run" | "pause" | "resume" | "look_seen")) => action,
+        Some(action @ ("run" | "pause" | "resume" | "look_seen" | "add" | "edit")) => action,
         _ => return Err("invalid_request"),
     };
-    let id = message.get("id").and_then(Value::as_str);
-    let Some(automation) = id.and_then(|id| listed.find(id)) else {
-        return Err("gone");
+    let payload = if action == "add" {
+        draft_registered(message)?
+    } else {
+        let id = message.get("id").and_then(Value::as_str);
+        let Some(automation) = id.and_then(|id| listed.find(id)) else {
+            return Err("gone");
+        };
+        if action == "run" && automation.running {
+            return Err("running");
+        }
+        let mut payload = json!({"id": automation.id});
+        if action == "look_seen" {
+            let run = message
+                .get("run")
+                .and_then(Value::as_u64)
+                .ok_or("invalid_request")?;
+            payload["run"] = json!(run);
+        }
+        // The phone's sheet changes a bot automation's notify and its end
+        // alone (round-3 S3); `until: null` runs it until it is turned off.
+        if action == "edit" {
+            let mut changed = false;
+            for key in ["notify", "until"] {
+                if let Some(value) = message.get(key) {
+                    payload[key] = value.clone();
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Err("invalid_request");
+            }
+        }
+        payload
     };
-    if action == "run" && automation.running {
-        return Err("running");
-    }
-    let mut payload = json!({"id": automation.id});
-    if action == "look_seen" {
-        let run = message
-            .get("run")
-            .and_then(Value::as_u64)
-            .ok_or("invalid_request")?;
-        payload["run"] = json!(run);
-    }
     Ok(json!({
         "schema_version": hide_core::SCHEMA_VERSION, "kind": format!("automation_{action}"),
         "payload": payload,
     })
     .to_string()
     .into_bytes())
+}
+
+/// A phone's press on a bot's draft card (round-3 S18): the card it names
+/// and what the operator picked there, its schedule, and its notify, end
+/// and `run_now` when picked; the Mac takes the rest from the card itself.
+fn draft_registered(message: &Value) -> Result<Value, &'static str> {
+    let card = message.get("card").ok_or("invalid_request")?;
+    let number = |key: &str| card.get(key).and_then(Value::as_u64);
+    let (Some(thread), Some(item), Some(draft)) =
+        (number("thread"), number("item"), number("draft"))
+    else {
+        return Err("invalid_request");
+    };
+    let schedule = message
+        .get("schedule")
+        .filter(|schedule| schedule.is_object())
+        .ok_or("invalid_request")?;
+    let mut payload = json!({
+        "card": {"thread": thread, "item": item, "draft": draft},
+        "schedule": schedule,
+        "run_now": message.get("run_now").and_then(Value::as_bool).unwrap_or(false),
+    });
+    for key in ["notify", "until"] {
+        if let Some(value) = message.get(key) {
+            payload[key] = value.clone();
+        }
+    }
+    Ok(payload)
 }
 
 /// A phone's [지금 실행], [멈춤] or [다시 켜기]: claimed by its request id
@@ -2925,6 +3481,27 @@ fn human_turn_action(message: &Value, projection: &Projection) -> Option<Vec<u8>
     let event = json!({
         "schema_version": hide_core::SCHEMA_VERSION, "kind": "human_turn_done",
         "payload": {"declaration": declaration},
+    });
+    Some(event.to_string().into_bytes())
+}
+
+/// A phone's `×` or `되돌리기` on a question of a listed agent's session: the
+/// desktop's own `session_missed_status`, for the session the row names, never
+/// one the phone says.
+fn session_ask_fold_event(message: &Value, projection: &Projection) -> Option<Vec<u8>> {
+    let id = message.get("id")?.as_str()?;
+    let status = message
+        .get("status")?
+        .as_str()
+        .filter(|status| matches!(*status, "open" | "dismissed"))?;
+    let agent = projection.find(&key_of(message)?)?;
+    if status == "dismissed" && !agent.open_asks.iter().any(|ask| ask.id == id) {
+        return None;
+    }
+    let session = agent.asking_session.as_ref()?;
+    let event = json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "session_missed_status",
+        "payload": {"session": session, "id": id, "status": status},
     });
     Some(event.to_string().into_bytes())
 }
@@ -3221,7 +3798,7 @@ async fn input(
     let device_id = key.device_id.clone();
     let writer = Arc::clone(mobile);
     let text = text.map(str::to_owned);
-    let engine_key = engine_key.and_then(pane::engine_key);
+    let engine_key = engine_key.and_then(pane::engine_key).map(str::to_owned);
     let choice = choice.map(str::to_owned);
     let asked_key = key.clone();
     let leftover = leftover.map(str::to_owned);
@@ -3274,7 +3851,7 @@ async fn input(
             let composer: String;
             let interrupting: Vec<String>;
             let interrupt_keys: Vec<&str>;
-            let typed = match (&text, engine_key, &chosen) {
+            let typed = match (&text, engine_key.as_deref(), &chosen) {
                 (None, None, None) if leftover.is_some() => {
                     composer = writer
                         .config
@@ -3484,6 +4061,19 @@ mod tests {
     use super::*;
     use hide_core::missions::ANSWER_LIMIT;
 
+    /// What a phone with nothing open has, its View content going to `frames`
+    /// on the direct road.
+    fn opened(frames: &mpsc::Sender<Value>) -> Open {
+        Open::new(
+            looks::Reads::default(),
+            looks::Outlet {
+                frames: frames.clone(),
+                pace: Arc::default(),
+                budget: None,
+            },
+        )
+    }
+
     /// PRD device-connect-iroh B56: the phone is told each other machine
     /// this computer opens that tells it work of its own, by the name the
     /// peers list gives it; one the peers list does not name, or one that
@@ -3520,6 +4110,45 @@ mod tests {
             ..PhoneMeta::default()
         };
         assert!(meta_frame(&none).get("machines").is_none());
+    }
+
+    /// The phone names the row and the question; the session is the row's own,
+    /// so `되돌리기` still finds it once the row lists no question.
+    #[test]
+    fn a_phone_puts_a_listed_question_away_in_the_session_its_row_names() {
+        let projected = |row: Value| {
+            super::super::projection::project(&json!({"navigator": {"agents": [row]}}), "test-node")
+        };
+        let row = json!({
+            "pane_id": "w1:p1", "group": "needs_you", "mark": "turn", "identity_label": "task",
+            "agent_kind": "claude", "session_id": "s", "changed_at_unix_ms": 1,
+            "status_code": "idle", "demand": "none",
+        });
+        let mut asks = row.clone();
+        asks["open_asks"] = json!({
+            "session": {"device_id": "d", "agent": "claude", "session_id": "asked"},
+            "items": [{"id": "q1", "text": "Deploy?", "at_unix_ms": 5}],
+        });
+        let asking = projected(asks);
+        let message = |id: &str, status: &str| {
+            json!({"type": "session_ask_fold", "device_id": "test-node", "pane_id": "w1:p1",
+                   "id": id, "status": status})
+        };
+        let event = |message: &Value, projection: &Projection| {
+            session_ask_fold_event(message, projection)
+                .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
+        };
+        let away = event(&message("q1", "dismissed"), &asking).unwrap();
+        assert_eq!(away["kind"], "session_missed_status");
+        assert_eq!(
+            away["payload"],
+            json!({"session": {"device_id": "d", "agent": "claude", "session_id": "asked"},
+                   "id": "q1", "status": "dismissed"})
+        );
+        assert_eq!(event(&message("q9", "dismissed"), &asking), None);
+        assert_eq!(event(&message("q1", "gone"), &asking), None);
+        let back = event(&message("q1", "open"), &projected(row.clone())).unwrap();
+        assert_eq!(back["payload"]["session"]["session_id"], "s");
     }
 
     #[test]
@@ -4125,6 +4754,7 @@ mod tests {
                 "prs",
                 "automations",
                 "bots",
+                "bot_turns",
                 "notices",
                 "meta"
             ],
@@ -4551,6 +5181,7 @@ mod tests {
             external: None,
             unseen: true,
             at_unix_ms: 1,
+            opened_at_unix_ms: None,
         };
         let reason = super::super::page_shot::take(&mobile, &view, super::super::looks::IMAGE_CAP)
             .await
@@ -5366,6 +5997,17 @@ mod tests {
                 records: Vec::new(),
                 records_omitted: 0,
                 bot: None,
+                thread: None,
+                task: None,
+                task_cut: false,
+                method: None,
+                origin: None,
+                notify: None,
+                until: None,
+                outcomes: None,
+                ended_at_unix_ms: None,
+                again_at_unix_ms: None,
+                woke: None,
             }],
             omitted: 0,
             zone: None,
@@ -5491,6 +6133,42 @@ mod tests {
         assert!(
             automation_event(&press("pause", "auto-1", "r"), &listed_automations(true)).is_ok()
         );
+        // The sheet's notify and end are an edit of those alone.
+        let mut sheet = press("edit", "auto-1", "r");
+        assert_eq!(automation_event(&sheet, &listed), Err("invalid_request"));
+        sheet["notify"] = json!("collect");
+        sheet["until"] = Value::Null;
+        sheet["task"] = json!("not the phone's to change");
+        let event: Value =
+            serde_json::from_slice(&automation_event(&sheet, &listed).unwrap()).unwrap();
+        assert_eq!(
+            (&event["kind"], &event["payload"]),
+            (
+                &json!("automation_edit"),
+                &json!({"id": "auto-1", "notify": "collect", "until": null})
+            )
+        );
+        // A draft card registers with what the operator picked on it.
+        let card = json!({
+            "type": "automation", "request_id": "c", "action": "add",
+            "card": {"thread": 4503599627370496u64, "item": 41, "draft": 0},
+            "schedule": {"kind": "daily", "time": "09:00"}, "run_now": true, "name": "ignored",
+        });
+        let event: Value =
+            serde_json::from_slice(&automation_event(&card, &listed).unwrap()).unwrap();
+        assert_eq!(
+            (&event["kind"], &event["payload"]),
+            (
+                &json!("automation_add"),
+                &json!({
+                    "card": {"thread": 4503599627370496u64, "item": 41, "draft": 0},
+                    "schedule": {"kind": "daily", "time": "09:00"}, "run_now": true,
+                })
+            )
+        );
+        let mut torn = card.clone();
+        torn["card"] = json!({"thread": 1});
+        assert_eq!(automation_event(&torn, &listed), Err("invalid_request"));
 
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
@@ -5788,7 +6466,7 @@ mod tests {
         let mobile = mobile_with(directory.path(), &gate);
         let (frames, _received) = mpsc::channel::<Value>(64);
         let projection = Arc::new(sleeping_projection(None));
-        let (mut first, mut second) = (Open::default(), Open::default());
+        let (mut first, mut second) = (opened(&frames), opened(&frames));
         let send = async |connection: u64, open: &mut Open, message: Value| {
             handle(
                 &mobile,
@@ -5847,7 +6525,7 @@ mod tests {
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = mobile_with(directory.path(), &gate);
         let (frames, _received) = mpsc::channel::<Value>(8);
-        let mut open = Open::default();
+        let mut open = opened(&frames);
         let projection = Arc::new(sleeping_projection(None));
         let later = json!({"type": "later_screen", "request_id": "r-1"});
         let refused = handle(
@@ -5889,7 +6567,7 @@ mod tests {
         .unwrap();
         let (frames, mut sent) = mpsc::channel::<Value>(64);
         let projection = Arc::new(sleeping_projection(None));
-        let mut open = Open::default();
+        let mut open = opened(&frames);
         let mut watched = mobile.subscribe_missions();
         let _ = next_missions(&mut watched);
         let ask = json!({"type": "still_open", "request_id": "s-1", "still": name});
@@ -5965,7 +6643,7 @@ mod tests {
         assert!(kept[0].path.ends_with(&stored), "{}", kept[0].path);
         let (frames, mut sent) = mpsc::channel::<Value>(64);
         let projection = Arc::new(sleeping_projection(None));
-        let mut open = Open::default();
+        let mut open = opened(&frames);
         let ask = |request: &str, fields: Value| {
             let mut ask = json!({"type": "still_open", "request_id": request});
             ask.as_object_mut()
@@ -6144,6 +6822,384 @@ mod tests {
         mobile.shutdown().await;
     }
 
+    /// A phone on one road, as its own end of the encrypted session.
+    struct Line {
+        phone: hide_relay_protocol::noise::Session,
+        incoming: mpsc::Sender<Vec<u8>>,
+        outgoing: mpsc::Receiver<super::super::relay::Output>,
+        task: tokio::task::JoinHandle<()>,
+        received: u64,
+        /// What the relay counts of what this computer handed over.
+        relayed: u64,
+    }
+
+    impl Drop for Line {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl Line {
+        /// Connects over `road` with `asks` in the first frame, confirming
+        /// every message only as [`Self::confirm`] says so.
+        fn connect(
+            mobile: &Arc<Mobile>,
+            credential: &str,
+            id: u32,
+            road: Road,
+            asks: Value,
+        ) -> Self {
+            use hide_relay_protocol::noise::{NoiseKeypair, Session};
+            let key = NoiseKeypair::generate().unwrap();
+            let mut responder = Session::responder(&key, id).unwrap();
+            let mut phone = Session::initiator(&key.public_key(), id).unwrap();
+            responder
+                .read_handshake(&phone.write_handshake().unwrap())
+                .unwrap();
+            phone
+                .read_handshake(&responder.write_handshake().unwrap())
+                .unwrap();
+            let (incoming, rx) = mpsc::channel(8);
+            let (tx, outgoing) = mpsc::channel(32);
+            let mut first = json!({"client_kind": "phone", "token": credential, "acks": true});
+            first
+                .as_object_mut()
+                .unwrap()
+                .extend(asks.as_object().unwrap().clone());
+            let task = tokio::spawn(serve_socket(
+                Socket::new(responder, rx, tx, id, road),
+                first,
+                Arc::clone(mobile),
+                u64::from(id),
+                String::new(),
+            ));
+            Self {
+                phone,
+                incoming,
+                outgoing,
+                task,
+                received: 0,
+                relayed: 0,
+            }
+        }
+
+        async fn say(&mut self, message: Value) {
+            for frame in self
+                .phone
+                .send_message(message.to_string().as_bytes())
+                .unwrap()
+            {
+                self.incoming.send(frame).await.unwrap();
+            }
+        }
+
+        /// The next message, or none once this computer hands over nothing
+        /// more before the phone confirms what it has.
+        async fn next(&mut self) -> Option<Value> {
+            self.next_within(Duration::from_millis(500)).await
+        }
+
+        async fn next_within(&mut self, wait: Duration) -> Option<Value> {
+            loop {
+                let handed = tokio::time::timeout(wait, self.outgoing.recv()).await;
+                let Ok(handed) = handed else { return None };
+                let Some(super::super::relay::Output::Frame { bytes, .. }) = handed else {
+                    panic!("the connection ended");
+                };
+                self.relayed += bytes.len() as u64;
+                if let Some(plain) = self.phone.recv_message(&bytes, 0).unwrap() {
+                    self.received += 1;
+                    return Some(serde_json::from_slice(&plain).unwrap());
+                }
+            }
+        }
+
+        async fn confirm(&mut self, received: u64) {
+            self.say(json!({"type": "ack", "received": received})).await;
+        }
+
+        /// Reads and confirms until a message `wanted` takes.
+        async fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
+            for _ in 0..1_000 {
+                if let Some(frame) = self.next().await {
+                    self.confirm(self.received).await;
+                    if wanted(&frame) {
+                        return frame;
+                    }
+                }
+            }
+            panic!("nothing the phone waited for came");
+        }
+    }
+
+    /// A paired phone's credential, and a kept picture of `size` bytes it
+    /// may ask for by the name answered.
+    fn with_sent_picture(mobile: &Arc<Mobile>, size: usize) -> (String, String) {
+        let code = {
+            let mut inner = mobile.lock();
+            inner.phones.new_code(super::super::now_ms());
+            inner.phones.code().unwrap().0.to_owned()
+        };
+        let (_, credential) = mobile.pair(&code, "Phone").unwrap();
+        let stage = "01234567-0123-4123-8123-0123456789ab";
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        png.resize(size, 7);
+        upload(mobile, 7, stage, "a.png", &png);
+        mobile
+            .attachments()
+            .commit_named(&[stage.to_owned()], &[])
+            .unwrap();
+        (credential, format!("{stage}-a.png"))
+    }
+
+    /// A View being sent never holds up a frame of anything else: with a
+    /// large one under way to a phone that reads slowly, what the open
+    /// conversation's agent asks and a list that changes each leave before
+    /// any more of the View, behind only what the window already held.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_large_view_lets_every_other_frame_go_first() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let (credential, name) = with_sent_picture(&mobile, 3 * 1024 * 1024);
+        let asks = |demand: &str, at: u64| {
+            mobile
+                .projection
+                .send_replace(Arc::new(asking_projection(demand, at)));
+        };
+        asks("none", 1);
+        let mut line = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
+        line.until(|frame| frame["type"] == "notices").await;
+        line.say(json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "terminal"}))
+            .await;
+        line.until(|frame| frame["type"] == "ask").await;
+        line.say(json!({"type": "still_open", "request_id": "r-1", "sent": name}))
+            .await;
+        // The phone confirms nothing: the window fills with the View.
+        while line.next().await.is_some() {}
+        let mut viewed = 0;
+        for (turn, wanted) in ["ask", "meta", "ask"].into_iter().enumerate() {
+            // The window is full and the change stands before the phone
+            // reads on; the detail tells an ask at its next look.
+            if wanted == "ask" {
+                asks("approval", 2 + turn as u64);
+            } else {
+                let always = json!({
+                    "schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": "always"},
+                });
+                mobile.handle_event(0, &always).unwrap();
+            }
+            while line.next_within(DETAIL_INTERVAL * 2).await.is_some() {}
+            line.confirm(line.received).await;
+            // At most the one frame of the View already first in line.
+            let mut before = 0;
+            loop {
+                let frame = line.next().await.expect("the change");
+                if frame["type"] == wanted {
+                    break;
+                }
+                before += usize::from(looks::is_content(&frame));
+            }
+            assert!(before <= 1, "{before} frames of the View before {wanted}");
+            viewed += before;
+            while line.next().await.is_some() {}
+        }
+        assert!(viewed > 0, "the View was under way all along");
+        line.confirm(line.received).await;
+        // The View still arrives whole.
+        line.until(|frame| frame["type"] == "look_end").await;
+        mobile.shutdown().await;
+    }
+
+    #[test]
+    fn a_find_is_a_term_a_hit_by_its_place_or_its_end() {
+        let ask = |message: Value| FindAsk::of(&message);
+        assert_eq!(
+            ask(json!({"term": "expiry "})),
+            Some(FindAsk::Search("expiry ".to_owned()))
+        );
+        assert_eq!(ask(json!({"term": " "})), Some(FindAsk::Over));
+        assert_eq!(ask(json!({"show": 3})), Some(FindAsk::Show(3)));
+        assert_eq!(ask(json!({"latest": true})), Some(FindAsk::Latest));
+        for refused in [
+            json!({}),
+            json!({"show": 0}),
+            json!({"show": -1}),
+            json!({"term": 1}),
+            json!({"term": "a", "show": 1}),
+        ] {
+            assert_eq!(ask(refused.clone()), None, "{refused}");
+        }
+    }
+
+    /// Keys a pane did not take are told on the phone that has that pane
+    /// open, once, by the kinds of the desktop's input-lost notice; another
+    /// pane's, and another failure of the pane, are not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keys_lost_are_told_on_the_phone_with_their_pane_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let (credential, _) = with_sent_picture(&mobile, 64);
+        mobile
+            .projection
+            .send_replace(Arc::new(asking_projection("none", 1)));
+        let lost = |pane: &str, kind: &str, at: u64| {
+            mobile.publish_keys_lost(&json!({"status": {"last_error": {
+                "kind": kind, "message": "", "retryable": true, "occurred_at": at, "pane_id": pane,
+            }}}));
+        };
+        lost("w1:p1", "terminal.input_discarded", 1);
+        let mut line = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
+        line.until(|frame| frame["type"] == "notices").await;
+        line.say(json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "terminal"}))
+            .await;
+        line.until(|frame| frame["type"] == "ask").await;
+        let told = std::cell::RefCell::new(Vec::new());
+        let keep = |frame: &Value| {
+            if frame["type"] == "input_lost" {
+                told.borrow_mut().push(frame.clone());
+            }
+        };
+        for (at, pane, kind) in [
+            (2, "w1:p9", "terminal.input_discarded"),
+            (3, "w1:p1", "terminal.close_pending"),
+            (4, "w1:p1", "terminal.input_overflow"),
+        ] {
+            lost(pane, kind, at);
+            lost(pane, kind, at);
+            line.say(json!({"type": "ping", "id": at})).await;
+            line.until(|frame| {
+                keep(frame);
+                frame["type"] == "pong"
+            })
+            .await;
+        }
+        // The last of them may leave behind the answer to its ping.
+        while let Some(frame) = line.next().await {
+            keep(&frame);
+        }
+        assert_eq!(
+            told.into_inner(),
+            [json!({
+                "type": "input_lost", "device_id": "test-node", "pane_id": "w1:p1",
+                "kind": "terminal.input_overflow",
+            })]
+        );
+        mobile.shutdown().await;
+    }
+
+    /// The Views' share of the relay's day spent: a View that does not fit
+    /// is answered with when it will and none of it is sent, one that fits
+    /// still goes, and the rest of the connection goes on. A phone on the
+    /// direct road is held by none of it, and what is counted is what the
+    /// relay counts.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_spent_day_stops_the_views_of_the_relay_and_nothing_else() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let size = 1024 * 1024;
+        let (credential, name) = with_sent_picture(&mobile, size);
+        let ask = |id: &str| json!({"type": "still_open", "request_id": id, "sent": name});
+        let ended = |frame: &Value| frame["type"] == "look_end" || frame["type"] == "look_result";
+        let left = |bytes: u64| {
+            mobile
+                .look_budget()
+                .room_for(super::super::now_ms(), bytes)
+                .is_ok()
+        };
+        let day = super::super::look_budget::DAY_BYTES;
+
+        let mut relay = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
+        relay.until(|frame| frame["type"] == "notices").await;
+        assert!(left(day), "the lists spend nothing of the Views' share");
+        let before = relay.relayed;
+        relay.say(ask("r-1")).await;
+        assert_eq!(relay.until(ended).await["type"], "look_end");
+        // The head to the end is all that was relayed meanwhile.
+        let spent = relay.relayed - before;
+        assert!(spent > size as u64);
+        assert!(left(day - spent) && !left(day - spent + 1), "{spent}");
+
+        // Less is left than the picture takes.
+        let _ = mobile
+            .look_budget()
+            .charge(super::super::now_ms(), day - spent - size as u64);
+        relay.say(ask("r-2")).await;
+        let answer = relay.until(|frame| frame["request_id"] == "r-2").await;
+        assert_eq!(
+            (&answer["type"], &answer["state"]),
+            (&json!("look_result"), &json!("budget_spent"))
+        );
+        assert!(answer["opens_at"].as_u64().unwrap() > super::super::now_ms());
+
+        // The conversation's connection stands: a request is answered and a
+        // list that changed arrives.
+        relay.say(json!({"type": "ping", "id": 9})).await;
+        relay.until(|frame| frame["type"] == "pong").await;
+        let change =
+            json!({"schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": "always"}});
+        mobile.handle_event(0, &change).unwrap();
+        relay
+            .until(|frame| frame["type"] == "meta" && frame["push_mode"] == "always")
+            .await;
+
+        let mut direct = Line::connect(&mobile, &credential, 2, Road::Direct, json!({}));
+        direct.until(|frame| frame["type"] == "notices").await;
+        direct.say(ask("r-3")).await;
+        assert_eq!(direct.until(ended).await["type"], "look_end");
+        assert!(left(size as u64), "the direct road spends nothing");
+        mobile.shutdown().await;
+    }
+
+    /// The agents' usage goes only to a phone that says it shows it, and the
+    /// core is told to read it only while one is connected.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn usage_is_sent_to_a_phone_that_asks_and_only_while_it_is_connected() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let (credential, _) = with_sent_picture(&mobile, 64);
+        let options = serde_json::from_value(json!({
+            "schema_version": 2, "node_id": "test-node", "app_state_path": ""
+        }))
+        .unwrap();
+        let snapshot = hide_core::Snapshot::initial(&options);
+        let rest = hide_core::RestSections::capture(&snapshot, None, 1);
+        mobile.publish_usage(PhoneUsage::project(&snapshot.usage, &rest, "test-node"));
+
+        // The usage is the last of the first lists, so what comes after them
+        // for an older phone is the next thing asked.
+        let mut older = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
+        older.say(json!({"type": "ping", "id": 1})).await;
+        let sent = std::cell::RefCell::new(Vec::new());
+        older
+            .until(|frame| {
+                sent.borrow_mut().push(frame["type"].clone());
+                frame["type"] == "pong"
+            })
+            .await;
+        while let Some(frame) = older.next().await {
+            sent.borrow_mut().push(frame["type"].clone());
+        }
+        let sent = sent.into_inner();
+        assert!(sent.contains(&json!("notices")), "{sent:?}");
+        assert!(!sent.contains(&json!("usage")), "{sent:?}");
+        assert!(!mobile.usage_announced());
+
+        let mut line = Line::connect(&mobile, &credential, 2, Road::Relay, json!({"usage": true}));
+        let usage = line.until(|frame| frame["type"] == "usage").await;
+        assert!(usage["preferences"]["pinned"].is_array(), "{usage}");
+        assert!(!usage["agents"].as_array().unwrap().is_empty(), "{usage}");
+        assert!(mobile.usage_announced());
+        // Its session over, no phone shows it any more.
+        line.task.abort();
+        let _ = (&mut line.task).await;
+        assert!(!mobile.usage_announced());
+        mobile.shutdown().await;
+    }
+
     fn upload(mobile: &Mobile, connection: u64, stage: &str, name: &str, bytes: &[u8]) {
         let frame = |kind: &str, fields: Value| {
             let mut frame = json!({"type": kind, "stage": stage});
@@ -6191,15 +7247,11 @@ mod tests {
         .unwrap()
         .unwrap();
         let folder = directory.path().join("state").join("attachments");
-        // Quoted for the shell as a terminal attachment pastes a path, the
-        // separators of Windows included.
+        // Quoted as a terminal attachment pastes a path, which this system
+        // spells.
         let quoted = |stage: &str, name: &str| {
-            let path = folder.join(format!("{stage}-{name}")).display().to_string();
-            let escaped: String = path
-                .chars()
-                .flat_map(|c| "\\\"$`".contains(c).then_some('\\').into_iter().chain([c]))
-                .collect();
-            format!("\"{escaped}\"")
+            let path = folder.join(format!("{stage}-{name}"));
+            format!("\"{}\"", path.display())
         };
         assert_eq!(
             words,

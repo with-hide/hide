@@ -4,13 +4,13 @@
 // held by a finger opens its tools (`MessageSheet`). The room (`BotRoom`) and the thread (`BotThread`) say what stands over it and
 // under its messages; a mission, an automation and a thread its words name open their phone pages while the phone holds them.
 
-import { foldQuestion, questionFoldsFull } from "../deskBoxes";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { questionFoldOf } from "../components/desk/bot-ask-card";
 import { contextShown } from "../components/desk/context-meter";
-import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
+import { DeskChat, DeskUserMessage, ReplyChips, TalkSpeakingTurn, type DeskChatActions, type DeskFound, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
 import type { MentionedAutomation } from "../components/desk/glance-automations";
 import { outputTrayViews } from "../components/desk/output-shelf";
-import { AuthorFace, AuthorName, authorKey } from "../components/desk/post-author";
+import { AuthorFace, authorKey, authorMine, postName } from "../components/desk/post-author";
 import type { QuotedPost } from "../components/desk/post-menu";
 import { threadRunningWork } from "../components/desk/running-work";
 import { ROW_FACE, ThreadAsks } from "../components/desk/thread-asks";
@@ -18,6 +18,7 @@ import { useThreadTray } from "../components/desk/thread-tray";
 import { JOINED_ROOM, ThreadMessage } from "../components/conversation/thread-message";
 import { MissionMergeCard } from "../components/conversation/mission-merge-card";
 import { Button } from "../components/ui/button";
+import { threadFindCount } from "../threadView";
 import { threadTurnLine, type DeskItem, type DeskMention } from "../desk";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -26,16 +27,24 @@ import { missionListed } from "../notices";
 import { useThreadEdges } from "../threadHistory";
 import { answerLineSent } from "../threadMission";
 import { useConversationFoot } from "../useConversationFoot";
-import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
-import { deskItemsOf, firstPostOf, openerOf } from "./botDesk";
-import { answerBot, boxKey, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread, type BotBox } from "./botThreads";
-import { answerMission, answerMissionNow, openFoldedSession, openThreadLook, settleMissionAnswer } from "./connection";
-import { lookOutputs } from "./Looks";
+import type { AskLine } from "../components/open-asks";
+import { questionQuote } from "../deskQuote";
+import { BotBoxComposer, botRefusalText, focusBotBox, phoneVoiceKey, useBotBar } from "./BotBox";
+import { useTalkAnswers } from "../voice/talk";
+import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDesk";
+import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
+import { deskAskItem } from "../ownAsks";
+import { askedOnDevice, deviceStops, waitsForAnswer, workUnheard } from "../deviceBots";
+import { answerApproval, answerBot, boxKey, deliverFromPhone, findInThread, foldAsks, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, stopBot, viewThread, type BotBox } from "./botThreads";
+import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
+import { FindBar } from "./FindBar";
+import { LookCards, lookOutputs } from "./Looks";
+import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
-import { answerSentFor, heldRow, openAutomation, openMission, openThread, patch, usePhone, type BotPage } from "./store";
+import { answerSentFor, heldRow, openAutomation, openMission, openThread, outOfReach, patch, setBotDraft, usePhone, type BotPage } from "./store";
 
 const NO_SESSIONS: never[] = [];
 const NO_AGENTS: never[] = [];
@@ -43,9 +52,9 @@ const NO_ITEMS: never[] = [];
 const NO_NOTICES = { items: [] };
 const nothing = () => undefined;
 
-/** Whether the phone holds nothing newer than what it last heard: its computer is out of reach. */
+/** Whether the page is dimmed under the line: its computer is out of reach (`outOfReach`). */
 export function useDimmed(): boolean {
-  return usePhone((s) => s.unreachable && !s.connected);
+  return usePhone(outOfReach);
 }
 
 /**
@@ -109,7 +118,7 @@ const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: []
  * `row` its row as the computer's frames carry it, whose state moves without a page read. `lasting`: the bot's one conversation,
  * whose days are named, and whose messages start threads (`onStart`, contract B6).
  */
-export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, placeholder, label, onStart }: {
+export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart, onFindClose }: {
   bot: PhoneBot;
   thread: number | null;
   row: PhoneThreadRow | null;
@@ -123,9 +132,18 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   lead?: ReactNode;
   empty?: ReactNode;
   lines?: MessageLines;
+  /** What Hide places after every message: the answers written here for another thread. */
+  foot?: ReactNode;
+  /** A bot's main box, over which `checks` (`확인할 것`) stands for its own questions too. */
+  main?: boolean;
+  checks?: ReactNode;
+  /** The conversation's own question cards that stand in `checks`, each a line where it was asked. */
+  asked?: ReadonlySet<number>;
   placeholder: string;
   label: string;
   onStart?: (item: number) => void;
+  /** Closes the find bar over its messages, which stands while this is given. */
+  onFindClose?: (() => void) | null;
 }) {
   const { t } = useInterfaceTranslation();
   const dim = useDimmed();
@@ -160,15 +178,50 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
   const question = useMemo(() => {
     const asked = held?.question ?? null;
-    return asked && asked.pane_id && asked.ask.kind === "session" ? { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } } : asked;
-  }, [held?.question]);
-  const tray = useThreadTray({ question, folds: false, held: held?.held_question ?? null, head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
+    if (asked && asked.pane_id && asked.ask.kind === "session") return { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } };
+    return asked && { ...asked, ...askedOnDevice(deskAskItem(asked.id), desk.items, row) };
+  }, [held?.question, desk.items, row]);
+  const tray = useThreadTray({ question: main ? null : question, folds: held?.question_folds ?? false, held: main ? null : (held?.held_question ?? null), head: trayHead, items: desk.items, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.device_id, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
+  // `답하기` quotes the question in the box, whose next message answers it; one put away is answered no more.
+  const askFolds = usePhone((s) => s.askFolds);
+  const answered = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
+  const answerQuestion = (ask: AskLine) => { setBotDraft(key, { quote: questionQuote(ask) ?? undefined }); focusBotBox(key); };
+  const foldQuestion = (id: string, status: "open" | "dismissed") => {
+    if (status === "dismissed" && answered === id) setBotDraft(key, { quote: undefined });
+    foldAsks([id], status);
+  };
   const outputs = row?.made?.outputs;
   const views = useMemo(() => outputTrayViews(lookOutputs(outputs ?? []), (output) => {
     const view = outputs?.find((one) => one.id === output.id);
     if (!view || thread === null) throw new Error(`View ${output.id} is not one the conversation lists`);
     openThreadLook(thread, view);
   }), [outputs, thread]);
+
+  // The Views of its 볼 것 stand under the replies whose turns opened them, from that same list, which is read as the page opens and
+  // again when its row says they moved or the connection came back.
+  const connected = usePhone((s) => s.connected);
+  const madeKey = outputs?.length ? outputs.map((output) => `${output.id}:${Number(output.seen)}`).join(" ") : null;
+  const known = row !== null;
+  useEffect(() => {
+    if (!connected || thread === null || !known) return;
+    if (madeKey !== null) askTalkLooks(thread);
+    else noTalkLooks(thread);
+  }, [connected, thread, known, madeKey]);
+  const listed = usePhone((s) => (s.talkLooks?.thread === thread ? (s.talkLooks.looks?.rows ?? null) : null));
+  const underReply = useMemo(() => (listed && madeKey !== null ? looksByReply(items, listed, olderMore) : null), [items, listed, olderMore, madeKey]);
+  const withLooks = useMemo<MessageLines | undefined>(() => {
+    if (!underReply?.size || thread === null) return lines;
+    const drawn = [...underReply.values()].flat().map((row) => row.id);
+    return {
+      ...(lines?.over ? { over: lines.over } : {}),
+      under: (item) => {
+        const own = lines?.under(item) ?? null;
+        const opened = underReply.get(item);
+        return opened ? <><LookCards rows={opened} onPress={(row) => pressThreadLook(thread, row, drawn)} />{own}</> : own;
+      },
+      tail: lines?.tail ?? null,
+    };
+  }, [underReply, lines, thread]);
 
   // `대화에서 보기` and a found word: once the page stands it goes to the message, lit once, and the press is spent.
   const seek = usePhone((s) => (s.talkSeek?.thread === thread ? s.talkSeek : null));
@@ -180,16 +233,43 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
     patch({ talkSeek: null });
   }, [seek, held === null]);
 
+  // A find's hit the page does not hold yet is paged back to as a pressed question is; then it is lit where it stands.
+  const find = usePhone((s) => (s.botFind?.thread === thread ? s.botFind : null));
+  const hit = find ? (find.hits[find.section.index - 1] ?? null) : null;
+  const holdsHit = hit !== null && held !== null && (hit === held.head.item || items.some((item) => item.id === hit));
+  useEffect(() => {
+    if (hit === null) return;
+    stick.current = false;
+    if (!holdsHit) goItem(hit, true);
+  }, [hit, find?.press]);
+  const found = useMemo(() => (find && hit !== null && holdsHit ? { item: hit, term: find.section.term, at: `${hit}:${find.press}` } : null), [find, hit, holdsHit]);
+
   const [raised, setRaised] = useState<QuotedPost | null>(null);
   const [lift, setLift] = useState(0);
   const hold = useMemo<MessageHold>(() => ({ item: raised?.item ?? null, lift, onHold: (post) => { setLift(0); setRaised(post); } }), [raised, lift]);
   // A computer whose bots keep a list of posts holds no message for a blocked agent and takes no other agent for one, so its box
   // says a refusal as it comes (contract B25).
   const blocked = bot.conversation === undefined ? null : (row?.blocked ?? null);
-  const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
+  // Talk mode reads the answers that land while it is on, and says 답하는 중 while the conversation answers.
+  const voiceKey = phoneVoiceKey(box);
+  useTalkAnswers(voiceKey, desk.items);
+  const answering = row?.state === "working" || row?.state === "thinking" || (held?.queued.length ?? 0) > 0;
+  // The newer of the frame's and the page's copy of its row (`newerRow`).
+  const fresh = newerRow(row, held?.row);
+  // ■ stands when the desktop's box has it (`DeskTalk`): its own turn runs, or a bot of another device has work to stop there.
+  const stops = usePhone((s) => s.botStops);
+  const stopping = usePhone((s) => s.botStopping === thread);
+  const turns = fresh !== null && (fresh.answering === true || deviceStops(fresh, desk.items.some((item) => item.kind === "approval" && item.state === "waiting")));
+  // A thread a bot of another device leads runs on that bot's own agent there (PRD bot-other-device).
+  const talkBots = useTalkBots(fresh);
+  const away = fresh?.lead ? talkBots.find((one) => one.id === fresh.lead && one.device) : undefined;
+  const bar = useBotBar(away && held ? { away, agent: held.selection?.agent ?? row?.agent ?? null, selection: held.selection ?? null } : thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
-      <ConnectionLine dim={dim} waiting={false} />
+      <ConnectionLine />
+      {onFindClose && thread !== null ? <ThreadFindBar thread={thread} onClose={onFindClose} /> : null}
+      {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
+      {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
       <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null ? empty : !page || page.state === "reading" ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
@@ -199,19 +279,30 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
           <div data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
-            <Messages bot={bot} thread={thread} row={row ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={lines} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} />
+            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} asked={asked} hold={hold} goTo={tray.goTo} onGoEnd={tray.onGoEnd} found={found} />
+            {foot}
+            {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>
         )}
       </div>
       {thread !== null ? <AskRefusal thread={thread} /> : null}
       <BotBoxComposer
-        tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
+        tray={<ThreadAsks over={checks} tucked={false} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={main ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
         box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
-        context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0}
+        context={contextShown(held?.context ?? null, lasting)} blocked={blocked} limit={blocked === null && bot.conversation !== undefined ? fresh?.limit : undefined} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
+        onStop={stops && turns && thread !== null ? () => stopBot(thread) : undefined} stopping={thread !== null && stopping}
       />
       <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />
     </>
   );
+}
+
+/** The find bar over a conversation or a thread, which ends its find as it goes. */
+function ThreadFindBar({ thread, onClose }: { thread: number; onClose: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const find = usePhone((s) => (s.botFind?.thread === thread ? s.botFind.section : null));
+  useEffect(() => () => patch({ botFind: null }), [thread]);
+  return <FindBar count={(term) => threadFindCount(find, () => true, term, t)} onStep={(term, by) => findInThread(thread, term, by)} onClose={onClose} />;
 }
 
 /**
@@ -220,11 +311,11 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
  */
 function ReadFailed({ text, tag, thread }: { text: string; tag: "failed" | "stale"; thread: number }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   return (
     <div className={cn("flex items-center justify-between gap-md px-lg", tag === "failed" ? "py-lg" : "py-md")} data-phone-bot-page-failed={tag}>
       <p className="min-w-0 text-body text-warning">{text}</p>
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) shrink-0 rounded-full" disabled={!connected} data-phone-bot-read-again="true" onClick={() => readThread(thread)}>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) shrink-0 rounded-full" disabled={away} data-phone-bot-read-again="true" onClick={() => readThread(thread)}>
         {t("mobile.bots.readAgain")}
       </Button>
     </div>
@@ -249,9 +340,9 @@ function openMention(mention: DeskMention): void {
 }
 
 /** The messages, the desktop's `DeskChat` over the page the phone holds, the waiting ones under them. */
-function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, hold, goTo, onGoEnd }: { bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
+function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, asked, hold, goTo, onGoEnd, found }: { found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
-  const connected = usePhone((s) => s.connected);
+  const away = usePhone(outOfReach);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);
   const answerError = usePhone((s) => s.missionAnswerError);
@@ -263,18 +354,35 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   usePressedAnswer(pressedSource, pressedAnswer, answerView(pressedSource, pressedMission?.device_label ?? null, pressedAnswer), settleMissionAnswer);
   const automations = usePhone((s) => s.automations);
   const agent = page.page!.row.agent;
-  const face = useMemo(() => ({ default: bot.default, name: bot.name, look: bot.look, photo: null }), [bot.default, bot.name, bot.look]);
-  const writer = useMemo(() => ({ face, name: bot.name, agent }), [face, bot.name, agent]);
+  // Its replies wear the bot that leads it, another bot where one does (PRD bot-to-bot-talk 3).
+  const bots = useTalkBots(row);
+  const led = row.lead ? bots.find((one) => one.id === row.lead) : undefined;
+  const leader = led ?? bot;
+  const face = useMemo(() => ({ default: leader.default, name: leader.name, look: leader.look, photo: null }), [leader.default, leader.name, leader.look]);
+  const device = led?.device;
+  const writer = useMemo(() => ({ face, name: leader.name, agent, ...(device ? { device } : {}) }), [face, leader.name, agent, device]);
   // The desktop thread's working line at the foot, from the row as the computer's frames carry it, as the desktop
-  // draws it from its live row: `생각 중` while its agent works, Hide AI's line for the turn once it came (PRD
+  // draws it from its live row: what its agent does now (`bot_turns`), Hide AI's line for the turn once it came (PRD
   // bot-thread-analysis B6, B22). The page's own row is as old as its last read, and a row's state moves without its
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
-  const working = useMemo(() => threadTurnLine(null, row, row.state === "asking", null), [row]);
-  const folds = usePhone((s) => s.foldedQuestions);
+  const turn = usePhone((s) => s.botTurns[thread] ?? null);
+  const working = useMemo(() => (workUnheard(row) ? null : threadTurnLine(turn, row, row.state === "asking", null)), [row, turn]);
+  const askFolds = usePhone((s) => s.askFolds);
+  const approvals = usePhone((s) => s.botApprovals);
+  const approvalsCut = useMemo(() => new Set(pageItems(page).flatMap((item) => (item.kind === "approval" && item.truncated ? [item.id] : []))), [page]);
+  // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
+  const talkOn = usePhone((s) => s.botTalks);
+  const deskRow = useMemo(() => deskRowOf(row), [row]);
+  const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null);
+  const botWords = useBotWords(talkOn, row);
   const actions: DeskChatActions = {
-    questionFold: { item: folds[thread], full: questionFoldsFull(folds, thread), set: (id) => usePhone.setState(foldQuestion(thread, id)) },
+    // A computer before `ask_fold` keeps no fold, so its cards show no `×`.
+    questionFold: askFolds && page.page ? questionFoldOf(thread, page.page, (id, status) => foldAsks([id], status)) : undefined,
     onAsk: (card, text, way) => answerBot(thread, card, text, way === "choice" ? "choice" : "direct"),
+    // The desktop's card with the agent's own options, to a computer that takes the answer; its words cut on the way, it is read whole on the desktop.
+    onApproval: approvals ? (id, option, text) => answerApproval(thread, id, option, text) : undefined,
+    approvalsCut,
     onCopy: copyOnPhone,
     onMention: openMention,
     onMission: (id) => (missions?.some((one) => one.id === id) ? openMission(id) : undefined),
@@ -287,7 +395,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
       const sent = answerLineSent(item.key, view);
       // A refusal of the last resend or 지금 보내기 pressed here is told on the line it was pressed on (review round 2, F6).
       const failure = answerError?.mission === mission.id ? noticeText(t, answerError.notice) : null;
-      return { sent, unreachable: view.unreachable || !connected, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer), onNow: () => void answerMissionNow(mission, item.key), failure };
+      return { sent, unreachable: view.unreachable || away, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer), onNow: () => void answerMissionNow(mission, item.key), failure };
     },
     onAutomation: (id) => (automations?.some((one) => one.id === id) ? openAutomation(id) : undefined),
     // A session the thread started has no row on the phone to open (B40): its start line has no press.
@@ -301,7 +409,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   const held = pageItems(page);
   const earlier = (page.olderMore ?? more) && held.length > 0 ? (
     <span className="flex flex-col items-center gap-xs">
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={page.olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, held[0]!.id)}>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={page.olderReading || away} data-phone-bot-earlier="true" onClick={() => readThread(thread, held[0]!.id)}>
         {t(lasting ? "desk.talk.earlier" : "desk.panel.earlier")}
       </Button>
       {page.olderFailed ? <span className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</span> : null}
@@ -310,7 +418,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} days={lasting} lines={lines} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
+        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} found={found} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
         <div key={one.id} className="px-lg pb-sm">
@@ -324,8 +432,8 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
             const grouped = index > 0 && authorKey(openerOf(queued[index - 1]!)) === authorKey(author);
             return (
               <li key={one.id} data-phone-bot-queued-id={one.id}>
-                <ThreadMessage face={<AuthorFace author={author} />} name={<AuthorName author={author} />} at={null} grouped={grouped} ends={index === queued.length - 1} room={JOINED_ROOM} size="phone">
-                  <DeskUserMessage text={one.text} mentions={[]} queued={{}} />
+                <ThreadMessage face={<AuthorFace author={author} />} name={postName(author, authorMine(author))} at={null} grouped={grouped} ends={index === queued.length - 1} room={JOINED_ROOM} size="phone" mine={authorMine(author)}>
+                  <DeskUserMessage text={one.text} mentions={[]} mine={authorMine(author)} spoken={one.spoken === true} queued={{ ...(one.deliverable && !away ? { onDeliver: () => void deliverFromPhone(thread, one.id) } : {}), delivering: one.delivering === true, asked: waitsForAnswer(items, row), failure: one.failure, size: "touch" }} />
                 </ThreadMessage>
               </li>
             );

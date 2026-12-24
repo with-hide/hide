@@ -2,7 +2,8 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
-import { changeBox, type DeskBox, type QuestionFolds } from "./deskBoxes";
+import { type AnsweredHere, keepAnswered } from "./answeredHere";
+import { changeBox, type DeskBox } from "./deskBoxes";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
 import { create } from "zustand";
@@ -146,12 +147,12 @@ export type AutomationPlace = {
 export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
 
 /**
- * The Overview's five tabs share the selected device and project, except
+ * The Overview's six tabs share the selected device and project, except
  * account usage. Work is the first visit; reopening remembers the last tab.
  */
-export type MainView = "work" | "projects" | "backlog" | "history" | "usage";
+export type MainView = "work" | "prs" | "projects" | "backlog" | "history" | "usage";
 
-export const MAIN_VIEWS: readonly MainView[] = ["work", "projects", "backlog", "history", "usage"];
+export const MAIN_VIEWS: readonly MainView[] = ["work", "prs", "projects", "backlog", "history", "usage"];
 
 /** The panel open beside an Overview tab: a session's record at Home (B16; PRD sidebar-task-lens B17), a backlog item (B31) or a project (B57). */
 export type OverviewPanel =
@@ -174,6 +175,8 @@ export type OverviewPlace = {
   backlogLabels: readonly string[];
   /** The Projects rows stand by disk size (B52). */
   bySize: boolean;
+  /** The Overview PR tab's active chip filter. */
+  prFilter: import("./prWork").OverviewPrFilter;
   /** Folds the operator opened, by key (`more:<project>`, `quiet`). */
   open: readonly string[];
 };
@@ -186,7 +189,7 @@ export type OverviewPlace = {
  */
 export type OverviewReveal = { deviceId: string; paneId: string; sessionId: string };
 
-export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, open: [] };
+export const OVERVIEW_ENTRY: OverviewPlace = { deviceId: null, projectId: null, panel: null, backlogQuery: "", backlogLabels: [], bySize: false, prFilter: "all", open: [] };
 
 /** `folds` with `fold` opened, or closed again when it was open. */
 export function toggledFold(folds: readonly string[], fold: string): string[] {
@@ -325,7 +328,7 @@ export type PendingTrash = {
 /** The checkout an Explorer change names: its root and its device, and `desk` for Desk's Explorer, which changes its session's checkout rather than the one in front (PRD desk-2-ui B35). */
 export type ExplorerTarget = { root: string; device_id?: string; desk?: true };
 
-type UiStore = QuestionFolds & {
+type UiStore = {
   screen: Screen | null;
   /**
    * The paired machine whose own Hide screen this window shows in place of
@@ -354,6 +357,9 @@ type UiStore = QuestionFolds & {
   /** What each Hide Bot box holds, by its key (`deskBoxes.ts`): a bot's conversation's, a thread's, a new thread's not sent yet. */
   deskBoxes: Readonly<Record<string, DeskBox>>;
   setDeskBox: (key: string, change: Partial<DeskBox>) => void;
+  /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere`). */
+  answeredHere: readonly AnsweredHere[];
+  noteAnswered: (answer: AnsweredHere) => void;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
@@ -537,6 +543,12 @@ type UiStore = QuestionFolds & {
   focusWhenListed: string | null;
   /** A Workspace or agent asked for from All projects, an Overview or the Agents list, until it is in front or refused (S6 B2, B21). */
   opening: Opening | null;
+  /**
+   * The pane an open from the sidebar, Ctrl+Tab, a list or a link landed on, until that pane, once it holds the keyboard
+   * among other panes, draws its arrival ring, or the operator presses a key or the pointer first (`PaneArriveRing`);
+   * or the Hide Bot thread a press opened (`threadBox`), which draws it as it stands. `useArrivalRing` takes it.
+   */
+  arrival: { at: string; revision: number } | null;
   watchedRemoval: { deviceId: string; path: string; afterId: number } | null;
   /** True while a Shortcuts row is recording: the window listener then runs no command. */
   recordingShortcut: boolean;
@@ -632,6 +644,8 @@ type UiStore = QuestionFolds & {
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
   setOpening: (opening: Opening | null) => void;
+  /** Marks the pane an open landed on, or the bot thread it opened, as arrived at (`arrival`), or clears it with null. */
+  setArrival: (at: string | null) => void;
   setWatchedRemoval: (removal: { deviceId: string; path: string; afterId: number } | null) => void;
   setRecordingShortcut: (recording: boolean) => void;
   setHint: (hint: NumberedFamily | null) => void;
@@ -666,9 +680,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteScreenView: (remoteScreenView) => set({ remoteScreenView }),
   remoteShowing: {},
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
-  foldedQuestions: {},
   deskBoxes: {},
   setDeskBox: (key, change) => set((state) => ({ deskBoxes: changeBox(state.deskBoxes, key, change) })),
+  answeredHere: [],
+  noteAnswered: (answer) => set((state) => ({ answeredHere: keepAnswered(state.answeredHere, answer) })),
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   botCreate: false,
@@ -769,6 +784,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   watchedTask: null,
   focusWhenListed: null,
   opening: null,
+  arrival: null,
   watchedRemoval: null,
   recordingShortcut: false,
   hint: null,
@@ -880,6 +896,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),
   setOpening: (opening) => set({ opening }),
+  setArrival: (at) => set({ arrival: at === null ? null : { at, revision: (get().arrival?.revision ?? 0) + 1 } }),
   setWatchedRemoval: (watchedRemoval) => set({ watchedRemoval }),
   setRecordingShortcut: (recordingShortcut) => set({ recordingShortcut }),
   setHint: (hint) => {

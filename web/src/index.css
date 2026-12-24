@@ -113,6 +113,24 @@
 }
 
 /*
+ * The words a dictation just put in a message box (`FillWash`, docs/ui-behavior/voice-input.md): the accent at
+ * --opacity-dictated-fill, stronger than a found message's since it marks a few words rather than a whole message
+ * (operator decision 2026-12-18, the approved mockup's 22%), fading out over --motion-quote-found once.
+ */
+@theme inline {
+  --animate-dictated: dictated calc(var(--motion-quote-found) * 1s) ease-out 1;
+}
+@keyframes dictated {
+  0%,
+  40% {
+    background-color: color-mix(in oklab, var(--primary) calc(var(--opacity-dictated-fill) * 100%), transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/*
  * A thread the bot opened while the operator reads or writes (`ThreadLines`): its line slides in under the message it
  * started from over --motion-list-move seconds and lights once (`FoundWash`); the words around it are laid out at once,
  * so nothing the operator is at moves twice. A reduced-motion setting shows it as it is.
@@ -142,6 +160,30 @@
 }
 
 /*
+ * The keyboard pane's ring when the operator arrives at it from the sidebar, Ctrl+Tab, a list or a link while other
+ * panes share the screen (`PaneArriveRing`, operator decision 2026-12-20): drawn at once and faded out over
+ * --motion-pane-arrive seconds, once; at rest the pane wears no ring. A reduced-motion setting draws none.
+ */
+@theme inline {
+  --animate-pane-arrive: pane-arrive calc(var(--motion-pane-arrive) * 1s) ease-in-out 1 both;
+}
+@keyframes pane-arrive {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-pane-arrive {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/*
  * A status mark's one circle (`MarkCircle`, StatusMark, MissionNodeMark): a
  * change of state moves its colour and its fill over --motion-status-change
  * seconds, so a ring filling into a dot or a grey dot turning orange is seen
@@ -157,8 +199,12 @@
   transition-duration: calc(var(--motion-status-change) * 1s);
   transition-timing-function: ease;
 }
+.pane-veil {
+  transition: opacity calc(var(--motion-pane-veil) * 1s) ease;
+}
 @media (prefers-reduced-motion: reduce) {
-  .status-mark-circle {
+  .status-mark-circle,
+  .pane-veil {
     transition: none;
   }
 }
@@ -482,6 +528,16 @@ html[data-view-drag="row-resize"] * {
   --badge-bottom-cut: var(--size-reply-bar-badge-ring);
   --badge-bottom-radius: var(--radius-reply-bar-agent);
 }
+@utility badge-corner-message-automation {
+  --badge-bottom-size: var(--size-agent-mark);
+  --badge-bottom-out: var(--spacing-xs);
+  --badge-bottom-cut: var(--size-reply-bar-badge-ring);
+}
+@utility badge-corner-mark-automation {
+  --badge-bottom-size: var(--size-bot-face-badge-message);
+  --badge-bottom-out: var(--spacing-xxs);
+  --badge-bottom-cut: var(--size-reply-bar-badge-ring);
+}
 @utility badge-corner-message-agent {
   --badge-bottom-size: var(--size-bot-face-badge-message);
   --badge-bottom-out: var(--spacing-xxs);
@@ -685,4 +741,11 @@ html[data-view-drag="row-resize"] * {
   .ask-writing .cm-content > .cm-line:last-child::after {
     animation: none;
   }
+}
+/*
+ * A step's title on a conversation's rail (`RailProgress`, Doop frame dqk_SRhC8M ②): its Markdown takes the title's
+ * colour, the subtle grey or the newest step's text colour, never the editor chrome's own text colour.
+ */
+[data-rail-progress] .cm-editor {
+  color: inherit;
 }

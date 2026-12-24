@@ -54,6 +54,7 @@ A page loaded again this way counts as just seen, so the next check does not clo
 When that load fails, the connection is refused with `Display page failed to load`, the View reports `failed`, and the next connection loads it again; so does a load that fails after the five-second wait.
 A display in a background Workspace whose load the core moved while its page was unloaded keeps the stamp the host last saw, so loading it for an agent fails its route until the operator shows the display once.
 A checkout's file page is loaded again only for a file capability, never for Comment, which drives a page on screen; an outside page leaves no record when it unloads, and loads again for the agent that opened it by the grant hided reads from the core's display and passes beside the file purpose, while its file is awake in this window; an asleep one wakes only when the operator shows it ([Outside pages](file-boundary.md#outside-pages)).
+That load is stamped with its time, as the core stamps an open, so an outside page shown after it stands as the agent left it instead of loading a second time, and a later open loads the file again.
 A web page opened before the app started, which no slot has shown since, is loaded the same way for an agent's connection, at the bounds an off-screen load uses; until then it stays `pending`.
 Each unload is logged as `browser.unloaded {id, reason: idle | cap}` and each load for an agent as `browser.reloaded_for_agent {id}`; neither names the address.
 
@@ -91,7 +92,7 @@ A page the operator opens (a terminal link's URL or HTML file, Open in Browser, 
 A View area's New tab sends no name, since its address field takes the keyboard as it mounts, and neither does a page's own new tab, which leaves the keyboard with the page that asked.
 The host focuses only a visible page in its already-focused candidate window; it never brings a window forward for this command.
 Cycle menu items are immediate command clicks without accelerators, so one physical key cannot also dispatch a menu selection.
-The keyboard area has a strong tab accent and a content boundary outside the native slot; other selected tabs remain readable, with no page blur or recurring capture for focus styling.
+Keyboard ownership follows the depth rule outside [Focus mode](../ui-behavior/areas.md#focus-mode): because the native Chromium view is composited over its DOM slot, when another pane or View area holds the keyboard the View area wears `--pane-veil` across its DOM chrome (the page toolbar above the slot) while the live native page itself stays unfiltered, uncaptured, and square at its bottom corners (no page blur or recurring capture for focus styling); the veiled toolbar and unveiled active pane mark keyboard ownership, and when the native page holds the keyboard its toolbar stays unveiled while terminal panes and other View areas wear `--pane-veil`. In Focus mode, neither the paired pane nor its View areas wear a veil, whichever holds the keyboard.
 
 ## Page keys
 

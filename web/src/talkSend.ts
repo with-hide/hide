@@ -1,21 +1,24 @@
 // What a Hide Bot box sends and where (contract B1, B4, B6): a bot's conversation, a thread, or a new thread started from
-// one of the conversation's messages. The words, the files and the quote leave the box only once the core took them; a
-// refusal keeps them and is said under the box.
+// one of the conversation's messages. The words leave the box as the send is pressed, since the core answers only once the
+// message is saved and what is typed meanwhile is the next one's; the files and the quote leave once the core took them.
+// A refusal gives the words back, keeps the rest and is said under the box.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { refusalText, stageDeskFiles } from "./attachments";
-import { postHead } from "./components/desk/post-menu";
-import type { DeskAgentId, DeskMention } from "./desk";
+import { answeredElsewhere, withQuote } from "./components/desk/post-menu";
+import type { DeskAgentId } from "./desk";
 import { botBox, EMPTY_BOX, givenBack, isStartBox, startBox, threadBox, type DeskBox, type DeskDraft, type DeskSend, type ThreadStart } from "./deskBoxes";
 import { dropTrayFiles, keepSent, moveTray, outgoing, trayFiles, type ComposerTray } from "./deskComposer";
 import { deskSendRefusal } from "./deskBox";
-import { quotedText } from "./deskQuote";
+import { botTalkOn } from "./botTalk";
+import { answeredThread } from "./deskQuote";
 import { sentStart } from "./deskRoom";
 import { callDeskThreads, keptOnRefusal, type AskWay, type CallAnswer } from "./deskThreadCall";
 import { useInterfaceTranslation } from "./i18n/client";
 import { sameParts, takenParts } from "./sentParts";
 import { STAGE_LOST } from "./resendKey";
 import type { DeskAttachment } from "./snapshot";
+import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
 /** Where a box's words go: bot `bot`'s conversation, thread `thread`, or a new thread of that bot from message `start`. */
@@ -33,8 +36,13 @@ export function targetBox(target: TalkTarget): string {
   }
 }
 
-/** How a send differs from ↵: `apart` goes straight into a new thread (⌘↵ in the conversation's box, B4), `agent` goes on with another agent where the conversation's or the thread's own is blocked (Q-5). */
-export type SendWay = { apart?: boolean; agent?: DeskAgentId };
+/**
+ * How a send differs from ↵: `apart` goes straight into a new thread (⌘↵ in the conversation's box, B4), `agent` goes on
+ * with another agent where the conversation's or the thread's own is blocked (Q-5), `spoken` is talk mode's turn: its
+ * words alone, none of the box's files, quote or kept files, marked spoken where the core keeps the mark
+ * (`desk.spoken_posts`; an older core would refuse the field, so there it goes unmarked).
+ */
+export type SendWay = { apart?: boolean; agent?: DeskAgentId; spoken?: boolean };
 
 const boxNow = (key: string) => useUiStore.getState().deskBoxes[key] ?? EMPTY_BOX;
 const NO_KEPT: readonly DeskAttachment[] = [];
@@ -53,8 +61,18 @@ function stage(files: Picked) {
 function retry(sent: DeskSend, draft: DeskDraft, quote: DeskBox["quote"], ids: string[], paths: string[], way: SendWay) {
   const { call } = sent;
   return sameParts(sent, draft, ids) && sent.quote === quote && call.continue_with === way.agent
-    && (call.start === "new") === !!way.apart && (call.kept?.length ?? 0) === paths.length
-    && paths.every((path, index) => path === call.kept?.[index]);
+    && (call.start === "new") === (!!way.apart || (call.to?.length ?? 0) > 0) && (call.kept?.length ?? 0) === paths.length
+    && paths.every((path, index) => path === call.kept?.[index]) && (call.spoken === true) === marksSpoken(way);
+}
+
+/** Whether a send marks its words spoken: a talk turn, to a core that keeps the mark. */
+function marksSpoken(way: SendWay): boolean {
+  return way.spoken === true && useShellStore.getState().desk?.spoken_posts === true;
+}
+
+/** The words a refused press took, before what was typed since; as they were with nothing typed, so the same press again is known (`retry`). */
+function handedBack(now: DeskDraft, sent: DeskDraft): DeskDraft {
+  return now.text.trim() === "" ? sent : givenBack(now, sent, "before");
 }
 
 /** A thread may already have a reply in this window when its start is acknowledged. */
@@ -67,11 +85,13 @@ function joinReply(there: DeskBox, left: DeskBox): DeskBox {
   };
 }
 
-export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarget; tray: ComposerTray; /** The agent's name, for a refusal's words. */ agent: string | null; onSent: (way: SendWay) => void }) {
+export function useTalkSend({ target, tray, agent, last = null, onSent }: { target: TalkTarget; /** The newest item its conversation holds, which an answer sent elsewhere from it stands after. */ last?: number | null; tray: ComposerTray; /** The agent's name, for a refusal's words. */ agent: string | null; onSent: (way: SendWay) => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const [notice, setNotice] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const key = targetBox(target);
+  const lastItem = useRef(last);
+  lastItem.current = last;
   const thread = target.kind === "start" ? null : target.thread;
   const set = useUiStore.getState().setDeskBox;
   const sending = useUiStore((s) => s.deskBoxes[key]?.pending?.waiting ?? false) || resending;
@@ -83,6 +103,7 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
   useEffect(() => () => {
     if (!isStartBox(key)) return;
     const now = boxNow(key);
+    if (now.pending?.took) return;
     if (!now.draft.text.trim() && !now.quote && !now.kept.length && !trayFiles(key).length) set(key, { ...EMPTY_BOX, next: now.next });
   }, [key, set]);
 
@@ -97,6 +118,7 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       const held = back.filter((_, index) => taken.files.includes(sent.files[index]!));
       if (held.length) dropTrayFiles(key, taken.files);
       set(key, {
+        ...(now.pending.took ? { draft: handedBack(now.draft, sent.draft), caret: null } : {}),
         pending: uncertain ? { sent, waiting: false } : null,
         refusal: uncertain ? "uncertain" : answer.code,
         kept: held.length ? [...now.kept, ...held] : now.kept,
@@ -120,15 +142,19 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       moveTray(key, to);
       useUiStore.getState().setDeskRoom((room) => sentStart(room, target.start, answer.value.thread));
     } else set(key, left);
+    if (sent.quote && call.thread !== undefined && call.thread === answeredThread(sent.quote)) useUiStore.getState().noteAnswered({ box: key, thread: call.thread, text: answeredElsewhere(sent.quote, t, outgoing(sent.draft).text), mentions: call.mentions, after: lastItem.current });
     onSent({ apart: call.start === "new", agent: call.continue_with });
   };
 
-  const deliver = async (sent: DeskSend, files: Picked, retrying: boolean) => {
+  /** Whether the core took it. */
+  const deliver = async (sent: DeskSend, files: Picked, retrying: boolean): Promise<boolean> => {
     const { call } = sent;
     setNotice(null);
-    set(key, { pending: { sent, waiting: true }, refusal: null });
+    // Talk mode's turn and a pressed example are no words of the box.
+    const took = boxNow(key).draft === sent.draft;
+    set(key, { ...(took ? { draft: EMPTY_BOX.draft, caret: null } : {}), pending: { sent, waiting: true, took }, refusal: null });
     let answer = await callDeskThreads({ send: call });
-    if (boxNow(key).pending?.sent !== sent) return;
+    if (boxNow(key).pending?.sent !== sent) return false;
     // A restart lost the stages. Upload the exact picks of the press once, never the tray as edited meanwhile.
     if (!answer.ok && answer.code === STAGE_LOST && sent.files.length) {
       const originals = sent.files.flatMap((id) => files.filter((file) => file.id === id));
@@ -140,19 +166,26 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     }
     // Failure to dispatch a retry tells us nothing about the earlier press.
     settle(sent, answer, !answer.ok && (answer.code === "socket_closed" || (retrying && answer.code === "not_connected")));
+    return answer.ok;
   };
 
-  const send = async (words: DeskDraft = boxNow(key).draft, way: SendWay = {}) => {
+  /** Sends `words` the way `way` says; whether the core took them (false for a send that did not go). */
+  const send = async (words: DeskDraft = boxNow(key).draft, asked: SendWay = {}): Promise<boolean> => {
     const now = boxNow(key);
-    if (now.pending?.waiting || resending) return;
-    const files = tray.outgoing();
-    if (!files) return;
+    // An answer to another thread's question goes there whichever key sent it, on that thread's own agent.
+    const answers = asked.spoken ? null : answeredThread(now.quote);
+    const way = answers === null ? asked : {};
+    if (now.pending?.waiting || resending) return false;
+    // A spoken turn is its words alone: the box's files, quote and kept files stay for the person's own send.
+    const files = way.spoken ? [] : tray.outgoing();
+    if (!files) return false;
     const out = outgoing(words);
-    const said = out.text !== "" || files.length > 0 || now.kept.length > 0;
-    if (!said && !way.agent) return;
-    const quote = said ? now.quote : null;
+    const kept = way.spoken ? [] : now.kept;
+    const said = out.text !== "" || files.length > 0 || kept.length > 0;
+    if (!said && !way.agent) return false;
+    const quote = said && !way.spoken ? now.quote : null;
     const ids = files.map((file) => file.id);
-    const paths = now.kept.map((file) => file.path);
+    const paths = kept.map((file) => file.path);
     const previous = now.pending?.sent;
     if (previous && retry(previous, words, quote, ids, paths, way)) return deliver(previous, files, true);
     if (previous && target.kind === "start") {
@@ -162,24 +195,46 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       setNotice(null);
       set(key, { pending: { sent: previous, waiting: true }, refusal: null });
       const receipt = await callDeskThreads({ send: { bot, start, intent, text: "", mentions: [] } });
-      if (boxNow(key).pending?.sent !== previous) return;
-      if (receipt.ok || receipt.code !== "message_size") return settle(previous, receipt, true);
+      if (boxNow(key).pending?.sent !== previous) return false;
+      if (receipt.ok || receipt.code !== "message_size") {
+        settle(previous, receipt, true);
+        return receipt.ok;
+      }
       set(key, { pending: null });
     }
 
     const staged = files.length ? stage(files) : null;
-    if (staged && "refused" in staged) return setNotice(refusalText(staged.refused, t));
-    const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
-    const place = target.kind === "thread" ? { thread: target.thread }
+    if (staged && "refused" in staged) {
+      setNotice(refusalText(staged.refused, t));
+      return false;
+    }
+    const text = quote ? withQuote(quote, t, i18n.language, out.text) : out.text;
+    // The bots picked with `@`, by id, only to a core that takes them (PRD bot-to-bot-talk 3); an older one would refuse the field.
+    const to = out.to.length > 0 && botTalkOn(useShellStore.getState().desk) ? out.to : [];
+    // In a room, a message calling another bot opens a new thread under it that bot leads, as ⌘↵ opens one.
+    const place = answers !== null ? { thread: answers }
+      : target.kind === "thread" ? { thread: target.thread }
       : target.kind === "start" ? { bot: target.bot, start: target.start }
-      : way.apart ? { bot: target.bot, start: "new" as const }
+      : way.apart || to.length > 0 ? { bot: target.bot, start: "new" as const }
       : { bot: target.bot, source: "conversation" as const };
     const call = {
       ...place, intent: crypto.randomUUID(), text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })),
       ...(staged ? { stages: staged.stages } : {}), ...(paths.length ? { kept: paths } : {}),
       ...(way.agent ? { continue_with: way.agent } : {}),
+      ...(marksSpoken(way) ? { spoken: true } : {}),
+      ...(to.length > 0 ? { to } : {}),
+      // The card its words answer, so of several standing over the box they answer this one alone.
+      ...(quote?.card !== undefined ? { ask: quote.card, way: "direct" as const } : {}),
     };
     return deliver({ draft: words, quote, files: ids, call }, files, false);
+  };
+  /**
+   * Talk mode's turn (docs/ui-behavior/voice-input.md, Talk mode): its words alone, marked spoken; `later` while the
+   * box's last send is still on its way, which talk holds and offers again.
+   */
+  const talk = async (text: string): Promise<"taken" | "refused" | "later"> => {
+    if (boxNow(key).pending?.waiting || resending) return "later";
+    return (await send({ text, mentions: [] }, { spoken: true })) ? "taken" : "refused";
   };
   /**
    * `다른 에이전트로 이어 가기` (contract, Q-5): agent `next` goes on with what the box holds and what waits (`waiting`). With
@@ -194,12 +249,12 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     }
     void send(undefined, { agent: next });
   };
-  /** `다시 시도`: the thread's message `id` again, its files going with it, a refusal said under the box (B34). */
-  const again = (message: { id: number; text: string; mentions: readonly DeskMention[] }) => {
+  /** `다시 시도`: the core picks the last message and sends it again, or goes on where it was answered (`Runtime::desk_thread_retry`), a refusal said under the box (B34). */
+  const again = () => {
     if (thread === null || sending) return;
     setNotice(null);
     setResending(true);
-    void sendAgain(thread, message).then((code) => {
+    void retryThread(thread).then((code) => {
       setResending(false);
       if (code !== null) setNotice(deskSendRefusal(code, agent, t));
     });
@@ -220,23 +275,13 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
   /** The kept files as the box's tiles draw them, each with its ✕. */
   const keptTiles = kept.map((file) => ({ name: file.name, path: file.path, size: file.bytes, onRemove: () => set(key, { kept: boxNow(key).kept.filter((one) => one.path !== file.path) }) }));
   const refused = refusal === "uncertain" ? t("desk.queue.failure.uncertain") : refusal ? deskSendRefusal(refusal, agent, t) : null;
-  return { send, goOn, again, answer, notice: notice ?? refused, sending, kept: keptTiles };
+  return { send, talk, goOn, again, answer, notice: notice ?? refused, sending, kept: keptTiles };
 }
 
-/** A thread's message sent again as it was; the refusal's code, or null once taken. */
-function sendAgain(thread: number, message: { id: number; text: string; mentions: readonly DeskMention[] }): Promise<string | null> {
-  return callDeskThreads({ send: { thread, text: message.text, mentions: message.mentions.map(({ kind, id, name }) => ({ kind, id, name })), again: message.id } }).then((answer) => (answer.ok ? null : answer.code));
-}
-
-/**
- * `다시 시도` on a thread's line (contract B14), where its messages are not at hand: the last message the operator sent it,
- * or its first, is read and sent again in place. The refusal's code, or null once taken.
- */
+/** `다시 시도` on a thread's line or its notice (contract B14): the core sends its last message again as whoever wrote it. The refusal's code, or null once taken. */
 export async function retryThread(thread: number): Promise<string | null> {
-  const page = await callDeskThreads({ read: { thread } });
-  if (!page.ok) return page.code;
-  const last = [...page.value.items].reverse().find((item) => item.kind === "user");
-  return sendAgain(thread, last?.kind === "user" ? last : { id: page.value.head.item, text: page.value.head.text, mentions: page.value.head.mentions });
+  const answer = await callDeskThreads({ retry: { thread } });
+  return answer.ok ? null : answer.code;
 }
 
 /**

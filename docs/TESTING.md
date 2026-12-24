@@ -14,15 +14,15 @@ The headings after the table keep every section name and anchor this file had, s
 
 | Piece | Code |
 | --- | --- |
-| [Choosing a test, waiting and ordering, reviewing a test](testing/strategy.md) | `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json` |
+| [Choosing a test, waiting and ordering, reviewing a test](testing/strategy.md) | `contracts/`, `hide-core/src/runtime/tests/`, `hided/tests/it/`, `hide-platform/tests/it/`, `web/e2e/wait.ts`, `web/src/mobile/testPage.ts`, `web/e2e/unit-runner.ts`, `scripts/check-timed-waits.py`, `scripts/timed-waits-baseline.json` |
 | [Fixtures for tests](testing/fixtures.md) | `web/e2e/platform-fixture.ts`, `web/e2e/engine-fixture.ts`, `web/e2e/hided-fixture.ts`, `web/e2e/global-setup.ts`, `web/e2e/shims/`, `desktop/e2e/fixture.ts`, `desktop/e2e/native-teardown.ts` |
 | [Playwright e2e tests](testing/playwright-e2e.md) | `web/e2e/`, `web/playwright.config.ts`, `web/e2e/daemon-actions.ts`, `web/e2e/hided-control.mjs`, `desktop/e2e/`, `desktop/playwright.config.ts` |
-| [Rust tests](testing/rust-tests.md) | `.config/nextest.toml`, `hide-core/src/test_tables.rs`, `hide-platform/tests/it/`, `hide-session/tests/it/`, `hide-ai/src/router.rs`, `scripts/release-gate.sh`, `scripts/release_state/`, `scripts/check-agent-screen-rules.py` |
+| [Rust tests](testing/rust-tests.md) | `.config/nextest.toml`, `hide-core/src/test_tables.rs`, `hide-core/src/delivery/worker/random_order_tests.rs`, `hide-platform/tests/it/`, `hide-session/tests/it/`, `hide-ai/src/router.rs`, `scripts/release-gate.sh`, `scripts/release_state/`, `scripts/check-agent-screen-rules.py` |
 | [Mobile relay protocol gate](testing/relay-protocol.md) | `hide-relay-protocol/`, `hide-relay/`, `scripts/check-relay-protocol.sh` |
 | [Pull request lanes and the checks behind them](testing/lanes.md) | `scripts/ci-plan.py`, `scripts/tests/test_ci_plan.py`, `.github/workflows/`, `hide-host/src/gh.rs`, `hide-host/src/glab.rs`, `hide-ai/tests/it/omp_sdk.rs`, `site/` |
 | [Runners by system and the shards of each lane](testing/runners-and-shards.md) | `scripts/ci-plan.py`, `.github/workflows/rust.yml`, `scripts/prepare-ignored-tests.sh`, `scripts/tests/test_e2e_shard.py`, `desktop/playwright.config.ts`, `hided/tests/it/wsl_device.rs`, `hide-vt/build.rs` |
 | [The pane holder and holder restart lanes](testing/holder-lanes.md) | `hide-holder/tests/it/`, `hide-holder/tests/xterm/`, `.github/workflows/holder-restart.yml`, `scripts/holder-restart-check.py`, `scripts/fetch-conpty.py`, `scripts/install-agent-clis.py` |
-| [Flaky tests, the repeat lane and nightly failures](testing/flaky.md) | `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/e2e/repeat-budget-caps.json`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts` |
+| [Flaky tests, the repeat lane and nightly failures](testing/flaky.md) | `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts` |
 
 ## Choose what to test and where
 

@@ -67,6 +67,12 @@ pub const CONPTY_SOURCE: &str = "holder-conpty";
 /// The lock file in the root.
 const LOCK: &str = ".lock";
 
+/// Serializes cold version-folder creation (binary copy + macOS signing
+/// identity check) without blocking already-prepared starts or conflicting
+/// with [`LOCK`]'s shared/exclusive `prepare`/`prune` contract. Always
+/// acquired only while holding [`LOCK`] shared; [`prune`] never takes it.
+const MAKE_LOCK: &str = ".make.lock";
+
 /// How long a prepare waits for a prune, and a prune for the prepares.
 const LOCK_WAIT: Duration = Duration::from_secs(30);
 
@@ -273,7 +279,18 @@ pub fn prepare(
     let made = if is_finished(&dir, &name) {
         None
     } else {
-        make(&root, &dir, &name, source)?
+        let _making = lock_at(&root, MAKE_LOCK, Mode::Exclusive)?.ok_or_else(|| {
+            format!(
+                "another start held {}'s build lock for {} s",
+                root.display(),
+                LOCK_WAIT.as_secs()
+            )
+        })?;
+        if is_finished(&dir, &name) {
+            None
+        } else {
+            make(&root, &dir, &name, source)?
+        }
     };
     let program = dir.join(program_name());
     Ok(Reservation {
@@ -296,6 +313,8 @@ pub fn is_finished(dir: &Path, name: &str) -> bool {
 /// Makes the folder; answers what the system said of its holder when the
 /// source names an app.
 fn make(root: &Path, dir: &Path, name: &str, source: &Source) -> Result<Option<Given>, String> {
+    #[cfg(test)]
+    tests::note_make(root);
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let staging = root.join(format!(
         ".staging-{name}-{}-{}",
@@ -349,7 +368,11 @@ fn copy(source: &Source, staging: &Path, name: &str) -> io::Result<Option<Given>
 /// Locks the root's lock file in `mode`, waiting up to [`LOCK_WAIT`];
 /// `None` when the other side held it all that time.
 fn lock(root: &Path, mode: Mode) -> Result<Option<Lock>, String> {
-    let path = root.join(LOCK);
+    lock_at(root, LOCK, mode)
+}
+
+fn lock_at(root: &Path, name: &str, mode: Mode) -> Result<Option<Lock>, String> {
+    let path = root.join(name);
     let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -411,7 +434,7 @@ pub fn prune(home: &Path, keep: &[&str]) -> Pruned {
     let mut remaining = 0;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == LOCK || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        if name == LOCK || name == MAKE_LOCK || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         if keep.contains(&name.as_str()) {
@@ -504,5 +527,71 @@ fn used(dir: &Path) -> io::Result<bool> {
             Err(error) => return Err(error),
         };
         hide_platform::process::running(&file).map(|running| !running.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::{Barrier, OnceLock};
+
+    fn makes() -> &'static Mutex<HashMap<PathBuf, usize>> {
+        static MAKES: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+        MAKES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    pub(super) fn note_make(root: &Path) {
+        *makes()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(root.to_path_buf())
+            .or_default() += 1;
+    }
+
+    /// with-hide/hide#4197: 8 concurrent cold `holders::prepare` calls for the
+    /// same build must serialize folder creation so `make()` runs once instead
+    /// of 8 concurrent copies and signing checks.
+    #[test]
+    fn concurrent_cold_prepares_run_make_once_and_leave_no_staging() {
+        let home = tempfile::tempdir().unwrap();
+        let program = home.path().join("source-holder");
+        fs::write(&program, b"fake-holder-binary").unwrap();
+        let source = Source {
+            program,
+            conpty: None,
+            identity: None,
+        };
+        let names = VersionNames::default();
+        let barrier = Barrier::new(8);
+        let root = layout::holders_root(home.path());
+
+        let dirs: Vec<PathBuf> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        let reservation = prepare(home.path(), 1, &source, &names).unwrap();
+                        assert!(reservation.program.is_file());
+                        reservation.dir.clone()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+
+        let made_count = makes()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&root)
+            .unwrap_or(0);
+        assert_eq!(made_count, 1, "expected exactly one cold make()");
+        assert!(dirs.iter().all(|dir| dir == &dirs[0]));
+        let staging: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".staging-"))
+            .collect();
+        assert!(staging.is_empty(), "leftover staging folders: {staging:?}");
     }
 }

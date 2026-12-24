@@ -24,6 +24,11 @@ export function threadStateWord(state: DeskThreadState, wait: number | null, t: 
   return t(THREAD_STATE[state].word, { place: wait });
 }
 
+/** A thread's row as a list names it, `#n` and its title; a bot's lasting conversation has no number for people, so its row is the bot's name alone. */
+export function threadRowName(row: Pick<DeskThreadRow, "number" | "title" | "source">): string {
+  return row.source === "conversation" ? row.title : `#${row.number} ${row.title}`;
+}
+
 /** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' lasting and source conversations, or a page it loaded. */
 export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows" | "sources" | "bots"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
   if (!section) return older.find((row) => row.number === number) ?? null;
@@ -31,16 +36,21 @@ export function threadRow(number: number, section: Pick<DeskThreadsSection, "row
   return section.rows.find(has) ?? section.live_rows.find(has) ?? section.sources?.find(has) ?? section.bots?.find((one) => one.conversation?.number === number)?.conversation ?? older.find(has) ?? null;
 }
 
-/** Bot `bot`'s source conversation from `source` (mission-156): the one thread its small window's questions join; null before the first. */
+/** Bot `bot`'s source conversation from `source` (mission-156), of Hide & Peek's many the one that moved last; null before the first. */
 export function sourceRow(section: Pick<DeskThreadsSection, "sources"> | null, bot: string, source: DeskThreadSource): DeskThreadRow | null {
-  return section?.sources?.find((row) => rowBot(row) === bot && row.source === source) ?? null;
+  return sourceRows(section, bot, source)[0] ?? null;
+}
+
+/** Bot `bot`'s source conversations from `source`, the one that moved last first: Hide & Peek's many, every other place's one. */
+export function sourceRows(section: Pick<DeskThreadsSection, "sources"> | null, bot: string, source: DeskThreadSource): DeskThreadRow[] {
+  return (section?.sources ?? []).filter((row) => rowBot(row) === bot && row.source === source).sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms);
 }
 
 /**
  * What a thread at work does now, which its row in 작업 중 draws no line for and its hover says (operator decision
  * 2026-12-11): its agent thinks, or the sessions it started work (`running`), the state's own word from a core before it.
  */
-export function threadWorkWords(row: Pick<DeskThreadRow, "state" | "running">, t: TFunction<"translation">): string {
+export function threadWorkWords(row: Pick<DeskThreadRow, "state"> & Partial<Pick<DeskThreadRow, "running">>, t: TFunction<"translation">): string {
   if (row.state === "thinking") return t("desk.threadState.thinking");
   return row.running ? t("deskBots.row.sessionsWorking", { count: row.running }) : t("desk.threadState.working");
 }

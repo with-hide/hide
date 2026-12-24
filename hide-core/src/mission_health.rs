@@ -20,6 +20,8 @@ use crate::missions::{
 use crate::model::{
     CiEnd, GithubProjectSnapshot, MergeState, PullRequestBadge, PullRequestSnapshot, ReviewDecision,
 };
+#[cfg(test)]
+use schemars::JsonSchema;
 
 /// A node's worker as its registration stands (`coordination::life`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -516,7 +518,20 @@ fn still_holds(
             fact.worker != Some(WorkerLife::Running)
                 && worker_waits(node, facts.pulls.of(node)) != Some(true)
         }
-        AttentionReason::MergedUnproven => !fact.unmet.is_empty(),
+        // A follow-up pull request the node holds open answers the merge:
+        // the line it left is being worked, and that pull request's own
+        // merge is judged on its own.
+        AttentionReason::MergedUnproven => {
+            !fact.unmet.is_empty()
+                && facts
+                    .pulls
+                    .of(node)
+                    .and_then(|pulls| live_pulls(node, pulls))
+                    .is_none_or(|live| {
+                        live.iter()
+                            .all(|pull| pull.badge == PullRequestBadge::Merged)
+                    })
+        }
         AttentionReason::PrClosed => match facts.pulls.of(node) {
             // A pull request of the node's, or the outside one it follows,
             // open or merged again settles it.
@@ -1143,6 +1158,7 @@ pub(crate) struct SafetyNet {
 /// stopped worker, a failed outside node). The card's row words this typed
 /// fact in the operator's language.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(untagged)]
 pub enum HeldReason {
     Raise(crate::missions::AttentionReason),
@@ -1151,7 +1167,9 @@ pub enum HeldReason {
 
 /// A standing cell that is not a raise, as the card names it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "MissionHeldCellReason"))]
 pub enum CellReason {
     /// The node stopped at its review round limit and waits on its
     /// Conductor's choice (`NodeState::round_hold`).
@@ -1553,6 +1571,49 @@ mod tests {
         );
         assert!(m.nodes[0].note_handled(cause_key(AttentionReason::MergedUnproven, Some(7), None)));
         assert!(evaluate(&m, &facts(Some(&pulls), vec![unmet])).is_empty());
+    }
+
+    /// mission-177: a merge raised for a line left is answered by the
+    /// follow-up pull request the node holds open, so the raise goes and the
+    /// safety net calls no one; that pull request merged with a line still
+    /// unmet is a raise of its own.
+    #[test]
+    fn an_open_follow_up_settles_a_merge_raised_for_its_line() {
+        let mut m = running(&["a"]);
+        m.nodes[0].prs = vec![7];
+        m.nodes[0].attention = Some(attention(AttentionReason::MergedUnproven, Some(7)));
+        assert!(m.nodes[0].note_handled(cause_key(AttentionReason::MergedUnproven, Some(7), None)));
+        let unmet = || NodeFacts {
+            worker: Some(WorkerLife::Running),
+            unmet: vec!["verify".into()],
+            ..Default::default()
+        };
+        let seven = || pull(7, "feat/a", PullRequestBadge::Merged);
+        let merged = listed(vec![seven()]);
+        assert!(evaluate(&m, &facts(Some(&merged), vec![unmet()])).is_empty());
+
+        m.nodes[0].prs = vec![7, 8];
+        let open = listed(vec![seven(), pull(8, "fix/a", PullRequestBadge::Open)]);
+        assert_eq!(
+            evaluate(&m, &facts(Some(&open), vec![unmet()])),
+            [Act::Clear { node: 0 }]
+        );
+        assert!(
+            evaluate(&m, &facts(None, vec![unmet()])).is_empty(),
+            "a stale answer settles nothing"
+        );
+
+        m.nodes[0].attention = None;
+        let both = listed(vec![seven(), pull(8, "fix/a", PullRequestBadge::Merged)]);
+        assert_eq!(
+            evaluate(&m, &facts(Some(&both), vec![unmet()])),
+            [Act::Raise {
+                node: 0,
+                reason: AttentionReason::MergedUnproven,
+                pr: Some(8),
+                agent: None,
+            }]
+        );
     }
 
     /// PRD mission-human-gate D-10, D-24: a merged node whose gate alone is

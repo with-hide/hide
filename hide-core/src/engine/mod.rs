@@ -205,6 +205,12 @@ pub(crate) trait Engine: Send + Sync {
     /// core: what an engine that starts and reads agents itself starts,
     /// recognizes and reads them by.
     fn set_agent_definitions(&self, _catalog: Arc<hide_agent_adapter::definition::Catalog>) {}
+    /// What this engine's machine's install kit answered about its Codex CLI's
+    /// shared daemon (`CodexDaemon`). Called off the runtime lock whenever the
+    /// kit worker answers or the engine attaches; must return without blocking
+    /// the kit worker, handing any restored Codex panes waiting on this answer
+    /// to an engine restore thread.
+    fn set_codex_daemon(&self, _daemon: crate::codex_launch::CodexDaemon) {}
     /// The program a start of the `kind` agent types: its definition's first
     /// executable, as this engine reads the definitions now, which is also
     /// what the pane's node is asked how it starts (`start_prompt::program_of`).
@@ -402,6 +408,15 @@ pub(crate) trait Engine: Send + Sync {
     /// id.
     fn split_replacement(&self, wait: Wait, pane: &str, cwd: &str, env: Env) -> Answer<String>;
     fn close_pane(&self, wait: Wait, pane: &str) -> Answer<()>;
+    /// Retries starting the holder for a pane whose restore or initial start
+    /// failed: settles any stale record, clears the failure, starts a fresh
+    /// holder in its saved folder, and resumes its saved agent session if any.
+    fn retry_failed_pane(&self, _wait: Wait, pane: &str) -> Answer<()> {
+        Err(EngineError::Refused {
+            code: "retry_unsupported".to_owned(),
+            message: format!("pane {pane} cannot be retried on this engine"),
+        })
+    }
     fn focus_pane(&self, wait: Wait, pane: &str) -> Answer<()>;
     /// Names a pane; `None` clears its name.
     fn rename_pane(&self, wait: Wait, pane: &str, label: Option<&str>) -> Answer<()>;
@@ -778,12 +793,11 @@ impl EngineHandle {
         // with the engine resumes its agents with them (PRD
         // engine-bundle-4-herdr-removal D-24). This machine's panes are keyed
         // by their own ids there, as the engine's are.
-        let launches = crate::persistence::load(&state_dir.join(crate::node_migration::CORE_STATE))
-            .0
-            .pane_launches
-            .into_iter()
-            .filter(|(pane, _)| !crate::address::is_device_scoped(pane))
-            .collect();
+        let launches =
+            crate::persistence::pane_launches(&state_dir.join(crate::node_migration::CORE_STATE))
+                .into_iter()
+                .filter(|(pane, _)| !crate::address::is_device_scoped(pane))
+                .collect();
         let engine = own::OwnEngine::open(
             own::link_panes(Arc::clone(&node)),
             own::Place {

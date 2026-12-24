@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
@@ -14,6 +12,9 @@ import { notice } from "../test/notices";
 import type { PhoneMission, PhoneMissionNode } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
 import { MISSION_ATTENTION_REASONS, type AgentRow, type MissionNodePr, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
+import type { MissionBlocked, MissionEventKind, MissionFixReason, MissionHideAction, MissionLandingAction, MissionLettersHeldFor, MissionMergeBy, MissionMergeStep, MissionNodeKind, MissionNodeStatus, MissionOperatorAction, MissionScope, MissionStatus, MissionStrength, MissionWarningKind } from "./snapshot";
+import { wireWords } from "../test/wireWords";
+import { blankMission, blankMissionNode } from "./blankRows";
 
 /** The core's notice list holding the missions `ids` ask of the operator: whether a mission stands in 내 차례 is the list's (mission-135). */
 function held(...ids: string[]): Pick<Notices, "items"> {
@@ -25,46 +26,45 @@ function held(...ids: string[]): Pick<Notices, "items"> {
 // so these pin how it is found, counted and worded.
 
 const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
-const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8"));
 
 function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
-  return { key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null }] : []) };
+  return { ...blankMissionNode(), key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: extra.pr_url ?? null, repo: "", reference: null }] : []) };
 }
 
 function mission(id: string, extra: Partial<Mission> = {}): Mission {
-  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { ...blankMission(), id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 const rest = (items: Mission[]) => ({ missions: { items } }) as unknown as SnapshotRest;
 
 describe("the wire values", () => {
   it("words every node status, kind, block, scope and verification strength the core sends", () => {
-    for (const status of contract.mission_node_status) expect(english).toHaveProperty(`mission.status.${status}`);
-    for (const kind of contract.mission_node_kind) expect(english).toHaveProperty(kindWord(kind));
-    for (const blocked of contract.mission_blocked) expect(nodeLine(node("n", { blocked }), t)).toMatch(/^Waiting · earlier node/);
-    for (const scope of contract.mission_scope) expect(english).toHaveProperty(`mission.scope.${scope}`);
-    expect(STRENGTHS).toEqual(contract.mission_strength);
-    for (const strength of contract.mission_strength) expect(english).toHaveProperty(`mission.strength.${strength}`);
-    for (const status of contract.mission_status) expect(chipWords(mission("m", { status })).key).toMatch(/^mission\.chip/);
-    for (const kind of contract.mission_warning_kind) expect(english).toHaveProperty(`mission.warning.${kind}.short`);
+    for (const status of wireWords<MissionNodeStatus>("MissionNodeStatus")) expect(english).toHaveProperty(`mission.status.${status}`);
+    for (const kind of wireWords<MissionNodeKind>("MissionNodeKind")) expect(english).toHaveProperty(kindWord(kind));
+    for (const blocked of wireWords<MissionBlocked>("MissionBlocked")) expect(nodeLine(node("n", { blocked }), t)).toMatch(/^Waiting · earlier node/);
+    for (const scope of wireWords<MissionScope>("MissionScope")) expect(english).toHaveProperty(`mission.scope.${scope}`);
+    expect([...STRENGTHS].sort()).toEqual(wireWords("MissionStrength").sort());
+    for (const strength of wireWords<MissionStrength>("MissionStrength")) expect(english).toHaveProperty(`mission.strength.${strength}`);
+    for (const status of wireWords<MissionStatus>("MissionStatus")) expect(chipWords(mission("m", { status })).key).toMatch(/^mission\.chip/);
+    for (const kind of wireWords<MissionWarningKind>("MissionWarningKind")) expect(english).toHaveProperty(`mission.warning.${kind}.short`);
     // Who merges and where that stands (PRD mission-destination D-45): only `due` is the operator's turn.
-    for (const by of contract.mission_merge_by) expect(["operator", "conductor"]).toContain(by);
-    for (const state of contract.mission_merge_step) {
-      const n = node("n", { status: "done", pr: 1, landing: { state: "left", action: "merge" }, merge: { by: "operator", why: "w", state } });
+    for (const by of wireWords<MissionMergeBy>("MissionMergeBy")) expect(["operator", "conductor"]).toContain(by);
+    for (const state of wireWords<MissionMergeStep>("MissionMergeStep")) {
+      const n = node("n", { status: "done", pr: 1, landing: { state: "left", action: "merge" }, merge: { by: "operator", why: "w", state, prs: [], pulls: [] } });
       expect(turnItems(mission("m", { nodes: [n], landing_order: ["n"] }), () => null).length).toBe(state === "due" ? 1 : 0);
     }
-    for (const action of contract.mission_landing_action) {
+    for (const action of wireWords<MissionLandingAction>("MissionLandingAction")) {
       expect(english).toHaveProperty(`mission.landing.${action}`);
       expect(landingLeft(node("n", { status: "done", landing: { state: "left", action } }))).toBe(action);
     }
     // Every landing state and proof the core writes reads as what it says: only `left` tags the card, only `landed` is in main.
-    for (const state of contract.mission_landing_state as MissionLanding["state"][]) {
+    for (const state of wireWords<MissionLanding["state"]>("MissionLanding", "state")) {
       const landing: MissionLanding = state === "landed" ? { state, proof: { by: "merged" } } : { state, action: "merge" };
       const n = node("n", { status: "done", pr: 1, landing });
       expect([nodeLanded(n), landingLeft(n)]).toEqual([state === "landed", state === "left" ? "merge" : null]);
     }
     const proofs: Record<string, { by: "merged" } | { by: "in_main"; commit: string } | { by: "outside" }> = { merged: { by: "merged" }, in_main: { by: "in_main", commit: "abc1234def" }, outside: { by: "outside" } };
-    for (const by of contract.mission_landing_proof as string[]) {
+    for (const by of wireWords("LandingProof", "by")) {
       const proof = proofs[by];
       expect(proof).toBeDefined();
       const n = node("n", { status: "done", kind: by === "outside" ? "wait" : "change", commit: "recorded1", landing: { state: "landed", proof: proof! } });
@@ -117,8 +117,8 @@ describe("the numbers and words", () => {
     const launch = (launch_model: string | null, launch_effort: string | null) => ({ device_id: "mac", pane_id: "p9", session_digest: "d", launch_model, launch_effort });
     // Before Hide recorded a launch: the plan's words, marked planned; `auto` for an effort the Conductor chooses; never the agent.
     expect(runWords(null, plan, words)).toEqual({ words: "gpt-6-astra·high", planned: true, profile: null });
-    expect(runWords(null, { model: "opus", effort_auto: true }, words)).toEqual({ words: "opus·auto", planned: true, profile: null });
-    expect(runWords(null, {}, words)).toBeNull();
+    expect(runWords(null, { model: "opus", effort_auto: true, effort: null }, words)).toEqual({ words: "opus·auto", planned: true, profile: null });
+    expect(runWords(null, { model: null, effort: null, effort_auto: false }, words)).toBeNull();
     expect(runWords(null, null, words)).toBeNull();
     // A launch speaks alone: its effort over a different planned one, its model over the plan's.
     expect(runWords(launch("gpt-6-sol", "low"), plan, words)).toEqual({ words: "gpt-6-sol·low", planned: false, profile: null });
@@ -133,11 +133,11 @@ describe("the numbers and words", () => {
     const words = { auto: "auto", defaultModel: "default model" };
     const launch = (profile: string | null, launch_model: string | null) => ({ launch_model, launch_effort: null, profile });
     expect(runWords(launch("work", "opus"), null, words)).toEqual({ words: "work · opus", planned: false, profile: "work" });
-    expect(runWords(launch("work", null), { model: "opus" }, words)).toEqual({ words: "work · default model", planned: false, profile: "work" });
+    expect(runWords(launch("work", null), { model: "opus", effort: null, effort_auto: false }, words)).toEqual({ words: "work · default model", planned: false, profile: "work" });
     expect(runWords(launch(null, "opus"), null, words)).toEqual({ words: "opus", planned: false, profile: null });
     // A planned item reads as a launched one does, marked planned.
-    expect(runWords(null, { model: "deepseek-v4", effort: "high", profileName: "gateway" }, words)).toEqual({ words: "gateway · deepseek-v4·high", planned: true, profile: "gateway" });
-    expect(runWords(null, { profileName: "gateway" }, words)).toEqual({ words: "gateway", planned: true, profile: "gateway" });
+    expect(runWords(null, { model: "deepseek-v4", effort: "high", profileName: "gateway", effort_auto: false }, words)).toEqual({ words: "gateway · deepseek-v4·high", planned: true, profile: "gateway" });
+    expect(runWords(null, { profileName: "gateway", model: null, effort: null, effort_auto: false }, words)).toEqual({ words: "gateway", planned: true, profile: "gateway" });
   });
 
   it("reads an item's profile by its name now and its models by the names its own list shows, else as passed (agent-profiles-phase2 B12, B23)", () => {
@@ -221,7 +221,7 @@ describe("the Conductor pane's chip (PRD mission-pane-chip B2, B10)", () => {
   });
 });
 
-const raised = (to: "conductor" | "operator", reason: MissionAttention["reason"] = "worker_ended", pr: number | null = null): MissionAttention => ({ reason, pr, to, since_unix_ms: 10, choices: ["leave", "drop"] });
+const raised = (to: "conductor" | "operator", reason: MissionAttention["reason"] = "worker_ended", pr: number | null = null): MissionAttention => ({ reason, pr, to, since_unix_ms: 10, choices: ["leave", "drop"], unmet_nodes: 0 });
 
 describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () => {
   it("reads each status as waiting, in progress or done, a node raised to the operator in the decision colour and one raised to the Conductor in grey, a blocked node waiting and a cancelled mission's unfinished node cancelled", () => {
@@ -339,7 +339,7 @@ describe("a first plan landing (PRD mission-pane-chip D-06, B12-B14)", () => {
 });
 
 const line = (key: string, kind: MissionCriterion["kind"], extra: Partial<MissionCriterion> = {}): MissionCriterion => ({ key, kind, state: "open", ...extra });
-const checker = (agent: string, state: MissionCriterion["state"] = "open", agent_id?: string) => ({ worker: { agent, model: null, effort: "high" }, state, ...(agent_id ? { agent_id } : {}) });
+const checker = (agent: string, state: MissionCriterion["state"] = "open", agent_id?: string) => ({ worker: { agent, model: null, effort: "high", effort_auto: false }, state, ...(agent_id ? { agent_id } : {}) });
 
 describe("a card's look (PRD mission-node-simple D-01, B1)", () => {
   it("draws each status as one of three shapes, finished work one look whether or not it reached main, and an outside node watching until main", () => {
@@ -522,9 +522,9 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
       node("conductor", { status: "working", attention: raised("conductor") }),
     ];
     const rows: Record<string, Partial<AgentRow>> = {
-      p2: { escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: 1, human_notice: true }, request: { verb: "blocked", verb_since_unix_ms: 1, line: "Login expired", end: "blocked", request: null, later_by: null, pull_requests: [] } },
+      p2: { escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: 1 }, request: { verb: "blocked", verb_since_unix_ms: 1, line: "Login expired", end: "blocked", request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [] } },
       // A blocked label its Conductor can handle stays on the card.
-      p3: { request: { verb: "blocked", verb_since_unix_ms: 1, line: "Needs a token", end: "blocked", request: null, later_by: null, pull_requests: [] } },
+      p3: { request: { verb: "blocked", verb_since_unix_ms: 1, line: "Needs a token", end: "blocked", request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [] } },
     };
     const row = (n: MissionNode) => workerEscalation(n.pane_id ? (rows[n.pane_id] as AgentRow | undefined) : null);
     const items = turnItems(mission("m", { decision: "Rail or slot?", nodes }), row);
@@ -605,7 +605,7 @@ describe("the operator's turn (PRD mission-map-git-criteria B18, B20, B25; PRD m
 
 describe("a finished mission's results and the map's summary (PRD mission-tool B12, B19-B21)", () => {
   const pass = (key: string): MissionCriterion => ({ key, kind: "own", state: "pass" });
-  const checked = (state: MissionCriterion["state"], agent_id?: string): MissionCriterion => ({ key: "review", kind: "review", state, checkers: [{ worker: { agent: "codex" }, state, ...(agent_id ? { agent_id } : {}) }] });
+  const checked = (state: MissionCriterion["state"], agent_id?: string): MissionCriterion => ({ key: "review", kind: "review", state, checkers: [{ worker: { agent: "codex", model: null, effort: null, effort_auto: false }, state, ...(agent_id ? { agent_id } : {}) }] });
 
   it("counts each tile from the record, and leaves out a tile the record holds nothing for", () => {
     const done = mission("m", {
@@ -656,15 +656,15 @@ describe("a finished mission's results and the map's summary (PRD mission-tool B
 
 describe("a node that waits on someone, and what Hide did (PRD mission-node-simple B2-B5, B15-B20)", () => {
   it("words every raise, Hide action, operator choice and event the core sends", () => {
-    for (const reason of contract.mission_attention_reason as MissionAttention["reason"][]) {
+    for (const reason of wireWords<MissionAttentionReason>("MissionAttentionReason")) {
       const words = attentionWords(node("n", { attention: raised("operator", reason, 12) }), t);
       expect(words?.who).toBe("You");
       expect(words?.why).not.toMatch(/mission\.|\{\{/);
     }
-    for (const action of contract.mission_operator_action) expect(english).toHaveProperty(`mission.operator.${action}`);
-    for (const action of contract.mission_hide_action) expect(english).toHaveProperty(`mission.hide.${action}`);
-    for (const why of contract.mission_fix_reason) expect(english).toHaveProperty(`mission.fix.${why}`);
-    for (const kind of contract.mission_event_kind as MissionEvent["kind"][]) expect(eventWords({ at_unix_ms: 1, kind, node: "n" }, t).what).not.toBe("");
+    for (const action of wireWords<MissionOperatorAction>("MissionOperatorAction")) expect(english).toHaveProperty(`mission.operator.${action}`);
+    for (const action of wireWords<MissionHideAction>("MissionHideAction")) expect(english).toHaveProperty(`mission.hide.${action}`);
+    for (const why of wireWords<MissionFixReason>("MissionFixReason")) expect(english).toHaveProperty(`mission.fix.${why}`);
+    for (const kind of wireWords<MissionEventKind>("MissionEventKind")) expect(eventWords({ at_unix_ms: 1, kind, node: "n" }, t).what).not.toBe("");
     // A thread Conductor's clear is kept as `answered` with no source, which an older build keeps: the map says withdrawn, never answered (PRD bot-thread-conductor D-09).
     expect(eventWords({ at_unix_ms: 1, kind: "answered", node: "n", line: "main" }, t)).toEqual({ what: "Withdrawn", line: null });
     expect(eventWords({ at_unix_ms: 1, kind: "answered", node: "n", source: "conversation" }, t).what).not.toBe("Withdrawn");
@@ -694,7 +694,7 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     // A core before repositories names none: one mission repository, keyed by number as before.
     const old = node("n", { pr: 7, pr_reference: ref("acme/app", 7) });
     expect(missionPull(7, pullRefs([old]), nodeRepo(old)).reference?.number).toBe(7);
-    expect(mergePull(node("n", { pr: 7, merge: { by: "operator", state: "due", prs: [7] } }))).toMatchObject({ number: 7, repo: "" });
+    expect(mergePull(node("n", { pr: 7, merge: { by: "operator", state: "due", prs: [7], pulls: [{ repo: "", number: 7 }] } }))).toMatchObject({ number: 7, repo: "" });
   });
 
   it("names each pull request's repository in a mission's event and raise texts once its nodes work in two repositories, and reads as before in one (PRD mission-multi-repo B-7)", () => {
@@ -856,7 +856,7 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
   it("raises a ready pull request the plan left to the operator as one turn and one Needs You item while the mission runs, and never one of a scope pr mission (PRD mission-destination B20, B21, D-35)", () => {
     const none = () => null;
     const left = { state: "left", action: "merge" } as const;
-    const mine = (state: "ahead" | "due" | "merged") => ({ by: "operator" as const, why: "DB는 직접", state });
+    const mine = (state: "ahead" | "due" | "merged") => ({ by: "operator" as const, why: "DB는 직접", state, prs: [33], pulls: [{ repo: "", number: 33 }] });
     const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
     const db = (state: "ahead" | "due" | "merged", extra: Partial<MissionNode> = {}) => node("db", { status: "done", pr: 33, landing: left, finished_at_unix_ms: 50, merge: mine(state), ...extra });
     const api = node("api", { status: "working", pr: 31 });
@@ -880,11 +880,11 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(turnItems(merged, none)).toEqual([]);
     expect(missionAsks([merged], ["m"])).toEqual([]);
     // A scope pr mission's ready pull request is the operator's, never due: no turn while it runs.
-    const scopePr = mission("m", { scope: "pr", nodes: [db("ahead", { merge: { by: "operator", state: "ahead" } }), api], landing_order: ["db"] });
+    const scopePr = mission("m", { scope: "pr", nodes: [db("ahead", { merge: { by: "operator", state: "ahead", prs: [], pulls: [] } }), api], landing_order: ["db"] });
     expect(turnItems(scopePr, none)).toEqual([]);
     expect(missionAsks([scopePr], ["m"])).toEqual([]);
     // Once it waits on the merges, the landing turn is as before, for both.
-    for (const nodes of [[db("due")], [db("ahead", { merge: { by: "operator", state: "ahead" } })]]) {
+    for (const nodes of [[db("due")], [db("ahead", { merge: { by: "operator", state: "ahead", prs: [], pulls: [] } })]]) {
       expect(turnItems(mission("m", { status: "merge_wait", nodes, landing_order: ["db"] }), none)[0]).toMatchObject({ kind: "landing", git: false, due: false });
     }
     // The phone reads the same rule from the merge its core sends.
@@ -906,9 +906,9 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
 
   it("says what Hide did last and why", () => {
     const lines = { criteria: [line("c1", "own", { state: "pass" }), line("c2", "own", { state: "pass" }), line("ci", "ci", { state: "skipped" })], criteria_met: 3, criteria_skipped: 1 };
-    const merged = node("n", { status: "done", ...lines, prs: [{ number: 11, state: "merged", url: null }, { number: 12, state: "merged", url: null }], hide: { action: "done", at_unix_ms: 5 } });
+    const merged = node("n", { status: "done", ...lines, prs: [{ number: 11, state: "merged", url: null, repo: "", reference: null }, { number: 12, state: "merged", url: null, repo: "", reference: null }], hide: { action: "done", at_unix_ms: 5 } });
     expect(hideWords(mission("m"), merged, t)).toBe("Marked done · merged + criteria 3/3");
-    expect(hideWords(mission("m"), { ...merged, prs: [{ number: 11, state: "mergeable", url: null }] }, t)).toBe("Marked done · PR ready + criteria 3/3");
+    expect(hideWords(mission("m"), { ...merged, prs: [{ number: 11, state: "mergeable", url: null, repo: "", reference: null }] }, t)).toBe("Marked done · PR ready + criteria 3/3");
     expect(hideWords(mission("m"), node("n", { hide: { action: "woke", pr: 12, why: "ci_failed", at_unix_ms: 5 } }), t)).toBe("Woke the worker · PR #12 CI failed");
     expect(hideWords(mission("m"), node("n", { hide: { action: "attached", pr: 13, at_unix_ms: 5 } }), t)).toBe("Attached PR #13");
     expect(hideWords(mission("m"), node("n"), t)).toBeNull();
@@ -990,7 +990,7 @@ describe("a node's warnings", () => {
   });
 
   it("leaves out an older core's review warning, which carries no rounds", () => {
-    expect(warningWords(mission("m"), { ...warned, review_rounds: undefined }, t)).toEqual({ short: "Stopped", full: ["Warned the Conductor: worker stopped for 6 minutes · API error · API Error: 500"] });
+    expect(warningWords(mission("m"), { ...warned, review_rounds: null }, t)).toEqual({ short: "Stopped", full: ["Warned the Conductor: worker stopped for 6 minutes · API error · API Error: 500"] });
     expect(warningWords(mission("m"), { ...warned, review_rounds: null, warnings: [warned.warnings![0]!] }, t)).toBeNull();
   });
 
@@ -1003,7 +1003,7 @@ describe("a node's warnings", () => {
   });
 
   it("says a warning told only once its letter was queued", () => {
-    const untold = { ...warned, warnings: [{ ...warned.warnings![1]!, told_unix_ms: null }] };
+    const untold = { ...warned, warnings: [{ ...warned.warnings![1]!, told_unix_ms: undefined }] };
     expect(warningWords(mission("m"), untold, t)?.full).toEqual(["Conductor to be told: worker stopped for 6 minutes · API error · API Error: 500"]);
   });
 
@@ -1018,7 +1018,7 @@ describe("missionTurn", () => {
   // Every mission chip marks the operator's turn: a decision first, else a
   // node whose raise reached the operator; one waiting on the Conductor is not
   // theirs, and a mission that ended marks nothing.
-  const raised = (to: "operator" | "conductor") => node("n", { attention: { reason: "not_started", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"] } });
+  const raised = (to: "operator" | "conductor") => node("n", { attention: { reason: "not_started", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"], unmet_nodes: 0 } });
 
   it("is the decision, else a node raised to the operator", () => {
     expect(missionTurn(mission("m", { decision: "Which?", nodes: [raised("operator")] }), true)).toBe("decision");
@@ -1203,9 +1203,8 @@ describe("how a node in progress moves (operator decision 2026-11-13)", () => {
 
 describe("what a stalled mission shows (hide-private issues 678, 680)", () => {
   it("words every reason the core holds a Conductor's letters for and every state of a node's work", () => {
-    for (const reason of contract.mission_letters_held_for) expect(english).toHaveProperty(`mission.letters.reason.${reason}`);
-    const states = contract.mission_node_work as string[];
-    expect(states).toEqual(["working", "waiting", "asleep", "stopped", "no_worker"]);
+    for (const reason of wireWords<MissionLettersHeldFor>("MissionLettersHeldFor")) expect(english).toHaveProperty(`mission.letters.reason.${reason}`);
+    expect(wireWords("MissionNodeWork", "state").sort()).toEqual(["asleep", "no_worker", "stopped", "waiting", "working"]);
     expect(nodeWorkWords({ state: "working" }, t)).toBe("Working");
     // A worker Hide put to sleep is said asleep, never a wait on it (letters-missions-simplify B23).
     expect(nodeWorkWords({ state: "asleep" }, t)).toBe("Worker asleep");

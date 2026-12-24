@@ -100,9 +100,6 @@
   "web/src/PrLinks.tsx": {
     "button": 2
   },
-  "web/src/PrList.tsx": {
-    "button": 4
-  },
   "web/src/ProjectDetail.tsx": {
     "button": 1
   },
@@ -198,7 +195,7 @@
     "button": 4
   },
   "web/src/practice/PracticeCoach.tsx": {
-    "button": 11
+    "button": 9
   },
   "web/src/settings/PartialChip.tsx": {
     "button": 1

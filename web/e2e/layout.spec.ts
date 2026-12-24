@@ -81,12 +81,19 @@ test("⌘D splits the focused pane, a divider drag moves the divider under the p
     // Splitting the first pane nests the new split inside the first side: ((A|B)|C).
     await splitShell(page, open, open.stack.panes[0]!);
     await expect(page.locator("[data-split]")).toHaveCount(2);
-    const boundaries = page.locator("[data-pane-boundary]");
-    await expect(boundaries).toHaveCount(2);
-    for (const line of await boundaries.all()) {
-      const geometry = await line.evaluate((el) => ({ width: el.getBoundingClientRect().width, pointerEvents: getComputedStyle(el).pointerEvents }));
-      expect(geometry).toEqual({ width: 1, pointerEvents: "none" });
-    }
+    // Panes sit as rounded cards across a 6px gap with no 1px pane hairlines.
+    await expect(page.locator("[data-pane-boundary]")).toHaveCount(0);
+    await expect(page.locator("[data-pane-focus-outline]")).toHaveCount(0);
+    const gap = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-pane-gap")));
+    const cardBoxes = await page.locator("[data-pane-view]").evaluateAll((els) =>
+      els.map((el) => ({ rect: el.getBoundingClientRect(), radius: getComputedStyle(el).borderTopLeftRadius })),
+    );
+    expect(cardBoxes).toHaveLength(3);
+    for (const card of cardBoxes) expect(Number.parseFloat(card.radius)).toBeGreaterThan(0);
+    // Adjacent split cards sit `--size-pane-gap` apart horizontally with no hairline.
+    const sortedX = [...cardBoxes].sort((a, b) => a.rect.left - b.rect.left);
+    expect(Math.abs(sortedX[1]!.rect.left - sortedX[0]!.rect.right - gap)).toBeLessThan(2);
+    expect(Math.abs(sortedX[2]!.rect.left - sortedX[1]!.rect.right - gap)).toBeLessThan(2);
     await screenshot(page, "layout-two-splits");
 
     // A drag of the divider between B and C sends one resize_pane on release
@@ -128,16 +135,18 @@ test("⌘D splits the focused pane, a divider drag moves the divider under the p
   }
 });
 
-test("of three panes the focused one is outlined, and zoom hides the other two behind a chip", { tag: "@platform" }, async ({ page }) => {
+test("of three panes only the unfocused two are veiled, and zoom hides them behind a chip", { tag: "@platform" }, async ({ page }) => {
   const open = await startOpen(page);
   try {
     const { sent } = open;
     const shellPane = page.locator(`[data-pane-view="${await splitShell(page, open)}"]`);
 
-    // Of three panes, the one holding the keyboard is outlined, and only it.
-    await expect(page.locator("[data-pane-focus-outline]")).toHaveCount(1);
-    await expect(shellPane.locator("[data-pane-focus-outline]")).toBeVisible();
-    await expect(page.locator("[data-pane-boundary]")).toHaveCount(2);
+    // Of three panes, the keyboard pane is unveiled and the other two wear the focus veil; no lime outline or 1px boundaries.
+    await expect(page.locator("[data-pane-focus-outline]")).toHaveCount(0);
+    await expect(page.locator("[data-pane-boundary]")).toHaveCount(0);
+    await expect(page.locator('[data-pane-veil="false"]')).toHaveCount(1);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(2);
+    await expect(shellPane.locator('[data-pane-veil="false"]')).toHaveCount(1);
 
     await page.keyboard.press(chord("toggle_zoom"));
     await expect(page.locator("[data-canvas]")).toHaveAttribute("data-zoomed", "true");
@@ -146,14 +155,15 @@ test("of three panes the focused one is outlined, and zoom hides the other two b
     // ⇧⌘↩ on a pane is the tab's zoom, never focus mode, which only ⌘. turns on (D-65).
     await expect(page.locator("[data-pair-layer]")).toHaveCount(0);
     expect(sent.get("pair_view") ?? 0).toBe(0);
-    // Zoom keeps the input perimeter and names the two panes it hides.
+    // Zoom keeps the keyboard pane unveiled and names the two panes it hides.
     await expect(page.locator("[data-pane-zoom]")).toHaveAttribute("data-pane-zoom", "2");
-    await expect(page.locator("[data-pane-focus-outline]")).toHaveCount(1);
-    await expect(shellPane.locator("[data-pane-focus-outline]")).toBeVisible();
+    await expect(page.locator('[data-pane-veil="false"]')).toHaveCount(1);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(0);
+    await expect(shellPane.locator('[data-pane-veil="false"]')).toHaveCount(1);
     await screenshot(page, "layout-zoom-chip");
     await page.locator("[data-pane-zoom]").click();
     await expect(page.locator("[data-canvas]")).toHaveAttribute("data-zoomed", "false");
-    await expect(page.locator("[data-pane-boundary]")).toHaveCount(2);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(2);
     await expect.poll(() => sent.get("toggle_zoom")).toBe(2);
     await expect(page.locator('[data-pane-zoom]:not([data-pane-zoom="false"])')).toHaveCount(0);
   } finally {
@@ -170,16 +180,17 @@ test("a right-click focuses its pane and opens the terminal menu, whose Zoom pan
     const otherPane = stack.panes[0]!;
 
     // A right-click selects its pane, but the menu holds the keyboard until
-    // it closes, so no canvas carries input emphasis while it is open.
+    // it closes, so no canvas carries input emphasis (no pane veiled) while it is open.
     const otherView = page.locator(`[data-pane-view="${otherPane}"]`);
     await otherView.locator("[data-terminal-host]").click({ button: "right", position: { x: 40, y: 40 } });
     await expect(page.getByRole("menu")).toBeVisible();
     await expect(otherView).toHaveAttribute("data-focused", "true");
-    await expect(page.locator("[data-pane-focus-outline]")).toHaveCount(0);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await stack.control.until((rest) => corePaneFocus(rest) === otherPane, `the core's focus on ${otherPane}`);
-    await expect(otherView.locator("[data-pane-focus-outline]")).toBeVisible();
+    await expect(otherView.locator('[data-pane-veil="false"]')).toHaveCount(1);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(2);
     await focusPane(page, stack, shellPaneId);
 
     // A right-click in the terminal opens the editing, layout and pane menu.
@@ -189,17 +200,18 @@ test("a right-click focuses its pane and opens the terminal menu, whose Zoom pan
     for (const item of ["Paste", "Select all", "Find", "Split right", "Split down", "Zoom terminal", "Copy name and ID"]) {
       await expect(menu.getByRole("menuitem", { name: item, exact: false }).first()).toBeVisible();
     }
-    await expect(page.locator("[data-pane-focus-outline]")).toHaveCount(0);
+    await expect(page.locator('[data-pane-veil="true"]')).toHaveCount(0);
     await screenshot(page, "layout-terminal-menu");
     await menu.getByRole("menuitem", { name: /^Zoom terminal/ }).click();
     await expect(page.locator("[data-canvas]")).toHaveAttribute("data-zoomed", "true");
     await expect.poll(() => sent.get("toggle_zoom")).toBe(1);
-    // The zoomed pane takes the whole canvas, not just its own split cell.
+    // The zoomed pane card fills the canvas inside its outer pane gap, not just its own split cell.
+    const gap = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-pane-gap")) || 0);
     const canvasBox = (await page.locator("[data-canvas]").boundingBox())!;
     const zoomedBox = (await page.locator('[data-pane-view][data-focused="true"]').boundingBox())!;
-    expect(Math.abs(zoomedBox.width - canvasBox.width)).toBeLessThan(2);
-    expect(Math.abs(zoomedBox.height - canvasBox.height)).toBeLessThan(2);
-    expect(Math.abs(zoomedBox.x - canvasBox.x)).toBeLessThan(2);
+    expect(Math.abs(zoomedBox.width - (canvasBox.width - gap * 2))).toBeLessThan(2);
+    expect(Math.abs(zoomedBox.height - (canvasBox.height - gap * 2))).toBeLessThan(2);
+    expect(Math.abs(zoomedBox.x - (canvasBox.x + gap))).toBeLessThan(2);
     await page.keyboard.press(chord("toggle_zoom"));
     await expect(page.locator("[data-canvas]")).toHaveAttribute("data-zoomed", "false");
     await expect(page.locator("[data-pane-view]")).toHaveCount(3);

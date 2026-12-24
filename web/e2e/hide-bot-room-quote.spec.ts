@@ -41,16 +41,17 @@ test("a thread line's 인용해 말하기 quotes its last reply over the convers
     await expect(quoting.locator("[data-desk-quote='2']")).toContainText(REPLY);
     await expect(quoting.locator("[data-desk-user-words]")).toContainText(WORDS);
     await page.locator("[data-desk-line='2'] [data-desk-line-open]").click();
-    await expect(page.locator("[data-desk-thread-title='2']")).toHaveText(`#2 ${WORDS}`);
+    await expect(page.locator("[data-desk-thread-title='2']")).toHaveText(`${WORDS}#2`);
     await expect(page.locator("[data-hide-bot-thread='2'] [data-desk-origin-words]")).toHaveText(WORDS);
     await quoting.locator("[data-desk-quote='2']").click();
     await expect(page.locator("[data-hide-bot-thread='1']")).toBeVisible();
 
-    // The menu: 인용해 말하기 where 대화창에 @로 넣기 stood, its press quoting thread 1's last reply over the conversation's box.
+    // The menu: 인용해 말하기 where 대화창에 @로 넣기 stood, its press quoting thread 1's last reply over the conversation's box;
+    // 반복하기 stands right after 열기 (round-3, mission-169).
     await room.locator("[data-desk-thread-menu='1']").click({ button: "right" });
     const items = page.locator("[data-menu-item]");
-    await expect(items).toHaveCount(9);
-    expect(await items.evaluateAll((all) => all.map((one) => one.getAttribute("data-menu-item")))).toEqual(["open", "read", "unread", "quote", "reference", "copy", "stop", "cancel", "delete"]);
+    await expect(items).toHaveCount(10);
+    expect(await items.evaluateAll((all) => all.map((one) => one.getAttribute("data-menu-item")))).toEqual(["open", "repeat", "read", "unread", "quote", "reference", "copy", "stop", "cancel", "delete"]);
     await page.locator("[data-menu-item='quote']").click();
     const band = room.locator("[data-desk-quote-band='2'][data-desk-quote-thread='1']");
     await expect(band).toContainText(REPLY);

@@ -9,16 +9,15 @@ import { frontDeviceId, tileDevices } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { AutomationMark } from "./automation-mark";
-import { automationAsks, frontLooks, pressOwnAsk, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import { automationAsks, frontLooks, pressOwnAsk, quotedAnswer, type AutomationAsk, type AutomationLook } from "../ownAsks";
 import type { Digit } from "../shortcuts";
 import { Keycap } from "./ui/keycap";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
-import { DeviceChip } from "./device-chip";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
-import { SessionRowBody } from "./session-row";
+import { RowDevice, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
@@ -72,7 +71,7 @@ export function AutomationAskChoices({ ask, actions, className }: { ask: Automat
 export function AutomationLookAnswer({ look, className }: { look: AutomationLook; className?: string }) {
   const answer = look.run?.answer?.trim();
   if (!answer) return null;
-  return <span className={cn("min-w-0 truncate text-caption text-muted-foreground", className)} title={answer} data-automation-look-answer="true">{`"${answer}"`}</span>;
+  return <span className={cn("min-w-0 truncate text-caption text-muted-foreground", className)} title={answer} data-automation-look-answer="true">{quotedAnswer(answer)}</span>;
 }
 
 
@@ -113,7 +112,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, number = 
         markClassName="pointer-events-none"
         mark={<>
           <StatusMark mark="turn" />
-          <AutomationMark kind={isOnce(ask.automation) ? "once" : "repeat"} />
+          <AutomationMark />
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.automation.name}</span>
@@ -121,7 +120,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, number = 
           <FoldLane />
         </>}
         detail={<span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><AutomationAskLine ask={ask} /></span>}
-        foot={device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+        foot={device ? <RowDevice label={device} /> : null}
       >
         <AutomationAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />
       </SessionRowBody>
@@ -137,8 +136,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, number = 
  * where a session's project stands (mission-132 ②); the row opens that run in the automation screen, which puts it away.
  * The 프로젝트 list's Done and the 태스크 list's 읽을 것 both draw it.
  * With `rest` it is an automation's run looked at after it came to 읽을 것,
- * in the 태스크 list's 쉬는 중: the finished mark dimmed as a read row's, the clock or
- * the repeat arrow as the automation runs, its line in a resting row's grey,
+ * in the 태스크 list's 쉬는 중: the finished mark dimmed as a read row's, the bolt, its line in a resting row's grey,
  * and its time since the run ended.
  */
 export function SidebarAutomationLookRow({ look, rest = false, inset, actions, motionKey, number = null, ...data }: { look: AutomationLook; rest?: boolean; inset: string; actions: Actions; motionKey?: string; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
@@ -165,7 +163,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
         markClassName="pointer-events-none"
         mark={<>
           <StatusMark mark="done" read={rest} />
-          <AgentRowMark kind={look.automation.agent.kind} automation={once ? "once" : "repeat"} />
+          <AgentRowMark kind={look.automation.agent.kind} automation />
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{look.automation.name}</span>
@@ -176,7 +174,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
         detail={look.run?.answer?.trim() ? <span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><AutomationLookAnswer look={look} /></span> : null}
         foot={<>
           <span aria-hidden="true" className="pointer-events-none flex min-w-0 shrink"><LookLine run={look.run} once={once} quiet={rest} /></span>
-          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+          {device ? <RowDevice label={device} /> : null}
         </>}
       />
       {number !== null ? <Keycap number={number} /> : null}

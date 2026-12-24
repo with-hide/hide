@@ -1,5 +1,5 @@
 // A message held by a finger (contract B6; drawing 14-2): its tools in a sheet from the bottom, in the order the desktop's hover
-// tools and menu have them (`여기서 스레드 열기`, `글 복사`, `인용해 답글`), while the message itself stands raised over the
+// tools and menu have them (`답하기`, `글 복사`, `여기서 스레드 열기`), while the message itself stands raised over the
 // page's dim (`MessageHold`).
 
 import { CopyIcon, MessageSquarePlusIcon, ReplyIcon, type LucideIcon } from "lucide-react";
@@ -64,9 +64,9 @@ export function MessageSheet({ post, box, onStart, onLift, onClose }: { post: Qu
       <SheetContent side="bottom" aria-describedby={undefined} className="phone-safe-bottom z-60 rounded-t-xl pt-sm" data-phone-message-sheet={post?.item} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
         <SheetTitle className="sr-only">{t("deskBots.post.menu")}</SheetTitle>
         <SheetGrip onLift={onLift} className="mx-auto mb-sm h-xs w-(--size-control-lg) shrink-0 rounded-full bg-muted-foreground opacity-(--opacity-dimmed)" />
-        {onStart ? row("start", MessageSquarePlusIcon, t("deskBots.post.startHere"), true) : null}
+        {row("quote", ReplyIcon, t("deskBots.post.quote"), true)}
         {row("copy", CopyIcon, t("deskBots.post.copy"))}
-        {row("quote", ReplyIcon, t("deskBots.post.quote"))}
+        {onStart ? row("start", MessageSquarePlusIcon, t("deskBots.post.startHere")) : null}
       </SheetContent>
     </Sheet>
   );

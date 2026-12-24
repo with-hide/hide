@@ -4,7 +4,7 @@
     "example": "hide status"
   },
   "stop": {
-    "line": "Stops Hide's background service on this machine, so Hide is no longer running until you open it again.",
+    "line": "Stops Hide's background service on this machine, so Hide is no longer running until you open it again. A bot at work goes on, and Hide shows what it did when it starts again; `--bots` ends its work too.",
     "example": "hide stop"
   },
   "version": {
@@ -91,7 +91,7 @@
     "example": "hide agent end agent-7"
   },
   "agent sleep": {
-    "line": "Puts a child of yours (or yourself) to sleep, its process ending and its conversation kept, so a request or block letter wakes it again; it is refused while the agent works, waits for the operator or is on the operator's screen.",
+    "line": "Puts a child of yours (or yourself) to sleep, its process ending and its conversation kept, so a request or block letter, or a reply to a letter it sent, wakes it again; it is refused while the agent works, waits for the operator or is on the operator's screen.",
     "example": "hide agent sleep agent-7"
   },
   "agent archive": {
@@ -201,6 +201,14 @@
   "device remove": {
     "line": "Forgets a device, and takes Hide's helper off it only if the helper is connected at that moment and no other registered device reaches the same account there; otherwise the helper stays and the reason goes to Hide's diagnostics. Its panes and agents keep running there.",
     "example": "hide device remove mini"
+  },
+  "device leftover show": {
+    "line": "Lists what a Hide app that once ran on a computer left on its account, its hide command and agent hooks, each with where it is, whether that app's Hide still runs there and whether the app is still on the machine. It changes nothing. Without a device it is the computer that runs Hide; a paired computer runs its own Hide, so run it there.",
+    "example": "hide device leftover show studio-pc"
+  },
+  "device leftover remove": {
+    "line": "Takes those off, with that app's part of Hide's install record. A Claude Code or Codex entry whose command someone changed and the app's own files stay, and an app opened again puts its pieces back. It is refused while that app's Hide still runs.",
+    "example": "hide device leftover remove studio-pc"
   },
   "device retry": {
     "line": "Starts a new attempt to connect a device, which may ask the operator; a device that is connected, connecting or waiting on the operator gets no new attempt, and only the machine that runs Hide may ask. With --wait it waits until the device connects, needs the operator, the attempt fails or five minutes pass.",
@@ -371,7 +379,7 @@
     "example": "hide automation help"
   },
   "automation add": {
-    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project; with --bot it writes the task as a new post in that Hide Bot bot's room instead. An automation runs at most every five minutes.",
+    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project; with --bot it wakes one thread of its own in that Hide Bot bot's room instead, and --notify, --until, --until-done and --method say where a run's finding goes, when it ends and how it checks. An automation runs at most every five minutes.",
     "example": "hide automation add --name 'Morning issues' --brief 'Sort the new issues' --schedule 'weekdays 09:00' --kind claude"
   },
   "automation list": {
@@ -395,7 +403,7 @@
     "example": "hide automation resume 'Morning issues'"
   },
   "automation edit": {
-    "line": "Changes an automation's name, task, schedule, agent, folder or bot from its next run on; a run going keeps what it started with.",
+    "line": "Changes an automation's name, task, schedule, agent, folder or bot, and a bot automation's notify, end and check method, from its next run on; a run going keeps what it started with.",
     "example": "hide automation edit 'Morning issues' --schedule 'weekly mon,thu 09:00'"
   },
   "automation remove": {
@@ -405,6 +413,14 @@
   "automation preview": {
     "line": "Shows what a schedule reads as and when it would run next, without making anything.",
     "example": "hide automation preview --schedule 'cron 0 9 * * 1-5'"
+  },
+  "automation report": {
+    "line": "Tells how one run of a bot automation ended, from the bot thread it woke: found, nothing, unchecked when it could not check, or done when its --until-done condition holds; a run that reports nothing counts as found.",
+    "example": "hide automation report nothing --note 'No unanswered questions'"
+  },
+  "automation draft": {
+    "line": "Puts an automation as a draft card on the reply a Hide Bot bot is writing, from its thread, with --schedule left out when the time is the operator's to choose; nothing is made until the operator registers the card with one press.",
+    "example": "hide automation draft --name 'Course questions' --brief 'Find unanswered course questions' --bot Creator"
   },
   "pane read": {
     "line": "Prints the last lines of a pane, unwrapped, so you can see what its program last showed.",
@@ -582,8 +598,16 @@
     "example": "hide thread stop 12"
   },
   "thread ask": {
-    "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message.",
+    "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message. --no-result says that the turn that asks finished nothing, so its words are not told as a result.",
     "example": "hide thread ask \"Merge the fix?\" --option \"Merge\" --option \"Not yet\" --pane w1:p4"
+  },
+  "thread answer": {
+    "line": "Run by Hide Bot's agent only, from its main conversation: passes the words of the operator's message it answers now to a question that waits over their message box, by the name that message gave it. Hide reads the words itself, so a bot never writes an answer; running it again changes nothing.",
+    "example": "hide thread answer '#12:40'"
+  },
+  "thread call": {
+    "line": "Run by Hide Bot's agent only: wakes another bot by its id with a message. From the bot's conversation it opens a thread that bot leads; from a thread it speaks there, the second bot joining as its guest. Each call costs one from the talk's count; the same intent counts once.",
+    "example": "hide thread call b2 --body \"Write the release note in one line\" --intent note-1 --expect \"one line\""
   },
   "session fold-ask": {
     "line": "Folds one of your own session's open questions that the work settled, with the reason; it leaves Needs You and stays under Settled, where the operator can open it again.",

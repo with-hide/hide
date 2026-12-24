@@ -5,10 +5,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
 
 use crate::model::CoreOptions;
+use crate::recover::lock as lock_recover;
 use crate::runtime::{Runtime, validate_options};
 use crate::{environment, live};
 
@@ -107,6 +108,8 @@ pub struct Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self._delivery.take();
+        // The bots are told first, and waited for at the end.
+        let bots = { lock_recover(&self.runtime).end_desk() };
         // Reserve cancellation before any coordinator shutdown can wait: a
         // completing attachment must not enqueue input during destruction.
         let attachment_worker = { lock_recover(&self.runtime).take_attachment_worker() };
@@ -191,6 +194,11 @@ impl Drop for Core {
                 serde_json::json!({"component":"ui_state", "kind":"save.join_failed"})
             );
         }
+        // A bot's room outlives this process, so one at rest is ended before
+        // it goes; one that takes longer is ended by the next start.
+        if let Some(bots) = bots {
+            let _ = bots.recv_timeout(std::time::Duration::from_secs(2));
+        }
     }
 }
 
@@ -217,14 +225,20 @@ pub(crate) type FindThreads<T = crate::model::DeskThreadsPage> =
     Box<dyn FnOnce() -> Result<T, String> + Send>;
 
 /// A Hide Bot thread call's answer, held until the files it changed are on
-/// disk: a thread delete's index without its line and its removed file
-/// (review round 1, C1). The owner thread hands it on and the caller waits.
+/// disk: a message's thread and the index that lists it, so a Hide killed
+/// right after it said it took one starts with it, and a thread delete's
+/// index without its line and its removed file (review round 1, C1). The
+/// owner thread hands it on and the caller waits.
 pub struct DeskThreadAnswer {
     value: serde_json::Value,
     /// A bot's threads whose records are still to be read for the words a
     /// find names, which the caller reads: the answer in place of `value`.
     finding: Option<FindThreads<serde_json::Value>>,
     saving: Vec<crate::latest_file::Written>,
+    /// A message's: it stands in its thread whatever its write comes to, and
+    /// a turn that cannot be written ends there as failed, so a failed write
+    /// is told to the log and the message is taken all the same.
+    message: bool,
     /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
     /// on disk (with-hide/hide#3784).
     ending: Option<crate::runtime::SessionsEnd>,
@@ -240,8 +254,14 @@ impl DeskThreadAnswer {
             value,
             finding: None,
             saving,
+            message: false,
             ending,
         }
+    }
+
+    /// The answer of a message when `message` says so ([`Self::message`]).
+    pub(crate) fn of_message(self, message: bool) -> Self {
+        Self { message, ..self }
     }
 
     /// A command the owner thread could answer without waiting for files.
@@ -262,7 +282,7 @@ impl DeskThreadAnswer {
     /// Blocks until every write is on disk and every session the call ends
     /// answered, never on the owner thread, and answers the call's value;
     /// `desk_thread_unsaved` when a write failed or took past the disk wait,
-    /// which the same call asked again writes anew, and
+    /// a message's aside, which the same call asked again writes anew, and
     /// `desk_thread_sessions_not_ended` when a session did not end, which the
     /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
@@ -273,7 +293,11 @@ impl DeskThreadAnswer {
             if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk", "kind": "desk.thread_call_unsaved", "reason": reason,
+                    "message": self.message,
                 }));
+                if self.message {
+                    continue;
+                }
                 return Err("desk_thread_unsaved".into());
             }
         }
@@ -287,8 +311,8 @@ impl DeskThreadAnswer {
 /// A checkout's change-list read, ready to run on any thread: it holds the
 /// checkout's root and the channel to its host, found under the lock.
 pub struct PreparedChanges {
-    request: crate::changes::ChangesRequest,
-    committed: bool,
+    pub(crate) request: crate::changes::ChangesRequest,
+    pub(crate) committed: bool,
 }
 
 impl PreparedChanges {
@@ -296,7 +320,11 @@ impl PreparedChanges {
     /// committed group, those the branch has beyond its base. Blocks on the
     /// checkout's host. The error is the read's code (`link.not_connected`,
     /// `changes.not_a_repository`, ...); a clean tree is an empty list.
-    pub fn read(self) -> Result<Vec<crate::model::LookChange>, String> {
+    ///
+    /// `opened` is the absolute path a diff View was opened on, found among
+    /// the files here because the list's paths are relative to the folder
+    /// the request reads, which for a registered folder is not the checkout.
+    pub fn read(self, opened: &str) -> Result<crate::model::LookChanges, String> {
         let (changes, _) = crate::changes::read(&self.request);
         if let Some(reason) = changes.unavailable_reason {
             return Err(reason);
@@ -306,15 +334,38 @@ impl PreparedChanges {
         } else {
             changes.entries
         };
-        Ok(files
+        Ok(crate::model::LookChanges {
+            opened: files.iter().position(|file| file.path == opened),
+            files: files
+                .into_iter()
+                .map(|file| crate::model::LookChange {
+                    path: file.relative_path,
+                    status: file.status,
+                    added: file.added_lines,
+                    removed: file.removed_lines,
+                })
+                .collect(),
+        })
+    }
+
+    /// Reads the changed lines of one file of that list, `path` as the list
+    /// names it, by the read a window's diff View makes (`changes::read`):
+    /// the same comparison, bound and notice, on whichever machine holds the
+    /// checkout. Blocks and fails as [`Self::read`] does.
+    pub fn read_diff(mut self, path: &str) -> Result<crate::model::ViewDiffSnapshot, String> {
+        self.request.diffs = vec![hide_node_link::git::DiffTarget {
+            path: crate::changes::absolute(&self.request.root_path, path),
+            committed: self.committed,
+        }];
+        let (changes, _) = crate::changes::read(&self.request);
+        if let Some(reason) = changes.unavailable_reason {
+            return Err(reason);
+        }
+        changes
+            .diffs
             .into_iter()
-            .map(|file| crate::model::LookChange {
-                path: file.relative_path,
-                status: file.status,
-                added: file.added_lines,
-                removed: file.removed_lines,
-            })
-            .collect())
+            .next()
+            .ok_or_else(|| "changes.diff_missing".to_owned())
     }
 }
 
@@ -323,11 +374,16 @@ impl PreparedChanges {
 /// `desk_typing`, at most the boxes the core holds as written in
 /// ([`crate::model::DESK_MAX_WRITING`]; a body memory holds is not read
 /// again), whose seat opens ahead
-/// with the thread's conversation (mission-132). Only an event that names a
-/// Hide Bot kind is parsed here, and `desk_thread_seen` moves the line
-/// alone.
+/// with the thread's conversation (mission-132); and an automation's
+/// registration of a draft card the thread of its card, whose reply holds
+/// it (round-3 카드, the phone's `add`). Only an event that names a Hide Bot
+/// kind or `automation_add` is parsed here, and `desk_thread_seen` moves the
+/// line alone.
 fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
-    if !bytes.windows(6).any(|window| window == b"\"desk_") {
+    const ADD: &[u8] = b"\"automation_add\"";
+    if !bytes.windows(6).any(|window| window == b"\"desk_")
+        && !bytes.windows(ADD.len()).any(|window| window == ADD)
+    {
         return Vec::new();
     }
     #[derive(serde::Deserialize)]
@@ -342,6 +398,8 @@ fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
         thread: Option<u64>,
         #[serde(default)]
         boxes: Vec<Named>,
+        #[serde(default)]
+        card: Option<Named>,
     }
     #[derive(serde::Deserialize)]
     struct Named {
@@ -351,6 +409,13 @@ fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
     let Ok(event) = serde_json::from_slice::<Event>(bytes) else {
         return Vec::new();
     };
+    if event.kind == "automation_add" {
+        return event
+            .payload
+            .and_then(|payload| payload.card?.thread)
+            .into_iter()
+            .collect();
+    }
     if !event.kind.starts_with("desk_") || event.kind == "desk_thread_seen" {
         return Vec::new();
     }
@@ -368,16 +433,10 @@ fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
     payload.thread.into_iter().collect()
 }
 
-/// How long `hide thread ask` waits for the index holding its question to
-/// reach the disk before it tells the agent to ask again.
-const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
-
-fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
+/// How long `hide thread ask`, and a call or an opened thread, waits for
+/// what it wrote to reach the disk before it tells the agent to ask again.
+/// The command line waits longer, so this answer is the one it prints.
+pub const DESK_ASK_SAVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn check_owner_thread(core: &Core, operation: &str) -> bool {
     if thread::current().id() == core.owner_thread {
@@ -747,10 +806,8 @@ impl Core {
         // reach it.
         let links = match crate::runtime::links::spawn_worker(&runtime, notifier.clone()) {
             Ok(worker) => {
-                if let Some(labels) = labels.as_ref()
-                    && let Ok(mut client) = labels.ledger.lock()
-                {
-                    *client = Some(worker.client());
+                if let Some(labels) = labels.as_ref() {
+                    *lock_recover(&labels.ledger) = Some(worker.client());
                 }
                 Some(worker)
             }
@@ -770,10 +827,8 @@ impl Core {
                 // improvements, its failed tools and the sessions it saw)
                 // reaches the suggestion records through this client, as its
                 // record reaches the links worker above.
-                if let Some(labels) = labels.as_ref()
-                    && let Ok(mut client) = labels.suggestions.lock()
-                {
-                    *client = Some(worker.client());
+                if let Some(labels) = labels.as_ref() {
+                    *lock_recover(&labels.suggestions) = Some(worker.client());
                 }
                 Some(worker)
             }
@@ -832,7 +887,10 @@ impl Core {
             Arc::clone(&own_node),
             options.node_id.clone(),
         ) {
-            Ok(pump) => Some(pump),
+            Ok(pump) => {
+                lock_recover(&runtime).set_local_kit_running(true);
+                Some(pump)
+            }
             Err(error) => {
                 lock_recover(&runtime).set_local_kit_unavailable(
                     crate::model::KitUnavailable::InstallerUnavailable,
@@ -1003,7 +1061,7 @@ impl Core {
         pane: &str,
         terminal: &str,
         command: crate::delivery::Command,
-    ) -> Result<crate::delivery::worker::Prepared, String> {
+    ) -> Result<crate::delivery::worker::KeptLetter, String> {
         if !check_owner_thread(self, "delivery.prepare_kept") {
             return Err("delivery_unavailable".into());
         }
@@ -1136,11 +1194,38 @@ impl Core {
         call: crate::automations::Call,
         screen: Option<crate::LookScreen>,
     ) -> Result<serde_json::Value, String> {
+        self.automation_with(call, screen, None)
+    }
+
+    /// The call of a `hide automation` command and its pane capability's id
+    /// `caller`: a bot's seat (`hide:desk:<grant>`) makes a bot automation
+    /// from its thread and reports its thread's run (round-3).
+    pub fn automation_with(
+        &self,
+        call: crate::automations::Call,
+        screen: Option<crate::LookScreen>,
+        caller: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "automation.call") {
             return Err("automations_unavailable".into());
         }
-        let (answer, changed) =
-            lock_recover(&self.runtime).on_screen(screen, |runtime| runtime.automation_call(call));
+        // A draft card a registration names is read from its reply, whose
+        // thread's body is read in off the lock first (round-3 카드).
+        let card = match &call {
+            crate::automations::Call::Add(draft) => draft.card.as_ref().map(|card| card.thread),
+            _ => None,
+        };
+        let read = card.and_then(|thread| self.desk_thread_begin_call(Some(thread)));
+        let (answer, changed) = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered =
+                runtime.on_screen(screen, |runtime| runtime.automation_call_by(call, caller));
+            if card.is_some() {
+                runtime.desk_thread_end_call(loaded);
+            }
+            answered
+        };
         if changed {
             notify_change(self);
         }
@@ -1151,6 +1236,12 @@ impl Core {
     /// idle exit (PRD automations D-19) without taking the runtime lock.
     pub fn automations_on(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         lock_recover(&self.runtime).automations_on()
+    }
+
+    /// Whether a bot is at work (a turn, a card that waits, or work it left
+    /// running), read for the idle exit as [`Self::automations_on`] is.
+    pub fn bots_at_work(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        lock_recover(&self.runtime).bots_at_work()
     }
 
     /// Standing bot connections and pending invite deadline, watched by the
@@ -1177,7 +1268,12 @@ impl Core {
             let read = lock_recover(&self.runtime).desk_threads_read(read)?;
             return Ok(DeskThreadAnswer::finding(read));
         }
+        if let crate::model::DeskThreadCall::Find(find) = &call {
+            let read = lock_recover(&self.runtime).desk_find_words(find.thread, &find.term);
+            return Ok(DeskThreadAnswer::finding(Box::new(read)));
+        }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
+        let message = matches!(&call, crate::model::DeskThreadCall::Send(_));
         let read = self.desk_thread_begin_call(thread);
         let (value, changed, saving) = {
             let mut runtime = lock_recover(&self.runtime);
@@ -1211,7 +1307,7 @@ impl Core {
             notify_change(self);
         }
         let (saving, ending) = saving;
-        Ok(DeskThreadAnswer::new(value, saving, ending))
+        Ok(DeskThreadAnswer::new(value, saving, ending).of_message(message))
     }
 
     /// `hide thread list|read` (D-05) and an outside connection's `hide bot
@@ -1254,12 +1350,12 @@ impl Core {
         &self,
         caller: &str,
         send: crate::model::DeskThreadSend,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<DeskThreadAnswer, String> {
         if !check_owner_thread(self, "desk.thread_talk") {
             return Err("desk_thread_unavailable".into());
         }
         let read = self.desk_thread_begin_call(send.thread);
-        let (value, changed) = {
+        let (value, changed, saving) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
             let answered = runtime.desk_thread_talk(caller, send);
@@ -1269,7 +1365,7 @@ impl Core {
         if changed {
             notify_change(self);
         }
-        Ok(value)
+        Ok(DeskThreadAnswer::new(value, saving, None).of_message(true))
     }
 
     /// The thread a Desk seat caller runs in, the window its conversation
@@ -1298,17 +1394,131 @@ impl Core {
         if !check_owner_thread(self, "desk.delegate") {
             return Err("desk_thread_unavailable".into());
         }
-        let prepare = lock_recover(&self.runtime).desk_prepare_work(device, caller, command)?;
-        let prepared = prepare()?;
-        let (answer, written) =
-            lock_recover(&self.runtime).desk_apply_work(device, caller, command, prepared)?;
+        // A call speaks in a thread whose words may be away: they are read
+        // in off the lock first, as a thread command's are (PRD
+        // bot-to-bot-talk 3).
+        let target = match command {
+            crate::model::DeskThreadCommand::Call { thread, .. } => {
+                lock_recover(&self.runtime).desk_talk_target(device, caller, *thread)
+            }
+            _ => None,
+        };
+        let read = target.and_then(|target| self.desk_thread_begin_call(Some(target)));
+        let loaded = target.map(|_| lock_recover(&self.runtime).desk_thread_read_in(read));
+        let prepare = lock_recover(&self.runtime).desk_prepare_work(device, caller, command);
+        let applied = prepare.and_then(|prepare| {
+            let prepared = prepare()?;
+            lock_recover(&self.runtime).desk_apply_work(device, caller, command, prepared)
+        });
+        if target.is_some() {
+            lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());
+        }
+        // A refusal may still have moved a thread (a used-up call is held
+        // and its last turn handed), which the screens hear of as well.
         notify_change(self);
+        let (answer, written) = applied?;
         if let Some(written) = written {
             written
                 .wait(DESK_ASK_SAVED_WITHIN)
                 .map_err(|_| "desk_thread_unsaved".to_owned())?;
         }
         Ok(answer)
+    }
+
+    /// `hide thread call` from a bot at work here for a thread of another
+    /// device (PRD bot-other-device): that device's core owns the thread and
+    /// its count, so it is asked, off this thread
+    /// ([`crate::runtime::AskedCall::run`]). None for a call this core counts.
+    pub fn desk_asked_call(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Option<Result<crate::runtime::AskedCall, String>> {
+        if !check_owner_thread(self, "desk.asked_call") {
+            return Some(Err("desk_thread_unavailable".into()));
+        }
+        lock_recover(&self.runtime).desk_asked_call(device, caller, command)
+    }
+
+    /// The bot at work on device `key` for a thread here calls a bot in it
+    /// (`hide_peer_protocol::bots::Call`): counted here, and answered once it
+    /// is on disk ([`DeskThreadAnswer::settle`]).
+    pub fn core_bot_call(
+        &self,
+        key: &str,
+        call: serde_json::Value,
+    ) -> Result<DeskThreadAnswer, String> {
+        if !check_owner_thread(self, "core_calls.bot_call") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let call: hide_peer_protocol::bots::Call =
+            serde_json::from_value(call).map_err(|_| "invalid_request".to_owned())?;
+        let target = lock_recover(&self.runtime)
+            .desk_away_thread(key, &call.seat)
+            .map(|(thread, _)| thread);
+        let called = self.desk_with_words(target, |runtime| runtime.desk_away_called(key, &call));
+        // A refusal may still have moved the thread, as a call here does.
+        notify_change(self);
+        let (value, written) = called?;
+        Ok(DeskThreadAnswer::new(
+            value,
+            written.into_iter().collect(),
+            None,
+        ))
+    }
+
+    /// What of this machine's bots waits to go to the core of machine `key`
+    /// (PRD bot-other-device). `granted` is what [`Self::bot_message`] takes:
+    /// nothing a bot did here for a machine goes to one that may not open
+    /// this one now.
+    pub fn bot_outbox(&self, key: &str, granted: bool) -> crate::core_calls::BotOutbox {
+        if !check_owner_thread(self, "core_calls.bot_outbox") {
+            return crate::core_calls::BotOutbox::default();
+        }
+        lock_recover(&self.runtime).desk_bot_outbox(key, granted)
+    }
+
+    /// Takes in a message about bots of the core of machine `key`; its
+    /// answer is written once what it changed is on disk
+    /// ([`crate::core_calls::BotTaking::settle`]). `granted` is whether this
+    /// machine's record of its grants lets that machine open it now, which
+    /// the paired machines' list may say later.
+    pub fn bot_message(
+        &self,
+        key: &str,
+        granted: bool,
+        message: hide_peer_protocol::core::CoreMessage,
+    ) -> crate::core_calls::BotTaking {
+        let id = message.bot_message_id().unwrap_or_default().to_owned();
+        if !check_owner_thread(self, "core_calls.bot_message") {
+            return crate::core_calls::BotTaking {
+                id,
+                taken: Some(Err("desk_thread_unavailable".into())),
+            };
+        }
+        let target = lock_recover(&self.runtime).desk_bot_message_thread(key, &message);
+        let taken = self.desk_with_words(target, |runtime| {
+            runtime.desk_bot_message(key, granted, &message)
+        });
+        notify_change(self);
+        crate::core_calls::BotTaking { id, taken }
+    }
+
+    /// Runs `with` on the runtime with thread `target`'s words in memory,
+    /// read in off the lock first.
+    fn desk_with_words<T>(
+        &self,
+        target: Option<u64>,
+        with: impl FnOnce(&mut crate::runtime::Runtime) -> T,
+    ) -> T {
+        let read = target.and_then(|target| self.desk_thread_begin_call(Some(target)));
+        let loaded = target.map(|_| lock_recover(&self.runtime).desk_thread_read_in(read));
+        let done = with(&mut lock_recover(&self.runtime));
+        if target.is_some() {
+            lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());
+        }
+        done
     }
 
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
@@ -1327,6 +1537,8 @@ impl Core {
             question,
             options,
             pane,
+            thread,
+            no_result,
         } = command
         else {
             return Err("invalid_request".into());
@@ -1334,13 +1546,24 @@ impl Core {
         if !command.valid() {
             return Err("invalid_request".into());
         }
-        let (answer, written) = lock_recover(&self.runtime).desk_thread_ask_command(
+        // A question asked in another thread, the one a guest takes part in
+        // or the one a room's bot names, needs that thread's words in
+        // memory: read in off the lock first, as a call's are.
+        let target = lock_recover(&self.runtime).desk_talk_target(device, caller, *thread);
+        let read = target.and_then(|target| self.desk_thread_begin_call(Some(target)));
+        let loaded = target.map(|_| lock_recover(&self.runtime).desk_thread_read_in(read));
+        let asked = lock_recover(&self.runtime).desk_thread_ask_in(
             device,
             caller,
-            question,
-            options,
+            (question, options),
             pane.as_deref(),
-        )?;
+            *thread,
+            *no_result,
+        );
+        if target.is_some() {
+            lock_recover(&self.runtime).desk_thread_end_call(loaded.flatten());
+        }
+        let (answer, written) = asked?;
         notify_change(self);
         // The agent is told it asked once the index holding the question is
         // on disk, off the lock; a question cut before it is asked again.
@@ -1348,6 +1571,37 @@ impl Core {
             written
                 .wait(DESK_ASK_SAVED_WITHIN)
                 .map_err(|_| "desk_ask_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
+    /// `hide thread answer`: a bot's main conversation passes the operator's
+    /// words of the message it answers now to a question that waits over its
+    /// box; the runtime reads those words and refuses any other caller or turn.
+    pub fn desk_thread_answer(
+        &self,
+        device: &str,
+        caller: &str,
+        (thread, item, said): (u64, u64, Option<u64>),
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_answer") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let read = self.desk_thread_begin_call(Some(thread));
+        let answered = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered = runtime.desk_thread_answer(device, caller, (thread, item, said));
+            runtime.desk_thread_end_call(loaded);
+            answered
+        };
+        let (answer, written) = answered?;
+        notify_change(self);
+        // The bot is told the words went once they are on disk.
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_thread_unsaved".to_owned())?;
         }
         Ok(answer)
     }
@@ -1790,9 +2044,15 @@ impl Core {
         &self,
         device: &str,
         command: crate::device_command::DeviceCommand,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<crate::core_calls::DeviceAnswer, String> {
+        use crate::core_calls::DeviceAnswer;
         if !check_owner_thread(self, "device.command") {
             return Err("device_unavailable".into());
+        }
+        if let crate::device_command::DeviceCommand::Leftover { device_id, remove } = &command {
+            return lock_recover(&self.runtime)
+                .device_leftover_ask(device, device_id.as_deref(), *remove)
+                .map(DeviceAnswer::Asked);
         }
         let (answer, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
@@ -1804,7 +2064,7 @@ impl Core {
         if changed {
             notify_change(self);
         }
-        Ok(value)
+        Ok(DeviceAnswer::Answer(value))
     }
 
     /// `hide <path>` for a caller on `device`: brings the project holding
@@ -2271,6 +2531,16 @@ impl Core {
         lock_recover(&self.runtime).browser_route_source(device_id, checkout_path, view_id, load)
     }
 
+    /// The grants of the outside files whose View is open now, each with
+    /// whether an agent opened it (`Runtime::outside_grants`). One short read
+    /// under the lock.
+    pub fn outside_grants(&self) -> std::collections::HashMap<String, bool> {
+        if !check_owner_thread(self, "outside_grants") {
+            return std::collections::HashMap::new();
+        }
+        lock_recover(&self.runtime).outside_grants()
+    }
+
     /// Daemon-only pane query. The daemon validates the process that asked;
     /// the core then resolves current pane membership at the point of use.
     /// Only owned result data leaves the runtime lock.
@@ -2552,16 +2822,16 @@ impl Core {
         })
     }
 
-    /// The account the agent in this machine's pane `pane_id` reads its
-    /// sessions in, by the rule every reader of a pane's account follows
-    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
-    /// alone. `None` while no agent row shows there. One short read under
-    /// the lock.
-    pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
-        if !check_owner_thread(self, "pane_account") {
+    /// Where the conversation of the agent in this machine's pane `pane_id`
+    /// is read: its account, by the rule every reader of a pane's account
+    /// follows (PRD agent-profiles D-03, B19), and the background session it
+    /// went on in; the phone's conversation opens there alone. `None` while
+    /// no agent row shows there. One short read under the lock.
+    pub fn pane_conversation(&self, pane_id: &str) -> Option<crate::PaneConversation> {
+        if !check_owner_thread(self, "pane_conversation") {
             return None;
         }
-        lock_recover(&self.runtime).phone_pane_account(pane_id)
+        lock_recover(&self.runtime).phone_pane_conversation(pane_id)
     }
 
     /// Prepares the read of the files changed in the checkout `device_id`
@@ -2634,6 +2904,45 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use std::io::Read;
+
+    #[test]
+    fn the_pumps_go_on_after_a_panic_elsewhere_poisoned_the_core_lock() {
+        use crate::recover::tests::{panic_under, wait_for_recovery};
+        let runtime = std::sync::Arc::new(std::sync::Mutex::new(crate::runtime::tests::runtime()));
+        let weak = std::sync::Arc::downgrade(&runtime);
+        let changes =
+            crate::changes::ChangesPump::spawn(weak.clone(), super::ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the changes pump");
+        }
+        drop(changes);
+        let fetch = crate::fetch::FetchPump::spawn(weak, super::ChangeNotifier::noop());
+        for _ in 0..2 {
+            panic_under(&runtime);
+            wait_for_recovery(&runtime, "the fetch pump");
+        }
+        drop(fetch);
+    }
+
+    /// Review S5, round 2: the phone's registration of a draft card names
+    /// the card's thread, whose body is read in before the call, as a Hide
+    /// Bot event names its thread; a plain `add` names none.
+    #[test]
+    fn a_draft_card_s_registration_reads_its_thread_in_first() {
+        let add = |payload: serde_json::Value| {
+            super::desk_event_threads(
+                json!({"schema_version": 1, "kind": "automation_add", "payload": payload})
+                    .to_string()
+                    .as_bytes(),
+            )
+        };
+        assert_eq!(
+            add(json!({"card": {"thread": 7, "item": 3, "draft": 0}, "schedule": {}})),
+            vec![7]
+        );
+        assert!(add(json!({"name": "n", "task": "t"})).is_empty());
+    }
     use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 

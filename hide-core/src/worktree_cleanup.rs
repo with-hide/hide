@@ -11,16 +11,19 @@ use crate::handle::ChangeNotifier;
 use crate::live::{CONTROL_WAIT, failed};
 use crate::model::ListeningPortSnapshot;
 use crate::node_access::{NodeLink, call_as};
+use crate::recover::lock;
 use crate::runtime::Runtime;
 use crate::worktree_control::GhPlace;
 use hide_node_link::cleanup::{
     CleanRemoval, FolderJudgments, FolderToJudge, FolderVerdict, PathState, RepositoryDirs,
     WalkAllowance,
 };
-use hide_node_link::disk::{Layer, LayerFolder};
+use hide_node_link::disk::{FolderRefusal, Layer, LayerFolder};
 use hide_node_link::git::GitCommand;
 use hide_node_link::protocol::Call;
 use hide_node_link::worktrees::Registered;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -92,12 +95,111 @@ fn common_dir(node: &dyn NodeLink, root: &Path) -> PathBuf {
         .map_or_else(|| root.join(".git"), |repo| PathBuf::from(repo.common_dir))
 }
 
+/// Where a review and its confirmation stand.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DiskCleanupPhase {
+    #[default]
+    Loading,
+    Review,
+    Removing,
+    Complete,
+    Failed,
+}
+
+/// What became of a chosen worktree or cell.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupOutcome {
+    Removed,
+    /// A recheck found it changed or busy.
+    Skipped,
+    /// The removal itself was refused.
+    Failed,
+}
+
+/// Why a worktree may not be removed, or was not: what a review found, and
+/// from `Changed` on what a confirmation did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupResultCode {
+    Main,
+    Locked,
+    Unavailable,
+    Missing,
+    Alias,
+    Current,
+    ContainsWorktree,
+    InUse,
+    PaneOpen,
+    MainUnavailable,
+    Detached,
+    Dirty,
+    NotMerged,
+    MergeUnverified,
+    NestedRepository,
+    Unverified,
+    Changed,
+    NotFound,
+    /// A pane would not close.
+    CloseRefused,
+    /// Git refused the removal.
+    RemoveRefused,
+}
+
+/// Why a folder of a cell stayed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupCellSkip {
+    InUse,
+    Changed,
+    TrackedFiles,
+    NestedRepository,
+    Symlink,
+    NotFound,
+    Unverified,
+    /// Moving the folder failed.
+    Io,
+}
+
+impl From<FolderRefusal> for CleanupCellSkip {
+    fn from(refusal: FolderRefusal) -> Self {
+        match refusal {
+            FolderRefusal::NotFound => Self::NotFound,
+            FolderRefusal::Symlink => Self::Symlink,
+            FolderRefusal::Changed => Self::Changed,
+        }
+    }
+}
+
+/// What a checkout is in use by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InUseCode {
+    AgentWorking,
+    /// A question, an approval or a blocked prompt.
+    AgentWaiting,
+    /// An agent it delegated to is working or waiting, wherever that runs.
+    DescendantBusy,
+    Process,
+    Port,
+    /// The runtime cannot vouch for the checkout, or for an agent of it,
+    /// which is never read as idle.
+    Unverified,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "DiskCleanup"))]
 pub struct CleanupSnapshot {
     pub id: u64,
     pub workspace_id: String,
     pub repository_root: String,
-    pub phase: String,
+    pub phase: DiskCleanupPhase,
     /// The local head of the default branch the review judged merges
     /// against; a confirmation refuses when it moved.
     pub main_head: Option<String>,
@@ -128,6 +230,7 @@ pub struct CleanupSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CleanupProgress {
     pub done: usize,
     pub total: usize,
@@ -135,18 +238,15 @@ pub struct CleanupProgress {
 
 /// Why a checkout cannot be emptied while it is being worked in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CleanupInUse"))]
 pub struct InUse {
-    /// `agent_working`, `agent_waiting` (a question, an approval or a blocked
-    /// prompt), `descendant_busy` (an agent it delegated to is working or
-    /// waiting, wherever that runs), `process`, `port`, or `unverified` for a
-    /// checkout, or an agent of it, the runtime cannot vouch for, which is
-    /// never read as idle.
-    pub code: &'static str,
+    pub code: InUseCode,
     pub name: Option<String>,
     pub port: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct CleanupRow {
     pub path: String,
     pub branch: Option<String>,
@@ -156,7 +256,7 @@ pub struct CleanupRow {
     /// only; the shell reads `exclusion_code`.
     #[serde(skip)]
     pub exclusion: Option<String>,
-    pub exclusion_code: Option<&'static str>,
+    pub exclusion_code: Option<CleanupResultCode>,
     pub exclusion_count: Option<u32>,
     pub in_use: Option<InUse>,
     /// How many live panes of the checkout close with it, which are the
@@ -165,13 +265,10 @@ pub struct CleanupRow {
     /// The panes a confirmed removal closes first, by the engine's ids.
     #[serde(skip)]
     pub pane_ids: Vec<String>,
-    /// `removed`, `skipped` (a recheck found it changed or busy) or `failed`
-    /// (Git refused the removal), once a confirmation has settled the row.
-    pub result: Option<String>,
-    /// Why a `skipped` or `failed` row was not removed: an exclusion code,
-    /// `changed`, `not_found`, `unverified`, `close_refused` (a pane would not
-    /// close), or `remove_refused`.
-    pub result_code: Option<&'static str>,
+    /// What became of the row, once a confirmation has settled it.
+    pub result: Option<CleanupOutcome>,
+    /// Why a `skipped` or `failed` row was not removed.
+    pub result_code: Option<CleanupResultCode>,
     /// The allocated bytes of the worktree this run removed.
     pub bytes: Option<u64>,
     /// The words behind `result_code`, for the log only.
@@ -181,14 +278,14 @@ pub struct CleanupRow {
 
 /// What became of one chosen build-cache or dependency cell.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CleanupCellResult"))]
 pub struct CellResult {
     pub path: String,
-    pub layer: &'static str,
-    /// `removed`, `skipped` or `failed`.
-    pub outcome: &'static str,
+    pub layer: Layer,
+    pub outcome: CleanupOutcome,
     pub bytes: u64,
     pub folders: usize,
-    pub reason_code: Option<&'static str>,
+    pub reason_code: Option<CleanupCellSkip>,
     /// The words behind `reason_code`, for the log only.
     #[serde(skip)]
     pub reason: Option<String>,
@@ -358,10 +455,10 @@ pub(crate) fn read_in_use(
     let mut reads = 0usize;
     for (checkout, path) in checkouts.iter().zip(real) {
         let agent = [
-            (checkout.agent_working, "agent_working"),
-            (checkout.agent_waiting, "agent_waiting"),
-            (checkout.descendants_busy, "descendant_busy"),
-            (checkout.agent_unknown, "unverified"),
+            (checkout.agent_working, InUseCode::AgentWorking),
+            (checkout.agent_waiting, InUseCode::AgentWaiting),
+            (checkout.descendants_busy, InUseCode::DescendantBusy),
+            (checkout.agent_unknown, InUseCode::Unverified),
         ]
         .into_iter()
         .find_map(|(count, code)| (count > 0).then_some(code));
@@ -385,7 +482,7 @@ pub(crate) fn read_in_use(
             in_use.insert(
                 checkout.path.clone(),
                 InUse {
-                    code: "port",
+                    code: InUseCode::Port,
                     name: None,
                     port: Some(port),
                 },
@@ -403,7 +500,7 @@ pub(crate) fn read_in_use(
                 in_use.insert(
                     checkout.path.clone(),
                     InUse {
-                        code: "process",
+                        code: InUseCode::Process,
                         name: Some(name),
                         port: None,
                     },
@@ -442,7 +539,7 @@ fn live_in_use(context: &CleanupPlace, checkouts: &[CheckoutFacts]) -> Result<In
 
 fn unverified_use() -> InUse {
     InUse {
-        code: "unverified",
+        code: InUseCode::Unverified,
         name: None,
         port: None,
     }
@@ -503,7 +600,7 @@ fn fresh_in_use(
         path,
         || {
             let runtime = context.runtime.upgrade()?;
-            let guard = runtime.lock().ok()?;
+            let guard = lock(&runtime);
             guard.cleanup_facts(workspace_id)
         },
         |facts| live_in_use(context, facts),
@@ -512,13 +609,13 @@ fn fresh_in_use(
 
 /// A worktree that may not be removed, and why.
 struct Exclusion {
-    code: &'static str,
+    code: CleanupResultCode,
     count: Option<u32>,
     message: String,
 }
 
 impl Exclusion {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: CleanupResultCode, message: impl Into<String>) -> Self {
         Self {
             code,
             count: None,
@@ -530,7 +627,7 @@ impl Exclusion {
 /// A Git or filesystem read that failed leaves the worktree unverified.
 impl From<String> for Exclusion {
     fn from(message: String) -> Self {
-        Self::new("unverified", message)
+        Self::new(CleanupResultCode::Unverified, message)
     }
 }
 
@@ -547,14 +644,17 @@ fn listed(node: &dyn NodeLink, root: &Path) -> Result<Vec<CleanupRow>, String> {
         .enumerate()
         .map(|(index, registered)| {
             let (code, message) = if index == 0 {
-                (Some("main"), Some("Main checkout"))
+                (Some(CleanupResultCode::Main), Some("Main checkout"))
             } else if registered.locked {
                 (
-                    Some("locked"),
+                    Some(CleanupResultCode::Locked),
                     Some("Worktree is locked. Unlock it separately before reviewing again."),
                 )
             } else if registered.unavailable {
-                (Some("unavailable"), Some("Worktree is unavailable"))
+                (
+                    Some(CleanupResultCode::Unavailable),
+                    Some("Worktree is unavailable"),
+                )
             } else {
                 (None, None)
             };
@@ -662,7 +762,7 @@ fn verified_merge(
             Ok(0) => in_base = true,
             Err(_) => {
                 return Err(Exclusion::new(
-                    "merge_unverified",
+                    CleanupResultCode::MergeUnverified,
                     "Merge status could not be verified",
                 ));
             }
@@ -678,7 +778,7 @@ fn verified_merge(
         return Ok(());
     }
     Err(Exclusion::new(
-        "not_merged",
+        CleanupResultCode::NotMerged,
         format!(
             "Not merged into {base}: HEAD is in neither local {base} nor origin/{base}, and no pull request merged into {base} exactly matches it"
         ),
@@ -830,17 +930,23 @@ fn inspect_with_merge_proofs(
             let canonical = match real_paths(node, &[path.to_path_buf()])?.remove(0) {
                 PathState::Real { path } => PathBuf::from(path),
                 PathState::Missing | PathState::Unreadable { .. } => {
-                    return Err(Exclusion::new("missing", "Folder is missing or unreadable"));
+                    return Err(Exclusion::new(
+                        CleanupResultCode::Missing,
+                        "Folder is missing or unreadable",
+                    ));
                 }
             };
             if canonical != path {
                 return Err(Exclusion::new(
-                    "alias",
+                    CleanupResultCode::Alias,
                     "Folder is an alias. Refresh authoritative worktree paths.",
                 ));
             }
             if canonical_current.as_ref() == Some(&canonical) {
-                return Err(Exclusion::new("current", "Current checkout"));
+                return Err(Exclusion::new(
+                    CleanupResultCode::Current,
+                    "Current checkout",
+                ));
             }
             // Removing an ancestor would also remove another checkout's files.
             if paths
@@ -848,13 +954,13 @@ fn inspect_with_merge_proofs(
                 .any(|other| other != path && other.starts_with(path))
             {
                 return Err(Exclusion::new(
-                    "contains_worktree",
+                    CleanupResultCode::ContainsWorktree,
                     "Contains another registered worktree",
                 ));
             }
             if row.in_use.is_some() {
                 return Err(Exclusion::new(
-                    "in_use",
+                    CleanupResultCode::InUse,
                     "In use: an agent is working or waiting, or a program is running here.",
                 ));
             }
@@ -866,38 +972,37 @@ fn inspect_with_merge_proofs(
                 .any(|(id, cwd)| cwd.starts_with(&canonical) && !row.pane_ids.contains(id))
             {
                 return Err(Exclusion::new(
-                    "pane_open",
+                    CleanupResultCode::PaneOpen,
                     "A live pane that is not this checkout's own stands in it. Close or move it, then review again.",
                 ));
             }
             let Some(base) = base else {
                 return Err(Exclusion::new(
-                    "main_unavailable",
+                    CleanupResultCode::MainUnavailable,
                     "The repository's default branch is unknown. Choose a base branch in Project Settings, then review again.",
                 ));
             };
             if mains.is_empty() {
                 return Err(Exclusion::new(
-                    "main_unavailable",
+                    CleanupResultCode::MainUnavailable,
                     format!(
                         "Neither local {base} nor origin/{base} exists, so no base can establish eligibility."
                     ),
                 ));
             }
-            let head = row
-                .head
-                .as_ref()
-                .ok_or_else(|| Exclusion::new("unverified", "Worktree HEAD is unknown"))?;
+            let head = row.head.as_ref().ok_or_else(|| {
+                Exclusion::new(CleanupResultCode::Unverified, "Worktree HEAD is unknown")
+            })?;
             if row.branch.is_none() {
                 return Err(Exclusion::new(
-                    "detached",
+                    CleanupResultCode::Detached,
                     "Detached HEAD. Review this worktree separately.",
                 ));
             }
             let changed = git(node, path, GitCommand::Status)?.lines().count();
             if changed > 0 {
                 return Err(Exclusion {
-                    code: "dirty",
+                    code: CleanupResultCode::Dirty,
                     count: Some(u32::try_from(changed).unwrap_or(u32::MAX)),
                     message:
                         "Uncommitted or untracked files. Commit or move them, then review again."
@@ -921,7 +1026,7 @@ fn inspect_with_merge_proofs(
                 call_as(node, call, NODE_TIMEOUT).map_err(|error| error.to_string())?;
             match ignored {
                 Some(folder) => Err(Exclusion::new(
-                    "nested_repository",
+                    CleanupResultCode::NestedRepository,
                     format!("The ignored folder {folder} holds its own Git repository"),
                 )),
                 None => Ok(()),
@@ -936,7 +1041,7 @@ fn inspect_with_merge_proofs(
     Ok(CleanupSnapshot {
         main_head: local_main,
         rows,
-        phase: "review".into(),
+        phase: DiskCleanupPhase::Review,
         usage_ready: true,
         ..Default::default()
     })
@@ -945,23 +1050,23 @@ fn inspect_with_merge_proofs(
 /// Why a chosen worktree was not removed, as a code the shell reads and the
 /// words for the log.
 struct Refusal {
-    outcome: &'static str,
-    code: &'static str,
+    outcome: CleanupOutcome,
+    code: CleanupResultCode,
     message: String,
 }
 
 impl Refusal {
-    fn failed(code: &'static str, message: impl Into<String>) -> Self {
+    fn failed(code: CleanupResultCode, message: impl Into<String>) -> Self {
         Self {
-            outcome: "failed",
+            outcome: CleanupOutcome::Failed,
             code,
             message: message.into(),
         }
     }
 
-    fn skipped(code: &'static str, message: impl Into<String>) -> Self {
+    fn skipped(code: CleanupResultCode, message: impl Into<String>) -> Self {
         Self {
-            outcome: "skipped",
+            outcome: CleanupOutcome::Skipped,
             code,
             message: message.into(),
         }
@@ -984,29 +1089,31 @@ fn confirm(
     mut present: impl FnMut(&str) -> Result<bool, String>,
 ) -> CleanupSnapshot {
     let mut result = review.clone();
-    result.phase = "complete".into();
+    result.phase = DiskCleanupPhase::Complete;
     for row in &mut result.rows {
-        if !selected.contains(&row.path) || row.result.as_deref() == Some("removed") {
+        if !selected.contains(&row.path) || row.result == Some(CleanupOutcome::Removed) {
             continue;
         }
         let validation = (|| -> Result<Vec<String>, Refusal> {
             if let Some(reason) = &row.exclusion {
                 return Err(Refusal::skipped(
-                    row.exclusion_code.unwrap_or("changed"),
+                    row.exclusion_code.unwrap_or(CleanupResultCode::Changed),
                     format!("Excluded: {reason}"),
                 ));
             }
-            let fresh =
-                refresh(&row.path).map_err(|message| Refusal::skipped("unverified", message))?;
+            let fresh = refresh(&row.path)
+                .map_err(|message| Refusal::skipped(CleanupResultCode::Unverified, message))?;
             let Some(now) = fresh.rows.iter().find(|r| r.path == row.path) else {
-                if !present(&row.path).map_err(|message| Refusal::skipped("unverified", message))? {
+                if !present(&row.path)
+                    .map_err(|message| Refusal::skipped(CleanupResultCode::Unverified, message))?
+                {
                     return Err(Refusal::skipped(
-                        "not_found",
+                        CleanupResultCode::NotFound,
                         "Worktree was already removed. Branch and Git history stay.",
                     ));
                 }
                 return Err(Refusal::skipped(
-                    "changed",
+                    CleanupResultCode::Changed,
                     "Registration changed but the folder remains. Review again; no files were removed.",
                 ));
             };
@@ -1016,7 +1123,7 @@ fn confirm(
                 || now.exclusion.is_some()
             {
                 return Err(Refusal::skipped(
-                    now.exclusion_code.unwrap_or("changed"),
+                    now.exclusion_code.unwrap_or(CleanupResultCode::Changed),
                     format!(
                         "State changed. {} Review again before removing.",
                         now.exclusion
@@ -1035,16 +1142,16 @@ fn confirm(
         });
         match done {
             Ok(Ok(message)) => {
-                row.result = Some("removed".into());
+                row.result = Some(CleanupOutcome::Removed);
                 row.message = Some(message);
             }
             Ok(Err(message)) => {
-                row.result = Some("failed".into());
-                row.result_code = Some("remove_refused");
+                row.result = Some(CleanupOutcome::Failed);
+                row.result_code = Some(CleanupResultCode::RemoveRefused);
                 row.message = Some(message);
             }
             Err(refusal) => {
-                row.result = Some(refusal.outcome.into());
+                row.result = Some(refusal.outcome);
                 row.result_code = Some(refusal.code);
                 row.message = Some(refusal.message);
             }
@@ -1055,20 +1162,10 @@ fn confirm(
 }
 
 /// Hands a snapshot to the runtime, which keeps it only while its id is the
-/// live one. A runtime that cannot be locked is logged, never skipped quietly.
+/// live one.
 fn publish(context: &CleanupPlace, snapshot: CleanupSnapshot) {
-    let id = snapshot.id;
     if let Some(runtime) = context.runtime.upgrade() {
-        match runtime.lock() {
-            Ok(mut guard) => {
-                guard.ingest_cleanup(snapshot);
-            }
-            Err(_) => crate::diagnostic!(serde_json::json!({
-                "component": "cleanup",
-                "kind": "publish.lock_poisoned",
-                "cleanup_id": id,
-            })),
-        }
+        lock(&runtime).ingest_cleanup(snapshot);
         context.notifier.notify();
     }
 }
@@ -1079,16 +1176,10 @@ fn publish(context: &CleanupPlace, snapshot: CleanupSnapshot) {
 /// lane was freed by a second lock after the answer.
 fn worker_ended(context: &CleanupPlace, id: u64, last: CleanupSnapshot) {
     if let Some(runtime) = context.runtime.upgrade() {
-        match runtime.lock() {
-            Ok(mut guard) => {
-                guard.ingest_cleanup(last);
-                guard.cleanup_worker_finished(id);
-            }
-            Err(_) => crate::diagnostic!(serde_json::json!({
-                "component": "cleanup",
-                "kind": "worker_finished.lock_poisoned",
-                "cleanup_id": id,
-            })),
+        {
+            let mut guard = lock(&runtime);
+            guard.ingest_cleanup(last);
+            guard.cleanup_worker_finished(id);
         }
         context.notifier.notify();
     }
@@ -1103,7 +1194,7 @@ struct WorkerGuard {
     /// Publishes the last snapshot and frees the lane, as one step.
     ended: Box<dyn Fn(CleanupSnapshot) + Send>,
     last: CleanupSnapshot,
-    terminal_phase: &'static str,
+    terminal_phase: DiskCleanupPhase,
     armed: bool,
 }
 
@@ -1112,7 +1203,7 @@ impl WorkerGuard {
         publish: Box<dyn Fn(CleanupSnapshot) + Send>,
         ended: Box<dyn Fn(CleanupSnapshot) + Send>,
         start: CleanupSnapshot,
-        terminal_phase: &'static str,
+        terminal_phase: DiskCleanupPhase,
     ) -> Self {
         Self {
             publish,
@@ -1126,7 +1217,7 @@ impl WorkerGuard {
     fn for_context(
         context: &CleanupPlace,
         start: CleanupSnapshot,
-        terminal_phase: &'static str,
+        terminal_phase: DiskCleanupPhase,
     ) -> Self {
         let (a, b, id) = (context.clone(), context.clone(), start.id);
         Self::new(
@@ -1154,7 +1245,7 @@ impl Drop for WorkerGuard {
     fn drop(&mut self) {
         let mut last = std::mem::take(&mut self.last);
         if self.armed {
-            last.phase = self.terminal_phase.into();
+            last.phase = self.terminal_phase;
             last.message = Some("The cleanup worker stopped before it finished".into());
             crate::diagnostic!(serde_json::json!({
                 "component": "cleanup",
@@ -1178,11 +1269,12 @@ pub fn spawn_review(context: CleanupPlace, id: u64, input: ReviewInput) -> Resul
                 id,
                 workspace_id: input.workspace_id.clone(),
                 repository_root: input.repository_root.clone(),
-                phase: "loading".into(),
+                phase: DiskCleanupPhase::Loading,
                 free_bytes: disk::volume_free_bytes(context.node.as_ref(), &input.root),
                 ..Default::default()
             };
-            let mut guard = WorkerGuard::for_context(&context, base.clone(), "failed");
+            let mut guard =
+                WorkerGuard::for_context(&context, base.clone(), DiskCleanupPhase::Failed);
             let usage = live_in_use(&context, &input.checkouts);
             let rows = listed(context.node.as_ref(), &input.root);
             let (in_use, usage_error) = match (usage, &rows) {
@@ -1213,7 +1305,7 @@ pub fn spawn_review(context: CleanupPlace, id: u64, input: ReviewInput) -> Resul
                 }
                 Err(message) => {
                     guard.finish(CleanupSnapshot {
-                        phase: "failed".into(),
+                        phase: DiskCleanupPhase::Failed,
                         message: Some(message),
                         ..base
                     });
@@ -1245,7 +1337,7 @@ pub fn spawn_review(context: CleanupPlace, id: u64, input: ReviewInput) -> Resul
                     ..value
                 },
                 Err(message) => CleanupSnapshot {
-                    phase: "failed".into(),
+                    phase: DiskCleanupPhase::Failed,
                     message: Some(message),
                     usage_error,
                     ..base
@@ -1269,21 +1361,21 @@ struct CellRun<'a> {
 
 /// A folder that cannot be moved, and the code the shell reads for it.
 struct Kept {
-    code: &'static str,
+    code: CleanupCellSkip,
     reason: String,
 }
 
 fn cell_result(
     path: &str,
     layer: Layer,
-    outcome: &'static str,
+    outcome: CleanupOutcome,
     bytes: u64,
     folders: usize,
     kept: Option<Kept>,
 ) -> CellResult {
     CellResult {
         path: path.to_owned(),
-        layer: layer.code(),
+        layer,
         outcome,
         bytes,
         folders,
@@ -1320,7 +1412,7 @@ fn empty_cells(
     let mut record = |result: CellResult| {
         crate::diagnostic!(serde_json::json!({
             "component": "cleanup",
-            "kind": format!("cell.{}", result.outcome),
+            "kind": format!("cell.{}", crate::schema::word(result.outcome)),
             "cleanup_id": run.id,
             "workspace_id": run.workspace_id,
             "checkout": result.path,
@@ -1360,18 +1452,18 @@ fn empty_cells(
                 let kept = match verdict {
                     Ok(FolderVerdict::Fits) => None,
                     Ok(FolderVerdict::Refused { refusal }) => Some(Kept {
-                        code: refusal.code(),
+                        code: refusal.into(),
                         reason: format!(
                             "The folder is no longer what was measured ({})",
                             refusal.code()
                         ),
                     }),
                     Ok(FolderVerdict::NestedRepository) => Some(Kept {
-                        code: "nested_repository",
+                        code: CleanupCellSkip::NestedRepository,
                         reason: "The folder holds another Git repository".into(),
                     }),
                     Ok(FolderVerdict::Unverified { reason }) | Err(reason) => Some(Kept {
-                        code: "unverified",
+                        code: CleanupCellSkip::Unverified,
                         reason,
                     }),
                 };
@@ -1393,13 +1485,13 @@ fn empty_cells(
             match &tracked {
                 Err(message) => {
                     *kept = Some(Kept {
-                        code: "unverified",
+                        code: CleanupCellSkip::Unverified,
                         reason: message.clone(),
                     });
                 }
                 Ok(tracked) if tracked.contains(&folder.path) => {
                     *kept = Some(Kept {
-                        code: "tracked_files",
+                        code: CleanupCellSkip::TrackedFiles,
                         reason: "Git tracks a file inside the folder".into(),
                     });
                 }
@@ -1409,15 +1501,15 @@ fn empty_cells(
         // The last look, right before the moves.
         let busy = match in_use_now(&root) {
             Err(message) => Some(Kept {
-                code: "unverified",
+                code: CleanupCellSkip::Unverified,
                 reason: message,
             }),
-            Ok(Some(use_)) if use_.code == "unverified" => Some(Kept {
-                code: "unverified",
+            Ok(Some(use_)) if use_.code == InUseCode::Unverified => Some(Kept {
+                code: CleanupCellSkip::Unverified,
                 reason: "Nothing is known about the checkout's panes".into(),
             }),
             Ok(Some(_)) => Some(Kept {
-                code: "in_use",
+                code: CleanupCellSkip::InUse,
                 reason: "The checkout became busy after the review".into(),
             }),
             Ok(None) => None,
@@ -1427,7 +1519,7 @@ fn empty_cells(
                 record(cell_result(
                     checkout,
                     layer,
-                    "skipped",
+                    CleanupOutcome::Skipped,
                     0,
                     0,
                     Some(Kept {
@@ -1460,7 +1552,7 @@ fn empty_cells(
                     }
                     Err(error) => {
                         failed.get_or_insert(Kept {
-                            code: "io",
+                            code: CleanupCellSkip::Io,
                             reason: error.to_string(),
                         });
                     }
@@ -1470,21 +1562,28 @@ fn empty_cells(
                 (_, _, _, 0) => cell_result(
                     checkout,
                     layer,
-                    "skipped",
+                    CleanupOutcome::Skipped,
                     0,
                     0,
                     Some(Kept {
-                        code: "changed",
+                        code: CleanupCellSkip::Changed,
                         reason: "No measured folder is left in this cell".into(),
                     }),
                 ),
                 (0, Some(failure), _, _) => {
-                    cell_result(checkout, layer, "failed", 0, 0, Some(failure))
+                    cell_result(checkout, layer, CleanupOutcome::Failed, 0, 0, Some(failure))
                 }
-                (0, None, kept, _) => cell_result(checkout, layer, "skipped", 0, 0, kept),
-                (moved, failure, kept, _) => {
-                    cell_result(checkout, layer, "removed", bytes, moved, failure.or(kept))
+                (0, None, kept, _) => {
+                    cell_result(checkout, layer, CleanupOutcome::Skipped, 0, 0, kept)
                 }
+                (moved, failure, kept, _) => cell_result(
+                    checkout,
+                    layer,
+                    CleanupOutcome::Removed,
+                    bytes,
+                    moved,
+                    failure.or(kept),
+                ),
             });
         }
     }
@@ -1605,12 +1704,12 @@ fn close_checkout(
     reviewed: &[String],
     wait: crate::worktree_control::ProcessWait,
 ) -> Result<(), Refusal> {
-    let unverified = |message: String| Refusal::skipped("unverified", message);
+    let unverified = |message: String| Refusal::skipped(CleanupResultCode::Unverified, message);
     let (in_use, facts) =
         fresh_in_use(context, workspace_id, Path::new(path)).map_err(unverified)?;
     if in_use.is_some() {
         return Err(Refusal::skipped(
-            "in_use",
+            CleanupResultCode::InUse,
             "The checkout became busy after the review. No panes were closed.",
         ));
     }
@@ -1636,7 +1735,7 @@ fn close_checkout(
         wait,
         crate::worktree_control::CONFIRM_TIMEOUT,
     )
-    .map_err(|message| Refusal::failed("close_refused", message))
+    .map_err(|message| Refusal::failed(CleanupResultCode::CloseRefused, message))
 }
 
 /// The panes of a checkout that still exist, when they are exactly the ones
@@ -1655,7 +1754,7 @@ fn panes_to_close(
     };
     if sorted(reviewed) != sorted(facts) {
         return Err(Refusal::skipped(
-            "changed",
+            CleanupResultCode::Changed,
             "The checkout's panes changed after the review. No panes were closed.",
         ));
     }
@@ -1664,7 +1763,7 @@ fn panes_to_close(
         .any(|(pane, cwd)| cwd.starts_with(folder) && !facts.contains(pane))
     {
         return Err(Refusal::skipped(
-            "pane_open",
+            CleanupResultCode::PaneOpen,
             "A pane that is not this checkout's own stands in it. No panes were closed.",
         ));
     }
@@ -1698,13 +1797,15 @@ fn close_gone_checkout(
     present: impl FnOnce() -> Result<PathState, String>,
     close: impl FnOnce() -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
-    match present().map_err(|message| Refusal::skipped("unverified", message))? {
+    match present().map_err(|message| Refusal::skipped(CleanupResultCode::Unverified, message))? {
         PathState::Missing => close(),
         PathState::Real { .. } => Err(Refusal::skipped(
-            "present",
+            CleanupResultCode::Changed,
             "The folder is there again. No panes were closed.",
         )),
-        PathState::Unreadable { reason } => Err(Refusal::skipped("unverified", reason)),
+        PathState::Unreadable { reason } => {
+            Err(Refusal::skipped(CleanupResultCode::Unverified, reason))
+        }
     }
 }
 
@@ -1738,10 +1839,10 @@ pub(crate) fn spawn_gone_checkout_close(
                 },
             );
             let (kind, outcome, code, reason) = match &result {
-                Ok(()) => ("gone_worktree.closed", "closed", None, None),
+                Ok(()) => ("gone_worktree.closed", "closed".to_owned(), None, None),
                 Err(refusal) => (
                     "gone_worktree.kept",
-                    refusal.outcome,
+                    crate::schema::word(refusal.outcome),
                     Some(refusal.code),
                     Some(refusal.message.as_str()),
                 ),
@@ -1777,12 +1878,12 @@ pub fn spawn_confirm(
             let total = selected.len() + cells.len();
             let mut done = 0usize;
             let mut answer = CleanupSnapshot {
-                phase: "removing".into(),
+                phase: DiskCleanupPhase::Removing,
                 free_before: disk::volume_free_bytes(context.node.as_ref(), &root),
                 progress: Some(CleanupProgress { done, total }),
                 ..review.clone()
             };
-            let mut guard = WorkerGuard::for_context(&context, answer.clone(), "complete");
+            let mut guard = WorkerGuard::for_context(&context, answer.clone(), DiskCleanupPhase::Complete);
             guard.publish(answer.clone());
             let node = context.node.as_ref();
             let common = common_dir(node, &root);
@@ -1839,12 +1940,12 @@ pub fn spawn_confirm(
                     }
                 },
                 |row| {
-                    let bytes = (row.result.as_deref() == Some("removed"))
+                    let bytes = (row.result == Some(CleanupOutcome::Removed))
                         .then(|| input.bytes.get(Path::new(&row.path)).copied())
                         .flatten();
                     crate::diagnostic!(serde_json::json!({
                         "component": "cleanup",
-                        "kind": format!("worktree.{}", row.result.as_deref().unwrap_or("unknown")),
+                        "kind": format!("worktree.{}", row.result.map_or_else(|| "unknown".to_owned(), crate::schema::word)),
                         "cleanup_id": id,
                         "workspace_id": review.workspace_id,
                         "checkout": row.path,
@@ -1863,7 +1964,7 @@ pub fn spawn_confirm(
             );
             answer.rows = confirmed.rows;
             for row in &mut answer.rows {
-                if row.result.as_deref() == Some("removed") && row.bytes.is_none() {
+                if row.result == Some(CleanupOutcome::Removed) && row.bytes.is_none() {
                     row.bytes = input.bytes.get(Path::new(&row.path)).copied();
                 }
             }
@@ -1915,7 +2016,7 @@ pub fn spawn_confirm(
                     "{remaining} removed folders are still being deleted in the background"
                 ));
             }
-            answer.phase = "complete".into();
+            answer.phase = DiskCleanupPhase::Complete;
             answer.progress = Some(CleanupProgress { done: total, total });
             answer.free_after = disk::volume_free_bytes(context.node.as_ref(), &root);
             answer.id = id;
@@ -2286,6 +2387,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
+    )]
     fn a_stale_missing_pane_folder_does_not_block_unrelated_worktrees() {
         let f = Fixture::new();
         let clean = f.add("eligible");
@@ -2334,7 +2439,7 @@ mod tests {
         );
     }
 
-    fn code_of<'a>(review: &'a CleanupSnapshot, path: &Path) -> Option<&'a str> {
+    fn code_of(review: &CleanupSnapshot, path: &Path) -> Option<CleanupResultCode> {
         review
             .rows
             .iter()
@@ -2371,7 +2476,10 @@ mod tests {
         let review = f.review(&f.main, Ok(Vec::new()));
 
         assert_eq!(code_of(&review, &landed), None);
-        assert_eq!(code_of(&review, &unlanded), Some("not_merged"));
+        assert_eq!(
+            code_of(&review, &unlanded),
+            Some(CleanupResultCode::NotMerged)
+        );
         assert_eq!(review.main_head, Some(head_of(&f.main)));
     }
 
@@ -2388,7 +2496,10 @@ mod tests {
         let review = f.review(&f.main, Ok(Vec::new()));
 
         assert_eq!(code_of(&review, &landed), None);
-        assert_eq!(code_of(&review, &unlanded), Some("not_merged"));
+        assert_eq!(
+            code_of(&review, &unlanded),
+            Some(CleanupResultCode::NotMerged)
+        );
     }
 
     #[test]
@@ -2401,7 +2512,10 @@ mod tests {
         // Even a matching pull request cannot stand in for a base.
         let review = f.review_with_proofs(&f.main, vec![proof(&head_of(&worktree), "main")]);
 
-        assert_eq!(code_of(&review, &worktree), Some("main_unavailable"));
+        assert_eq!(
+            code_of(&review, &worktree),
+            Some(CleanupResultCode::MainUnavailable)
+        );
         assert_eq!(review.main_head, None);
     }
 
@@ -2458,7 +2572,10 @@ mod tests {
         assert_eq!(code_of(&review, &landed), None);
         assert_eq!(code_of(&review, &squashed), None);
         // A pull request into a branch that is not the default proves nothing.
-        assert_eq!(code_of(&review, &unlanded), Some("not_merged"));
+        assert_eq!(
+            code_of(&review, &unlanded),
+            Some(CleanupResultCode::NotMerged)
+        );
         assert_eq!(review.main_head, Some(head_of(&f.main)));
 
         // With no default branch known, nothing is judged merged, not even
@@ -2474,8 +2591,14 @@ mod tests {
             |_, _| Ok(heads_into(proofs.clone(), "trunk")),
         )
         .unwrap();
-        assert_eq!(code_of(&unknown, &landed), Some("main_unavailable"));
-        assert_eq!(code_of(&unknown, &squashed), Some("main_unavailable"));
+        assert_eq!(
+            code_of(&unknown, &landed),
+            Some(CleanupResultCode::MainUnavailable)
+        );
+        assert_eq!(
+            code_of(&unknown, &squashed),
+            Some(CleanupResultCode::MainUnavailable)
+        );
     }
 
     #[test]
@@ -2490,10 +2613,16 @@ mod tests {
         assert_eq!(code_of(&matching, &squashed), None);
 
         let reused_branch = f.review_with_proofs(&f.main, vec![proof("a-different-head", "main")]);
-        assert_eq!(code_of(&reused_branch, &squashed), Some("not_merged"));
+        assert_eq!(
+            code_of(&reused_branch, &squashed),
+            Some(CleanupResultCode::NotMerged)
+        );
 
         let no_proof = f.review_with_proofs(&f.main, Vec::new());
-        assert_eq!(code_of(&no_proof, &squashed), Some("not_merged"));
+        assert_eq!(
+            code_of(&no_proof, &squashed),
+            Some(CleanupResultCode::NotMerged)
+        );
 
         let unavailable = inspect_with_merge_proofs(
             &node(),
@@ -2506,7 +2635,10 @@ mod tests {
             |_, _| Err("GitHub merge proof is unavailable".into()),
         )
         .unwrap();
-        assert_eq!(code_of(&unavailable, &squashed), Some("unverified"));
+        assert_eq!(
+            code_of(&unavailable, &squashed),
+            Some(CleanupResultCode::Unverified)
+        );
     }
 
     #[test]
@@ -2518,7 +2650,10 @@ mod tests {
         let proofs = vec![proof(&stacked_head, "ci/platform-completion")];
 
         let before = f.review_with_proofs(&f.main, proofs.clone());
-        assert_eq!(code_of(&before, &stacked), Some("not_merged"));
+        assert_eq!(
+            code_of(&before, &stacked),
+            Some(CleanupResultCode::NotMerged)
+        );
 
         set_origin_main(&f, &stacked_head);
         let after = f.review_with_proofs(&f.main, proofs);
@@ -2526,6 +2661,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn removal_deletes_the_selected_worktree_with_its_build_output_and_keeps_the_branch() {
         let f = Fixture::new();
         let clean = f.add("with-cache");
@@ -2550,8 +2689,8 @@ mod tests {
                 .rows
                 .iter()
                 .find(|row| row.path == selected[0])
-                .and_then(|row| row.result.as_deref()),
-            Some("removed")
+                .and_then(|row| row.result),
+            Some(CleanupOutcome::Removed)
         );
         assert!(git(&f.main, &["show-ref", "--verify", "refs/heads/with-cache"]).is_ok());
     }
@@ -2629,6 +2768,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn confirm_rechecks_stale_state_and_converges_partial_success_without_repeating_removal() {
         let f = Fixture::new();
         let clean = f.add("merged");
@@ -2665,7 +2808,7 @@ mod tests {
             result
                 .rows
                 .iter()
-                .filter(|r| r.result.as_deref() == Some("removed"))
+                .filter(|r| r.result == Some(CleanupOutcome::Removed))
                 .count(),
             1
         );
@@ -2673,7 +2816,7 @@ mod tests {
             result
                 .rows
                 .iter()
-                .filter(|r| r.result.as_deref() == Some("skipped"))
+                .filter(|r| r.result == Some(CleanupOutcome::Skipped))
                 .count(),
             1,
             "the worktree that changed after the review is skipped, by its code"
@@ -2682,10 +2825,10 @@ mod tests {
             result
                 .rows
                 .iter()
-                .filter(|r| r.result.as_deref() == Some("failed"))
+                .filter(|r| r.result == Some(CleanupOutcome::Failed))
                 .map(|r| r.result_code)
                 .collect::<Vec<_>>(),
-            [Some("remove_refused")],
+            [Some(CleanupResultCode::RemoveRefused)],
             "a removal Git refuses is a failure, not a recheck"
         );
         let retry = confirm(
@@ -2705,7 +2848,7 @@ mod tests {
             retry
                 .rows
                 .iter()
-                .filter(|r| r.result.as_deref() == Some("removed"))
+                .filter(|r| r.result == Some(CleanupOutcome::Removed))
                 .count(),
             2
         );
@@ -2756,14 +2899,17 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(in_use[Path::new("/fixture/agent")].code, "agent_working");
+        assert_eq!(
+            in_use[Path::new("/fixture/agent")].code,
+            InUseCode::AgentWorking
+        );
         let build = &in_use[Path::new("/fixture/build")];
         assert_eq!(
             (build.code, build.name.as_deref()),
-            ("process", Some("cargo"))
+            (InUseCode::Process, Some("cargo"))
         );
         let server = &in_use[Path::new("/fixture/server")];
-        assert_eq!((server.code, server.port), ("port", Some(5173)));
+        assert_eq!((server.code, server.port), (InUseCode::Port, Some(5173)));
         assert!(!in_use.contains_key(Path::new("/fixture/idle")));
         assert!(!in_use.contains_key(Path::new("/fixture/idle-two")));
     }
@@ -2845,10 +2991,10 @@ mod tests {
         .unwrap();
         assert!(!in_use.contains_key(Path::new("/fixture/finished")));
         for (path, code) in [
-            ("/fixture/blocked", "agent_waiting"),
-            ("/fixture/parent", "descendant_busy"),
-            ("/fixture/unknown", "unverified"),
-            ("/fixture/editor", "process"),
+            ("/fixture/blocked", InUseCode::AgentWaiting),
+            ("/fixture/parent", InUseCode::DescendantBusy),
+            ("/fixture/unknown", InUseCode::Unverified),
+            ("/fixture/editor", InUseCode::Process),
         ] {
             assert_eq!(in_use[Path::new(path)].code, code, "{path}");
         }
@@ -2895,11 +3041,18 @@ mod tests {
         assert_eq!(row(&finished).exclusion_code, None);
         assert_eq!(row(&finished).pane_count, 2);
         assert_eq!(row(&finished).pane_ids, ["p-agent", "p-shell"]);
-        assert_eq!(row(&stranger).exclusion_code, Some("pane_open"));
+        assert_eq!(
+            row(&stranger).exclusion_code,
+            Some(CleanupResultCode::PaneOpen)
+        );
         assert_eq!(row(&stranger).pane_count, 0);
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
+    )]
     fn a_confirmed_worktree_closes_its_panes_before_it_is_removed_and_keeps_them_when_one_will_not_close()
      {
         let f = Fixture::new();
@@ -2929,7 +3082,7 @@ mod tests {
                     .push(format!("close {} {}", panes.len(), path));
                 if Path::new(path) == stuck {
                     return Err(Refusal::failed(
-                        "close_refused",
+                        CleanupResultCode::CloseRefused,
                         "Timed out waiting for the engine to confirm closed panes",
                     ));
                 }
@@ -2948,10 +3101,16 @@ mod tests {
                 .iter()
                 .find(|r| Path::new(&r.path) == path)
                 .unwrap();
-            (row.result.as_deref(), row.result_code)
+            (row.result, row.result_code)
         };
-        assert_eq!(outcome(&closes), (Some("removed"), None));
-        assert_eq!(outcome(&stuck), (Some("failed"), Some("close_refused")));
+        assert_eq!(outcome(&closes), (Some(CleanupOutcome::Removed), None));
+        assert_eq!(
+            outcome(&stuck),
+            (
+                Some(CleanupOutcome::Failed),
+                Some(CleanupResultCode::CloseRefused)
+            )
+        );
         assert!(!closes.exists());
         assert!(stuck.exists(), "a worktree whose pane stays is not removed");
         let steps = steps.into_inner();
@@ -3008,7 +3167,7 @@ mod tests {
         // A pane opened since the review, in the core's view or only in the engine's.
         assert_eq!(
             refused(&["p1"], &["p1", "p9"], &stands),
-            Some(("skipped", "changed"))
+            Some((CleanupOutcome::Skipped, CleanupResultCode::Changed))
         );
         assert_eq!(
             refused(
@@ -3016,7 +3175,7 @@ mod tests {
                 &["p1", "p2"],
                 &live(&[("p1", "/fixture/finished"), ("p3", "/fixture/finished/new")])
             ),
-            Some(("skipped", "pane_open"))
+            Some((CleanupOutcome::Skipped, CleanupResultCode::PaneOpen))
         );
     }
 
@@ -3039,7 +3198,7 @@ mod tests {
         in_use.insert(
             busy.clone(),
             InUse {
-                code: "process",
+                code: InUseCode::Process,
                 name: Some("cargo".into()),
                 port: None,
             },
@@ -3065,13 +3224,13 @@ mod tests {
         assert_eq!(row(&clean).exclusion_code, None);
         assert!(row(&f.main).is_main);
         for (path, code) in [
-            (&f.main, "main"),
-            (&dirty, "dirty"),
-            (&busy, "in_use"),
-            (&nested, "nested_repository"),
-            (&ahead, "not_merged"),
-            (&locked, "locked"),
-            (&current, "current"),
+            (&f.main, CleanupResultCode::Main),
+            (&dirty, CleanupResultCode::Dirty),
+            (&busy, CleanupResultCode::InUse),
+            (&nested, CleanupResultCode::NestedRepository),
+            (&ahead, CleanupResultCode::NotMerged),
+            (&locked, CleanupResultCode::Locked),
+            (&current, CleanupResultCode::Current),
         ] {
             assert_eq!(row(path).exclusion_code, Some(code), "{}", path.display());
         }
@@ -3172,8 +3331,8 @@ mod tests {
         std::fs::write(main.join(".gitignore"), ignore).unwrap();
     }
 
-    fn outcome(results: &[CellResult], layer: Layer) -> (&'static str, Option<&'static str>) {
-        let result = results.iter().find(|r| r.layer == layer.code()).unwrap();
+    fn outcome(results: &[CellResult], layer: Layer) -> (CleanupOutcome, Option<CleanupCellSkip>) {
+        let result = results.iter().find(|r| r.layer == layer).unwrap();
         (result.outcome, result.reason_code)
     }
 
@@ -3185,11 +3344,17 @@ mod tests {
             Ok(&InUseMap::new()),
             &[(Layer::BuildCache,), (Layer::Dependencies,)],
         );
-        let cache = results.iter().find(|r| r.layer == "build_cache").unwrap();
+        let cache = results
+            .iter()
+            .find(|r| r.layer == Layer::BuildCache)
+            .unwrap();
         // `target` and `dist` are both build cache.
-        assert_eq!((cache.outcome, cache.folders), ("removed", 2));
+        assert_eq!((cache.outcome, cache.folders), (CleanupOutcome::Removed, 2));
         assert!(cache.bytes >= 24_000);
-        assert_eq!(outcome(&results, Layer::Dependencies), ("removed", None));
+        assert_eq!(
+            outcome(&results, Layer::Dependencies),
+            (CleanupOutcome::Removed, None)
+        );
         for gone in ["target", "node_modules", "dist"] {
             assert!(!main.join(gone).exists(), "{gone} left the checkout");
         }
@@ -3218,7 +3383,7 @@ mod tests {
         let busy = InUseMap::from([(
             built.f.main.clone(),
             InUse {
-                code: "agent_working",
+                code: InUseCode::AgentWorking,
                 name: None,
                 port: None,
             },
@@ -3226,12 +3391,12 @@ mod tests {
         let results = built.run(Ok(&busy), &[(Layer::BuildCache,)]);
         assert_eq!(
             outcome(&results, Layer::BuildCache),
-            ("skipped", Some("in_use"))
+            (CleanupOutcome::Skipped, Some(CleanupCellSkip::InUse))
         );
         let results = built.run(Err("pane.process_info failed"), &[(Layer::Dependencies,)]);
         assert_eq!(
             outcome(&results, Layer::Dependencies),
-            ("skipped", Some("unverified"))
+            (CleanupOutcome::Skipped, Some(CleanupCellSkip::Unverified))
         );
         for kept in ["target", "node_modules", "dist"] {
             assert!(built.f.main.join(kept).exists());
@@ -3260,13 +3425,16 @@ mod tests {
         );
         assert_eq!(
             outcome(&results, Layer::Dependencies),
-            ("skipped", Some("symlink"))
+            (CleanupOutcome::Skipped, Some(CleanupCellSkip::Symlink))
         );
         // The build-cache cell had two folders: none could move.
-        assert_eq!(outcome(&results, Layer::BuildCache).0, "skipped");
+        assert_eq!(
+            outcome(&results, Layer::BuildCache).0,
+            CleanupOutcome::Skipped
+        );
         assert!(matches!(
             outcome(&results, Layer::BuildCache).1,
-            Some("tracked_files" | "nested_repository")
+            Some(CleanupCellSkip::TrackedFiles | CleanupCellSkip::NestedRepository)
         ));
         assert_eq!(
             std::fs::read_to_string(outside.join("precious")).unwrap(),
@@ -3284,8 +3452,8 @@ mod tests {
         track_in_ignored(main, "dist/keep.txt");
         let results = built.run(Ok(&InUseMap::new()), &[(Layer::BuildCache,)]);
         let cache = &results[0];
-        assert_eq!((cache.outcome, cache.folders), ("removed", 1));
-        assert_eq!(cache.reason_code, Some("tracked_files"));
+        assert_eq!((cache.outcome, cache.folders), (CleanupOutcome::Removed, 1));
+        assert_eq!(cache.reason_code, Some(CleanupCellSkip::TrackedFiles));
         assert!(!main.join("target").exists());
         assert!(main.join("dist/keep.txt").exists());
     }
@@ -3294,11 +3462,14 @@ mod tests {
     fn repeating_a_confirmed_cell_removes_nothing_a_second_time() {
         let built = Built::new();
         let first = built.run(Ok(&InUseMap::new()), &[(Layer::Dependencies,)]);
-        assert_eq!(outcome(&first, Layer::Dependencies), ("removed", None));
+        assert_eq!(
+            outcome(&first, Layer::Dependencies),
+            (CleanupOutcome::Removed, None)
+        );
         let again = built.run(Ok(&InUseMap::new()), &[(Layer::Dependencies,)]);
         assert_eq!(
             outcome(&again, Layer::Dependencies),
-            ("skipped", Some("not_found"))
+            (CleanupOutcome::Skipped, Some(CleanupCellSkip::NotFound))
         );
         assert_eq!(again[0].bytes, 0);
     }
@@ -3333,7 +3504,10 @@ mod tests {
         )
         .unwrap();
         assert!(!in_use.contains_key(Path::new("/fixture/known")));
-        assert_eq!(in_use[Path::new("/fixture/unknown")].code, "unverified");
+        assert_eq!(
+            in_use[Path::new("/fixture/unknown")].code,
+            InUseCode::Unverified
+        );
 
         // The fresh read behaves the same way, and a project that is gone is
         // an error, not an idle answer.
@@ -3345,7 +3519,7 @@ mod tests {
             read,
         )
         .unwrap();
-        assert_eq!(now.0.map(|use_| use_.code), Some("unverified"));
+        assert_eq!(now.0.map(|use_| use_.code), Some(InUseCode::Unverified));
         let now = read_in_use_now(
             &node(),
             Path::new("/fixture/known"),
@@ -3373,7 +3547,7 @@ mod tests {
                     assert!(root.join(folder).exists());
                 }
                 Ok(Some(InUse {
-                    code: "process",
+                    code: InUseCode::Process,
                     name: Some("cargo".into()),
                     port: None,
                 }))
@@ -3382,7 +3556,10 @@ mod tests {
         );
         assert_eq!(looked, 1, "one look per checkout, right before the moves");
         for layer in [Layer::BuildCache, Layer::Dependencies] {
-            assert_eq!(outcome(&results, layer), ("skipped", Some("in_use")));
+            assert_eq!(
+                outcome(&results, layer),
+                (CleanupOutcome::Skipped, Some(CleanupCellSkip::InUse))
+            );
         }
         for folder in ["target", "node_modules", "dist"] {
             assert!(root.join(folder).exists(), "{folder} stayed");
@@ -3439,7 +3616,7 @@ mod tests {
     /// which carries the last snapshot and frees the lane in one call.
     type Published = std::sync::Arc<std::sync::Mutex<Vec<(&'static str, CleanupSnapshot)>>>;
 
-    fn guard(terminal: &'static str) -> (WorkerGuard, Published) {
+    fn guard(terminal: DiskCleanupPhase) -> (WorkerGuard, Published) {
         let published = Published::default();
         let (steps, ends) = (published.clone(), published.clone());
         let guard = WorkerGuard::new(
@@ -3447,7 +3624,7 @@ mod tests {
             Box::new(move |snapshot| ends.lock().unwrap().push(("end", snapshot))),
             CleanupSnapshot {
                 id: 4,
-                phase: "removing".into(),
+                phase: DiskCleanupPhase::Removing,
                 ..Default::default()
             },
             terminal,
@@ -3457,12 +3634,12 @@ mod tests {
 
     #[test]
     fn a_worker_that_panics_leaves_a_terminal_answer_and_frees_the_lane() {
-        let (guard, published) = guard("complete");
+        let (guard, published) = guard(DiskCleanupPhase::Complete);
         let stopped = std::thread::spawn(move || {
             let mut guard = guard;
             guard.publish(CleanupSnapshot {
                 id: 4,
-                phase: "removing".into(),
+                phase: DiskCleanupPhase::Removing,
                 progress: Some(CleanupProgress { done: 1, total: 3 }),
                 ..Default::default()
             });
@@ -3476,7 +3653,7 @@ mod tests {
             ["step", "end"]
         );
         let (_, last) = published.last().unwrap();
-        assert_eq!((last.id, last.phase.as_str()), (4, "complete"));
+        assert_eq!((last.id, last.phase), (4, DiskCleanupPhase::Complete));
         assert_eq!(last.progress, Some(CleanupProgress { done: 1, total: 3 }));
         assert!(last.message.is_some());
     }
@@ -3485,16 +3662,16 @@ mod tests {
     /// pressed on the answer always finds the lane free.
     #[test]
     fn a_worker_that_finishes_hands_over_its_answer_as_it_frees_the_lane() {
-        let (guard, published) = guard("failed");
+        let (guard, published) = guard(DiskCleanupPhase::Failed);
         guard.finish(CleanupSnapshot {
             id: 4,
-            phase: "review".into(),
+            phase: DiskCleanupPhase::Review,
             ..Default::default()
         });
         let published = published.lock().unwrap();
         assert_eq!(published.len(), 1);
         assert_eq!(published[0].0, "end");
-        assert_eq!(published[0].1.phase, "review");
+        assert_eq!(published[0].1.phase, DiskCleanupPhase::Review);
     }
 
     #[test]
@@ -3503,20 +3680,20 @@ mod tests {
             rows: vec![CleanupRow {
                 path: "/w/a".into(),
                 exclusion: Some("Git says the branch is not merged".into()),
-                exclusion_code: Some("not_merged"),
-                result: Some("skipped".into()),
-                result_code: Some("changed"),
+                exclusion_code: Some(CleanupResultCode::NotMerged),
+                result: Some(CleanupOutcome::Skipped),
+                result_code: Some(CleanupResultCode::Changed),
                 bytes: Some(4096),
                 message: Some("The worktree changed after the review".into()),
                 ..Default::default()
             }],
             cell_results: vec![CellResult {
                 path: "/w/a".into(),
-                layer: "build_cache",
-                outcome: "skipped",
+                layer: Layer::BuildCache,
+                outcome: CleanupOutcome::Skipped,
                 bytes: 0,
                 folders: 0,
-                reason_code: Some("tracked_files"),
+                reason_code: Some(CleanupCellSkip::TrackedFiles),
                 reason: Some("Git tracks a file inside the folder".into()),
             }],
             ..Default::default()
@@ -3556,17 +3733,17 @@ mod tests {
             attempt(Ok(PathState::Unreadable {
                 reason: "Permission denied".into()
             })),
-            (Some("unverified"), false)
+            (Some(CleanupResultCode::Unverified), false)
         );
         assert_eq!(
             attempt(Ok(PathState::Real {
                 path: "/w/topic".into()
             })),
-            (Some("present"), false)
+            (Some(CleanupResultCode::Changed), false)
         );
         assert_eq!(
             attempt(Err("the node did not answer".into())),
-            (Some("unverified"), false)
+            (Some(CleanupResultCode::Unverified), false)
         );
     }
 
@@ -3672,7 +3849,7 @@ mod tests {
         assert_eq!(code_of(&review(&feature_head), &squashed), None);
         assert_eq!(
             code_of(&review(&"a".repeat(40)), &squashed),
-            Some("not_merged")
+            Some(CleanupResultCode::NotMerged)
         );
     }
 
@@ -3697,7 +3874,7 @@ mod tests {
         };
         assert_eq!(
             code_of(&review_gitlab(&f, &past), &squashed),
-            Some("unverified")
+            Some(CleanupResultCode::Unverified)
         );
         // A page that is not full and does not hold it disproves it.
         let short = GitlabMerged {
@@ -3706,7 +3883,7 @@ mod tests {
         };
         assert_eq!(
             code_of(&review_gitlab(&f, &short), &squashed),
-            Some("not_merged")
+            Some(CleanupResultCode::NotMerged)
         );
     }
 }

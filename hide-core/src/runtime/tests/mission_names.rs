@@ -197,6 +197,7 @@ fn a_title_that_is_not_one_line_of_200_characters_a_node_not_planned_or_another_
 
 #[test]
 fn the_maps_rename_answers_on_its_status_and_counts_once_a_day() {
+    use crate::model::RenamePhase;
     use crate::product_analytics::{Event, Feature};
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
@@ -222,14 +223,14 @@ fn the_maps_rename_answers_on_its_status_and_counts_once_a_day() {
     };
     assert_eq!(
         event(&mut runtime, "r1", Some("fix"), Some("Retry")),
-        ("r1".into(), "succeeded".into(), None)
+        ("r1".into(), RenamePhase::Succeeded, None)
     );
     assert_eq!(titles(&runtime, "fix").0, "Retry");
     assert_eq!(
         event(&mut runtime, "r2", Some("fix"), Some("")),
         (
             "r2".into(),
-            "failed".into(),
+            RenamePhase::Failed,
             Some("mission_title_invalid".into())
         )
     );

@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 const header: PaneHeader = { working: false, notice: null, band: { kind: "raised", reason: null, since_unix_ms: null, read: false, action: {pane_id: "child", label: "자식 검증"}, more: 0,
-  raised: { verb: "approval", what: "하위 검증 권한이 필요합니다", raised_pane_id: "child", origin_title: "자식 검증", pane_id: "child", title: "자식 검증", agent_kind: "codex", open_pane_id: "child", since_unix_ms: null, path: ["부모", "자식 검증"], checkout: "feature", human_notice: true } } };
+  raised: { verb: "approval", what: "하위 검증 권한이 필요합니다", raised_pane_id: "child", origin_title: "자식 검증", pane_id: "child", title: "자식 검증", agent_kind: "codex", open_pane_id: "child", since_unix_ms: null, path: ["부모", "자식 검증"], checkout: "feature" } }, progress: null };
 
 async function mount(value = header, agents: AgentRow[] = [], options: { rest?: SnapshotRest; paneId?: string } = {}) {
   vi.useFakeTimers();
@@ -113,7 +113,7 @@ function childrenFixture(): AgentRow[] {
 // child's mark in tree order and how many children there are, and keeps its full counts.
 it("puts the tree and the first child's mark first while keeping state counts accessible", async () => {
   const agents = childrenFixture().map((row) => row.pane_id === "result" ? { ...row, mark: "done" as const } : row.pane_id === "idle" ? { ...row, mark: "quiet" as const } : row);
-  const { container, unmount } = await mount({ working: true, notice: null, band: null }, agents);
+  const { container, unmount } = await mount({ working: true, notice: null, band: null, progress: null }, agents);
   try {
     const row = container.querySelector('[data-pane-header-band="children"]')!;
     const trigger = row.querySelector<HTMLButtonElement>("[data-pane-tree]")!;
@@ -124,12 +124,11 @@ it("puts the tree and the first child's mark first while keeping state counts ac
     // An ordinary child's question is its parent's to answer: no raised count.
     expect(trigger.querySelector('[data-mark="turn"]')).toBeNull();
     expect(row.querySelectorAll("[data-pane-child-name]")).toHaveLength(0);
-    expect(container.querySelector("[data-pane-working-line]")).not.toBeNull();
   } finally { await unmount(); }
 });
 
 it("opens a child from the tree popover", async () => {
-  const { container, events, unmount } = await mount({ working: false, notice: null, band: null }, childrenFixture());
+  const { container, events, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, childrenFixture());
   try {
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-tree]")!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[data-agent-child="working"]')!.click());
@@ -141,7 +140,7 @@ it("opens a child from the tree popover", async () => {
 it("puts the pane's own approval after the tree and keeps raised counts in its name", async () => {
   const agents = childrenFixture();
   agents[0]!.descendant_mark = { kind: "raised", count: 2 };
-  const { container, unmount } = await mount({ working: false, notice: null, band: { ...header.band!, kind: "approval", reason: "Run the verification command", raised: undefined, action: null, more: 1 } }, agents);
+  const { container, unmount } = await mount({ working: false, notice: null, band: { ...header.band!, kind: "approval", reason: "Run the verification command", raised: undefined, action: null, more: 1 }, progress: null }, agents);
   try {
     const row = container.querySelector('[data-pane-header-band="approval"]')!;
     expect(row.firstElementChild?.firstElementChild?.getAttribute("data-pane-tree")).toBe("parent");
@@ -175,7 +174,7 @@ it("shows only the core-owned progress when no request waits, with or without ch
 it("never counts a core unknown child as resting or a result when the wire omits the unknown count", async () => {
   const [parent, ...all] = childrenFixture();
   const child = all.find((row) => row.pane_id === "unknown")!;
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, [{ ...parent!, lineage_child_pane_ids: [child.pane_id], direct_child_counts: { error: 0, approval: 0, question: 0, working: 0, done: 0 } }, child]);
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, [{ ...parent!, lineage_child_pane_ids: [child.pane_id], direct_child_counts: { error: 0, approval: 0, question: 0, working: 0, done: 0 } }, child]);
   try {
     expect(container.querySelector("[data-pane-tree]")?.getAttribute("aria-label")).toBe("Child agents 1 · Unknown state: 1");
     // With no child to draw a mark for, the face keeps the number.
@@ -186,7 +185,7 @@ it("never counts a core unknown child as resting or a result when the wire omits
 it("skips a child of unknown state and marks the next known one", async () => {
   const rank: Record<string, number> = { unknown: 0, working: 1, question: 2 };
   const agents = childrenFixture().map((row) => row.pane_id in rank ? { ...row, state: { ...row.state, tree_rank: rank[row.pane_id]! } } : row);
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, agents);
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, agents);
   try {
     const trigger = container.querySelector<HTMLButtonElement>("[data-pane-tree]")!;
     expect([...trigger.querySelectorAll("[data-pane-tree-mark]")].map((mark) => mark.getAttribute("data-pane-tree-mark"))).toEqual(["working"]);
@@ -195,7 +194,7 @@ it("skips a child of unknown state and marks the next known one", async () => {
 });
 
 it("says the parent waits on its working children after the request, in the sidebar's words", async () => {
-  const { container, unmount } = await mount({ working: false, notice: null, band: null, request: { text: "Find the missing requests", images: 0 }, waiting_on_children: 2 }, childrenFixture());
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, request: { text: "Find the missing requests", images: 0 }, waiting_on_children: 2, progress: null }, childrenFixture());
   try {
     const row = container.querySelector('[data-pane-header-band="waiting"]')!;
     expect(row.querySelector('[data-pane-turn-part="request"]')?.firstElementChild?.getAttribute("data-pane-tree")).toBe("parent");
@@ -216,7 +215,7 @@ it("says the background tasks an ended turn left after its other words, with the
     expect(row.querySelector("[data-pane-background-wait]")?.textContent).toBe("Waiting on 2 background tasks");
   } finally { await finished.unmount(); }
   // A turn waiting on its background tasks alone still says its request and them.
-  const alone = await mount({ working: false, notice: null, band: null, request: { text: "Run the build", images: 0 }, waiting_on_background: 1 }, [], { paneId: "solo" });
+  const alone = await mount({ working: false, notice: null, band: null, request: { text: "Run the build", images: 0 }, waiting_on_background: 1, progress: null }, [], { paneId: "solo" });
   try {
     const row = alone.container.querySelector('[data-pane-header-band="waiting"]')!;
     expect(row.textContent).toBe("Run the build→Waiting on 1 background task");
@@ -229,7 +228,7 @@ it("says the background tasks an ended turn left after its other words, with the
 it("cuts the background words by the waiting words' own rule in one line and in two", async () => {
   const rest = (mode: "one_line" | "two_lines") => ({ status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: mode } }) as SnapshotRest;
   for (const mode of ["one_line", "two_lines"] as const) {
-    const { container, unmount } = await mount({ working: false, notice: null, band: null, request: { text: "Set up the practice folder", images: 0 }, waiting_on_children: 1, waiting_on_background: 1 }, childrenFixture(), { rest: rest(mode) });
+    const { container, unmount } = await mount({ working: false, notice: null, band: null, request: { text: "Set up the practice folder", images: 0 }, waiting_on_children: 1, waiting_on_background: 1, progress: null }, childrenFixture(), { rest: rest(mode) });
     try {
       const waiting = container.querySelector<HTMLElement>("[data-pane-children-wait]")!;
       const background = container.querySelector<HTMLElement>("[data-pane-background-wait]")!;
@@ -241,7 +240,7 @@ it("cuts the background words by the waiting words' own rule in one line and in 
 
 it("draws each child's logo after its status mark in the tree popover", async () => {
   const agents = childrenFixture().map((row) => row.pane_id === "working" ? { ...row, agent_kind: "codex" } : row);
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, agents);
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, agents);
   try {
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-tree]")!.click());
     const child = document.querySelector('[data-agent-child="working"]')!;
@@ -252,14 +251,14 @@ it("draws each child's logo after its status mark in the tree popover", async ()
   } finally { await unmount(); }
 });
 
-it("removes the child band when its last live child leaves and keeps the no-child working line", async () => {
+it("draws nothing over a working pane once its last live child leaves", async () => {
   const agents = childrenFixture();
-  const { container, unmount } = await mount({ working: true, notice: null, band: null }, agents);
+  const { container, unmount } = await mount({ working: true, notice: null, band: null, progress: null }, agents);
   try {
     await act(async () => useShellStore.setState({ agents: [{ ...agents[0]!, lineage_child_pane_ids: [] }] }));
     expect(container.querySelector("[data-pane-tree]")).toBeNull();
-    expect(container.querySelector("[data-pane-header-band]")).toBeNull();
-    expect(container.querySelector("[data-pane-working-line]")).not.toBeNull();
+    // Nothing follows the head: its status mark alone says the agent works.
+    expect(container.querySelector("header")!.nextElementSibling).toBeNull();
   } finally { await unmount(); }
 });
 
@@ -273,7 +272,7 @@ it("opens a nested parent's raised branch using only root-owned asks within that
     { ...seed!, id: "leaf", pane_id: "leaf", lineage_parent_pane_id: "grand", lineage_path_pane_ids: ["root", "parent", "grand", "leaf"], lineage_child_pane_ids: [] },
     { ...seed!, id: "outside", pane_id: "outside", lineage_parent_pane_id: "root", lineage_path_pane_ids: ["root", "outside"], lineage_child_pane_ids: [] },
   ];
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, agents);
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, agents);
   try {
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-tree]")!.click());
     const popup = document.querySelector('[data-agent-tree="parent"]')!;
@@ -291,7 +290,7 @@ it.each(["parent", "child", "descendant"] as const)("preserves topology but repl
   if (scope === "descendant") agents.push({ ...agents[1]!, id: "deep", pane_id: "deep", device_id: "mini", lineage_parent_pane_id: "working", lineage_path_pane_ids: ["parent", "working", "deep"], lineage_child_pane_ids: [] });
   else agents[scope === "parent" ? 0 : 1]!.device_id = "mini";
   const rest = { status: { pane_focus_request: null, remote: [{ target_id: "mini", state: "unreachable", message: "ssh: connect to host mini port 22: Connection refused" }] } } as unknown as SnapshotRest;
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, agents, { rest });
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, agents, { rest });
   try {
     const trigger = container.querySelector<HTMLButtonElement>("[data-pane-tree]")!;
     expect(trigger.getAttribute("aria-label")).toBe("Child agents 5 · Hide cannot reach mini");
@@ -330,7 +329,7 @@ it("keeps online raised requests accessible when another descendant's device is 
   agents.find((row) => row.pane_id === "question")!.device_id = "mini";
   agents.push({ ...agents[1]!, id: "online-ask", pane_id: "online-ask", lineage_parent_pane_id: "working", lineage_path_pane_ids: ["parent", "working", "online-ask"], lineage_child_pane_ids: [] });
   const rest = { status: { pane_focus_request: null, remote: [{ target_id: "mini", state: "unreachable", message: "ssh: connect to host mini port 22: Connection refused" }] } } as unknown as SnapshotRest;
-  const { container, unmount } = await mount({ working: false, notice: null, band: { ...header.band!, kind: "approval", raised: undefined, action: null, more: 1 } }, agents, { rest });
+  const { container, unmount } = await mount({ working: false, notice: null, band: { ...header.band!, kind: "approval", raised: undefined, action: null, more: 1 }, progress: null }, agents, { rest });
   try {
     const trigger = container.querySelector<HTMLButtonElement>("[data-pane-tree]")!;
     expect(trigger.getAttribute("aria-label")).not.toContain("Descendant requests needing you");
@@ -348,7 +347,7 @@ it("draws a waiting child's line in the child tree and its name, and dims an unk
   const agents = childrenFixture();
   const working = agents.find((row) => row.pane_id === "working")!;
   Object.assign(working, { status_code: "waiting", wait: "checks", activity: "stopped", state: { ...working.state, line: { text: "", mode: "waiting", tone: { kind: "subtle", read: false }, pull_request: 58 } } });
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, agents);
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, agents);
   try {
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-tree]")!.click());
     const popup = document.querySelector('[data-agent-tree="parent"]')!;
@@ -368,7 +367,7 @@ it("names a sleeping child and its state in the tree", async () => {
   const [parent, ...all] = childrenFixture();
   const child = all.find((row) => row.pane_id === "idle")!;
   const sleeping = { ...child, mark: "asleep" as const, status_code: "sleeping" as const, state: { ...child.state, line: { text: "Split the parser", mode: "kept" as const, tone: { kind: "subtle" as const, read: true } } } };
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, [{ ...parent!, lineage_child_pane_ids: [sleeping.pane_id], direct_child_counts: { error: 0, approval: 0, question: 0, working: 0, done: 0 } }, sleeping]);
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, [{ ...parent!, lineage_child_pane_ids: [sleeping.pane_id], direct_child_counts: { error: 0, approval: 0, question: 0, working: 0, done: 0 } }, sleeping]);
   try {
     expect(container.querySelector('[data-pane-child-name="idle"]')).toBeNull();
     await act(async () => container.querySelector<HTMLButtonElement>("[data-pane-tree]")!.click());
@@ -515,7 +514,7 @@ it("leaves a header alone when a snapshot section it does not draw moves, and re
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   const actions = createActions(() => true);
-  const plain: PaneHeader = { working: false, notice: null, band: null };
+  const plain: PaneHeader = { working: false, notice: null, band: null, progress: null };
   await act(async () => root.render(<TooltipProvider>
     {["shell", "parent"].map((id) => <Profiler key={id} id={id} onRender={() => { draws[id] = (draws[id] ?? 0) + 1; }}><PaneHeaderBand paneId={id} header={plain} actions={actions} /></Profiler>)}
   </TooltipProvider>));
@@ -605,7 +604,7 @@ it("says a waiting pane's mark words on its record button, the words its tab and
 // question or approval says only what is asked, a block or a stop leads with
 // its word; one the operator has looked at dims and stays until it is answered.
 it("words the pane's own ask with no verb, a block by its word, and dims it once it is read", async () => {
-  const own = (kind: PaneBand["kind"], reason: string | null, read = false): PaneHeader => ({ working: false, notice: null, band: { kind, reason, since_unix_ms: null, read, action: null, more: 0 } });
+  const own = (kind: PaneBand["kind"], reason: string | null, read = false): PaneHeader => ({ working: false, notice: null, band: { kind, reason, since_unix_ms: null, read, action: null, more: 0 }, progress: null });
   const cases: [PaneHeader, string][] = [
     [own("approval", null), "Stopped at a permission request"],
     [own("answer", "Deploy to staging first?"), "Deploy to staging first?"],
@@ -634,7 +633,7 @@ it("words the pane's own ask with no verb, a block by its word, and dims it once
 });
 
 it("draws no second row for a pane with nothing waiting and no children", async () => {
-  const { container, unmount } = await mount({ working: false, notice: null, band: null }, [], { paneId: "solo" });
+  const { container, unmount } = await mount({ working: false, notice: null, band: null, progress: null }, [], { paneId: "solo" });
   try {
     expect(container.querySelector("[data-pane-header-band]")).toBeNull();
   } finally { await unmount(); }
@@ -647,11 +646,11 @@ it("leads the row with the turn's request before its ask, progress or result", a
   const request = { text: "Proceed as proposed + check unclear states", images: 0 };
   const ask: PaneBand = { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 };
   const cases: [PaneHeader, string, string][] = [
-    [{ working: false, notice: null, band: ask, request }, "answer", "Proceed as proposed + check unclear states→Bundle questions 1-3 into one PR?"],
+    [{ working: false, notice: null, band: ask, request, progress: null }, "answer", "Proceed as proposed + check unclear states→Bundle questions 1-3 into one PR?"],
     [{ working: true, notice: null, band: null, progress: "Reading the status model", request }, "progress", "Proceed as proposed + check unclear states→Reading the status model"],
-    [{ working: true, notice: null, band: null, request }, "request", "Proceed as proposed + check unclear states"],
+    [{ working: true, notice: null, band: null, request, progress: null }, "request", "Proceed as proposed + check unclear states"],
     [{ working: false, notice: null, band: null, progress: "Remote reads every 3 s, PR merged", finished: true, request }, "finished", "Proceed as proposed + check unclear states→DoneRemote reads every 3 s, PR merged"],
-    [{ working: false, notice: null, band: null, finished: true, request: { text: null, images: 2 } }, "finished", "2 images→Done"],
+    [{ working: false, notice: null, band: null, finished: true, request: { text: null, images: 2 }, progress: null }, "finished", "2 images→Done"],
   ];
   for (const [value, kind, text] of cases) {
     const { container, unmount } = await mount(value, [], { paneId: "solo" });
@@ -690,7 +689,7 @@ function turnAgent(): AgentRow {
 // card under it, the pointer passing over opens nothing, and Esc closes the
 // card and stops there.
 it("opens the turn card from the request on a press, not on hover, until Esc", async () => {
-  const value: PaneHeader = { working: false, notice: null, band: { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 } };
+  const value: PaneHeader = { working: false, notice: null, band: { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 }, progress: null };
   const { container, unmount } = await mount(value, [turnAgent()], { paneId: "solo", rest: { status: { pane_focus_request: null }, terminal: { headers: { solo: value } } } as SnapshotRest });
   const card = () => document.querySelector<HTMLElement>("[data-pane-turn-card=solo]");
   const button = () => container.querySelector<HTMLButtonElement>("[data-pane-turn-request=solo]")!;
@@ -750,7 +749,7 @@ it("makes the whole turn one trigger behind the row, its own controls keeping th
 // in the sidebar's words, and `Waiting` alone with no proven cause; a turn
 // before keeps its own end, whose cause was never kept.
 it("says what a waiting turn waits for on the card, in the sidebar's words", async () => {
-  const value: PaneHeader = { working: false, notice: null, band: null, request: { text: "Find the missing requests", images: 0 } };
+  const value: PaneHeader = { working: false, notice: null, band: null, request: { text: "Find the missing requests", images: 0 }, progress: null };
   const waiting = (wait: AgentRow["wait"]): AgentRow => {
     const agent = turnAgent();
     agent.wait = wait;
@@ -914,7 +913,7 @@ it("draws the answer, the questions still waiting and the letters since the requ
 // the shell's Esc (its innermost layer) closes it and returns focus without
 // reopening it.
 it("moves the keyboard into the turn card with Tab and back", async () => {
-  const value: PaneHeader = { working: false, notice: null, band: { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 } };
+  const value: PaneHeader = { working: false, notice: null, band: { kind: "answer", reason: "Bundle questions 1-3 into one PR?", since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Proceed as proposed + check unclear states", images: 0 }, progress: null };
   const { container, unmount } = await mount(value, [turnAgent()], { paneId: "solo", rest: { status: { pane_focus_request: null }, terminal: { headers: { solo: value } } } as SnapshotRest });
   const card = () => document.querySelector<HTMLElement>("[data-pane-turn-card=solo]");
   const button = () => container.querySelector<HTMLButtonElement>("[data-pane-turn-request=solo]")!;
@@ -974,7 +973,7 @@ it("draws one row in one line, stacks two lines and draws no row when off, keepi
   const ask: PaneBand = { kind: "answer", reason: "Bundle into one PR?", since_unix_ms: null, read: false, action: null, more: 0 };
   const rest = (mode: "one_line" | "two_lines" | "off") => ({ status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: mode } }) as SnapshotRest;
 
-  const one = await mount({ working: false, notice: null, band: ask, request }, [], { paneId: "solo", rest: rest("one_line") });
+  const one = await mount({ working: false, notice: null, band: ask, request, progress: null }, [], { paneId: "solo", rest: rest("one_line") });
   try {
     const row = one.container.querySelector('[data-pane-header-band="answer"]')!;
     expect(row.classList.contains("flex-col")).toBe(false);
@@ -982,7 +981,7 @@ it("draws one row in one line, stacks two lines and draws no row when off, keepi
     expect(one.container.querySelector("header [data-pane-tree]")).toBeNull();
   } finally { await one.unmount(); }
 
-  const two = await mount({ working: false, notice: null, band: ask, request }, [], { paneId: "solo", rest: rest("two_lines") });
+  const two = await mount({ working: false, notice: null, band: ask, request, progress: null }, [], { paneId: "solo", rest: rest("two_lines") });
   try {
     const row = two.container.querySelector('[data-pane-header-band="answer"]')!;
     expect(row.classList.contains("flex-col")).toBe(true);
@@ -990,7 +989,7 @@ it("draws one row in one line, stacks two lines and draws no row when off, keepi
   } finally { await two.unmount(); }
 
   // A parent with no turn to show keeps one line: the children button, no empty answer under it.
-  const resting = await mount({ working: false, notice: null, band: null }, childrenFixture(), { rest: rest("two_lines") });
+  const resting = await mount({ working: false, notice: null, band: null, progress: null }, childrenFixture(), { rest: rest("two_lines") });
   try {
     const row = resting.container.querySelector('[data-pane-header-band="children"]')!;
     expect([...row.querySelectorAll("[data-pane-turn-part]")].map((part) => part.getAttribute("data-pane-turn-part"))).toEqual(["request"]);
@@ -1000,7 +999,6 @@ it("draws one row in one line, stacks two lines and draws no row when off, keepi
   const off = await mount({ working: true, notice: null, band: null, progress: "Reading the status model", request }, [], { paneId: "solo", rest: rest("off") });
   try {
     expect(off.container.querySelector("[data-pane-header-band]")).toBeNull();
-    expect(off.container.querySelector("[data-pane-working-line]")).not.toBeNull();
   } finally { await off.unmount(); }
 
   const parent = await mount(header, childrenFixture(), { rest: rest("off") });
@@ -1012,7 +1010,7 @@ it("draws one row in one line, stacks two lines and draws no row when off, keepi
 });
 
 it("puts the pane's own ask on its head only while the turn row is off", async () => {
-  const own: PaneHeader = { working: false, notice: null, band: { kind: "approval", reason: null, since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Clean the build", images: 0 } };
+  const own: PaneHeader = { working: false, notice: null, band: { kind: "approval", reason: null, since_unix_ms: null, read: false, action: null, more: 0 }, request: { text: "Clean the build", images: 0 }, progress: null };
   const draw = async (value: PaneHeader, mode: "one_line" | "off") => {
     initializeInterfaceI18n("en");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -1045,7 +1043,7 @@ it("says a Conductor's waiting decision on its second line, else the nodes at wo
     expect([line.dataset.paneMissionLine, line.textContent]).toEqual(["running", "api title and 1 more"]);
   } finally { await running.unmount(); }
   // A Conductor waiting on its workers says the nodes at work once, not also its children's count.
-  const waiting = await mount({ working: false, notice: null, band: null, waiting_on_children: 2 }, [conductor], { rest: rest(null) });
+  const waiting = await mount({ working: false, notice: null, band: null, waiting_on_children: 2, progress: null }, [conductor], { rest: rest(null) });
   try {
     expect(waiting.container.querySelector("[data-pane-children-wait]")).toBeNull();
     expect(waiting.container.querySelector("[data-pane-own-progress]")?.textContent).toBe("api title and 1 more");
@@ -1057,7 +1055,7 @@ it("says a Conductor's waiting decision on its second line, else the nodes at wo
     expect(line.className).toContain("text-mission-hold");
   } finally { await deciding.unmount(); }
   // The Conductor's own work left gives the place to the decision; its own question does not.
-  const ownBand = (kind: PaneBand["kind"]): PaneHeader => ({ working: false, notice: null, band: { kind, reason: "Waiting for the workers", since_unix_ms: null, read: false, action: null, more: 0 } });
+  const ownBand = (kind: PaneBand["kind"]): PaneHeader => ({ working: false, notice: null, band: { kind, reason: "Waiting for the workers", since_unix_ms: null, read: false, action: null, more: 0 }, progress: null });
   const stopped = await mount(ownBand("stopped"), [conductor], { rest: rest("Which base?") });
   try {
     expect(stopped.container.querySelector("[data-pane-header-band]")?.getAttribute("data-pane-header-band")).toBe("progress");

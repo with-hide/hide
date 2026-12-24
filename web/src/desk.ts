@@ -11,11 +11,12 @@
 import { BUILT_IN_PROFILE, itemLeft, ownAgentUsage } from "./agentProfiles";
 import type { AgentUsage } from "./generated/hided-ws";
 import { sentenceIn } from "./markdownPlain";
-import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskLiveTurn, DeskSessionChip, DeskStepKind, DeskThreadRow, PlanView, PrState, RowMark } from "./snapshot";
+import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskLiveTurn, DeskSessionChip, DeskStepKind, DeskThreadRow, PlanView, RowMark, SessionThreadFailure } from "./snapshot";
 
-export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
+export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPullRequest, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
-export type DeskSelection = DeskSection["selection"];
+/** An agent, model, effort and profile a box picks, as it is drawn and sent; a profile of null is the built-in one, which the core leaves out of what it writes. */
+export type DeskSelection = Omit<DeskSection["selection"], "profile"> & { profile?: string | null };
 
 /** Whether Desk is switched on in Settings › 봇 (D-76, B41); before the section arrives it is not. */
 export function deskOn(desk: DeskSection | null | undefined): boolean {
@@ -87,7 +88,7 @@ export function answeredLine(item: { sent: string; answer?: DeskAnswered; words?
   return { answer: answering === "esc" || answering === "ctrl-c" ? "refused" : "chose" };
 }
 
-/** How a session's turn ended, as the core names it (`contracts/snapshot-wire-enums.json`: `session_end`). */
+/** How a session's turn ended, as the core names it. */
 export type SessionEndKind = Extract<DeskItem, { kind: "session_end" }>["end"];
 
 /** An end Hide recorded, as the shared line draws it. */
@@ -259,6 +260,7 @@ export function recordCard(record: DeskRecord): DeskJob {
     summary: record.line,
     pull_requests: record.pull_requests,
     outputs: [],
+    outputs_more: false,
     joined: false,
     reason: null,
     failure: null,
@@ -271,6 +273,8 @@ export function recordCard(record: DeskRecord): DeskJob {
     read: true,
     mission: null,
     workers: [],
+    thread: null,
+    bot: null,
   };
 }
 
@@ -353,8 +357,6 @@ export const refuses = ({ option }: ApprovalButton) => option === null || reject
 /** One View of a session, before Desk keeps only its outputs (B30). */
 export type SessionViewKind = "image" | "page" | "pr" | "markdown" | "pdf" | "html" | "code" | "diff" | "log" | "hide_ai";
 
-export type DeskPullRequest = { number: number; state: PrState };
-
 // ---------- the thread (B25-B27) ----------
 
 // A thread is the session read by `hide-session::thread` (PR 1902): ACP
@@ -386,6 +388,8 @@ export type AcpMeta = {
     kind?: string;
     summary?: string;
     truncated?: boolean;
+    /** On a phone alone: what the picture of this piece is read back from the record by (`SentAttachment.record`). */
+    picture?: string;
     at_ms?: number;
     question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];
@@ -508,7 +512,7 @@ export type ThreadHidePart = (
 
 /** Why a turn was cut short, in the core's words for a session's end (`SessionEndKind`): the operator's stop, an error, a usage limit. */
 /** A session's end words for a turn cut short; `exited` only on a bot reply whose program ended under it. */
-export type TurnEndReason = "interrupted" | "error" | "limit" | "exited";
+export type TurnEndReason = Exclude<SessionEndKind, "done">;
 
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
@@ -563,7 +567,7 @@ export type ThreadLine =
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
 
-export type ThreadReadFailure = "no_record" | "refused";
+export type ThreadReadFailure = SessionThreadFailure;
 
 /**
  * A shell call's command, the one input a thread shows: any other call's
@@ -576,10 +580,15 @@ function emptyInput(raw: unknown): boolean {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.keys(raw).length === 0;
 }
 
+/**
+ * A shell call's command as its input keeps it under `command`, where every agent's reader and Desk's live calls put
+ * it whichever word the agent used (`with_command` in `hide-session/src/calls.rs`); null where the input keeps none.
+ */
 function commandOf(raw: unknown): string | null {
   if (typeof raw === "string") return raw;
-  if (typeof raw === "object" && raw !== null && "command" in raw && typeof (raw as { command: unknown }).command === "string") return (raw as { command: string }).command;
-  return null;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const command = (raw as Record<string, unknown>).command;
+  return typeof command === "string" ? command : null;
 }
 
 /** The input words that name what a call works on, in the order a reader trusts them: a term before a place. */
@@ -755,8 +764,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         }
         const part = parts[update.toolCallId];
         if (part) {
-          // Every reader titles a shell call by its command, whatever input it keeps (Codex's `cmd`, Antigravity's `CommandLine`, none at all).
-          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) ?? (update.title || null) });
+          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) });
           return;
         }
         const asked = update._meta?.hide?.question;
@@ -864,6 +872,9 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  */
 export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
 
+/** What a working line reads of a running turn: all a phone is sent of one (`bot_turns`). */
+export type LiveTurnFacts = Pick<DeskLiveTurn, "text" | "started_at_ms" | "loading" | "step"> & Partial<Pick<DeskLiveTurn, "sent_at_ms">>;
+
 /**
  * A Hide Bot thread's working line: its word, the place in the seat line it says, when its time counts from, and Hide
  * AI's line for the turn (`line`), which the line says in place of the word once it came (PRD bot-thread-analysis D-07, B6).
@@ -878,7 +889,7 @@ export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?
  * the turn (`working_line`, the turn start's line a session's working line says) stands in place of the word once it came,
  * with the same time (PRD bot-thread-analysis D-07, B6); a seat's wait and its opening keep their words.
  */
-export function threadTurnLine(live: DeskLiveTurn | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked" | "working_line">, asks: boolean, sent: number | null): ThreadTurnLine | null {
+export function threadTurnLine(live: LiveTurnFacts | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked" | "working_line">, asks: boolean, sent: number | null): ThreadTurnLine | null {
   if (asks) return null;
   const line = row.working_line ? { line: row.working_line } : {};
   if (live) return live.loading ? { phase: "loading", since: live.sent_at_ms ?? live.started_at_ms } : { phase: deskPhase(live.step, live.text || null), since: live.sent_at_ms ?? live.started_at_ms, ...line };

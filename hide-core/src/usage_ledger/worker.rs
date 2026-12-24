@@ -6,8 +6,8 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use hide_node_link::{NodeLink, call_as, protocol::Call};
@@ -23,6 +23,7 @@ use super::project_cost::{self, ProjectCost, ProjectCosts, ProjectRoots};
 use super::query::{self, Projection};
 use super::store::{AiRow, Daily, Received, Store};
 use crate::core_calls::CoreLink;
+use crate::recover::{Resident, lock};
 
 const REST: Duration = Duration::from_millis(20);
 /// Hide AI's queue is written at most this often, in one transaction.
@@ -158,10 +159,9 @@ impl Client {
     /// Two booleans replace prior intent; input and session-sync events do
     /// no ledger work and cannot grow a queue.
     pub fn activity(&self, activity: Activity) {
-        let (lock, wake) = &*self.0;
-        if let Ok(mut mailbox) = lock.lock()
-            && mailbox.activity != activity
-        {
+        let (mailbox, wake) = &*self.0;
+        let mut mailbox = lock(mailbox);
+        if mailbox.activity != activity {
             mailbox.activity = activity;
             wake.notify_one();
         }
@@ -170,10 +170,9 @@ impl Client {
     /// The projects whose costs the report carries, replacing the last
     /// ones; an unchanged list wakes nothing.
     pub fn projects(&self, projects: Vec<ProjectRoots>) {
-        let (lock, wake) = &*self.0;
-        if let Ok(mut mailbox) = lock.lock()
-            && *mailbox.projects != projects
-        {
+        let (mailbox, wake) = &*self.0;
+        let mut mailbox = lock(mailbox);
+        if *mailbox.projects != projects {
             mailbox.projects = Arc::new(projects);
             wake.notify_one();
         }
@@ -182,10 +181,9 @@ impl Client {
     /// The other machines the ledger counts, replacing the last ones; an
     /// unchanged list wakes nothing.
     pub fn sources(&self, sources: Vec<Source>) {
-        let (lock, wake) = &*self.0;
-        if let Ok(mut mailbox) = lock.lock()
-            && *mailbox.sources != sources
-        {
+        let (mailbox, wake) = &*self.0;
+        let mut mailbox = lock(mailbox);
+        if *mailbox.sources != sources {
             mailbox.sources = Arc::new(sources);
             wake.notify_one();
         }
@@ -195,37 +193,32 @@ impl Client {
     /// if a window were open for `ASKED_AWAKE`, so the next ask finds them
     /// current.
     pub fn asked(&self) {
-        let (lock, wake) = &*self.0;
-        if let Ok(mut mailbox) = lock.lock() {
-            let waking = mailbox.asked.is_none_or(|at| at.elapsed() >= ASKED_AWAKE);
-            mailbox.asked = Some(Instant::now());
-            if waking {
-                wake.notify_one();
-            }
+        let (mailbox, wake) = &*self.0;
+        let mut mailbox = lock(mailbox);
+        let waking = mailbox.asked.is_none_or(|at| at.elapsed() >= ASKED_AWAKE);
+        mailbox.asked = Some(Instant::now());
+        if waking {
+            wake.notify_one();
         }
     }
 
     fn named_sources(&self) -> Arc<Vec<Source>> {
-        let (lock, _) = &*self.0;
-        lock.lock()
-            .map(|mailbox| Arc::clone(&mailbox.sources))
-            .unwrap_or_default()
+        Arc::clone(&lock(&self.0.0).sources)
     }
 
     fn named_projects(&self) -> Arc<Vec<ProjectRoots>> {
-        let (lock, _) = &*self.0;
-        lock.lock()
-            .map(|mailbox| Arc::clone(&mailbox.projects))
-            .unwrap_or_default()
+        Arc::clone(&lock(&self.0.0).projects)
     }
 
     fn wait(&self, duration: Duration) -> Option<Activity> {
-        let (lock, wake) = &*self.0;
-        let guard = lock.lock().ok()?;
+        let (mailbox, wake) = &*self.0;
+        let guard = lock(mailbox);
         if guard.stop {
             return None;
         }
-        let (guard, _) = wake.wait_timeout(guard, duration).ok()?;
+        let (guard, _) = wake
+            .wait_timeout(guard, duration)
+            .unwrap_or_else(PoisonError::into_inner);
         let mut activity = guard.activity;
         activity.visible |= guard.asked.is_some_and(|at| at.elapsed() < ASKED_AWAKE);
         (!guard.stop).then_some(activity)
@@ -234,7 +227,7 @@ impl Client {
 
 pub struct Worker {
     client: Client,
-    join: Option<JoinHandle<()>>,
+    join: Option<Resident>,
 }
 
 impl Worker {
@@ -247,77 +240,74 @@ impl Worker {
     ) -> Result<Self, &'static str> {
         let client = Client(Arc::new((Mutex::new(Mailbox::default()), Condvar::new())));
         let worker_client = client.clone();
-        let join = thread::Builder::new()
-            .name("hide-usage-ledger".into())
-            .spawn(move || {
-                let mut previous = None;
-                while let Some(activity) = worker_client.wait(Duration::from_millis(1)) {
-                    match Engine::open(&path, device.clone(), Arc::clone(&ai)) {
-                        Ok(mut engine) => {
-                            let mut activity = activity;
-                            let mut published = None;
-                            loop {
-                                // Stored whether or not a window is open; only
-                                // a visible window makes it a new report.
-                                engine.flush_ai(false);
-                                if activity.visible {
-                                    engine.sources(&worker_client.named_sources());
-                                    engine.prices_step(&own);
-                                    engine.step(own.as_ref(), activity);
-                                    engine.ask_step(activity);
-                                }
-                                let interval =
-                                    Duration::from_secs(if activity.open { 5 } else { 30 });
-                                if published.is_none_or(|at: Instant| at.elapsed() >= interval)
-                                    || (activity.visible && engine.ai_dirty)
-                                {
-                                    let report = engine
-                                        .report(activity.visible, &worker_client.named_projects());
-                                    if previous.as_ref() != Some(&report) {
-                                        publish(report.clone());
-                                        previous = Some(report);
-                                    }
-                                    published = Some(Instant::now());
-                                }
-                                let Some(next) = worker_client.wait(if activity.visible {
-                                    REST
-                                } else {
-                                    Duration::from_secs(1)
-                                }) else {
-                                    engine.flush_ai(true);
-                                    return;
-                                };
-                                activity = next;
+        let mut previous = None;
+        let join = Resident::spawn("hide-usage-ledger", move || {
+            while let Some(activity) = worker_client.wait(Duration::from_millis(1)) {
+                match Engine::open(&path, device.clone(), Arc::clone(&ai)) {
+                    Ok(mut engine) => {
+                        let mut activity = activity;
+                        let mut published = None;
+                        loop {
+                            // Stored whether or not a window is open; only
+                            // a visible window makes it a new report.
+                            engine.flush_ai(false);
+                            if activity.visible {
+                                engine.sources(&worker_client.named_sources());
+                                engine.prices_step(&own);
+                                engine.step(own.as_ref(), activity);
+                                engine.ask_step(activity);
                             }
-                        }
-                        Err(code) => {
-                            let report = Report {
-                                projection: None,
-                                // No store, no cost: the tile says it failed
-                                // rather than waiting forever (B33).
-                                projects: ProjectCosts {
-                                    failed: true,
-                                    ..ProjectCosts::default()
-                                },
-                                progress: Vec::new(),
-                                failure: Some(code),
-                                price_failure: None,
-                                devices: Vec::new(),
-                                own: Own::default(),
-                            };
-                            if previous.as_ref() != Some(&report) {
-                                diagnostic(code, None, 0);
-                                publish(report.clone());
-                                previous = Some(report);
+                            let interval = Duration::from_secs(if activity.open { 5 } else { 30 });
+                            if published.is_none_or(|at: Instant| at.elapsed() >= interval)
+                                || (activity.visible && engine.ai_dirty)
+                            {
+                                let report = engine
+                                    .report(activity.visible, &worker_client.named_projects());
+                                if previous.as_ref() != Some(&report) {
+                                    publish(report.clone());
+                                    previous = Some(report);
+                                }
+                                published = Some(Instant::now());
                             }
-                            if worker_client.wait(RETRY).is_none() {
+                            let Some(next) = worker_client.wait(if activity.visible {
+                                REST
+                            } else {
+                                Duration::from_secs(1)
+                            }) else {
+                                engine.flush_ai(true);
                                 return;
-                            }
+                            };
+                            activity = next;
+                        }
+                    }
+                    Err(code) => {
+                        let report = Report {
+                            projection: None,
+                            // No store, no cost: the tile says it failed
+                            // rather than waiting forever (B33).
+                            projects: ProjectCosts {
+                                failed: true,
+                                ..ProjectCosts::default()
+                            },
+                            progress: Vec::new(),
+                            failure: Some(code),
+                            price_failure: None,
+                            devices: Vec::new(),
+                            own: Own::default(),
+                        };
+                        if previous.as_ref() != Some(&report) {
+                            diagnostic(code, None, 0);
+                            publish(report.clone());
+                            previous = Some(report);
+                        }
+                        if worker_client.wait(RETRY).is_none() {
+                            return;
                         }
                     }
                 }
-            })
-            .map_err(|_| "usage_worker_start_failed")?;
+            }
+        })
+        .map_err(|_| "usage_worker_start_failed")?;
         Ok(Self {
             client,
             join: Some(join),
@@ -331,11 +321,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let (lock, wake) = &*self.client.0;
-        if let Ok(mut guard) = lock.lock() {
-            guard.stop = true;
-            wake.notify_one();
-        }
+        let (mailbox, wake) = &*self.client.0;
+        lock(mailbox).stop = true;
+        wake.notify_one();
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }

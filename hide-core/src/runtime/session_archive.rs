@@ -276,9 +276,9 @@ impl Runtime {
             }
         }
         if !confirmed
-            && tree
-                .iter()
-                .any(|(agent, _, _)| agent.state.subtree == "working")
+            && tree.iter().any(|(agent, _, _)| {
+                agent.state.subtree == crate::agent_state::turn::SubtreeState::Working
+            })
         {
             return Err((
                 "archive.confirmation_required",
@@ -432,12 +432,12 @@ impl Runtime {
     /// Keeps the conversation of an agent `hide agent end` closes, as an
     /// archived session of its own under `보관됨`, where 이어가기 resumes it
     /// as a new root: the registration has ended, so the record holds none.
-    /// It is kept before the pane closes, so a close that ends the pane but
-    /// not the command (a core that stops, a release that fails after the
-    /// pane left) still leaves it there; its member closes once the pane
-    /// left its machine's listing, so that listing is never taken for a
-    /// resume of the conversation. The record this call admitted, or none
-    /// when the conversation is archived already.
+    /// It is on disk before the pane closes (`state_saved`), so a close that
+    /// ends the pane but not the command (a core that dies, a release that
+    /// fails after the pane left) still leaves it there; its member closes
+    /// once the pane left its machine's listing, so that listing is never
+    /// taken for a resume of the conversation. The record this call
+    /// admitted, or none when the conversation is archived already.
     pub(crate) fn archive_ended(
         &mut self,
         ended: EndedConversation,
@@ -1925,7 +1925,7 @@ impl Runtime {
                     .as_ref()
                     .is_some_and(|id| self.archive_deletes_sent.contains(id))
                 {
-                    row.phase = "deleting";
+                    row.phase = crate::session_archive::ArchivedPhase::Deleting;
                 }
                 // Members kept by a partial close or a failed resume show in
                 // their live root's record; once that root is gone on a
@@ -1949,8 +1949,10 @@ impl Runtime {
                                 .iter()
                                 .any(|(machine, kind, session, _)| root.is(machine, kind, session))
                     });
-                row.listed |=
-                    root_gone && row.members.iter().any(|member| member.resume != "resumed");
+                row.listed |= root_gone
+                    && row.members.iter().any(|member| {
+                        member.resume != crate::session_archive::ArchivedResume::Resumed
+                    });
             }
             rows
         };
@@ -2197,6 +2199,7 @@ mod tests {
             project: None,
             actor: actor(session),
             ended: true,
+            ended_explicitly: false,
             forked: false,
             successor: None,
             end: None,

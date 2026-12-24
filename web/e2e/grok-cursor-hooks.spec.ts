@@ -17,6 +17,7 @@ import { agentIn, newTab, sendKeys, viewPane, withControl } from "./daemon-actio
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { hookRecords, startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
+import { onRest } from "./rest-frames";
 
 // The kit writes POSIX hook files and the agents' hook commands are shell commands.
 test.skip(process.platform === "win32", "the kit installs POSIX hooks");
@@ -87,13 +88,7 @@ function watchWire(page: Page) {
     if (typeof id === "string" && row.children?.subagents) panes.set(id, { instrumented: row.children.instrumented, subagents: row.children.subagents });
     Object.values(row).forEach(visit);
   };
-  page.on("websocket", (socket) =>
-    socket.on("framereceived", ({ payload }) => {
-      if (typeof payload !== "string") return;
-      const frame = JSON.parse(payload) as { type?: string; payload?: unknown };
-      if (frame.type === "snapshot" || frame.type === "delta") visit(frame.payload);
-    }),
-  );
+  onRest(page, visit);
   return {
     hook: (agent: string) => hooks.get(agent),
     pane: (pane: string) => panes.get(pane),

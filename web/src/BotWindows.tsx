@@ -11,7 +11,7 @@ import type { Actions } from "./actions";
 import { stageDeskFiles } from "./attachments";
 import { botPhoto, pickPicture } from "./botPhoto";
 import { BotDeleteDialog, BotSettings } from "./components/desk/bot-settings";
-import { botDraft, botEditOf, botOf, botsOf, type BotDraft } from "./deskBots";
+import { botDraft, botEditOf, botOf, botsOf, type BotDraft, TALK_LIMIT_DEFAULT } from "./deskBots";
 import { DEFAULT_BOT } from "./deskRoom";
 import { comeToBot } from "./deskSides";
 import { callDeskThreads } from "./deskThreadCall";
@@ -25,7 +25,8 @@ import type { BotSettingsOpen } from "./deskRoom";
 
 const REFUSALS = new Set([
   "desk_bot_name_empty", "desk_bot_name_long", "desk_bots_full", "desk_bot_photo_size", "desk_bot_photo_type", "desk_bot_project_unknown",
-  "desk_bot_words_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
+  "desk_bot_words_long", "desk_bot_answer_style_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
+  "desk_bot_talk_limit",
 ]);
 
 const PROFILE_REFUSAL_WORDS = {
@@ -75,18 +76,22 @@ export function useRefusalWords(): (code: string) => string {
 }
 
 /**
- * The bot settings, a bot's at its room's right (drawing ⑪) or a new one's in its window (`open` null): the draft this
- * window edits, kept while they stand, and the save the core answers; at the room's right `‹ 개요` lets the draft go
+ * The bot settings, a bot's at its room's right (drawing ⑪) or a new one's in its window (`open` null): the fields
+ * changed here, kept while they stand, every other one read from the bot as it is now, and the save the core answers;
+ * at the room's right `‹ 개요` lets the draft go
  * (Escape does not, operator decision 2026-12-04), and a save that the core took closes them and brings a new bot's room
  * forward. `standing` says whether they still stand where they opened, so a save answered after the operator moved on
  * moves nothing.
  */
-export function BotSettingsPanel({ open, actions, onClose, standing }: { open: BotSettingsOpen | null; actions: Actions; onClose: () => void; standing: () => boolean }) {
+export function BotSettingsPanel({ open, actions, onClose, standing, back }: { open: BotSettingsOpen | null; actions: Actions; onClose: () => void; standing: () => boolean; /** In a room, the panel's tab under the settings, which `‹` goes back to. */ back?: string }) {
   const desk = useShellStore((s) => s.desk);
   const rest = useShellStore((s) => s.rest);
   const bot = open ? (botsOf(desk).find((one) => one.id === open.id) ?? null) : null;
   const start = botOf(desk, "hide");
-  const [draft, setDraft] = useState<BotDraft>(() => botDraft(bot, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null }));
+  // A new bot's fields start here; an edited bot keeps only what was changed here over the bot as the core has it now.
+  const [changed, setChanged] = useState<Partial<BotDraft>>(() => open ? {} : botDraft(null, { agent: start?.agent ?? desk?.selection.agent ?? null, model: start?.model ?? null, effort: start?.effort ?? null, talkLimit: desk?.bot_talk ? TALK_LIMIT_DEFAULT : null, answerStyle: start?.answer_style === undefined ? null : "" }));
+  const draft: BotDraft = { ...botDraft(bot, { agent: null, model: null, effort: null }), ...changed };
+  const change = (part: Partial<BotDraft>) => setChanged((now) => ({ ...now, ...part }));
   const [picture, setPicture] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -143,7 +148,7 @@ export function BotSettingsPanel({ open, actions, onClose, standing }: { open: B
       try {
         const made = await botPhoto(file);
         setPicture(made);
-        setDraft((now) => ({ ...now, look: null, photo: { kind: "new", url: URL.createObjectURL(new Blob([new Uint8Array(made.bytes)], { type: "image/png" })) } }));
+        change({ look: null, photo: { kind: "new", url: URL.createObjectURL(new Blob([new Uint8Array(made.bytes)], { type: "image/png" })) } });
       } catch (failure) {
         useShellStore.getState().noteDiagnostic(`desk bot photo: ${String(failure)}`);
         setError(words("desk_bot_photo_type"));
@@ -159,12 +164,13 @@ export function BotSettingsPanel({ open, actions, onClose, standing }: { open: B
       projects={projects}
       busy={busy}
       error={error}
-      onDraft={setDraft}
+      onDraft={change}
       onPhoto={choosePhoto}
       onSave={() => save()}
       onDelete={() => bot && useUiStore.getState().setBotDelete(bot.id)}
-      // The room's right goes back to 개요; a window has its own ✕ and title.
+      // The room's right goes back to the tab under it; a window has its own ✕ and title.
       onBack={open ? close : undefined}
+      back={back}
     />
   );
 }

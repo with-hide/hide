@@ -101,7 +101,28 @@ impl Runtime {
             .filter(|bot| own.is_none_or(|own| bot.id == own))
             .map(|bot| json!({"id": bot.id, "name": bot.name, "agent": bot.agent}))
             .collect();
-        Ok(json!({"bots": bots}))
+        let mut answer = json!({"bots": bots});
+        // A caller of this machine calls the bots of the devices it opens
+        // too; an outside connection talks with its own bot alone.
+        let on_devices = match talker {
+            None => self.desk_device_bots(),
+            Some(_) => Vec::new(),
+        };
+        if !on_devices.is_empty() {
+            answer["device_bots"] = on_devices
+                .iter()
+                .map(|bot| {
+                    json!({
+                        "id": crate::desk::thread_store::away::away_parts(&bot.id)
+                            .map(|(_, id)| id),
+                        "device_id": bot.device_id, "device": bot.device,
+                        "name": bot.name, "role": bot.role,
+                        "unreachable": bot.unreachable,
+                    })
+                })
+                .collect();
+        }
+        Ok(answer)
     }
 
     /// Why a wait on thread `thread`, read through item `after`, ends now
@@ -129,7 +150,7 @@ impl Runtime {
         if facts.approval {
             return Some(DeskWaitEnd::Approval);
         }
-        if line.ask.as_ref().is_some_and(|ask| !line.folds(ask.item)) {
+        if line.open_ask().is_some() {
             return Some(DeskWaitEnd::Question);
         }
         // A reply placed after the item read through ends it whenever no
@@ -208,12 +229,13 @@ impl Runtime {
     /// B17): its post or reply goes as a window's does, with the connection
     /// as its author; hided's check and commit of its files run through
     /// here as a window's through `desk_thread_call`. A post or a reply
-    /// sent again with its key answers what the first made.
+    /// sent again with its key answers what the first made. The writes its
+    /// answer must see on disk first are a window's too.
     pub(crate) fn desk_thread_talk(
         &mut self,
         caller: &str,
         mut send: DeskThreadSend,
-    ) -> Result<(Value, bool), String> {
+    ) -> Result<(Value, bool, Vec<crate::latest_file::Written>), String> {
         let talker = self.desk_talker(caller)?.ok_or("invalid_request")?;
         let local = crate::access::is_local(&talker.id);
         let DeskThreadOpener::Operator { from } = send.author else {
@@ -293,6 +315,7 @@ impl Runtime {
                 return Ok((
                     serde_json::to_value(sent).map_err(|e| e.to_string())?,
                     false,
+                    self.desk.threads.unsaved().into_iter().collect(),
                 ));
             }
         }
@@ -321,6 +344,7 @@ impl Runtime {
         Ok((
             serde_json::to_value(sent).map_err(|e| e.to_string())?,
             !check,
+            self.desk.threads.unsaved().into_iter().collect(),
         ))
     }
 }
@@ -396,9 +420,10 @@ mod tests {
         send.author = DeskThreadOpener::Operator {
             from: from.map(str::to_owned),
         };
-        runtime
-            .desk_thread_talk(caller, send)
-            .map(|(value, _)| value)
+        let (value, _, saving) = runtime.desk_thread_talk(caller, send)?;
+        crate::DeskThreadAnswer::new(value, saving, None)
+            .of_message(true)
+            .settle()
     }
 
     fn command(runtime: &mut Runtime, caller: &str, command: Value) -> Result<Value, String> {
@@ -753,6 +778,64 @@ mod tests {
             }),
             "a bot connection is no local program"
         );
+    }
+
+    /// ⌘K's 이어서 lists by the operator's own last word: a message in the
+    /// room is the conversation's, a post placed there with ⌘↵ its
+    /// thread's alone, and a connected program's message moves nothing.
+    #[test]
+    fn a_threads_operator_time_moves_with_the_operators_own_words_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"source":"conversation","text":"in the room"}}),
+        )
+        .unwrap();
+        let room = super::super::conversation::number(None).unwrap();
+        let at = |runtime: &mut Runtime, thread: u64| {
+            runtime.compose_desk_threads();
+            let line = runtime.desk.threads.line(thread).unwrap();
+            runtime
+                .desk_thread_row_of(line, &Default::default())
+                .operator_at_unix_ms
+        };
+        let past = |runtime: &mut Runtime, thread: u64| {
+            runtime
+                .desk
+                .threads
+                .line_mut(thread)
+                .unwrap()
+                .operator_at_ms = Some(1);
+        };
+        assert!(at(&mut runtime, room) > Some(1));
+        past(&mut runtime, room);
+
+        let post = json!({"send":{"text":"a new thread","start":"new","intent":"post"}});
+        let thread = call(&mut runtime, post).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        assert!(at(&mut runtime, thread) > Some(1));
+        assert_eq!(at(&mut runtime, room), Some(1));
+
+        let tool = bot_connection(&mut runtime, "hide");
+        let posted = talk(&mut runtime, &tool, json!({"text":"a program's post"})).unwrap();
+        let thread = posted["thread"].as_u64().unwrap();
+        assert_eq!(at(&mut runtime, thread), None);
+        call(
+            &mut runtime,
+            json!({"send":{"thread":thread,"text":"my words"}}),
+        )
+        .unwrap();
+        assert!(at(&mut runtime, thread) > Some(1));
+        past(&mut runtime, thread);
+        talk(
+            &mut runtime,
+            &tool,
+            json!({"text":"more of the program's","thread":thread}),
+        )
+        .unwrap();
+        assert_eq!(at(&mut runtime, thread), Some(1));
     }
 
     #[test]

@@ -9,6 +9,7 @@
 //! auto-merge. How each state is judged is written in `docs/status-model.md`,
 //! Code hosts.
 
+use crate::model::PrWriteFailure;
 use hide_node_link::change_request::PrMergeMethod;
 use hide_node_link::glab::{
     MERGED_LIMIT, merge_arguments, merge_base_arguments, merge_request_arguments, merged_arguments,
@@ -106,7 +107,7 @@ fn repository(place: &Place) -> Result<&RepositoryRef, String> {
 
 /// The answer once the merge line may have left and nothing says whether it
 /// landed: the host's outcome is unknown, never a failure.
-const UNKNOWN: &str = "unreachable";
+const UNKNOWN: PrWriteFailure = PrWriteFailure::Unreachable;
 
 /// What the read before a merge allows.
 #[derive(Debug, Eq, PartialEq)]
@@ -114,21 +115,21 @@ enum Before {
     /// Merged at the head the operator saw: asked again, it is done.
     Done,
     /// Nothing is written, for this reason.
-    Refused(&'static str),
+    Refused(PrWriteFailure),
     Write,
 }
 
 fn before(item: Option<&Item>, head: &str) -> Before {
     let Some(item) = item else {
-        return Before::Refused("not_mergeable");
+        return Before::Refused(PrWriteFailure::NotMergeable);
     };
     match item.state {
         State::Merged if item.at(head) => Before::Done,
         // Merged at another head, or open at another: what the operator
         // judged is not what would merge or did.
-        State::Merged => Before::Refused("head_moved"),
-        _ if !item.at(head) => Before::Refused("head_moved"),
-        State::Closed => Before::Refused("not_mergeable"),
+        State::Merged => Before::Refused(PrWriteFailure::HeadMoved),
+        _ if !item.at(head) => Before::Refused(PrWriteFailure::HeadMoved),
+        State::Closed => Before::Refused(PrWriteFailure::NotMergeable),
         // A merge is running and has not landed yet: its outcome is not
         // known, and nothing is written over it.
         State::Locked => Before::Refused(UNKNOWN),
@@ -141,33 +142,35 @@ fn before(item: Option<&Item>, head: &str) -> Before {
 /// the merge landed (no such merge request in the answer, or gitlab.com
 /// still merging it) is `unreachable`: the outcome is unknown, and asking
 /// again reads it before writing anything.
-fn after(item: Option<&Item>, head: &str) -> Result<(), &'static str> {
+fn after(item: Option<&Item>, head: &str) -> Result<(), PrWriteFailure> {
     let Some(item) = item else {
         return Err(UNKNOWN);
     };
     if !item.at(head) {
-        return Err("head_moved");
+        return Err(PrWriteFailure::HeadMoved);
     }
     match item.state {
         State::Merged => Ok(()),
-        State::Closed => Err("not_mergeable"),
+        State::Closed => Err(PrWriteFailure::NotMergeable),
         State::Locked => Err(UNKNOWN),
-        State::Opened if item.merge_when_pipeline_succeeds => Err("auto_merge"),
+        State::Opened if item.merge_when_pipeline_succeeds => Err(PrWriteFailure::AutoMerge),
         State::Opened => Err(open_reason(item)),
     }
 }
 
 /// Why an open merge request at the head was not merged, from what
 /// gitlab.com says stands in its way.
-fn open_reason(item: &Item) -> &'static str {
+fn open_reason(item: &Item) -> PrWriteFailure {
     match item.detailed_merge_status.as_deref() {
-        _ if item.has_conflicts => "conflict",
-        Some("conflict") => "conflict",
+        _ if item.has_conflicts => PrWriteFailure::Conflict,
+        Some("conflict") => PrWriteFailure::Conflict,
         // Nothing gitlab.com names is in its way, yet it did not merge.
-        Some("mergeable") => "failed",
+        Some("mergeable") => PrWriteFailure::Failed,
         // Still being worked out on gitlab.com's side: not a verdict.
-        None | Some("checking" | "unchecked" | "preparing" | "approvals_syncing") => "failed",
-        Some(_) => "not_mergeable",
+        None | Some("checking" | "unchecked" | "preparing" | "approvals_syncing") => {
+            PrWriteFailure::Failed
+        }
+        Some(_) => PrWriteFailure::NotMergeable,
     }
 }
 
@@ -184,40 +187,47 @@ fn merge(
     // Whether the merge request is to be read again now is this unit's
     // call: when its state may have moved (a moved head, a merge running or
     // landed unseen, auto-merge set), the card and the list are read again.
-    let answer = |reason: &'static str, detail: String, read_again: bool| WriteFailure {
+    let answer = |reason: PrWriteFailure, detail: String, read_again: bool| WriteFailure {
         reason,
         detail,
         read_again,
     };
-    let refused = |reason: &'static str, detail: String| answer(reason, detail, false);
+    let refused = |reason: PrWriteFailure, detail: String| answer(reason, detail, false);
     // gitlab.com has no merge queue to join, and its squash and rebase are
     // the merge request's and the project's settings, not a choice at the
     // button: one asked of it (an old phone's queue join, a GitHub method)
     // is not offered.
     if method != Some(PrMergeMethod::Merge) {
         return Err(refused(
-            "unsupported",
+            PrWriteFailure::Unsupported,
             format!("gitlab.com merges a merge request its own way, not by {method:?}"),
         ));
     }
-    let repository = repository(place).map_err(|detail| refused("failed", detail))?;
-    let line = merge_arguments(&repository.path, number, head)
-        .ok_or_else(|| refused("failed", "the merge cannot be named".to_owned()))?;
+    let repository = repository(place).map_err(|detail| refused(PrWriteFailure::Failed, detail))?;
+    let line = merge_arguments(&repository.path, number, head).ok_or_else(|| {
+        refused(
+            PrWriteFailure::Failed,
+            "the merge cannot be named".to_owned(),
+        )
+    })?;
     let room = account
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take_many(std::time::Instant::now(), Share::Opened, MERGE_REQUESTS);
     if !room {
-        return Err(refused("budget_spent", Refusal::Spent.reason()));
+        return Err(refused(
+            PrWriteFailure::BudgetSpent,
+            Refusal::Spent.reason(),
+        ));
     }
     let unread = |refusal: Refusal| match refusal {
-        Refusal::Unsupported(reason) => refused("unsupported", reason),
+        Refusal::Unsupported(reason) => refused(PrWriteFailure::Unsupported, reason),
         Refusal::Failed(failure)
             if failure.category == GithubFailureCategory::NetworkOrRateLimit =>
         {
-            refused("unreachable", failure.reason)
+            refused(PrWriteFailure::Unreachable, failure.reason)
         }
-        other => refused("failed", other.reason()),
+        other => refused(PrWriteFailure::Failed, other.reason()),
     };
     let first = read(node, repository, number, None).map_err(unread)?;
     match before(first.as_ref(), head) {
@@ -226,14 +236,14 @@ fn merge(
             return Err(answer(
                 reason,
                 format!("before writing, gitlab.com read it as {first:?}"),
-                matches!(reason, "head_moved" | UNKNOWN),
+                matches!(reason, PrWriteFailure::HeadMoved | UNKNOWN),
             ));
         }
         Before::Write => {}
     }
     let wrote = glab_taken(node, line);
     if let Err(Refusal::Unsupported(reason)) = &wrote {
-        return Err(refused("unsupported", reason.clone()));
+        return Err(refused(PrWriteFailure::Unsupported, reason.clone()));
     }
     // The line may have left: a read that cannot answer, for whatever reason,
     // leaves the merge's outcome unknown, not failed.
@@ -260,7 +270,10 @@ fn merge(
                     Err(refusal) => refusal.reason(),
                 }
             ),
-            matches!(reason, "head_moved" | "auto_merge" | UNKNOWN),
+            matches!(
+                reason,
+                PrWriteFailure::HeadMoved | PrWriteFailure::AutoMerge | UNKNOWN
+            ),
         )
     })
 }

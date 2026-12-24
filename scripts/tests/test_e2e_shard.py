@@ -93,20 +93,19 @@ class Splitting(unittest.TestCase):
         self.assertEqual(notes, ['the heaviest of 2 shards plans 21 s, over the 20 s this lane sizes a shard for; '
                                  'add a shard (docs/TESTING.md, "Balancing the e2e shards")'])
 
-    # The Linux lane is sized by when it ends too, beside the Rust lane: the two
-    # longest Linux lines of a run, so neither alone sets the run's length.
-    # The Rust lane is held to 13 minutes of a run's start, and the plan job
-    # takes 18 s of that, which leaves this lane 762 s. Its own numbers,
-    # medians of twenty successful main runs (2026-11-20..21, 120 shard
-    # jobs): `build hided` 194 s, a shard's setup before its step 80 s, and
-    # the step's listing and report around its tests 37 s (the step's 692 s
-    # less the 655 s it planned).
-    LINUX_BUILD_SECONDS = 194
-    LINUX_SHARD_SETUP_SECONDS = 80
-    LINUX_STEP_OVERHEAD_SECONDS = 37
-    LINUX_LANE_TARGET_SECONDS = 762
+    # The Linux lane is sized by when it ends, since it is the longest line of
+    # a common run: a pull request's checks end inside 13 minutes of its start,
+    # and the lane's plan leaves one of them for a slow runner. The parts around
+    # a shard's tests are medians of 37 green pull request runs (2026-12-20 to
+    # 23): the shards start 335 s into a run, when the daemon's build ends, and
+    # the stand-in peer it now builds too takes 5 more. A shard's own setup and
+    # its two listings take 55, and its report and upload 12.
+    LINUX_SHARD_START_SECONDS = 340
+    LINUX_SHARD_SETUP_SECONDS = 55
+    LINUX_SHARD_REPORT_SECONDS = 12
+    LINUX_LANE_TARGET_SECONDS = 720
 
-    def test_the_web_lane_uses_the_fewest_shards_that_end_beside_the_rust_lane(self):
+    def test_the_web_lane_uses_the_fewest_shards_that_end_inside_twelve_minutes(self):
         workflow = (ROOT / ".github/workflows/pr.yml").read_text()
         lane = re.split(r"\n(?=  [a-z0-9-]+:\n)",
                         workflow.split("\n  web-e2e:\n", 1)[1], maxsplit=1)[0]
@@ -114,8 +113,8 @@ class Splitting(unittest.TestCase):
         table = json.loads((ROOT / "web/e2e/shard-durations.json").read_text(encoding="utf-8"))
 
         def finish(seconds):
-            return (self.LINUX_BUILD_SECONDS + self.LINUX_SHARD_SETUP_SECONDS
-                    + self.LINUX_STEP_OVERHEAD_SECONDS + seconds)
+            return (self.LINUX_SHARD_START_SECONDS + self.LINUX_SHARD_SETUP_SECONDS
+                    + self.LINUX_SHARD_REPORT_SECONDS + seconds)
 
         _, load = shard.split(sorted(table), table, count)
         # The shard's own step cap still bounds its test work (60 % of 1200 s).
@@ -176,9 +175,31 @@ class Splitting(unittest.TestCase):
         nightly = inputs("nightly.yml", "web-e2e-windows")
         self.assertEqual({key: nightly.get(key) for key in keys}, {key: lane.get(key) for key in keys})
 
+    # The nightly's macOS `@platform` lane deals from its own table, recorded
+    # from its single-shard nightly jobs (2026-12-02..16) and its first
+    # two-shard run (50184437300). It is sized by the
+    # shard's step cap alone: a macOS shard holds one of the five macOS runners
+    # the organization runs at once, so the lane takes the fewest shards whose
+    # heaviest plans at most 60 % of the 20-minute cap. On one shard the suite
+    # reached that cap at its 123rd of 137 tests (run 49931405253, 2026-12-16).
+    def test_the_nightly_macos_lane_uses_the_fewest_shards_its_step_cap_allows(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        lane = re.split(r"\n(?=  [a-z0-9-]+:\n)", text.split("\n  web-e2e-macos:\n", 1)[1], maxsplit=1)[0]
+        count = int(re.search(r"\n      shards: (\d+)", lane).group(1))
+        table_name = re.search(r"\n      table: (\S+)", lane).group(1)
+        self.assertEqual(table_name, "web/e2e/shard-durations-macos.json")
+        table = json.loads((ROOT / table_name).read_text(encoding="utf-8"))
+
+        _, load = shard.split(sorted(table), table, count)
+        self.assertLessEqual(max(load), 720)
+        # One fewer would plan past the cap's share, so the count is the fewest that does not.
+        _, smaller = shard.split(sorted(table), table, count - 1)
+        self.assertGreater(max(smaller), 720)
+
     def test_the_committed_tables_name_only_whole_tests_of_existing_specs(self):
         for suite, name in (("web/e2e", "shard-durations.json"),
                             ("web/e2e", "shard-durations-windows.json"),
+                            ("web/e2e", "shard-durations-macos.json"),
                             ("desktop/e2e", "shard-durations.json")):
             table = json.loads((ROOT / suite / name).read_text(encoding="utf-8"))
             self.assertGreater(len(table), 100 if name == "shard-durations.json" else 50)

@@ -256,6 +256,7 @@ fn register_root(runtime: &mut Runtime) {
         project: None,
         actor,
         ended: false,
+        ended_explicitly: false,
         terminal_id: None,
         forked: false,
         successor: None,
@@ -510,7 +511,7 @@ fn a_delete_that_cannot_reach_the_record_keeps_the_row_and_one_that_does_removes
     );
     assert_eq!(
         runtime.snapshot.navigator.archived_sessions[0].phase,
-        "deleting"
+        crate::session_archive::ArchivedPhase::Deleting
     );
     assert!(runtime.ingest_archive_record_deleted(id.clone(), Ok(())));
     assert!(record(&runtime).is_none(), "gone once the save holds it");
@@ -564,6 +565,7 @@ fn with_registrations(runtime: &mut Runtime) -> String {
             project: None,
             actor: runtime.delivery_observations[pane].actor.clone(),
             ended: false,
+            ended_explicitly: false,
             terminal_id: None,
             forked: false,
             successor: None,
@@ -823,6 +825,7 @@ fn a_status_check_waits_for_a_devices_session_to_load() {
             host_scope: None,
             floor: None,
             panes: Some(Default::default()),
+            shells: Default::default(),
         },
     );
     runtime.snapshot.status.remote.push(RemoteStatusSnapshot {

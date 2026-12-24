@@ -7,6 +7,14 @@ hide-agent-hooks/tests/fixtures/hook-bytes/omp-extension.ts text eol=lf
 # Hide's patches to libghostty-vt are pinned by sha256 in hide-vt/build-inputs.json.
 hide-vt/patches/*.patch text eol=lf
 
+# An adapter's install folder is named by its lock's bytes, which a CRLF checkout would change
+# (hide-desk/src/install.rs).
+contracts/desk-adapters/*/package-lock.json text eol=lf
+
 # contracts/hide-cli.json is generated: merge it command by command (scripts/merge-hide-cli-contract.py, docs/BUILD.md).
 # A clone that has not run `python3 scripts/merge-hide-cli-contract.py --register` merges it as text.
 contracts/hide-cli.json text eol=lf merge=hide-cli-contract
+
+# The screen's types and their contract are generated (contracts/README.md, Snapshot types): a review folds them.
+contracts/snapshot-types.schema.json linguist-generated=true
+web/src/generated/*.ts linguist-generated=true

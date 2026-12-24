@@ -8,7 +8,7 @@
 //   hero       the whole window: the sidebar's Projects list, a lead and the agent asking to merge side by side, and the Project tool
 //   tasks      the hero's window with the sidebar on its Tasks list, every task of the device by state
 //   quiet      the tasks shot with Agent summaries off: provider names and native questions only
-//   prs        the hero's window with the sidebar on its PR list, pull requests by who acts next
+//   prs        the Overview's PR tab: open pull requests across projects by review, agent and others
 //   map        the Overview's work graph: who started whom across the projects, and who waits on you
 //   projects   the Overview's Projects tab: each project's sessions, root tasks by state, disk and what to handle
 //   team       the hero's window, where the capture opens the lead's child tree from its pane head
@@ -61,7 +61,7 @@ export function landingSceneParams(params: URLSearchParams): LandingSceneParams 
 /** The sidebar's width: wide enough that the page's example titles read whole, narrower where Settings needs the room. */
 const SIDEBAR_WIDTH: Record<LandingShot, number> = { hero: 320, tasks: 320, quiet: 320, prs: 320, map: 320, projects: 320, attention: 380, plain: 380, team: 320, pr: 300, record: 300, conductor: 300, memory: 320, "browser-spec": 300, "browser-page": 300, browser: 300, core: 340 };
 /** The shots of a Workspace: the hero's window, and the browser shot's pane beside its View area. */
-const WORKSPACE_SHOTS: readonly LandingShot[] = ["hero", "tasks", "quiet", "prs", "team", "pr", "record", "conductor", "memory", "browser-spec", "browser-page", "browser"];
+const WORKSPACE_SHOTS: readonly LandingShot[] = ["hero", "tasks", "quiet", "team", "pr", "record", "conductor", "memory", "browser-spec", "browser-page", "browser"];
 /** The browser story's shots by how far it got. */
 const BROWSER_STEPS: Partial<Record<LandingShot, BrowserStep>> = { "browser-spec": 1, "browser-page": 2, browser: 3 };
 /** The shots whose desk shows a card tab. */
@@ -82,7 +82,11 @@ function standInHost(): HostBridge {
 }
 
 export function LandingScene({ shot, theme }: LandingSceneParams) {
-  const actions = useMemo(() => createActions(() => true), []);
+  const [prOnly, setPrOnly] = useState(false);
+  const actions = useMemo(() => createActions((event) => {
+    if (event.kind === "task_pr_only_set" && typeof event.payload.only_prs === "boolean") setPrOnly(event.payload.only_prs);
+    return true;
+  }), []);
   const workspace = WORKSPACE_SHOTS.includes(shot);
   const fixture = useMemo(() => {
     const now = Date.now();
@@ -91,13 +95,14 @@ export function LandingScene({ shot, theme }: LandingSceneParams) {
     if (shot === "attention") return { ...none, ...landingSidebar(now, [], SIDEBAR_WIDTH.attention) };
     if (shot === "plain") return { ...none, ...landingPlainSidebar(now, SIDEBAR_WIDTH.plain) };
     if (shot === "map" || shot === "projects") return { ...none, ...landingMap(now) };
+    if (shot === "prs") return { ...none, ...landingWorkspace(now, SIDEBAR_WIDTH.prs) };
     if ((LANE_SHOTS as readonly string[]).includes(shot)) {
       const lane = shot as LandingLane;
       const base = landingWorkspace(now, SIDEBAR_WIDTH[shot]);
       const scene = { ...base, agents: withSessions(base.agents) };
       const rest = structuredClone(scene.rest);
       // Hide AI on, as the hero's titles say it is, so the record shows its summaries.
-      rest.status = { ...rest.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true } } as SnapshotRest["status"];
+      rest.status = { ...rest.status, background_ai: { provider: "claude", providers: [], unavailable_reason: null, enabled: true, chosen: true, agent_summary: true, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } as SnapshotRest["status"];
       const project = rest.navigator!.workspaces!.find((row) => row.id === "hide")!;
       const tab = project.checkouts[0]!.tabs[0]!;
       const card = { id: "card", tab_id: null, path: "", label: "", kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: laneItem(lane, scene.agents) };
@@ -115,7 +120,7 @@ export function LandingScene({ shot, theme }: LandingSceneParams) {
         linkPanel = landingPrLink(now, scene.agents, project.pull_requests.find((pull) => pull.number === 431)!);
       }
       const record = lane === "record" ? landingRecord(now, scene.agents) : null;
-      return { ...none, rest, agents: scene.agents, usage: landingUsage(now), linkPanel, sessionRecord: record ? { session: record.session, loading: false, failure: null, record } : null };
+      return { ...none, rest, agents: scene.agents, usage: landingUsage(now), linkPanel, sessionRecord: record ? { session: record.session, loading: false, failure: null, record, views_omitted: 0 } : null };
     }
     const step = BROWSER_STEPS[shot];
     if (step) {
@@ -133,7 +138,7 @@ export function LandingScene({ shot, theme }: LandingSceneParams) {
       return { ...none, rest, agents: scene.agents, usage: landingUsage(now), memory: landingMemory(now, "hide") };
     }
     if (shot === "quiet") return { ...none, ...withoutHideAi(landingWorkspace(now, SIDEBAR_WIDTH.quiet, [], "tasks", false)), usage: landingUsage(now) };
-    const lens = shot === "tasks" ? "tasks" : shot === "prs" ? "prs" : "projects";
+    const lens = shot === "tasks" ? "tasks" : "projects";
     return { ...none, ...landingWorkspace(now, SIDEBAR_WIDTH[shot], [], lens), usage: landingUsage(now) };
   }, [shot]);
 
@@ -156,13 +161,14 @@ export function LandingScene({ shot, theme }: LandingSceneParams) {
   }, [shot]);
 
   useLayoutEffect(() => {
-    useShellStore.setState({ rest: fixture.rest, agents: fixture.agents, pairing: NOTHING_UNDER_WAY, mobile: fixture.mobile, usage: fixture.usage ? { nodes: [fixture.usage] } : null, linkSummaries: fixture.usage ? landingTaskTitles() : null, memory: { project: fixture.memory }, connection: "live", linkPanel: fixture.linkPanel, sessionRecord: fixture.sessionRecord, ...(fixture.editor ? { editor: fixture.editor, documents: fixture.documents } : {}) });
-    useUiStore.setState({ screen: { kind: workspace ? "workspace" : "main" }, overviewOpen: false, stackFront: "view", ...(shot === "map" ? { mainView: "work" as const } : shot === "projects" ? { mainView: "projects" as const } : {}) });
+    const rest = prOnly ? { ...fixture.rest, ui_state: { ...fixture.rest.ui_state, task_pr_only: true } } : fixture.rest;
+    useShellStore.setState({ rest, agents: fixture.agents, pairing: NOTHING_UNDER_WAY, mobile: fixture.mobile, usage: fixture.usage ? { nodes: [fixture.usage] } : null, linkSummaries: fixture.usage ? landingTaskTitles() : null, memory: { project: fixture.memory }, connection: "live", linkPanel: fixture.linkPanel, sessionRecord: fixture.sessionRecord, ...(fixture.editor ? { editor: fixture.editor, documents: fixture.documents } : {}) });
+    useUiStore.setState({ screen: { kind: workspace ? "workspace" : "main" }, overviewOpen: false, stackFront: "view", ...(shot === "map" ? { mainView: "work" as const } : shot === "projects" ? { mainView: "projects" as const } : shot === "prs" ? { mainView: "prs" as const } : {}) });
     const root = document.documentElement;
     root.classList.toggle("dark", theme === "dark");
     root.classList.toggle("light", theme === "light");
     root.classList.add(PALETTE_HIDE_CLASS);
-  }, [fixture, shot, theme, workspace]);
+  }, [fixture, shot, theme, workspace, prOnly]);
 
   // The browser display's page: the still the desktop host would hold of it, with the page's own state.
   useEffect(() => {
@@ -207,9 +213,9 @@ export function LandingScene({ shot, theme }: LandingSceneParams) {
       <div className="flex h-full flex-col bg-background text-foreground" data-gallery-scene="landing" data-landing-shot={shot} data-landing-terminals={written ? "written" : undefined}>
         <TitleRow actions={actions} />
         <div className="flex min-h-0 flex-1">
-          {shot === "map" || shot === "projects" ? null : <Sidebar actions={actions} />}
+          {shot === "map" || shot === "projects" || shot === "prs" ? null : <Sidebar actions={actions} />}
           {workspace ? <WorkspaceScreen actions={actions} /> : null}
-          {shot === "map" || shot === "projects" ? (
+          {shot === "map" || shot === "projects" || shot === "prs" ? (
             <main className="flex min-h-0 min-w-0 flex-1 flex-col">
               <OverviewPage actions={actions} />
             </main>

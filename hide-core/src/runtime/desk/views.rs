@@ -85,6 +85,9 @@ pub(in crate::runtime) struct FrontPayload {
     pub(in crate::runtime) thread: Option<u64>,
     pub(in crate::runtime) session: Option<String>,
     pub(in crate::runtime) from: Option<u64>,
+    /// The panel's tab, absent where the side says it: 개요, or 스레드 with
+    /// its thread (mission-168).
+    pub(in crate::runtime) tab: Option<crate::model::PanelTab>,
 }
 
 /// `desk_view_open`: what a press in Desk's room opens on Desk's desk, in
@@ -1431,9 +1434,13 @@ impl Runtime {
 
     /// Desk's agent's `hide file open` or `hide browser open` placed a View
     /// on the desk `slot` (B35): the window that shows that desk shows it, by
-    /// its number moving.
+    /// its number moving. With no screen attached the number stays, so the
+    /// next window finds the desk as it was left, with one more tab on it.
     pub(in crate::runtime) fn note_desk_agent_open(&mut self, slot: DeskSlot) {
         self.desk.views_opened += 1;
+        if !self.ui_attached {
+            return;
+        }
         let number = self.desk_number(slot);
         self.desk
             .opened_on

@@ -63,6 +63,76 @@ fn the_answer_to_an_attach_the_core_asked_for_is_kept_before_a_layout_holds_the_
     assert!(!runtime.request_terminal_control("w1:p9"));
 }
 
+/// with-hide/hide#4332: a machine's first pane is attached by its holder's
+/// start before any layout is read. A session read from before the pane was
+/// made lands between its node's two reports, and the core still asks for the
+/// attach once a layout lists the pane.
+#[test]
+fn a_first_pane_reported_around_a_session_without_it_is_attached_once_listed() {
+    let checkout_path = "/private/tmp/hide-first-pane";
+    let (mut runtime, _) = live_tab_order_runtime(checkout_path);
+    let terminals = record_terminals(&mut runtime);
+    let tab = ["w-order:t1"];
+    let before_it = serde_json::from_value(serde_json::json!({"agents": []})).unwrap();
+    report_terminal(&mut runtime, "w-order:t1:p", terminal_state("starting", 1));
+    runtime.ingest_session(Ok(before_it));
+    report_terminal(
+        &mut runtime,
+        "w-order:t1:p",
+        terminal_state("controlling", 1),
+    );
+    runtime.ingest_session(Ok(tab_order_payload(
+        checkout_path,
+        &tab,
+        &tab,
+        "w-order:t1",
+    )));
+    assert_eq!(terminals.attaches(), [("w-order:t1:p".to_owned(), false)]);
+}
+
+/// The panes a restart brings back are attached by their holders' starts
+/// before the core reads its first session. Those that session lists off
+/// screen are released, as any pane that leaves the screen's tabs is.
+#[test]
+fn a_restored_pane_attached_before_the_first_session_is_released_off_screen() {
+    let checkout_path = "/private/tmp/hide-restored-panes";
+    let (mut runtime, _) = live_tab_order_runtime(checkout_path);
+    let tabs = ["w-order:t1", "w-order:t2"];
+    for tab in tabs {
+        report_terminal(
+            &mut runtime,
+            &format!("{tab}:p"),
+            terminal_state("controlling", 1),
+        );
+    }
+    runtime.ingest_session(Ok(tab_order_payload(checkout_path, &tabs, &tabs, tabs[0])));
+    let states = tabs.map(|tab| {
+        runtime
+            .terminal_states
+            .get(&format!("{tab}:p"))
+            .map(|state| state.state.as_str())
+    });
+    assert_eq!(states, [Some("controlling"), Some("released")]);
+}
+
+/// A machine's last pane leaves no layout once its close is drawn, and its
+/// node's word that it is closing still reaches the core, which asked for its
+/// attach.
+#[test]
+fn the_last_panes_closing_state_is_kept_once_no_layout_is_left() {
+    let mut runtime = runtime();
+    runtime.snapshot.status.engine.state = "connected".into();
+    assert!(runtime.request_terminal_control("w1:p1"));
+    report_terminal(&mut runtime, "w1:p1", terminal_state("controlling", 1));
+    assert!(runtime.snapshot.pane_layouts.is_empty());
+    assert!(report_terminal(
+        &mut runtime,
+        "w1:p1",
+        terminal_state("closing", 1)
+    ));
+    assert_eq!(runtime.terminal_states["w1:p1"].state, "closing");
+}
+
 /// with-hide/hide-private#464: a project's creation reads the engine's session
 /// itself and shows the new pane before the event stream does. A session the
 /// stream publishes without that pane yet (its workspace held back while its
@@ -302,55 +372,6 @@ fn runtime_owner_conflict_observes_ignores_stale_delivery_and_reconnects_once() 
     );
 }
 
-fn wheel_event(pane_id: &str, direction: &str, lines: u16) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({
-        "schema_version": SCHEMA_VERSION,
-        "kind": "terminal_scroll",
-        "payload": {"pane_id": pane_id, "direction": direction, "lines": lines}
-    }))
-    .expect("scroll event")
-}
-
-/// B2. A wheel that arrives before the pane has a session (its view has not
-/// reported a size, or the attach is still starting after a tab switch) is
-/// kept, said once, and sent with the pane's first frame through the mode it
-/// attached in; a burst is one summed scroll, not one per wheel.
-#[test]
-fn a_wheel_before_the_attach_is_sent_with_the_first_frame() {
-    let mut runtime = runtime();
-    let terminals = record_terminals(&mut runtime);
-    let pane = "w1:p1";
-    assert!(runtime.dispatch_json(&wheel_event(pane, "up", 3)));
-    for _ in 0..20 {
-        runtime.dispatch_json(&wheel_event(pane, "up", 3));
-    }
-    runtime.dispatch_json(&wheel_event(pane, "down", 3));
-    let deferred = runtime
-        .snapshot()
-        .status
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.kind == "terminal.scroll_deferred")
-        .count();
-    assert_eq!(deferred, 1, "a wheel burst filled the diagnostics list");
-
-    report_terminal(&mut runtime, pane, terminal_state("controlling", 1));
-    runtime.ingest_terminal_reports(vec![TerminalReport::FirstFrame {
-        pane: pane.to_owned(),
-        generation: 1,
-    }]);
-    let scrolls = terminals
-        .take()
-        .into_iter()
-        .filter_map(|control| match control {
-            TerminalControl::Scroll { pane, lines, .. } => Some((pane, lines)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(scrolls, [(pane.to_owned(), 60)]);
-    assert!(runtime.wheel_before_attach.is_empty());
-}
-
 /// B6. A device pane is searched through that device's engine under the id
 /// that the engine knows it by; a device that is not connected answers the reason
 /// in the find bar instead of searching this machine.
@@ -431,14 +452,12 @@ fn retiring_a_pane_clears_every_pane_keyed_terminal_state() {
         .insert(pane.into(), terminal_state("controlling", 7));
     runtime.terminal_sizes.insert(pane.into(), (80, 24));
     runtime.floor_reports.note(pane, Some(floor_report(1000.0)));
-    runtime.wheel_before_attach.insert(pane.into(), 3);
     runtime.panes_closing.insert(pane.into());
 
     assert!(runtime.retain_terminal_pane_state(|known| known != pane));
     assert!(!runtime.terminal_states.contains_key(pane));
     assert!(!runtime.terminal_sizes.contains_key(pane));
     assert!(!runtime.floor_reports.holds(pane));
-    assert!(!runtime.wheel_before_attach.contains_key(pane));
     assert!(!runtime.panes_closing.contains(pane));
     // Its node forgets it too, so an id the engine reuses starts clean.
     assert_eq!(
@@ -562,7 +581,12 @@ fn a_device_pane_splits_right_on_its_devices_rectangles_by_the_cores_name() {
 /// it went, so the operator's next key into the old pane moves it back.
 #[test]
 fn the_nodes_hear_where_the_keyboard_went_without_a_key() {
-    let mut runtime = runtime();
+    let checkout_path = "/private/tmp/hide-nodes-hear-keyboard";
+    let (mut runtime, _) = live_tab_order_runtime(checkout_path);
+    runtime.ingest_session(Ok(super::session_navigation::split_tab_payload(
+        checkout_path,
+        "w-order:b",
+    )));
     let terminals = record_terminals(&mut runtime);
     let typed = |pane: &str| TerminalReport::Input {
         pane: pane.into(),
@@ -580,15 +604,18 @@ fn the_nodes_hear_where_the_keyboard_went_without_a_key() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(runtime.ingest_terminal_reports(vec![typed("w1:p1")]));
+    assert!(runtime.ingest_terminal_reports(vec![typed("w-order:a")]));
     runtime.snapshot_delta_payload(0);
-    assert_eq!(focus_told(&terminals), [Some("w1:p1".to_owned())]);
+    assert_eq!(focus_told(&terminals), [Some("w-order:a".to_owned())]);
     // The engine moved the keyboard on its own; the screen kept typing in p1.
-    runtime.snapshot.terminal.pane_id = Some("w1:p2".into());
+    runtime.snapshot.terminal.pane_id = Some("w-order:b".into());
     runtime.snapshot_delta_payload(0);
-    assert_eq!(focus_told(&terminals), [Some("w1:p2".to_owned())]);
-    assert!(runtime.ingest_terminal_reports(vec![typed("w1:p1")]));
-    assert_eq!(runtime.snapshot.terminal.pane_id.as_deref(), Some("w1:p1"));
+    assert_eq!(focus_told(&terminals), [Some("w-order:b".to_owned())]);
+    assert!(runtime.ingest_terminal_reports(vec![typed("w-order:a")]));
+    assert_eq!(
+        runtime.snapshot.terminal.pane_id.as_deref(),
+        Some("w-order:a")
+    );
     // The editor took the keyboard: no pane has it, and a key into the
     // terminal it left brings it back.
     runtime.snapshot_delta_payload(0);
@@ -596,7 +623,7 @@ fn the_nodes_hear_where_the_keyboard_went_without_a_key() {
     runtime.snapshot.focused.surface = Surface::RightPanel;
     runtime.snapshot_delta_payload(0);
     assert_eq!(focus_told(&terminals), [None]);
-    assert!(runtime.ingest_terminal_reports(vec![typed("w1:p1")]));
+    assert!(runtime.ingest_terminal_reports(vec![typed("w-order:a")]));
     assert_eq!(runtime.snapshot.focused.surface, Surface::Terminal);
     // Nothing moved: nothing is told again.
     runtime.snapshot_delta_payload(0);
@@ -1441,4 +1468,329 @@ fn transport_transitions_derive_pane_headers_once_each() {
         "unavailable"
     );
     assert_eq!(runtime.pane_header_derivations, before + 1);
+}
+
+/// A pane whose restore failed is never attached blindly: after tab rotation
+/// releases it out of the attach window, revisiting it sends no Attach; the
+/// same holds for a failed pane on a connected device.
+#[test]
+fn failed_restored_pane_is_never_attached_after_tab_rotation_local_or_remote() {
+    let mut runtime = runtime();
+    let terminals = record_terminals(&mut runtime);
+
+    let mut failed_pane = pane("w1:p1", "/tmp/hide-failed-restore");
+    failed_pane.failed_terminal_id = Some("terminal-w1-p1".into());
+    let mut ck = checkout("w1", "ck1", "/tmp/hide-failed-restore", Some(failed_pane));
+    ck.tabs[0].id = Some("w1:t1".into());
+    for i in 2..=7 {
+        let mut extra = tab(
+            "w1",
+            "ck1",
+            Some(pane(&format!("w1:p{i}"), "/tmp/hide-failed-restore")),
+        );
+        extra.id = Some(format!("w1:t{i}"));
+        extra.label = Some(format!("tab-{i}"));
+        ck.tabs.push(extra);
+    }
+    runtime.snapshot.navigator.workspaces = vec![workspace(
+        "w1",
+        "Fixture",
+        "/tmp/hide-failed-restore",
+        vec![ck],
+    )];
+    for i in 1..=7 {
+        runtime
+            .snapshot
+            .pane_layouts
+            .push(crate::model::PaneLayoutSnapshot {
+                workspace_id: "w1".into(),
+                tab_id: format!("w1:t{i}"),
+                focused_pane_id: format!("w1:p{i}"),
+                zoomed: false,
+                root: crate::model::PaneLayoutNodeSnapshot::Pane {
+                    pane_id: format!("w1:p{i}"),
+                },
+            });
+    }
+
+    // Direct request_terminal_control on the failed pane sends no Attach.
+    assert!(!runtime.request_terminal_control("w1:p1"));
+    assert!(terminals.attaches().is_empty());
+
+    // Simulate the failed pane being marked released after rotating through 6
+    // other tabs outside ATTACHED_TAB_LIMIT = 5.
+    runtime
+        .terminal_states
+        .insert("w1:p1".into(), terminal_state("released", 1));
+    runtime.snapshot.tab.id = Some("w1:t2".into());
+    runtime.track_visible_tab_attachments();
+    let _ = terminals.take();
+
+    // Revisit the failed pane's tab: neither sync_terminal_intents nor
+    // request_terminal_control may send Attach.
+    runtime.snapshot.tab.id = Some("w1:t1".into());
+    runtime.track_visible_tab_attachments();
+    assert!(!runtime.request_terminal_control("w1:p1"));
+    assert!(
+        terminals.attaches().is_empty(),
+        "revisiting a failed pane must send no Attach"
+    );
+
+    // Connected device's failed pane is also never attached during
+    // reconcile_remote_terminal_panes, while a healthy peer attaches normally.
+    let remote_failed = "remote:mini:pane:w9:p1";
+    let remote_ok = "remote:mini:pane:w9:p2";
+    let mut rf_pane = pane(remote_failed, "/tmp/hide-remote");
+    rf_pane.failed_terminal_id = Some("terminal-remote-p1".into());
+    let mut remote_ck = checkout(
+        "remote:mini:workspace:w9",
+        "remote:mini:checkout:w9",
+        "/tmp/hide-remote",
+        Some(rf_pane),
+    );
+    remote_ck.tabs[0]
+        .panes
+        .push(pane(remote_ok, "/tmp/hide-remote"));
+    runtime.snapshot.status.remote.push(RemoteStatusSnapshot {
+        target_id: "mini".to_owned(),
+        state: "connected".to_owned(),
+        message: None,
+        session: Some(RemoteSessionSnapshot {
+            workspaces: vec![workspace(
+                "remote:mini:workspace:w9",
+                "Remote",
+                "/tmp/hide-remote",
+                vec![remote_ck],
+            )],
+            agents: Vec::new(),
+            active_tab_ids: Default::default(),
+            focused_workspace_id: None,
+            focused_checkout_id: None,
+            focused_tab_id: None,
+            focused_pane_id: None,
+            pane_layouts: Vec::new(),
+            pane_hook_tokens: Default::default(),
+            issue_tokens: Default::default(),
+            issue_links: Default::default(),
+        }),
+        files: RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        unreachable_since_unix_ms: None,
+    });
+    let live: HashSet<String> = [remote_failed.to_owned(), remote_ok.to_owned()]
+        .into_iter()
+        .collect();
+    let active: HashSet<String> = live.clone();
+    runtime.reconcile_remote_terminal_panes("mini", &live, &active);
+    let attaches = terminals.attaches();
+    assert_eq!(
+        attaches,
+        vec![(remote_ok.to_owned(), false)],
+        "only the healthy remote pane may attach"
+    );
+}
+
+/// ReconnectPane on a failed restored pane routes through Engine::retry_failed_pane
+/// (for both a local pane and a connected device's pane), deduplicates while in
+/// flight, and attaches manually once the retry succeeds.
+#[test]
+fn reconnect_pane_on_failed_pane_retries_engine_and_attaches_for_local_and_remote_panes() {
+    use crate::engine::fake::{FakeEngine, reply};
+    use std::sync::mpsc::channel;
+
+    let (gate_tx, gate_rx) = channel::<()>();
+    let gate_rx = Arc::new(Mutex::new(gate_rx));
+    let local_fake = {
+        let gate_rx = Arc::clone(&gate_rx);
+        FakeEngine::start(move |method, params| match method {
+            "retry_failed_pane" => {
+                assert_eq!(params["pane"], "w1:p1");
+                let _ = gate_rx.lock().unwrap().recv();
+                reply(())
+            }
+            other => panic!("unexpected local engine call: {other}"),
+        })
+    };
+    let remote_fake = FakeEngine::start(|method, params| match method {
+        "retry_failed_pane" => {
+            assert_eq!(params["pane"], "w9:p1");
+            reply(())
+        }
+        other => panic!("unexpected remote engine call: {other}"),
+    });
+
+    let shared = SharedRuntime::new(runtime());
+    let terminals = {
+        let mut rt = shared.lock().unwrap();
+        let terminals = record_terminals(&mut rt);
+        rt.install_worker_context(shared.weak(), crate::handle::ChangeNotifier::noop());
+        rt.live = Some(live::LiveContext {
+            runtime: shared.weak(),
+            ..local_fake.live()
+        });
+        rt.install_remote_control(RemoteControlContext::new(
+            "mini",
+            remote_fake.engine(),
+            shared.weak(),
+            crate::handle::ChangeNotifier::noop(),
+        ));
+
+        let mut local_failed = pane("w1:p1", "/tmp/hide-retry-local");
+        local_failed.failed_terminal_id = Some("terminal-local".into());
+        rt.snapshot.navigator.workspaces = vec![workspace(
+            "w1",
+            "Local",
+            "/tmp/hide-retry-local",
+            vec![checkout(
+                "w1",
+                "ck1",
+                "/tmp/hide-retry-local",
+                Some(local_failed),
+            )],
+        )];
+
+        let remote_id = "remote:mini:pane:w9:p1";
+        let mut remote_failed = pane(remote_id, "/tmp/hide-retry-remote");
+        remote_failed.failed_terminal_id = Some("terminal-remote".into());
+        rt.snapshot.status.remote.push(RemoteStatusSnapshot {
+            target_id: "mini".to_owned(),
+            state: "connected".to_owned(),
+            message: None,
+            session: Some(RemoteSessionSnapshot {
+                workspaces: vec![workspace(
+                    "remote:mini:workspace:w9",
+                    "Remote",
+                    "/tmp/hide-retry-remote",
+                    vec![checkout(
+                        "remote:mini:workspace:w9",
+                        "remote:mini:checkout:w9",
+                        "/tmp/hide-retry-remote",
+                        Some(remote_failed),
+                    )],
+                )],
+                agents: Vec::new(),
+                active_tab_ids: Default::default(),
+                focused_workspace_id: None,
+                focused_checkout_id: None,
+                focused_tab_id: None,
+                focused_pane_id: None,
+                pane_layouts: Vec::new(),
+                pane_hook_tokens: Default::default(),
+                issue_tokens: Default::default(),
+                issue_links: Default::default(),
+            }),
+            files: RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            unreachable_since_unix_ms: None,
+        });
+        terminals
+    };
+
+    let reconnect = |pane_id: &str| {
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "reconnect_pane",
+            "payload": { "pane_id": pane_id }
+        }))
+        .unwrap()
+    };
+
+    // Local failed pane: first click starts retry (setting snapshot retrying=true),
+    // second click while in-flight is deduplicated.
+    assert!(shared.lock().unwrap().dispatch_json(&reconnect("w1:p1")));
+    {
+        let rt = shared.lock().unwrap();
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .expect("terminal pane snapshot created on retry");
+        assert!(snap.retrying, "retrying must be true while retry runs");
+        assert_eq!(snap.retry_error, None);
+    }
+    assert!(
+        !shared.lock().unwrap().dispatch_json(&reconnect("w1:p1")),
+        "duplicate click while retry is in flight must be ignored"
+    );
+    assert!(
+        terminals.attaches().is_empty(),
+        "must not attach before engine retry completes"
+    );
+    gate_tx.send(()).unwrap();
+    wait(&shared, "local pane retry completion", |rt| {
+        !rt.failed_pane_retries.contains("w1:p1")
+    });
+    {
+        let rt = shared.lock().unwrap();
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .unwrap();
+        assert!(!snap.retrying);
+        assert_eq!(snap.retry_error, None);
+    }
+    assert_eq!(terminals.attaches(), vec![("w1:p1".to_owned(), true)]);
+    assert_eq!(local_fake.calls().len(), 1);
+
+    // Failed retry stores a pane-local retry_error on TerminalPaneSnapshot
+    // without setting a global status.last_error.
+    {
+        let mut rt = shared.lock().unwrap();
+        rt.snapshot.status.last_error = None;
+        rt.ingest_failed_pane_retry(
+            "w1:p1",
+            Err(crate::engine::EngineError::Refused {
+                code: "holder_start_failed".to_owned(),
+                message: "folder missing".to_owned(),
+            }),
+        );
+        let snap = rt
+            .snapshot
+            .terminal
+            .panes
+            .iter()
+            .find(|p| p.pane_id == "w1:p1")
+            .unwrap();
+        assert!(!snap.retrying);
+        assert!(
+            snap.retry_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("folder missing")),
+            "retry_error must carry the pane-local failure reason: {:?}",
+            snap.retry_error
+        );
+        assert!(
+            rt.snapshot.status.last_error.is_none(),
+            "failed retry must not pollute global status.last_error"
+        );
+    }
+
+    // Connected device failed pane: routes to device engine with un-scoped pane id and attaches.
+    let remote_id = "remote:mini:pane:w9:p1";
+    assert!(shared.lock().unwrap().dispatch_json(&reconnect(remote_id)));
+    wait(&shared, "remote pane retry completion", |rt| {
+        !rt.failed_pane_retries.contains(remote_id)
+    });
+    assert_eq!(terminals.attaches(), vec![(remote_id.to_owned(), true)]);
+    assert_eq!(remote_fake.calls().len(), 1);
+}
+
+/// A phone shows only what happened to the pane it has open, so the failure
+/// names its pane.
+#[test]
+fn a_nodes_terminal_failure_names_its_pane() {
+    let mut runtime = runtime();
+    runtime.ingest_terminal_reports(vec![TerminalReport::Error {
+        pane: "remote:mini:pane:w1:p1".to_owned(),
+        kind: "terminal.input_unconfirmed".to_owned(),
+        message: "fixture".to_owned(),
+    }]);
+    let error = serde_json::to_value(&runtime.snapshot.status.last_error).unwrap();
+    assert_eq!(error["kind"], "terminal.input_unconfirmed");
+    assert_eq!(error["pane_id"], "remote:mini:pane:w1:p1");
 }

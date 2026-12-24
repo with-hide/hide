@@ -6,6 +6,7 @@
 // (a tab of this desk, the session in use staying; operator decision 2026-12-15), a mission its chip's, a pull request its PR mark's. The same column holds the front checkout's file tree while it is
 // on (operator decision 2026-12-12, mission-152): the head's folder, the rail's folder, the folded rail's folder and
 // ⇧⌘E turn it on and off together (`toggleExplorer`), and with nothing open yet its desk shows where a file opens.
+// Beside the folder the head's fold puts the column away, to its rail, whatever it holds (operator, 2026-12-19).
 
 import { FolderOpenIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
@@ -15,7 +16,7 @@ import { taskListWord } from "./agentRow";
 import { findArea } from "./areaLayout";
 import { FilesButton } from "./components/desk/desk-session";
 import { DeskListColumn } from "./components/desk/list-column";
-import { ListHead } from "./components/desk/list-head";
+import { ListFoldButton, ListHead } from "./components/desk/list-head";
 import { ThreadList, type ListActions, type ListViews } from "./components/desk/thread-list";
 import { SessionMark, ThreadListRail } from "./components/desk/thread-list-rail";
 import { Hint } from "./components/ui/tooltip";
@@ -89,7 +90,7 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
         <DeskListColumn tool="explorer" lane={lane} rail={null} onChange={actions.deskListColumn}>
           {/* The tree keeps the keyboard as a lane's tool did (`viewFocus.ts`): a View's chords do not reach past it. */}
           <div className="contents" data-lane="tree">
-            <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name={place?.project ?? t("desk.room.files")} label={place ? `${place.project} · ${place.branch} · ${place.root}` : t("desk.room.files")} files={files} data-pane-list-head="tree" />
+            <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name={place?.project ?? t("desk.room.files")} label={place ? `${place.project} · ${place.branch} · ${place.root}` : t("desk.room.files")} files={files} fold={<ListFoldButton folded={false} onClick={() => actions.foldTree()} />} data-pane-list-head="tree" />
             <ExplorerTree actions={actions} opened={opened} />
           </div>
         </DeskListColumn>
@@ -99,13 +100,13 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
           lane={lane}
           rail={
             <>
-              <ListHead compact name={list.name} label={list.name} files={files} data-pane-list-head={list.pane} data-pane-list-head-compact="true" />
+              <ListHead compact name={list.name} label={list.name} files={files} fold={<ListFoldButton folded onClick={() => actions.deskListColumn({ list_folded: false })} />} data-pane-list-head={list.pane} data-pane-list-head-compact="true" />
               <ThreadListRail model={list.model} views={views} picked={picked} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} label={t("panes.lane.opened")} />
             </>
           }
           onChange={actions.deskListColumn}
         >
-          <ListHead mark={<SessionMark agent={list.agent} />} name={list.name} label={list.name} files={files} data-pane-list-head={list.pane} />
+          <ListHead mark={<SessionMark agent={list.agent} />} name={list.name} label={list.name} files={files} fold={<ListFoldButton folded={false} onClick={() => actions.deskListColumn({ list_folded: true })} />} data-pane-list-head={list.pane} />
           <ThreadList model={list.model} views={views} picked={picked} actions={listActions} label={t("panes.lane.opened")} />
         </DeskListColumn>
       ) : null}

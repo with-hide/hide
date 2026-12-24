@@ -30,11 +30,11 @@ const PROJECT = { agent_scope: emptyScope(),
 const CHECKOUT = { id: "main", label: "main", branch: "main", tabs: [] } as unknown as Checkout;
 
 function task(number: number): Task {
-  return { key: `github:acme/project#${number}`, source: "github", id: `#${number}`, url: `https://github.com/acme/project/issues/${number}`, title: `Task ${number}`, open: true };
+  return { key: `github:acme/project#${number}`, source: "github", id: `#${number}`, url: `https://github.com/acme/project/issues/${number}`, title: `Task ${number}`, open: true, updated_at_unix_ms: null, created_at_unix_ms: null, closed_at_unix_ms: null, blocked_by: [], sub_issues: null, author: null, assignees: [] };
 }
 
 function block(verb: RequestVerb, extra: Partial<AgentRequest> = {}): AgentRequest {
-  return { verb, verb_since_unix_ms: NOW, request: null, later_by: null, pull_requests: [], ...extra };
+  return { verb, verb_since_unix_ms: NOW, request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [], ...extra };
 }
 
 function agent(pane: string, verb: RequestVerb | null, extra: Partial<AgentRow> = {}): AgentRow {
@@ -60,7 +60,7 @@ function lens(row: AgentRow, task: Task | null = null): LensAgent {
 }
 
 function pull(number: number, extra: Partial<AgentPullRequest> = {}): AgentPullRequest {
-  return { number, title: `PR ${number}`, url: `https://github.com/acme/project/pull/${number}`, badge: "open", checks: "passing", head_branch: `b${number}`, closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null, ...extra };
+  return { number, title: `PR ${number}`, url: `https://github.com/acme/project/pull/${number}`, badge: "open", checks: "passing", head_branch: `b${number}`, closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null, review: null, ...extra };
 }
 
 describe("the request line (D-42, B52)", () => {

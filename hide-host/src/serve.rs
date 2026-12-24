@@ -8,7 +8,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use serde_json::Value;
 
@@ -408,9 +408,9 @@ fn serve_in(
                     let staging = &staging;
                     scope.spawn(move || {
                 loop {
-                    let request = match receiver.lock().map(|receiver| receiver.recv()) {
-                        Ok(Ok(request)) => request,
-                        _ => return,
+                    let next = receiver.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Ok(request) = next else {
+                        return;
                     };
                     let id = request.id;
                     let outcome = match request.call {
@@ -870,17 +870,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn write_line(output: &Mutex<impl Write>, line: &impl serde::Serialize) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(line).map_err(io::Error::other)?;
     bytes.push(b'\n');
-    let mut output = output
-        .lock()
-        .map_err(|_| io::Error::other("helper output lock poisoned"))?;
+    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
     output.write_all(&bytes)?;
     output.flush()
 }
 
 fn write_raw(output: &Mutex<impl Write>, line: &[u8]) -> io::Result<()> {
-    let mut output = output
-        .lock()
-        .map_err(|_| io::Error::other("helper output lock poisoned"))?;
+    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
     output.write_all(line)?;
     output.flush()
 }
@@ -1424,13 +1420,18 @@ pub fn handle_with_progress(
             base_override,
             remote_default,
             reuse_unchanged,
+            remeasure,
         } => to_value(worktrees::read(
             &absolute(&path)?,
             &bases,
             base_override.as_deref(),
             remote_default.as_deref(),
             &env.worktrees,
-            reuse_unchanged,
+            if reuse_unchanged {
+                worktrees::Remeasure::Moved { named: &remeasure }
+            } else {
+                worktrees::Remeasure::Every
+            },
         )),
         Call::BranchCheck { path, branch } => {
             worktrees::check_new_branch(&absolute(&path)?, &branch)?;
@@ -2965,7 +2966,7 @@ mod tests {
         fn recovered(&self, _: Duration) -> Result<HolderRecovery, HolderError> {
             Ok(HolderRecovery::default())
         }
-        fn terminate(&self, _: &str) -> Result<(), HolderError> {
+        fn terminate(&self, _: &str) -> Result<Option<u64>, HolderError> {
             unreachable!()
         }
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
