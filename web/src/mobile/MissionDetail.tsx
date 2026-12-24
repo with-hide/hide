@@ -130,7 +130,7 @@ function ConductorButton({ name, onOpen }: { name: string; onOpen: () => void })
   const { t } = useInterfaceTranslation();
   return (
     <Button variant="text" size="inline" className="min-h-(--size-touch-target)" aria-label={`${t("mobile.mission.chat")} · ${name}`} onClick={onOpen} data-phone-mission-chat="true">
-      <span className="flex h-(--size-control) items-center gap-xxs rounded-full bg-secondary pr-sm pl-md text-body">
+      <span className="flex h-(--size-control) items-center gap-xxs rounded-full bg-secondary pr-xs pl-sm text-caption">
         {t("mobile.mission.chat")}
         <ChevronRightIcon aria-hidden="true" />
       </span>

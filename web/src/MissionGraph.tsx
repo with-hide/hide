@@ -7,7 +7,7 @@ import type { Mission, MissionMapFlow, MissionNode, MissionNodeBrief } from "./s
 
 const REPORT = "#report";
 const NO_DEFECTS: GraphEdge[] = [];
-/** The small cards the narrowest phone shows beside each other. */
+/** The small cards a phone shows beside each other. */
 const PHONE_ACROSS = 3;
 
 // The desktop and phone share the nodes, dependency layout and edge styling; the report sink is the desktop's.

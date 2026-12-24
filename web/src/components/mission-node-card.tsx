@@ -92,7 +92,7 @@ export function MissionNodeCard({ node, accessory, tab, remote = false, ...card 
       size={size} node={node} look={look} yours={yours} pace={pace} failed={failed}
       mark={waits ? <WaitStateMark state={waits.state} label={word} /> : undefined}
       title={(
-        <span className={cn("min-w-0 flex-1 text-body font-semibold", size === "phone" ? "line-clamp-2 break-keep" : "truncate", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">
+        <span className={cn("min-w-0 flex-1 font-semibold", size === "phone" ? "line-clamp-2 text-micro break-keep" : "truncate text-body", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">
           {node.title}
         </span>
       )}
@@ -108,7 +108,7 @@ export function MissionNodeCard({ node, accessory, tab, remote = false, ...card 
 
 /**
  * The small card's rows under its title: the one state that asks for a look, in its colour, and at the card's foot its worker's mark, its
- * pull request and `✓` once it is done. Work in progress, planned work and work left out are the card's border's to say, as on the desktop.
+ * pull request and `✓` once it is done, all in the smallest text, which the phone draws at 13.75 px. Work in progress, planned work and work left out are the card's border's to say, as on the desktop.
  */
 function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, waits, branch, agent } }: { facts: SmallCardFacts }) {
   const { t } = useInterfaceTranslation();
@@ -120,9 +120,9 @@ function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, wa
   const done = look === "done" && !state;
   return (
     <>
-      {state ? <span className={cn("min-w-0 truncate text-caption font-semibold", state.tone)} data-node-state="true">{state.text}</span> : null}
+      {state ? <span className={cn("min-w-0 truncate text-micro font-semibold", state.tone)} data-node-state="true">{state.text}</span> : null}
       {agent || branch?.pr || done ? (
-        <span className="mt-auto flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-node-foot="true">
+        <span className="mt-auto flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-node-foot="true">
           {agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={agent} /></span> : null}
           {branch?.pr && branch.repo ? <span className="min-w-0 truncate" data-line-repo="true">{branch.repo}</span> : null}
           {branch?.pr ? <span className="shrink-0" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
