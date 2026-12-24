@@ -43,8 +43,8 @@ export function ScreenHead({ title, action, retrying, ...data }: { title: ReactN
   const { ref, scrolled } = useScrolled();
   return (
     <header ref={ref} className="phone-bar phone-safe-top sticky -top-sm z-10 min-w-0 shrink-0 px-xl" data-scrolled={scrolled} {...data}>
-      <div className="flex min-h-(--size-touch-target) min-w-0 items-center gap-md pt-md pb-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-sm">
+      <div className="flex min-w-0 items-center gap-md pt-md pb-xs">
+        <div className="flex min-h-(--size-touch-target) min-w-0 flex-1 items-center gap-sm">
           <h1 className="phone-bar-title min-w-0 break-keep text-headline font-semibold text-foreground">{title}</h1>
           <LinkDot on={retrying} />
         </div>
@@ -60,10 +60,10 @@ export function ScreenHead({ title, action, retrying, ...data }: { title: ReactN
  * the row's right, over the numbers and times its rows end with. `fold` is a section the person folds and unfolds from its head,
  * where the press stays in place however long the section is; `action` is a press that leaves the section otherwise, such as 끝남's 모두 ›.
  */
-export function SectionHead({ title, count, warning = false, end = false, fold, action }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string }; action?: { label: string; onPress: () => void; tag: string } }) {
+export function SectionHead({ title, count, warning = false, end = false, fold, action, ...data }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string }; action?: { label: string; onPress: () => void; tag: string } } & DataProps) {
   const { t } = useInterfaceTranslation();
   return (
-    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", (fold || action) && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")} data-phone-section-head="">
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", (fold || action) && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")} data-phone-section-head="" {...data}>
       <span>{title}</span>
       {count === null ? null : <span className="font-mono" data-phone-group-count={count}>{count}</span>}
       {fold ? (

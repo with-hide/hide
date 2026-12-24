@@ -152,7 +152,7 @@ test("QR clears its secret, pairs over Noise and uses the shared conversation, t
 test("host picker reports counts, reconnects without repeating a reply and routes a push link to its agent", async ({ page, relay }) => {
   await pair(page, relay);
   await page.getByRole("button", { name: relay.pairing.name, exact: true }).click();
-  await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-phone-counts="1:2"]')).toBeVisible();
   await expect(page.getByRole("button", { name: "Add device" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator('[data-phone-agent="test-device|pane-one"]').click();
@@ -235,10 +235,10 @@ for (const surface of ["root", "picker"]) {
         await page.getByRole("button", { name: second.pairing.name, exact: true }).click();
       }
       await expect.poll(() => relay.plaintext.length).toBeGreaterThan(0);
-      await expect(page.getByText(`Phone app ${PHONE_PROTOCOL} · Device 9`, { exact: true })).toBeVisible();
+      await expect(page.getByText(`Phone app ${PHONE_PROTOCOL} · Computer 9`, { exact: true })).toBeVisible();
       expect(relay.wire.binaryFrames).toBe(0);
       expect(relay.received).toEqual([]);
-      await page.getByRole("button", { name: new RegExp(`Phone app ${PHONE_PROTOCOL} · Device 9`) }).click();
+      await page.getByRole("button", { name: new RegExp(`Phone app ${PHONE_PROTOCOL} · Computer 9`) }).click();
       await expect(page.getByRole("heading", { name: "Update Hide on this computer" })).toBeVisible();
       expect(relay.wire.binaryFrames).toBe(0);
       expect(relay.received).toEqual([]);
@@ -252,7 +252,7 @@ test("unsupported device shows both protocol versions and lets the user choose a
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Update Hide on this computer" })).toBeVisible();
   await expect(page.getByText("Phone app", { exact: true })).toBeVisible();
-  await expect(page.getByText("Device", { exact: true })).toBeVisible();
+  await expect(page.getByText("Computer", { exact: true })).toBeVisible();
   await expect(page.getByText("9", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Choose another computer" }).click();
   await expect(page.getByRole("heading", { name: "Connect your computer" })).toBeVisible();
@@ -277,7 +277,7 @@ test("one saved device opens at launch, and Choose another computer keeps the li
   await expect(page.getByRole("heading", { name: "Update Hide on this computer" })).toBeVisible();
   await page.getByRole("button", { name: "Choose another computer" }).click();
   await expect(page).toHaveURL(relay.origin + "/?list=1");
-  await expect(page.getByRole("heading", { name: "Devices" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Computers", exact: true })).toBeVisible();
   await expect(page.locator("[data-phone-host]")).toContainText(relay.pairing.name);
   await expect(page.locator("[data-phone-add]")).toBeVisible();
   await expect(page.locator("[data-phone-demo-entry]")).toBeVisible();
@@ -368,7 +368,7 @@ test("the device list marks a device that refuses its status check as disconnect
     // live device to its counts and never dials the revoked one.
     relay.plaintext.length = 0;
     await page.goto(relay.origin + "/?list=1");
-    await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-phone-counts="1:2"]')).toBeVisible();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toBeVisible();
     expect(relay.plaintext).toEqual([]);
   } finally { await page.goto("about:blank"); await second.stop(); }
@@ -826,8 +826,8 @@ test("one browser keeps two devices and switches its live list through the heade
     await expect(page).toHaveURL(new RegExp(second.pairing.room));
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     await page.getByRole("button", { name: second.pairing.name, exact: true }).click();
-    await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toHaveCount(2);
-    await page.getByRole("button", { name: /Needs you 1 · Working 2/ }).first().click();
+    await expect(page.locator('[data-phone-counts="1:2"]')).toHaveCount(2);
+    await page.locator("[data-phone-device-sheet] [data-phone-host]").first().click();
     await expect(page).toHaveURL(new RegExp(`/p/${PHONE_PROTOCOL}/\\?host=${relay.pairing.room}`));
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
   } finally { await page.goto("about:blank"); await second.stop(); }

@@ -256,7 +256,7 @@ describe("the device sheet", () => {
       expect(mini.textContent).toContain("Mac mini");
       expect(mini.querySelector("[data-phone-device-link]")?.textContent).toBe("SSH");
       expect(mini.querySelector("[data-phone-counts]")?.getAttribute("data-phone-counts")).toBe("1:3");
-      expect(mini.querySelector("[data-phone-counts]")?.textContent).toBe("Needs You 1Working 3");
+      expect(mini.querySelector("[data-phone-counts]")?.textContent).toBe("Needs You 1 · Working 3");
       // Nothing waits and nothing works there: no number is drawn.
       expect(reached.querySelector('[data-phone-device-row="ubuntu"] [data-phone-counts]')?.textContent).toBe("");
       expect(reached.querySelector('[data-phone-device-row="ubuntu"] [data-phone-device-link]')?.textContent).toBe("WSL");

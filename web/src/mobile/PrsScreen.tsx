@@ -8,6 +8,7 @@
 // desktop's own rules; this draws them.
 
 import { pullLabel, pullWords } from "../codeHost";
+import { ListMotion, motionKey } from "../components/list-motion";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -54,7 +55,7 @@ export function PrsScreen() {
         ) : count === 0 ? (
           <p className="px-xl py-xxl text-center text-title text-muted-foreground" data-phone-prs-state="empty">{t("mobile.prs.empty")}</p>
         ) : (
-          groups.map(({ group, entries }) => <Group key={group} group={group} entries={entries} showProject={prs.projects.length > 1} />)
+          <ListMotion root={screen}>{groups.map(({ group, entries }) => <Group key={group} group={group} entries={entries} showProject={prs.projects.length > 1} />)}</ListMotion>
         )}
         {prs && prs.omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-prs-omitted={prs.omitted}>{t("mobile.prs.omitted", { count: prs.omitted })}</p>
@@ -73,10 +74,10 @@ function Group({ group, entries, showProject }: { group: PrGroup; entries: PrEnt
   const { t } = useInterfaceTranslation();
   return (
     <section className="px-xl pt-lg" aria-label={`${t(`mobile.prs.group.${group}`)} ${entries.length}`} data-phone-pr-group={group} data-phone-pr-group-count={entries.length}>
-      <SectionHead title={t(`mobile.prs.group.${group}`)} count={entries.length} warning={group === "ready"} />
+      <SectionHead title={t(`mobile.prs.group.${group}`)} count={entries.length} warning={group === "ready"} data-motion-key={motionKey("head", group)} />
       <ul>
         {entries.map((entry) => (
-          <li key={entry.pr.key}>
+          <li key={entry.pr.key} data-motion-key={motionKey("pr", entry.pr.key)}>
             <Row entry={entry} showProject={showProject} />
           </li>
         ))}

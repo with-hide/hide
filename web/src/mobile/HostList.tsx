@@ -90,7 +90,7 @@ export function HostList({ t, active, presence: known, all, machines = [], activ
       const up = state?.online === true || (state?.away === "retrying" && state.gathered !== undefined);
       const viewing = host.room === activeRoom && !all?.chosen;
       // A computer whose phone protocol differs says both versions in its state's place, in the colour that asks for its update.
-      const said = state?.protocolMismatch !== undefined ? <span className="text-warning"><span className="sr-only">{t("mobile.relay.updateTitle")} · </span>{t("mobile.relay.versions", { app: PHONE_PROTOCOL, device: state.protocolMismatch })}</span>
+      const said = state?.protocolMismatch !== undefined ? <span className="text-warning"><span className="sr-only">{t("mobile.relay.updateTitle")} · </span><span>{t("mobile.relay.versions", { app: PHONE_PROTOCOL, device: state.protocolMismatch })}</span></span>
         : up ? state?.needs === undefined ? t("mobile.relay.connecting") : <Counts t={t} needs={state.needs} working={state.working ?? 0} />
         : seen ? t("mobile.relay.lastSeen", { time: new Date(seen).toLocaleString([], { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }) }) : t("mobile.relay.neverSeen");
       return <div key={host.room} className="flex min-w-0 flex-col">
@@ -144,6 +144,7 @@ function DeviceLine({ name, mark, state }: { name: string; mark?: ReactNode; sta
 function Counts({ t, needs, working }: { t: TFunction; needs: number; working: number }) {
   return <span className="flex items-center gap-sm" data-phone-counts={`${needs}:${working}`}>
     {needs > 0 ? <span className="text-warning">{t("taskLens.group.needs_you")} {needs}</span> : null}
+    {needs > 0 && working > 0 ? <span className="sr-only"> · </span> : null}
     {working > 0 ? <span>{t("taskLens.group.working")} {working}</span> : null}
   </span>;
 }

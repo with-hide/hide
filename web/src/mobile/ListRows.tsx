@@ -50,9 +50,8 @@ export function GroupHead({ group, count, holds }: { group: GroupId; count: numb
   const { t } = useInterfaceTranslation();
   const open = useRestFold((s) => s.open);
   return (
-    <div data-motion-key={motionKey("head", group)} data-motion-holds={group === "seen" && !open ? holds.join(" ") : undefined}>
-      <SectionHead title={t(GROUP_TITLE[group])} count={count} warning={group === "needs_you"} fold={group === "seen" ? { open, onToggle: toggleRestFold, tag: "resting" } : undefined} />
-    </div>
+    <SectionHead title={t(GROUP_TITLE[group])} count={count} warning={group === "needs_you"} fold={group === "seen" ? { open, onToggle: toggleRestFold, tag: "resting" } : undefined}
+      data-motion-key={motionKey("head", group)} data-motion-holds={group === "seen" && !open ? holds.join(" ") : undefined} />
   );
 }
 

@@ -9,7 +9,7 @@
 import { CheckIcon, XIcon } from "lucide-react";
 import { ProgressCells } from "../components/mission-tone";
 import { KindIcon } from "../components/kind-mark";
-import { motionKey } from "../components/list-motion";
+import { ListMotion, motionKey } from "../components/list-motion";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { useElapsed } from "../components/elapsed";
@@ -53,7 +53,7 @@ export function MissionsScreen() {
             <p className="text-body text-subtle-foreground">{t("mobile.missions.start")}</p>
           </div>
         ) : (
-          groupMissions(entries ?? []).map(({ group, entries: rows }) => <Group key={group} group={group} entries={rows} />)
+          <ListMotion root={screen}>{groupMissions(entries ?? []).map(({ group, entries: rows }) => <Group key={group} group={group} entries={rows} />)}</ListMotion>
         )}
         {!failed && omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-missions-omitted={omitted}>{t("mobile.missions.omitted", { count: omitted })}</p>
@@ -72,10 +72,10 @@ function Group({ group, entries }: { group: MissionGroup; entries: MissionEntry<
   const shown = closed && !all ? entries.slice(0, CLOSED_SHOWN) : entries;
   return (
     <section className="px-xl pt-lg" aria-label={`${t(`missionScreen.group.${group}`)} ${entries.length}`} data-phone-mission-group={group} data-phone-mission-group-count={entries.length}>
-      <SectionHead title={t(`missionScreen.group.${group}`)} count={entries.length} warning={group === "turn"} action={closed && !all && entries.length > CLOSED_SHOWN ? { label: t("missionScreen.all"), onPress: () => setMissionFold("closed", true), tag: "closed" } : undefined} />
+      <SectionHead title={t(`missionScreen.group.${group}`)} count={entries.length} warning={group === "turn"} action={closed && !all && entries.length > CLOSED_SHOWN ? { label: t("missionScreen.all"), onPress: () => setMissionFold("closed", true), tag: "closed" } : undefined} data-motion-key={motionKey("head", group)} />
       <ul>
         {shown.map((entry) => (
-          <li key={entry.mission.id}>{closed ? <ClosedRow mission={entry.mission} /> : <OpenRow entry={entry} />}</li>
+          <li key={entry.mission.id} data-motion-key={motionKey("mission", "", entry.mission.id)}>{closed ? <ClosedRow mission={entry.mission} /> : <OpenRow entry={entry} />}</li>
         ))}
       </ul>
     </section>
