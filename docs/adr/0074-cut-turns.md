@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
-- Code: `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/automation_threads.rs`
+- Code: `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/automation_threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/handle.rs`
 
 ## Context
 
@@ -31,8 +31,15 @@ A start leaves a mark whose turn goes on in a room it took over, and settles eve
 | neither | it was cut: the mark stays, with when it was found (`cut`) |
 
 A message that left the line in the body while the index still counts it waiting, or never heard of it, is cut too, since no agent has it.
-The second is a kill between the two files; the main conversation and a thread with work are asked about it at the start, and one at rest once its words are read, so the same press sent again finds its question.
+The second is a kill between the two files before Hide answered the message; the main conversation and a thread with work are asked about it at the start, and one at rest once its words are read, so the same press sent again finds its question.
 The waiting cards of a process that is gone close at the same start.
+
+### A message Hide took
+
+A message is answered as taken, to a window, a phone and an outside connection alike, only once its thread and the index written after it are on disk (`Threads::unsaved`), waited for off the runtime's lock (`DeskThreadAnswer::settle`).
+So a Hide killed right after that answer starts with the message, which goes or is asked about as above.
+The wait is some tens of milliseconds, so the desktop's boxes let go of the words as the send is pressed, or keys typed meanwhile would send them a second time.
+One whose write fails or takes past ten seconds is answered as taken all the same and told to the log (`desk.thread_call_unsaved`): it stands in its thread, where a turn that could not be written ends as failed, so a refusal would have the person send it twice.
 
 ### The question
 

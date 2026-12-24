@@ -181,7 +181,11 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
     const current = !stray && readBox(element) === draft.text && shownTokens(element).join("\n") === tokens.join("\n") && (draft.text !== "" || element.childNodes.length === 0);
     if (!current) {
       const focused = document.activeElement === element;
-      const caret = pending.current ?? (focused ? selectionIn(element)?.end ?? draft.text.length : null);
+      // Words put before the box's own (given back by a refused send or a stop) leave the caret where it was in those.
+      const before = readBox(element);
+      const pushed = draft.text.endsWith(before) ? draft.text.length - before.length : 0;
+      const held = selectionIn(element)?.end;
+      const caret = pending.current ?? (focused ? (held === undefined ? draft.text.length : held + pushed) : null);
       element.replaceChildren();
       let at = 0;
       for (const chip of keyed) {
