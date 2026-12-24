@@ -36,7 +36,7 @@ use crate::program::{ItemRun, Program};
 use crate::text_cli::{json_from_text, system_with_schema};
 use crate::{
     AiBackend, AiError, AiLogSink, AiRequest, AiResponse, AiUsage, AnswerMode, Availability,
-    CancelToken, ModelCatalog, ModelTokens, ProviderId,
+    CancelToken, Model, ModelCatalog, ModelTokens, ProviderId,
 };
 
 /// The user's decision for background features.
@@ -594,17 +594,30 @@ impl AiBackend for CodexAppServerBackend {
                         .iter()
                         .find(|model| model.get("isDefault") == Some(&Value::Bool(true)))
                         .and_then(id);
-                    // A session with no model named runs the one the account's
-                    // `config.toml` names, which this private home does not
-                    // carry, else the one Codex recommends. A configuration
-                    // that cannot be read may name another, so the list has
-                    // no default then.
+                    // A session with no model or effort named runs what the
+                    // account's `config.toml` names, which this private home
+                    // does not carry, else the model Codex recommends and
+                    // that model's own effort. A configuration that cannot
+                    // be read may name others, so the list has no default
+                    // then, of either.
                     let run = &self.config.run;
-                    let default = codex_home::configured_model(&|name| run.variable(name))
-                        .ok()
-                        .and_then(|configured| configured.or(recommended));
-                    ModelCatalog::plain(offered.iter().filter_map(id))
-                        .with_default(default.as_deref())
+                    let configured = codex_home::configured(&|name| run.variable(name)).ok();
+                    let effort = |model: &Value| {
+                        let own = model.get("defaultReasoningEffort").and_then(Value::as_str);
+                        let configured = configured.as_ref()?;
+                        configured.effort.as_deref().or(own).map(str::to_owned)
+                    };
+                    let default = configured
+                        .as_ref()
+                        .and_then(|configured| configured.model.clone().or(recommended));
+                    let listed = offered.iter().filter_map(|model| {
+                        Some(Model {
+                            effort: effort(model),
+                            efforts: efforts_taken(model),
+                            ..Model::plain(id(model)?)
+                        })
+                    });
+                    ModelCatalog::Offered(listed.collect()).with_default(default.as_deref())
                 }
                 // The field is the contract; without it the list is unknown
                 // rather than empty.
@@ -673,6 +686,19 @@ impl Drop for CodexAppServerBackend {
             let _ = handle.join();
         }
     }
+}
+
+/// The efforts a `model/list` entry says its model takes; `None` where it
+/// does not say.
+fn efforts_taken(model: &Value) -> Option<Vec<String>> {
+    let levels = model.get("supportedReasoningEfforts")?.as_array()?;
+    Some(
+        levels
+            .iter()
+            .filter_map(|level| level.get("reasoningEffort")?.as_str())
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// Watches the last-activity clock and ends the app-server once it has been

@@ -16,10 +16,18 @@ function DropdownMenuTrigger(props: ComponentProps<typeof DropdownMenuPrimitive.
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
 }
 
-function DropdownMenuContent({ className, sideOffset = 4, ...props }: ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+/** Leaves the keyboard in the text field it is in, whose on-screen keys would otherwise go down and move the menu as it opens, or as a row is pressed. */
+const keepField = (event: { preventDefault: () => void }) => {
+  if (document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLInputElement) event.preventDefault();
+};
+/** Radix's menu takes the open's focus event but leaves it out of its content's type. */
+const KEEPS_FIELD = { onOpenAutoFocus: keepField, onMouseDown: keepField, onCloseAutoFocus: keepField } as Pick<ComponentProps<typeof DropdownMenuPrimitive.Content>, "onMouseDown" | "onCloseAutoFocus">;
+
+/** `keepsField` is for a menu under a field being written on a phone: the field keeps the keyboard while the menu is open and after. */
+function DropdownMenuContent({ className, sideOffset = 4, keepsField = false, ...props }: ComponentProps<typeof DropdownMenuPrimitive.Content> & { keepsField?: boolean }) {
   return (
     <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content data-slot="dropdown-menu-content" sideOffset={sideOffset} className={cn(menuContent, menuHeight, useFloatingSurface(), className)} {...props} />
+      <DropdownMenuPrimitive.Content data-slot="dropdown-menu-content" sideOffset={sideOffset} className={cn(menuContent, menuHeight, useFloatingSurface(), className)} {...(keepsField ? KEEPS_FIELD : {})} {...props} />
     </DropdownMenuPrimitive.Portal>
   );
 }

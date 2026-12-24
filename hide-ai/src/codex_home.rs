@@ -267,25 +267,47 @@ fn source_codex_dir(variable: Variable<'_>) -> Result<PathBuf, std::io::ErrorKin
         })
 }
 
-/// The model the configuration of the account `variable` names gives a
-/// session started with none: its `config.toml`'s `model`, or the one of the
-/// `profile` it selects. `None` when it names none or there is no file; an
-/// error when the file cannot be read as Codex's.
-pub(crate) fn configured_model(
-    variable: Variable<'_>,
-) -> Result<Option<String>, std::io::ErrorKind> {
+/// What an account's configuration gives a session started with no model or
+/// effort named; each is `None` where it names none.
+#[derive(Default)]
+pub(crate) struct Configured {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// What the `config.toml` of the account `variable` names gives a session
+/// started with none: its `model` and its `model_reasoning_effort`, neither
+/// when there is no file. An error when the file cannot be read as Codex's,
+/// or when the `profile` it selects names either: Codex refuses such a file
+/// (codex-cli 0.179.0, 2026-12-24) or reads it by a version Hide does not
+/// know here, so what a session runs is not known.
+pub(crate) fn configured(variable: Variable<'_>) -> Result<Configured, std::io::ErrorKind> {
     let text = match std::fs::read_to_string(source_codex_dir(variable)?.join("config.toml")) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Configured::default());
+        }
         Err(error) => return Err(error.kind()),
     };
     let config: toml::Table = text.parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
-    let of = |table: &toml::Table| Some(table.get("model")?.as_str()?.to_owned());
+    let of = |table: &toml::Table, key: &str| Some(table.get(key)?.as_str()?.to_owned());
+    let read = |table: &toml::Table| Configured {
+        model: of(table, "model"),
+        effort: of(table, "model_reasoning_effort"),
+    };
     let selected = config
         .get("profile")
         .and_then(toml::Value::as_str)
-        .and_then(|name| config.get("profiles")?.get(name)?.as_table());
-    Ok(selected.and_then(of).or_else(|| of(&config)))
+        .and_then(|name| config.get("profiles")?.get(name)?.as_table())
+        .map(read);
+    match selected {
+        Some(Configured {
+            model: None,
+            effort: None,
+        })
+        | None => Ok(read(&config)),
+        Some(_) => Err(std::io::ErrorKind::InvalidData),
+    }
 }
 
 fn unique_suffix() -> u128 {

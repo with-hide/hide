@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { catalogFor, createCatalogObserver, forgetCatalogs, modelLabel, modelToSend, rememberedSelection, selectKind, takesModel } from "./agentPicker";
+import { catalogFor, createCatalogObserver, defaultEffort, defaultModel, effortsFor, effortToSend, forgetCatalogs, modelLabel, modelToSend, rememberedSelection, selectKind, takesModel } from "./agentPicker";
 import type { AgentStartChoice, BackgroundAi } from "./snapshot";
 
 const START: AgentStartChoice = { kind: "codex", models: { claude: "opus", codex: "gpt-6-astra" } };
@@ -13,27 +13,34 @@ beforeEach(forgetCatalogs);
 
 describe("the remembered selection (B29)", () => {
   it("opens on the last kind and that kind's model", () => {
-    expect(rememberedSelection(START)).toEqual({ kind: "codex", model: "gpt-6-astra" });
+    expect(rememberedSelection(START)).toEqual({ kind: "codex", model: "gpt-6-astra", effort: null });
+  });
+
+  it("opens on the effort chosen for that kind alone", () => {
+    const start = { ...START, efforts: { codex: "high" } };
+    expect(rememberedSelection(start)).toEqual({ kind: "codex", model: "gpt-6-astra", effort: "high" });
+    expect(selectKind("claude", start).effort).toBeNull();
+    expect(selectKind("terminal", start).effort).toBeNull();
   });
 
   it("opens on Claude and the CLI default before anything was chosen", () => {
-    expect(rememberedSelection(undefined)).toEqual({ kind: "claude", model: null });
-    expect(rememberedSelection({ kind: null, models: {} })).toEqual({ kind: "claude", model: null });
+    expect(rememberedSelection(undefined)).toEqual({ kind: "claude", model: null, effort: null });
+    expect(rememberedSelection({ kind: null, models: {} })).toEqual({ kind: "claude", model: null, effort: null });
   });
 
   it("opens a supported kind after Cursor was retired without discarding other remembered models", () => {
-    expect(rememberedSelection({ kind: "cursor", models: { claude: "opus", cursor: "old" } })).toEqual({ kind: "claude", model: "opus" });
+    expect(rememberedSelection({ kind: "cursor", models: { claude: "opus", cursor: "old" } })).toEqual({ kind: "claude", model: "opus", effort: null });
   });
 });
 
 describe("switching the kind (B27)", () => {
   it("takes that kind's remembered model, never the other kind's", () => {
-    expect(selectKind("claude", START)).toEqual({ kind: "claude", model: "opus" });
-    expect(selectKind("codex", { kind: "claude", models: { claude: "opus" } })).toEqual({ kind: "codex", model: null });
+    expect(selectKind("claude", START)).toEqual({ kind: "claude", model: "opus", effort: null });
+    expect(selectKind("codex", { kind: "claude", models: { claude: "opus" } })).toEqual({ kind: "codex", model: null, effort: null });
   });
 
   it("has no model for a terminal", () => {
-    expect(selectKind("terminal", START)).toEqual({ kind: "terminal", model: null });
+    expect(selectKind("terminal", START)).toEqual({ kind: "terminal", model: null, effort: null });
   });
 });
 
@@ -141,6 +148,65 @@ describe("the model a start sends", () => {
     expect(takesModel("aider")).toBe(false);
     expect(modelToSend({ kind: "aider", model: "remembered" })).toBeNull();
     for (const kind of ["claude", "codex", "grok", "pi", "omp", "agy"] as const) expect(takesModel(kind)).toBe(true);
+  });
+});
+
+describe("what a start that names none runs (S2, S3)", () => {
+  const said = provider("claude", {
+    models: ["opus", "sonnet", "haiku"],
+    model_labels: { opus: "Opus 5.6" },
+    cli_default_model: "opus",
+    model_efforts: { opus: { default: "xhigh", takes: ["low", "high", "xhigh", "ultra"] }, sonnet: { default: "high" }, haiku: { takes: [] } },
+  });
+
+  it("names the default model by the list's own name, and the effort of the model chosen", () => {
+    const catalog = catalogFor(ai(said), "claude");
+    expect(defaultModel(catalog)).toBe("Opus 5.6");
+    expect(defaultEffort({ kind: "claude", model: null }, catalog)).toBe("xhigh");
+    expect(defaultEffort({ kind: "claude", model: "sonnet" }, catalog)).toBe("high");
+    // Nothing is guessed for a model the CLI says nothing of, or before it said anything.
+    expect(defaultEffort({ kind: "claude", model: "retired" }, catalog)).toBeNull();
+    expect(defaultModel(catalogFor(ai(provider("claude", { models: ["opus"] })), "claude"))).toBeNull();
+    expect(defaultModel({ state: "loading" })).toBeNull();
+  });
+
+  it("offers the efforts the agent takes at its start, less the ones its model does not", () => {
+    const catalog = catalogFor(ai(said), "claude");
+    expect(effortsFor({ kind: "claude", model: null }, catalog)).toEqual(["low", "high", "xhigh"]);
+    expect(effortsFor({ kind: "claude", model: "sonnet" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(effortsFor({ kind: "claude", model: "haiku" }, catalog)).toEqual([]);
+    for (const kind of ["terminal", "grok", "agy"] as const) expect(effortsFor({ kind, model: null }, null)).toEqual([]);
+  });
+
+  it("sends the effort chosen only while the agent and the model take it", () => {
+    const catalog = catalogFor(ai(said), "claude");
+    expect(effortToSend({ kind: "claude", model: "sonnet", effort: "medium" }, catalog)).toBe("medium");
+    expect(effortToSend({ kind: "claude", model: "opus", effort: "medium" }, catalog)).toBeNull();
+    expect(effortToSend({ kind: "claude", model: null, effort: "ultra" }, catalog)).toBeNull();
+    expect(effortToSend({ kind: "grok", model: null, effort: "high" }, null)).toBeNull();
+    expect(effortToSend({ kind: "claude", model: null, effort: null }, catalog)).toBeNull();
+  });
+
+  it("reads a device's own list, and says no default where that machine's was not read", () => {
+    const there = { ...provider("claude", { models: ["sonnet", "opus"], cli_default_model: "sonnet", model_efforts: { sonnet: { default: "low" } }, profile_models: [{ profile: "p-gw", version: 1, models: ["glm"], cli_default_model: "glm" }] }), device_id: "mini" };
+    const state = ai(said, there);
+    const mini = catalogFor(state, "claude", null, "mini");
+    expect(mini).toMatchObject({ models: ["sonnet", "opus"], runsDefault: "sonnet" });
+    expect(defaultModel(catalogFor(state, "claude", { id: "p-gw", version: 1 }, "mini"))).toBe("glm");
+    // A paired computer's lists are its own: the models are offered by name, with nothing of what runs there.
+    const paired = catalogFor(state, "claude", { id: "p-gw", version: 1 }, "windows");
+    expect(paired).toEqual({ state: "ready", models: ["opus", "sonnet", "haiku"], labels: { opus: "Opus 5.6" } });
+    expect(effortsFor({ kind: "claude", model: null }, paired)).toContain("medium");
+    // The device's list is never kept as this machine's.
+    expect(defaultModel(catalogFor(state, "claude"))).toBe("Opus 5.6");
+  });
+
+  it("says no default of a profile whose own list could not be read", () => {
+    const state = ai({ ...said, profile_models: [{ profile: "p-side", version: 1, models: [] }] } as never);
+    const catalog = catalogFor(state, "claude", { id: "p-side", version: 1 });
+    expect(catalog).toMatchObject({ fromDefault: true, models: ["opus", "sonnet", "haiku"] });
+    expect(defaultModel(catalog)).toBeNull();
+    expect(defaultEffort({ kind: "claude", model: "opus" }, catalog)).toBeNull();
   });
 });
 

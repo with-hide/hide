@@ -30,7 +30,7 @@ export type ResumedSession = { device_id: string; agent: string; session_id: str
 export function resumeRequest(startAgent: Actions["startAgent"], session: ResumedSession, checkout: { path: string } | null, node: string): Send | null {
   const provider = resumeProvider(session.agent);
   if (!checkout || !provider) return null;
-  return (requestId, confirmOnly) => startAgent({ target: { checkoutPath: checkout.path }, deviceId: session.device_id === node ? undefined : session.device_id, provider, resumeSessionId: session.session_id, resumeSessionPath: session.path ?? undefined, requestId, confirmOnly });
+  return (requestId, confirmOnly) => startAgent({ target: { checkoutPath: checkout.path }, deviceId: session.device_id === node ? undefined : session.device_id, provider, launch: null, resumeSessionId: session.session_id, resumeSessionPath: session.path ?? undefined, requestId, confirmOnly });
 }
 
 /** Why a session cannot resume, as the record screen and Desk say it: the session's own block, else the lost connection to Hide; null when it can. */

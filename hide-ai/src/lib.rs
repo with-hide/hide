@@ -65,8 +65,11 @@ use serde_json::Value;
 /// entry (with-hide/hide#3823). `default` marks the one the agent runs with
 /// when a start names none, as its CLI resolves the account's own settings;
 /// no entry is marked where the CLI does not say or runs one it does not
-/// list (with-hide/hide#3846). On the wire a model with none of these is its
-/// name alone, as every list was before labels.
+/// list (with-hide/hide#3846). `effort` is the reasoning effort a session of
+/// the model runs at when a start names none, as the CLI says it for that
+/// model, and `efforts` the ones the model takes, empty for a model that
+/// takes none; either is none where the CLI does not say. On the wire a model
+/// with none of these is its name alone, as every list was before labels.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(from = "ModelWire", into = "ModelWire")]
 pub struct Model {
@@ -74,6 +77,8 @@ pub struct Model {
     pub label: Option<String>,
     pub runs: Option<String>,
     pub default: bool,
+    pub effort: Option<String>,
+    pub efforts: Option<Vec<String>>,
 }
 
 impl Model {
@@ -84,13 +89,15 @@ impl Model {
             label: None,
             runs: None,
             default: false,
+            effort: None,
+            efforts: None,
         }
     }
 }
 
 /// A labelled model's `label` is its id where it has none, so a Hide that
-/// predates `runs` or `default` reads one that has only those as a model
-/// named by its id.
+/// predates `runs`, `default` or the efforts reads one that has only those as
+/// a model named by its id.
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum ModelWire {
@@ -102,6 +109,10 @@ enum ModelWire {
         runs: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         default: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        efforts: Option<Vec<String>>,
     },
 }
 
@@ -114,11 +125,15 @@ impl From<ModelWire> for Model {
                 label,
                 runs,
                 default,
+                effort,
+                efforts,
             } => Self {
                 label: (label != id).then_some(label),
                 runs: runs.filter(|runs| *runs != id),
                 id,
                 default,
+                effort,
+                efforts,
             },
         }
     }
@@ -126,14 +141,16 @@ impl From<ModelWire> for Model {
 
 impl From<Model> for ModelWire {
     fn from(model: Model) -> Self {
-        match (model.label, model.runs, model.default) {
-            (None, None, false) => Self::Plain(model.id),
-            (label, runs, default) => Self::Labelled {
-                label: label.unwrap_or_else(|| model.id.clone()),
-                id: model.id,
-                runs,
-                default,
-            },
+        if model == Model::plain(model.id.as_str()) {
+            return Self::Plain(model.id);
+        }
+        Self::Labelled {
+            label: model.label.unwrap_or_else(|| model.id.clone()),
+            id: model.id,
+            runs: model.runs,
+            default: model.default,
+            effort: model.effort,
+            efforts: model.efforts,
         }
     }
 }
@@ -654,17 +671,22 @@ mod model_wire_tests {
     use super::Model;
 
     /// A model's wire is its name alone, or an object a Hide that predates
-    /// `runs` still reads: its label, its id where it has none.
+    /// `runs` and the efforts still reads: its label, its id where it has none.
     #[test]
     fn a_model_that_runs_as_another_crosses_the_wire_and_an_older_reader_takes_it() {
         let runs = Model {
             runs: Some("claude-opus-5-5".to_owned()),
+            effort: Some("high".to_owned()),
+            efforts: Some(vec!["low".to_owned(), "high".to_owned()]),
             ..Model::plain("opus")
         };
         let wire = serde_json::to_value(&runs).unwrap();
         assert_eq!(
             wire,
-            serde_json::json!({"id": "opus", "label": "opus", "runs": "claude-opus-5-5"})
+            serde_json::json!({
+                "id": "opus", "label": "opus", "runs": "claude-opus-5-5",
+                "effort": "high", "efforts": ["low", "high"]
+            })
         );
         assert_eq!(serde_json::from_value::<Model>(wire.clone()).unwrap(), runs);
         #[derive(serde::Deserialize)]
