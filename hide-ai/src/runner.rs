@@ -13,10 +13,11 @@
 //! process listing.
 
 use std::io::{Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use hide_platform::process::OwnedChild;
@@ -125,7 +126,12 @@ struct Drained {
 /// Reads `reader` to its end on a thread of its own, keeping at most `cap`
 /// bytes, so a child that writes more than a pipe buffer cannot deadlock
 /// against the waiter and its answer is in hand before the exit status is.
-fn drain(mut reader: impl Read + Send + 'static, cap: usize) -> Receiver<Drained> {
+/// `live` also gets each piece as it comes.
+fn drain(
+    mut reader: impl Read + Send + 'static,
+    cap: usize,
+    live: Option<Sender<Vec<u8>>>,
+) -> Receiver<Drained> {
     let (sender, incoming) = mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -140,6 +146,10 @@ fn drain(mut reader: impl Read + Send + 'static, cap: usize) -> Receiver<Drained
                         break;
                     }
                     bytes.extend_from_slice(&buffer[..read]);
+                    if let Some(live) = &live {
+                        // A waiter that asks nothing more stopped listening.
+                        let _ = live.send(buffer[..read].to_vec());
+                    }
                 }
             }
         }
@@ -154,8 +164,107 @@ fn lossy(drained: Drained) -> String {
 
 /// Runs one child to completion under a deadline, collecting its stdout and
 /// stderr.
-#[allow(clippy::disallowed_methods)] // a production wait, not test code
 pub(crate) fn run(spec: &Spec<'_>, cancel: &CancelToken) -> Result<Run, RunError> {
+    run_answering(spec, cancel, None)
+}
+
+/// What a child that is asked one thing after another is written next: given
+/// each line it prints, the text to write, nothing for a line that answers
+/// nothing, or a break when nothing more is asked, which closes its stdin. An
+/// empty text writes nothing and starts the bound of what is still to come.
+pub(crate) type Reply<'a> = &'a mut dyn FnMut(&str) -> ControlFlow<(), Option<String>>;
+
+/// How long [`converse`] keeps a child's stdin open, within the spec's own
+/// deadline.
+#[derive(Clone, Copy)]
+pub(crate) struct Patience {
+    /// Until the first reply. Past it stdin closes, as [`run`] closes it at
+    /// once: a child that reads its whole input before it answers then does,
+    /// `reply` still hears it, and nothing more is written.
+    pub first: Duration,
+    /// For everything after the first reply. A child that is not done by then
+    /// is ended, as at the deadline, and what `reply` heard is the caller's.
+    pub rest: Duration,
+}
+
+/// [`run`] for a child whose stdin stays open after the spec's own text while
+/// `reply` has more to ask.
+pub(crate) fn converse(
+    spec: &Spec<'_>,
+    cancel: &CancelToken,
+    patience: Patience,
+    reply: Reply<'_>,
+) -> Result<Run, RunError> {
+    run_answering(spec, cancel, Some((patience, reply)))
+}
+
+/// The stdin of a [`converse`] child and what it printed so far.
+struct Talk<'a> {
+    /// None once closed; the child is still heard.
+    stdin: Option<ChildStdin>,
+    heard: Receiver<Vec<u8>>,
+    /// The start of a line whose end has not come.
+    line: Vec<u8>,
+    reply: Reply<'a>,
+    /// When stdin closes if nothing was replied by then.
+    close_at: Instant,
+    rest: Duration,
+    /// When everything has to be over; none before its first reply.
+    until: Option<Instant>,
+}
+
+impl Talk<'_> {
+    /// Waits up to `limit` for the child to print and answers each whole
+    /// line. A break ends the talk: nothing more is asked, or the child
+    /// closed one of the two pipes, which its exit then explains.
+    fn step(&mut self, limit: Duration) -> ControlFlow<()> {
+        if self.until.is_none() && Instant::now() >= self.close_at {
+            self.stdin = None;
+        }
+        match self.heard.recv_timeout(limit) {
+            Ok(piece) => self.hear(piece),
+            Err(RecvTimeoutError::Timeout) => ControlFlow::Continue(()),
+            Err(RecvTimeoutError::Disconnected) => ControlFlow::Break(()),
+        }
+    }
+
+    /// Hears what is left of a child that closed its stdout, which may have
+    /// come together with its end.
+    fn finish(mut self) {
+        self.stdin = None;
+        while let Ok(piece) = self.heard.try_recv() {
+            if self.hear(piece).is_break() {
+                return;
+            }
+        }
+    }
+
+    fn hear(&mut self, piece: Vec<u8>) -> ControlFlow<()> {
+        self.line.extend(piece);
+        while let Some(end) = self.line.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.line.drain(..=end).collect();
+            let Some(next) = (self.reply)(&String::from_utf8_lossy(&line))? else {
+                continue;
+            };
+            let Some(stdin) = &mut self.stdin else {
+                continue;
+            };
+            self.until.get_or_insert(Instant::now() + self.rest);
+            let sent = stdin.write_all(next.as_bytes());
+            if sent.and_then(|()| stdin.flush()).is_err() {
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+#[allow(clippy::disallowed_methods)] // a production wait, not test code
+fn run_answering(
+    spec: &Spec<'_>,
+    cancel: &CancelToken,
+    reply: Option<(Patience, Reply<'_>)>,
+) -> Result<Run, RunError> {
     let mut command = spec.binary.command();
     if let Environment::Login = spec.environment {
         hide_platform::process::restrict_to_login_environment(&mut command);
@@ -189,8 +298,10 @@ pub(crate) fn run(spec: &Spec<'_>, cancel: &CancelToken) -> Result<Run, RunError
         kill(&mut child);
         return Err(RunError::NoPipe("stderr"));
     };
-    let incoming = drain(stdout, STDOUT_CAP);
-    let errors = drain(stderr, STDERR_CAP);
+    let (live, heard) = reply.is_some().then(mpsc::channel).unzip();
+    let incoming = drain(stdout, STDOUT_CAP, live);
+    let errors = drain(stderr, STDERR_CAP, None);
+    let mut talk = None;
 
     if let Some(text) = spec.stdin {
         let Some(mut stdin) = child.take_stdin() else {
@@ -208,14 +319,26 @@ pub(crate) fn run(spec: &Spec<'_>, cancel: &CancelToken) -> Result<Run, RunError
             drop(stdin);
             return Err(RunError::Write(kind));
         }
-        // The prompt is complete; EOF is what starts the turn.
-        drop(stdin);
+        // With nothing more to ask the prompt is complete, and dropping the
+        // pipe is the EOF that starts the turn.
+        talk = reply.zip(heard).map(|((patience, reply), heard)| Talk {
+            stdin: Some(stdin),
+            heard,
+            line: Vec::new(),
+            reply,
+            close_at: Instant::now() + patience.first,
+            rest: patience.rest,
+            until: None,
+        });
     }
 
-    let until = Instant::now() + spec.deadline;
+    let mut until = Instant::now() + spec.deadline;
     loop {
         match incoming.try_recv() {
             Ok(drained) => {
+                if let Some(talk) = talk.take() {
+                    talk.finish();
+                }
                 if drained.truncated {
                     kill(&mut child);
                     return Err(RunError::OutputTooLarge);
@@ -252,7 +375,17 @@ pub(crate) fn run(spec: &Spec<'_>, cancel: &CancelToken) -> Result<Run, RunError
             kill(&mut child);
             return Err(RunError::Deadline);
         }
-        std::thread::sleep(POLL.min(until - now));
+        let wait = POLL.min(until - now);
+        match &mut talk {
+            Some(open) => {
+                let ended = open.step(wait).is_break();
+                until = open.until.map_or(until, |limit| until.min(limit));
+                if ended {
+                    talk = None;
+                }
+            }
+            None => std::thread::sleep(wait),
+        }
     }
 }
 

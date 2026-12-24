@@ -238,15 +238,35 @@ static int provider(int argc, char **argv) {
   emit_answer(label, plain);
   return 0;
 }
-// The model list Hide AI reads: one `initialize` control request on stdin, answered with
-// the models and no turn (the same shape `hide-ai/tests/fixtures/fake-claude.py` answers).
+// The model list Hide AI reads over the control protocol, one request a line and each answered before the next is read (the same
+// shapes `hide-ai/tests/fixtures/fake-claude.py` answers): the models, the model and effort a session with none named runs, and each
+// model's effort once it is switched to. HIDE_E2E_MODEL_LABELS gives the models the names a real CLI shows for them.
 static int models(void) {
-  char sink[4096];
-  while (read(0, sink, sizeof sink) > 0) {}
-  puts("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"hide-models\","
-       "\"response\":{\"models\":[{\"value\":\"default\",\"resolvedModel\":\"claude-opus-5-5\"},"
-       "{\"value\":\"opus\",\"resolvedModel\":\"claude-opus-5-5\"},"
-       "{\"value\":\"sonnet\",\"resolvedModel\":\"claude-sonnet-5-5\"}]}}}");
+  static char line[1 << 16];
+  const char *effort = "high";
+  const char *runs = "claude-opus-5-5";
+  int named = getenv("HIDE_E2E_MODEL_LABELS") != NULL;
+  while (fgets(line, sizeof line, stdin)) {
+    char id[64] = "";
+    const char *at = strstr(line, "\"request_id\":\"");
+    if (at) sscanf(at + strlen("\"request_id\":\""), "%63[^\"]", id);
+    printf("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"%s\",\"response\":", id);
+    if (strstr(line, "\"initialize\"")) {
+      printf("{\"models\":[{\"value\":\"default\",\"resolvedModel\":\"claude-opus-5-5\"},"
+             "{\"value\":\"opus\",%s\"resolvedModel\":\"claude-opus-5-5\"},"
+             "{\"value\":\"sonnet\",%s\"resolvedModel\":\"claude-sonnet-5-5\"}]}",
+             named ? "\"displayName\":\"Opus 5.5\"," : "", named ? "\"displayName\":\"Sonnet 5.5\"," : "");
+    } else if (strstr(line, "\"set_model\"")) {
+      int sonnet = strstr(line, "\"model\":\"sonnet\"") != NULL;
+      effort = sonnet ? "medium" : "high";
+      runs = sonnet ? "claude-sonnet-5-5" : "claude-opus-5-5";
+      printf("{}");
+    } else {
+      printf("{\"applied\":{\"model\":\"%s\",\"effort\":\"%s\"}}", runs, effort);
+    }
+    puts("}}");
+    fflush(stdout);
+  }
   return 0;
 }
 // Specs copy this shim as `codex`. An `agent start --kind codex` succeeds

@@ -23,6 +23,30 @@ function samples(d: string): { x: number; y: number }[] {
 }
 
 describe("a mission map's top-down flow", () => {
+  /** A phone's small cards, `plan` naming what each step waits on by its place. */
+  const onPhone = (plan: number[][]) => placeGraph(new ELK(), plan.map((_, at) => ({ id: `s${at}`, width: 100, height: 88 })), plan.flatMap((before, at) => before.map((from) => ({ from: `s${from}`, to: `s${at}` }))), { betweenLayers: 40, betweenNodes: 8 }, "down", "free", 3);
+  /** Three cards, their two gaps and 12 px for the lines that pass them: what a 360 px phone has between its gutters. */
+  const PHONE_ROOM = 328;
+
+  // Plans of 6 and 8 steps with at most three beside each other, whose branches cross layers and which the layout once spread past the screen.
+  it.each([
+    [[[], [], [], [0], [1], [4, 0]]],
+    [[[], [], [1], [1], [0, 1], [3, 1]]],
+    [[[], [], [], [0, 1], [1, 2], [0, 2], [3, 4, 5], [0, 6]]],
+    [[[], [], [1], [2, 1], [3], [3, 2], [3], [4, 2]]],
+  ])("keeps a plan of at most three steps side by side as wide as a phone: %j", async (plan) => {
+    expect((await onPhone(plan)).width).toBeLessThanOrEqual(PHONE_ROOM);
+  });
+
+  it("starts every step that waits on nothing on the top row, and stands separate steps under each other only once they are more than fit", async () => {
+    const tops = async (plan: number[][]) => [...(await onPhone(plan)).nodes.values()].map(({ y }) => y);
+    expect((await tops([[], [], [1], [1], [1]])).slice(0, 2)).toEqual([0, 0]);
+    const mixed = [[], [], [], [], [], [], [5]];
+    expect((await tops(mixed))[5]).toBe(0);
+    const alone = await onPhone([[], [], [], [], [], [], []]);
+    expect([...alone.nodes.values()].map(({ x, y }) => [x, y])).toEqual([[0, 0], [108, 0], [216, 0], [0, 96], [108, 96], [216, 96], [0, 192]]);
+  });
+
   it("puts a node below what it waits on and routes every edge in square legs that never cross a card", async () => {
     const nodes = ["cause", "fix", "api", "screen", "report"].map(card);
     const edges = [

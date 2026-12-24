@@ -40,7 +40,7 @@ import {
   type Notice,
   type ServerFrame,
 } from "./protocol";
-import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
+import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
@@ -1488,7 +1488,7 @@ export function submitStart(): boolean {
     patch({ startSheet: { ...sheet, error: startFailure(problem ?? "unknown_target") } });
     return false;
   }
-  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model]);
+  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model, selection.effort]);
   const requestId = lastStart?.key === key ? lastStart.requestId : newRequestId();
   lastStart = { key, requestId };
   const sent = send({
@@ -1498,6 +1498,7 @@ export function submitStart(): boolean {
     target: selection.target.id,
     kind: selection.kind,
     ...(selection.model ? { model: selection.model } : {}),
+    ...(selection.effort ? { effort: selection.effort } : {}),
   });
   patch({ startSheet: { ...sheet, pending: sent ? requestId : null, error: sent ? null : startFailure("offline") } });
   return sent;
@@ -1727,7 +1728,7 @@ type PrDelegateDraft = { prompt: string; choice: StartChoice };
 /** A hand-over whose outcome is unknown keeps its request id, so a resend of the same one starts one agent (B43 for start). */
 let lastDelegate: { key: string; requestId: string } | null = null;
 
-/** Sends the hand-over with the sheet's prompt and the agent kind and model the sheet shows (D-13). */
+/** Sends the hand-over with the sheet's prompt and the agent, model and effort the sheet shows (D-13). */
 export function submitDelegate(): boolean {
   const state = usePhone.getState();
   const sheet = state.prDelegate;
@@ -1737,8 +1738,8 @@ export function submitDelegate(): boolean {
     patch({ prDelegate: { ...sheet, error: startFailure(problem) } });
     return false;
   }
-  const selection = selectionOf(state.startCatalog, sheet.choice);
-  const key = JSON.stringify([sheet.key, sheet.prompt, selection.kind, selection.model]);
+  const selection = delegateSelection(state.startCatalog, sheet.choice, prOf(state.prs?.items ?? null, sheet.key)?.project ?? "");
+  const key = JSON.stringify([sheet.key, sheet.prompt, selection.kind, selection.model, selection.effort]);
   const requestId = lastDelegate?.key === key ? lastDelegate.requestId : newRequestId();
   lastDelegate = { key, requestId };
   const sent = send({
@@ -1748,6 +1749,7 @@ export function submitDelegate(): boolean {
     prompt: sheet.prompt,
     kind: selection.kind,
     ...(selection.model ? { model: selection.model } : {}),
+    ...(selection.effort ? { effort: selection.effort } : {}),
   });
   patch({ prDelegate: { ...sheet, pending: sent ? requestId : null, error: sent ? null : startFailure("offline") } });
   return sent;

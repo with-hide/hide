@@ -35,7 +35,8 @@ describe("the first chapter's plan, approved before anything runs (UI_BEHAVIOR, 
     expect(at("ask", MISSION_WORLD.initial())).toBe("open");
     expect(at("ask", planning())).toBe("waiting");
     expect(missionIn(planning())).toBeNull();
-    expect(MISSION_WORLD.later!(planning())!.at - planning().times[1]!).toBe(BEATS[1]);
+    const model = planning();
+    expect(MISSION_WORLD.later!(model)!.at - model.times[1]!).toBe(BEATS[1]);
     expect(at("ask", planned())).toBe("done");
     expect(missionIn(planned())!.status).toBe("planning");
     expect(missionIn(planned())!.nodes.map((node) => node.status)).toEqual(Array(6).fill("planned"));

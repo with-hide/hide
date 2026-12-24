@@ -244,6 +244,13 @@ export function grantStop(peer: Peer): "paused" | "paused_there" | "confirming" 
   return peer.opens === "paused" || peer.opens === "paused_there" || peer.opens === "confirming" ? peer.opens : null;
 }
 
+/** Why a machine this computer opens is not connected, when the relay is what stops it. */
+const PEER_REASON = {
+  relay_unreachable: "pairing.reason.relayUnreachable",
+  relay_certificate_untrusted: "pairing.reason.relayCertificateUntrusted",
+  relay_monthly_limit: "pairing.reason.relayMonthlyLimit",
+} as const satisfies Record<NonNullable<Peer["reason"]>, MessageKey>;
+
 /**
  * A paired machine's one state line (B21, B25, B27): the state the operator
  * would act on first, said once. A machine that connects says only how.
@@ -277,7 +284,7 @@ export function peerState(peer: Peer): { state: MachineState; key: MessageKey; t
   if (stop === "paused_there") return line("paused_there", "pairing.state.pausedThere", "muted");
   if (stop === "confirming") return line("confirming", "pairing.state.confirming", "muted");
   if (!peer.connected) {
-    const reason: MessageKey | null = peer.reason === "relay_monthly_limit" ? "pairing.reason.relayMonthlyLimit" : peer.reason === "relay_unreachable" ? "pairing.reason.relayUnreachable" : null;
+    const reason = peer.reason ? PEER_REASON[peer.reason] : null;
     return line("not_connected", "pairing.state.notConnected", "warn", peer.opens != null ? "retry" : null, reason);
   }
   // Connected says only that: the path it takes is the row's Connection

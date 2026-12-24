@@ -1,6 +1,7 @@
 // What a bar shows of the model and the effort a session runs with: one rule
 // for a pane's session bar and a Hide Bot thread's box bar, on the desktop and
-// on the phone. The core says where each value came from (`ThreadChoice` in
+// on the phone. A start that names none reads in the same words
+// (`components/agent-picker.tsx`, `DefaultWords`). The core says where each value came from (`ThreadChoice` in
 // `hide-core/src/model/session_thread.rs`); this decides what a slot says of
 // it and which menu row it marks.
 

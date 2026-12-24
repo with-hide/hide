@@ -30,6 +30,7 @@ import { oneThreadRuns } from "./BotAutomationScene";
 import { DEVICE_BOT_MOMENTS, deviceMoment } from "./deviceBotData";
 import { noticeItem } from "../noticeStandIn";
 import type { Away } from "../mobile/link";
+import { NO_CHOICE } from "../mobile/start";
 import { patch, usePhone, type BotDraft, type BotPage } from "../mobile/store";
 import "../mobile/mobile.css";
 import { PhonePartsScene } from "./PhonePartsScene";
@@ -53,11 +54,23 @@ type PhonePrScene = (typeof PHONE_PR_SCENES)[number];
 const PR_PAGE: Partial<Record<PhoneSceneState, string>> = { "phone-pr": READY_PR, "phone-pr-agent": AGENT_PR, "phone-pr-merge": READY_PR, "phone-pr-delegate": FAILED_PR };
 
 /** The core's own start catalog for a hand-over: the kind and model the desktop remembered. */
+/** What a computer sends of its agents' lists: the names its own picker shows, and what a start that names none runs. */
+const CLAUDE_LIST = {
+  models: ["opus", "fable", "sonnet", "haiku"],
+  model_labels: { opus: "Opus 5.6", fable: "Fable 5.2", sonnet: "Sonnet 5.6", haiku: "Haiku 5.5" },
+  cli_default_model: "opus",
+  model_efforts: { opus: { default: "xhigh" }, fable: { default: "xhigh" }, sonnet: { default: "high" }, haiku: { default: "medium" } },
+};
+const START_LISTS: NonNullable<StartCatalog["agents"]> = [
+  { agent: "claude-code", device_id: null, state: "ready", ...CLAUDE_LIST, profile_models: [{ profile: "회사", ...CLAUDE_LIST }] },
+  { agent: "codex", device_id: null, state: "ready", models: ["gpt-6-luna", "gpt-5.6-luna"], cli_default_model: "gpt-6-luna", model_efforts: { "gpt-6-luna": { default: "medium" }, "gpt-5.6-luna": { default: "low" } }, profile_models: [] },
+];
 const CATALOG = {
   targets: [],
   core_platform: "macos aarch64",
-  kinds: [{ id: "claude", models: ["opus", "sonnet"] }, { id: "codex", models: ["gpt-5"] }],
-  remembered: { kind: "claude", models: { claude: "opus" } },
+  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "codex", models: ["gpt-6-luna"], efforts: ["minimal", "low", "medium", "high", "xhigh"] }],
+  agents: START_LISTS,
+  remembered: { kind: "claude", models: {} },
 };
 
 /** The start sheet's (`phone-start`): a project whose machine lists a second Claude account, which its starts run in. */
@@ -248,7 +261,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       startCatalog: state === "phone-pr-delegate" ? CATALOG : state === "phone-start" ? START_CATALOG : null,
       ...(state === "phone-start" ? { startSheet: { ...before.startSheet, open: true } } : {}),
       prDelegate: state === "phone-pr-delegate" && page
-        ? { key: page.key, prompt: "", edited: false, choice: { target: null, kind: null, model: undefined }, feedbackId: "gallery-feedback", pending: null, error: null }
+        ? { key: page.key, prompt: "", edited: false, choice: NO_CHOICE, feedbackId: "gallery-feedback", pending: null, error: null }
         : null,
     });
     // The thread's row in the frame and its page already read at that row's revision, so the page reads nothing.

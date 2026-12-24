@@ -143,20 +143,6 @@ export function PlaceParts({ agent, project = false, alone = false }: { agent: P
   );
 }
 
-/** A phone sheet's select: one touch target tall, the same in every sheet. */
-export const SELECT_CLASS =
-  "h-(--size-touch-target) w-full min-w-0 truncate rounded-lg border border-border bg-input px-md text-title text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
-
-/** A phone sheet's labelled field. */
-export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="flex min-w-0 flex-col gap-xs text-body text-muted-foreground">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
-
 /** Another computer's row in the gathered view: whether that computer is out of reach, its devices, and the way its Done goes there. */
 export type Elsewhere = { away: boolean; devices: readonly PhoneDevice[]; finish: Presence["finishTurn"] };
 

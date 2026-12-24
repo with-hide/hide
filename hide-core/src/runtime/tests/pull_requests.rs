@@ -355,12 +355,17 @@ fn handing_a_pull_request_to_an_agent_starts_in_its_checkout_or_a_worktree_of_it
     ]);
     assert!(runtime.dispatch_json(&event(
         "pr_delegate",
-        serde_json::json!({"workspace_id": "w", "pr_number": 7, "provider": "claude", "prompt": "CI를 고쳐줘"}),
+        serde_json::json!({"workspace_id": "w", "pr_number": 7, "provider": "claude", "prompt": "CI를 고쳐줘", "model": "opus", "effort": "high"}),
     )));
     let operation = runtime.snapshot().task_operation.clone().unwrap();
     assert_eq!(
         (operation.kind.as_str(), operation.agent_kind.as_deref()),
         ("agent_start", Some("claude"))
+    );
+    let launch = runtime.task_agent_choice(operation.id);
+    assert_eq!(
+        (launch.model.as_deref(), launch.effort.as_deref()),
+        (Some("opus"), Some("high"))
     );
     // No checkout on `bot/bump`: a worktree of that branch, which needs the
     // repository's worktrees read first.

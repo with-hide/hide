@@ -103,6 +103,16 @@ export const agent: PhoneAgent = {
 /** Where the listed agent's sign-in is (`signIn`). */
 export const SIGN_IN_AT = "https://accounts.example.com/signin/continue?client=store-connect&code=ABCD-1234";
 
+/** What a computer from before its lists and efforts sends of who a start can name: the agents and their models' ids. */
+const OLDER_STARTS = { kinds: [{ id: "claude", models: ["opus"] }], remembered: { kind: "claude", models: {} } };
+
+/** The same from a computer that sends its own picker's lists and takes an effort (`hided/src/mobile/start.rs`). */
+export const NEWER_STARTS = {
+  kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "grok", models: [], efforts: [] }],
+  agents: [{ agent: "claude-code", device_id: null, state: "ready", models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, cli_default_model: "opus", model_efforts: { opus: { default: "xhigh" }, sonnet: { default: "high" } }, profile_models: [] }],
+  remembered: { kind: "claude", models: {} },
+};
+
 export async function startPhoneRelay(port = 0) {
   const peer = await devicePeer();
   const pairing = JSON.parse(Buffer.from(peer.qr.split("#pair=")[1]!, "base64url").toString()) as { room: string; name: string; code: string; noise_key: string };
@@ -114,7 +124,7 @@ export async function startPhoneRelay(port = 0) {
   const errors: string[] = [];
   const active = new Map<number, WebSocket>();
   let nextConnection = 1;
-  const state = { protocol: PHONE_PROTOCOL, offline: false, refusal: "", sleeping: false, push: false, notifications: "unasked" as "unasked" | "on" | "off", dropInputReply: false, refuseMission: "", html: null as string | null, rows: "terminal output from device", refuseAppRegistration: false, look: null as FixtureLook | null,
+  const state = { protocol: PHONE_PROTOCOL, starts: OLDER_STARTS as Record<string, unknown>, offline: false, refusal: "", sleeping: false, push: false, notifications: "unasked" as "unasked" | "on" | "off", dropInputReply: false, refuseMission: "", html: null as string | null, rows: "terminal output from device", refuseAppRegistration: false, look: null as FixtureLook | null,
     /** The Mac's explicit interface language, and whether it reaches a device over SSH, as an `agents` frame says them. */
     interfaceLanguage: null as string | null, reached: false,
     /** The computer's name as its hello says it, so two rooms read apart; the pairing's own name until a test sets one. */
@@ -340,7 +350,7 @@ export async function startPhoneRelay(port = 0) {
       if (state.dropInputReply) { state.offline = true; active.get(id)?.close(); return; }
       await send(id, { type: "input_result", request_id: String(data.request_id), ok: true, reason: null });
     }
-    else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", kinds: [{ id: "claude", models: [] }], remembered: { kind: "claude", models: {} } });
+    else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", ...state.starts });
     else if (data.type === "start_agent") {
       await send(id, { type: "start_result", request_id: String(data.request_id), ok: true, reason: null, device_id: agent.device_id, pane_id: state.started ?? agent.pane_id });
       if (state.started !== null) await send(id, groups());

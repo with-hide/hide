@@ -1,6 +1,6 @@
 # The first screen, the start sheet, Settings and notifications
 
-- Code: `web/src/mobile/StartScreens.tsx`, `web/src/mobile/loader.tsx`, `web/src/mobile/ScanQr.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/StartWords.tsx`, `web/src/mobile/start.ts`, `web/src/mobile/SettingsScreen.tsx`, `web/src/mobile/SettingsParts.tsx`, `web/src/mobile/push.ts`, `web/src/mobile/appPush.ts`, `web/src/mobile/appNotices.ts`, `hided/src/mobile/push.rs`
+- Code: `web/src/mobile/StartScreens.tsx`, `web/src/mobile/loader.tsx`, `web/src/mobile/ScanQr.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/StartWords.tsx`, `web/src/mobile/AgentChoice.tsx`, `web/src/mobile/start.ts`, `web/src/mobile/SettingsScreen.tsx`, `web/src/mobile/SettingsParts.tsx`, `web/src/mobile/push.ts`, `web/src/mobile/appPush.ts`, `web/src/mobile/appNotices.ts`, `hided/src/mobile/push.rs`
 - Index: [phone-app.md](../phone-app.md)
 
 ## Pairing and the first screen
@@ -36,18 +36,22 @@ A camera the browser refuses or cannot open says `카메라를 쓸 수 없어요
 
 ## The start sheet
 
-The bar's `+`, 에이전트 시작, on every list, opens the start sheet in the desktop [Start panel](../start-usage.md#start-panel)'s order: where, one line of words (the device, the project `›` the branch), then the text box, `에이전트에게 무엇을 요청할까요?`, which takes the keyboard, then who, one line of words (the agent with its provider mark, and the model), and 시작.
-The device word reads the machine as its system does in the phone's language (`이 Mac`) and another device by its name, filled in the other-device colour; the project word says `컴퓨터에서 프로젝트를 먼저 추가하세요` and opens nothing when the machine has no project, and no word shows before the targets arrive.
-Each word opens its own list in a sheet over the start sheet, a row as tall as a finger with a check on the chosen one; the device word opens the project list.
+The bar's `+`, 에이전트 시작, on every list, opens the start sheet in the desktop [Start panel](../start-usage.md#start-panel)'s order, with no title drawn (a screen reader hears one): where, one line of words (the project `›` the branch, after the device only where it is another one, by its name filled in the other-device colour), then the instruction as bare words, `에이전트에게 무엇을 요청할까요?`, which take the keyboard, then who, one line of words (the agent by its logo alone, the model and the effort), with a round send at its right that turns lime once there is something to send.
+The project word says `컴퓨터에서 프로젝트를 먼저 추가하세요` and opens nothing when the machine has no project, and no word shows before the targets arrive.
+The project and branch words turn the sheet itself to their list, which slides in from the right under its name and `‹`, a row as tall as a finger with a check on the chosen one; a pick or `‹` slides the words back with the keyboard in them, and no sheet stands on the sheet.
+The agent, the model and the effort open a menu over the word pressed, and the instruction keeps the keyboard while one is open.
 The project list has a search field, then This Mac's projects, then each device's under its name, each project once with `브랜치 N` when it has more than one checkout; a device that is not connected is dimmed under `<device> · 연결 안 됨` and its projects cannot be chosen, and past 256 places the list keeps the ones used last and ends with one dimmed `외 N개` (en `N more`).
 Choosing a project starts on its main checkout, and the sheet opens on the first project's main checkout.
 The branch list has a search field and only the chosen project's checkouts, its main one first, marked `기본`, then the rest as the Mac lists them, each name on one line, cut short when long; a folder that is not a Git project has no branch word.
 A Mac older than the project words sends each place whole, and the sheet lists each as a project of its own named `project · branch`, with no branch word.
-The agent list holds the agents the phone can start with their marks, and the model list `기본` then the chosen agent's catalog, both preselected from the desktop's remembered choice; changing the agent takes the model last chosen for it, and the model word is disabled while the catalog lists none.
-Where the chosen place's machine is connected and lists agent profiles, the agent word and a row of the agent list name the profile a start there runs with (`Claude Code · 회사`), the project's choice or the machine's default as the core picks it, and the row ends in that account's weekly percent left, `—` where it is not known and for another device's accounts, by the desktop [Start panel](../start-usage.md#start-panel)'s rule; a machine that lists none, and an older computer, show the agents' names alone.
-시작 starts the agent there, and the phone lands on the 에이전트 list, where its row comes in.
+The agent menu holds the agents the phone can start with their marks; the model and effort menus are the desktop panel's, by its own rules over the lists the computer sends (`start_catalog`'s `agents`): the same names in the same order for the chosen place's machine and profile, `기본 · Opus 5.6` and `기본 · xhigh` first with what the default runs, and no effort word for an agent whose start takes none.
+All three are preselected from the choice the desktop and every phone share; changing the agent takes the model and effort last chosen for it, and the model word is disabled while no list is in.
+On a phone too narrow for the three words, at the largest text, the effort stands on a line under the model rather than cutting either.
+A computer from before these lists sends model ids alone and takes no effort: the menu lists the ids after a bare `기본`, and there is no effort word; an older phone reads the lists' ids as before and starts with the agent's own effort.
+Where the chosen place's machine is connected and lists agent profiles, a row of the agent menu names the profile a start there runs with (`Claude Code · 회사`), the project's choice or the machine's default as the core picks it, and the row ends in that account's weekly percent left, `—` where it is not known and for another device's accounts, by the desktop [Start panel](../start-usage.md#start-panel)'s rule; a machine that lists none, and an older computer, show the agents' names alone.
+The send starts the agent there, and the phone lands on the 에이전트 list, where its row comes in.
 The desktop does not follow a phone start: the visible tab and the keyboard stay where the operator has them, and the new agent only appears in the sidebar and the lists like any other.
-Pressing 시작 again for the same text and choice after a lost answer sends the same request id, and hided starts one agent for it.
+Pressing the send again for the same text and choice after a lost answer sends the same request id, and hided starts one agent for it.
 While hided is out of reach the sheet shows the unreachable line and keeps what was written; a refused start shows its reason inside the sheet and keeps the text, which is cleared only by a start that went.
 
 ## Settings
