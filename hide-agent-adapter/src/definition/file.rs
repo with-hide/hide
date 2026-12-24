@@ -136,6 +136,12 @@ pub struct Session {
     /// `wake_devices` needs this.
     #[serde(default)]
     pub background_ends: bool,
+    /// Hide can know all the work the agent runs in the background: its
+    /// session records say where each piece started, or it runs none (Pi).
+    /// Only then do records that name none running prove that nothing runs.
+    /// Codex's do not: they hold a command only once it ended.
+    #[serde(default)]
+    pub background_known: bool,
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),

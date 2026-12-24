@@ -834,7 +834,8 @@ impl Thread {
 
     /// Ends a turn of order-paired calls: as many results as calls pair in
     /// order; any other count pairs nothing, so no call shows another's
-    /// result and each call stays without one (B8).
+    /// result and each call stays without one (B8). Background work a result
+    /// says started is marked all the same, by no call.
     pub fn end_turn(&mut self) {
         let awaiting = std::mem::take(&mut self.awaiting);
         let arrived = std::mem::take(&mut self.arrived);
@@ -844,6 +845,9 @@ impl Thread {
             }
         } else {
             self.skip("result_order_mismatch");
+            for start in arrived.into_iter().filter_map(|result| result.background) {
+                self.background_started(start);
+            }
         }
     }
 
@@ -1509,6 +1513,22 @@ mod tests {
             assert!(ids.is_empty(), "{results} results");
             assert_eq!(skipped.get("result_order_mismatch"), Some(&1));
         }
+    }
+
+    /// A page that ends between a call and its result, as one read while the
+    /// turn runs does, still says the work that result started.
+    #[test]
+    fn a_result_no_call_pairs_with_still_marks_the_work_it_started() {
+        let mut thread = Thread::new(true);
+        thread.result_in_order(Outcome {
+            background: Some(BackgroundStart::new("t1")),
+            ..Outcome::default()
+        });
+        thread.end_turn();
+        let updates = values(thread);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0]["toolCallId"], "bg:t1");
+        assert!(updates[0]["_meta"]["hide"]["background_start"].is_object());
     }
 
     /// The line is drawn only for an agent whose definition file declares

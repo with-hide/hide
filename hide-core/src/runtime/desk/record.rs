@@ -32,6 +32,12 @@
 //! closed takes its work off the list; it stops once nothing runs, and ends
 //! with the process, which ends the work with it (mission-135
 //! running-tray-bot).
+//!
+//! An empty list alone does not say that nothing runs: the seat is told so
+//! ([`Record::nothing_runs`]) only for an agent whose background work Hide can
+//! know, once every record its process wrote was read, and read once more
+//! [`RUNNING_READ`] after the turn's last ask, since a record may reach the
+//! file after the turn closed.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -124,6 +130,11 @@ pub(super) struct Record {
     unread: BTreeSet<(Field, Unread)>,
     /// A page moved [`Self::choice`] since the thread last told it.
     choice_moved: bool,
+    /// Every record this process wrote until where the last read ended was
+    /// read, and none that may have started background work was passed over.
+    whole: bool,
+    /// The last read stopped at [`MAX_PAGES`], before the record's end.
+    behind: bool,
 }
 
 /// Work still running that the list holds no room for, by kind: counted, so
@@ -209,6 +220,8 @@ impl Record {
             choice: SessionChoice::default(),
             unread: BTreeSet::new(),
             choice_moved: false,
+            whole: false,
+            behind: false,
         })
     }
 
@@ -269,6 +282,24 @@ impl Record {
     /// not.
     fn runs(&self) -> bool {
         !self.running.is_empty() || !self.unlisted.is_empty()
+    }
+
+    /// Whether the record proves that nothing this process's agent started
+    /// still runs in the background. One read in part, refused, or of an agent
+    /// whose background work Hide cannot know proves nothing.
+    fn nothing_runs(&self) -> bool {
+        self.request.agent.knows_background() && self.whole && !self.behind && !self.runs()
+    }
+
+    /// Whether `page`, read from the newest records, reaches back to this
+    /// process's first turn.
+    fn reaches_back(&self, page: &ThreadPage, updates: &[Value]) -> bool {
+        page.before.is_none()
+            || updates.iter().any(|update| {
+                let at = update.pointer("/_meta/hide/at_ms").and_then(Value::as_u64);
+                at.zip(self.opened_ms)
+                    .is_some_and(|(at, opened)| at < opened)
+            })
     }
 
     /// Keeps what mark `line` says of the work still running: a start this
@@ -370,6 +401,7 @@ impl Record {
                     // the default until a read proves it again from the
                     // newest page.
                     self.forget_choice();
+                    self.whole = false;
                     // A replaced file refuses the cursor: the next read
                     // starts again from its newest page.
                     if forward {
@@ -380,14 +412,19 @@ impl Record {
             };
             self.refused = false;
             self.take_choice(&page);
-            let more = page.more;
+            self.behind = page.more;
             self.cursor = Some(page.end.clone());
-            let updates = page
+            let updates: Vec<Value> = page
                 .updates
                 .iter()
-                .filter_map(|update| serde_json::to_value(update).ok());
+                .filter_map(|update| serde_json::to_value(update).ok())
+                .collect();
+            if !forward {
+                self.whole = self.reaches_back(&page, &updates);
+            }
+            self.whole &= !page.may_hide_work();
             marks.extend(self.marks(updates, forward));
-            if !more {
+            if !self.behind {
                 break;
             }
         }
@@ -463,9 +500,9 @@ pub(super) struct Follow {
 impl Follow {
     /// Starts the thread over `record`, the record of the process `grant`;
     /// what it finds goes to the seat's runner as [`SeatOrder::Background`],
-    /// the work still running, each time it changes, as
-    /// [`SeatOrder::Running`], and what the session ran with, each time it
-    /// changes, as [`SeatOrder::Choice`].
+    /// the work still running and whether the record proves that nothing runs,
+    /// each time either changes, as [`SeatOrder::Running`], and what the
+    /// session ran with, each time it changes, as [`SeatOrder::Choice`].
     pub(super) fn start(
         record: Record,
         orders: Sender<SeatOrder>,
@@ -474,7 +511,8 @@ impl Follow {
         Self::start_every(record, orders, grant, RUNNING_READ)
     }
 
-    fn start_every(
+    /// [`Self::start`], reading again every `every`.
+    pub(super) fn start_every(
         record: Record,
         orders: Sender<SeatOrder>,
         grant: u64,
@@ -508,7 +546,9 @@ impl Drop for Follow {
 /// written until then; and, while work the record started has not ended,
 /// listed or counted unlisted,
 /// again every `every` through the node the last ask named, forward from
-/// where the last read ended, until nothing runs or the seat lets it go.
+/// where the last read ended, until nothing runs or the seat lets it go. An
+/// ask that found nothing running is read once more `every` later, before the
+/// seat is told so: what the turn wrote last may have come after its read.
 fn follow(
     record: &mut Record,
     shared: &Shared,
@@ -517,6 +557,8 @@ fn follow(
     every: Duration,
 ) {
     let mut node: Option<Arc<dyn NodeLink>> = None;
+    let mut read_again = false;
+    let mut idle = false;
     loop {
         let turns = {
             let mut waiting = pending(shared);
@@ -527,7 +569,7 @@ fn follow(
                 if waiting.closed {
                     return;
                 }
-                if node.is_some() && record.runs() {
+                if node.is_some() && (read_again || record.runs()) {
                     let (next, wait) = shared
                         .1
                         .wait_timeout(waiting, every)
@@ -543,6 +585,7 @@ fn follow(
                         .unwrap_or_else(PoisonError::into_inner);
                 }
             }
+            read_again = waiting.node.is_some();
             if let Some(asked) = waiting.node.take() {
                 node = Some(asked);
             }
@@ -564,11 +607,16 @@ fn follow(
                 return;
             }
         }
-        if record.running() != before.0.as_slice() || record.unlisted() != before.1 {
+        let was_idle = std::mem::replace(&mut idle, !read_again && record.nothing_runs());
+        if record.running() != before.0.as_slice()
+            || record.unlisted() != before.1
+            || idle != was_idle
+        {
             let sent = orders.send(SeatOrder::Running {
                 grant,
                 work: record.running().to_vec(),
                 unlisted: record.unlisted(),
+                idle,
             });
             if sent.is_err() {
                 return;
@@ -775,24 +823,166 @@ mod tests {
         drop(follow);
     }
 
-    /// A read that finds nothing started takes no read of its own after it.
+    /// A read that finds nothing started is taken once more, and none of its
+    /// own after that; only then is the seat told that nothing runs.
     #[test]
-    fn with_nothing_running_the_record_is_read_only_when_asked() {
+    fn with_nothing_running_the_record_is_read_once_more_and_the_seat_told() {
         let (reads, read) = std::sync::mpsc::channel();
         let node = Arc::new(Told {
-            pages: Pages::of([page(1, json!([end("b0", Some(150))]), false)]),
+            pages: Pages::of([
+                page(1, json!([end("b0", Some(150))]), false),
+                page(2, json!([]), false),
+            ]),
             reads,
         });
         let (orders, received) = std::sync::mpsc::channel();
         let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
         follow.read(1, 100, node.clone());
         read.recv_timeout(READ_TIMEOUT).expect("the asked read");
+        read.recv_timeout(READ_TIMEOUT).expect("the read after it");
         assert!(read.recv_timeout(Duration::from_millis(100)).is_err());
         drop(follow);
-        while let Ok(order) = received.recv_timeout(READ_TIMEOUT) {
-            assert!(matches!(order, SeatOrder::Background { .. }));
+        let told: Vec<(usize, bool)> = received
+            .iter()
+            .filter_map(|order| match order {
+                SeatOrder::Running { work, idle, .. } => Some((work.len(), idle)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [(0, true)]);
+        assert_eq!(
+            node.pages.reads().iter().map(position).collect::<Vec<_>>(),
+            [None, Some(1)]
+        );
+    }
+
+    /// The turn's last read may come before the record holds what the turn
+    /// started last: the read after it finds that, so the seat is never told
+    /// that nothing runs over work that does, and is once it ended.
+    #[test]
+    fn work_written_after_the_turn_s_last_read_is_never_told_as_nothing_running() {
+        let node = Arc::new(Pages::of([
+            page(1, json!([]), false),
+            page(2, json!([start("b1", Some(150))]), false),
+            page(3, json!([end("b1", Some(400))]), false),
+        ]));
+        let (orders, received) = std::sync::mpsc::channel();
+        let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
+        follow.read(1, 100, node);
+        let mut told = Vec::new();
+        while told.len() < 2 {
+            if let SeatOrder::Running { work, idle, .. } =
+                received.recv_timeout(READ_TIMEOUT).expect("an order")
+            {
+                told.push((work.len(), idle));
+            }
         }
-        assert_eq!(node.pages.reads(), [ThreadRead::Newest]);
+        assert_eq!(told, [(1, false), (0, true)]);
+        drop(follow);
+    }
+
+    /// `page` with what `with` changes of it.
+    fn but(
+        page: Result<Value, hide_node_link::LinkError>,
+        with: Value,
+    ) -> Result<Value, hide_node_link::LinkError> {
+        let mut page = page?;
+        for (key, value) in with.as_object().unwrap() {
+            page[key] = value.clone();
+        }
+        Ok(page)
+    }
+
+    /// Nothing listed as running is proof only from a record read whole, of an
+    /// agent whose background work Hide can know: Codex's says nothing of a
+    /// command that still runs, and one refused, read in part or passed over
+    /// may hold a start.
+    #[test]
+    fn only_a_whole_record_of_an_agent_hide_knows_the_work_of_proves_nothing_runs() {
+        let empty = |at| page(at, json!([]), false);
+        let older = json!({"before": {"position": 1, "incarnation": "f"}});
+        let skipped = |reason: &str| json!({"skipped": {reason: 1}});
+        let old_call = json!({"sessionUpdate": "tool_call", "toolCallId": "t", "title": "Bash",
+            "_meta": {"hide": {"at_ms": 90}}});
+        let (claude, codex) = (AdapterId::CLAUDE, AdapterId::CODEX);
+        for (case, adapter, pages, proven) in [
+            ("read whole", claude, vec![empty(1)], true),
+            ("no background tool", AdapterId::PI, vec![empty(1)], true),
+            ("starts unsaid", codex, vec![empty(1)], false),
+            (
+                "running",
+                claude,
+                vec![page(1, json!([start("b1", Some(150))]), false)],
+                false,
+            ),
+            (
+                "ended",
+                claude,
+                vec![
+                    page(1, json!([start("b1", Some(150))]), false),
+                    page(2, json!([end("b1", Some(160))]), false),
+                ],
+                true,
+            ),
+            (
+                "refused",
+                claude,
+                vec![empty(1), refused("thread_file_unreadable")],
+                false,
+            ),
+            (
+                "read again after a refusal",
+                claude,
+                vec![empty(1), refused("thread_cursor_stale"), empty(3)],
+                true,
+            ),
+            (
+                "the process's first records on an older page",
+                claude,
+                vec![but(empty(2), older.clone())],
+                false,
+            ),
+            (
+                "back to before the process",
+                claude,
+                vec![but(page(2, json!([old_call]), false), older)],
+                true,
+            ),
+            (
+                "a record too large to read",
+                claude,
+                vec![but(empty(1), skipped("line_capacity")), empty(2)],
+                false,
+            ),
+            (
+                "a call whose work is not followed",
+                claude,
+                vec![but(empty(1), skipped("background_start_unknown"))],
+                false,
+            ),
+            (
+                "words that are no conversation",
+                claude,
+                vec![but(empty(1), skipped("injected"))],
+                true,
+            ),
+            (
+                "not at its end",
+                claude,
+                std::iter::once(empty(1))
+                    .chain((2..MAX_PAGES + 2).map(|at| page(at, json!([]), true)))
+                    .collect(),
+                false,
+            ),
+        ] {
+            let mut record = Record::of(adapter, "s1", "/desk", Default::default()).unwrap();
+            record.turn(1, 100);
+            let pages = Pages::of(pages);
+            while !pages.answers.lock().unwrap().is_empty() {
+                record.read(&pages);
+            }
+            assert_eq!(record.nothing_runs(), proven, "{case}");
+        }
     }
 
     /// An end belongs to the turn whose prompt went out last before the
@@ -1161,7 +1351,8 @@ mod tests {
             reads,
         });
         let (orders, received) = std::sync::mpsc::channel();
-        let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
+        // No read but the ones asked for.
+        let follow = Follow::start_every(record(), orders, 7, Duration::from_secs(3_600)).unwrap();
         for tag in 1..=4 {
             follow.read(tag, 100 * tag, node.clone());
             read.recv_timeout(READ_TIMEOUT).expect("a read");

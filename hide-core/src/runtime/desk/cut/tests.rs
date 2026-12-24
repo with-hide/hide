@@ -642,6 +642,7 @@ fn a_bot_is_at_work_until_its_turn_and_what_it_left_running_end() {
             "background": 1, "background_rows": rows,
         }))
         .unwrap(),
+        idle: false,
     };
     hide.report(1, running(json!([{"id": "b1", "task": "make test"}])));
     hide.ends(&turn, "돌려 뒀어요.");

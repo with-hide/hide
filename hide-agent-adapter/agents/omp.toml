@@ -67,9 +67,11 @@ efforts = ["off", "auto", "low", "medium", "high", "xhigh", "max"]
 keys = ["esc"]
 
 # omp hands the agent the end of its background jobs (`bash` run async, a
-# `task` subagent) in an `async-result` message naming each job.
+# `task` subagent) in an `async-result` message naming each job, which the
+# result of the call that started it named.
 [session]
 background_ends = true
+background_known = true
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

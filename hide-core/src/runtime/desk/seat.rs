@@ -102,11 +102,13 @@ pub(super) enum SeatOrder {
     },
     /// The work the record of the process `grant` says its agent started
     /// and has not ended, oldest first, each time it changes
-    /// ([`super::record::Record::running`]).
+    /// ([`super::record::Record::running`]), and whether the record proves
+    /// that nothing runs.
     Running {
         grant: u64,
         work: Vec<super::record::Started>,
         unlisted: super::record::Unlisted,
+        idle: bool,
     },
     /// What the record of the process `grant` says its session ran with,
     /// each time it changes ([`super::record::Record::choice`]).
@@ -229,10 +231,12 @@ pub(super) enum SeatReport {
         line: Value,
     },
     /// The work the agent of the process `grant` still runs in the
-    /// background, named by the call that started it.
+    /// background, named by the call that started it; `idle` once its record
+    /// proves that it runs none ([`super::seats::Seat::idle`]).
     Running {
         grant: u64,
         work: crate::model::DeskRunningWork,
+        idle: bool,
     },
     TurnEnded {
         tag: u64,
@@ -1046,6 +1050,7 @@ impl SeatWorker {
                 grant,
                 work,
                 unlisted,
+                idle,
             } => {
                 // A list of a process the seat already ended is no one's.
                 let Some(running) = self
@@ -1064,7 +1069,7 @@ impl SeatWorker {
                     running.note.running = named;
                     running.noted(self.seat);
                 }
-                self.tell(SeatReport::Running { grant, work });
+                self.tell(SeatReport::Running { grant, work, idle });
             }
             SeatOrder::Choice { grant, choice } => {
                 // A choice of a process the seat already ended is no one's.
@@ -3962,7 +3967,8 @@ pub(super) mod tests {
         worker.orders = orders;
         let running = worker.running.as_mut().unwrap();
         running.record = Some(
-            super::super::record::Follow::start(
+            // No read but the ones asked for.
+            super::super::record::Follow::start_every(
                 super::super::record::Record::of(
                     AdapterId::CLAUDE,
                     "s1",
@@ -3972,6 +3978,7 @@ pub(super) mod tests {
                 .unwrap(),
                 worker.orders.clone(),
                 running.grant,
+                std::time::Duration::from_secs(3_600),
             )
             .unwrap(),
         );

@@ -424,10 +424,13 @@ keys = ["esc"]
 
 # Claude Code's session records prove which background tasks still run and
 # when a new process began (PRD agent-blocked-state B18, D-26), and say where
-# each ended: the `<task-notification>` it hands the agent.
+# each ended: the `<task-notification>` it hands the agent. The result of the
+# call that starts one says so; a call to a tool whose later work the records do
+# not follow is counted as one (`hide-session/src/turns/wake.rs`).
 [session]
 wake_devices = true
 background_ends = true
+background_known = true
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

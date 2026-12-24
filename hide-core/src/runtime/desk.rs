@@ -5302,10 +5302,11 @@ impl Runtime {
                 }
                 self.desk.threads.changed(thread);
             }
-            SeatReport::Running { work, .. } => {
+            SeatReport::Running { work, idle, .. } => {
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
                 };
+                held.idle = idle;
                 if held.running == work {
                     return false;
                 }
@@ -9047,11 +9048,13 @@ mod tests {
         runtime.test_seat_report(SeatReport::Running {
             grant,
             work: work.clone(),
+            idle: false,
         });
         assert_eq!(newest_row(&mut runtime).work, work);
         runtime.test_seat_report(SeatReport::Running {
             grant: grant + 1,
             work: Default::default(),
+            idle: true,
         });
         assert_eq!(newest_row(&mut runtime).work, work);
         runtime.test_seat_report(SeatReport::Ended {

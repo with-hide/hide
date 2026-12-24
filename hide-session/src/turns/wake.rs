@@ -40,6 +40,16 @@ pub(crate) fn starts_work(name: &str) -> bool {
     matches!(name, "Bash" | "Monitor" | "Agent" | "Task")
 }
 
+/// Whether a call to the tool `name` may leave work the records do not follow:
+/// a timer that wakes the agent later, a workflow, a subagent taken up again by
+/// a message. No start is read from its result.
+pub(crate) fn starts_unfollowed(name: &str) -> bool {
+    matches!(
+        name,
+        "CronCreate" | "ScheduleWakeup" | "Workflow" | "SendMessage"
+    )
+}
+
 /// Whether a call to the tool `name` asks to stop a task.
 pub(crate) fn stops_work(name: &str) -> bool {
     name == TASK_STOP

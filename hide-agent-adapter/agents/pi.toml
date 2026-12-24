@@ -108,6 +108,11 @@ efforts = ["off", "low", "medium", "high", "xhigh", "max"]
 [interrupt]
 keys = ["esc"]
 
+# Pi has no background tool: nothing it starts outlives its turn (pi-acp
+# 0.0.34, 2026-12-07).
+[session]
+background_known = true
+
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
 [sign_in]

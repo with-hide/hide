@@ -12,7 +12,9 @@ use super::build::{
     Origin, Outcome, Part, Step, Thread, TurnCut,
 };
 use crate::claude_attachment::Attachment;
-use crate::turns::wake::{TaskEnd, TaskStart, TaskStatus, task_ends, task_start, usage_number};
+use crate::turns::wake::{
+    TaskEnd, TaskStart, TaskStatus, starts_unfollowed, task_ends, task_start, usage_number,
+};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -281,6 +283,9 @@ fn tool_use(block: &Value, cwd: &str, thread: &mut Thread) {
         thread.unreadable("claude_tool_shape");
         return;
     };
+    if starts_unfollowed(name) {
+        thread.skip(super::BACKGROUND_START_UNKNOWN);
+    }
     let input = &block["input"];
     let text = |key: &str| input[key].as_str().unwrap_or_default();
     let call = match name {
@@ -517,6 +522,30 @@ mod tests {
         read(&[record])
             .into_iter()
             .find_map(|update| update["_meta"]["hide"].get("background_end").cloned())
+    }
+
+    /// A call that may leave work no record of its own follows is counted, so
+    /// a page that names no work running does not pass for proof of none; a
+    /// call whose result says what it started is not.
+    #[test]
+    fn a_call_whose_later_work_the_records_do_not_follow_is_counted() {
+        for (name, counted) in [
+            ("ScheduleWakeup", 1),
+            ("CronCreate", 1),
+            ("Workflow", 1),
+            ("SendMessage", 1),
+            ("Bash", 0),
+            ("Agent", 0),
+        ] {
+            let mut thread = Thread::new(true);
+            let call = json!({"type": "assistant", "message": {"role": "assistant", "id": "m1",
+                "model": "claude-opus-5-5", "content": [
+                    {"type": "tool_use", "id": "toolu_1", "name": name, "input": {}}]}});
+            record(&call, &mut thread);
+            let skipped = thread.into_parts().1;
+            let count = skipped.get("background_start_unknown").copied();
+            assert_eq!(count.unwrap_or(0), counted, "{name}");
+        }
     }
 
     /// Each way Claude Code words an end, as its records on this Mac hold

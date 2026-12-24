@@ -298,7 +298,8 @@ keys = ["esc"]
 
 # A paginated rollout says where a command that outlived its turn ended: its
 # `item_completed` lands after the turn's `task_complete` or `turn_aborted`.
-# A legacy rollout writes no such end, so it draws nothing.
+# A legacy rollout writes no such end, so it draws nothing. Neither says where
+# a command that is still running started, so `background_known` stays out.
 [session]
 background_ends = true
 

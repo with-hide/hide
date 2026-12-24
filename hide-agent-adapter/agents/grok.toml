@@ -205,9 +205,11 @@ keys = ["ctrl-c"]
 
 # Grok's own updates say where its background work ended: `task_completed`
 # for a command it moved to the background, `subagent_finished` that wakes
-# the agent for a subagent it did not wait on.
+# the agent for a subagent it did not wait on; `task_backgrounded` and
+# `subagent_spawned` say where each started.
 [session]
 background_ends = true
+background_known = true
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
