@@ -3,6 +3,7 @@
 //! first and publishes only the tied candidates in each priority tier.
 use super::scope::{RowRef, descendants, row_references};
 use crate::model::{DescendantCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -34,8 +35,8 @@ pub fn children_in_order<T: Copy>(
     children
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "FoldedLineage")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "FoldedLineage"))]
 pub struct Folded {
     pub tiers: Vec<Vec<Line>>,
     pub overflow: usize,
@@ -44,8 +45,8 @@ pub struct Folded {
     pub badge_children: Vec<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "FoldedLineageRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "FoldedLineageRow"))]
 pub struct Line {
     pub key: String,
     pub candidates: Vec<String>,
@@ -57,16 +58,17 @@ pub struct Line {
 }
 
 /// What a tree's first line asks of the operator.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "AgentTreeTurn")]
+#[cfg_attr(test, schemars(rename = "AgentTreeTurn"))]
 pub enum TurnKind {
     Question,
     Review,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentTreeScope")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentTreeScope"))]
 pub struct Tree {
     pub rows: Vec<TreeRow>,
     pub visible_rows: Vec<TreeRow>,
@@ -76,8 +78,8 @@ pub struct Tree {
     pub turn_kind: Option<TurnKind>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentTreeRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentTreeRow"))]
 pub struct TreeRow {
     pub pane_id: String,
     pub occurrence: usize,

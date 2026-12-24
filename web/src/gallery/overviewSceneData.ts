@@ -8,6 +8,7 @@ import type { AgentPullRequest, AgentRow, AgentState, BacklogItem, RowMark, Chec
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import states from "./agentStates.json";
 import { checkout, listedPull, REFERENCE_FOLDS, workspace } from "./sceneData";
+import { blankDevice } from "../blankRows";
 
 const MINUTE = 60_000;
 /** The hide project's issue key and the way a request names it, built from the number. */
@@ -257,10 +258,9 @@ export function overviewWorld(now: number): OverviewWorld {
       siblings_shown: 5,
       workspaces,
       inactive_projects: [],
-      no_agent_projects: [],
       sleeping_sessions: [],
       agents,
-      devices: [{ agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
+      devices: [{ ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
       focused_device_id: "local",
       focused_checkout_id: null,
     },

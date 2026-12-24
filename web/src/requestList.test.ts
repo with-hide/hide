@@ -34,7 +34,7 @@ function task(number: number): Task {
 }
 
 function block(verb: RequestVerb, extra: Partial<AgentRequest> = {}): AgentRequest {
-  return { verb, verb_since_unix_ms: NOW, request: null, later_by: null, pull_requests: [], ...extra };
+  return { verb, verb_since_unix_ms: NOW, request: null, later_by: null, pull_requests: [], request_summary: null, recent_turns: [], ...extra };
 }
 
 function agent(pane: string, verb: RequestVerb | null, extra: Partial<AgentRow> = {}): AgentRow {
@@ -60,7 +60,7 @@ function lens(row: AgentRow, task: Task | null = null): LensAgent {
 }
 
 function pull(number: number, extra: Partial<AgentPullRequest> = {}): AgentPullRequest {
-  return { number, title: `PR ${number}`, url: `https://github.com/acme/project/pull/${number}`, badge: "open", checks: "passing", head_branch: `b${number}`, closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null, ...extra };
+  return { number, title: `PR ${number}`, url: `https://github.com/acme/project/pull/${number}`, badge: "open", checks: "passing", head_branch: `b${number}`, closing_issues: [], live: true, duty: true, created: true, settled_at_unix_ms: null, review: null, ...extra };
 }
 
 describe("the request line (D-42, B52)", () => {

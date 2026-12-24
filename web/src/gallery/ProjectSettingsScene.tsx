@@ -45,7 +45,7 @@ export function ProjectSettingsScene({ params }: { params: URLSearchParams }) {
         // An agent's null profile follows the agent's default again, as the core merges it.
         const { agent_profiles: profiles, ...patch } = request.patch;
         const agentProfiles = Object.fromEntries(Object.entries({ ...saved?.agent_profiles, ...profiles }).filter((entry): entry is [string, string] => entry[1] !== null));
-        return { rest: { ...shell.rest, ui_state: { ...shell.rest?.ui_state, project_settings: { example: { device_id: workspace.device_id, root: workspace.path, ...saved, ...patch, agent_profiles: agentProfiles, version } }, project_settings_writes: { example: { device_id: workspace.device_id, root: workspace.path, request_id: request.request_id, state: "saved", error: null } } } } };
+        return { rest: { ...shell.rest, ui_state: { ...shell.rest?.ui_state, project_settings: { example: { device_id: workspace.device_id, root: workspace.path, repository: null, issue_source: null, new_work: null, base_branch: null, ...saved, ...patch, agent_profiles: agentProfiles, version } }, project_settings_writes: { example: { device_id: workspace.device_id, root: workspace.path, request_id: request.request_id, state: "saved", error: null, patch: {} } } } } };
       });
     }
     return true;
@@ -55,7 +55,7 @@ export function ProjectSettingsScene({ params }: { params: URLSearchParams }) {
     const guard = GUARD_STATES[state];
     const receipt: Record<string, ProjectSettingsWrite & { device_id: string; root: string }> = state === "pending" || state === "failed" ? { example: { device_id: workspace.device_id, root: workspace.path, request_id: "scene-intent", state, error: state === "failed" ? "project_settings_save_failed" : null, patch: { issue_source: "local" } } }
       : state === "guard-failed" ? { example: { device_id: workspace.device_id, root: workspace.path, request_id: "scene-intent", state: "failed", error: "project_settings_policy_failed", patch: { guardrails: { ...guard!, git_commands: true } } } } : {};
-    const settings: Record<string, ProjectSettings> = guard ? { example: { version: 2, device_id: workspace.device_id, root: workspace.path, guardrails: guard } } : {};
+    const settings: Record<string, ProjectSettings> = guard ? { example: { version: 2, device_id: workspace.device_id, root: workspace.path, guardrails: guard, repository: null, issue_source: null, new_work: null, base_branch: null } } : {};
     // The coverage line names the agents of this machine the guardrails do not reach (B25).
     // Agent accounts draws only on a machine that keeps a profile of its own (agent-profiles B15).
     const profiled = state === "agent-accounts";

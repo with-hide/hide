@@ -398,7 +398,7 @@ describe("a sleeping session", () => {
   });
 
   it("wakes a session whose sleep closed its pane from its sleeping session, its record kept to read", async () => {
-    const asleep: SleepingSession = { sleep_id: "sleep-1", node_id: "mac", checkout_path: "/repo", kind: "pi", identity_label: "갤러리 캡처 비교", group: "seen", phase: "sleeping", since_unix_ms: 0, reason: null, wake_available: true, checking: false };
+    const asleep: SleepingSession = { sleep_id: "sleep-1", node_id: "mac", checkout_path: "/repo", kind: "pi", identity_label: "갤러리 캡처 비교", group: "seen", phase: "sleeping", since_unix_ms: 0, reason: null, wake_available: true, checking: false, session_id: "" };
     const follow = vi.fn();
     const { container, actions } = await mount(null, null, { asleep, onSessionWake: follow });
     await act(async () => useShellStore.setState({ sessionThread: section({ pane: "gone" }), agents: [] }));

@@ -143,7 +143,7 @@ fn authoritative_final_node_tab_close_keeps_its_page_and_drops_its_bookmark() {
             .checkouts[0]
             .tabs,
     );
-    runtime.snapshot.status.remote[0].catalog.state = "resolving".to_owned();
+    runtime.snapshot.status.remote[0].catalog.state = crate::model::DeviceCatalogState::Resolving;
     runtime.reconcile_node_agent_topology(NODE);
     runtime.prune_device_view_callers(NODE);
     assert_eq!(

@@ -3,7 +3,7 @@ import type { AgentRow, DescendantCounts, DeskThreadRow, RowTurn, SubagentRow } 
 import { subagentsOf } from "../subagent-row";
 
 /** What the `도는 중` tray reads from a session's row: the counts the core publishes for it, and its children. */
-export type RunningRow = Pick<AgentRow, "subagents" | "subagent_rows" | "turn" | "lineage_child_pane_ids"> & { direct_child_counts?: Pick<DescendantCounts, "working"> };
+export type RunningRow = Pick<AgentRow, "subagents" | "subagent_rows" | "lineage_child_pane_ids"> & { turn?: RowTurn | null; direct_child_counts?: Pick<DescendantCounts, "working"> };
 
 /**
  * What the tray reads of a session it names as running: its pane, its turn and its latest prompt. Desk's and a pane's

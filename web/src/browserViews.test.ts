@@ -124,8 +124,8 @@ describe("placing pages", () => {
   it("knows an outside file's page by the core's inventory, which names it with no address", () => {
     const workspace = { device_id: "local", path: "/Users/example/project" };
     const inventory = [
-      { ...workspace, view_id: "e1", area_id: "a1", url: null, load: 0 },
-      { ...workspace, view_id: "d1", area_id: "a1", url: "https://example.com/", load: 1 },
+      { ...workspace, view_id: "e1", area_id: "a1", tray: null, url: null, load: 0 },
+      { ...workspace, view_id: "d1", area_id: "a1", tray: null, url: "https://example.com/", load: 1 },
     ];
     expect(outsideInInventory(inventory, workspaceKey(workspace), "e1")).toBe(true);
     expect(outsideInInventory(inventory, workspaceKey(workspace), "d1")).toBe(false);
@@ -176,6 +176,6 @@ describe("the retained pages the host is told of (PRD lane-desk-pair-view B32)",
   const where = { device_id: "local", path: "/r", view_id: "v1", area_id: "shelf", tray: null };
   it("hands a web page's address and load on, and an outside file neither", () => {
     expect(retainedRow({ ...where, url: "https://a.test/", load: 2 })).toEqual({ workspace: workspaceKey(where), id: "v1", area_id: "shelf", url: "https://a.test/", load: 2 });
-    expect(retainedRow({ ...where, url: null, load: 0 })).toEqual({ workspace: workspaceKey(where), id: "v1", area_id: "shelf" });
+    expect(retainedRow({ ...where, tray: null, url: null, load: 0 })).toEqual({ workspace: workspaceKey(where), id: "v1", area_id: "shelf" });
   });
 });

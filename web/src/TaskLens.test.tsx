@@ -87,7 +87,7 @@ const rows = (container: HTMLElement) => [...container.querySelectorAll("[data-t
 
 // The core orders 쉬는 중 by the time each row shows (`tasks::Standing`, the phone's order too); the list keeps that order.
 it.each(["status", "project"] as const)("in %s draws 쉬는 중 in the core's order, which no time a row shows moves", async (view) => {
-  const agents = [row("recent", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 300 }), row("old", { last_prompt_at_unix_ms: 200, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: null })];
+  const agents = [row("recent", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 300 }), row("old", { last_prompt_at_unix_ms: 200, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: undefined })];
   const cards = agents.map((agent) => card(agent.pane_id, "resting", "hide-main"));
   const { container } = await render(snapshot(agents, cards, view), agents);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());

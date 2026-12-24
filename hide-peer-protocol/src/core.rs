@@ -17,6 +17,7 @@
 //! reader skips a type it does not know. What a core does with a message
 //! is its own to decide; the daemons carry it.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -44,7 +45,7 @@ pub struct Party {
 /// One agent of a core by its registration there, and the name it goes by:
 /// a letter is between agents, never panes (PRD letters-missions-simplify
 /// D-21).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Agent {
     pub id: String,
     pub name: String,

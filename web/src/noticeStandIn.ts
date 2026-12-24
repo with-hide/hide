@@ -12,7 +12,7 @@ type Cell = string | null;
 const kinds = (table as unknown as { kinds: { kind: string; shows: Record<string, Cell> }[] }).kinds;
 
 /** Item `kind` at `place` in `group`, alerting as its kind's row of the notice table says (`contracts/notice-surfaces.json`). */
-export function noticeItem(kind: string, place: NoticePlace, group: Notice["group"]): Notice {
+export function noticeItem(kind: Notice["kind"], place: NoticePlace, group: Notice["group"]): Notice {
   const row = kinds.find((one) => one.kind === kind);
   if (!row) throw new Error(`no kind ${kind} in the notice table`);
   const shows = row.shows;

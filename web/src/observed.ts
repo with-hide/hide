@@ -1,15 +1,8 @@
 import { useElapsed } from "./components/elapsed";
 import { useInterfaceTranslation } from "./i18n/client";
+import type { Observation } from "./generated/snapshot";
 
-/** How current a value read from Git or GitHub is (`contracts/snapshot-wire-enums.json`: `observed_freshness`). */
-export const FRESHNESS = ["fresh", "stale", "failed"] as const;
-export type Freshness = (typeof FRESHNESS)[number];
-
-/**
- * One shape for a value read from Git or GitHub (PRD git-freshness D-09): the last value read stays beside it,
- * with when it was read and whether it is current, older than its reader's interval, or behind a failed read.
- */
-export type Observation = { freshness: Freshness; read_at_unix_ms: number | null };
+export type { Observation, ObservedFreshness as Freshness } from "./generated/snapshot";
 
 /** The tooltip line of a value that is not current, in the PR list's words (`GitHub 읽기 실패 · N분 전 값`), or null. */
 export function useObservedLine(observation: Observation | null | undefined, source: "git" | "github", host = ""): string | null {

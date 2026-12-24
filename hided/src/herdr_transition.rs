@@ -280,8 +280,11 @@ pub(crate) fn cli_answer(
     let shown = core.herdr_import_shown()?;
     let action = shown
         .as_ref()
-        .filter(|shown| (shown.workspaces > 0 || shown.waiting > 0) && shown.stage != "moving")
-        .and_then(|shown| (shown.kind == "import").then_some("import"));
+        .filter(|shown| {
+            (shown.workspaces > 0 || shown.waiting > 0)
+                && shown.stage != hide_core::SaveImportStage::Moving
+        })
+        .and_then(|shown| (shown.kind == hide_core::SaveImportKind::Import).then_some("import"));
     let asked = match (yes, action) {
         (true, Some(action)) => {
             let event = json!({

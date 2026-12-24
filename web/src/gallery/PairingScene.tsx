@@ -38,13 +38,14 @@ import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { standInHost } from "../practice/mount";
 import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
+import { blankDevice, blankPeer } from "../blankRows";
 
 const VIEWS = ["devices", "computer", "other", "allow", "request", "join", "failed", "ways", "update"] as const;
 type View = (typeof VIEWS)[number];
 
 const WORDS: Record<string, string[]> = { ko: ["바다", "연필", "구름", "사과"], en: ["engine", "bicycle", "muscle", "into"] };
 const key = (letter: string) => letter.repeat(64);
-const peer = (letter: string, name: string, over: Partial<Peer>): Peer => ({ key: key(letter), device_id: name.toLowerCase().replaceAll(" ", "-"), name, opens: null, opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
+const peer = (letter: string, name: string, over: Partial<Peer>): Peer => ({ ...blankPeer(), key: key(letter), device_id: name.toLowerCase().replaceAll(" ", "-"), name, opens: null, opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
 
 /** One machine per state a row says (B21, B25, B27, B50, B51). */
 const PEERS: Peer[] = [
@@ -79,11 +80,11 @@ const UPDATE_PEERS: Peer[] = [
 /** The MacBook runs two terminals here, so removing it offers to end them (B26). */
 const GUEST_PANES = [{ device_id: "macbook", key: key("a"), panes: [{ id: "guest:macbook:pane:w1:p1", pane: "w1:p1", since_unix_ms: 0 }, { id: "guest:macbook:pane:w1:p2", pane: "w1:p2", since_unix_ms: 0 }] }];
 
-const LOCAL: Device = { agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
+const LOCAL: Device = { ...blankDevice(), agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
 
 const helper = (id: string, label: string, over: Partial<Device> = {}): Device => ({ ...LOCAL, id, label, kind: "remote", state: "ready", ssh_alias: id, ...over });
 
-const MAC = { platform: "macos aarch64", consent: "granted", state: "ready" } as Device["host"];
+const MAC = { platform: "macos aarch64", consent: "granted", state: "ready", helper_root: null, cli_dir: null, contract: 0, bound_identity: null, granted_at_unix_ms: null, message: null, helper_path: null } as Device["host"];
 const LINUX = { platform: "linux x86_64", consent: "granted", state: "ready" } as Device["host"];
 const WINDOWS = { platform: "windows x86_64", consent: "granted", state: "ready" } as Device["host"];
 /** A device that was switched to its machine's own Hide: the paired machine's device, under the id it had. */

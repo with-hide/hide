@@ -156,8 +156,8 @@ describe("resolving the target a start goes to", () => {
     const snapshot = rest();
     snapshot.navigator!.workspaces![0]!.is_git = true;
     snapshot.ui_state = { project_settings: {
-      unrelated: { version: 1, device_id: "mini", root: "/hide", new_work: "checkout" },
-      selected: { version: 1, device_id: "local", root: "/hide", new_work: "worktree" },
+      unrelated: { version: 1, device_id: "mini", root: "/hide", new_work: "checkout", repository: null, issue_source: null, base_branch: null },
+      selected: { version: 1, device_id: "local", root: "/hide", new_work: "worktree", repository: null, issue_source: null, base_branch: null },
     } } as SnapshotRest["ui_state"];
     const scoped = overviewTargets(snapshot, "w-hide");
     expect(scoped.defaultKey).toBe(worktreeKey("local", "/hide"));

@@ -95,7 +95,7 @@ pub(super) fn written() -> Vec<Written> {
     ]
 }
 
-fn issue_reference() -> IssueReference {
+pub(super) fn issue_reference() -> IssueReference {
     IssueReference {
         repository: text("repository"),
         number: 1,
@@ -524,7 +524,7 @@ fn issue_work_snapshot() -> IssueWorkSnapshot {
     }
 }
 
-fn issue_settings_snapshot() -> IssueSettingsSnapshot {
+pub(super) fn issue_settings_snapshot() -> IssueSettingsSnapshot {
     IssueSettingsSnapshot {
         ai_worktree_name: true,
         closes_instruction: true,
@@ -653,7 +653,7 @@ fn session_pull() -> SessionPull {
     }
 }
 
-fn session_pulls() -> SessionPulls {
+pub(super) fn session_pulls() -> SessionPulls {
     SessionPulls {
         pulls: vec![session_pull()],
         omitted: 1,

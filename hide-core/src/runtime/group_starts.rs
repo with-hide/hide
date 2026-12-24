@@ -2,6 +2,7 @@
 //! write-ahead claim for its external effect, never a saved prompt.
 use super::*;
 use crate::workspace_views;
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,9 +19,10 @@ pub(crate) struct StartTarget {
     pub add_pane: bool,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "AgentStartState")]
+#[cfg_attr(test, schemars(rename = "AgentStartState"))]
 pub enum StartState {
     Pending,
     Failed,

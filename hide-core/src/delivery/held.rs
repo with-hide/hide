@@ -7,6 +7,7 @@
 //! operator's part in one. Letters and notices are read as one list
 //! (`Holds::items`), so neither is counted by a rule of its own.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
@@ -209,9 +210,10 @@ pub(crate) fn retain_notices(
 /// Hide cannot reach, another conversation in it, or bells the agent did
 /// not take are Hide's to settle (the agent's end hands its letters on, a
 /// wake or a later turn takes them), never the operator's.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "MissionLettersHeldFor")]
+#[cfg_attr(test, schemars(rename = "MissionLettersHeldFor"))]
 pub enum HeldFor {
     /// The agent waits for the operator's approval on a menu or a plan.
     Approval,
@@ -271,8 +273,8 @@ pub(crate) fn held_for(hold: Hold) -> Option<HeldFor> {
 /// operator can let through: how many letters, how many notices, what the
 /// operator does (the first `HeldFor` among them) and when the oldest began
 /// to wait.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "MissionHeldLetters")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MissionHeldLetters"))]
 pub struct HeldLetters {
     pub count: u32,
     /// Hide's own notices held with them; absent with none, and from a core

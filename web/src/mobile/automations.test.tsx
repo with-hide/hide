@@ -6,12 +6,12 @@
 // makes, edits or removes an automation.
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PhoneAutomation, ServerFrame } from "./protocol";
+import type { PhoneAutomation, PhoneNotices, ServerFrame } from "./protocol";
 import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
 import { notice } from "../../test/notices";
 
 /** The computer's notice list: its automations' items in the groups its core stands them in, 내 차례 counted as the core counts it. */
-function notices(items: { id: string; kind: string; group: "needs_you" | "done" }[]): ServerFrame {
+function notices(items: { id: string; kind: PhoneNotices["items"][number]["kind"]; group: "needs_you" | "done" }[]): ServerFrame {
   return {
     type: "notices",
     items: items.map(({ id, kind, group }) => notice(kind, { kind: "automation", device: "mac", id }, group)),

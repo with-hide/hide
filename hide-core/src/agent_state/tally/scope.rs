@@ -1,7 +1,9 @@
 //! Per-surface scope membership and counts. Physical groups, root headings
 //! and request rows deliberately have different membership.
+use crate::agent_state::turn::Bucket;
 use crate::agent_state::{AgentGroup, RequestVerb};
 use crate::model::{MarkCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -10,7 +12,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// happen (with-hide/hide#3786): its own Needs You line on the scope of the
 /// core's machine, the one way an update of another machine reaches 내 차례.
 /// It stands until that machine updates or is asked again.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PeerUpdateLine {
     /// The paired machine, by its device id.
     pub device_id: String,
@@ -21,8 +24,8 @@ pub struct PeerUpdateLine {
     pub since_unix_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeGroupCounts")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeGroupCounts"))]
 pub struct GroupCounts {
     pub needs_you: usize,
     pub done: usize,
@@ -47,7 +50,8 @@ impl GroupCounts {
 /// publishes the table (`Scope::own_groups`, the phone's automations frame
 /// for an automation's lines), so the desktop and the phone place each line
 /// where its count stands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct OwnGroups {
     /// A mission's own item: a node waits on the operator.
     pub mission_asks: AgentGroup,
@@ -82,23 +86,23 @@ impl Default for OwnGroups {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeGroupRows")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeGroupRows"))]
 pub struct GroupRows {
     pub group: String,
     pub rows: Vec<RowRef>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeMember")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeMember"))]
 pub struct Member {
     pub pane_id: String,
     pub project_id: String,
     pub checkout_id: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeSectionRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeSectionRow"))]
 pub struct TreeRow {
     pub pane_id: String,
     pub occurrence: usize,
@@ -106,32 +110,32 @@ pub struct TreeRow {
     pub descendants: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeSection")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeSection"))]
 pub struct Section {
     pub group: String,
     pub rows: Vec<TreeRow>,
     pub count: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeRequestRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeRequestRow"))]
 pub struct RequestRow {
     /// Index into this scope's members; a pane can belong to two projects.
     pub member: usize,
     pub children: Vec<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeRequestGroup")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeRequestGroup"))]
 pub struct RequestGroup {
     pub verb: RequestVerb,
     /// Index into this scope's request rows, already in display order.
     pub rows: Vec<usize>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeRequests")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeRequests"))]
 pub struct Requests {
     pub rows: Vec<RequestRow>,
     pub groups: Vec<RequestGroup>,
@@ -152,8 +156,8 @@ impl Default for Requests {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeBuckets")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeBuckets"))]
 pub struct Buckets {
     pub turn: usize,
     pub working: usize,
@@ -161,8 +165,8 @@ pub struct Buckets {
     pub resting: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeTurns")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeTurns"))]
 pub struct TurnCounts {
     pub question: usize,
     pub approval: usize,
@@ -176,8 +180,8 @@ pub struct TurnCounts {
 pub const RAISED_SHOWN: [(AgentGroup, usize); 2] =
     [(AgentGroup::NeedsYou, 5), (AgentGroup::Done, 3)];
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeRaised")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeRaised"))]
 pub struct Raised {
     pub group: AgentGroup,
     pub shown: Vec<RowRef>,
@@ -187,8 +191,8 @@ pub struct Raised {
 /// A scope carries both physical totals and Overview membership. The latter
 /// uses the first checkout owner and deduplicates inside each project, as the
 /// former web scope did; the checkout badge still uses its last-owner tally.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentScope")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentScope"))]
 pub struct Scope {
     pub overview_needs_you: usize,
     pub has_working: bool,
@@ -280,8 +284,8 @@ pub struct Scope {
     pub global_tree: super::lineage::Tree,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopeListed")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopeListed"))]
 pub struct Listed {
     pub pane_id: String,
     pub device_id: String,
@@ -290,15 +294,16 @@ pub struct Listed {
     pub index: usize,
 }
 /// A whole folder, or one checkout of a project.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlaceKind {
     Folder,
     Checkout,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "ScopePlace")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ScopePlace"))]
 pub struct Place {
     pub project_id: String,
     pub checkout_id: String,
@@ -543,11 +548,10 @@ pub(super) fn scope(
     for (member, place) in members.iter().enumerate() {
         let row = first_by_pane[place.pane_id.as_str()];
         match row.state.bucket {
-            "turn" => value.buckets.turn += 1,
-            "working" => value.buckets.working += 1,
-            "delegating" => value.buckets.delegating += 1,
-            "resting" => value.buckets.resting += 1,
-            other => unreachable!("core emitted unknown bucket {other}"),
+            Bucket::Turn => value.buckets.turn += 1,
+            Bucket::Working => value.buckets.working += 1,
+            Bucket::Delegating => value.buckets.delegating += 1,
+            Bucket::Resting => value.buckets.resting += 1,
         }
         if row.group == "done" {
             value.turns.done += 1;
@@ -1642,8 +1646,8 @@ impl Scope {
 
 /// A physical source occurrence. Pane identity alone cannot distinguish
 /// duplicate reported rows that intentionally remain on physical lists.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "AgentRef")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentRef"))]
 pub struct RowRef {
     pub pane_id: String,
     pub occurrence: usize,

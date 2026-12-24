@@ -75,7 +75,7 @@ function groups(waiting: string[], count = waiting.length): AgentGroup[] {
 type Listed = { notices: PhoneNotices; asks: PhoneBotAsk[] };
 function list(own: { missions?: string[]; asks?: string[]; bots?: string[]; omitted?: number } = {}, needsYou = 0): Listed {
   const alerts = { dot: false, count: true, push: true };
-  const item = (kind: string, place: PhoneNotices["items"][number]["place"]) => ({ kind, place, group: "needs_you" as const, alerts });
+  const item = (kind: PhoneNotices["items"][number]["kind"], place: PhoneNotices["items"][number]["place"]) => ({ kind, place, group: "needs_you" as const, alerts });
   const bots = own.bots ?? [];
   return {
     notices: {

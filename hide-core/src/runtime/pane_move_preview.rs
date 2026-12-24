@@ -2,6 +2,7 @@
 //! waits; no terminal controller, attachment, focus or grid is touched.
 use super::*;
 use crate::engine::Wait;
+use crate::model::PaneMovePreviewPhase;
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -59,7 +60,7 @@ impl Runtime {
         self.snapshot.status.pane_move_preview = Some(crate::model::PaneMovePreviewSnapshot {
             request_id: request.request_id.clone(),
             tab_id: request.tab_id.clone(),
-            phase: "preparing".into(),
+            phase: PaneMovePreviewPhase::Preparing,
             panes: Vec::new(),
             message: None,
         });
@@ -83,7 +84,7 @@ impl Runtime {
     }
     fn fail_pane_move_preview(&mut self, message: &str) {
         if let Some(preview) = self.snapshot.status.pane_move_preview.as_mut() {
-            preview.phase = "failed".into();
+            preview.phase = PaneMovePreviewPhase::Failed;
             preview.message = Some(message.into());
         }
     }
@@ -202,7 +203,11 @@ impl Runtime {
                         && let Some(preview) = guard.snapshot.status.pane_move_preview.as_mut()
                     {
                         preview.panes = rows;
-                        preview.phase = if message.is_some() { "failed" } else { "ready" }.into();
+                        preview.phase = if message.is_some() {
+                            PaneMovePreviewPhase::Failed
+                        } else {
+                            PaneMovePreviewPhase::Ready
+                        };
                         preview.message = message;
                     }
                     guard.pump_pane_move_preview();
@@ -213,7 +218,7 @@ impl Runtime {
         if let Err(error) = spawned {
             self.pane_move_preview.running = false;
             if let Some(preview) = self.snapshot.status.pane_move_preview.as_mut() {
-                preview.phase = "failed".into();
+                preview.phase = PaneMovePreviewPhase::Failed;
                 preview.message = Some(error.to_string());
             }
         }

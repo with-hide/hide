@@ -9,6 +9,8 @@
 //! configuration files; an agent the operator types into a terminal follows
 //! that configuration alone.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +23,7 @@ pub(crate) const OPTIONS_WORD_LIMIT: usize = 32;
 /// One agent's choice on one machine. A missing entry is `Full`, the
 /// default for every operator, so only a choice that differs is saved.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum AgentPermission {
     /// The agent's declared full-access option (`hide_agent_adapter::FullAccess`).

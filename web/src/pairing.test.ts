@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { NOTHING_UNDER_WAY, directionKey, isPairLink, joinFailureKey, listedDevices, machinesWithOwnRow, mayRequest, openedMachines, ownWindow, pairedMachines, peerRouteKey, peerState, refusalKey, relayed, requestLine, sshTip, timeLeft, type Peer } from "./pairing";
 import type { SnapshotRest } from "./snapshot";
+import { blankPeer } from "./blankRows";
 
-const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
+const peer = (over: Partial<Peer> = {}): Peer => ({ ...blankPeer(), key: "ab".repeat(32), device_id: "windows-pc", name: "Windows PC", opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null, ...over });
 
 describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51)", () => {
   it("says who opens whom from the reading machine's side", () => {

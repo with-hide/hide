@@ -1,6 +1,8 @@
 //! Durable sleeping-session identity, separate from every execution/pane.
 use super::*;
 use crate::recent_closed::ClosedContext;
+#[cfg(test)]
+use schemars::JsonSchema;
 
 /// A finite archive, independent of per-tab geometry or tree-close budgets.
 pub const MAX_DORMANT_RECORDS: usize = 256;
@@ -11,6 +13,7 @@ pub const DORMANT_BUDGET_SPENT: &str =
     "Resolve a pending sleeping-session operation before starting another";
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(transparent)]
 pub struct SleepId(String);
 
@@ -60,6 +63,7 @@ impl<'de> Deserialize<'de> for SleepId {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DormantPhase {
     SavingClose,
@@ -474,6 +478,7 @@ impl AgentSleepStore {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SleepingSession"))]
 pub struct SleepingSessionSnapshot {
     pub sleep_id: SleepId,
     pub node_id: String,

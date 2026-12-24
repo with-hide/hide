@@ -735,8 +735,7 @@ impl Runtime {
                         .start_refused
                         .and_then(crate::model::DeviceProblem::of_start_refused))
                 })
-                .filter(|_| state != "ready")
-                .map(|problem| problem.code().to_owned());
+                .filter(|_| state != "ready");
             let sign_in = sign_ins.get(&device.id).cloned();
             let test = tests.get(&device.id).cloned();
             let not_carried = self.device_not_carried.get(&device.id).copied();

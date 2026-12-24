@@ -83,19 +83,22 @@ fn the_host_list_names_each_alias_its_address_and_the_device_that_holds_it() {
 
     assert_eq!(
         shared.lock().unwrap().snapshot().status.ssh_hosts.state,
-        "idle"
+        crate::model::SshHostsState::Idle
     );
     {
         // Under the event's own lock: the listing's answers come at once, so
         // after a release it may already have ended.
         let mut runtime = shared.lock().unwrap();
         assert!(runtime.dispatch_json(&list_event()));
-        assert_eq!(runtime.snapshot().status.ssh_hosts.state, "loading");
+        assert_eq!(
+            runtime.snapshot().status.ssh_hosts.state,
+            crate::model::SshHostsState::Loading
+        );
         // A request while one runs is the same listing, not a second one.
         assert!(!runtime.dispatch_json(&list_event()));
     }
     wait(&shared, "the host list", |runtime| {
-        runtime.snapshot().status.ssh_hosts.state == "ready"
+        runtime.snapshot().status.ssh_hosts.state == crate::model::SshHostsState::Ready
     });
 
     let listing = shared.lock().unwrap().snapshot().status.ssh_hosts.clone();
@@ -123,7 +126,10 @@ fn the_host_list_names_each_alias_its_address_and_the_device_that_holds_it() {
     assert_eq!(row("fresh").address.as_deref(), Some("grab@10.0.0.9:2222"));
     assert_eq!(row("fresh").added_as.as_deref(), Some("Old"));
     assert_eq!(row("broken").address, None);
-    assert_eq!(row("broken").problem.as_deref(), Some("ssh_failed"));
+    assert_eq!(
+        row("broken").problem,
+        Some(hide_node_link::device::SshHostProblem::SshFailed)
+    );
     assert_eq!(row("broken").added_as, None);
     assert!(!listing.truncated);
 
@@ -161,7 +167,7 @@ fn a_missing_config_or_program_lists_nothing_or_names_the_problem() {
     // No ~/.ssh/config at all: ready, with no host to offer (B52).
     assert!(shared.lock().unwrap().dispatch_json(&list_event()));
     wait(&shared, "the empty list", |runtime| {
-        runtime.snapshot().status.ssh_hosts.state == "ready"
+        runtime.snapshot().status.ssh_hosts.state == crate::model::SshHostsState::Ready
     });
     assert!(
         shared
@@ -190,7 +196,10 @@ fn a_missing_config_or_program_lists_nothing_or_names_the_problem() {
         .hosts
         .clone();
     assert_eq!(hosts[0].alias, "lonely");
-    assert_eq!(hosts[0].problem.as_deref(), Some("ssh_missing"));
+    assert_eq!(
+        hosts[0].problem,
+        Some(hide_node_link::device::SshHostProblem::SshMissing)
+    );
 }
 
 /// A runtime whose account has `config` as its ssh config and whose `ssh -G`
@@ -255,7 +264,7 @@ fn add_device_and_the_first_run_step_agree_on_which_host_is_added() {
         assert!(shared.lock().unwrap().dispatch_json(&event(kind)));
     }
     wait(&shared, "both listings", |runtime| {
-        runtime.snapshot().status.ssh_hosts.state == "ready"
+        runtime.snapshot().status.ssh_hosts.state == crate::model::SshHostsState::Ready
             && runtime.snapshot().status.machine_profiles.state
                 == crate::model::MachineProfilesState::Ready
     });

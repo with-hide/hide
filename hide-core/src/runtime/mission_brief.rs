@@ -11,6 +11,7 @@
 //! mission of sixty-four nodes never sends sixty-four briefs of up to
 //! 16 KiB with every change.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +20,8 @@ use super::Runtime;
 /// The brief the operator asked to read, for one node at a time. `text` is
 /// null when the node holds none, so the panel draws nothing rather than an
 /// empty box.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct MissionBriefSnapshot {
     pub mission: Option<String>,
     pub node: Option<String>,

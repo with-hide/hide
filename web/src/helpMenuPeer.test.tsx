@@ -11,6 +11,7 @@ import type { Peer, PeerHide } from "./pairing";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { blankPeer } from "./blankRows";
 
 // issue 3786: while this window shows a paired computer's screen, `?` Help is that computer's, led by what
 // can be done about a Hide older than this one's; that computer's rail tile wears the amber dot and says its version.
@@ -21,7 +22,7 @@ afterEach(() => { document.body.innerHTML = ""; });
 const KEY = "ab".repeat(32);
 
 function world(hide: Partial<PeerHide> | null, over: Partial<Peer> = {}): SnapshotRest {
-  const peer: Peer = {
+  const peer: Peer = { ...blankPeer(),
     key: KEY,
     device_id: "mini",
     name: "Mac-mini",
@@ -31,7 +32,7 @@ function world(hide: Partial<PeerHide> | null, over: Partial<Peer> = {}): Snapsh
     path: "direct",
     reason: null,
     update: null,
-    hide: hide === null ? null : { version: "1.3.2", older: true, takes: "auto", auto_match: false, tells: true, ...hide },
+    hide: hide === null ? undefined : { version: "1.3.2", older: true, takes: "auto", auto_match: false, tells: true, ...hide },
     ...over,
   };
   return {

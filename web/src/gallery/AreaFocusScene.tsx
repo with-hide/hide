@@ -8,7 +8,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { RemotePaneCanvas } from "../PaneGrid";
 import { PairLayer } from "../PairLayer";
 import type { RemoteView } from "../remote";
-import type { AgentLayout } from "../agentLayout";
+import type { AgentLayoutSnapshot } from "../generated/snapshot";
 import type { AgentRow, Checkout, EditorDocumentSnapshot, EditorTabSnapshot, PaneLayout, PaneRow, SnapshotRest, Tab, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { useShellStore } from "../store";
 import { applyTerminalTheme, feedChunks, focusTerminal } from "../terminals";
@@ -17,7 +17,7 @@ import { DisplayTab, ViewAreas } from "../ViewAreas";
 import { installKeyboardOwner, noteKeyboardOwner, useKeyboardOwner } from "../viewFocus";
 import { VIEW_WORDS } from "../viewLayout";
 import { emptyScope, legacyRest } from "../../test/legacyAgentScope";
-import { blankCheckout, blankPane, blankWorkspace } from "../blankRows";
+import { blankCheckout, blankDevice, blankPane, blankWorkspace, blankWorkspaceView } from "../blankRows";
 
 const Tree = createAreaTree<ViewDisplaySnapshot>("view");
 const CONTENT = "# 한글 노트\n\n현재 입력을 받는 영역만 강조합니다.\n다른 영역의 원래 선택과 내용은 읽을 수 있습니다.\n\nfixture % echo 한글 확인\n한글 확인";
@@ -163,12 +163,12 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
     agent_scope: emptyScope(),
   }), [tab]);
 
-  const agentLayout = useMemo<AgentLayout>(() => ({
-    root: { area: { id: "a1", active: tabId, displays: [{ id: tabId }, { id: "focus-t2" }, { id: "focus-t3" }] } },
+  const agentLayout = useMemo<AgentLayoutSnapshot>(() => ({
+    root: { area: { id: "a1", active: tabId, displays: [{ id: tabId, focused: 0 }, { id: "focus-t2", focused: 0 }, { id: "focus-t3", focused: 0 }] } },
     active_area: "a1",
     canvases: {},
     group_id: null,
-    groups: undefined,
+    groups: [], start_receipts: [], can_undo_group: false, waiting: 0,
     drafts: [],
     limits: { areas: 6, depth: 3, displays: 64 },
     display_count: 3,
@@ -223,8 +223,8 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
         focused_device_id: "local",
         focused_checkout_id: checkout.id,
         devices: [
-          { id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 1, test: null, agent_scope: emptyScope() },
-          ...(isDevice ? [{ id: "mac-mini", kind: "ssh" as const, label: "Mac mini", state: "connected" as const, message: null, ssh_alias: "mini", agent_count: 1, test: null, agent_scope: emptyScope() }] : []),
+          { ...blankDevice(), id: "local", kind: "local", label: "This Mac", state: "local", message: null, ssh_alias: null, agent_count: 1, test: null, agent_scope: emptyScope() },
+          ...(isDevice ? [{ ...blankDevice(), id: "mac-mini", kind: "ssh", label: "Mac mini", state: "connected", ssh_alias: "mini", agent_count: 1 }] : []),
         ],
         workspaces: [{ ...blankWorkspace(), id: "ws-focus", path: "/fixture/hide", device_id: "local", label: "hide", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }],
       },
@@ -233,9 +233,9 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
         panes: [p1, p2, p3].map((row) => ({ pane_id: row.id, transport_state: "connected", exit_code: null, closed: false, transport_message: null, transport_generation: 1, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "none" })),
         headers: {},
       },
-      workspace_view: {
+      workspace_view: { ...blankWorkspaceView(),
         device_id: "local", path: "/fixture/hide", open: withView,
-        tray: { tab_id: tabId, shown: withView, count: 2, ...(focusMode ? { pair: { tab_id: tabId, pane_id: p1.id, alone: false, folded: [] } } : {}) },
+        tray: { tab_id: tabId, shown: withView, count: 2, floats: false, ...(focusMode ? { pair: { tab_id: tabId, pane_id: p1.id, alone: false, folded: [], shown: 0 } } : {}) },
         ...(focusMode ? {
           pair_mode: { on: true, ratio: 0.5 },
           layout: {

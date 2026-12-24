@@ -6,6 +6,8 @@ use crate::engine::{Engine, SharedEngine, Wait, Zoom};
 use crate::sidebar::SessionSnapshotPayload;
 use crate::split_tree::Edge;
 use crate::workspace_views;
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -23,6 +25,7 @@ pub(super) struct Workspace {
     checkout_path: String,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub(super) struct Source {
     pane_id: String,
     tab_id: String,

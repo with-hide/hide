@@ -162,7 +162,7 @@ fn disconnected_preview_settles_as_failed_without_changing_focus() {
             .as_ref()
             .unwrap()
             .phase,
-        "failed"
+        crate::model::PaneMovePreviewPhase::Failed
     );
     assert_eq!(runtime.snapshot.terminal.pane_id, before);
     let snapshot = serde_json::to_value(&runtime.snapshot).unwrap();

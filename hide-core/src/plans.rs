@@ -17,6 +17,7 @@
 //! order, the evidence its output asks for and the delegated child's report
 //! (D-13, D-14), for `node` and `set` alike.
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -47,9 +48,10 @@ pub const STALE_AFTER_MS: u64 = 30 * 60 * 1000;
 
 /// Where one step stands (D-03). A dropped step counts as finished for the
 /// steps below it (D-26) and is left out of the count (D-25).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "PlanStepStatus")]
+#[cfg_attr(test, schemars(rename = "PlanStepStatus"))]
 pub enum StepStatus {
     Planned,
     Working,
@@ -64,9 +66,10 @@ impl StepStatus {
 }
 
 /// What a step leaves behind, drawn as the tail of its card (D-02).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "PlanOutput")]
+#[cfg_attr(test, schemars(rename = "PlanOutput"))]
 pub enum Output {
     Pr,
     File,
@@ -76,9 +79,10 @@ pub enum Output {
 /// Whether the operator's review is still awaited (D-04): a plan put up
 /// with `--ask` is proposed until the agent records the operator's answer
 /// with `hide task approve`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "PlanReview")]
+#[cfg_attr(test, schemars(rename = "PlanReview"))]
 pub enum Review {
     #[default]
     Approved,
@@ -88,11 +92,10 @@ pub enum Review {
 /// What a finished step left, as its done recorded it after the check (PRD
 /// hide-plan-delegate D-13, D-19): a pull request by repository and number,
 /// or a file by its path below the session's checkout.
-#[derive(
-    Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
-)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[schemars(rename = "PlanEvidence")]
+#[cfg_attr(test, schemars(rename = "PlanEvidence"))]
 pub enum Evidence {
     /// `repo` is empty while the claim waits for its check.
     Pr {
@@ -118,9 +121,10 @@ impl Evidence {
 /// Where a handed step's current attempt stands, as its child's letters and
 /// its end say (D-07, D-22): working, its success report came, it sent a
 /// `block`, or its pane closed for good without a report.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "PlanDelegationState")]
+#[cfg_attr(test, schemars(rename = "PlanDelegationState"))]
 pub enum DelegationState {
     Working,
     Reported,
@@ -1038,8 +1042,8 @@ pub fn finished(plan: &Plan) -> bool {
 
 /// What a plan says at a glance (D-08, D-25): the current step, the step
 /// after it, and `done` of `total`, where a dropped step counts in neither.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PlanProgress")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PlanProgress"))]
 pub struct Progress {
     pub current: Option<String>,
     pub next: Option<String>,
@@ -1048,7 +1052,8 @@ pub struct Progress {
     pub finished: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct PlanView {
     /// The pane as the agent rows name it; empty in a session's record.
     pub pane_id: String,
@@ -1061,8 +1066,8 @@ pub struct PlanView {
     pub updated_at_unix_ms: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PlanStep")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PlanStep"))]
 pub struct StepView {
     pub key: String,
     pub title: String,
@@ -1104,8 +1109,8 @@ impl dag::Node for StepView {
 /// A step's child as the screen draws it (B20): where its attempt stands,
 /// who it is, and its pane and session while Hide knows them, so the
 /// screen reads the child's own plan by its session (D-12, D-33).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PlanDelegation")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PlanDelegation"))]
 pub struct DelegationView {
     pub state: DelegationState,
     pub attempt: u32,

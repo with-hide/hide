@@ -190,7 +190,7 @@ pub(super) fn written() -> Vec<Written> {
     ]
 }
 
-fn connection_starter() -> ConnectionStarter {
+pub(super) fn connection_starter() -> ConnectionStarter {
     ConnectionStarter {
         connection: text("connection"),
         name: text("name"),

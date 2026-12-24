@@ -854,7 +854,7 @@ fn acknowledged_remote_repository_edits_invalidate_native_intake_before_returnin
     project.device_id = "mini".into();
     project.remote_target_id = Some("mini".into());
     let mut remote = super::device_catalog::connected_status("mini");
-    remote.catalog.state = "ready".into();
+    remote.catalog.state = crate::model::DeviceCatalogState::Ready;
     remote.session = Some(RemoteSessionSnapshot {
         workspaces: vec![project],
         agents: vec![],

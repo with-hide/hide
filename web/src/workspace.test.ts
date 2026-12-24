@@ -120,7 +120,7 @@ describe("the right lane's two columns (PRD lane-two-columns)", () => {
   });
 
   it("reads what the viewing column shows: the front tab's desk while it is shown and has a tab, or while the file tree stands in its list column (PRD lane-desk-pair-view D-06; mission-152)", () => {
-    const tray = (shown: boolean, explorer = false) => ({ tray: { tab_id: "t1", shown, count: 1 }, explorer });
+    const tray = (shown: boolean, explorer = false) => ({ tray: { tab_id: "t1", shown, count: 1, floats: false }, explorer });
     expect(laneViewOf(tray(true), true)).toBe("documents");
     expect(laneViewOf(tray(true), false)).toBe("none");
     expect(laneViewOf(tray(false), true)).toBe("none");
@@ -172,8 +172,8 @@ describe("the page a Workspace draws in front (PRD browser-width-zoom D-04)", ()
     device_id: "local",
     path,
     open: true,
-    tray: { tab_id: "t1", shown, count: displays.length },
-    layout: { root: { area: { id: "area-1", active, displays } }, active_area: "area-1", limits: { areas: 4, depth: 2, displays: 32 }, display_count: displays.length } as unknown as ViewLayoutSnapshot,
+    tray: { tab_id: "t1", shown, count: displays.length, floats: false },
+    layout: { root: { area: { id: "area-1", active, displays } }, active_area: "area-1", limits: { areas: 4, depth: 2, displays: 32 }, display_count: displays.length, floats: false } as unknown as ViewLayoutSnapshot,
   });
   const file = display("d1", "file");
   const page = display("d2", "browser", "http://localhost:5173/");
@@ -206,7 +206,7 @@ describe("the page a Workspace draws in front (PRD browser-width-zoom D-04)", ()
       device_id: "local",
       path: "/a",
       open: true,
-      tray: { tab_id: "t1", shown: true, count: 2 },
+      tray: { tab_id: "t1", shown: true, count: 2, floats: false },
       layout: { root: { split: { id: "s", axis: "row", ratio: 0.5, first: { area: { id: "area-1", active: "d1", displays: [file] } }, second: { area: { id: "area-2", active: other.id, displays: [other] } } } }, active_area, limits: { areas: 4, depth: 2, displays: 32 }, display_count: 2 } as unknown as ViewLayoutSnapshot,
     });
     // A page loading again in an area the call did not land in widens nothing.

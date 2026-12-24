@@ -16,7 +16,10 @@ use hide_kit::{Availability, ComponentId, KitReport, Scope};
 
 use super::Runtime;
 use super::hosts::HostPhase;
-use crate::model::{CodexDaemonOffSnapshot, KitAgentSnapshot, KitSnapshot, KitUnavailable};
+use crate::model::{
+    CodexDaemonOffSnapshot, DeviceHostState, HostConsentState, KitAgentSnapshot, KitSnapshot,
+    KitUnavailable,
+};
 use crate::node_access::NodeLink;
 
 /// How often this Mac's kit is read again while Settings is on screen, so a
@@ -1939,10 +1942,10 @@ impl Runtime {
     /// Why Hide's kit does not run on a device now, if it does not.
     pub(super) fn device_kit_declined(&self, device_id: &str) -> Option<KitDeclined> {
         let host = self.host_snapshot(device_id);
-        match (host.consent.as_str(), host.state.as_str()) {
-            ("none", _) => Some(KitDeclined::NoConsent),
-            ("outdated", _) => Some(KitDeclined::ConsentOutdated),
-            (_, "unsupported") => Some(KitDeclined::Unsupported),
+        match (host.consent, host.state) {
+            (HostConsentState::None, _) => Some(KitDeclined::NoConsent),
+            (HostConsentState::Outdated, _) => Some(KitDeclined::ConsentOutdated),
+            (_, DeviceHostState::Unsupported) => Some(KitDeclined::Unsupported),
             _ => None,
         }
     }

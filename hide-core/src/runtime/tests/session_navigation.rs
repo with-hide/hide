@@ -4579,7 +4579,7 @@ fn tab_rename_keeps_the_committed_name_on_failure_and_ignores_old_receipts() {
     runtime.rename_tab(request("first", "변경할 이름"));
     assert_eq!(
         runtime.snapshot.status.tab_rename.as_ref().unwrap().phase,
-        "failed"
+        crate::model::RenamePhase::Failed
     );
     assert_eq!(
         runtime.snapshot.status.tab_rename.as_ref().unwrap().label,
@@ -4617,8 +4617,8 @@ fn tab_rename_keeps_the_committed_name_on_failure_and_ignores_old_receipts() {
     runtime.ingest_tab_rename_result("slow", Ok(()));
     let receipt = runtime.snapshot.status.tab_rename.as_ref().unwrap();
     assert_eq!(
-        (&*receipt.request_id, &*receipt.phase, &*receipt.label),
-        ("newer", "failed", "Retry me")
+        (&*receipt.request_id, receipt.phase, &*receipt.label),
+        ("newer", crate::model::RenamePhase::Failed, "Retry me")
     );
     runtime.live = None;
 }

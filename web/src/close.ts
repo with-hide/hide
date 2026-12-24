@@ -8,13 +8,11 @@ import type { SnapshotRest } from "./snapshot";
 
 import type { TFunction } from "i18next";
 import type { AgentRow, AsyncOperation, PaneRow } from "./snapshot";
+import type { CloseDecision, SubtreeState } from "./generated/snapshot";
+
+export type { CloseDecision, SubtreeState } from "./generated/snapshot";
 
 export type CloseKind = "pane" | "tab";
-
-export type CloseDecision =
-  | { action: "status_unknown"; label: string }
-  | { action: "confirm" }
-  | { action: "close" };
 
 /** Resolve one of the existing pane/tab/checkout/project targets projected by core. */
 export function closeScope(rest: SnapshotRest | null, inside: readonly string[]): CloseScope {
@@ -62,14 +60,6 @@ export function stopWorkOf(panes: readonly PaneRow[], agents: readonly AgentRow[
 export function statusUnknownNotice(label: string, t: TFunction<"translation">): string {
   return t("shell.activityUnknown", { label });
 }
-
-/**
- * How a row in a close list reads to the operator (PRD close-agent-subtree
- * D-33): working, waiting for an answer (a question, approval or error),
- * a finished result not yet looked at, an activity Hide cannot read, or
- * quiet (idle, a read result, asleep).
- */
-export type SubtreeState = "working" | "waiting" | "unread" | "unknown" | "quiet";
 
 export type SubtreeRow = {
   agent: AgentRow;

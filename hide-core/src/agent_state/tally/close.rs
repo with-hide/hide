@@ -2,6 +2,7 @@
 //! No close action is taken here; the runtime keeps its existing enforcement.
 use crate::agent_state::turn::SubtreeState;
 use crate::model::{PaneSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -25,48 +26,50 @@ impl From<&PaneSnapshot> for PaneInput {
         }
     }
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "action", rename_all = "snake_case")]
-#[schemars(rename = "CloseDecision")]
+#[cfg_attr(test, schemars(rename = "CloseDecision"))]
 pub enum Decision {
     StatusUnknown { label: String },
     Confirm,
     Close,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CloseScope")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CloseScope"))]
 pub struct Consequence {
     pub decision: Decision,
     pub stop_work: StopWork,
     pub subtree: Option<Subtree>,
     pub subtree_all: Option<Subtree>,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CloseStopWork")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CloseStopWork"))]
 pub struct StopWork {
     pub rows: Vec<StopRow>,
     pub unknown: Option<usize>,
 }
 /// Whether closing a pane stops work.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[schemars(rename = "CloseStopState")]
+#[cfg_attr(test, schemars(rename = "CloseStopState"))]
 pub enum StopState {
     Active,
     Unknown,
     Quiet,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CloseStopRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CloseStopRow"))]
 pub struct StopRow {
     pub pane_id: String,
     pub agent: bool,
     pub label: String,
     pub state: StopState,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CloseSubtree")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CloseSubtree"))]
 pub struct Subtree {
     pub ids: Vec<String>,
     pub rows: Vec<Row>,
@@ -74,16 +77,16 @@ pub struct Subtree {
     pub unknown: bool,
     pub target_unknown: bool,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CloseSubtreeRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CloseSubtreeRow"))]
 pub struct Row {
     pub pane_id: String,
     pub depth: usize,
     pub target: bool,
     pub state: SubtreeState,
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "CloseSubtreeCounts")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "CloseSubtreeCounts"))]
 pub struct Counts {
     pub working: usize,
     pub waiting: usize,

@@ -158,7 +158,7 @@ impl Runtime {
                 // and runs, so the shell can ask for it where the files are
                 // (PRD S5.5 B50).
                 let host = self.host_snapshot(&target_id);
-                if host.state == "not_allowed" {
+                if host.state == crate::model::DeviceHostState::NotAllowed {
                     let helper_root = host.helper_root.unwrap_or_else(|| self.host_helper_root());
                     let cli_dir = host.cli_dir.unwrap_or_default();
                     let files = &mut self.snapshot.status.remote[status_index].files;

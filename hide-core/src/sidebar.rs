@@ -1692,7 +1692,10 @@ mod tests {
         assert_eq!(stopped.ask_subject.as_ref(), Some(&subject));
         assert_eq!(stopped.detail, None, "no sentence of the turn before");
         let line = stopped.state.line.as_ref().expect("the row says why");
-        assert_eq!((line.mode, line.text.as_str()), ("request", ""));
+        assert_eq!(
+            (line.mode, line.text.as_str()),
+            (crate::agent_state::turn::LineMode::Request, "")
+        );
         assert_eq!(line.subject.as_ref(), Some(&subject));
         let ask = stopped.state.ask.as_ref().expect("in 내 차례");
         assert_eq!(
@@ -3924,7 +3927,11 @@ mod tests {
                     );
                     // No sentence of its own: the question behind is its line.
                     let line = rested.state.line.as_ref().expect(&case);
-                    assert_eq!((line.mode, line.text.as_str()), ("news", ""), "{case}");
+                    assert_eq!(
+                        (line.mode, line.text.as_str()),
+                        (crate::agent_state::turn::LineMode::News, ""),
+                        "{case}"
+                    );
                     assert!(sent.is_empty(), "a finish is never a notice: {case}");
                 } else {
                     assert_eq!(

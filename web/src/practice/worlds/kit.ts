@@ -4,14 +4,14 @@
 // is invented for the practice screen; nothing names a person, a machine or a
 // path of anyone's.
 
-import type { AgentLayout } from "../../agentLayout";
+import type { AgentLayoutSnapshot } from "../../generated/snapshot";
 import type { AgentGroupSnapshot } from "../../generated/snapshot";
 import type { BotWeek } from "../../generated/hided-ws";
 import type { AgentScope, AgentTreeScope, ProjectTasksScope } from "../../agentScope";
 import type { PaneMoveIntent } from "../../paneMove";
 import type { AgentRequest, AgentRow, AgentState, AsyncOperation, Checkout, DeskAgent, DeskBot, DeskThreadPage, DetailItem, EditorDocumentSnapshot, EditorTabSnapshot, LayoutNode, SnapshotRest, StatusTone, SuggestionsSection, ViewDisplaySnapshot, Workspace } from "../../snapshot";
 import type { CoreEvent, WorldFrames, WorldSnapshot } from "../world";
-import { blankCheckout, blankPane, blankWorkspace } from "../../blankRows";
+import { blankAgentRow, blankCheckout, blankDevice, blankPane, blankWorkspace, turnOf } from "../../blankRows";
 
 export type PracticeTab = { id: string; name: string | null; root: LayoutNode; focused: string; zoomed: boolean };
 /** A pane, and the agent running in it; a pane with no agent is a plain shell. */
@@ -308,7 +308,7 @@ export function rowRequest(text: string, summary: string, at: number, from: stri
   return {
     verb: "working", verb_since_unix_ms: at, later_by: null, pull_requests: [], request_summary: summary,
     request: { text, cut: false, images: 0, at_unix_ms: at, sender: from ? { kind: "named", name: from } : { kind: "operator" } },
-    ...extra,
+    recent_turns: [], ...extra,
   };
 }
 
@@ -322,14 +322,13 @@ const UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 
 export function agent({ elapsed, ...spec }: Partial<AgentRow> & Pick<AgentRow, "pane_id" | "identity_label" | "group" | "mark" | "status_code"> & { elapsed: string }): AgentRow {
   const changed = Date.now() - Number(elapsed.slice(0, -1)) * UNIT_MS[elapsed.slice(-1)]!;
   return {
+    ...blankAgentRow(),
+    turn: turnOf(spec.status_code),
     state: workingState(changed),
     id: spec.pane_id,
     agent_kind: "claude",
     // The core draws a row bright exactly while it is in Needs You or Done.
     emphasized: spec.group === "needs_you" || spec.group === "done",
-    unread: false,
-    demand: "none",
-    activity: "idle",
     changed_at_unix_ms: changed,
     device_id: "local",
     device_pane_id: spec.pane_id,
@@ -512,17 +511,17 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
   const main = frontProject.checkouts[0]!;
   const shown = model.groups.find((row) => row.id === model.selectedGroup)?.tabs ?? [];
   const groupFront = shown.includes(model.activeTab) ? model.activeTab : (shown[0] ?? null);
-  const agentLayout: AgentLayout = {
-    root: { area: { id: "a1", active: groupFront, displays: shown.map((id) => ({ id })) } },
+  const agentLayout: AgentLayoutSnapshot = {
+    root: { area: { id: "a1", active: groupFront, displays: shown.map((id) => ({ id, focused: 0 })) } },
     active_area: "a1", display_count: shown.length, limits: { areas: 6, depth: 3, displays: 64 }, canvases: {},
-    group_id: model.selectedGroup, groups: model.groups, drafts: [], can_undo_group: false,
+    group_id: model.selectedGroup, groups: model.groups, drafts: [], can_undo_group: false, start_receipts: [], waiting: 0,
   };
   const focused = focusedPane(model);
   const rest: SnapshotRest = {
     navigator: {
       siblings_shown: 5,
       agent_scope: scope,
-      devices: [{ agent_scope: scope, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
+      devices: [{ ...blankDevice(), agent_scope: scope, id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: agents.length, test: null }],
       workspaces,
       agents,
       focused_workspace_id: front,
@@ -530,7 +529,6 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
       focused_device_id: "local",
       sleeping_sessions: [],
       inactive_projects: [],
-      no_agent_projects: [],
     },
     ui_state: {
       left_sidebar_visible: true,
@@ -541,13 +539,13 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
       sidebar_width: 280,
       device_rail_visible: false,
     },
-    focused: { pane_id: focused },
+    focused: { pane_id: focused, surface: "terminal" },
     status: { async_operations: desks.flatMap((desk) => desk.model.operations) },
     pane_layouts: desks.flatMap((desk) => desk.model.tabs.map((tab) => ({ workspace_id: desk.place.project, tab_id: tab.id, focused_pane_id: tab.focused, zoomed: tab.zoomed, root: tab.root }))),
     workspace_view: {
-      device_id: "local", path: main.path, open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+      device_id: "local", path: main.path, open: false, tray: { tab_id: "t1", shown: false, count: 0, floats: false }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
       layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", display_count: 0, limits: { areas: 4, depth: 3, displays: 32 } },
-      agent_layout: agentLayout,
+      agent_layout: agentLayout, resumed: false, pair_mode: { on: false },
     },
     terminal: { headers: Object.fromEntries(agents.map((row) => [row.pane_id, { working: true, notice: null, band: null, progress: null }])) },
   };

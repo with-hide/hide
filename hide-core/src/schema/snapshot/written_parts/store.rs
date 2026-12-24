@@ -69,7 +69,7 @@ fn remote() -> Server {
     }
 }
 
-fn git() -> Source {
+pub(super) fn git() -> Source {
     Source::Git {
         url: text("https://git.example.com/acme/skills"),
         path: text("style"),

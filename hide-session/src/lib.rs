@@ -297,8 +297,19 @@ pub fn inside_session_root(
 
 /// The local agent session formats supported by Hide, each a file per
 /// session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SessionFormat")]
 pub enum Agent {
     Codex,
     Claude,

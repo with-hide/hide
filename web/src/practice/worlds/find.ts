@@ -46,7 +46,7 @@ function restedState(read: boolean, since: number, line: string): AgentState {
   };
 }
 
-function rested(paneId: string, title: string, read: boolean, hoursAgo: number, line: string, revisit: AgentRow["revisit"] = null): AgentRow {
+function rested(paneId: string, title: string, read: boolean, hoursAgo: number, line: string, revisit?: AgentRow["revisit"]): AgentRow {
   const since = Date.now() - hoursAgo * HOUR_MS;
   return {
     ...agent({ pane_id: paneId, identity_label: title, group: read ? "seen" : "done", mark: read ? "quiet" : "done", status_code: "idle", elapsed: `${hoursAgo}h` }),

@@ -12,6 +12,7 @@ use crate::model::{
     ExtraQuery, MergeQueuePlace, MergeState, PullRequestBadge, PullRequestChecks,
     PullRequestSnapshot, ReviewAsk, ReviewDecision, SidebarAgentSnapshot, WorkspaceSnapshot,
 };
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -34,7 +35,8 @@ pub const OLD_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const LINE_LIMIT: usize = 160;
 
 /// The group of the PR list a pull request stands in, as the list reads.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrGroupId {
     NeedsYou,
@@ -47,7 +49,8 @@ pub enum PrGroupId {
 }
 
 /// Why a row is drawn as a folded line inside its group, never counted.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrFold {
     Team,
@@ -55,7 +58,8 @@ pub enum PrFold {
 }
 
 /// Why a pull request stands where it does.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrReasonKind {
     Merge,
@@ -80,8 +84,8 @@ pub enum PrReasonKind {
     Unjudged,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrBoard")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrBoard"))]
 pub struct Board {
     pub rows: Vec<Row>,
     pub groups: Vec<Group>,
@@ -90,15 +94,15 @@ pub struct Board {
     pub needs_you: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrBoardGroup")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrBoardGroup"))]
 pub struct Group {
     pub group: PrGroupId,
     pub numbers: Vec<u32>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrBoardRow")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrBoardRow"))]
 pub struct Row {
     pub number: u32,
     pub group: PrGroupId,
@@ -126,8 +130,8 @@ pub struct Row {
 /// The second line's start (D-16), as a kind the web words and the values it
 /// words it with. Times are instants, never durations, so time passing
 /// republishes nothing.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrReason")]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrReason"))]
 pub struct Reason {
     pub kind: PrReasonKind,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,8 +175,8 @@ impl Reason {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "PrBoardIssue")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "PrBoardIssue"))]
 pub struct Issue {
     pub key: String,
     pub label: String,

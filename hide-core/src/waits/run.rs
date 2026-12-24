@@ -5,6 +5,7 @@
 //! (`hide_node_link::protocol::Call::RunLine`); when and how often is the
 //! core's (`runtime/wait_runs.rs`).
 
+#[cfg(test)]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -48,9 +49,8 @@ pub const RUN_FORM: &str = "one line of at most 4 KiB, with \"every\" from 10s t
 /// What a run wait runs: the command exactly as written, how long after a
 /// run ends the next starts, and how long one run may take before it is
 /// ended with everything it started.
-#[derive(
-    Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
-)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RunAsk {
     pub command: String,
@@ -153,7 +153,8 @@ pub fn span_words(secs: u32) -> String {
 }
 
 /// How a wait's last run ended, as its screens show it.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "ended", rename_all = "snake_case")]
 pub enum RunResult {
     /// The command exited, with its code; none when a signal ended it.
@@ -193,7 +194,8 @@ impl RunResult {
 
 /// A wait's last run, which the screens show where its target is named:
 /// when it ended and how. Memory only (`runtime/wait_runs.rs`).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct RunSeen {
     pub at_unix_ms: u64,
     #[serde(flatten)]

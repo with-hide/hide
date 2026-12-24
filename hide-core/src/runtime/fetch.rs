@@ -3,6 +3,8 @@
 //! said. The fetches run on `crate::fetch::FetchPump`'s threads, one per
 //! node at a time; nothing here does I/O, so it runs under the lock.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,6 +48,7 @@ pub(crate) struct FetchJob {
 
 /// What the header says about the remote of the checkout in front.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub(crate) struct RemoteCheck {
     /// Hide fetches this repository in the background. Off, the time the
     /// remote was last seen is the operator's own fetch (`FETCH_HEAD`).

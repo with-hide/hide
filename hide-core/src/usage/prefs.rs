@@ -1,14 +1,18 @@
 //! Core-owned chip choices. A whole UI-state save cannot overwrite them.
 use super::model::{Cell, Scope, UsageSnapshot, WindowOutcome};
 use hide_agent_adapter::usage::{Support, WindowKind};
+#[cfg(test)]
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 pub const MAX_PINS: usize = 3;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "UsagePin"))]
 pub struct Pin {
     pub agent: String,
     pub window: WindowKind,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct UsagePreferences {
     pub pinned: Vec<Pin>,
     pub hidden: Vec<String>,

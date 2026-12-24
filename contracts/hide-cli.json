@@ -4381,7 +4381,7 @@
                             "refused": {
                                 "properties": {
                                     "cause": {
-                                        "description": "one of store_refusal_cause in contracts/snapshot-wire-enums.json",
+                                        "description": "one of StoreRefusalCause in contracts/snapshot-types.schema.json",
                                         "type": "string"
                                     },
                                     "reason": {
@@ -4433,7 +4433,7 @@
                                         "type": "string"
                                     },
                                     "state": {
-                                        "description": "one of store_cell_state in contracts/snapshot-wire-enums.json",
+                                        "description": "one of StoreCellState in contracts/snapshot-types.schema.json",
                                         "type": "string"
                                     }
                                 },
@@ -4461,7 +4461,7 @@
                             "type": "string"
                         },
                         "kind": {
-                            "description": "one of store_item_kind in contracts/snapshot-wire-enums.json",
+                            "description": "one of StoreItemKind in contracts/snapshot-types.schema.json",
                             "type": "string"
                         },
                         "name": {
@@ -4609,7 +4609,7 @@
                             "type": "string"
                         },
                         "state": {
-                            "description": "one of store_cell_state in contracts/snapshot-wire-enums.json",
+                            "description": "one of StoreCellState in contracts/snapshot-types.schema.json",
                             "type": "string"
                         }
                     },
@@ -4660,7 +4660,7 @@
                     "type": "array"
                 },
                 "kind": {
-                    "description": "one of store_item_kind in contracts/snapshot-wire-enums.json",
+                    "description": "one of StoreItemKind in contracts/snapshot-types.schema.json",
                     "type": "string"
                 }
             },
@@ -15500,7 +15500,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5efd446b72cb1d31edd5bd9566764f0c1c8827f6c92af6364cd0cce8931ff11a",
+    "digest": "sha256:7f2cd8a5a9f049a5c68eb8fa15ba8fe5acc5667a78c706d22c1f5b46154e5c7e",
     "envelopes": {
         "access": {
             "answer": "value",

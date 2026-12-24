@@ -13,6 +13,8 @@
 //! an item stands from here and its words from the section that holds them,
 //! a paired machine's line its words from that machine's told list.
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -24,6 +26,7 @@ use crate::model::{DeskThreadRow, DeskThreadState, DeskThreadsSection, Snapshot}
 
 /// The list and each device's tile, published as `navigator.notices`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 pub struct Notices {
     /// Device by device in the navigator's order; inside a device its agent
     /// rows by group, then its own lines in the scope's order, then what
@@ -36,6 +39,7 @@ pub struct Notices {
 
 /// One item the operator is shown.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "ListNotice"))]
 pub struct Notice {
     pub kind: NoticeKind,
     pub place: NoticePlace,
@@ -46,7 +50,9 @@ pub struct Notice {
 /// The pane, mission, automation or thread on its device, or a
 /// line a paired machine told of its own, on that machine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, schemars(rename = "NoticePlace"))]
 pub enum NoticePlace {
     Pane {
         device: String,
@@ -115,6 +121,7 @@ impl NoticePlace {
 /// mark on its own place (its row, a mission's chip, a bot's tile or group
 /// head), a count on its device's tile, and a notice that rings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "NoticeAlerts"))]
 pub struct Alerts {
     pub dot: bool,
     pub count: bool,
@@ -135,6 +142,7 @@ impl Alerts {
 /// What a device's tile on the rail counts: its Needs You number and the
 /// unseen Done its dot says.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "NoticeTile"))]
 pub struct Tile {
     pub device: String,
     pub needs_you: usize,

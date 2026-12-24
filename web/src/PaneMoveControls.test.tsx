@@ -77,7 +77,7 @@ describe("pane move gesture", () => {
     expect(events.map(event => event.kind)).toEqual(["pane_move_preview"]);
     expect(container.querySelector('[data-pane-move-preview-tab="t2"]')).not.toBeNull();
     const request = events[0]!.payload as { request_id: string };
-    await act(async () => useShellStore.setState({ rest: { status: { pane_move_preview: { request_id: request.request_id, tab_id: "t2", phase: "ready", panes: [{ pane_id: "p3", text: "existing terminal content" }] } } } }));
+    await act(async () => useShellStore.setState({ rest: { status: { pane_move_preview: { request_id: request.request_id, tab_id: "t2", phase: "ready", panes: [{ pane_id: "p3", text: "existing terminal content" }], message: null } } } }));
     expect(container.textContent).toContain("existing terminal content");
     await act(async () => { window.dispatchEvent(new Event("blur")); });
     expect(events.map(event => event.kind)).toEqual(["pane_move_preview", "pane_move_preview_cancel"]);

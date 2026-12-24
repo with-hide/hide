@@ -350,7 +350,7 @@ fn candidate() -> Candidate {
     }
 }
 
-fn conductor_settings() -> ConductorSettings {
+pub(super) fn conductor_settings() -> ConductorSettings {
     ConductorSettings {
         concurrency: 1,
         default_scope: MissionScope::Pr,
@@ -361,7 +361,7 @@ fn conductor_settings() -> ConductorSettings {
     }
 }
 
-fn wsl_distribution_snapshot() -> WslDistributionSnapshot {
+pub(super) fn wsl_distribution_snapshot() -> WslDistributionSnapshot {
     WslDistributionSnapshot {
         name: text("name"),
         device_name: text("device_name"),
@@ -380,7 +380,7 @@ fn added_talk_snapshot() -> AddedTalkSnapshot {
     }
 }
 
-fn added_agent_snapshot() -> AddedAgentSnapshot {
+pub(super) fn added_agent_snapshot() -> AddedAgentSnapshot {
     AddedAgentSnapshot {
         id: text("id"),
         name: text("name"),
