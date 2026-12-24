@@ -79,7 +79,7 @@ export function PlaceList({ list, catalog, selection, onPick, onBack }: { list: 
   return (
     <section aria-label={title} className="flex h-full min-h-0 flex-col gap-sm" data-phone-start-list={list}>
       <div className="flex shrink-0 items-center gap-xs">
-        <Button variant="ghost" size="icon" aria-label={t("common.back")} className="-ml-sm size-(--size-touch-target) text-foreground" onClick={onBack} data-phone-start-list-back="true">
+        <Button variant="ghost" size="icon" aria-label={t("common.back")} className="-ml-sm size-(--size-touch-target) text-foreground" onClick={onBack} data-phone-start-list-back="true" data-phone-back="start-list">
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
         <h2 className="text-headline font-semibold text-foreground">{title}</h2>

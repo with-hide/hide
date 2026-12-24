@@ -1540,6 +1540,55 @@ export function mergeConversation(
   return withinCaps(held.length < current.updates.length ? { ...next, ...namedBy(next.updates, next) } : next, false);
 }
 
+type ConversationFrame = Parameters<typeof mergeConversation>[1];
+
+/** `frame` with its updates numbered `shift` past the computer's own numbers, as the conversation the phone held already numbers them. */
+export function renumbered<F extends ConversationFrame>(frame: F, shift: number): F {
+  if (shift === 0) return frame;
+  return {
+    ...frame,
+    ...(frame.updates ? { updates: frame.updates.map((item) => ({ ...item, id: item.id + shift })) } : {}),
+    ...(typeof frame.drop_from === "number" ? { drop_from: frame.drop_from + shift } : {}),
+    ...(typeof frame.before === "number" ? { before: frame.before + shift } : {}),
+  };
+}
+
+/**
+ * The newest page of a conversation read anew, joined to what the phone held of it: the computer numbers a conversation from the page
+ * it opens, so the same words come under other numbers, and the place read in them would be lost. The two are matched by what they
+ * say; `shift` is how far the computer's numbers now stand from the phone's. Null when they share nothing (more was said meanwhile
+ * than one page holds, or another session), or for a computer that sends words alone.
+ */
+export function rejoined(held: Conversation | null, frame: ConversationFrame): { conversation: Conversation; shift: number } | null {
+  const page = frame.updates ?? [];
+  if (!held || held.apart || frame.found || held.updates.length === 0 || page.length === 0) return null;
+  const said = (item: PhoneThreadUpdate | undefined) => (item ? JSON.stringify(item.update) : null);
+  const places = new Map(held.updates.map((item, at) => [said(item), at]));
+  for (const [at, item] of page.entries()) {
+    const place = places.get(said(item));
+    if (place === undefined) continue;
+    // Two in a row are the same place; one alone may be a word said twice.
+    const [heldNext, pageNext] = [said(held.updates[place + 1]), said(page[at + 1])];
+    if (heldNext !== null && pageNext !== null && heldNext !== pageNext) continue;
+    const shift = held.updates[place]!.id - item.id;
+    const next = renumbered(frame, shift);
+    const first = next.updates![0]!.id;
+    const over = held.updates.filter((one) => one.id < first);
+    return {
+      shift,
+      conversation: withinCaps({
+        messages: [],
+        updates: [...over, ...next.updates!],
+        parts: { ...held.parts, ...frame.parts },
+        sessions: { ...held.sessions, ...frame.sessions },
+        // Read back to its start already, there is nothing before it; else the computer's pages go on from its own newest one.
+        before: over.length > 0 && held.before === null ? null : (next.before ?? null),
+      }, false),
+    };
+  }
+  return null;
+}
+
 /**
  * A conversation within `MAX_MESSAGES` and `MAX_UPDATES`: past either the oldest go, with the parts and sessions only they
  * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is.

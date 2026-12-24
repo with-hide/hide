@@ -3,7 +3,7 @@
 // head's pill opens the bot's threads (`BotThreadList`). A computer whose bots keep a list of posts still has it read here: each post a
 // message with its thread's line under it, and a box whose message starts a thread, as that computer takes it.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { asksIn } from "../botTalk";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
@@ -29,13 +29,13 @@ import { usePhoneAutomationCards } from "./botAutomations";
 import { boxKey, clearStart, pageItems, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
 import { PageHead } from "./layout";
-import { FindButton } from "./FindBar";
+import { FindButton, useFinding } from "./FindBar";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import type { PhoneBot, PhoneThreadRow } from "./protocol";
 import { readMoreRows, useRoomRows, type RoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
-import { closeBot, heldRow, openBotThreads, openStart, openThread, outOfReach, setBotDraft, usePhone } from "./store";
+import { heldRow, openBotThreads, openStart, openThread, outOfReach, setBotDraft, usePhone } from "./store";
 
 const NO_PULLS: readonly SessionPull[] = [];
 const NO_JOBS: Readonly<Record<string, never>> = {};
@@ -95,7 +95,7 @@ function RoomHead({ bot, find = null }: { bot: PhoneBot; /** The way to its conv
   const topic = takes && (bot.conversation ?? null) !== null;
   return (
     <PageHead
-      back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }}
+      back={{ label: t("common.back"), onClick: goBack, tag: "bots" }}
       lead={<BotFace bot={bot} size="head" />}
       title={bot.name}
       action={(
@@ -185,7 +185,7 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   }, [started, titles, messages, drafts, number, actions, onStart, page?.page, cards]);
   const box = useMemo(() => ({ kind: "talk" as const, bot: bot.id }), [bot.id]);
   const finds = usePhone((s) => s.finds) && number !== null;
-  const [finding, setFinding] = useState(false);
+  const [finding, setFinding] = useFinding();
   const { sends } = useBotBar({ bot });
   const looksUp = usePhone((s) => number !== null && s.threadLooks?.thread === number);
   if (looksUp && number !== null) return <ThreadLooksPage thread={number} back={bot.name} />;

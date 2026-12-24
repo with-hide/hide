@@ -12,7 +12,7 @@ import type { DeskItem } from "../snapshot";
 import { boxKey } from "./botThreads";
 import { phoneAutomationCall, pressAutomation } from "./connection";
 import type { PhoneAutomation } from "./protocol";
-import { closeOverTalk, openThread, setBotDraft, usePhone } from "./store";
+import { backToTalk, openThread, setBotDraft, usePhone } from "./store";
 
 const NO_AUTOMATIONS: readonly PhoneAutomation[] = [];
 
@@ -48,7 +48,7 @@ function usePhonePresses(bot: string): AutoCardPresses {
     onEditTask: null,
     onCompose: (text) => {
       setBotDraft(boxKey({ kind: "talk", bot }), { text });
-      closeOverTalk();
+      backToTalk(bot);
     },
   }), [bot]);
 }

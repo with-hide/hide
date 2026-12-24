@@ -1,9 +1,8 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, NEWER_STARTS, openSettings, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { atRest, LOOK_CHUNK, NEWER_STARTS, openSettings, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { serveAppHost } from "./phone-app-host";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 const test = relayTest;
@@ -21,6 +20,7 @@ test.describe("narrow heads", () => {
     const chips = page.locator("[data-phone-detail-links]");
     await expect(title).toBeVisible();
     await expect(chips).toBeVisible();
+    await atRest(page);
     const [a, b] = [await title.boundingBox(), await chips.boundingBox()];
     const apart = a!.x + a!.width <= b!.x || b!.x + b!.width <= a!.x || a!.y + a!.height <= b!.y || b!.y + b!.height <= a!.y;
     expect(apart, "the chips never sit on the title").toBe(true);
@@ -79,11 +79,15 @@ test.describe("mission map touch", () => {
     const scale = async () => Number(await canvas.getAttribute("data-mission-scale"));
     const middleOf = async () => { const at = (await card.boundingBox())!; return { x: at.x + at.width / 2, y: at.y + at.height / 2 }; };
     try {
+      // Let go, the map coasts, and a pinch that begins while it does is the browser's own scroll still (`usePinch`): the fingers come
+      // down once it has come to rest.
+      const rested = await canvas.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("scrollend", () => done(), { once: true })) }));
       const from = await middleOf();
       await touch("touchStart", [from]);
       for (const distance of [20, 40, 60, 80]) await touch("touchMove", [{ x: from.x, y: from.y - distance }]);
       await touch("touchEnd", []);
       await expect.poll(scrolled).toBeGreaterThan(30);
+      await rested.evaluate(({ done }) => done);
       await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
       const pinch = async (spreads: number[]) => {
         await card.scrollIntoViewIfNeeded();
@@ -927,7 +931,7 @@ test("the missions tab lists a mission, and its answer reaches the device as one
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
   await expect(page.locator("[data-phone-tabs]")).toBeVisible();
   await page.locator('[data-phone-mission="mission-one"]').click();
-  await expect(page.locator("[data-phone-tabs]")).toHaveCount(0);
+  await expect(page.locator("[data-phone-tabs]")).toBeHidden();
   await expect(page.locator("[data-phone-question]")).toHaveText("Sign the build?");
 
   // A refusal comes back in words, the written answer stays, and the same press goes again.
@@ -986,16 +990,10 @@ test.describe("the Android app's notifications", () => {
   // service, and no environment). Pairing goes through the app's own link hand-off (`HideApp.takeLink`); the connection,
   // the Noise session and the device are the fixture's real ones.
   const REGISTRATION = { token: "c".repeat(26) + ":APA91b" + "d".repeat(120), p256dh: "P".repeat(87), auth: "A".repeat(22) };
-  const dist = fileURLToPath(new URL("../phone-dist/", import.meta.url));
 
   /** Opens the app on the computer, then its settings unless `list`; `shows` the computers whose notices the stand-in says it shows. */
   async function openAndroidApp(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, { list = false, shows = [] as string[] } = {}) {
-    await page.route("https://localhost/**", async (route) => {
-      const pathname = new URL(route.request().url()).pathname;
-      const file = path.resolve(dist, "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname));
-      if (!file.startsWith(dist)) return route.fulfill({ status: 403 });
-      return route.fulfill({ path: file, headers: { "Cache-Control": "no-store" } });
-    });
+    await serveAppHost(page);
     await page.addInitScript(({ link, registration, shows }) => {
       const read = (key: string) => JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, { noiseKey: string; credential?: string }>;
       const granted = () => localStorage.getItem("fixture.permission") === "granted";

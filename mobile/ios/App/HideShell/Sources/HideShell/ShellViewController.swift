@@ -85,8 +85,9 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         scroll.maximumZoomScale = 1
         scroll.pinchGestureRecognizer?.isEnabled = false
         Self.hideInputAccessoryView(on: webView)
-        // Detail screens are page state, not WebKit history. One edge recognizer presses the page's own back
-        // control, so a mission, a View and the start pages keep their existing owner and action.
+        // Detail screens are page state, not WebKit history, and the page itself follows a finger from the edge
+        // (`edge.ts`). This recognizer is for a computer whose older bundle draws nothing of the kind: it presses that
+        // page's own back control as the finger is let go.
         let back = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swipeBack(_:)))
         back.edges = .left
         back.delegate = self
@@ -123,6 +124,17 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         object_setClass(target, subclass)
     }
 
+    /// Whether the page at `url` leaves the swipe from the edge to the app: a bundle of a protocol before the one whose
+    /// page first drew it. The app carries those as they were published (`mobile/retained-bundles.json`).
+    public static func leavesSwipeToTheApp(_ url: URL?) -> Bool {
+        guard let parts = url?.pathComponents, parts.count > 2, parts[1] == "p", let bundle = Int(parts[2]) else { return false }
+        return bundle < 6
+    }
+
+    public func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !(gesture is UIScreenEdgePanGestureRecognizer) || Self.leavesSwipeToTheApp(webView?.url)
+    }
+
     public func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let edge = gesture as? UIScreenEdgePanGestureRecognizer else { return true }
         let velocity = edge.velocity(in: webView)
@@ -152,7 +164,9 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         // The end frame is the screen's; an iPhone app's window is the screen.
         keyboardEnd = note.name == UIResponder.keyboardWillHideNotification ? nil : end
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        UIView.animate(withDuration: duration) {
+        // The notice names the keyboard's own curve, which no public option does, so the page's foot moves as one with it.
+        let curve = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
+        UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
             webView.frame = Self.webFrame(in: self.windowBounds, keyboard: self.keyboardEnd)
         }
     }

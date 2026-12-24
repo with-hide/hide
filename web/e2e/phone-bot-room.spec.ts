@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
-import { pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: true, isMobile: true });
@@ -186,6 +186,7 @@ test.describe("a short screen", () => {
     relay.state.botRoom = true;
     await pairRelay(page, relay);
     await page.locator('[data-phone-bot="hide"] button').tap();
+    await atRest(page);
     const room = page.locator('[data-phone-bot-room="hide"]');
     const scroller = room.locator(":scope > div.overflow-auto");
     await expect.poll(() => scroller.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeGreaterThan(100);
@@ -292,6 +293,7 @@ test("a held message of mine is raised on a card its own size, with the lines un
   relay.state.botTalk = true;
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
+  await atRest(page);
   const input = await page.context().newCDPSession(page);
   const raised = async (item: number) => {
     const row = page.locator(`[data-desk-message-hold="${item}"]`).first();
@@ -325,6 +327,7 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   relay.state.interfaceLanguage = "ko";
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
+  await atRest(page);
   const room = page.locator('[data-phone-bot-room="hide"]');
   const message = (item: number) => room.locator(`[data-desk-message-hold="${item}"]`).first();
   const scroller = room.locator(":scope > div.overflow-auto");
@@ -356,7 +359,7 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   await page.locator('[data-phone-back="start"]').tap();
   await expect(message(29).locator("[data-desk-line-draft]")).toContainText("제목 세 개만 뽑아 줘");
   await message(29).locator("[data-desk-line-draft] [data-desk-line-open]").tap();
-  await page.locator("[data-phone-bot-send]").tap();
+  await page.locator('[data-phone-bot-start="29"] [data-phone-bot-send]').tap();
   await expect(page.locator('[data-phone-bot-thread="50"] [data-desk-origin-opened="operator"]')).toBeVisible();
   await page.locator('[data-phone-back="thread"]').tap();
   await expect(message(29).locator('[data-desk-line="50"]')).toBeVisible();
@@ -374,7 +377,7 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
 
   // Going on with the conversation from up there brings it to its end, at the message just sent.
   await page.locator('[data-phone-bot-input="bot:hide"]').fill("고마워, 그렇게 하자");
-  await page.locator("[data-phone-bot-send]").tap();
+  await room.locator("[data-phone-bot-send]").tap();
   await expect(message(30)).toBeInViewport();
 
   // The pill: the bot's threads, and back.

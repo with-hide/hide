@@ -38,7 +38,7 @@ import { ConnectionLine } from "./OfflineText";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { readMoreRows, useRoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
-import { closeOverTalk, openMission, openThread, outOfReach, useOwnRows, usePhone } from "./store";
+import { openMission, openThread, outOfReach, useOwnRows, usePhone } from "./store";
 import { PhoneAutomationsTab } from "./botAutomations";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 
@@ -206,7 +206,7 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
   const empty = finding ? listed.rows.length === 0 : now.numbers.size === 0 && listed.places.length === 0 && days.length === 0;
   return (
     <main className="flex h-full flex-col" data-phone-bot-threads={bot.id}>
-      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "threads" }} title={t("mobile.bots.threadsOf", { name: bot.name })}>
+      <PageHead back={{ label: t("common.back"), onClick: goBack, tag: "threads" }} title={t("mobile.bots.threadsOf", { name: bot.name })}>
         <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
           <TabsList className="grid w-full grid-flow-col auto-cols-fr" data-phone-bot-tabs="">
             <TabsTrigger value="threads" className="min-h-(--size-touch-target)" data-phone-bot-tab="threads">{t("desk.roomPanel.tab.threads")}</TabsTrigger>

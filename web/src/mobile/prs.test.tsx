@@ -9,7 +9,7 @@ import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HEAD, card, keyOf, pr, project, standing } from "./prFixture";
 import type { PhonePr, PhonePrFeedback, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -152,7 +152,7 @@ it("opens a page that reads the card, shows its files and lines and GitHub's add
     await click(`[data-phone-pr="${keyOf(1)}"]`);
     expect(sent("read_pr")).toHaveLength(1);
     expect(sent("read_pr")[0]).toMatchObject({ type: "read_pr", pr: "p1#1" });
-    expect(container.querySelector("[data-phone-tabs]")).toBeNull();
+    expect(container.querySelector(`${ON_VIEW} [data-phone-tabs]`)).toBeNull();
     expect(q("[data-phone-pr-github]")!.getAttribute("href")).toBe("https://github.com/with-hide/hide/pull/1");
     expect(q("[data-phone-pr-branch]")!.textContent).toContain("feat/change-1");
     expect(q('[data-phone-pr-file="hided/src/mobile/wire.rs"] [data-phone-pr-lines]')!.getAttribute("data-phone-pr-lines")).toBe("+71 -8");

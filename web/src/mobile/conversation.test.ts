@@ -3,7 +3,7 @@ import { conversationRows, conversationTurns, runCounts, type ConversationRow } 
 import { letterPeerName } from "../components/letter-mark";
 import { phoneBots, phoneLines } from "./messages";
 import { conversationMessages } from "../components/conversation/writers";
-import { MESSAGE_CHARS, mergeConversation, type Conversation, type PhoneAgent, type PhoneBot, type PhoneThreadRow, type PhoneThreadUpdate } from "./protocol";
+import { MAX_MESSAGES, MESSAGE_CHARS, mergeConversation, rejoined, renumbered, type Conversation, type PhoneAgent, type PhoneBot, type PhoneThreadRow, type PhoneThreadUpdate } from "./protocol";
 
 // What a Mac sends a phone that reads the thread (hided/src/mobile/conversation.rs): a call's kind, state and time, its title
 // empty, and a fixed-length token in place of each piece of its input, each place and each changed line.
@@ -188,5 +188,52 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     expect(writers(phoneBots(held))).toEqual(["none", "bot:배포 점검", "agent", "none", "none"]);
     // With no bots held (Hide Bot off, an older computer), the letter is no one's, never Hide's.
     expect(writers(phoneBots(null))).toEqual(["none", "none", "agent", "none", "none"]);
+  });
+});
+
+// The computer numbers a conversation from the page it opens, so one opened again carries the same words under other numbers
+// (`FIRST_ID`, hided/src/mobile/conversation.rs). The place a person reads at is kept by those numbers.
+describe("a conversation read anew", () => {
+  const words = (from: number, to: number, first: number): PhoneThreadUpdate[] =>
+    Array.from({ length: to - from }, (_, at) => ({ id: first + at, update: { sessionUpdate: "agent_message_chunk" as const, messageId: `w${from + at}`, content: { type: "text" as const, text: `word ${from + at}` }, _meta: { hide: { at_ms: from + at } } } }));
+  const said = (value: Conversation) => value.updates.map(({ id, update }) => `${id}:${(update as { messageId?: string }).messageId}`);
+
+  it("keeps the numbers and the older pages it held, and adds what was said meanwhile", () => {
+    // Messages 10 to 39 held, read back past the page of 20 to 39 it opened with; three more were said since.
+    const held = conversation(words(10, 40, 990), { before: 990 });
+    const joined = rejoined(held, { mode: "reset", updates: words(23, 43, 1000), before: 1000 })!;
+    expect(said(joined.conversation)).toEqual(said(conversation(words(10, 43, 990))));
+    expect(joined.shift).toBe(3);
+    // Every later frame of this reading comes in the computer's numbers, and a page before one goes out in them.
+    const next = mergeConversation(joined.conversation, renumbered({ mode: "append", updates: words(43, 44, 1020) }, joined.shift));
+    expect(said(next)).toEqual(said(conversation(words(10, 44, 990))));
+    expect(joined.conversation.before! - joined.shift).toBe(1000);
+    const older = mergeConversation(next, renumbered({ mode: "older", updates: words(3, 23, 980), before: 980 }, joined.shift));
+    expect(said(older)).toEqual(said(conversation(words(3, 44, 983))));
+  });
+
+  it("replaces the end the computer now reads otherwise", () => {
+    const held = conversation([...words(0, 5, 1000), { id: 1005, update: { sessionUpdate: "agent_message_chunk", messageId: "w5", content: { type: "text", text: "wor" } } }]);
+    const joined = rejoined(held, { mode: "reset", updates: words(3, 7, 1000), before: 1000 })!;
+    expect(said(joined.conversation)).toEqual(said(conversation(words(0, 7, 1000))));
+    // It was read back to its start, so nothing is before it, whatever the newest page says of itself.
+    expect(joined.conversation.before).toBeNull();
+  });
+
+  it("starts over where nothing is shared, where a find brought it, and from a computer that sends words alone", () => {
+    const held = conversation(words(0, 5, 1000));
+    expect(rejoined(held, { mode: "reset", updates: words(50, 60, 1000), before: 1000 })).toBeNull();
+    expect(rejoined({ ...held, apart: true }, { mode: "reset", updates: words(0, 5, 1000) })).toBeNull();
+    expect(rejoined(held, { mode: "reset", updates: words(0, 5, 1000), found: { index: 1, id: 1002 } })).toBeNull();
+    expect(rejoined(held, { mode: "reset", messages: [{ id: 1, who: "agent", text: "x", truncated: false, at_ms: 1 }] })).toBeNull();
+    // A line said twice is no place: what follows it differs.
+    const ok = (id: number) => ({ id, update: { sessionUpdate: "agent_message_chunk" as const, content: { type: "text" as const, text: "ok" } } });
+    expect(rejoined(conversation([ok(1000), ...words(0, 2, 1001)]), { mode: "reset", updates: [ok(1000), ...words(50, 52, 1001)] })).toBeNull();
+  });
+
+  it("holds no more than a phone keeps", () => {
+    const joined = rejoined(conversation(words(0, MAX_MESSAGES, 1000), { before: 1000 }), { mode: "reset", updates: words(MAX_MESSAGES - 10, MAX_MESSAGES + 10, 5000), before: 5000 })!;
+    expect(joined.conversation.updates).toHaveLength(MAX_MESSAGES);
+    expect(said(joined.conversation).at(-1)).toBe(`${1000 + MAX_MESSAGES + 9}:w${MAX_MESSAGES + 9}`);
   });
 });

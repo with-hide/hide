@@ -1,5 +1,5 @@
 // Where each list of the phone was left, so what is opened from it, or another screen, comes back to the rows that were read. A list
-// screen scrolls the one box the phone's screens stand in, which a short page opened over a long list sends to its top; a list in a box
+// screen scrolls the box its screen stands in (`PageStack.tsx`), which goes with a screen no longer kept; a list in a box
 // of its own is that box's scroller (`data-phone-scroller`). A bot's conversation and its thread list keep their place by the item instead
 // (`conversationScroll.ts`), since theirs grow at the top while they are read. The page's memory alone: the app opened again starts at
 // the top.
@@ -16,8 +16,16 @@ function keep(key: string, top: number): void {
   while (tops.size > KEPT_TOPS) tops.delete(tops.keys().next().value!);
 }
 
-/** The scroller a screen stands in: a list's own box, the box every screen of the phone stands in (`App`), or the page's where there is none (the gallery). */
+/** The scroller a screen stands in: a list's own box, the box its screen stands in (`PageStack`), or the page's where there is none (the gallery). */
 export const scrollerOf = (list: HTMLElement): Element | null => list.closest("[data-phone-scroller]") ?? document.scrollingElement;
+
+/** Takes the list on view to its top: a second press on its tab, or the iPhone's own tap on the status bar. */
+export function scrollToTop(): void {
+  const page = document.querySelector('[data-phone-page="top"]');
+  // A list in a box of its own is what scrolls, not the box its screen stands in.
+  const list = [...(page?.querySelectorAll("[data-phone-scroller]") ?? [])].findLast((box) => box.scrollTop > 0);
+  list?.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
 
 /** Whether the scroller stands elsewhere than where it was `placed`, and not because its rows went and left it at its new end. */
 function movedFrom(scroller: Element, placed: number): boolean {
