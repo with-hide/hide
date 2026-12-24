@@ -3692,7 +3692,7 @@ impl Runtime {
                 .is_some_and(|pending| pending.name == request.name)
             && self.snapshot.navigator.agents.iter().any(|agent| {
                 agent.pane_id == request.parent_pane_id
-                    && hide_agent_adapter::canonical_kind(&agent.agent_kind) == request.agent.kind()
+                    && hide_agent_adapter::canonical_kind(&agent.agent_kind) == request.agent
                     && agent.session_id.as_deref() == Some(request.session_id.as_str())
                     && agent.row_facts.is_some()
                     && agent

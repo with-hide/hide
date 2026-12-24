@@ -3995,9 +3995,9 @@ impl Runtime {
                 // is made for the fork.
                 let launch = self.launch_choice_of(agent);
                 let profile = self.launch_profile_of(agent);
-                let permission = self.agent_permission_for_pane(&pane_id, agent_kind.kind());
+                let permission = self.agent_permission_for_pane(&pane_id, agent_kind);
                 if let Err(detail) =
-                    super::agent_choice::launch_arguments(agent_kind.kind(), &launch, &permission)
+                    super::agent_choice::launch_arguments(agent_kind, &launch, &permission)
                 {
                     self.set_error(
                         "pane.fork_invalid_launch_choice",
