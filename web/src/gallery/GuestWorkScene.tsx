@@ -44,7 +44,7 @@ const PEER_WORK: PeerWork[] = [{
   lines_needs_you: 2,
   lines: [
     { kind: "mission", id: "mission-7", title: "결제 모듈 정리", changed_at_unix_ms: 1 },
-    { kind: "bot", id: "desk:5:2", title: "README에 한 줄 추가", detail: "빌드 · 빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?", ask: { bot: "빌드", ask: { kind: "bot", line: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?" }, lost: { at_unix_ms: 1 } }, changed_at_unix_ms: 1 },
+    { kind: "bot", id: "desk:5:2", title: "README에 한 줄 추가", detail: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?", ask: { bot: "빌드", ask: { kind: "bot", line: "빌드: 하던 일이 중간에 멈췄어요. 어디까지 했는지 보고 이어서 하라고 할까요?" }, lost: { at_unix_ms: 1 } }, changed_at_unix_ms: 1 },
   ],
   lines_done: 2,
   done_lines: [
