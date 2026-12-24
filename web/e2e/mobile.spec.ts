@@ -1311,6 +1311,9 @@ test("the phone's PR tab lists a GitHub project's pull requests, refuses a merge
     expect(writes(gh.state)).toEqual([]);
 
     // B42, B43: a head that moved after the card was read is refused by GitHub, nothing merges, and the page says so in the desktop's words.
+    // The refresh asked above and the project's first link summary each have the list read; until the later read has answered,
+    // the core could learn of the move first and refuse the merge itself.
+    await untilLogged(daemon, { kind: "pull_requests.ok", generation: 2 }, 1, "the last list read asked while the project opened");
     const shown = head(gh.state, 31);
     const moved = `${shown.slice(0, 39)}e`;
     moveHead(gh.state, 31, moved);
