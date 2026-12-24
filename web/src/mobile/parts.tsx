@@ -6,7 +6,6 @@ import type { ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
 import { StatusMark } from "../components/status-mark";
 import { RevisitStarShape } from "../components/revisit-mark";
-import { DeviceChip } from "../components/device-chip";
 import { RowDevice } from "../components/session-row";
 import { Badge } from "../components/ui/badge";
 import { tileMonogram } from "../tileMonogram";
@@ -16,7 +15,8 @@ import { Button } from "../components/ui/button";
 import { humanTurnText } from "../humanTurn";
 import { useInterfaceTranslation } from "../i18n/client";
 import { finishHumanTurn } from "./connection";
-import { rowOpens, type PhoneAgent, type PhoneBot } from "./protocol";
+import type { Presence } from "./presence";
+import { rowOpens, type PhoneAgent, type PhoneBot, type PhoneDevice } from "./protocol";
 import { BotFace } from "./BotFace";
 import { outOfReach, usePhone } from "./store";
 import { cn } from "../lib/utils";
@@ -157,28 +157,34 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 
+/** Another computer's row in the gathered view: whether that computer is out of reach, its devices, and the way its Done goes there. */
+export type Elsewhere = { away: boolean; devices: readonly PhoneDevice[]; finish: Presence["finishTurn"] };
+
 /**
  * A person's turn on the phone (PRD ask-human B9, B10, B19, B21): its kind
- * and place as text the operator can select, Copy beside the place, which
- * puts it on this phone's clipboard, the device it waits on, and
- * Done, which waits while the Mac or that device is away and says when a
- * press did not land.
+ * and place as text the operator can select, cut to one line on a list's
+ * `row`, Copy beside the place, which puts it whole on this phone's
+ * clipboard, and Done, which waits while the computer or the device it waits
+ * on is away and says when a press did not land. The device is named by the
+ * row's or the page's own place line.
  */
-export function PhoneHumanTurn({ agent, inset }: { agent: PhoneAgent; inset: string }) {
+export function PhoneHumanTurn({ agent, inset, row = false, elsewhere }: { agent: PhoneAgent; inset?: string; row?: boolean; elsewhere?: Elsewhere }) {
   const { t } = useInterfaceTranslation();
   const turn = agent.human_turn;
   const offline = usePhone(outOfReach);
-  const deviceAway = usePhone((state) => state.devices.some((device) => device.device_id === agent.device_id && !device.connected));
+  const reached = usePhone((state) => state.devices);
   const pending = usePhone((state) => (turn && state.humanTurn?.declaration === turn.id ? state.humanTurn : null));
   if (!turn) return null;
   const what = humanTurnText(t, turn);
-  const away = offline || deviceAway;
+  const deviceAway = (elsewhere?.devices ?? reached).some((device) => device.device_id === agent.device_id && !device.connected);
+  const away = (elsewhere ? elsewhere.away || !elsewhere.finish : offline) || deviceAway;
+  const copy = <HumanTurnCopy turn={turn} copy={clipboard.write} touch className={row ? "-my-md" : "-my-md ml-xxs align-middle"} />;
   return (
-    <div className={`flex min-w-0 flex-col gap-xs ${inset}`} data-phone-human-turn={turn.id}>
-      <span className="flex min-w-0 items-baseline gap-sm text-body">
-        {/* Copy follows the place's last word, however the place wraps. */}
-        <span className="min-w-0 break-words text-warning select-text" data-phone-human-place={turn.id}>{what}<HumanTurnCopy turn={turn} copy={clipboard.write} touch className="-my-md ml-xxs align-middle" /></span>
-        {agent.device_label ? <DeviceChip label={agent.device_label} variant="inline" className="shrink-0" /> : null}
+    <div className={cn("flex min-w-0 flex-col gap-xs", row && "pointer-events-auto mt-xs", inset)} data-phone-human-turn={turn.id}>
+      <span className="flex min-w-0 items-center gap-xxs text-body">
+        {/* On a page Copy follows the place's last word, however the place wraps. */}
+        <span className={cn("min-w-0 text-warning select-text", row ? "truncate" : "break-words")} data-phone-human-place={turn.id}>{what}{row ? null : copy}</span>
+        {row ? copy : null}
       </span>
       <span className="flex min-w-0 items-center gap-sm">
         {/* An install an agent asked for is confirmed on the computer, where its files show (PRD skill-mcp-manager B32). */}
@@ -188,7 +194,7 @@ export function PhoneHumanTurn({ agent, inset }: { agent: PhoneAgent; inset: str
           disabled={away || !!pending?.requestId}
           aria-label={t("agents.human.doneName", { what })}
           data-phone-human-done={turn.id}
-          onClick={() => finishHumanTurn(agent)}
+          onClick={() => finishHumanTurn(agent, elsewhere?.finish)}
         >
           {t("agents.human.done")}
         </Button>}

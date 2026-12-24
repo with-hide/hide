@@ -17,12 +17,12 @@ import { ApprovalCount } from "../PrReviewers";
 import { approvalCount, prReview } from "../prReview";
 import { ConnectionLine, ListConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
-import { openCount, groupPrs, projectTag, prsReading, prsStatusLines, type PrEntry, type PrGroup } from "./prModel";
+import { openCount, groupPrs, prsReading, prsStatusLines, type PrEntry, type PrGroup } from "./prModel";
 import { blockedLines } from "../prWork";
 import { openPrPage } from "./connection";
-import { SettingsButton, TabBar } from "./TabBar";
+import { TabBar } from "./TabBar";
 import { useKeptTop } from "./keptTop";
-import { ScreenHead } from "./layout";
+import { ScreenHead, SectionHead } from "./layout";
 import { outOfReach, usePhone } from "./store";
 
 export function PrsScreen() {
@@ -39,19 +39,10 @@ export function PrsScreen() {
   // A failed read keeps the last list; the line says it is read again (B38).
   const stale = reading?.state === "stale";
   const dim = offline || stale;
-  const names = prs && prs.projects.length === 1 ? projectTag(prs.projects[0]!) : null;
   const screen = useKeptTop(`prs:${usePhone((s) => s.room) ?? ""}`, { whole: prs !== null });
   return (
     <main ref={screen} className="flex min-h-full flex-col" data-phone-list="prs" data-phone-prs="true">
-      <ScreenHead
-        title={t("mobile.prs.title")}
-        line={prs && count > 0 ? (
-          <p className="break-keep" data-phone-prs-open={count}>
-            {[names, t("mobile.prs.count", { count })].filter(Boolean).join(" · ")}
-          </p>
-        ) : null}
-        action={<SettingsButton />}
-      />
+      <ScreenHead title={t("mobile.prs.title")} />
       {statusLines.length === 0 ? <ListConnectionLine /> : offline ? <ConnectionLine /> : (
         <p role="status" className="px-xl py-sm text-body text-subtle-foreground" data-phone-prs-state={stale ? "stale" : "hosts"}>{statusLines.join(" · ")}</p>
       )}
@@ -82,10 +73,7 @@ function Group({ group, entries, showProject }: { group: PrGroup; entries: PrEnt
   const { t } = useInterfaceTranslation();
   return (
     <section className="px-xl pt-lg" aria-label={`${t(`mobile.prs.group.${group}`)} ${entries.length}`} data-phone-pr-group={group} data-phone-pr-group-count={entries.length}>
-      <h2 className={cn("flex items-center gap-sm pb-xs text-subhead", group === "ready" ? "font-semibold text-warning" : "text-muted-foreground")}>
-        <span>{t(`mobile.prs.group.${group}`)}</span>
-        <span className="font-mono">{entries.length}</span>
-      </h2>
+      <SectionHead title={t(`mobile.prs.group.${group}`)} count={entries.length} warning={group === "ready"} />
       <ul>
         {entries.map((entry) => (
           <li key={entry.pr.key}>
@@ -97,7 +85,7 @@ function Group({ group, entries, showProject }: { group: PrGroup; entries: PrEnt
   );
 }
 
-/** A pull request's row: its mark and number, its title, then the core's reason and the approvals; a project away from the Mac names its device (B37). */
+/** A pull request's row: its mark, its number and title on two lines at most, then the core's reason and the approvals; a project away from the Mac names its device (B37). */
 function Row({ entry, showProject }: { entry: PrEntry; showProject: boolean }) {
   const { t } = useInterfaceTranslation();
   const { pr, project } = entry;
@@ -111,10 +99,9 @@ function Row({ entry, showProject }: { entry: PrEntry; showProject: boolean }) {
       className="min-h-(--size-touch-target) flex-col items-stretch gap-xs rounded-none px-none py-md hover:bg-transparent"
       onClick={() => openPrPage(pr.key)}
     >
-      <span className="flex w-full min-w-0 items-center gap-sm">
-        <Icon aria-hidden="true" className={cn("size-(--size-pr-icon) shrink-0", tone)} />
-        <span className="shrink-0 font-mono text-body text-subtle-foreground">{pullLabel(pr)}</span>
-        <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{pr.title}</span>
+      <span className="flex w-full min-w-0 items-start gap-sm text-title">
+        <span className="flex h-lh shrink-0 items-center"><Icon aria-hidden="true" className={cn("size-(--size-pr-icon)", tone)} /></span>
+        <span className="line-clamp-2 min-w-0 flex-1 break-words font-medium text-foreground" data-phone-pr-title=""><span className="font-mono text-body font-normal text-subtle-foreground">{pullLabel(pr)}</span> {pr.title}</span>
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs pl-[calc(var(--size-pr-icon)+var(--spacing-sm))] text-body">
         <ReasonLine

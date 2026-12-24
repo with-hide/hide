@@ -145,7 +145,7 @@ const imacUsage = (): PhoneUsage => ({
   agents: [{ agent: "codex", limits: limitsRead(4 * MINUTE, [{ kind: "weekly", used: 94, left: 50 * HOUR }]) }],
 });
 
-/** The other computers the gathered view's phone is paired with (PRD device-connect-iroh B55, B62), invented: one answers, one is still connecting, one is out of reach and one speaks another phone protocol. */
+/** The other computers the gathered view's phone is paired with (PRD device-connect-iroh B55, B62), invented: one answers, an agent of it waiting for a sign-in, one is still connecting, one is out of reach and one speaks another phone protocol. */
 export const GATHERED_COMPUTERS = [
   { room: "c".repeat(43), name: "회사 iMac" },
   { room: "d".repeat(43), name: "Windows PC" },
@@ -172,15 +172,15 @@ export function seedPairedMac(gathered = false): void {
 export function gatheredWatch(host: { room: string }, changed: (presence: Presence) => void): () => void {
   const [imac, , box, home] = GATHERED_COMPUTERS;
   if (host.room === imac.room) {
-    changed({ online: true, lastSeen: Date.now(), gathered: [
-      { group: "needs_you", count: 1, rows: [row(agent("i1", "야간 미션 · 리뷰 기다림", 7, { device_id: "imac", group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "bot · main", line: asking("리뷰어가 고친 점 두 가지를 반영할까요?") }))] },
+    changed({ online: true, lastSeen: Date.now(), needs: 3, working: 2, finishTurn: async () => false, gathered: [
+      { group: "needs_you", count: 2, rows: [row(agent("i1", "야간 미션 · 리뷰 기다림", 7, { device_id: "imac", group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "bot · main", line: asking("리뷰어가 고친 점 두 가지를 반영할까요?") })), row(agent("i3", "스토어 심사 올리기", 9, { device_id: "imac", group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, project: "mobile", human_turn: { id: "i3.1", kind: "auth", place: "https://accounts.example.com/signin/continue?client=store-connect", pane_id: "i3", title: "스토어 심사 올리기", since_unix_ms: Date.now() - 9 * MINUTE, own: true } }))] },
       { group: "done", count: 1, rows: [row(agent("i2", "테스트 고치기", 12, { device_id: "imac", group: "done", mark: "done", status_code: "idle", emphasized: true, place: "shop-api · fix/tests", line: { text: "완료 · 바뀐 파일 4개", mode: "news", tone: "news" } }))] },
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
     frames: { missions: null, bots: null, automations: [
       { id: "morning-report", name: "아침 리포트", schedule: { kind: "daily", time: "08:00" }, next_run_at_unix_ms: null, unseen: 0, running: false, records: [], paused: { reason: "login_expired", at_unix_ms: Date.now() - 120 * MINUTE } },
     ] },
-    notices: { omitted: 0, needs_you: 2, items: [
+    notices: { omitted: 0, needs_you: 3, items: [
       noticeItem("automation_paused", { kind: "automation", device: "imac", id: "morning-report" }, "needs_you"),
     ] },
     // Its own Hide bot and one more, which the 에이전트 tab's bot section lists after this computer's (mission-131).

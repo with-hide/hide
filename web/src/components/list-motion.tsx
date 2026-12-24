@@ -98,8 +98,6 @@ function play(root: HTMLElement, before: Map<string, Before>) {
   for (const element of now) for (const running of element.getAnimations()) if (running.id === MOTION_ID) running.cancel();
   const tops = now.map((element) => element.getBoundingClientRect().top);
   const move = seconds(root, "--motion-list-move") * 1000;
-  const arrive = seconds(root, "--motion-row-arrive") * 1000;
-  const light = getComputedStyle(root).getPropertyValue("--accent");
   now.forEach((element, index) => {
     const was = before.get(element.dataset.motionKey!);
     if (!was) return;
@@ -110,9 +108,30 @@ function play(root: HTMLElement, before: Map<string, Before>) {
       const slide = element.animate([from, { transform: "none", opacity: 1 }], { duration: move, easing: EASE });
       slide.id = MOTION_ID;
     }
-    if (arrived && Math.abs(dy) >= 1 && light) element.animate([{ backgroundColor: light, offset: 0 }], { duration: arrive, easing: "ease-out" });
+    if (arrived && Math.abs(dy) >= 1) light(root, element);
     if (arrived && was.mark) carryPaint(element, was.mark);
   });
+}
+
+/**
+ * A row that is new to the list, such as the agent just started on the phone: it comes in from above its place with the light an
+ * arriving row has, the list's `scroller` back at its top, or no further down than shows the row.
+ */
+export function arrive(root: HTMLElement, element: HTMLElement, scroller: Element) {
+  const still = !moves();
+  const { top, height } = element.getBoundingClientRect();
+  const under = scroller.scrollTop + top - scroller.getBoundingClientRect().top;
+  const room = scroller.clientHeight;
+  scroller.scrollTo({ top: under + 2 * height > room ? under - (room - height) / 2 : 0, behavior: still ? "auto" : "smooth" });
+  if (still) return;
+  element.animate([{ transform: "translateY(-50%)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: seconds(root, "--motion-list-move") * 1000, easing: EASE });
+  light(root, element);
+}
+
+/** The light an arriving row lands with, which fades. */
+function light(root: HTMLElement, element: HTMLElement) {
+  const color = getComputedStyle(root).getPropertyValue("--accent");
+  if (color) element.animate([{ backgroundColor: color, offset: 0 }], { duration: seconds(root, "--motion-row-arrive") * 1000, easing: "ease-out" });
 }
 
 /**

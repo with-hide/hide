@@ -1414,23 +1414,44 @@ it("opens a thread a reply names from its chip, and keeps one it holds no row of
   }
 });
 
-// PRD Hide Bot 2 B35: Settings opens from the button at the top of every list, and its back arrow returns to that list.
-it("opens Settings from the top of every list and goes back to that list", async () => {
-  const { q, all, serve, click, store, unmount } = await connect();
+// mission-184 H4: `+` stands on every list, and what it started lands on the agents' list, where its row comes in; a refused start stays.
+it.each(["agents", "missions", "prs"])("starts an agent from the %s list and lands on the agents' list", async (tab) => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    Element.prototype.scrollTo = () => undefined;
+    await click(`[data-phone-tab="${tab}"]`);
+    await click("[data-phone-start]");
+    expect(document.querySelector("[data-phone-start-sheet]")).not.toBeNull();
+    const pending = () => act(async () => store.patch({ startSheet: { ...store.usePhone.getState().startSheet, text: "정리해 줘", pending: "r1" } }));
+    await pending();
+    await serve({ type: "start_result", request_id: "r1", ok: false, reason: "device_unreachable" });
+    expect(store.usePhone.getState()).toMatchObject({ tab, startSheet: { open: true, text: "정리해 줘", error: { key: expect.any(String) } } });
+    await pending();
+    await serve({ type: "start_result", request_id: "r1", ok: true, reason: null, device_id: "local", pane_id: "new" });
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", detail: null, startSheet: { open: false, text: "" } });
+    const row = { kind: "agent" as const, device_id: "local", pane_id: "new", root_pane_id: "new", group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude" as const, title: "정리해 줘", place: "shop", device_label: null, changed_at_unix_ms: 1, line: null, status_code: "working" as const, demand: "none" as const, emphasized: false, holds_notification: false };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
+    expect(q('[data-phone-group="working"] [data-phone-agent="local|new"]')).not.toBeNull();
+    expect(store.usePhone.getState()).toMatchObject({ detail: null, startedAgent: null });
+  } finally {
+    // @ts-expect-error jsdom has no Element.scrollTo; the stub goes with the test.
+    delete Element.prototype.scrollTo;
+    await unmount();
+  }
+});
+
+// mission-184 H3: Settings opens from the foot of the device sheet, and its back arrow returns to the list it was opened over.
+it("opens Settings from the device sheet and goes back to the list", async () => {
+  const { q, serve, click, store, unmount } = await connect();
   try {
     await serve(BOTS);
-    await serve({ type: "missions", items: [], failed: false });
-    const tabs = all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab")!);
-    expect(tabs).toEqual(["agents", "missions", "prs"]);
-    for (const tab of tabs) {
-      await click(`[data-phone-tab="${tab}"]`);
-      await click("[data-phone-settings-open]");
-      expect(q('[data-phone-back="settings"]'), tab).not.toBeNull();
-      expect(q("[data-phone-tab]"), tab).toBeNull();
-      await click('[data-phone-back="settings"]');
-      expect(store.usePhone.getState().tab).toBe(tab);
-      expect(q(`[data-phone-tab="${tab}"]`)!.getAttribute("aria-current")).toBe("page");
-    }
+    await click("[data-phone-host-picker]");
+    await act(async () => document.querySelector<HTMLElement>("[data-phone-settings-open]")!.click());
+    expect(q('[data-phone-back="settings"]')).not.toBeNull();
+    expect(q("[data-phone-tab]")).toBeNull();
+    await click('[data-phone-back="settings"]');
+    expect(store.usePhone.getState().tab).toBe("agents");
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("aria-current")).toBe("page");
   } finally {
     await unmount();
   }

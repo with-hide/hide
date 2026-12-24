@@ -1,15 +1,16 @@
-// The phone's bottom bar (PRD mobile-companion-ui B28; mission-131; operator decision 2026-12-07, mission-135): 에이전트,
-// 미션 and PR, each with its icon and its name. 에이전트 is the desktop sidebar on a phone, its bots in one row of tiles over
-// one list, 내 차례 first, and alone carries a number, 내 차례's. The bar keeps its three places whether or not Hide Bot is on,
-// is drawn on the lists only, never over a page, and Settings opens from the button at the top of each list (`SettingsButton`).
+// The phone's bottom bar (PRD mobile-companion-ui B28; mission-131; operator decision 2026-12-07, mission-135; mission-184): 에이전트,
+// 미션 and PR, each with its icon and its name, and at its end the round `+` that starts an agent from any of them. 에이전트 is the
+// desktop sidebar on a phone, its bots in one row of tiles over one list, 내 차례 first, and alone carries a number, 내 차례's. The bar
+// keeps its three places whether or not Hide Bot is on and is drawn on the lists only, never over a page.
 
-import { GitPullRequestIcon, ListIcon, Settings2Icon, WaypointsIcon } from "lucide-react";
+import { GitPullRequestIcon, ListIcon, PlusIcon, WaypointsIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { attentionBadge, openSettings, pressTab, usePhone, type PhoneTab } from "./store";
+import { openStartSheet } from "./connection";
+import { attentionBadge, pressTab, usePhone, type PhoneTab } from "./store";
 
 export const PHONE_TABS: readonly { id: PhoneTab; icon: ComponentType<{ className?: string; "aria-hidden"?: "true" }>; label: MessageKey }[] = [
   { id: "agents", icon: ListIcon, label: "mobile.tab.agents" },
@@ -27,25 +28,15 @@ function useAttentionCount(): number {
   return usePhone((s) => s.gatheredNeedsYou) ?? here;
 }
 
-/** The top of each list's way to Settings, which has no place on the bottom bar (PRD Hide Bot 2 B35, D-32). */
-export function SettingsButton() {
-  const { t } = useInterfaceTranslation();
-  return (
-    <Button variant="ghost" size="icon" aria-label={t("mobile.settings.title")} data-phone-settings-open="true" className="-mr-md size-(--size-touch-target) text-foreground" onClick={openSettings}>
-      <Settings2Icon aria-hidden="true" className="size-(--size-icon-lg)" />
-    </Button>
-  );
-}
-
 export function TabBar({ active }: { active: PhoneTab }) {
-  return <TabBarView active={active} attention={useAttentionCount()} onTab={pressTab} />;
+  return <TabBarView active={active} attention={useAttentionCount()} onTab={pressTab} onStart={openStartSheet} />;
 }
 
-/** The bar drawn from its values: the tab shown, the 에이전트 tab's number and what a press does, for a scene that shows the phone (What's new). */
-export function TabBarView({ active, attention, onTab }: { active: PhoneTab; attention: number; onTab: (tab: PhoneTab) => void }) {
+/** The bar drawn from its values: the tab shown, the 에이전트 tab's number and what each press does, for a scene that shows the phone (What's new). */
+export function TabBarView({ active, attention, onTab, onStart }: { active: PhoneTab; attention: number; onTab: (tab: PhoneTab) => void; onStart: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <nav aria-label={t("mobile.tabs")} className="phone-safe-bottom sticky bottom-0 mt-auto grid grid-flow-col auto-cols-fr border-t border-border bg-background" data-phone-tabs={active}>
+    <nav aria-label={t("mobile.tabs")} className="phone-bar phone-bar-foot phone-safe-bottom sticky bottom-0 z-10 mt-auto flex shrink-0 items-center pt-xs pr-lg pl-sm" data-phone-tabs={active}>
       {PHONE_TABS.map(({ id, icon: Icon, label }) => {
         const count = id === "agents" ? attention : 0;
         const here = id === active;
@@ -57,7 +48,7 @@ export function TabBarView({ active, attention, onTab }: { active: PhoneTab; att
             aria-label={count > 0 ? `${t(label)} ${count}` : t(label)}
             data-phone-tab={id}
             data-phone-tab-count={count > 0 ? String(count) : undefined}
-            className={`h-auto min-h-(--size-touch-target) min-w-0 flex-col gap-xxs rounded-none px-xxs py-sm text-caption ${here ? "text-foreground" : "text-muted-foreground"}`}
+            className={`h-auto min-h-(--size-touch-target) min-w-0 flex-1 flex-col gap-xxs rounded-none px-xxs py-xs text-caption ${here ? "text-foreground" : "text-muted-foreground"}`}
             onClick={() => onTab(id)}
           >
             <span className="relative">
@@ -71,6 +62,9 @@ export function TabBarView({ active, attention, onTab }: { active: PhoneTab; att
           </Button>
         );
       })}
+      <Button variant="secondary" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="ml-sm size-(--size-touch-target) shrink-0 rounded-full text-foreground" onClick={onStart}>
+        <PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+      </Button>
     </nav>
   );
 }

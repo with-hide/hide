@@ -1625,12 +1625,6 @@ export function headName(name: string): string {
   return name.replace(/\.local$/i, "");
 }
 
-/** The list header's second line (B19). */
-export function headerLine(t: TFunction<"translation">, macName: string, otherPhones: number, devices: readonly PhoneDevice[] = []): string {
-  const name = machinesName(macName, devices);
-  return otherPhones > 0 ? t("mobile.otherPhones", { name, count: otherPhones }) : name;
-}
-
 /**
  * Tags whose notifications the open app closes (D-21): agents no longer waiting or done, and own lines their frame no longer lists.
  * Only a line's tag closes here, never another notice of the computer's (the new phone's `|`, the app's own); an agent's closes only

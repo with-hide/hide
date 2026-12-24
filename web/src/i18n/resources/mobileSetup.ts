@@ -175,7 +175,7 @@ const ja = {
   "mobileSetup.relay.retry": "今すぐ再試行",
   "mobileSetup.relay.outdated": "このHideは古すぎます",
   "mobileSetup.relay.update": "アップデート",
-  "mobileSetup.relay.encrypted": "内容を読めるのはスマホとこのコンピューターだけです。",
+  "mobileSetup.relay.encrypted": "内容を読めるのはスマホとこのコンピュータだけです。",
   "mobileSetup.relay.connectionLimit": "接続が多すぎます · しばらくして再試行してください",
   "mobileSetup.relay.roomLimit": "中継が満員です · しばらくして再試行してください",
   "mobileSetup.relay.rateLimit": "接続試行が多すぎます · しばらくして再試行してください",
@@ -185,8 +185,8 @@ const ja = {
   "mobileSetup.relay.occupied": "このデバイスは接続済みです · 再試行中",
   "mobileSetup.relay.refused": "中継が接続を拒否しました · 再試行中",
   "mobileSetup.connecting": "hideに接続中…",
-  "mobileSetup.restSwitch": "パソコンの使用中はスマートフォンの通知を休む",
-  "mobileSetup.restHint": "パソコンを使っている間は、スマートフォンに通知を送りません。10分以上席を離れるか画面がロックされると、スマートフォンに送ります。",
+  "mobileSetup.restSwitch": "コンピュータの使用中はスマートフォンの通知を休む",
+  "mobileSetup.restHint": "コンピュータを使っている間は、スマートフォンに通知を送りません。10分以上席を離れるか画面がロックされると、スマートフォンに送ります。",
   "mobileSetup.restPhoneHint": "通知を受け取るかどうかは、スマートフォンアプリの設定で選べます。",
   "mobileSetup.qr": "ペアリングQRコード",
   "mobileSetup.scan": "スマホでこの QR を読み取ってください",
@@ -221,7 +221,7 @@ const ja = {
   "mobileSetup.details.seen": "最後の接続",
   "mobileSetup.details.notifications": "通知",
   "mobileSetup.details.unasked": "まだ確認していません",
-  "mobileSetup.details.noteRelay": "内容を読めるのはスマホとこのコンピューターだけです。同じ Tailscale にあれば中継なしで直接つながります。",
+  "mobileSetup.details.noteRelay": "内容を読めるのはスマホとこのコンピュータだけです。同じ Tailscale にあれば中継なしで直接つながります。",
 } satisfies Catalog<typeof mobileSetupEnglish>;
 
 export const mobileSetupCatalogs = { en: mobileSetupEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof mobileSetupEnglish>;

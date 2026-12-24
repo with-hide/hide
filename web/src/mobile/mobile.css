@@ -57,6 +57,19 @@ html[data-phone-demo] .phone-safe-top {
   opacity: var(--opacity-bar);
 }
 
+/* The bar at the foot of the lists, which they go under all along. */
+.phone-bar-foot::before {
+  opacity: 1;
+  -webkit-backdrop-filter: blur(var(--blur-bar));
+  backdrop-filter: blur(var(--blur-bar));
+}
+
+.phone-bar-foot::after {
+  opacity: var(--opacity-bar);
+  border-top: thin solid var(--border);
+  border-bottom: 0;
+}
+
 .phone-bar-title {
   transition: font-size calc(var(--motion-press-fade) * 1s) var(--ease-glide);
 }
