@@ -83,9 +83,9 @@ const MODELS_TTL: Duration = Duration::from_secs(600);
 /// The `initialize` request answers from the CLI's own state without a model
 /// turn; the bound covers a cold Node start on a loaded machine.
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long the efforts of all the listed models together may take once the
-/// list is in hand, so a CLI that is slow to say them, or never does, holds
-/// the list no longer than this.
+/// How long the default model and the efforts of all the listed models
+/// together may take once the list is in hand, so a CLI that is slow to say
+/// them, or never does, holds the list no longer than this.
 const EFFORTS_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The availability probe is a local process that reads a token file; it has
@@ -392,7 +392,8 @@ impl ClaudeCliBackend {
 /// 2.1.357, 2026-12-24: about 10 ms each); one to an unlisted model asks the
 /// service, so none is made. A second request is read before the switch is
 /// done, so each waits for the last one's answer. The list and the default
-/// model are in hand before the first switch, and stand whatever comes of it.
+/// model are in hand before the first switch, and stand whatever comes of it;
+/// everything after the list has [`EFFORTS_TIMEOUT`] in all.
 #[derive(Default)]
 struct ModelsRead {
     models: Option<Vec<Model>>,
@@ -459,7 +460,10 @@ impl ModelsRead {
                 ))),
                 None => ControlFlow::Break(()),
             },
-            _ => ControlFlow::Continue(None),
+            // The list is in hand: writing nothing more yet starts the bound of
+            // what is still to come, a settings answer that never does included.
+            Some(_) => ControlFlow::Continue(Some(String::new())),
+            None => ControlFlow::Continue(None),
         }
     }
 }

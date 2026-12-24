@@ -170,12 +170,13 @@ pub(crate) fn run(spec: &Spec<'_>, cancel: &CancelToken) -> Result<Run, RunError
 
 /// What a child that is asked one thing after another is written next: given
 /// each line it prints, the text to write, nothing for a line that answers
-/// nothing, or a break when nothing more is asked, which closes its stdin.
+/// nothing, or a break when nothing more is asked, which closes its stdin. An
+/// empty text writes nothing and starts the bound of what is still to come.
 pub(crate) type Reply<'a> = &'a mut dyn FnMut(&str) -> ControlFlow<(), Option<String>>;
 
 /// [`run`] for a child whose stdin stays open after the spec's own text while
-/// `reply` has more to ask. Everything it asks after that text has `limit` in
-/// all, from the first of it on, within the spec's own deadline; a child that
+/// `reply` has more to ask. What comes after its first reply has `limit` in all,
+/// within the spec's own deadline; a child that
 /// is not done by then is ended, as at the deadline, and what `reply` heard
 /// is the caller's.
 pub(crate) fn converse(
@@ -195,7 +196,7 @@ struct Talk<'a> {
     line: Vec<u8>,
     reply: Reply<'a>,
     limit: Duration,
-    /// When everything it asks has to be over; none before it asks.
+    /// When everything has to be over; none before its first reply.
     until: Option<Instant>,
 }
 

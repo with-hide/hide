@@ -131,7 +131,8 @@ ENV_SEEN = [
 # `set_model` named. The effort is FAKE_CONFIGURED_EFFORT, the settings' own
 # for every model, else that model's (measured on claude 2.1.357, 2026-12-24:
 # `medium` for its own models and `high` behind a gateway's). FAKE_MODE
-# settings_unknown refuses the request, as a CLI from before it; for the first
+# settings_unknown refuses the request, as a CLI from before it, and
+# settings_silent never answers it; for the first
 # `set_model`, switch_unknown refuses it, as a CLI from before that one,
 # switch_ends ends there and switch_silent never answers. A `set_model` of a model the list does not have asks the service in the real
 # CLI, so here it fails the run.
@@ -197,6 +198,8 @@ if "--input-format" in ARGS:
             runs = listed.get("resolvedModel", listed["value"])
             asked = "hide-effort"
             answer("hide-switch", {})
+        elif MODE == "settings_silent":
+            time.sleep(60)
         elif MODE == "settings_unknown":
             emit({"type": "control_response", "response": {
                 "subtype": "error", "request_id": asked, "error": "x"}})

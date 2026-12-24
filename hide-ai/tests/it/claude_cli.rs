@@ -913,6 +913,7 @@ fn a_cli_that_says_no_effort_leaves_the_list_and_its_default_as_they_were() {
     let opus = Some("claude-opus-5-5");
     for (mode, default) in [
         ("settings_unknown", None),
+        ("settings_silent", None),
         ("switch_unknown", opus),
         ("switch_ends", opus),
         ("switch_silent", opus),
