@@ -1603,10 +1603,7 @@ impl Runtime {
                     .question
                     .as_ref()
                     .is_some_and(|question| question.id == id))
-                || page
-                    .held
-                    .as_ref()
-                    .is_some_and(|question| question.id == id)
+                || page.held.as_ref().is_some_and(|question| question.id == id)
                 || self
                     .desk_line_checks(line, &facts)
                     .iter()
