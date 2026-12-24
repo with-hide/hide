@@ -30,10 +30,7 @@ impl Machine {
         std::fs::create_dir_all(&state).unwrap();
         #[cfg(unix)]
         let agents = {
-            use std::os::unix::fs::PermissionsExt;
-            let launchctl = home.path().join("launchctl");
-            std::fs::write(&launchctl, LAUNCHCTL).unwrap();
-            std::fs::set_permissions(&launchctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::stand_ins::program(&home.path().join("launchctl"), LAUNCHCTL);
             UserAgents::fixture(home.path())
         };
         #[cfg(windows)]
