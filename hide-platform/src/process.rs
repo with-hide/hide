@@ -1376,8 +1376,9 @@ pub enum GroupEnd {
     /// the job no longer holds its terminal. `left` names each process under
     /// a Windows leader that was left running, and why.
     Ended { left: Vec<LeftRunning> },
-    /// No such group (Unix) or live leader (Windows) was left: the job had
-    /// ended on its own.
+    /// No such group (Unix) or live leader (Windows) was left, or (macOS)
+    /// every process in the group had begun its exit: the job was ending on
+    /// its own, and may hold its terminal a moment longer.
     Gone,
 }
 
@@ -4011,6 +4012,10 @@ mod sys {
         match signal(-(leader as libc::pid_t), libc::SIGTERM) {
             Ok(()) => Ok(super::GroupEnd::Ended { left: Vec::new() }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(super::GroupEnd::Gone),
+            #[cfg(target_os = "macos")]
+            Err(error) if error.raw_os_error() == Some(libc::EPERM) && mac::all_exiting(leader) => {
+                Ok(super::GroupEnd::Gone)
+            }
             Err(error) => Err(error),
         }
     }
@@ -4103,6 +4108,27 @@ mod sys {
             pub(in super::super) fn ended(&self) -> bool {
                 self.head.p_stat as u32 == libc::SZOMB
             }
+
+            /// Whether its exit has begun, which stays so once it has ended.
+            fn exiting(&self) -> bool {
+                /// "Working on exiting" (`sys/proc.h`), what `ps` shows as
+                /// `E`: libc does not declare it.
+                const P_WEXIT: libc::c_int = 0x2000;
+                self.head.p_flag & P_WEXIT != 0
+            }
+        }
+
+        /// Whether every process of `group` has begun its exit. macOS signals
+        /// no such process, and answers `EPERM` for a group that holds no
+        /// other, the same as for one whose processes this account may not
+        /// signal. A group that cannot be read is not said to be exiting.
+        pub(in super::super) fn all_exiting(group: u32) -> bool {
+            group_members(group).is_ok_and(|members| {
+                members.into_iter().all(|pid| {
+                    // One no longer listed has been reaped since.
+                    listed(pid).is_ok_and(|listed| listed.is_none_or(|listed| listed.exiting()))
+                })
+            })
         }
 
         /// `pid`'s entry in the process table, which lists a process from
