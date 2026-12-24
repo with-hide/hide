@@ -1747,6 +1747,7 @@ impl Runtime {
                 provider: member.kind.clone(),
                 prompt: None,
                 model: None,
+                effort: None,
                 request_id: Some(request.to_owned()),
                 resume_session_id: Some(member.native_session_id.clone()),
                 resume_session_path,
@@ -1754,7 +1755,6 @@ impl Runtime {
                 stay_behind: !front,
                 profile: None,
             },
-            false,
             member.cwd.clone(),
             super::projects::StartProfile::Recorded(member.profile.as_ref()),
         );
@@ -1799,9 +1799,8 @@ impl Runtime {
         else {
             return Err("This session cannot be resumed".into());
         };
-        arguments.extend(super::agent_choice::agent_arguments(
-            Some(member.kind.as_str()),
-            None,
+        arguments.extend(crate::agent_permission::arguments(
+            &member.kind,
             &self.agent_permission(&member.machine, &member.kind),
         ));
         let local = member.machine == self.node.as_str();

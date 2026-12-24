@@ -393,6 +393,43 @@ it("opens a profile item on its own default model when the remembered model is n
 });
 
 
+it("shows what the default runs and sends the effort chosen, by the remembered choice of each agent (S2-S4)", async () => {
+  await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {
+    const rest = profileSnapshot({ state: "listed", version: 2, profiles: [], defaults: {} }, {}) as unknown as { ui_state: { agent_start: unknown }; status: Record<string, unknown> };
+    rest.ui_state.agent_start = { kind: "claude", models: {}, efforts: { claude: "low" } };
+    rest.status.background_ai = { providers: [{ id: "claude", agent: "claude-code", device_id: null, state: "ready", selectable: true, models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, cli_default_model: "opus", model_efforts: { opus: { default: "xhigh" }, sonnet: { default: "high" } } }] };
+    await render(rest as unknown as SnapshotRest);
+    const started = () => events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload);
+    const pick = async (menu: string, value: string) => {
+      q(`[data-agent-${menu}]`)!.focus();
+      await act(async () => { q(`[data-agent-${menu}]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      const option = q(`[data-agent-${menu}-option="${value}"]`)!;
+      const words = option.textContent;
+      option.focus();
+      await act(async () => { option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      return words;
+    };
+    expect(q("[data-agent-model]")?.textContent).toBe("Default · Opus 5.6");
+    expect(q("[data-agent-effort]")?.textContent).toBe("low");
+    expect(await pick("effort", "")).toBe("Default · xhigh");
+    // The effort's default follows the model chosen.
+    await pick("model", "sonnet");
+    expect(q("[data-agent-effort]")?.textContent).toBe("Default · high");
+    await pick("effort", "max");
+    await act(async () => q("[data-start-submit]")!.click());
+    expect(started().at(-1)).toMatchObject({ provider: "claude", model: "sonnet", effort: "max" });
+    // An agent whose start takes no effort has no menu for one, and is sent none.
+    await act(async () => root.render(<></>));
+    await render(rest as unknown as SnapshotRest);
+    await openItems();
+    await pickItem("grok/default");
+    expect(q("[data-agent-effort]")).toBeNull();
+    await act(async () => q("[data-start-submit]")!.click());
+    expect(started().at(-1)).toMatchObject({ provider: "grok" });
+    expect(started().at(-1)).not.toHaveProperty("effort");
+  });
+});
+
 it("keeps the item shown when the project's preselection moves under the open panel, and names the last list kept when a list could not be read (agent-profiles-phase2 D-02, I-1.20)", async () => {
   await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {
     const started = () => events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload);

@@ -40,9 +40,11 @@ const ATTENTION_CARD = "border-2 border-mission-hold ring-4 ring-mission-hold/20
  * The same card frame, state, title and touch target on the desktop and phone; its rows stand one spacing token apart, carry no gaps of their own and all start at the card's left edge (PRD mission-destination D-51).
  * A waiting node's border is dotted while it waits and solid once met (option A, operator decision on with-hide/hide pull request 2848).
  * A `tab` stands on the card's top edge flush with its right side, outside the card like a folder's tab, the card's corner under it square, so it takes no width or height from the card; it stands above the map's edges, so a line that arrives from above passes behind it instead of over its words.
+ * On the phone (`size="phone"`) it is the map's small card, three across any phone with room for the lines that pass them (`placeGraph`, `across`) and two touch targets tall, its words from its top and its title on two lines.
  * Its state reaches a screen reader through the name each map gives it, the state's word right after the title, and a test through `data-node-look`, `data-node-pace`, `data-node-failed` and `data-node-yours`.
  */
-export function MissionGraphCard({ node, look, yours, selected = false, dimmed = false, pace = null, failed, mark, title, accessory, tab, children, ...props }: {
+export function MissionGraphCard({ size, node, look, yours, selected = false, dimmed = false, pace = null, failed, mark, title, accessory, tab, children, ...props }: {
+  size?: "phone";
   node: Pick<MissionNode, "key" | "title" | "kind" | "status" | "blocked">;
   look: NodeLook;
   yours: boolean;
@@ -59,7 +61,7 @@ export function MissionGraphCard({ node, look, yours, selected = false, dimmed =
   /** The device a worker runs on when away from the window (with-hide/hide-private docs/tasks-and-pr-list.md, A mission's map). */
   tab?: ReactNode;
   children?: ReactNode;
-} & Omit<ComponentProps<typeof Button>, "children" | "title" | "node">) {
+} & Omit<ComponentProps<typeof Button>, "children" | "title" | "node" | "size">) {
   return (
     <Button
       variant="ghost" size="inline"
@@ -67,7 +69,8 @@ export function MissionGraphCard({ node, look, yours, selected = false, dimmed =
       data-mission-node={node.key} data-node-status={node.status} data-node-look={look} data-node-pace={pace ?? undefined}
       data-node-blocked={node.blocked ?? undefined} data-node-yours={yours || undefined} data-node-failed={(failed && look === "done") || undefined} data-node-dimmed={dimmed || undefined}
       className={cn(
-        "relative flex h-auto w-(--size-mission-node) min-w-0 min-h-(--size-touch-target) flex-col items-stretch gap-xs rounded-md border bg-card px-sm py-xs text-left font-normal text-foreground hover:text-foreground whitespace-normal outline-none transition-opacity hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring",
+        "relative flex h-auto min-w-0 flex-col items-stretch gap-xs rounded-md border bg-card px-sm text-left font-normal text-foreground hover:text-foreground whitespace-normal outline-none transition-opacity hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring",
+        size === "phone" ? "w-[calc((100vw-2*var(--spacing-lg)-2*var(--spacing-sm)-var(--spacing-md))/3)] max-w-(--size-mission-node-phone) min-h-[calc(2*var(--size-touch-target))] justify-start py-sm" : "w-(--size-mission-node) min-h-(--size-touch-target) py-xs",
         yours ? ATTENTION_CARD : look === "working" && pace ? PACE_CARD[pace] : failed && look === "done" ? FAILED_CARD : LOOK_CARD[look], node.kind === "wait" && node.status !== "done" && "border-dotted",
         tab && "rounded-tr-none", selected && "outline-2 outline-offset-2 outline-primary", dimmed && "opacity-(--opacity-dimmed)",
       )}

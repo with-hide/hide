@@ -357,6 +357,10 @@ pub struct Hook {
     /// The list is the agent's word at the instant it stops, so the turn
     /// rests waiting on them at once, with no read to wait for.
     background: u32,
+    /// The question the session read holds was settled on the agent's screen
+    /// (`agent_hooks::facts::follow_question`): skipped, or answered before
+    /// the read that says so.
+    question_settled: bool,
 }
 
 impl Hook {
@@ -367,6 +371,7 @@ impl Hook {
             turn,
             question,
             background: 0,
+            question_settled: false,
         }
     }
 
@@ -374,6 +379,15 @@ impl Hook {
     pub(crate) fn background(self, running: u32) -> Self {
         Self {
             background: running,
+            ..self
+        }
+    }
+
+    /// The same report, with whether the screen settled the session's open
+    /// question.
+    pub(crate) fn question_settled(self, settled: bool) -> Self {
+        Self {
+            question_settled: settled,
             ..self
         }
     }
@@ -588,9 +602,10 @@ pub(crate) fn calls_answered_after(
 pub(crate) enum DialogOnScreen {
     /// The screen shows a blocked prompt.
     Shown,
-    /// The screen reads the agent working or at rest: a dialog it showed
-    /// was answered.
-    Gone,
+    /// The screen reads the agent working: a dialog it showed was answered.
+    Working,
+    /// The screen reads the agent at rest: a dialog it showed was answered.
+    Resting,
     /// The screen's state names neither.
     Unread,
 }
@@ -600,8 +615,10 @@ pub(crate) fn dialog_on_screen(agent: &SessionAgentPayload) -> DialogOnScreen {
     let screen = screen(agent);
     if screen.blocked() {
         DialogOnScreen::Shown
-    } else if screen.working() || screen.resting() {
-        DialogOnScreen::Gone
+    } else if screen.working() {
+        DialogOnScreen::Working
+    } else if screen.resting() {
+        DialogOnScreen::Resting
     } else {
         DialogOnScreen::Unread
     }
@@ -697,12 +714,25 @@ fn hook_reports_waits(agent: &SessionAgentPayload) -> bool {
 fn session_wait(agent: &SessionAgentPayload) -> bool {
     !reports_nothing(agent)
         && record(agent).is_some_and(|record| record.awaiting_operator)
+        && !question_settled(agent)
         && (agent_activity(agent) != AgentActivity::Working
             || agent
                 .agent
                 .as_deref()
                 .and_then(hide_session::Agent::from_kind)
                 .is_some_and(hide_session::Agent::waits_while_working))
+}
+
+/// Whether what the session read holds open is a question the agent's screen
+/// settled ([`Hook::question_settled`]): the file goes on holding it, and it
+/// asks no one any more.
+fn question_settled(agent: &SessionAgentPayload) -> bool {
+    agent.hook.question_settled
+        && agent
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.user_turn.as_ref())
+            .is_some_and(|turn| turn.kind == hide_session::turns::UserTurnKind::Question)
 }
 
 /// The agent's own native question, read from its session for the engine's
@@ -719,7 +749,8 @@ pub(super) fn native_question(agent: &SessionAgentPayload) -> bool {
 /// for the engine's current state, else, while the hook's open wait is on the
 /// agent's question dialog (`hook_question`), a question no read has worded.
 /// The engine's state moves as the operator answers, before the session read
-/// of that state and the call's end reach the core.
+/// of that state and the call's end reach the core. A question the agent's
+/// screen settled is none, though the session file still holds it open.
 pub(crate) fn native_user_turn(
     agent: &SessionAgentPayload,
 ) -> Option<hide_session::turns::UserTurnFact> {
@@ -727,6 +758,7 @@ pub(crate) fn native_user_turn(
         .facts
         .as_ref()
         .and_then(|facts| facts.user_turn.clone())
+        .filter(|_| !question_settled(agent))
         .or_else(|| {
             agent
                 .hook

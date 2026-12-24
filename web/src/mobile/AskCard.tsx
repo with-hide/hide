@@ -187,29 +187,3 @@ export function AskCardView({ ask, disabled, held = false, waited, picked, answe
     </section>
   );
 }
-
-/**
- * The ask folded to one line between the conversation and the reply being written (Doop 06), so it never hides the keyboard;
- * 선택지 보기 leaves the field, which unfolds the card where it stands.
- */
-export function AskStrip({ ask }: { ask: PhoneAsk }) {
-  const { t } = useInterfaceTranslation();
-  const head = headOf(ask);
-  const line = ask.kind === "question" ? (ask.text ?? "") : ask.command ?? (head.title ? t(head.title) : "");
-  return (
-    <div className="flex min-h-(--size-touch-target) min-w-0 items-center gap-sm border-y border-border border-l-warning bg-warning/5 px-lg text-body" data-phone-ask-strip={ask.kind}>
-      <span className="shrink-0 font-semibold text-warning">{t(head.word)}</span>
-      <span className="min-w-0 flex-1 truncate">{line}</span>
-      <Button
-        variant="link"
-        className="h-(--size-touch-target) shrink-0 px-0 text-body text-muted-foreground"
-        data-phone-ask-open="true"
-        // Pressed before the field loses focus, so the press is not lost to the keyboard closing.
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => (document.activeElement as HTMLElement | null)?.blur()}
-      >
-        {t("mobile.ask.open")}
-      </Button>
-    </div>
-  );
-}

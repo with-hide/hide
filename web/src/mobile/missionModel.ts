@@ -38,11 +38,6 @@ export function useMissionEntries(): MissionEntry<PhoneMission>[] | null {
   return useMemo(() => (missions ? missionEntries(missions, notices) : null), [missions, notices]);
 }
 
-/** The subtitle's number: missions still the Conductor's to carry, never a finished one its core still asks about from 내 차례. */
-export function openCount(entries: readonly MissionEntry<PhoneMission>[]): number {
-  return entries.filter((entry) => missionOpen(entry.mission)).length;
-}
-
 /** The escalation hided read from a step's worker row and sent with the node. */
 export function workerOf(node: PhoneMissionNode): WorkerEscalation | null {
   return node.escalation;

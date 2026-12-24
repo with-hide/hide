@@ -4,7 +4,7 @@
 
 import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
-import { PROVIDER_KINDS } from "../agentPicker";
+import { PROVIDER_KINDS, effortsOf } from "../agentPicker";
 import chartTemplate from "./demoChart.svg?raw";
 import guideTemplate from "./demoGuide.html?raw";
 import type { Notice } from "../notices";
@@ -473,7 +473,8 @@ export function startCatalog(): StartCatalog {
     })),
     core_platform: "macos aarch64",
     // The sample Mac has two of the agents the app knows, and Claude lists its model aliases.
-    kinds: PROVIDER_KINDS.filter((id) => id === "claude" || id === "codex").map((id) => ({ id, models: id === "claude" ? ["opus", "sonnet", "haiku"] : [] })),
+    kinds: PROVIDER_KINDS.filter((id) => id === "claude" || id === "codex").map((id) => ({ id, models: id === "claude" ? ["opus", "sonnet", "haiku"] : [], efforts: [...effortsOf(id)] })),
+    agents: [{ agent: "claude-code", device_id: null, state: "ready", models: ["opus", "sonnet", "haiku"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6", haiku: "Haiku 5.5" }, cli_default_model: "opus", model_efforts: { opus: { default: "high" }, sonnet: { default: "medium" }, haiku: { default: "medium" } }, profile_models: [] }],
     remembered: { kind: null, models: {} },
   };
 }

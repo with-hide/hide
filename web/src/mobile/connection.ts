@@ -16,7 +16,6 @@ import {
   messageCount,
   automationFailure,
   inputFailure,
-  listedAgents,
   missionAnswerFailure, missionNetFailure,
   missionMaterialFailure,
   missionReopenFailure,
@@ -41,7 +40,7 @@ import {
   type Notice,
   type ServerFrame,
 } from "./protocol";
-import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
+import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
@@ -66,6 +65,7 @@ import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
+import type { Presence } from "./presence";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
 import { ADD_DEVICE_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validDirect, validMachine, type PairedHost } from "./hosts";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
@@ -475,7 +475,6 @@ function connect(): void {
     }
     if (frame.type === "agents") {
       openPending();
-      openStarted();
     }
     // Reconcile this phone's receiving choice after hello.
     if (frame.type === "meta") { void syncPush(); void syncAppPush(); }
@@ -726,7 +725,7 @@ export function openPublic(viewId: string, url: string): void {
   if (on) send({ type: "look_seen", ...on.scope, view_id: viewId });
 }
 
-/** `‹` and `›` in the viewer's head: another of the Views this one was pressed among, in the order they stood. */
+/** `⌃` and `⌄` in the viewer's head: another of the Views this one was pressed among, in the order they stood. */
 export function pageLook(row: LookRow): void {
   openLook(row);
 }
@@ -1389,15 +1388,18 @@ function settleChoice(requestId: string, ok: boolean, reason: string | null): vo
  * Done on the person's turn `agent` leads with (PRD ask-human B18, B19):
  * hided sends the declaring agent one letter and the turn goes from the
  * list once the Mac says so; a refusal or a lost link says so under it, and
- * the operator presses again.
+ * the operator presses again. `there` carries it to the computer the row is
+ * of, over the line 모든 기기 watches it by, when that is not the open one.
  */
-export function finishHumanTurn(agent: Pick<PhoneAgent, "device_id" | "pane_id" | "human_turn">): void {
+export function finishHumanTurn(agent: Pick<PhoneAgent, "device_id" | "pane_id" | "human_turn">, there?: Presence["finishTurn"]): void {
   const declaration = agent.human_turn?.id;
   const pending = usePhone.getState().humanTurn;
   if (!declaration || (pending?.declaration === declaration && pending.requestId)) return;
   const requestId = newRequestId();
-  const sent = send({ type: "human_turn_done", request_id: requestId, device_id: agent.device_id, pane_id: agent.pane_id, declaration });
+  const done = { type: "human_turn_done", request_id: requestId, device_id: agent.device_id, pane_id: agent.pane_id, declaration } as const;
+  const sent = there ? true : send(done);
   patch({ humanTurn: { declaration, requestId: sent ? requestId : null, failed: !sent } });
+  if (there) void there(done).then((ok) => onHumanTurnResult(requestId, ok));
 }
 
 function onHumanTurnResult(requestId: string | undefined, ok: boolean): void {
@@ -1448,17 +1450,6 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   sendWaitingStop();
 }
 
-/** How long a started agent may take to appear in the list before its detail opens anyway. */
-const STARTED_WAIT_MS = 15000;
-
-/** A started agent's detail opens once the list has it, so it never opens as "gone". */
-function openStarted(): void {
-  const { startedAgent, groups } = usePhone.getState();
-  if (!startedAgent || !groups || !listedAgents(groups).some((agent) => sameKey(agent, startedAgent))) return;
-  patch({ startedAgent: null });
-  openDetail(startedAgent);
-}
-
 function reopenStartSheet(): void {
   const state = usePhone.getState();
   if (state.startSheet.open || state.prDelegate) send({ type: "start_sheet", open: true });
@@ -1497,7 +1488,7 @@ export function submitStart(): boolean {
     patch({ startSheet: { ...sheet, error: startFailure(problem ?? "unknown_target") } });
     return false;
   }
-  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model]);
+  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model, selection.effort]);
   const requestId = lastStart?.key === key ? lastStart.requestId : newRequestId();
   lastStart = { key, requestId };
   const sent = send({
@@ -1507,6 +1498,7 @@ export function submitStart(): boolean {
     target: selection.target.id,
     kind: selection.kind,
     ...(selection.model ? { model: selection.model } : {}),
+    ...(selection.effort ? { effort: selection.effort } : {}),
   });
   patch({ startSheet: { ...sheet, pending: sent ? requestId : null, error: sent ? null : startFailure("offline") } });
   return sent;
@@ -1523,17 +1515,10 @@ function onStartResult(frame: Extract<ServerFrame, { type: "start_result" }>): v
     return;
   }
   lastStart = null;
-  const key: AgentKey = { device_id: frame.device_id, pane_id: frame.pane_id };
-  patch({ startSheet: CLOSED_SHEET, startedAgent: key });
+  // From whichever list it was started, the person stands on the agents' as its row comes in; a sheet closed meanwhile leaves them where they are.
+  if (sheet.open) setPhoneTab("agents");
+  patch({ startSheet: CLOSED_SHEET, startedAgent: { device_id: frame.device_id, pane_id: frame.pane_id } });
   send({ type: "start_sheet", open: false });
-  openStarted();
-  if (startedTimer !== null) window.clearTimeout(startedTimer);
-  startedTimer = window.setTimeout(() => {
-    startedTimer = null;
-    if (!sameKey(usePhone.getState().startedAgent, key)) return;
-    patch({ startedAgent: null });
-    openDetail(key);
-  }, STARTED_WAIT_MS);
 }
 
 /** Reads the card of the page that is open, so the page and its Merge show what the core read for the head now (B39). */
@@ -1743,7 +1728,7 @@ type PrDelegateDraft = { prompt: string; choice: StartChoice };
 /** A hand-over whose outcome is unknown keeps its request id, so a resend of the same one starts one agent (B43 for start). */
 let lastDelegate: { key: string; requestId: string } | null = null;
 
-/** Sends the hand-over with the sheet's prompt and the agent kind and model the sheet shows (D-13). */
+/** Sends the hand-over with the sheet's prompt and the agent, model and effort the sheet shows (D-13). */
 export function submitDelegate(): boolean {
   const state = usePhone.getState();
   const sheet = state.prDelegate;
@@ -1753,8 +1738,8 @@ export function submitDelegate(): boolean {
     patch({ prDelegate: { ...sheet, error: startFailure(problem) } });
     return false;
   }
-  const selection = selectionOf(state.startCatalog, sheet.choice);
-  const key = JSON.stringify([sheet.key, sheet.prompt, selection.kind, selection.model]);
+  const selection = delegateSelection(state.startCatalog, sheet.choice, prOf(state.prs?.items ?? null, sheet.key)?.project ?? "");
+  const key = JSON.stringify([sheet.key, sheet.prompt, selection.kind, selection.model, selection.effort]);
   const requestId = lastDelegate?.key === key ? lastDelegate.requestId : newRequestId();
   lastDelegate = { key, requestId };
   const sent = send({
@@ -1764,6 +1749,7 @@ export function submitDelegate(): boolean {
     prompt: sheet.prompt,
     kind: selection.kind,
     ...(selection.model ? { model: selection.model } : {}),
+    ...(selection.effort ? { effort: selection.effort } : {}),
   });
   patch({ prDelegate: { ...sheet, pending: sent ? requestId : null, error: sent ? null : startFailure("offline") } });
   return sent;
@@ -1953,7 +1939,6 @@ export function leaveHost(listScope: "all" | "one"): void {
 }
 
 /** The wait for an agent this phone just started to appear in the list. */
-let startedTimer: number | null = null;
 
 /** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
 function forgetRequests(): void {
@@ -1967,8 +1952,6 @@ function forgetRequests(): void {
   lastDelegate = null;
   if (reopenGiveUp) clearTimeout(reopenGiveUp);
   reopenGiveUp = null;
-  if (startedTimer !== null) window.clearTimeout(startedTimer);
-  startedTimer = null;
 }
 
 /**

@@ -115,6 +115,27 @@ it("confirms the refusal of a computer that let this phone go and leaves the clo
   stop();
 });
 
+// mission-184 H6: the line that watches a computer carries a person's Done to it, and one lost on the way is said not to have landed.
+it("sends Done over the line that watches the row's computer, and tells its answer and a lost line", async () => {
+  await act(async () => root.render(<Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} />));
+  const socket = sockets[0]! as (typeof sockets)[number] & { onclose: () => void };
+  const send = async (frame: unknown) => act(async () => socket.onmessage!({ data: JSON.stringify(frame) }));
+  const row = { kind: "agent", device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: "Release", place: "shop", device_label: null, changed_at_unix_ms: 1_000, line: null, status_code: "question", demand: "question", emphasized: true, holds_notification: true, human_turn: { id: "agent-3.1", kind: "auth", place: "github.com/login", pane_id: "w1:p1", title: "Release", since_unix_ms: 1, own: true } };
+  await send({ type: "hello" });
+  await send({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [row] }], devices: [] });
+  const done = () => container.querySelector<HTMLButtonElement>('[data-phone-human-done="agent-3.1"]')!;
+  const sent = () => socket.sent.map((text) => JSON.parse(text) as Record<string, unknown>).filter((message) => message.type === "human_turn_done");
+  await act(async () => done().click());
+  expect(sent()).toEqual([{ type: "human_turn_done", request_id: expect.any(String), device_id: "local", pane_id: "w1:p1", declaration: "agent-3.1" }]);
+  await send({ type: "human_turn_result", request_id: sent()[0]!.request_id, ok: false, reason: "unavailable" });
+  expect(done().parentElement!.querySelector('[role="status"]')).not.toBeNull();
+  await act(async () => done().click());
+  expect(done().parentElement!.querySelector('[role="status"]')).toBeNull();
+  await act(async () => socket.onclose());
+  // The line is gone and is being made again: the row stays, and says the press did not land.
+  expect(usePhone.getState().humanTurn).toMatchObject({ declaration: "agent-3.1", requestId: null, failed: true });
+});
+
 // mission-131: another computer's row in 모두 carries the mission chip of the mission it conducts there, read from that computer's
 // own missions frame, as its own list would draw it.
 it("gives another computer's row the chip of the mission it conducts there, from that computer's missions frame", async () => {

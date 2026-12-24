@@ -38,8 +38,8 @@ const CATALOG: ServerFrame = {
   type: "start_catalog",
   targets: [],
   core_platform: null,
-  kinds: [{ id: "claude", models: ["opus", "sonnet"] }, { id: "codex", models: ["gpt"] }],
-  remembered: { kind: "codex", models: { codex: "gpt" } },
+  kinds: [{ id: "claude", models: ["opus", "sonnet"] }, { id: "codex", models: ["gpt"], efforts: ["low", "high"] }],
+  remembered: { kind: "codex", models: { codex: "gpt" }, efforts: { codex: "high" } },
 };
 
 /** A phone paired and connected to a fake hided that has listed the given pull requests. */
@@ -111,7 +111,6 @@ it("lists the open pull requests in four groups with the desktop's line, no badg
     expect([...container.querySelectorAll("[data-phone-pr-group]")].map((group) => [group.getAttribute("data-phone-pr-group"), group.getAttribute("data-phone-pr-group-count")])).toEqual([
       ["ready", "1"], ["running", "1"], ["failed", "1"], ["review", "1"],
     ]);
-    expect(container.querySelector("[data-phone-prs-open]")!.textContent).toBe("with-hide/hide · 4 open");
     expect(container.querySelector(`[data-phone-pr="${keyOf(2050)}"]`)).toBeNull();
     const failed = container.querySelector(`[data-phone-pr="${keyOf(2088)}"]`)!;
     expect(failed.getAttribute("data-phone-pr-reason")).toBe("failed");
@@ -373,14 +372,16 @@ it("hands a pull request to an agent with the desktop card's prompt, the remembe
     expect(prompt.value).toContain("Fix the failed CI and change requests of PR #1 (feat/change-1): Change 1");
     expect(prompt.value).toContain("- web-e2e https://ci.example/1");
     expect(prompt.value).toContain("- tansfil: Rename it");
-    expect((q("[data-phone-pr-delegate-kind]") as HTMLSelectElement).value).toBe("codex");
-    expect((q("[data-phone-pr-delegate-model]") as HTMLSelectElement).value).toBe("gpt");
+    expect(q("[data-phone-pr-delegate-kind]")!.getAttribute("data-phone-pr-delegate-kind")).toBe("codex");
+    expect(q("[data-phone-pr-delegate-model]")!.getAttribute("data-phone-pr-delegate-model")).toBe("gpt");
+    expect(q("[data-phone-pr-delegate-effort]")!.textContent).toBe("high");
+    expect(q("[data-phone-pr-delegate-branch]")!.textContent).toBe("feat/change-1");
 
     await typeInto(prompt, `${prompt.value}\nAlso update the docs.`);
     await click("[data-phone-pr-delegate-submit]");
     expect(sent("delegate_pr")).toHaveLength(1);
     const request = sent("delegate_pr")[0]!;
-    expect(request).toMatchObject({ type: "delegate_pr", pr: "p1#1", kind: "codex", model: "gpt" });
+    expect(request).toMatchObject({ type: "delegate_pr", pr: "p1#1", kind: "codex", model: "gpt", effort: "high" });
     expect(request.prompt).toContain("Also update the docs.");
 
     // A refusal keeps what was edited; a start closes the sheet and says so on the page.

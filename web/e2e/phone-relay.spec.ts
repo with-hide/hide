@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { LOOK_CHUNK, NEWER_STARTS, openSettings, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 const test = relayTest;
@@ -12,9 +12,9 @@ test.use({ viewport: { width: 390, height: 844 }, locale: "en-US" });
 test.describe("narrow heads", () => {
   test.use({ viewport: { width: 320, height: 700 }, hasTouch: true, isMobile: true });
 
-  // UI_BEHAVIOR.md, The phone app: the detail's title wraps beside its chips and the strip's children chip stays in the screen on
+  // UI_BEHAVIOR.md, The phone app: the detail's title and the chips under it, the children's among them, stay in the screen on
   // a narrow phone (I-17), and a View's head keeps its name, what it is and its pages inside the screen however long the name (I-65).
-  test("a detail's title, chips and strip and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
+  test("a detail's title and chips and a View's head stay inside a 320-wide screen without overlapping", async ({ page, relay }) => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-agent="local|a1"]').tap();
     const title = page.locator("[data-phone-detail] header h1").first();
@@ -24,20 +24,17 @@ test.describe("narrow heads", () => {
     const [a, b] = [await title.boundingBox(), await chips.boundingBox()];
     const apart = a!.x + a!.width <= b!.x || b!.x + b!.width <= a!.x || a!.y + a!.height <= b!.y || b!.y + b!.height <= a!.y;
     expect(apart, "the chips never sit on the title").toBe(true);
-    const childrenChip = page.locator('[data-phone-status-strip] [data-phone-children-toggle="local|a1"]');
+    const childrenChip = page.locator('[data-phone-head-line] [data-phone-children-toggle="local|a1"]');
     await expect(childrenChip).toBeVisible();
     expect((await childrenChip.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
-    // The operator's words are a message of their own, as the desktop's are, in the phone's form (option B, operator 2026-12-07): the
-    // `나` face beside the name on the head row, and the words under it from the same inset, inside the screen.
+    // The operator's words are a bubble at the right, as in a bot's conversation, with no face, name or time (mission-184).
     const mine = (await page.locator('[data-desk-thread-line="user"] p').first().boundingBox())!;
-    const face = (await page.locator('[data-desk-message="me"] [data-message-face="head"]').first().boundingBox())!;
-    expect(mine.y).toBeGreaterThanOrEqual(face.y + face.height);
-    expect(Math.abs(mine.x - face.x)).toBeLessThanOrEqual(1);
+    await expect(page.locator('[data-desk-message="me"] [data-desk-message-head]')).toHaveCount(0);
     // At the message's own 16 px inset, with no second padding round the list.
-    expect(Math.abs(mine.x - 16)).toBeLessThanOrEqual(1);
-    expect(mine.x + mine.width).toBeLessThanOrEqual(320);
+    expect(Math.abs(320 - 16 - mine.x - mine.width)).toBeLessThanOrEqual(1);
+    expect(mine.width).toBeLessThanOrEqual(320 * 0.72);
 
     await page.locator('[data-phone-back="true"]').tap();
     await page.locator('[data-phone-agent="local|a2"]').tap();
@@ -54,65 +51,53 @@ test.describe("narrow heads", () => {
   });
 });
 
-test.describe("mission graph touch", () => {
-  test.use({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true });
+test.describe("mission map touch", () => {
+  // Low enough that the sample mission's map is longer than the screen.
+  test.use({ viewport: { width: 360, height: 420 }, hasTouch: true, isMobile: true });
 
-  // UI_BEHAVIOR.md: a finger pans from a card, two fingers pinch, a tap opens its worker.
-  // Native input matters: dispatching synthetic pointer events skips implicit capture transfer.
-  test("card touches keep panning and pinching across successive moves, then a tap opens the worker", async ({ page, relay }) => {
+  // UI_BEHAVIOR.md: the map fills the page under the head from its top, a finger scrolls it from a card, two fingers enlarge it and
+  // never draw it smaller, and a tap opens the step's worker. Native input matters: a synthetic event scrolls nothing.
+  test("the map opens from its top at its own size, scrolls and enlarges under the fingers, and a tap opens the worker", async ({ page, relay }) => {
     await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
     await page.locator('[data-phone-tab="missions"]').tap();
     await page.locator('[data-phone-mission="mission-release"]').tap();
-    // The page opens on its step list (Doop 14), its head's second line one line: the count and the branch, over whoever conducts.
+    // It asks, so the page opens on its list; its head's second line is one line, the count and the branch.
     const progress = (await page.locator("[data-phone-mission-progress]").boundingBox())!;
     const branch = (await page.locator("[data-mission-destination]").boundingBox())!;
     expect(Math.abs(branch.y + branch.height / 2 - (progress.y + progress.height / 2))).toBeLessThan(4);
-    // The graph is behind the head's map button.
     await page.locator("[data-phone-mission-map-toggle]").tap();
     const canvas = page.locator("[data-mission-canvas]");
-    const card = page.locator('[data-mission-node="rehearse"]');
     await expect(canvas.locator('[data-dependency-layout="layered"]')).toBeVisible();
-    await expect(card).toBeVisible();
-    for (let step = 0; step < 3; step++) await page.locator('[data-mission-zoom-step="in"]').tap();
-    await card.scrollIntoViewIfNeeded();
-    const bounds = await card.boundingBox();
-    expect(bounds).not.toBeNull();
-    const at = { x: bounds!.x + bounds!.width / 2, y: bounds!.y + bounds!.height / 2 };
-    // Ensure the gesture really starts inside the card, rather than its surrounding canvas.
-    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-mission-node]")?.dataset.missionNode, at)).toBe("rehearse");
+    const box = await canvas.evaluate((element) => ({ bottom: element.getBoundingClientRect().bottom, wide: element.scrollWidth - element.clientWidth, top: element.scrollTop, scale: element.dataset.missionScale }));
+    expect(box).toEqual({ bottom: 420, wide: 0, top: 0, scale: "1.00" });
+    const card = page.locator('[data-mission-node="rehearse"]');
     const input = await page.context().newCDPSession(page);
     const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => input.send("Input.dispatchTouchEvent", {
       type, touchPoints: points.map((point, id) => ({ ...point, id, radiusX: 4, radiusY: 4, force: 1 })),
     });
+    const scrolled = () => canvas.evaluate((element) => element.scrollTop);
+    const scale = async () => Number(await canvas.getAttribute("data-mission-scale"));
+    const middleOf = async () => { const at = (await card.boundingBox())!; return { x: at.x + at.width / 2, y: at.y + at.height / 2 }; };
     try {
-      let top = await canvas.evaluate((element) => element.scrollTop);
-      const direction = top >= 45 ? 1 : -1;
-      await touch("touchStart", [at]);
-      for (const distance of [15, 30, 45]) {
-        await touch("touchMove", [{ x: at.x, y: at.y + direction * distance }]);
-        await expect.poll(async () => Math.abs(await canvas.evaluate((element) => element.scrollTop) - top)).toBeGreaterThan(10);
-        top = await canvas.evaluate((element) => element.scrollTop);
-      }
+      const from = await middleOf();
+      await touch("touchStart", [from]);
+      for (const distance of [20, 40, 60, 80]) await touch("touchMove", [{ x: from.x, y: from.y - distance }]);
       await touch("touchEnd", []);
+      await expect.poll(scrolled).toBeGreaterThan(30);
       await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
-      await card.scrollIntoViewIfNeeded();
-      const next = await card.boundingBox();
-      expect(next).not.toBeNull();
-      const middle = { x: next!.x + next!.width / 2, y: next!.y + next!.height / 2 };
-      const fingers = (spread: number) => [{ x: middle.x - spread, y: middle.y }, { x: middle.x + spread, y: middle.y }];
-      for (const point of fingers(20)) {
-        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-mission-node]")?.dataset.missionNode, point)).toBe("rehearse");
-      }
-      let scale = Number(await canvas.getAttribute("data-mission-scale"));
-      await touch("touchStart", fingers(20));
-      for (const spread of [25, 30, 35]) {
-        await touch("touchMove", fingers(spread));
-        await expect.poll(async () => Number(await canvas.getAttribute("data-mission-scale"))).toBeGreaterThan(scale + 0.05);
-        scale = Number(await canvas.getAttribute("data-mission-scale"));
-      }
-      await touch("touchEnd", []);
+      const pinch = async (spreads: number[]) => {
+        await card.scrollIntoViewIfNeeded();
+        const middle = await middleOf();
+        const fingers = (spread: number) => [{ x: middle.x - spread, y: middle.y }, { x: middle.x + spread, y: middle.y }];
+        await touch("touchStart", fingers(spreads[0]!));
+        for (const spread of spreads.slice(1)) await touch("touchMove", fingers(spread));
+        await touch("touchEnd", []);
+      };
+      await pinch([20, 25, 30, 35]);
+      await expect.poll(scale).toBeGreaterThan(1.3);
+      await pinch([45, 35, 25, 10]);
+      await expect.poll(scale).toBe(1);
       await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
-      await page.locator('[data-mission-zoom-step="fit"]').tap();
       await card.tap();
       await expect(page.locator('[data-phone-detail="local|a3"]')).toBeVisible();
     } finally { await input.detach(); }
@@ -152,7 +137,7 @@ test("QR clears its secret, pairs over Noise and uses the shared conversation, t
 test("host picker reports counts, reconnects without repeating a reply and routes a push link to its agent", async ({ page, relay }) => {
   await pair(page, relay);
   await page.getByRole("button", { name: relay.pairing.name, exact: true }).click();
-  await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-phone-counts="1:2"]')).toBeVisible();
   await expect(page.getByRole("button", { name: "Add device" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator('[data-phone-agent="test-device|pane-one"]').click();
@@ -235,11 +220,11 @@ for (const surface of ["root", "picker"]) {
         await page.getByRole("button", { name: second.pairing.name, exact: true }).click();
       }
       await expect.poll(() => relay.plaintext.length).toBeGreaterThan(0);
-      await expect(page.getByText(`Phone app ${PHONE_PROTOCOL} · Device 9`, { exact: true })).toBeVisible();
+      await expect(page.getByText(`Phone app ${PHONE_PROTOCOL} · Computer 9`, { exact: true })).toBeVisible();
       expect(relay.wire.binaryFrames).toBe(0);
       expect(relay.received).toEqual([]);
-      await page.getByRole("button", { name: new RegExp(`Phone app ${PHONE_PROTOCOL} · Device 9`) }).click();
-      await expect(page.getByRole("heading", { name: "Update Hide on this device" })).toBeVisible();
+      await page.getByRole("button", { name: new RegExp(`Phone app ${PHONE_PROTOCOL} · Computer 9`) }).click();
+      await expect(page.getByRole("heading", { name: "Update Hide on this computer" })).toBeVisible();
       expect(relay.wire.binaryFrames).toBe(0);
       expect(relay.received).toEqual([]);
     } finally { await page.goto("about:blank"); await second.stop(); }
@@ -250,17 +235,17 @@ test("unsupported device shows both protocol versions and lets the user choose a
   relay.state.protocol = 9;
   await page.goto(relay.origin + "/" + new URL(relay.qr).hash);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Update Hide on this device" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update Hide on this computer" })).toBeVisible();
   await expect(page.getByText("Phone app", { exact: true })).toBeVisible();
-  await expect(page.getByText("Device", { exact: true })).toBeVisible();
+  await expect(page.getByText("Computer", { exact: true })).toBeVisible();
   await expect(page.getByText("9", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Choose another device" }).click();
+  await page.getByRole("button", { name: "Choose another computer" }).click();
   await expect(page.getByRole("heading", { name: "Connect your computer" })).toBeVisible();
 });
 
 // Opening the app with one saved computer goes straight to it, so the device list must still be reachable and stay put
 // once chosen: the loader's decision and the bundle's way back cross a page load, which no unit test sees.
-test("one saved device opens at launch, and Choose another device keeps the list", async ({ page, relay }) => {
+test("one saved device opens at launch, and Choose another computer keeps the list", async ({ page, relay }) => {
   await pair(page, relay);
   await page.goto("about:blank");
   await page.goto(relay.origin + "/");
@@ -274,10 +259,10 @@ test("one saved device opens at launch, and Choose another device keeps the list
   relay.state.protocol = 9;
   await page.goto("about:blank");
   await page.goto(relay.origin + "/");
-  await expect(page.getByRole("heading", { name: "Update Hide on this device" })).toBeVisible();
-  await page.getByRole("button", { name: "Choose another device" }).click();
+  await expect(page.getByRole("heading", { name: "Update Hide on this computer" })).toBeVisible();
+  await page.getByRole("button", { name: "Choose another computer" }).click();
   await expect(page).toHaveURL(relay.origin + "/?list=1");
-  await expect(page.getByRole("heading", { name: "Devices" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Computers", exact: true })).toBeVisible();
   await expect(page.locator("[data-phone-host]")).toContainText(relay.pairing.name);
   await expect(page.locator("[data-phone-add]")).toBeVisible();
   await expect(page.locator("[data-phone-demo-entry]")).toBeVisible();
@@ -300,7 +285,7 @@ test("a saved computer opens on one relay connection, and a moved protocol comes
   await page.goto("about:blank");
   relay.plaintext.length = 0;
   await page.goto(relay.origin + "/");
-  await expect(page.getByRole("heading", { name: "Update Hide on this device" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update Hide on this computer" })).toBeVisible();
   // The handed-back number answered that load only; the address is the computer's again.
   await expect(page).toHaveURL(new RegExp(`/\\?host=${relay.pairing.room}$`));
   expect(joins()).toBe(1);
@@ -322,18 +307,18 @@ test("a revoked device stays listed as disconnected, never dials again and pairs
   relay.state.refusal = "revoked";
   await page.reload();
   await expect(page.locator('[data-phone-guidance="revoked"]')).toContainText("revoked");
-  await expect(page.getByText("Device storage is unavailable", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("Your computers couldn't be saved", { exact: false })).toHaveCount(0);
   const hosts = () => page.evaluate(() => JSON.parse(localStorage.getItem("hide.phone.hosts.v1") ?? "[]") as { room: string; name: string; credential: string | null }[]);
   await expect.poll(hosts).toEqual([expect.objectContaining({ room: relay.pairing.room, name: relay.pairing.name, credential: null })]);
-  await page.getByRole("button", { name: "Choose another device" }).click();
+  await page.getByRole("button", { name: "Choose another computer" }).click();
   const row = page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`);
   await expect(row).toContainText(relay.pairing.name);
   await expect(row).toContainText("Disconnected");
-  await expect(row).toContainText("Unused for 7 days, or disconnected on this device");
-  // 기기 지우기 is the row's menu (a long press, or a right-click), not a button on it.
-  await expect(row.getByRole("button", { name: "Remove device" })).toHaveCount(0);
+  await expect(row).toContainText("Unused for 7 days, or disconnected on this computer");
+  // 컴퓨터 지우기 is the row's menu (a long press, or a right-click), not a button on it.
+  await expect(row.getByRole("button", { name: "Remove computer" })).toHaveCount(0);
   await row.click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: "Remove device" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Remove computer" })).toBeVisible();
   await page.keyboard.press("Escape");
   // A link to the device shows the refusal without dialing it.
   relay.plaintext.length = 0;
@@ -368,7 +353,7 @@ test("the device list marks a device that refuses its status check as disconnect
     // live device to its counts and never dials the revoked one.
     relay.plaintext.length = 0;
     await page.goto(relay.origin + "/?list=1");
-    await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-phone-counts="1:2"]')).toBeVisible();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toBeVisible();
     expect(relay.plaintext).toEqual([]);
   } finally { await page.goto("about:blank"); await second.stop(); }
@@ -470,11 +455,57 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   await expect(page.locator("[data-phone-sleep]")).toHaveCount(0);
   await page.locator("[data-phone-back]").click();
   await page.locator("[data-phone-start]").click();
+  // The computer is one from before its lists and efforts: a bare default over its models' ids, and no effort to choose or send.
+  await expect(page.locator("[data-phone-start-model]")).toHaveText("Default");
+  await expect(page.locator("[data-phone-start-effort]")).toHaveCount(0);
   await page.locator("[data-phone-start-text]").fill("Start the next task");
   await page.locator("[data-phone-start-submit]").click();
-  await expect(page.locator('[data-phone-detail="test-device|pane-one"]')).toBeVisible();
+  await expect(page.locator("[data-phone-start-sheet]")).toHaveCount(0);
   expect(relay.received.filter((frame) => frame.type === "wake_agent")).toHaveLength(1);
-  expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ text: "Start the next task", target: "checkout-one" }]);
+  const started = relay.received.filter((frame) => frame.type === "start_agent");
+  expect(started).toMatchObject([{ text: "Start the next task", target: "checkout-one", kind: "claude" }]);
+  expect(started[0]).not.toHaveProperty("effort");
+});
+
+test.describe("the start sheet", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  // docs/ui-behavior/phone-app.md, the start sheet: the menus open over their words with the keyboard left in the text, the project
+  // list slides over the words in the same sheet, and the model and effort chosen are what the start names.
+  test("chooses in place with the desktop's names, turns to its lists inside the sheet, and sends the effort", async ({ page, relay }) => {
+    relay.state.starts = NEWER_STARTS;
+    await pair(page, relay);
+    await page.locator("[data-phone-start]").tap();
+    const text = page.locator("[data-phone-start-text]");
+    const model = page.locator("[data-phone-start-model]");
+    const effort = page.locator("[data-phone-start-effort]");
+    await expect(model).toHaveText("Default · Opus 5.6");
+    await expect(effort).toHaveText("Default · xhigh");
+    await text.fill("Start the next task");
+    await model.tap();
+    await expect(page.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
+    await expect(text).toBeFocused();
+    await page.locator('[data-phone-start-model-option="sonnet"]').tap();
+    await expect(text).toBeFocused();
+    await expect(effort).toHaveText("Default · high");
+    await effort.tap();
+    await page.locator('[data-phone-start-effort-option="max"]').tap();
+    await expect(effort).toHaveText("max");
+
+    const side = page.locator("[data-phone-start-side]");
+    await page.locator("[data-phone-start-project]").tap();
+    await expect(side).toHaveAttribute("data-phone-start-side", "list");
+    await expect(page.locator("[data-phone-start-list] [data-phone-start-option]")).toBeInViewport();
+    await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(1);
+    await page.locator("[data-phone-start-list-back]").tap();
+    await expect(side).toHaveAttribute("data-phone-start-side", "words");
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue("Start the next task");
+
+    await page.locator("[data-phone-start-submit]").tap();
+    await expect(page.locator("[data-phone-start-sheet]")).toHaveCount(0);
+    expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ kind: "claude", model: "sonnet", effort: "max" }]);
+  });
 });
 
 test("an HTML file is drawn in the bundle's sandboxed look frame, running its script in an origin of its own", async ({ page, relay }) => {
@@ -588,7 +619,7 @@ test("the phone keeps receiving Off across reload and reconnect, and On register
     };
   });
   await pair(page, relay);
-  await page.locator('[data-phone-settings-open]').click();
+  await openSettings(page);
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(receive).toHaveAttribute("aria-checked", "true");
@@ -616,14 +647,14 @@ test("the phone keeps receiving Off across reload and reconnect, and On register
   relay.disconnect();
   await expect.poll(off).toBe(3);
   expect(subscriptions()).toBe(1);
-  await page.locator('[data-phone-settings-open]').click();
+  await openSettings(page);
   await expect(receive).toHaveAttribute("aria-checked", "false");
   await receive.click();
   await expect.poll(subscriptions).toBe(2);
   await expect(receive).toHaveAttribute("aria-checked", "true");
   await page.locator('[data-phone-settings-section="computers"] [data-phone-host]').click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Remove device" }).click();
-  await page.getByRole("button", { name: "Remove device", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Remove computer" }).click();
+  await page.getByRole("button", { name: "Remove computer", exact: true }).click();
   await expect(page).toHaveURL(relay.origin + "/");
   await expect(page.getByRole("heading", { name: "Connect your computer" })).toBeVisible();
   await expect.poll(scopes).toEqual(["/"]);
@@ -649,7 +680,7 @@ for (const cleanup of [true, false]) test(`turning receiving Off handles late su
   }, cleanup);
   await pair(page, relay);
   await expect.poll(() => page.evaluate(() => "finishSubscription" in window)).toBe(true);
-  await page.locator('[data-phone-settings-open]').click();
+  await openSettings(page);
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await expect(receive).toHaveAttribute("aria-checked", "true");
   await receive.click();
@@ -682,14 +713,14 @@ test("a receiving choice that cannot be saved survives visibility and Settings r
   await pair(page, relay);
   await expect.poll(() => relay.state.notifications).toBe("on");
   await page.evaluate(() => { localStorage.setItem("hide.phone.web-push", "on"); localStorage.setItem("fixture.storage-fail", "true"); });
-  await page.locator('[data-phone-settings-open]').click();
+  await openSettings(page);
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(page.locator('[data-phone-notifications="off"]')).toContainText("Could not save on this phone");
   const registrations = relay.received.filter((frame) => frame.type === "push_subscription").length;
   await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new StorageEvent("storage")); });
   await page.locator('[data-phone-back="settings"]').click();
-  await page.locator('[data-phone-settings-open]').click();
+  await openSettings(page);
   await expect(receive).toHaveAttribute("aria-checked", "false");
   await expect.poll(() => relay.received.filter((frame) => frame.type === "push_permission" && frame.state === "denied").length).toBeGreaterThan(1);
   expect(relay.received.filter((frame) => frame.type === "push_subscription")).toHaveLength(registrations);
@@ -705,14 +736,14 @@ test("receiving Off retries an inactive computer's failed cleanup after reload",
     await expect.poll(() => second.state.notifications).toBe("on");
     const scope = `/push/${relay.pairing.room}/`;
     await page.evaluate((scope) => localStorage.setItem("fixture.cleanup-refuse", scope), scope);
-    await page.locator('[data-phone-settings-open]').click();
+    await openSettings(page);
     const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.click();
     await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
     expect(await page.evaluate((room) => localStorage.getItem(`fixture.push:/push/${room}/`), second.pairing.room)).toBeNull();
     await page.reload();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
-    await page.locator('[data-phone-settings-open]').click();
+    await openSettings(page);
     await expect.poll(() => page.evaluate((scope) => Number(localStorage.getItem(`fixture.cleanup:${scope}`)), scope)).toBeGreaterThan(1);
     await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
     await page.evaluate(() => localStorage.removeItem("fixture.cleanup-refuse"));
@@ -732,7 +763,7 @@ test("receiving On restores the inactive computer even when its saved state is o
     await expect.poll(() => relay.state.notifications).toBe("on");
     await pair(page, { ...second, origin: relay.origin });
     await expect.poll(() => second.state.notifications).toBe("on");
-    await page.locator('[data-phone-settings-open]').click();
+    await openSettings(page);
     const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.click();
     await expect(receive).toHaveAttribute("aria-checked", "false");
@@ -752,7 +783,7 @@ test("Off cleanup is shared across reconnects and finishes before a newer On", a
   await expect.poll(() => relay.state.notifications).toBe("on");
   const scope = `/push/${relay.pairing.room}/`;
   await page.evaluate((scope) => localStorage.setItem("fixture.cleanup-hold", scope), scope);
-  await page.locator('[data-phone-settings-open]').click();
+  await openSettings(page);
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(page.locator('[data-phone-notifications="stopping"]')).toBeVisible();
@@ -787,7 +818,7 @@ for (const reason of ["unchanged", "gone", "key_changed"]) test(`reconnecting re
   relay.disconnect();
   await expect.poll(() => relay.received.filter((frame) => frame.client_kind === "phone").length).toBeGreaterThan(connections);
   if (reason === "unchanged") {
-    await page.locator('[data-phone-settings-open]').click();
+    await openSettings(page);
     await expect(page.getByRole("switch", { name: "Receive notifications", exact: true })).toHaveAttribute("aria-checked", "true");
     expect(await page.evaluate((room) => localStorage.getItem(`fixture.cleanup:/push/${room}/`), relay.pairing.room)).toBeNull();
     // No new subscription: the same one is given again once on the new connection, saying what this phone opens.
@@ -810,7 +841,7 @@ for (const permission of ["denied", "unsupported"]) {
       else Object.defineProperty(Notification, "permission", { configurable: true, get: () => "denied" });
     }, permission);
     await pair(page, relay);
-    await page.locator('[data-phone-settings-open]').click();
+    await openSettings(page);
     await expect(page.locator(`[data-phone-notifications="${permission === "denied" ? "denied" : "install_first"}"]`)).toBeVisible();
   });
 }
@@ -826,8 +857,8 @@ test("one browser keeps two devices and switches its live list through the heade
     await expect(page).toHaveURL(new RegExp(second.pairing.room));
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     await page.getByRole("button", { name: second.pairing.name, exact: true }).click();
-    await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toHaveCount(2);
-    await page.getByRole("button", { name: /Needs you 1 · Working 2/ }).first().click();
+    await expect(page.locator('[data-phone-counts="1:2"]')).toHaveCount(2);
+    await page.locator("[data-phone-device-sheet] [data-phone-host]").first().click();
     await expect(page).toHaveURL(new RegExp(`/p/${PHONE_PROTOCOL}/\\?host=${relay.pairing.room}`));
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
   } finally { await page.goto("about:blank"); await second.stop(); }
@@ -841,16 +872,15 @@ test("기기 추가 asks first, in the language the Mac chose, and a device reac
   relay.state.reached = true;
   await pair(page, relay);
   const head = page.getByRole("button", { name: `${relay.pairing.name} + Mac mini`, exact: true });
-  await expect(head).toContainText("+1");
   await head.click();
   const sheet = page.getByRole("dialog", { name: "기기" });
   await expect(sheet.locator('[data-phone-device-row="mini"] [data-phone-device-link="ssh"]')).toHaveText("SSH");
   await expect(sheet.locator('[data-phone-host-viewing="true"]')).toContainText("지금 보는 중");
-  // 기기 지우기 is the row's menu, which opens above the sheet it sits in and closes without touching the row.
+  // 컴퓨터 지우기 is the row's menu, which opens above the sheet it sits in and closes without touching the row.
   await sheet.locator('[data-phone-host-viewing="true"]').click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: "기기 지우기" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "컴퓨터 지우기" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menuitem", { name: "기기 지우기" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "컴퓨터 지우기" })).toHaveCount(0);
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "기기 추가" }).click();
   await expect(page).toHaveURL(relay.origin + "/?add=1");
@@ -877,7 +907,8 @@ test.describe("Korean phone screens", () => {
     await trigger.click();
     const sheet = page.getByRole("dialog", { name: "기기" });
     await expect(sheet).toBeVisible();
-    await expect(sheet.getByText("내 차례 1 · 작업 중 2", { exact: true })).toBeVisible();
+    await expect(sheet.locator('[data-phone-counts="1:2"]').getByText("내 차례 1", { exact: true })).toBeVisible();
+    await expect(sheet.locator('[data-phone-counts="1:2"]').getByText("작업 중 2", { exact: true })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "기기 추가" })).toBeVisible();
     // Its close is a screen reader's: it takes the keyboard, and draws nothing.
     await sheet.getByRole("button", { name: "닫기", exact: true }).press("Enter");
@@ -926,8 +957,6 @@ test("a finished mission that still asks stands in the Missions tab's 내 차례
   await page.locator('[data-phone-tab="missions"]').click();
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
   await expect(page.locator('[data-phone-mission-group="closed"] [data-phone-mission="mission-one"]')).toHaveCount(0);
-  // It is no longer under way: the subtitle counts open missions only.
-  await expect(page.locator("[data-phone-missions-open]")).toHaveAttribute("data-phone-missions-open", "0");
 });
 
 test("a read bot question rests in 쉬는 중, and a thread's unread reply is one line of 읽을 것 until read, never counted in 내 차례", async ({ page, relay }) => {
@@ -1010,7 +1039,7 @@ test.describe("the Android app's notifications", () => {
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     expect(await page.evaluate(() => window.location.origin)).toBe("https://localhost");
     if (list) return null;
-    await page.locator('[data-phone-settings-open]').click();
+    await openSettings(page);
     return page.getByRole("switch", { name: "Receive notifications", exact: true });
   }
 

@@ -8,11 +8,12 @@
 
 import { taskRowSince } from "../rowSince";
 import type { TFunction } from "i18next";
+import type { AgentLists } from "../agentPicker";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
 import type { DrawnSleep } from "../sleep";
-import type { Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { MissionAttentionReason, MissionHeldNode, MissionSafetyNet, Automation, AutomationDraftCard, AutomationNotify, AutomationOrigin, AutomationRecord, AutomationRun, AutomationSchedule, AutomationUntil, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, InputQueueFailure, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { QueueAction } from "../actions";
 import type { Check } from "../checks";
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
@@ -278,19 +279,31 @@ export type PhoneChecker = { kind: "review" | "verify"; agent: string; state: Mi
  * A step as the frame carries it (PRD node-presets D-11): a general step of the `research` or `verify` preset keeps that preset's
  * name as its kind, so a bundle from before general steps names it as before, and a Hide from before them sends only those names.
  */
-export type PhoneMissionNodeOnWire = Omit<PhoneMissionNode, "kind"> & { kind: PhoneMissionNode["kind"] | "research" | "verify" | "external" };
-export type PhoneMissionOnWire = Omit<PhoneMission, "nodes"> & { nodes: PhoneMissionNodeOnWire[] };
+export type PhoneMissionNodeOnWire = Omit<PhoneMissionNode, "kind" | "attention"> & { kind: PhoneMissionNode["kind"] | "research" | "verify" | "external"; attention: (NonNullable<PhoneMissionNode["attention"]> & RaisedAs) | null };
+type NetOnWire = Omit<MissionSafetyNet, "nodes"> & { nodes: (MissionHeldNode & RaisedAs)[] };
+export type PhoneMissionOnWire = Omit<PhoneMission, "nodes" | "safety_net"> & { nodes: PhoneMissionNodeOnWire[]; safety_net?: NetOnWire | null };
+/** A raise whose `reason` is the one the 1.5.2 app knows in place of a newer one, which `raised_as` names (`released_reason` in the core). */
+type RaisedAs = { raised_as?: MissionAttentionReason };
+
+/** A raise by its own reason, whatever older one it crossed under. */
+function ownReason<T extends { reason: string }>(raise: T & RaisedAs): T {
+  const { raised_as: own, ...rest } = raise;
+  return (own ? { ...rest, reason: own } : rest) as T;
+}
 
 /**
  * The frame's missions with every step read as this bundle names it: an old kind name is a general step of that preset, and a
- * waiting step, which the frame still names `external` for a bundle from before waits (PRD core-wait D-18), is `wait`.
+ * waiting step, which the frame still names `external` for a bundle from before waits (PRD core-wait D-18), is `wait`; and a
+ * raise by its own reason (`ownReason`).
  */
 export function missionsOnWire(items: readonly PhoneMissionOnWire[]): PhoneMission[] {
-  return items.map((mission) => ({
+  return items.map(({ safety_net: net, ...mission }) => ({
     ...mission,
-    nodes: mission.nodes.map((node) =>
-      node.kind === "research" || node.kind === "verify" ? { ...node, kind: "general", preset: node.kind } : { ...node, kind: node.kind === "external" ? "wait" : node.kind },
-    ),
+    ...(net !== undefined ? { safety_net: net && { ...net, nodes: net.nodes.map(ownReason) } } : {}),
+    nodes: mission.nodes.map((sent) => {
+      const node = { ...sent, attention: sent.attention && ownReason(sent.attention) };
+      return node.kind === "research" || node.kind === "verify" ? { ...node, kind: "general", preset: node.kind } : { ...node, kind: node.kind === "external" ? "wait" : node.kind };
+    }),
   }));
 }
 
@@ -508,7 +521,15 @@ export type StartTarget = {
   profiles?: Partial<Record<StartKind, string>>;
 };
 
-export type StartKindEntry = { id: StartKind; models: string[] };
+export type StartKindEntry = {
+  id: StartKind;
+  models: string[];
+  /** The efforts a start of it takes on this computer, none for an agent that takes no effort; absent from a computer that takes no effort from a phone. */
+  efforts?: string[];
+};
+
+/** An agent's model lists on one machine, as the computer's own picker reads them (`agentPicker.ts`): `device_id` null is the computer itself, and a profile's list goes by the profile's name. */
+export type StartAgentLists = Omit<AgentLists, "profile_models"> & { profile_models: (Omit<NonNullable<AgentLists["profile_models"]>[number], "version">)[] };
 
 /** What the start sheet lists, as hided sends it while the sheet is open. */
 export type StartCatalog = {
@@ -516,8 +537,10 @@ export type StartCatalog = {
   /** The core's machine's system as its device row says it (`macos aarch64`), from which the phone says This Mac, This PC or This computer. */
   core_platform: string | null;
   kinds: StartKindEntry[];
-  /** The kind and each kind's model the last start chose, shared with the desktop. */
-  remembered: { kind: StartKind | null; models: Partial<Record<StartKind, string>> };
+  /** The model lists by machine and profile, with their names and defaults; absent from an older computer, whose models are `kinds`' alone. */
+  agents?: StartAgentLists[];
+  /** The kind and each kind's model and effort the last start chose, shared with the desktop. */
+  remembered: { kind: StartKind | null; models: Partial<Record<StartKind, string>>; efforts?: Partial<Record<StartKind, string>> };
   /** How many places past hided's cap were left out, the ones used longest ago; absent from an older Mac. */
   omitted?: number;
 };
@@ -744,9 +767,9 @@ export type PhoneMessage =
   /** The Hide Bot thread whose page the phone shows, or none: the computer reads it as it reads an open agent. */
   | { type: "bot_viewing"; thread: number | null }
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
-  | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string }
+  | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string; effort?: string }
   | { type: "start_sheet"; open: boolean }
-  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string }
+  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string; effort?: string }
   /**
    * Each registration says which notices this phone opens beyond an agent's: `own`, a Hide Bot, mission or automation line of
    * 내 차례 (`ownTarget`). A computer sends those only to a phone that said so; an older phone opened them as an agent's.
@@ -1623,12 +1646,6 @@ export function shownThrough(devices: readonly PhoneDevice[]): PhoneDevice[] {
 /** A computer's name as the home head says it: without the `.local` macOS's network name ends with. */
 export function headName(name: string): string {
   return name.replace(/\.local$/i, "");
-}
-
-/** The list header's second line (B19). */
-export function headerLine(t: TFunction<"translation">, macName: string, otherPhones: number, devices: readonly PhoneDevice[] = []): string {
-  const name = machinesName(macName, devices);
-  return otherPhones > 0 ? t("mobile.otherPhones", { name, count: otherPhones }) : name;
 }
 
 /**

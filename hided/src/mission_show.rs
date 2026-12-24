@@ -162,6 +162,8 @@ fn reason_word(reason: &Value) -> &'static str {
         Some("mission_cancelled") => "the awaited mission was cancelled",
         Some("node_dropped") => "the awaited node was dropped",
         Some("wait_expired") => "the wait passed its deadline",
+        Some("work_unlinked") => "the new work's PR is not linked yet",
+        Some("work_unread") => "could not read which work the finish lines were recorded on",
         _ => "needs a look",
     }
 }

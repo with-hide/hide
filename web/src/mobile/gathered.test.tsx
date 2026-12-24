@@ -74,11 +74,18 @@ async function render(watch: Watch): Promise<void> {
   await act(async () => { await Promise.resolve(); });
 }
 
-/** Folds the `모든 기기 ▾` line open, where each computer is chosen. */
-async function unfold(): Promise<void> {
-  if (container.querySelector('[data-phone-device-fold="open"]')) return;
-  await act(async () => container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!.click());
+/** Opens the device sheet from the title, where 모든 기기 and each computer is chosen; it stands outside the list. */
+async function openSheet(): Promise<void> {
+  if (sheet()) return;
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-host-picker]")!.click());
+  // The saved computers are read once it opens.
+  await act(async () => { await Promise.resolve(); });
 }
+const sheet = () => document.querySelector<HTMLElement>('[data-phone-device-sheet][data-state="open"]');
+const choice = (room: string) => sheet()!.querySelector<HTMLElement>(`[data-phone-computer-choice="${room}"]`);
+const choices = () => [...sheet()!.querySelectorAll<HTMLElement>("[data-phone-computer-choice]")];
+/** What the title says is shown. */
+const scope = () => container.querySelector("[data-phone-host-picker]")!.getAttribute("data-phone-host-picker");
 
 const choiceName = (item: Element) => item.querySelector("[data-phone-computer-name]")?.textContent ?? item.textContent;
 
@@ -114,9 +121,10 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   pair(MAC, MINI, PC, BOX);
   const { watch, tell } = watcher();
   await render(watch);
-  await unfold();
-  expect([...container.querySelectorAll("[data-phone-computer-choice]")].map(choiceName)).toEqual(["모두", "MacBook", "맥미니", "Windows PC", "build-box"].map((name) => (name === "모두" ? expect.any(String) : name)));
-  expect(container.querySelector("[data-phone-computers]")!.getAttribute("data-phone-computers")).toBe("all");
+  await openSheet();
+  expect(choices().map(choiceName)).toEqual(["All devices", "MacBook", "맥미니", "Windows PC", "build-box"]);
+  expect(choices().map((one) => one.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false", "false"]);
+  expect(container.querySelector("h1")!.textContent).toBe("All devices");
   // Before any other computer answers, this computer's rows are there and each other one is connecting: nobody waits for all.
   // One computer's rows name no computer (operator decision 2026-12-04): its 내 차례 and its 작업 중, one list.
   expect(rows().map(chip)).toEqual([undefined, undefined]);
@@ -209,14 +217,14 @@ it("watches the other computers only while 모두 is on screen and the page is v
   expect(opened).toEqual(["맥미니"]);
 
   // This computer's choice shows its own list and lets the other one go.
-  await unfold();
-  await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MAC.room}"]`)!.click());
+  await openSheet();
+  await act(async () => choice(MAC.room)!.click());
   expect(usePhone.getState().listScope).toBe("one");
   expect(watched.size).toBe(0);
   expect(container.querySelector('[data-phone-agent="mac|mac-ask"]')).not.toBeNull();
 
-  await unfold();
-  await act(async () => container.querySelector<HTMLElement>('[data-phone-computer-choice="all"]')!.click());
+  await openSheet();
+  await act(async () => choice("all")!.click());
   expect([...watched.keys()]).toEqual([MINI.room]);
 
   // A hidden page holds no connection to another computer, and one comes back with the page.
@@ -228,8 +236,8 @@ it("watches the other computers only while 모두 is on screen and the page is v
   expect([...watched.keys()]).toEqual([MINI.room]);
 
   // Another computer's choice opens that computer's own list.
-  await unfold();
-  await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MINI.room}"]`)!.click());
+  await openSheet();
+  await act(async () => choice(MINI.room)!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&one=1`);
 });
 
@@ -257,13 +265,13 @@ it("offers no gathered view on a computer whose build offers no connections betw
   patch({ deviceConnect: false });
   const { watch, opened } = watcher();
   await render(watch);
-  expect(container.querySelector("[data-phone-device-fold]")).toBeNull();
+  expect(scope()).toBe("one");
   expect(container.querySelector('[data-phone-agent="mac|mac-ask"]')).not.toBeNull();
   expect(opened).toEqual([]);
 });
 
 // Operator 2026-12-22: a computer that let the phone go is not one that is switched off: it stands among the devices, not in the list.
-it("keeps a computer that let this phone go in the device fold alone, with the press that pairs it again", async () => {
+it("keeps a computer that let this phone go in the device sheet alone, with the press that pairs it again", async () => {
   pair(MAC, MINI, PC);
   const { watch, tell } = watcher();
   await render(watch);
@@ -273,13 +281,11 @@ it("keeps a computer that let this phone go in the device fold alone, with the p
   expect(line(MINI.room)).toBeNull();
   // Its credential is gone from the phone, so nothing dials it again.
   expect(JSON.parse(localStorage.getItem(HOSTS_KEY)!).find((host: { room: string }) => host.room === MINI.room).credential).toBeNull();
-  const toggle = container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!;
-  expect(toggle.textContent).toContain("· 2");
-  await act(async () => toggle.click());
-  expect([...container.querySelectorAll("[data-phone-computer-choice]")].map((one) => one.getAttribute("data-phone-computer-choice"))).toEqual(["all", MAC.room, PC.room]);
-  const again = container.querySelector<HTMLElement>(`[data-phone-host-reconnect="${MINI.room}"]`)!;
-  expect(again.textContent).toContain("맥미니DisconnectedReconnect");
-  await act(async () => again.click());
+  await openSheet();
+  expect(choices().map((one) => one.getAttribute("data-phone-computer-choice"))).toEqual(["all", MAC.room, PC.room]);
+  const gone = sheet()!.querySelector<HTMLElement>(`[data-phone-host-revoked="${MINI.room}"]`)!;
+  expect(gone.textContent).toContain("맥미니Disconnected");
+  await act(async () => gone.querySelector<HTMLElement>("button")!.click());
   expect(assign).toHaveBeenCalledWith("/?add=1");
 });
 
@@ -288,7 +294,7 @@ it("keeps a phone paired with one computer on that computer's own list", async (
   pair(MAC);
   const { watch, opened } = watcher();
   await render(watch);
-  expect(container.querySelector("[data-phone-device-fold]")).toBeNull();
+  expect(scope()).toBe("one");
   expect(container.querySelector('[data-phone-agent="mac|mac-ask"]')).not.toBeNull();
   expect(opened).toEqual([]);
 });
@@ -304,14 +310,14 @@ it("names each row's computer by its letters before the project, only while the 
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], ...stopped({ id: "nightly", name: "야간 빌드", once: false }) });
   expect(rows().map(chip)).toEqual(["MacBook", "MacBook"]);
   expect(chip(container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!)).toBe("맥미니");
-  const row = container.querySelector<HTMLElement>('[data-phone-agent="mac|mac-ask"]')!;
+  const row = container.querySelector<HTMLElement>(`[data-phone-gathered="${MAC.room}|mac|mac-ask"]`)!;
   const tag = row.querySelector("[data-phone-computer]")!;
   const place = row.querySelector("[data-phone-place]")!;
   // The letters the desktop's device rail draws for it (`MacBook` → `MB`), first on the line the project is on, the name in the row's label.
   expect(tag.textContent).toBe("MB");
   expect(tag.parentElement).toBe(place.parentElement);
   expect(tag.parentElement!.firstElementChild).toBe(tag);
-  expect(row.getAttribute("aria-label")).toContain("MacBook");
+  expect(row.querySelector("[data-phone-agent]")!.getAttribute("aria-label")).toContain("MacBook");
   // Its asks done, the other computer has no line left here, and the rows name no computer again.
   await tell(MINI.room, { online: true, lastSeen: 2, gathered: [], ...stopped() });
   expect(container.querySelectorAll("[data-phone-computer]")).toHaveLength(0);
@@ -364,8 +370,8 @@ it("shows and keeps the name another computer's hello gives it", async () => {
   // The list on screen reads the saved name: the row's chip and the computer row above.
   await act(async () => { await Promise.resolve(); });
   expect(chip(container.querySelector<HTMLElement>('[data-phone-gathered="' + MINI.room + '|mini|mini-ask"]')!)).toBe("맥미니");
-  await unfold();
-  expect(choiceName(container.querySelector(`[data-phone-computer-choice="${MINI.room}"]`)!)).toBe("맥미니");
+  await openSheet();
+  expect(choiceName(choice(MINI.room)!)).toBe("맥미니");
 });
 
 // B62, D-69: a page opened on a computer that is off from the start still gathers the others, on that computer's saved answer
@@ -385,7 +391,7 @@ it("gathers the other computers on a page opened while its own computer is off",
   expect(line(MAC.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
   // Its hello on this page is the answer from then on.
   await act(async () => patch({ deviceConnect: false }));
-  expect(container.querySelector("[data-phone-computers]")).toBeNull();
+  expect(scope()).toBe("one");
 });
 
 // A computer whose saved record has no answer, as one paired before the gathered view, waits for its hello.
@@ -394,7 +400,7 @@ it("waits for the open computer's hello when its saved record has no answer", as
   patch({ connected: false, away: "unreachable", groups: null, deviceConnect: null });
   const { watch, opened } = watcher();
   await render(watch);
-  expect(container.querySelector("[data-phone-computers]")).toBeNull();
+  expect(scope()).toBe("one");
   expect(opened).toEqual([]);
 });
 
@@ -525,8 +531,8 @@ it("counts on the 에이전트 tab every computer's 내 차례 the 모든 기기
   expect(shown()).toBe("2");
   expect(number()).toBe("2");
 
-  await unfold();
-  await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MAC.room}"]`)!.click());
+  await openSheet();
+  await act(async () => choice(MAC.room)!.click());
   expect(shown()).toBe("1");
   expect(number()).toBe("1");
 });
@@ -541,13 +547,13 @@ it("counts in 내 차례's head every item each computer's core counts there, an
   expect(beyond).toEqual(["3 more on 맥미니"]);
 });
 
-it("counts each computer in the 모든 기기 fold by its core's 내 차례, a mission that asks with no agent row included", async () => {
+it("counts each computer in the device sheet by its core's 내 차례, a mission that asks with no agent row included", async () => {
   pair(MAC, MINI);
   const { watch, tell } = watcher();
   await render(watch);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], notices: { items: [notice("mission_ask", { kind: "mission", device: "local", id: "m1" }, "needs_you")], omitted: 0, needs_you: 1 } });
-  await unfold();
-  expect(container.querySelector(`[data-phone-computer-choice="${MINI.room}"] [data-phone-computer-needs]`)?.textContent).toBe("1");
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], needs: 1, working: 0, notices: { items: [notice("mission_ask", { kind: "mission", device: "local", id: "m1" }, "needs_you")], omitted: 0, needs_you: 1 } });
+  await openSheet();
+  expect(choice(MINI.room)!.querySelector("[data-phone-counts]")?.textContent).toBe("Needs You 1");
 });
 
 // mission-177: what another computer last said stands only until it has said everything it says at first (`whole`).
@@ -595,4 +601,63 @@ it("starts another computer's loss over from its rows alone when the app is open
   const row = container.querySelector(`[data-phone-gathered="${MINI.room}|mini|mini-ask"]`)!;
   expect(row.className).not.toContain("opacity");
   hides.mockRestore();
+});
+
+// H6: a sign-in on any computer is done from the list that gathers them, and Done goes to the computer the row is of.
+it("draws a person's turn of every computer in 모든 기기 with Copy and Done, and Done reaches the row's own computer", async () => {
+  pair(MAC, MINI);
+  const signIn = (device: string, pane: string, id: string) => agent(device, pane, 100, { device_label: "build-box", project: "shop-api", human_turn: { id, kind: "auth", place: "https://github.com/login/device?user_code=ABCD-1234", pane_id: pane, title: pane, since_unix_ms: 1, own: true } });
+  patch({ groups: [{ group: "needs_you", count: 1, rows: [signIn("mac", "mac-ask", "agent-1.1")] }] });
+  const { watch, tell } = watcher();
+  await render(watch);
+  const sent: unknown[] = [];
+  let answer: (ok: boolean) => void = () => undefined;
+  const finishTurn: Presence["finishTurn"] = (done) => { sent.push(done); return new Promise((settle) => { answer = settle; }); };
+  const there: Presence = { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [signIn("mini", "mini-ask", "agent-2.1")] }], finishTurn };
+  await tell(MINI.room, there);
+  const turn = (id: string) => container.querySelector<HTMLElement>(`[data-phone-gathered] [data-phone-human-turn="${id}"]`)!;
+  for (const id of ["agent-1.1", "agent-2.1"]) {
+    expect(turn(id).querySelector(`[data-human-turn-copy="${id}"]`), id).not.toBeNull();
+    expect(turn(id).querySelector("[data-phone-human-place]")!.className, "one line, however long the address").toContain("truncate");
+    // Its device is on the row's place line, and nowhere else.
+    expect(turn(id).closest("li")!.querySelectorAll('[data-phone-device="build-box"]')).toHaveLength(1);
+    expect(turn(id).textContent).not.toContain("build-box");
+  }
+  const done = () => turn("agent-2.1").querySelector<HTMLButtonElement>("[data-phone-human-done]")!;
+  await act(async () => done().click());
+  expect(sent).toEqual([{ type: "human_turn_done", request_id: expect.any(String), device_id: "mini", pane_id: "mini-ask", declaration: "agent-2.1" }]);
+  expect(openAddress).not.toHaveBeenCalled();
+  expect(done().disabled).toBe(true);
+  await act(async () => answer(false));
+  expect(turn("agent-2.1").textContent).toContain("Press it again.");
+  expect(done().disabled).toBe(false);
+  // Its device away, as its own computer says, or the computer itself: nothing to press.
+  await tell(MINI.room, { ...there, devices: [{ device_id: "mini", label: "build-box", connected: false, needs_you: 0, working: 0 }] });
+  expect(done().disabled).toBe(true);
+  await tell(MINI.room, { online: false, away: "reconnecting", lastSeen: 1 });
+  expect(done().disabled).toBe(true);
+});
+
+// H8: the hint comes when the computer says which machines it opens, after the list was drawn.
+it("draws the late hint to add a machine under the list, so no row moves for it", async () => {
+  pair(MAC);
+  await render(watcher().watch);
+  await act(async () => applyFrame({ type: "meta", push_mode: "off", other_phones: 0, machines: [{ machine: "mini-node", name: "맥미니" }] }));
+  const hint = container.querySelector("[data-phone-add-hint]")!;
+  const last = [...container.querySelectorAll("[data-phone-agent]")].at(-1)!;
+  expect(last.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// H5: what `ListMotion` slides: a row has one name wherever it stands, and a folded 쉬는 중 names the rows it holds.
+it("names every row, head and own line of the list for its slide, and what a folded 쉬는 중 holds", async () => {
+  pair(MAC, MINI);
+  patch({ groups: [{ group: "working", count: 1, rows: [agent("x", "same", 300, { group: "working" })] }, { group: "seen", count: 1, rows: [agent("x", "rests", 100, { group: "seen" })] }] });
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "working", count: 1, rows: [agent("x", "same", 200, { group: "working" })] }], ...stopped({ id: "nightly", name: "야간 빌드", once: false }) });
+  const names = () => [...container.querySelectorAll<HTMLElement>("[data-motion-key]")].map((one) => one.dataset.motionKey!);
+  expect(names()).toEqual(["head:needs_you", `automation:${MINI.room}:nightly`, "head:working", "row::x|same", `row:${MINI.room}:x|same`, "head:seen", "row::x|rests"]);
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-fold="resting"]')!.click());
+  expect(container.querySelector<HTMLElement>('[data-motion-key="head:seen"]')!.dataset.motionHolds).toBe("row::x|rests");
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-fold="resting"]')!.click());
 });

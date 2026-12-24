@@ -69,13 +69,16 @@ describe("another machine's screen", () => {
 // screen is a work to show or a start to make, for one device and key, and
 // nothing else reaches the page.
 describe("an ask of another machine's screen", () => {
-  const start = { op: "start", request: "r-1", place: { checkout: "/home/me/app" }, provider: "codex", model: null, prompt: "fix it", profile: null };
+  // A shell from before efforts names none, which is the agent's default.
+  const older = { op: "start", request: "r-1", place: { checkout: "/home/me/app" }, provider: "codex", model: null, prompt: "fix it", profile: null };
+  const start = { ...older, effort: null };
 
   it("takes a work to show and a start in a checkout or a new worktree", () => {
     expect(parseGo({ device: "host-a", key: KEY, work: { op: "show", pane: "w1:p2" } })).toEqual({ device: "host-a", key: KEY, work: { op: "show", pane: "w1:p2" } });
     expect(parseGo({ device: "host-a", key: KEY, work: start })?.work).toEqual(start);
-    const worktree = { ...start, place: { repository: "/home/me/app", branch: "fix", base: null }, model: "o4", profile: "work" };
+    const worktree = { ...start, place: { repository: "/home/me/app", branch: "fix", base: null }, model: "o4", effort: "high", profile: "work" };
     expect(parseGo({ device: "host-a", key: KEY, work: worktree })?.work).toEqual(worktree);
+    expect(parseGo({ device: "host-a", key: KEY, work: older })?.work).toEqual(start);
   });
 
   it("refuses an ask that names no machine, no key, no place or another operation", () => {

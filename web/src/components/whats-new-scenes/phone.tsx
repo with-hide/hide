@@ -1,6 +1,6 @@
 // What's new scene for the new phone app: a phone on the picture's ground,
 // drawn from the phone's own parts (`web/src/mobile/`). It opens on 에이전트
-// for every computer, `모든 기기 · 2`: the bots in one row of tiles, then 내
+// for every computer, `모든 기기`: the bots in one row of tiles, then 내
 // 차례, 읽을 것 and the agents at work in the desktop's row part, each row's
 // computer letters before its project; the bottom bar holds 에이전트, 미션 and
 // PR (mission-135). The pointer presses an agent at work: its
@@ -11,23 +11,21 @@
 // survey, a newsletter, and the investing bot's watchlist news. Nothing is a
 // screenshot, and the work is an example, never the operator's.
 
-import { PlusIcon } from "lucide-react";
 import { useMemo, useRef } from "react";
 import type { AcpSessionUpdate } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
 import { BotSection, botTileItems } from "../../mobile/BotsScreen";
-import { DeviceFold } from "../../mobile/Gathered";
+import { HostPickerFace } from "../../mobile/HostPicker";
 import { GatheredAgentFace } from "../../mobile/ListRows";
 import { Composer, PageHead, ScreenHead, SectionHead } from "../../mobile/layout";
 import { SceneConversation } from "../../mobile/SceneConversation";
 import { AgentLead, PlaceParts } from "../../mobile/parts";
 import { GROUP_TITLE, type GroupId, type PhoneAgent, type PhoneBot, type PhoneThreadUpdate } from "../../mobile/protocol";
 import type { PhoneTab } from "../../mobile/store";
-import { SettingsButton, TabBarView } from "../../mobile/TabBar";
+import { TabBarView } from "../../mobile/TabBar";
 import { formatElapsed } from "../elapsed";
-import { Button } from "../ui/button";
 import { RowButton } from "../ui/row-button";
 import { ScenePointer, usePointerAt } from "./pointer";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
@@ -48,7 +46,6 @@ const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 11, 6, 6, 10);
 const MACBOOK = { room: "macbook", name: "MacBook Pro" };
 const MINI = { room: "mini", name: "Mac mini" };
-const HOSTS = [MACBOOK, MINI];
 
 type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -119,11 +116,11 @@ export function PhoneScene({ at }: SceneProps) {
   const rows = (groups: [GroupId, Row[]][]) => groups.map(([group, list]) => (
     <section key={group} className="px-xl pt-lg" data-phone-group={group}>
       <SectionHead title={t(GROUP_TITLE[group])} count={list.length} warning={group === "needs_you"} />
-      <ul className="divide-y divide-border border-b border-border">
+      <ul>
         {list.map(({ agent: one, host, ago }) => (
           <li key={one.pane_id} data-scene-row={one.pane_id}>
             <RowButton className="rounded-none px-none py-none hover:bg-transparent" onClick={noop}>
-              <GatheredAgentFace agent={one} elapsed={formatElapsed(language, ago * MINUTE)} turn={null} computer={host.name} />
+              <GatheredAgentFace agent={one} elapsed={formatElapsed(language, ago * MINUTE)} computer={host.name} />
             </RowButton>
           </li>
         ))}
@@ -134,20 +131,18 @@ export function PhoneScene({ at }: SceneProps) {
     <div className="wns-fade flex min-h-0 flex-1 flex-col" data-scene-screen={tab}>
       <div className="min-h-0 flex-1 overflow-hidden">
         <ScreenHead
-          title={title}
-          line={<DeviceFold hosts={HOSTS} activeRoom={MACBOOK.room} needs={{}} />}
-          action={<><Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} className="size-(--size-touch-target) text-foreground"><PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" /></Button><SettingsButton /></>}
+          title={<span className="flex min-w-0 items-center gap-xs"><HostPickerFace name={title} /></span>}
         />
         {body}
       </div>
-      <TabBarView active={tab} attention={1} onTab={noop} />
+      <TabBarView active={tab} attention={1} onTab={noop} onStart={noop} />
     </div>
   );
   return (
     <div ref={scene} className={cn("relative flex items-center justify-center overflow-hidden bg-muted py-md text-foreground", STAGE_SHAPE)} data-whats-new-scene="phone" data-scene-beat={screen} aria-hidden inert>
       <style>{SCENE_CSS}</style>
       <div className="flex h-full aspect-[9/17] flex-col overflow-hidden rounded-xl border-4 border-subtle-foreground bg-background" data-scene-phone="">
-        {screen === "agents" ? list("agents", t("mobile.tab.agents"), <><BotSection tiles={botTileItems(told.bots)} dim={false} />{rows([...told.attention, ...told.agents])}</>) : null}
+        {screen === "agents" ? list("agents", t("mobile.gather.all"), <><BotSection tiles={botTileItems(told.bots)} dim={false} />{rows([...told.attention, ...told.agents])}</>) : null}
         {screen === "conversation" ? (
           <div className="wns-fade flex min-h-0 flex-1 flex-col" data-scene-screen="conversation">
             <PageHead back={{ label: t("mobile.list"), onClick: noop, tag: "true" }} lead={<AgentLead agent={told.news} />} title={told.news.title} line={<PlaceParts agent={told.news} alone />} />

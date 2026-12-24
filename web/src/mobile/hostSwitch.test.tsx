@@ -259,9 +259,9 @@ it("shows a computer by the name its hello gives, so a phone paired before shows
   await act(async () => a.open());
   await serve(a, { ...hello("Mac A"), device_connect: true });
   await serve(a, AGENTS);
-  const choice = (room: string) => container.querySelector(`[data-phone-computer-choice="${room}"] [data-phone-computer-name]`)?.textContent;
-  // The device line folds open into every computer by name (mission-131).
-  await act(async () => container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!.click());
+  const choice = (room: string) => document.querySelector(`[data-phone-computer-choice="${room}"] [data-phone-computer-name]`)?.textContent;
+  // The device sheet lists every computer by name.
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-host-picker]")!.click());
   await vi.waitFor(() => expect(choice(A)).toBe("Mac A"));
   // The other computer, watched under 모두, greets by its new name too: its row and its chip say it.
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
@@ -323,9 +323,9 @@ it.each(["own", "other"] as const)("renders a thread mission page from %s comput
     await serve(opened, missions);
   }
   expect(container.querySelector('[data-phone-mission-page="m-thread"] [data-phone-mission-title]')?.textContent).toBe("Thread release");
-  expect(container.querySelector('[data-phone-mission-view="steps"]')?.textContent).toContain("Build release");
+  expect(container.querySelector("[data-phone-mission-map]")?.textContent).toContain("Build release");
   await act(async () => container.querySelector<HTMLElement>("[data-phone-mission-map-toggle]")!.click());
-  expect(container.querySelector("[data-phone-mission-map]")).not.toBeNull();
+  expect(container.querySelector('[data-phone-mission-view="steps"]')?.textContent).toContain("Build release");
 });
 
 it("loads the start page at the switched address only when the computer's join names another phone protocol", async () => {

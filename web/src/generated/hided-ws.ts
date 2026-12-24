@@ -1148,7 +1148,9 @@ export interface AgentNotice {
             | "ci_failed"
             | "mission_cancelled"
             | "node_dropped"
-            | "wait_expired";
+            | "wait_expired"
+            | "work_unlinked"
+            | "work_unread";
           unmet?: number;
         }
       | {

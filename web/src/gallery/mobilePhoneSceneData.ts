@@ -145,7 +145,7 @@ const imacUsage = (): PhoneUsage => ({
   agents: [{ agent: "codex", limits: limitsRead(4 * MINUTE, [{ kind: "weekly", used: 94, left: 50 * HOUR }]) }],
 });
 
-/** The other computers the gathered view's phone is paired with (PRD device-connect-iroh B55, B62), invented: one answers, one is still connecting, one is out of reach and one speaks another phone protocol. */
+/** The other computers the gathered view's phone is paired with (PRD device-connect-iroh B55, B62), invented: one answers, an agent of it waiting for a sign-in, one is still connecting, one is out of reach and one speaks another phone protocol. */
 export const GATHERED_COMPUTERS = [
   { room: "c".repeat(43), name: "회사 iMac" },
   { room: "d".repeat(43), name: "Windows PC" },
@@ -172,15 +172,15 @@ export function seedPairedMac(gathered = false): void {
 export function gatheredWatch(host: { room: string }, changed: (presence: Presence) => void): () => void {
   const [imac, , box, home] = GATHERED_COMPUTERS;
   if (host.room === imac.room) {
-    changed({ online: true, lastSeen: Date.now(), gathered: [
-      { group: "needs_you", count: 1, rows: [row(agent("i1", "야간 미션 · 리뷰 기다림", 7, { device_id: "imac", group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "bot · main", line: asking("리뷰어가 고친 점 두 가지를 반영할까요?") }))] },
+    changed({ online: true, lastSeen: Date.now(), needs: 3, working: 2, finishTurn: async () => false, gathered: [
+      { group: "needs_you", count: 2, rows: [row(agent("i1", "야간 미션 · 리뷰 기다림", 7, { device_id: "imac", group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "bot · main", line: asking("리뷰어가 고친 점 두 가지를 반영할까요?") })), row(agent("i3", "스토어 심사 올리기", 9, { device_id: "imac", group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, project: "mobile", human_turn: { id: "i3.1", kind: "auth", place: "https://accounts.example.com/signin/continue?client=store-connect", pane_id: "i3", title: "스토어 심사 올리기", since_unix_ms: Date.now() - 9 * MINUTE, own: true } }))] },
       { group: "done", count: 1, rows: [row(agent("i2", "테스트 고치기", 12, { device_id: "imac", group: "done", mark: "done", status_code: "idle", emphasized: true, place: "shop-api · fix/tests", line: { text: "완료 · 바뀐 파일 4개", mode: "news", tone: "news" } }))] },
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
     frames: { missions: null, bots: null, automations: [
       { id: "morning-report", name: "아침 리포트", schedule: { kind: "daily", time: "08:00" }, next_run_at_unix_ms: null, unseen: 0, running: false, records: [], paused: { reason: "login_expired", at_unix_ms: Date.now() - 120 * MINUTE } },
     ] },
-    notices: { omitted: 0, needs_you: 2, items: [
+    notices: { omitted: 0, needs_you: 3, items: [
       noticeItem("automation_paused", { kind: "automation", device: "imac", id: "morning-report" }, "needs_you"),
     ] },
     // Its own Hide bot and one more, which the 에이전트 tab's bot section lists after this computer's (mission-131).
@@ -204,10 +204,18 @@ export const PHONE_LOOK_SCENES: readonly PhoneLookScene[] = ["phone-looks", "pho
 const LOOK_AGENT = "l1";
 
 /** The one agent the scenes open: its row carries the 볼 것 mark (B11), in 읽을 것 (operator decision 2026-12-03). */
-export function phoneLookGroups(): AgentGroup[] {
+const ASKS = [
+  { id: "q-1", text: "Hide 고칠 점 4개를 이어서 고칠까요?", ago: 1 },
+  { id: "q-2", text: "미션이 저절로 닫히는 문제부터 고치고, 나머지 세 개는 다음 버전으로 넘겨도 될까요?", ago: 2 },
+  { id: "q-3", text: "로그인 만료 시간을 지금처럼 한 시간으로 두어도 괜찮을까요?", ago: 48 },
+];
+
+/** `asks`: how many of its questions wait over the reply bar. */
+export function phoneLookGroups(asks = 0): AgentGroup[] {
   const parent = agent(LOOK_AGENT, "PR 2090 리뷰 반영", 3, {
     group: "done", mark: "look", status_code: "idle", emphasized: true, place: "hide · fix/review-2090",
     line: { text: "경로 구분자 수정", mode: "news", tone: "news" },
+    ...(asks > 0 ? { open_asks: ASKS.slice(0, asks).map(({ ago, ...ask }) => ({ ...ask, at_unix_ms: Date.now() - ago * MINUTE })) } : {}),
   });
   return [{ group: "done", count: 1, rows: [row(parent)] }];
 }

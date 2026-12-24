@@ -6,7 +6,7 @@ import { callAutomations, type SchedulePreview } from "./automationCall";
 import { addCall, botDraftFor, datePlus, draftAddCall, draftFormOf, draftOf, draftRegistration, type DraftValues, type Runner, draftSchedule, editCall, emptyField, exampleDraft, ONCE_QUICK_DAYS, refusalField, refusalKey, shownOwnFolder, type AutomationExample, type FormDraft, type ScheduleDraft, type ScheduleKind } from "./automationDraft";
 import { onceText, scheduleText, untilText, wallDay, whenText, WEEKDAYS, weekdayText } from "./automationWords";
 import { BotRunnerFields } from "./AutomationBotFields";
-import { AgentPicker } from "./components/agent-picker";
+import { AgentPicker, useStartCatalog } from "./components/agent-picker";
 import { BotFace } from "./components/bot-mark";
 import { useMinuteClock } from "./components/elapsed";
 import { Button } from "./components/ui/button";
@@ -16,9 +16,8 @@ import { Input } from "./components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Textarea } from "./components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
-import { selectKind } from "./agentPicker";
+import { effortsOf, selectKind } from "./agentPicker";
 import { startItems } from "./agentProfiles";
-import { effortsOf } from "./conductorSettings";
 import { deskOn } from "./desk";
 import { botsOf } from "./deskBots";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -398,13 +397,17 @@ function AgentFields({ draft, change, actions }: { draft: FormDraft; change: (pa
   const rest = useShellStore((s) => s.rest);
   const usage = useShellStore((s) => s.usage);
   const menu = useMemo(() => startItems(rest, localDeviceId(rest), usage), [rest, usage]);
+  // An automation runs on this machine in the item it names, so no project's choice stands in for it.
+  const catalog = useStartCatalog(draft.agent.kind, { device_id: localDeviceId(rest), id: "" }, draft.agent.profile);
   const efforts = effortsOf(draft.agent.kind);
   const start = () => useShellStore.getState().rest?.ui_state?.agent_start;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-xs" data-automation-field="agent" data-automation-agent={draft.agent.kind}>
       <AgentPicker
         actions={actions}
-        value={{ kind: draft.agent.kind, model: draft.agent.model }}
+        value={{ kind: draft.agent.kind, model: draft.agent.model, effort: null }}
+        catalog={catalog}
+        withEffort={false}
         onChange={(next) => {
           if (next.kind === "terminal") return;
           const same = next.kind === draft.agent.kind;

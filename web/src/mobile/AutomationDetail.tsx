@@ -13,7 +13,7 @@ import { cn } from "../lib/utils";
 import { AutomationThreadLine } from "../components/desk/auto-card";
 import { ScheduleLine } from "./AutomationRows";
 import { RowOverlayButton } from "../components/ui/row-button";
-import { PageHead, TwoLineRow } from "./layout";
+import { PageHead, SectionHead, TwoLineRow } from "./layout";
 import { goBack, pressAutomation } from "./connection";
 import { ConnectionLine } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
@@ -36,13 +36,11 @@ function Page({ automation }: { automation: PhoneAutomation }) {
         back={{ label: t("common.back"), onClick: () => goBack(closeAutomation), tag: "automations" }}
         title={automation.name}
         line={<ScheduleLine automation={automation} page />}
-      >
-        <Buttons automation={automation} reachable={!dim} />
-      </PageHead>
+      />
       <ConnectionLine className="px-lg" />
       <section className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-automation-records={automation.records.length}>
         {automation.thread ? <ThreadLineOf thread={automation.thread} /> : null}
-        <h2 className="pb-xs pt-lg text-body text-muted-foreground">{t("mobile.automations.runs")}</h2>
+        <div className="pt-lg"><SectionHead title={t("mobile.automations.runs")} count={null} /></div>
         {automation.records.length === 0 ? (
           <p className="py-sm text-body text-subtle-foreground" data-phone-automation-records-state="empty">{t("mobile.automations.noRuns")}</p>
         ) : (
@@ -56,6 +54,7 @@ function Page({ automation }: { automation: PhoneAutomation }) {
         )}
         {older > 0 ? <p className="py-md text-body text-muted-foreground" data-phone-automation-older={older}>{t("mobile.automations.olderRuns", { count: older })}</p> : null}
       </section>
+      <Buttons automation={automation} reachable={!dim} />
     </main>
   );
 }
@@ -81,7 +80,7 @@ function recordKey(record: PhoneAutomationRecord): string {
   }
 }
 
-/** [▶ 지금 실행] off while a run goes (B19), and [⏸ 멈춤] that turns into [다시 켜기] (B25); a refusal is one line under them. */
+/** [▶ 지금 실행] off while a run goes (B19), and [⏸ 멈춤] that turns into [다시 켜기] (B25); a refusal is one line over them, at the page's foot as a pull request's. */
 function Buttons({ automation, reachable }: { automation: PhoneAutomation; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const pending = usePhone((s) => (s.automationPending?.id === automation.id ? s.automationPending.action : null));
@@ -90,34 +89,34 @@ function Buttons({ automation, reachable }: { automation: PhoneAutomation; reach
   const busy = !reachable || other;
   const toggle = automation.paused ? "resume" : "pause";
   return (
-    <div className="mt-sm flex flex-col gap-sm">
+    <footer className="phone-safe-bottom flex shrink-0 flex-col gap-sm border-t border-border bg-background px-lg pt-sm">
+      {notice ? <p role="alert" className="text-body text-warning" data-phone-automation-notice="true">{noticeText(t, notice)}</p> : null}
       <div className="flex gap-sm">
         <Button
           variant="secondary"
-          className="h-(--size-touch-target) rounded-lg px-lg text-body"
+          className="h-(--size-touch-target) flex-1 rounded-lg text-title"
           disabled={busy || automation.running}
           data-phone-automation-press="run"
           onClick={() => pressAutomation(automation.id, "run")}
         >
-          {pending === "run" ? <Loader2Icon aria-hidden="true" className="size-(--size-icon) animate-spin" /> : null}
+          {pending === "run" ? <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) animate-spin" /> : null}
           {t("mobile.automations.run")}
         </Button>
         {/* A once automation whose time was taken has none left to pause for (mission-104 S-3); it is made again on the computer. */}
         {onceTaken(automation) ? null : (
           <Button
             variant="secondary"
-            className="h-(--size-touch-target) rounded-lg px-lg text-body"
+            className="h-(--size-touch-target) flex-1 rounded-lg text-title"
             disabled={busy}
             data-phone-automation-press={toggle}
             onClick={() => pressAutomation(automation.id, toggle)}
           >
-            {pending === toggle ? <Loader2Icon aria-hidden="true" className="size-(--size-icon) animate-spin" /> : null}
+            {pending === toggle ? <Loader2Icon aria-hidden="true" className="size-(--size-icon-lg) animate-spin" /> : null}
             {t(toggle === "pause" ? "mobile.automations.pause" : "mobile.automations.resume")}
           </Button>
         )}
       </div>
-      {notice ? <p role="alert" className="text-body text-warning" data-phone-automation-notice="true">{noticeText(t, notice)}</p> : null}
-    </div>
+    </footer>
   );
 }
 
@@ -142,7 +141,7 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   const thread = line.thread !== undefined && line.bot !== undefined && listed ? { number: line.thread, bot: line.bot, item: line.item } : null;
   return (
     <div className={cn("relative flex min-h-(--size-touch-target) items-center py-md", line.gone && "opacity-(--opacity-dimmed)")} data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone} data-phone-automation-thread={thread?.number}>
-      {thread ? <RowOverlayButton aria-label={t("mobile.automations.openThread", { thread: thread.number })} hover={false} className="active:bg-accent" onClick={() => openThread(thread.bot, thread.number, thread.item)} /> : null}
+      {thread ? <RowOverlayButton aria-label={t("mobile.automations.openThread", { thread: thread.number })} hover={false} onClick={() => openThread(thread.bot, thread.number, thread.item)} /> : null}
       <TwoLineRow
         lead={<ToneMark tone={line.tone} size="phone" />}
         head={

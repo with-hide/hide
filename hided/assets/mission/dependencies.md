@@ -5,7 +5,7 @@
 - Stack a pull request on another only when it needs that unmerged change; otherwise every change starts from the destination and its pull request takes the destination as its base.
   Merge from the bottom of a stack up, or as the repository's own rules say.
 - A pull-request change that needs only another pull-request change's contract (a wire, a schema, an API) does not wait for that node's merge: give the node before it a finish line of its own for the contract, such as `"the wire format is fixed and its test passes"` as its first line (`c1`), and name that line in the later node's `depends_on` as `"core:c1"`, in place of the plain `"core"`.
-  A plain key waits until its node is done; a line key is met while that line shows passed or skipped in `hide mission show <node>` (a `check` passed on a commit the work folder has left is open again), so the later node can start while the node before still goes through its other lines, its review and its CI.
+  A plain key waits until its node is done; a line key is met while that line shows passed or skipped in `hide mission show <node>` (a `check` is open again once its commit is neither the one the work folder has out nor the newest of the node's pull request), so the later node can start while the node before still goes through its other lines, its review and its CI.
   Start only on a settled, available contract, even if its line was skipped.
   Keep the full dependency for overlapping code paths or work that needs the integrated result.
   When a plan makes a pull-request change wait for the whole of another, Hide takes the plan as written and gives you one cell per such node suggesting the line key; ignore it when the later node needs the merge itself.
@@ -27,6 +27,7 @@
   A node's worker spawned without `--profile` starts as its plan names it, the built-in default included, rather than with your own profile; a checker, and any other spawn, without `--profile` runs with your own profile when it is your kind of agent, else the project's choice, so start each with `--profile` set to the profile you planned, `default` included.
   A node that started keeps the profiles it was planned with, so a profile renamed or removed since does not refuse your replan, and the same spawn command asked again answers the same worker.
   A `--profile` or `--model` other than the plan's is followed.
+- A node names at most 16 nodes in `depends_on` and at most 32 `issues` and 32 `paths`: a plan past one is refused `mission_text_invalid` with the node, the list, its count and the limit, so depend on a node that already waits on some of them.
 - Every node other than a waiting one gets `steps`: three to five short lines of how its work goes, each something it delivers or checks (the core change, the screen, the tests, the pull request), in the operator's language, never the node's title restated and never research (at most 8 steps, each one line of at most 80 characters, otherwise `mission_steps_invalid` names the node).
   They show on the node's card as one bar cell per step and in its panel as a list before anyone has started, so the operator reads how each node will be worked when they read the plan.
   The node's worker starts from them: it puts the same steps up with `hide task set` and changes one only when the work turns out different, which the panel marks as changed.

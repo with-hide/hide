@@ -18,6 +18,7 @@ import { MissionAskLine } from "./components/sidebar-mission-row";
 import { AskLine } from "./components/agent-tree";
 import { missionAskMore, missionAskText } from "./missionList";
 import { missionAsks } from "./missions";
+import { missionsOnWire } from "./mobile/protocol";
 import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerMachines, peerOrder, peerReasonKey, withoutToldShapes, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerMachine, type PeerRow, type PeerWorkRow } from "./guestWork";
 import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import { previewText } from "./deskThreads";
@@ -272,7 +273,7 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
   const { t } = useInterfaceTranslation();
   const { line, group, deviceId, machine } = entry;
   const kindWord = lineKindWord(t, line.kind);
-  const [ask] = useMemo(() => (line.kind === "mission" && line.mission ? missionAsks([line.mission], [line.id]) : []), [line.kind, line.mission, line.id]);
+  const [ask] = useMemo(() => (line.kind === "mission" && line.mission ? missionAsks(missionsOnWire([line.mission]), [line.id]) : []), [line.kind, line.mission, line.id]);
   const done = group === "done" ? doneLine(line, t) : null;
   const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (done ? done.text : group === "done" && line.run ? null : ((line.ask ? deskAskLine(line.ask, t) : line.detail) || kindWord));
   // Where a project stands: the bot that asks, on its own device's name when it is another device's, as this computer's row has it.
