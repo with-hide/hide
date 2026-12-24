@@ -352,7 +352,12 @@ pub(crate) fn bot_row(bots: &PhoneBots, ask: &PhoneBotAsk) -> TurnRow {
             None => title.clone(),
         }),
     };
-    let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
+    let detail = match line {
+        // Hide's question about work that was cut names the bot itself.
+        Some(line) if ask.lost.is_some() => line,
+        Some(line) => format!("{name} · {line}"),
+        None => name.to_owned(),
+    };
     let mut row = own_row(
         LineKind::Bot,
         OWN_BOT,

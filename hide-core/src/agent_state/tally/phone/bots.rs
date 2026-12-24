@@ -1806,6 +1806,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_notice_names_the_bot_that_asks_once() {
+        let ask = |id: &str, line: &str, lost| DeskThreadAsk {
+            id: id.into(),
+            thread: 1,
+            bot: "build".into(),
+            title: "t".into(),
+            since_unix_ms: 1,
+            menu: Default::default(),
+            missions: Vec::new(),
+            ask: DeskThreadAskKind::Bot { line: line.into() },
+            screen: None,
+            more: false,
+            asker: None,
+            in_thread: None,
+            device_bot: None,
+            lost,
+        };
+        let threads = DeskThreadsSection {
+            asks: vec![
+                ask("desk:1:3", "Which branch?", None),
+                ask(
+                    "desk:1:4",
+                    "Build: the work stopped partway. Go on?",
+                    Some(crate::model::DeskLostWork { at_unix_ms: 1 }),
+                ),
+            ],
+            ..DeskThreadsSection::default()
+        };
+        let mut build = bot("build", true);
+        build.name = "Build".into();
+        let bots = PhoneBots::project(Some(&desk(true, vec![build])), Some(&threads));
+        let said: Vec<_> = bots
+            .asks
+            .iter()
+            .map(|ask| crate::agent_state::push::bot_row(&bots, ask).notice.detail)
+            .collect();
+        assert_eq!(
+            said,
+            [
+                Some("Build · Which branch?".to_owned()),
+                Some("Build: the work stopped partway. Go on?".to_owned()),
+            ]
+        );
+    }
+
     /// The page 1.4.3 shipped looks the kind of every row of `agents` up
     /// among the six it was built with as it draws a room's bar
     /// (`providerLabel`, which stops the page on any other), and passes by

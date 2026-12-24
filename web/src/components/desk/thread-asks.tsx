@@ -24,9 +24,6 @@ import type { RunningChild, RunningItem, RunningWork } from "./running-work";
 import type { DeskSessionRef } from "../../desk";
 
 const NO_GONE: ReadonlySet<string> = new Set();
-/** The questions of a tray that puts none away, which never calls it. */
-const keepAsk = () => undefined;
-
 // One row is two lines of the question at most, with room above and below;
 // the list is three rows tall and scrolls past that.
 const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-xs)*2)*3)]";
@@ -121,7 +118,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
   views: TrayViews | null;
 }) {
   const { t } = useInterfaceTranslation();
-  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet ?? keepAsk);
+  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, (ids, status) => ids.forEach((id) => onSet?.(id, status)));
   // While the list is unfolded, Esc folds it first, before it reaches what is under it (■'s stop beside Hide Bot).
   const [listOpen, toggleList] = useTrayFold(lines.length > 1);
   const first = lines[0];
@@ -287,9 +284,10 @@ function TrayLead({ mark, lead, then }: { mark: ReactNode; lead: ReactNode; then
  * chevron, which alone turns, ⌄ folded and ⌃ unfolded, in the tray's end column (`TRAY_END`); a press anywhere on it
  * folds and unfolds. `open` null is a kind's one item as its own row (one-regular.html, operator 2026-12-07): no
  * chevron but `end` (a View's `↗`) or the column held empty, and a press (`onPress`) acts on that item at once, or,
- * with none, nothing; `under` is a second line under its words, still the row's.
+ * with none, nothing; `under` is a second line under its words, still the row's. `action` is a control of its own
+ * before the chevron (`모두 치우기`), over a row that still folds wherever else it is pressed.
  */
-export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = null, meta = null, end = null, under = null, lit = false, label, className, ...rest }: {
+export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = null, meta = null, action = null, end = null, under = null, lit = false, label, className, ...rest }: {
   open: boolean | null;
   onPress: (() => void) | null;
   mark: ReactNode;
@@ -298,6 +296,8 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
   /** What leads the words in place of `·`, such as a session's agent logo. */
   wordsMark?: ReactNode;
   meta?: ReactNode;
+  /** A control in the row, with the row's own name: its press lies behind the words and cannot take its name from them. */
+  action?: { control: ReactNode; rowName: string } | null;
   /** What stands in the end column of a row with nothing to fold, such as a View's `↗`. */
   end?: ReactNode;
   under?: ReactNode;
@@ -312,6 +312,7 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
       <TrayLead mark={mark} lead={lead} then={wordsMark ?? words !== null} />
       {words === null ? <span className="flex-1" /> : <span className="min-w-0 flex-1 truncate" data-tray-head-words="true">{words}</span>}
       {meta}
+      {action ? <span className="pointer-events-auto flex shrink-0 items-center">{action.control}</span> : null}
       <span aria-hidden="true" className={TRAY_END} data-tray-end={open === null ? (end === null ? "empty" : "end") : "chevron"}>
         {open === null ? end ?? <span className="size-(--size-icon-sm)" /> : <Chevron className="size-(--size-icon-sm) text-muted-foreground" />}
       </span>
@@ -326,6 +327,14 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
   );
   const look = cn("gap-xs px-md py-sm", TRAY_END_ROW, lit && "bg-accent", className);
   if (!onPress) return <div className={cn("flex min-w-0 items-center", look)} {...marks}>{body}</div>;
+  if (action) {
+    return (
+      <div className={cn("relative flex min-w-0 items-center", look)}>
+        <RowOverlayButton className="rounded-none" aria-expanded={open ?? undefined} aria-label={action.rowName} onClick={onPress} {...marks} />
+        <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">{body}</span>
+      </div>
+    );
+  }
   return (
     <RowButton className={cn("rounded-none", look)} aria-expanded={open ?? undefined} aria-label={label} onClick={onPress} {...marks}>
       {body}

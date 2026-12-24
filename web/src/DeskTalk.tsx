@@ -433,7 +433,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const answerAsk = (ask: AskLine) => set(key, { quote: questionQuote(ask) });
   const foldAsk = (id: string, status: "open" | "dismissed") => {
     if (status === "dismissed" && quote?.asks === id) set(key, { quote: null });
-    actions.deskAskFold(id, status);
+    actions.deskAskFold([id], status);
   };
   const elsewhere = answeredThread(quote);
   const takes = useUiStore((s) => s.deskRoom.keyboard !== null) && (look === "only" || look === "open");
@@ -463,7 +463,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     onAutomation: (id) => actions.openAutomation(id, null, "bot"),
     onApproval: (id, option, text) => { if (thread !== null) actions.deskApproval(thread, id, option, text); },
     onAsk: send.answer,
-    questionFold: thread === null || page === null ? undefined : questionFoldOf(thread, page, actions.deskAskFold),
+    questionFold: thread === null || page === null ? undefined : questionFoldOf(thread, page, (id, status) => actions.deskAskFold([id], status)),
     onNoticeAction,
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: room.mention,
