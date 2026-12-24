@@ -1682,7 +1682,8 @@ mod tests {
                     runs(&mut runtime, seat, pieces, idle);
                 }
                 orders(&received);
-                let rested = runtime.desk.seats.get(seat).unwrap().quiet_since_ms;
+                let held = runtime.desk.seats.get(seat).unwrap();
+                let rested = held.idle_since_ms.unwrap_or(held.quiet_since_ms);
 
                 runtime.snapshot.ui_state.agent_sleep_after_hours = None;
                 assert!(!runtime.desk_sleep_seats(rested + 72 * HOUR), "off: never");
@@ -1702,6 +1703,33 @@ mod tests {
                 assert_eq!(ends(&orders(&received)), vec![seat]);
             }
         }
+    }
+
+    /// Work that ended long after its turn leaves the agent half an hour to
+    /// wake and tell of it: rest counts from when nothing runs, not from the
+    /// turn before.
+    #[test]
+    fn a_seat_whose_work_just_ended_rests_from_then() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        let thread = post(&mut runtime, "a");
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        let tag = runtime.desk_turn_tag(seat).unwrap();
+        opened(&mut runtime, seat, tag, "claude-kept", 701);
+        done(&mut runtime, seat);
+        runs(&mut runtime, seat, 1, false);
+        // The turn ended forty minutes ago.
+        let held = runtime.desk.seats.get_mut(seat).unwrap();
+        held.quiet_since_ms -= 40 * 60 * 1000;
+        runs(&mut runtime, seat, 0, true);
+        orders(&received);
+        let ended = runtime.desk.seats.get(seat).unwrap().idle_since_ms;
+        let ended = ended.expect("nothing runs");
+        runtime.snapshot.ui_state.agent_sleep_after_hours = Some(12);
+        assert!(!runtime.desk_sleep_seats(ended), "its work just ended");
+        assert!(!runtime.desk_sleep_seats(ended + HOUR / 2 - 1));
+        assert!(runtime.desk_sleep_seats(ended + HOUR / 2));
+        assert_eq!(ends(&orders(&received)), vec![seat]);
     }
 
     /// Mission-132 c1: a post that waited for a seat counts its working

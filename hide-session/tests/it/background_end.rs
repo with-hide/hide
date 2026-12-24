@@ -650,17 +650,15 @@ fn the_definition_files_say_which_agents_draw_the_line() {
         .collect::<std::collections::BTreeSet<_>>();
     let sampled = ["Claude", "Codex", "Grok", "Omp", "Antigravity"];
     assert_eq!(declared, sampled.map(str::to_owned).into_iter().collect());
-    // Those whose sample above also marks where each work started, and Pi,
-    // which has no background tool: only of these do records that name no
-    // work running prove that none runs. Codex's sample marks no start.
+    // Only an agent whose every tool was checked for what it leaves running
+    // proves by its records that nothing runs.
     let known = ADAPTERS
         .iter()
         .filter_map(|adapter| adapter.session)
         .filter(|format| format.knows_background())
         .map(|format| format!("{format:?}"))
         .collect::<std::collections::BTreeSet<_>>();
-    let started = ["Claude", "Grok", "Omp", "Antigravity", "Pi"];
-    assert_eq!(known, started.map(str::to_owned).into_iter().collect());
+    assert_eq!(known, ["Claude".to_owned()].into_iter().collect());
     // Every agent that proves its devices proves their ends.
     for adapter in ADAPTERS {
         if let Some(format) = adapter.session

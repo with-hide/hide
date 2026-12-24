@@ -232,7 +232,7 @@ pub(super) enum SeatReport {
     },
     /// The work the agent of the process `grant` still runs in the
     /// background, named by the call that started it; `idle` once its record
-    /// proves that it runs none ([`super::seats::Seat::idle`]).
+    /// proves that it runs none ([`super::seats::Seat::idle_since_ms`]).
     Running {
         grant: u64,
         work: crate::model::DeskRunningWork,

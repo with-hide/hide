@@ -293,18 +293,20 @@ impl Record {
 
     /// Whether `page`, read from the newest records, reaches back to this
     /// process's first turn.
-    fn reaches_back(&self, page: &ThreadPage, updates: &[Value]) -> bool {
+    fn reaches_back(&self, page: &ThreadPage) -> bool {
+        let at_ms = |update: Value| update.pointer("/_meta/hide/at_ms")?.as_u64();
         page.before.is_none()
-            || updates.iter().any(|update| {
-                let at = update.pointer("/_meta/hide/at_ms").and_then(Value::as_u64);
-                at.zip(self.opened_ms)
-                    .is_some_and(|(at, opened)| at < opened)
-            })
+            || page
+                .updates
+                .iter()
+                .filter_map(|update| at_ms(serde_json::to_value(update).ok()?))
+                .any(|at| self.opened_ms.is_some_and(|opened| at < opened))
     }
 
     /// Keeps what mark `line` says of the work still running: a start this
     /// process wrote joins the list, an end takes its start off. A start
-    /// with no time counts only when read forward, after the last read.
+    /// with no time counts only when read forward, after the last read; on a
+    /// newest page it may be this process's, so the record proves nothing.
     fn track(&mut self, line: &Value, forward: bool) {
         let Some(id) = line.get("toolCallId").and_then(Value::as_str) else {
             return;
@@ -338,6 +340,7 @@ impl Record {
         let Some(start) = hide.and_then(|hide| hide.get("background_start")) else {
             return;
         };
+        self.whole &= at_ms.is_some() || forward;
         if !this_process || self.running.iter().any(|started| started.id == id) {
             return;
         }
@@ -414,15 +417,14 @@ impl Record {
             self.take_choice(&page);
             self.behind = page.more;
             self.cursor = Some(page.end.clone());
-            let updates: Vec<Value> = page
-                .updates
-                .iter()
-                .filter_map(|update| serde_json::to_value(update).ok())
-                .collect();
             if !forward {
-                self.whole = self.reaches_back(&page, &updates);
+                self.whole = self.reaches_back(&page);
             }
             self.whole &= !page.may_hide_work();
+            let updates = page
+                .updates
+                .iter()
+                .filter_map(|update| serde_json::to_value(update).ok());
             marks.extend(self.marks(updates, forward));
             if !self.behind {
                 break;
@@ -907,8 +909,14 @@ mod tests {
         let (claude, codex) = (AdapterId::CLAUDE, AdapterId::CODEX);
         for (case, adapter, pages, proven) in [
             ("read whole", claude, vec![empty(1)], true),
-            ("no background tool", AdapterId::PI, vec![empty(1)], true),
             ("starts unsaid", codex, vec![empty(1)], false),
+            ("tools unchecked", AdapterId::GROK, vec![empty(1)], false),
+            (
+                "a start with no time",
+                claude,
+                vec![page(1, json!([start("b1", None)]), false)],
+                false,
+            ),
             (
                 "running",
                 claude,

@@ -4882,6 +4882,7 @@ impl Runtime {
                 };
                 held.steers = steers;
                 held.reopens = false;
+                held.left = false;
                 if held.opening == Some(tag) {
                     held.opening = None;
                 }
@@ -5306,7 +5307,10 @@ impl Runtime {
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
                 };
-                held.idle = idle;
+                held.idle_since_ms = match idle {
+                    true => held.idle_since_ms.or_else(|| Some(crate::links::now_ms())),
+                    false => None,
+                };
                 if held.running == work {
                     return false;
                 }

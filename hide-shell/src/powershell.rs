@@ -210,6 +210,7 @@ impl Reader {
                         continue;
                     }
                     self.end_command();
+                    self.line.background = true;
                     self.join = Join::List;
                 }
                 '(' => {
