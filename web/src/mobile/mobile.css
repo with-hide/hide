@@ -87,6 +87,8 @@ html[data-phone-demo] .phone-safe-top {
   /* The sheet's whole width, so a row that scrolls sideways goes under its edges. */
   margin-inline: calc(-1 * var(--spacing-xl));
   overflow: hidden;
+  /* Clipped, so the list bringing its chosen row into sight as it comes does not scroll the box sideways under the slide; hidden where a web view (iOS 15) has no clip. */
+  overflow: clip;
   transition: height calc(var(--motion-list-move) * 1s) var(--ease-glide);
 }
 
