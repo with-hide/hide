@@ -26,6 +26,7 @@ As it goes, what is under it takes a press at once, the button that opens it aga
 
 A list's head (에이전트, 미션, PR; `ScreenHead`) stays at the top while its list goes under it: once the list is off its top the head is lower, its title smaller, and what passes under shows blurred over a line; nothing in the list moves for it.
 A page's head (`PageHead`) is two lines beside the back button, the title over one line of what the page is about, with its action at the right.
+On a page that scrolls as one, a mission's, it is `large`: a low bar with back and the action that stays, blurred over a line once something passes under it, and under it the title in large with its line, which go up with the page; the bar then says the title small, with a turn mark that goes back up while the page asks something there.
 
 A reply field (`Composer`) lights its send in lime while there is something to send, and a press on send, ■, 🎤 or anything else in its frame leaves the cursor in the words and the phone's keyboard up.
 It grows to four lines and then scrolls by whole lines, its buttons staying beside the last one.
@@ -43,7 +44,7 @@ A screen opened by a press slides in from the right in 0.4 seconds over the one 
 Another tab's list comes in as a short fade, and what nobody pressed for on that screen stands at once: a tapped notification, the app's start, another computer, the sample computer and the start pages.
 While a screen comes in, a second press lands on nothing, so two presses open one screen.
 
-The screens going back passes stay as they were left, up to three of them (`KEPT_UNDER` in `store.ts`: a list, a mission and an agent opened from it are the usual walk): where each was read, a mission's map or steps, and the words being written; an agent gone back to shows the conversation it had while the computer sends it again.
+The screens going back passes stay as they were left, up to three of them (`KEPT_UNDER` in `store.ts`: a list, a mission and an agent opened from it are the usual walk): where each was read, a mission's steps, and the words being written; an agent gone back to shows the conversation it had while the computer sends it again.
 What was said meanwhile joins it at its end and nothing moves, the older pages read back to included (`rejoined` in `protocol.ts`); only where more was said than one page holds does it start again from its newest page.
 An agent opened from a conversation goes back to that conversation, and one a notification opened goes back to the page under it.
 A reply being written to an agent stays until the computer takes it, under another screen and after the agent is left alike, and leaves its field then whatever stands over it.

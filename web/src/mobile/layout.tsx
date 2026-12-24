@@ -107,9 +107,9 @@ type PageHeadProps = {
  */
 export function PageHead(props: PageHeadProps) {
   if (props.large) return <LargePageHead {...props} />;
-  const { back, lead, title, titleEnd, line, action, children, large: _, ...data } = props;
+  const { back, lead, title, titleEnd, line, action, children, large = false, ...data } = props;
   return (
-    <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
+    <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" data-large={large} {...data}>
       <div className="flex min-w-0 items-center gap-xs pt-xs">
         <BackButton back={back} />
         <div className="flex min-w-0 flex-1 flex-col">
@@ -146,7 +146,7 @@ function BackButton({ back }: { back: PageHeadProps["back"] }) {
  * `line` and `children`, which go up with the page. Once the title is out of sight the bar says it small, and with something the page
  * `asks` a turn mark before it and a press on it goes back up there.
  */
-function LargePageHead({ back, title, line, action, asks, under, children, large: _, ...data }: Extract<PageHeadProps, { large: true }>) {
+function LargePageHead({ back, title, line, action, asks, under, children, large, ...data }: Extract<PageHeadProps, { large: true }>) {
   const { ref, scrolled } = useScrolled();
   const heading = useRef<HTMLHeadingElement>(null);
   const [past, setPast] = useState(false);
@@ -159,7 +159,7 @@ function LargePageHead({ back, title, line, action, asks, under, children, large
   const small = <span className="min-w-0 truncate text-body font-semibold text-foreground">{title}</span>;
   return (
     <>
-      <header ref={ref} className="phone-bar phone-safe-top sticky top-0 z-10 shrink-0" data-scrolled={scrolled} {...data}>
+      <header ref={ref} className="phone-bar phone-safe-top sticky top-0 z-10 shrink-0" data-large={large} data-scrolled={scrolled} {...data}>
         <div className="flex min-w-0 items-center gap-xs px-lg py-xxs">
           <BackButton back={back} />
           <div className={cn("flex min-w-0 flex-1 justify-center transition-opacity duration-[calc(var(--motion-press-fade)*1s)] motion-reduce:transition-none", past ? "opacity-100" : "invisible opacity-0")} aria-hidden={!past || undefined} data-phone-head-small={past}>
@@ -194,7 +194,7 @@ export function Unfold({ open, children }: { open: boolean; children: ReactNode 
 }
 
 /**
- * A row of a phone list that is no session's (an automation, a run, a mission step; a session's row is the desktop's
+ * A row of a phone list that is no session's (an automation, a run; a session's row is the desktop's
  * `SessionRowBody` at `size="phone"`): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined` leaves it
  * out), the head (a title with what never shrinks after it), the time at the right; under them, from the title's column, the
  * second line, what the row says now, and `foot`, the third. A line with nothing in it is not drawn. The caller makes it a press.
