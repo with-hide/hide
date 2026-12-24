@@ -121,8 +121,8 @@ A release therefore needs the public source it is made from to carry both keys, 
 Whoever can set those two already runs code as the account; a release cannot set either.
 
 The signature covers the desktop app's own update and nothing else a release carries.
-A device kit is still checked only against `device-bundles.json` of the same release, and the script that installs the `hide` command alone against that file of the latest one ([Install only the hide command](../install/install-release.md#install-only-the-hide-command)).
-A core reads only its own version's release, which GitHub keeps from changing once published; signing that manifest too is the next step.
+A device kit is checked only against `device-bundles.json` of the same release, and that is enough: a core reads the release of its own version alone, and GitHub lets no one change the files of a published immutable release or use its tag again.
+The script that installs the `hide` command alone reads that file of the latest release, so whoever can publish a release can still give it another program ([Install only the hide command](../install/install-release.md#install-only-the-hide-command)).
 
 ## Release asset gate
 
