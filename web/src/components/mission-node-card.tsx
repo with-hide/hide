@@ -122,9 +122,9 @@ function SmallCardRows({ facts: { look, word, yours, failed, mergeDue, doing, wa
     <>
       {state ? <span className={cn("min-w-0 line-clamp-2 text-micro font-semibold break-keep", state.tone)} data-node-state="true">{state.text}</span> : null}
       {agent || branch?.pr || done ? (
-        <span className="mt-auto flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-node-foot="true">
+        <span className="mt-auto flex min-w-0 flex-wrap items-center gap-xs text-micro text-muted-foreground" data-node-foot="true">
           {agent ? <span className="flex shrink-0" aria-hidden="true" data-node-worker-mark="true"><AgentMark kind={agent} /></span> : null}
-          {branch?.pr ? <span className="min-w-0 truncate" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
+          {branch?.pr ? <span className="shrink-0" data-line-pr="true">{linePrLabel(branch.pr)}</span> : null}
           {done ? <CheckIcon aria-label={word} className="ml-auto size-(--size-icon) shrink-0 text-mission-done" data-node-done="true" /> : null}
         </span>
       ) : null}
