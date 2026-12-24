@@ -19,6 +19,7 @@ use hide_core::engine::EngineHandle;
 use serde_json::{Value, json};
 
 use crate::core::CoreHandle;
+use crate::mobile::relay::CERTIFICATE_UNTRUSTED;
 use crate::pane_auth::Registry;
 
 mod origin;

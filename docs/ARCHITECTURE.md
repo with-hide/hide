@@ -80,6 +80,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0072. A thread talks with a bot of another device](adr/0072-bots-of-another-device.md) | `hide-peer-protocol/src/bots.rs`, `hide-core/src/desk/thread_store/away.rs`, `hide-core/src/runtime/desk/away.rs`, `hide-core/src/runtime/desk/asked.rs`, `hided/src/peer_core.rs` |
 | [0073. A bot's room](adr/0073-bot-room.md) | `hide-holder/src/room.rs`, `hide-holder/src/kept.rs`, `hide-holder/src/opening.rs`, `hide-holder-protocol/src/room.rs`, `hide-kit/src/panes/rooms.rs`, `hide-desk/src/host.rs`, `hide-desk/src/rpc.rs`, `hide-core/src/desk/left_rooms.rs`, `hide-core/src/runtime/desk/take_over.rs`, `hide-core/src/runtime/desk/seat.rs` |
 | [0074. Work an end of Hide cut](adr/0074-cut-turns.md) | `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs` |
+| [0075. Whose certificates Hide's own connections accept](adr/0075-outbound-tls-trust.md) | `hide-tls/`, `hided/src/wss.rs` |
 
 ## Product usage statistics
 

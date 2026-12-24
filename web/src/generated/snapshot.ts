@@ -3063,7 +3063,7 @@ export type RenamePhase = "pending" | "succeeded" | "failed";
 export type PeerOpens = "active" | "confirming" | "paused" | "paused_there" | "removing" | "unpaired";
 export type PeerOpenedBy = "active" | "paused";
 export type PeerPath = ("direct" | "relay") | "tailscale" | "local" | "ssh";
-export type PeerReason = "relay_unreachable" | "relay_monthly_limit";
+export type PeerReason = "relay_unreachable" | "relay_certificate_untrusted" | "relay_monthly_limit";
 /**
  * How a machine's Hide takes an update, as its app told (or, from a build
  * that tells none, as its hello shows).
