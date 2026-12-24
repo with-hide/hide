@@ -1,6 +1,6 @@
 import type { Catalogs } from "../../schema";
 
-// Flow 12's words (`practice/chapters/hide-bots.ts`), 봇 기본, and its world's (`world.*`): the bots, the conversation
+// Flow 9's words (`practice/chapters/hide-bots.ts`), 봇 기본, and its world's (`world.*`): the bots, the conversation
 // and the answers are in the learner's language, since the first run's bot way opens this chapter.
 const words = {
   "en": {

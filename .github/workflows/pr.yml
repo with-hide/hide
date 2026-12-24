@@ -73,7 +73,7 @@
 # `nightly.yml` runs the macOS web `@platform` tests, the macOS mailbox lane
 # and the performance lane, which no `pr.yml` run starts.
 # Everything else runs on Linux: the Rust suite, the unit suites, the invariant
-# checks, the whole web end-to-end, dealt out to sixteen shards by `web-e2e.yml`,
+# checks, the whole web end-to-end, dealt out to fifteen shards by `web-e2e.yml`,
 # and the remote mailbox lane over private SSH (`remote-mailbox`, and on a
 # Linux ARM64 runner `remote-mailbox-arm`).
 # `nightly.yml` runs the web end-to-end's `@platform` tests on macOS, and the
@@ -572,7 +572,7 @@ jobs:
       # is the longest line of a common run (docs/TESTING.md, "Balancing the
       # e2e shards"; scripts/tests/test_e2e_shard.py holds the count to the
       # measurements).
-      shards: 16
+      shards: 15
       built-by: linux
 
   # The remote mailbox crate-boundary lane (hided/tests/it/remote_delivery.rs,
