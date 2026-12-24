@@ -398,7 +398,7 @@ fn the_operators_words_reach_the_conductor_once_and_the_rest_go_on_after_its_pla
         HaltPlan::Conductor,
         "the turn that asked is not the one that plans"
     );
-    std::thread::sleep(Duration::from_millis(2));
+    std::thread::sleep(Duration::from_millis(2)); // wait-ok: the next turn begins in a later millisecond than the answer
     team.becomes(CONDUCTOR, "working");
     team.tick(0);
     team.becomes(CONDUCTOR, "idle");

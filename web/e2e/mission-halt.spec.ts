@@ -19,7 +19,7 @@ import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
 import { quietFor } from "./wait";
 import { enterWorkspace, screenshot } from "./wire";
 
-test.describe.configure({ timeout: 300_000 });
+test.describe.configure({ timeout: 300_000 }); // wait-ok: a real daemon starts twice and four minute passes of it are watched
 test.use({ locale: "ko-KR" });
 
 type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string } };
@@ -50,7 +50,7 @@ test("one press rests the Conductor and its worker through a restart, a letter w
 
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
-    await expect.poll(async () => (await conductor(["mission", "create", "--title", "이메일 링크 로그인"])).out, { timeout: 20_000 }).toContain('"ok":true');
+    await expect.poll(async () => (await conductor(["mission", "create", "--title", "이메일 링크 로그인"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core answers once it has read this machine's projects
     await ok(conductor, ["mission", "plan", "--json", JSON.stringify({ scope: "pr", nodes: [
       { key: "table", title: "로그인 토큰 테이블", kind: "change", delivery: "pr", criteria: ["테이블이 생겼다"] },
       { key: "screen", title: "로그인 화면", kind: "change", delivery: "pr", criteria: ["화면이 열린다"], depends_on: ["table"] },
@@ -73,11 +73,11 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await map.locator("[data-mission-halt-stop]").click();
     await expect(head.locator('[data-mission-pill="halted"]')).toHaveText("멈춤");
     // Its agent's own interrupt, and nothing else, was typed into each pane.
-    await expect.poll(() => [typed(lead, before.lead), typed(pane, before.worker)], { timeout: 20_000 }).toEqual(["\x1b", "\x1b"]);
+    await expect.poll(() => [typed(lead, before.lead), typed(pane, before.worker)], { timeout: 20_000 }).toEqual(["\x1b", "\x1b"]); // wait-ok: the interrupt reaches both panes, each on its own worker
     // The stand-ins rest as an interrupted agent does.
     await setAgentState(daemon, lead, "idle");
     await setAgentState(daemon, pane, "idle");
-    await expect(cells).toHaveAttribute("data-progress-cells", "stopped planned", { timeout: 20_000 });
+    await expect(cells).toHaveAttribute("data-progress-cells", "stopped planned", { timeout: 20_000 }); // wait-ok: the core reads both agents at rest
     await expect(map.locator("[data-mission-halt-agent]")).toHaveCount(0);
 
     // A letter to the worker rings nobody, before and after the daemon starts again.
@@ -86,7 +86,7 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     daemon = await daemon.restart();
     await page.goto("about:blank");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
-    await expect(head.locator('[data-mission-pill="halted"]')).toBeVisible({ timeout: 30_000 });
+    await expect(head.locator('[data-mission-pill="halted"]')).toBeVisible({ timeout: 30_000 }); // wait-ok: the restarted core publishes the mission it read back
     const rested = length(pane);
     await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a letter's bell and every minute pass would ring or wake within this, as the control below does");
     expect(typed(pane, rested)).toBe("");
@@ -96,7 +96,7 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     // Control: with nothing written everyone goes on, and the same letter rings the worker.
     await map.locator("[data-mission-halt-go-on]").click();
     await expect(head.locator('[data-mission-pill="halted"]')).toHaveCount(0);
-    await expect.poll(() => typed(pane, rested), { message: "the held letter rings once the mission goes on", timeout: 60_000 }).not.toBe("");
+    await expect.poll(() => typed(pane, rested), { message: "the held letter rings once the mission goes on", timeout: 60_000 }).not.toBe(""); // wait-ok: the held letter's bell, or the line to go on, in the worker's pane
 
     // Stopped again, the operator's words go to the Conductor, once.
     await map.locator("[data-mission-halt-stop]").click();
@@ -105,7 +105,7 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await page.keyboard.type(words);
     await screenshot(page, "mission-halt-words");
     await page.keyboard.press("Enter");
-    await expect.poll(() => typed(lead).split(words).length - 1, { message: "the words typed into the Conductor's pane", timeout: 60_000 }).toBe(1);
+    await expect.poll(() => typed(lead).split(words).length - 1, { message: "the words typed into the Conductor's pane", timeout: 60_000 }).toBe(1); // wait-ok: the words in the Conductor's pane once its input is free
     await screenshot(page, "mission-halt-told");
     await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a second delivery would be typed at the next minute pass");
     expect(typed(lead).split(words).length - 1).toBe(1);
