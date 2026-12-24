@@ -937,6 +937,11 @@ it("keeps empty, completed and long missions readable without a rail fold", asyn
     await serve({ type: "missions", items: [mission("long", { status: "done", nodes: nodes.map((node) => ({ ...node, status: "done" })) })], failed: false });
     expect(container.querySelectorAll('[data-node-look="done"]')).toHaveLength(18);
     expect(container.querySelector<HTMLElement>("[data-mission-canvas]")?.dataset.missionScale).toBe("1.00");
+    // The head says a mission is finished once, by its count; a cancelled one says so before it.
+    const line = () => container.querySelector("[data-phone-head-line]")!.textContent;
+    expect(line()).toBe("18/18 done");
+    await serve({ type: "missions", items: [mission("long", { status: "cancelled", nodes })], failed: false });
+    expect(line()).toBe("Cancelled· 6/18 done");
     await serve({ type: "missions", items: [mission("long")], failed: false });
     expect(container.querySelector("[data-phone-mission-empty]")?.textContent).toContain("Planning");
     expect(container.querySelector("[data-mission-canvas]")).toBeNull();
