@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { pr, project } from "./prFixture";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import type { DeskAgent } from "../snapshot";
-import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
+import { freshPage, importPhoneApp, openPairing, pageRoot, onView } from "./testPage";
 import { notice } from "../../test/notices";
 
 // Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); the phone's talk tests keep it offered.
@@ -357,8 +357,8 @@ async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?
   };
   await open();
   await act(async () => root.render(<App />));
-  const q = (selector: string) => container.querySelector<HTMLElement>(selector);
-  const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
+  const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].filter(onView);
+  const q = (selector: string) => all(selector)[0] ?? null;
   const click = (selector: string) => act(async () => q(selector)!.click());
   // Every bot call this phone sent, on any of its connections.
   const calls = () => opened.flatMap((one) => one.sent).filter((message) => message.type === "bot_thread") as { request_id: string; call: Record<string, unknown> }[];

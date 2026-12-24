@@ -68,10 +68,28 @@ export async function takeLink(): Promise<string | null> {
   return typeof answer.link === "string" ? answer.link : null;
 }
 
-/** Whether this app has the in-app browser, asked before each call: an app built before it has no `openWeb` in what Capacitor lists of its plugins, and its gate would leave the call unanswered. */
-export function canOpenWeb(): boolean {
+/** Whether this app's `HideApp` answers `method`, asked before each call: an app built before it does not list it in what Capacitor says of its plugins, and its gate would leave the call unanswered. */
+function appTakes(method: string): boolean {
   const headers = (window as unknown as { Capacitor?: { PluginHeaders?: { name?: unknown; methods?: { name?: unknown }[] }[] } }).Capacitor?.PluginHeaders;
-  return Array.isArray(headers) && headers.some((plugin) => plugin.name === "HideApp" && Array.isArray(plugin.methods) && plugin.methods.some((method) => method.name === "openWeb"));
+  return appHost() && Array.isArray(headers) && headers.some((plugin) => plugin.name === "HideApp" && Array.isArray(plugin.methods) && plugin.methods.some((one) => one.name === method));
+}
+
+export const canOpenWeb = (): boolean => appTakes("openWeb");
+
+/**
+ * One light tap of the phone's own under the finger, for the four things that go out or give way for good: words sent, an approval or
+ * an answer, a merge, and a sheet pulled closed (operator decision 2026-12-24). Nothing in a browser or in an app built before it.
+ */
+export function tapFelt(): void {
+  if (!appTakes("tapFelt")) return;
+  void bridge().nativePromise("HideApp", "tapFelt").catch((error: unknown) => console.warn("phone.tap_unfelt", nativeCode(error)));
+}
+
+/** Whether the app asks to be told if there is anything to go back from (`tellBack`): the Android app, whose system back leaves it otherwise. */
+export const canTellBack = (): boolean => appTakes("back");
+
+export async function tellBack(can: boolean): Promise<void> {
+  await bridge().nativePromise("HideApp", "back", { can });
 }
 
 /** Opens a page of the internet over the app; answers once it is up. Rejects `refused_address`, `busy` or `unavailable`. */

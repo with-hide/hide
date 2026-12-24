@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { decodeServer, encodeClient, type PairingQr } from "../../../hide-relay-protocol/web";
 import "../index.css";
@@ -10,7 +10,9 @@ import { Landing, DeviceIdentity } from "./Landing";
 import { scanInApp } from "./ScanQr";
 import { AddScreen, FirstScreen, StartSettings, type StartError } from "./StartScreens";
 import { ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, JOINED_PROTOCOL_KEY, knownProtocol, MAX_HOSTS, type PairedHost } from "./hosts";
+import { followEdge } from "./edge";
 import { sweepKept } from "./keptStore";
+import { backShown, followAppBack } from "./appBack";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { RELAY_URL, relayReady, takePairing } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
@@ -71,6 +73,14 @@ function Loader() {
   useAppNoticeSweep(target ? null : saved, null);
   const [settings, setSettings] = useState(false);
   const [openingNotice, setOpeningNotice] = useState(appHost() && new URLSearchParams(location.search).has("open"));
+  // In the apps a swipe from the left edge and Android's system back press the back control a start page shows, which moves at once.
+  const backChanged = useRef(() => undefined as void);
+  useEffect(() => {
+    if (!appHost()) return;
+    const stops = [followEdge(), followAppBack(backShown, (changed) => { backChanged.current = changed; return () => { backChanged.current = () => undefined; }; })];
+    return () => stops.forEach((stop) => stop());
+  }, []);
+  useEffect(() => backChanged.current());
   useEffect(() => {
     // A pairing link that arrives while the list is read wins over opening a computer by itself.
     let paired = false;

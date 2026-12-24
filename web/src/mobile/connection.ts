@@ -45,7 +45,7 @@ import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, typ
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, detailLeft, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -57,6 +57,7 @@ import { Acks, ASKS_ACKS } from "./acks";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
 import { searching, stepped } from "./sessionFind";
+import { tapFelt } from "./appBridge";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
@@ -266,7 +267,19 @@ export function send(message: PhoneMessage): boolean {
   try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); }
   catch { if (socket) lose(socket); return false; }
   if (transfer === "freed") pumpStills();
+  if (felt(message)) tapFelt();
   return true;
+}
+
+/** Whether a message is what a person sends off for good, which the phone answers with a tap: words, an answer or an approval, a merge. */
+function felt(message: PhoneMessage): boolean {
+  switch (message.type) {
+    case "input": return "text" in message || "choice" in message || "leftover" in message;
+    case "queue": return message.action === "send";
+    case "bot_thread": return "send" in message.call || "approval" in message.call;
+    case "start_agent": case "delegate_pr": case "answer_mission": case "human_turn_done": case "merge_pr": return true;
+    default: return false;
+  }
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
@@ -569,10 +582,12 @@ function openPending(): void {
 /**
  * A tapped notification opens what its line opens: an agent as the row does, on 볼 것 while it has a View to look at (B11,
  * status-model.md A View to look at); a Hide Bot thread at its card (PRD Hide Bot 2 B37), a mission's page and an automation's
- * page, as their lines of 내 차례 do; several lines at once open 내 차례 (mission-126).
+ * page, as their lines of 내 차례 do; several lines at once open 내 차례 (mission-126). Nobody pressed a row of this page for it, so
+ * the screen stands at once (`unpressed`).
  */
 export function openNoticed(key: AgentKey): void {
   const own = ownTarget(key);
+  patch({ unpressed: usePhone.getState().unpressed + 1 });
   if (!own) {
     // A session no frame holds (a thread's mission session past the frame's room, mission-147) opens by its address; the
     // computer says whether it is gone.
@@ -650,7 +665,16 @@ export function setTab(tab: DetailTab): void {
 export function goBack(fallback: () => void): void {
   const place = popBack();
   if (!place) { fallback(); return; }
-  if (place.kind === "agent") openDetail(place.key, place.view, place.offList);
+  if (place.kind !== "agent") return;
+  const left = detailLeft(place);
+  if (!left) {
+    openDetail(place.key, place.view, place.offList);
+    return;
+  }
+  // What it had read stands while the computer sends it again, as after a lost connection.
+  dropTransfer();
+  patch({ pendingOpen: null, detail: left, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  reopenDetail();
 }
 
 export function closeDetail(): void {

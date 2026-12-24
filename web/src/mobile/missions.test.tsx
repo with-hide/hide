@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { missionOpen } from "../missions";
 import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
@@ -662,7 +662,7 @@ it("answers a decision with one request once a marked choice is sent with 답하
     expect(page.querySelector('[data-mission-node="b"]')!.querySelector('[class~="bg-mission-hold"], [class~="-top-xs"]')).toBeNull();
     // The phone's cards are the desktop's: their border says the state and 내 차례, with no dot before the title or on the corner (operator decision 2026-12-04).
     expect(page.querySelectorAll("[data-mission-node] [data-node-mark], [data-mission-report] [data-node-mark]")).toHaveLength(0);
-    expect(container.querySelector("[data-phone-tabs]")).toBeNull();
+    expect(container.querySelector(`${ON_VIEW} [data-phone-tabs]`)).toBeNull();
 
     // A press only marks the row; 답하기 sends it, and cannot before one is marked.
     expect(container.querySelector<HTMLButtonElement>("[data-phone-choice-send]")!.disabled).toBe(true);

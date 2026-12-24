@@ -1,9 +1,8 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
 import { LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { serveAppHost } from "./phone-app-host";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 const test = relayTest;
@@ -957,16 +956,10 @@ test.describe("the Android app's notifications", () => {
   // service, and no environment). Pairing goes through the app's own link hand-off (`HideApp.takeLink`); the connection,
   // the Noise session and the device are the fixture's real ones.
   const REGISTRATION = { token: "c".repeat(26) + ":APA91b" + "d".repeat(120), p256dh: "P".repeat(87), auth: "A".repeat(22) };
-  const dist = fileURLToPath(new URL("../phone-dist/", import.meta.url));
 
   /** Opens the app on the computer, then its settings unless `list`; `shows` the computers whose notices the stand-in says it shows. */
   async function openAndroidApp(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, { list = false, shows = [] as string[] } = {}) {
-    await page.route("https://localhost/**", async (route) => {
-      const pathname = new URL(route.request().url()).pathname;
-      const file = path.resolve(dist, "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname));
-      if (!file.startsWith(dist)) return route.fulfill({ status: 403 });
-      return route.fulfill({ path: file, headers: { "Cache-Control": "no-store" } });
-    });
+    await serveAppHost(page);
     await page.addInitScript(({ link, registration, shows }) => {
       const read = (key: string) => JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, { noiseKey: string; credential?: string }>;
       const granted = () => localStorage.getItem("fixture.permission") === "granted";
