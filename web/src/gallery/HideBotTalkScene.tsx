@@ -54,10 +54,10 @@ const checkout = { id: `${PROJECT.id}:main`, workspace_id: PROJECT.id, label: PR
 
 const MARKETING: DeskBot = {
   id: BOT, name: "마케팅", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high",
-  selection: { agent: "claude", model: "opus", effort: "high" }, project: { id: PROJECT.id, name: PROJECT.label, gone: false }, words: "", memory: true, memory_problem: null, threads: 42, running: 2,
+  selection: { agent: "claude", model: "opus", effort: "high" }, project: { id: PROJECT.id, name: PROJECT.label, gone: false }, words: "", memory: true, memory_problem: null, threads: 42, running: 2, profile: null, role: null, answer_style: "", talk_limit: 6,
 };
 const DESK: DeskSection = {
-  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [MARKETING],
+  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [MARKETING], spoken_posts: false, bot_talk: false,
 };
 
 /** The moment a scene is drawn at, on the afternoon's own clock. */
@@ -71,7 +71,7 @@ function clockOf(state: SceneState, now: number): Clock {
 }
 
 const me = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
-const bot = (id: number, at_ms: number, text: string, lines: DeskTurnLine[] = []): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], ...(lines.length > 0 ? { lines } : {}) });
+const bot = (id: number, at_ms: number, text: string, lines: DeskTurnLine[] = []): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, ...(lines.length > 0 ? { lines } : {}) });
 const handed = (id: number, to: { thread?: number; name: string; line: string; body?: string; read?: boolean }): DeskItem => ({ kind: "handed", id, agent_id: `agent-${id}`, pane_id: "", project: null, letter_kind: "request", letter_id: `letter-${id}`, agent_kind: "claude", mark: null, read: true, ...to });
 const letter = (id: number, at_ms: number, from: { thread?: number; name: string; line: string; body?: string }): DeskItem => ({ kind: "letter", id, agent_id: `agent-${id}`, pane_id: "", letter_kind: "reply", letter_id: `letter-${id}`, at_ms, agent_kind: "claude", mark: null, ...from });
 const item = (at: number, id: number): DeskTurnLine => ({ kind: "item", at, id });
@@ -82,11 +82,11 @@ function row(number: number, title: string, at: number, start: { item: number; b
   return {
     number, bot: BOT, opener: { kind: "operator" }, ...(start ? { origin: { conversation: TALK, item: start.item, opened_by: start.by ?? "bot", asked_in: "conversation" } } : {}),
     at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: at, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: { kind: "text", text: extra.summary ?? title }, summary: null,
-    replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [{ id: PROJECT.id, label: PROJECT.label }], ...extra,
+    replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [{ id: PROJECT.id, label: PROJECT.label, gone: false }], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: at, ...extra,
   };
 }
 
-const live = (started_at_ms: number): DeskLiveTurn => ({ text: "", started_at_ms, step: "other", lines: [], lines_cut: 0, mentions: [], missions: [] });
+const live = (started_at_ms: number): DeskLiveTurn => ({ text: "", started_at_ms, step: "other", lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 0 });
 
 /** The mission thread 131 leads: five steps, `done` of them done and `step` at work. */
 const TRAILER = "mission-131";
@@ -99,7 +99,7 @@ function trailer(now: number, done: number, step: string): Mission {
 }
 
 const ASK = "실제 사례와 기능 소개 중 어느 쪽으로 시작할까요?";
-const askOf = (since: number): DeskThreadAsk => ({ id: "desk:130:3", thread: 130, bot: BOT, title: "첫 장면 정하기", since_unix_ms: since, ask: { kind: "bot", line: ASK } });
+const askOf = (since: number): DeskThreadAsk => ({ id: "desk:130:3", thread: 130, bot: BOT, title: "첫 장면 정하기", since_unix_ms: since, ask: { kind: "bot", line: ASK }, menu: { replies: 0, unread: false, running: 0 } });
 
 type Side = { items: DeskItem[]; opened: "bot" | "operator"; start: number; words: { at: number; text: string }; queued?: DeskThreadPage["queued"]; context?: DeskContextUsage; question?: DeskThreadAsk; agent?: DeskThreadRow["agent"] };
 type Drawn = {
@@ -356,7 +356,7 @@ function blockedMorning(at: Clock, now: number): Drawn {
       row(137, "배경 음악 후보", at("09:11"), { item: 2 }, { state: "stopped", mark: "unread", last_at_unix_ms: at("09:15"), last_reply_at_unix_ms: at("09:15"), unread: true }),
       row(138, "자막 글꼴 후보", at("09:11"), { item: 2 }, { state: "waiting", mark: "waiting", wait: 2, waiting_since_unix_ms: at("09:11"), replies: 0 }),
     ],
-    asks: [{ id: "desk:135:3", thread: 135, bot: BOT, title: stopped.title, since_unix_ms: at("09:12"), ask: { kind: "question", line: "Codex 로그인이 풀려 멈췄어요" } }],
+    asks: [{ id: "desk:135:3", thread: 135, bot: BOT, title: stopped.title, since_unix_ms: at("09:12"), ask: { kind: "question", line: "Codex 로그인이 풀려 멈췄어요" }, menu: { replies: 0, unread: false, running: 0 } }],
     live: { 136: live(now - 2 * MINUTE) }, missions: [],
     sides: { 135: {
       start: 2, opened: "bot", agent: "codex", words: { at: at("09:11"), text: "경쟁 채널 세 곳의 구독자 변화를 본다." },
@@ -403,20 +403,20 @@ function section(rows: readonly DeskThreadRow[], asks: DeskThreadAsk[], resting:
   const reads = list.filter((one) => !asking.includes(one.number) && one.unread).map((one) => one.number);
   const active = list.filter((one) => ["thinking", "waiting", "working"].includes(one.state) && !asking.includes(one.number) && !reads.includes(one.number)).map((one) => one.number);
   const counts = { asking: asking.length, reads: reads.length, active: active.length };
-  const conversation = talk.length === 0 ? null : { ...row(TALK, MARKETING.name, at, null), source: "conversation" as const, projects: undefined };
+  const conversation = talk.length === 0 ? null : { ...row(TALK, MARKETING.name, at, null), source: "conversation" as const, projects: [] };
   const recent = [...list].reverse().slice(0, 10).map((one) => ({ number: one.number, title: one.title, replies: one.replies, last_at_unix_ms: one.last_at_unix_ms }));
   const listed = counted?.listed ?? rows.length;
   const video = counted?.video ?? rows.filter((one) => (one.projects ?? []).length > 0).length;
   // Every thread the 스레드 tab lists counts in a project part, the talk from outside (in no project here) too.
   const every = listed + (outside ? outside.threads.length + 1 : 0);
-  const parts: DeskBotPart[] = listed === 0 ? [] : [{ project: { id: PROJECT.id, label: PROJECT.label }, start: true, threads: video, recent }, ...(every > video ? [{ project: null, start: false, threads: every - video, recent: [] }] : [])];
+  const parts: DeskBotPart[] = listed === 0 ? [] : [{ project: { id: PROJECT.id, label: PROJECT.label, gone: false }, start: true, threads: video, recent }, ...(every > video ? [{ project: null, start: false, threads: every - video, recent: [] }] : [])];
   const automated = rows.filter((one) => one.opener.kind === "automation").length;
   const opened = { room: listed - automated, automation: automated, outside: outside ? outside.threads.length + 1 : 0 };
   const came: DeskOutsidePlace[] = outside ? [{ place: "hotkey", threads: 1, last_at_unix_ms: outside.source.last_at_unix_ms }, { place: "connection", ...HERMES, threads: outside.threads.length, last_at_unix_ms: outside.threads[0]!.last_at_unix_ms }] : [];
   return {
-    ...(outside ? { sources: [outside.source] } : {}),
+    sources: [], ...(outside ? { sources: [outside.source] } : {}),
     rows: list, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active, reads, unread: reads.length > 0, asks, resting, unreadable: false,
-    bots: [{ bot: BOT, rows_rev: 1, conversation, unread: reads.length > 0, turn: asking.length > 0, counts, more: false, parts, listed, opened, outside: came }],
+    bots: [{ bot: BOT, rows_rev: 1, conversation, unread: reads.length > 0, turn: asking.length > 0, counts, more: false, parts, listed, opened, outside: came, desk: TALK, outside_unread: false }],
   };
 }
 
@@ -427,7 +427,7 @@ function pageOf(shown: Drawn, number: number, cards: DeskJob[], section: DeskThr
     const conversation = section.bots?.[0]?.conversation;
     const [head, ...items] = shown.talk;
     if (!conversation || head?.kind !== "user") return null;
-    return { ...frame, row: conversation, agent: "claude", head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms }, items };
+    return { profile: null, ...frame, row: conversation, agent: "claude", head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms, author: { kind: "operator" } }, items };
   }
   const side = shown.sides[number];
   const own = section.rows.find((one) => one.number === number);
@@ -436,9 +436,9 @@ function pageOf(shown: Drawn, number: number, cards: DeskJob[], section: DeskThr
   const author = { kind: "bot" as const, id: BOT, name: MARKETING.name };
   return {
     ...frame, row: own, agent: side.agent ?? "claude", items: side.items, queued: side.queued ?? [],
-    head: { item: 1, text: side.words.text, mentions: [], attachments: [], at_unix_ms: side.words.at, ...(side.opened === "bot" ? { author } : {}) },
+    head: { item: 1, text: side.words.text, mentions: [], attachments: [], at_unix_ms: side.words.at, author: { kind: "operator" }, ...(side.opened === "bot" ? { author } : {}) },
     start: { item: from.id, text: from.text, mentions: [], attachments: [], at_unix_ms: from.at_ms, author: from.kind === "reply" ? author : { kind: "operator" }, agent: from.kind === "reply" ? from.agent : null },
-    ...(side.context ? { context: side.context } : {}), ...(side.question ? { question: side.question, question_folds: true } : {}),
+    ...(side.context ? { context: side.context } : {}), profile: null, ...(side.question ? { question: side.question, question_folds: true } : {}),
   };
 }
 

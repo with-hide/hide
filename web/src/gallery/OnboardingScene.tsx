@@ -170,7 +170,7 @@ const SCENE_DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
   settings: { enabled: true, location: "desk", threads_cap: null },
-  lane: { view_width: null, session_width: null },
+  lane: { view_width: null, session_width: null }, bots: [], spoken_posts: false, bot_talk: false,
 };
 
 /** Hide Bot as the last step's bot way finds it: on, switched off, or with no agent it can send to. */

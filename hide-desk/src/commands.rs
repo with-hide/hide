@@ -7,6 +7,7 @@
 //! What Desk keeps out of an agent's list is the agent's definition file's
 //! `[desk] left_out` ([`AdapterId::left_out`]), read here and nowhere else.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,7 +16,8 @@ use crate::AdapterId;
 /// One command an agent lists: its name as the operator types it to run it
 /// (`/compact`; [`written`]), what it does, and the hint for what follows
 /// it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DeskCommand")]
 pub struct Command {
     pub name: String,
     pub description: String,

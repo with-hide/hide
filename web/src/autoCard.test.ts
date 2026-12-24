@@ -103,7 +103,7 @@ describe("an automation's one thread", () => {
   const DAY = 86_400_000;
   const run = (id: number, at: number, number: number, outcome?: "found" | "nothing" | "unchecked" | "done", note?: string): DeskItem =>
     ({ kind: "user", id, text: "질문 확인", at_ms: at, mentions: [], attachments: [], author: { kind: "automation", id: "a1", name: "인프런", day: "", run: { number, ...(outcome ? { outcome } : {}), ...(note ? { note } : {}) } } }) as DeskItem;
-  const reply = (id: number, at: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: "답", at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [] }) as DeskItem;
+  const reply = (id: number, at: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: "답", at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], steps: {} }) as DeskItem;
   const sameDay = (a: number, b: number) => Math.floor(a / DAY) === Math.floor(b / DAY);
 
   it("shows each run as its day, folds quiet runs next to each other into one line, and says a miss, an end and an unreported run (S5, S13)", () => {
@@ -194,7 +194,7 @@ describe("an older Mac's automations", () => {
   it("stands a changed automation's card under the reply whose turn changed it, the older card of it folded", () => {
     const made = { ...older, id: "made", origin: { thread: 1, item: 2 } };
     const other = { ...older, id: "other" };
-    const reply = (id: number, extra: object = {}) => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], ...extra }) as DeskItem;
+    const reply = (id: number, extra: object = {}) => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, ...extra }) as DeskItem;
     const items = [reply(2), { kind: "user", id: 3, text: "미답변 말고 안 본 것도", at_ms: 0 } as DeskItem, reply(4, { changed_automations: ["made", "gone"] }), reply(5, { automations: [{ id: "made", name: "인프런 질문 확인" }] })];
     const newest = newestCards(items, [made, other], 1);
     expect([...newest]).toEqual([["made", 4]]);

@@ -149,7 +149,7 @@ function talk(model: AutomationModel): DeskThreadRow {
   return {
     number: TALK, bot: BOT, source: "conversation", opener: { kind: "operator" }, at_unix_ms: yesterday(model), last_at_unix_ms: last, last_reply_at_unix_ms: last, agent: "claude",
     title: "Hide", text: say("fareAsk"), text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 2, sessions: 0, state: thinking ? "thinking" : "done", wait: null,
-    unread: false, mark: thinking ? "going" : "quiet", mark_read: false, blocked: null, rev: rev(model),
+    unread: false, mark: thinking ? "going" : "quiet", mark_read: false, blocked: null, rev: rev(model), projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: last,
   };
 }
 
@@ -158,7 +158,7 @@ function threadRow(model: AutomationModel, number: number, id: string, name: str
   return {
     number, bot: BOT, opener: { kind: "automation", id, name, day: "" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: at, agent: "claude",
     title: name, text: name, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null,
-    unread: false, mark: "quiet", mark_read: false, blocked: null, rev: rev(model), projects: [{ id: PLACE.project, label: PLACE.label, gone: false }], ...part,
+    unread: false, mark: "quiet", mark_read: false, blocked: null, rev: rev(model), projects: [{ id: PLACE.project, label: PLACE.label, gone: false }], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: at, ...part,
   };
 }
 
@@ -181,7 +181,7 @@ const callChoices = () => [say("callDone"), say("callAgain")];
 /** The call's question while it rings, as the core lists a thread's ask. */
 function callAsk(model: AutomationModel): DeskThreadAsk | null {
   if (model.rang === null || model.done !== null) return null;
-  return { id: `desk:${THREAD.call}:${CALL_ITEM}`, thread: THREAD.call, bot: BOT, title: say("callName"), since_unix_ms: model.rang, ask: { kind: "question", line: say("callRing") } };
+  return { id: `desk:${THREAD.call}:${CALL_ITEM}`, thread: THREAD.call, bot: BOT, title: say("callName"), since_unix_ms: model.rang, ask: { kind: "question", line: say("callRing") }, menu: { replies: 0, unread: false, running: 0 } };
 }
 
 /** What waits on the learner over Hide's box, as the core lists it: the bot's own question, then the call while it rings. */
@@ -233,23 +233,23 @@ function automations(model: AutomationModel, nowMs: number): Automation[] {
 function sections(model: AutomationModel): HideBotSections {
   const listed = rows(model);
   const ask = callAsk(model);
-  const desk: DeskSection = { selection: BOT_SELECTION, agents: [BOT_AGENT], settings: { enabled: true, location: "desk", threads_cap: 4 }, lane: { view_width: null, session_width: null }, bots: bots(model) };
+  const desk: DeskSection = { selection: BOT_SELECTION, agents: [BOT_AGENT], settings: { enabled: true, location: "desk", threads_cap: 4 }, lane: { view_width: null, session_width: null }, bots: bots(model), spoken_posts: false, bot_talk: false };
   const asking = ask ? [ask.thread] : [];
   return {
     desk,
     threads: {
       rows: listed, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: asking.length, reads: 0, active: 0 }, asking, active: [], unread: false, asks: ask ? [ask] : [], unreadable: false,
-      bots: bots(model).map((one) => ({ bot: one.id, checks: one.id === BOT ? checks(model) : [], rows_rev: rev(model), conversation: one.id === BOT ? talk(model) : null, unread: false, turn: one.id === BOT && asking.length > 0, counts: { asking: one.id === BOT ? asking.length : 0, reads: 0, active: 0 }, more: false, parts: one.id === BOT ? parts(listed) : [] })),
+      bots: bots(model).map((one) => ({ bot: one.id, desk: TALK, listed: one.id === BOT ? listed.length : 0, opened: { room: one.id === BOT ? listed.length : 0, automation: 0, outside: 0 }, outside: [], outside_unread: false, checks: one.id === BOT ? checks(model) : [], rows_rev: rev(model), conversation: one.id === BOT ? talk(model) : null, unread: false, turn: one.id === BOT && asking.length > 0, counts: { asking: one.id === BOT ? asking.length : 0, reads: 0, active: 0 }, more: false, parts: one.id === BOT ? parts(listed) : [] })), sources: [], resting: [], reads: [],
     },
-    jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } },
-    mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: BOT, title: one.title, state: one.state })) },
+    jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } },
+    mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: BOT, title: one.title, text: one.text, state: one.state })) },
   };
 }
 
 /** What the bot said at `at_ms`, with the cards or the runs it tells. */
-const reply = (id: number, text: string, at_ms: number, part: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], ...part });
+const reply = (id: number, text: string, at_ms: number, part: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, ...part });
 const user = (id: number, text: string, at_ms: number): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
-const message = (item: number, text: string, at: number) => ({ item, text, mentions: [], attachments: [], at_unix_ms: at });
+const message = (item: number, text: string, at: number) => ({ item, text, author: { kind: "operator" as const }, mentions: [], attachments: [], at_unix_ms: at });
 /** A run's own message in its automation's thread. */
 const run = (id: number, automationId: string, name: string, task: string, at: number, outcome: { outcome: "found" | "done"; note: string } | null): DeskItem => ({
   kind: "user", id, text: task, at_ms: at, mentions: [], attachments: [], author: { kind: "automation", id: automationId, name, day: "", run: { number: 1, ...(outcome ?? {}) } },

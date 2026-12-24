@@ -88,7 +88,7 @@ describe("a thread's bots as it is drawn", () => {
 
   it("tags a bot's call with its place, the conclusion, the message whose call the count held and a guest's answer", () => {
     const call = (id: number, by: string, to: string, n: number): DeskItem => ({ kind: "user", id, text: `@${NAMES(to)} 봐 줘`, at_ms: id, mentions: [], author: { kind: "bot", id: by, name: NAMES(by) }, call: { to, n } });
-    const reply = (id: number, by?: string): DeskItem => ({ kind: "reply", id, agent: "claude", text: "네", at_ms: id, state: "done", thought_ms: null, mentions: [], missions: [], ...(by ? { bot: by } : {}) });
+    const reply = (id: number, by?: string): DeskItem => ({ kind: "reply", id, agent: "claude", text: "네", at_ms: id, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, ...(by ? { bot: by } : {}) });
     const tags = messageTags([call(10, "hide", "mk", 1), reply(11), call(12, "mk", "hide", 2), reply(30)], CALLED);
     expect(Object.fromEntries(tags)).toEqual({ 10: { kind: "woke", n: 1 }, 12: { kind: "woke", n: 2 }, 30: { kind: "end" } });
     const out = row({ ...CALLED, talk: { used: 6, total: 6, out: true, more: true, held: 42 } });

@@ -12,14 +12,14 @@ const row: DeskThreadRow = {
   number: 8, bot: "deploy", opener: { kind: "operator" }, at_unix_ms: 5, last_at_unix_ms: 25,
   agent: null, title: "Launch notes", text: "Launch notes\nCheck the migration stanza.", text_cut: false, files: 0,
   attachments: [], preview: { kind: "text", text: "Migration is ready." }, summary: null, replies: 2, sessions: 1,
-  state: "working", wait: null, unread: true, mark: "going", mark_read: false, blocked: null, rev: 2,
+  state: "working", wait: null, unread: true, mark: "going", mark_read: false, blocked: null, rev: 2, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: 25,
 };
 const desk = { bots: [{ id: "hide", default: true, name: "Hide", look: null, photo: null },
   { id: "deploy", default: false, name: "Deploy", look: null, photo: null }] } as DeskSection;
 const threads: DeskThreadsSection = {
   rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 1 },
   asking: [], active: [8], unread: true, asks: [], unreadable: false,
-  bots: [{ bot: "deploy", unread: true, turn: true, counts: { asking: 0, reads: 0, active: 1 }, more: false }],
+  bots: [{ bot: "deploy", unread: true, turn: true, counts: { asking: 0, reads: 0, active: 1 }, more: false, desk: 4_503_599_627_370_497, conversation: null, rows_rev: 1, parts: [], listed: 0, opened: { room: 0, automation: 0, outside: 0 }, outside: [], outside_unread: false }], sources: [], resting: [], reads: [],
 };
 
 describe("command palette start and bot matches", () => {
@@ -129,7 +129,7 @@ describe("command palette start and bot matches", () => {
     const rest = structuredClone(RICH);
     const asks = [1, 2, 3, 4].map((number) => ({
       kind: "desk" as const, group: "needs_you" as const,
-      ask: { id: "q" + number, title: "Question " + number, bot: "deploy", thread: number, device_id: "local", since_unix_ms: number, ask: { kind: "question" as const, line: "Can you confirm?" } },
+      ask: { id: "q" + number, title: "Question " + number, bot: "deploy", thread: number, device_id: "local", since_unix_ms: number, ask: { kind: "question" as const, line: "Can you confirm?" }, menu: { replies: 0, unread: false, running: 0 } },
     }));
     const rows = paletteNeedsYou(rest, rest.navigator!.agents!, asks, searchEntries(rest, t), desk, t);
     expect(rows.map((entry) => entry.title)).toEqual(["#4 Question 4", "#3 Question 3", "#2 Question 2"]);

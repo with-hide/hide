@@ -27,11 +27,11 @@ vi.mock("../../deskThreadCall", async (load) => ({
 
 const NOW = new Date(2026, 11, 15, 14, 0).getTime();
 const HOUR = 3_600_000;
-const APP = { id: "w-app", label: "hide-app" };
-const START = { id: "w-start", label: "video-studio" };
+const APP = { id: "w-app", label: "hide-app", gone: false };
+const START = { id: "w-start", label: "video-studio", gone: false };
 const row = (number: number, hours: number, extra: Partial<DeskThreadRow> = {}): DeskThreadRow => ({
   number, bot: "b1", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: NOW - hours * HOUR, agent: "claude", title: `스레드 ${number}`, text: `첫 말 ${number}`, text_cut: false, files: 0, attachments: [],
-  preview: { kind: "text", text: `답 ${number}` }, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [START], ...extra,
+  preview: { kind: "text", text: `답 ${number}` }, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [START], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: NOW - hours * HOUR, ...extra,
 });
 
 let root: Root;

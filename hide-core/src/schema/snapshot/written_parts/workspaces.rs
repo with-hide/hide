@@ -1511,7 +1511,7 @@ fn input_queue_line() -> InputQueueLine {
     }
 }
 
-fn input_queue_cleared() -> InputQueueCleared {
+pub(super) fn input_queue_cleared() -> InputQueueCleared {
     InputQueueCleared {
         count: 1,
         until_unix_ms: 1,

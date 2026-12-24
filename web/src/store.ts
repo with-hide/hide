@@ -874,11 +874,11 @@ export const useShellStore = create<Store>((set, get) => ({
               // vouch for: no mark, dimmed, `상태 모름` (status-marks B16).
               if (agent.group && !KNOWN_GROUPS.has(agent.group)) {
                 diagnostics.push(`unknown enum group=${agent.group}`);
-                return { ...agent, group: "unknown", unknown: true, mark: "unknown" as const, status_code: "unknown" as const };
+                return { ...agent, group: "unknown", mark: "unknown" as const, status_code: "unknown" as const };
               }
               if (!KNOWN_MARKS.has(agent.mark)) {
                 diagnostics.push(`unknown enum mark=${String(agent.mark)}`);
-                return { ...agent, unknown: true, mark: "unknown" as const, status_code: "unknown" as const };
+                return { ...agent, mark: "unknown" as const, status_code: "unknown" as const };
               }
               return agent;
             });

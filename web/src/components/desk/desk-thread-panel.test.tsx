@@ -15,7 +15,7 @@ const card = (pane: string, title: string, extra: Partial<DeskJob> = {}): DeskJo
   id: `pane:${pane}`, agent_id: null, pane_id: pane, title, agent_kind: "claude", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "main" },
   state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
   reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: true, mission: null, workers: [],
-  ...extra,
+  outputs_more: false, thread: null, bot: null, ...extra,
 });
 
 let mounted: ReturnType<typeof createRoot>[] = [];

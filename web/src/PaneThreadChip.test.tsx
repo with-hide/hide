@@ -38,7 +38,7 @@ afterEach(async () => {
 const DEVICE = "mini";
 const DEVICE_PANE = `remote:${DEVICE}:pane:w2:p7`;
 const card = (pane: string, thread: number | null): DeskJob => ({ id: `job-${pane}`, pane_id: pane, thread, bot: null, title: "세금 정리", agent_kind: "claude" }) as unknown as DeskJob;
-const jobs = (one: DeskJob[]): DeskJobsSection => ({ jobs: one, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } });
+const jobs = (one: DeskJob[]): DeskJobsSection => ({ jobs: one, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], bot_files_more: {} } });
 const row = (number: number): DeskThreadRow => ({ number, title: "나 세금떄문에..", bot: undefined }) as unknown as DeskThreadRow;
 const desk = (enabled: boolean) => ({ settings: { enabled }, bots: [] }) as unknown as DeskSection;
 /** A device's checkout whose bot group keeps thread 9's tab, holding the device's pane. */

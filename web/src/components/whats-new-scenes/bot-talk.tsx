@@ -23,13 +23,13 @@ const NO_PRESS: Parameters<typeof ThreadLineView>[0]["actions"] = { onOpen: noop
 /** The operator's message, or the automation's that wrote it. */
 export const sceneSaid = (id: number, text: string, at_ms: number, author?: Extract<DeskItem, { kind: "user" }>["author"]): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [], ...(author ? { author } : {}) });
 /** The bot's answer, with what it holds besides its words (`part`, such as the automation threads it tells). */
-export const sceneAnswer = (id: number, agent: DeskAgentId, text: string, at_ms: number, part: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent, text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], ...part });
+export const sceneAnswer = (id: number, agent: DeskAgentId, text: string, at_ms: number, part: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem => ({ kind: "reply", id, agent, text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, ...part });
 
 /** A thread's row started from message `item`, as its line reads it. */
 export function sceneThread(number: number, bot: string, title: string, at: number, item: number, part: Partial<DeskThreadRow>): DeskThreadRow {
   return {
     number, bot, opener: { kind: "operator" }, origin: { conversation: 0, item, opened_by: "bot", asked_in: "conversation" }, at_unix_ms: at, last_at_unix_ms: at, agent: "claude", title, text: title, text_cut: false,
-    files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...part,
+    files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: at, ...part,
   };
 }
 

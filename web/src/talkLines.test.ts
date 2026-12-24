@@ -8,7 +8,7 @@ const TALK = 99;
 const row = (number: number, extra: Partial<DeskThreadRow> = {}): DeskThreadRow => ({
   number, bot: "b1", opener: { kind: "operator" }, origin: { conversation: TALK, item: 2, opened_by: "bot", asked_in: "conversation" }, at_unix_ms: number * 1000, last_at_unix_ms: number * 1000, last_reply_at_unix_ms: number * 1000,
   agent: "codex", title: `thread ${number}`, text: "", text_cut: false, files: 0, attachments: [], preview: { kind: "text", text: "세 가지로 좁혔어요" }, summary: null, replies: 1, sessions: 0, state: "done", wait: null,
-  unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...extra,
+  unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: number * 1000, ...extra,
 });
 
 describe("the threads started from a message", () => {
@@ -21,7 +21,7 @@ describe("the threads started from a message", () => {
   // Decision 11 (mission-181): the threads whose results a main-bot reply tells head that reply, so their rows are held by
   // name while their lines stand only under the messages they started from.
   it("stand only under the message they started from, a told thread's row held for its name", () => {
-    const reply = (id: number, threads: number[]) => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], automation_threads: threads }) as DeskItem;
+    const reply = (id: number, threads: number[]) => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], steps: {}, automation_threads: threads }) as DeskItem;
     const told = toldThreads([reply(7, [1]), { kind: "user", id: 8, text: "", at_ms: 0 } as DeskItem, reply(9, [1, 6])]);
     const held = withStarted(new Map(), [row(1), row(6, { origin: undefined, title: "told" }), row(5, { origin: undefined })], TALK, told);
     expect([...held.keys()], "a told thread from no message comes, an untold one does not").toEqual([1, 6]);
@@ -52,8 +52,8 @@ describe("the threads started from a message", () => {
 describe("what a line says", async () => {
   await clientI18n.changeLanguage("ko");
   const t = clientI18n.t as TFunction<"translation">;
-  const ask: DeskThreadAsk = { id: "desk:1:2", thread: 1, title: "t", since_unix_ms: 42_000, ask: { kind: "question", line: "어느 쪽으로 시작할까요?" } };
-  const live: DeskLiveTurn = { text: "", started_at_ms: 1, step: "other", lines: [], lines_cut: 0, mentions: [], missions: [] };
+  const ask: DeskThreadAsk = { id: "desk:1:2", thread: 1, title: "t", since_unix_ms: 42_000, ask: { kind: "question", line: "어느 쪽으로 시작할까요?" }, bot: "hide", menu: { replies: 0, unread: false, running: 0 } };
+  const live: DeskLiveTurn = { text: "", started_at_ms: 1, step: "other", lines: [], lines_cut: 0, mentions: [], missions: [], sent_at_ms: 1 };
   const say = (one: DeskThreadRow, at: { ask?: DeskThreadAsk; resting?: DeskThreadAsk; live?: DeskLiveTurn } = {}) => lineWords(one, { ask: at.ask ?? null, resting: at.resting ?? null, live: at.live ?? null, agent: "Codex", jobs: {} }, t);
 
   it.each([

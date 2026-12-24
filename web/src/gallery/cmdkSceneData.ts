@@ -93,13 +93,13 @@ export function cmdkThreads(now: number): DeskThreadsSection {
   const row = (number: number, bot: string, title: string, minutes: number, extra: Partial<DeskThreadRow>): DeskThreadRow => ({
     number, bot, opener: { kind: "operator" }, at_unix_ms: now - minutes * 60_000, last_at_unix_ms: now - minutes * 60_000, operator_at_unix_ms: now - minutes * 60_000,
     agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 2, sessions: 0,
-    state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...extra,
+    state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: now - minutes * 60_000, ...extra,
   });
   const none = { asking: 0, reads: 0, active: 0 };
   return {
     rows: [row(41, "creator", "인프런 상세 페이지 문구 다듬기", 3, { state: "working", mark: "going" }), row(118, "keeper", "부엉이 창 위치 버그 확인", 25, { unread: true, mark: "done" })],
     more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: none, asking: [], active: [], unread: true, asks: [], unreadable: false,
-    bots: [{ bot: "creator", unread: false, turn: false, counts: none, more: false, conversation: row(900, "creator", "크리에이터", 130, { source: "conversation" }) }],
+    bots: [{ bot: "creator", unread: false, turn: false, counts: none, more: false, conversation: row(900, "creator", "크리에이터", 130, { source: "conversation" }), desk: 4_503_599_627_370_497, rows_rev: 1, parts: [], listed: 0, opened: { room: 0, automation: 0, outside: 0 }, outside: [], outside_unread: false }], sources: [], resting: [], reads: [],
   };
 }
 /** When the scene's sessions were last asked something, in minutes before it opens. */

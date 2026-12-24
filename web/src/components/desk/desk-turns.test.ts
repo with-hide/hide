@@ -7,7 +7,7 @@ const bytes = (text: string) => new TextEncoder().encode(text).length;
 const call = (at: number, id: string, status: "completed" | "failed" | "in_progress" = "completed"): DeskTurnLine => ({ kind: "tool", at, call: { sessionUpdate: "tool_call", toolCallId: id, title: "Bash", kind: "execute", status, rawInput: { command: `hide ${id}` } } });
 
 function reply(id: number, text: string, lines: DeskTurnLine[], extra: Partial<Extract<DeskItem, { kind: "reply" }>> = {}): DeskItem {
-  return { kind: "reply", id, agent: "claude", text, at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], lines, ...extra };
+  return { kind: "reply", id, agent: "claude", text, at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], lines, steps: {}, ...extra };
 }
 
 const user = (id: number): DeskItem => ({ kind: "user", id, text: "hi", at_ms: 0, mentions: [] });

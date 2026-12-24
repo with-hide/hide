@@ -200,7 +200,7 @@ it("starts the 파일 tab's tree at a file tree's ideal width and returns it the
     const doubleClick = () => act(async () => host.querySelector<HTMLElement>("[data-desk-list-edge]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
     return { column, changes, doubleClick };
   };
-  const unset = { view_width: null, session_width: null, list_width: null };
+  const unset = { view_width: null, session_width: null };
   expect((await draw(unset, "tree")).column.style.width).toBe("var(--size-tree-ideal)");
   expect((await draw(unset)).column.style.width, "a thread's tree keeps the floor").toBe("var(--size-list-min)");
   const dragged = await draw({ ...unset, list_width: 300 }, "tree");
@@ -217,7 +217,7 @@ it("folds the 파일 explorer to its rail when it has one, and leaves a rail-les
     document.body.append(host);
     const root = createRoot(host);
     roots.push(root);
-    await act(async () => root.render(<TooltipProvider><DeskListColumn tool="explorer" first="tree" lane={{ view_width: null, session_width: null, list_width: null, list_folded: true }} rail={rail} onChange={() => {}}><p>tree</p></DeskListColumn></TooltipProvider>));
+    await act(async () => root.render(<TooltipProvider><DeskListColumn tool="explorer" first="tree" lane={{ view_width: null, session_width: null, list_folded: true }} rail={rail} onChange={() => {}}><p>tree</p></DeskListColumn></TooltipProvider>));
     return host.querySelector<HTMLElement>("[data-desk-tool-column]")!;
   };
   const files = await draw(<p>rail</p>);

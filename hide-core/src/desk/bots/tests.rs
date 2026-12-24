@@ -215,8 +215,26 @@ fn a_bot_s_face_is_its_name_s_until_one_is_picked() {
         let look = DeskBotLook::of_name(name);
         (look.animal, look.color)
     };
+    // Every animal and every colour once at least, as web/src/bots.test.ts
+    // reads them from the same names.
     assert_eq!(face("Reviewer"), (DeskBotAnimal::Cat, DeskBotColor::Teal));
     assert_eq!(face("리뷰어"), (DeskBotAnimal::Rabbit, DeskBotColor::Coral));
+    assert_eq!(
+        face("크리에이터"),
+        (DeskBotAnimal::Cat, DeskBotColor::Slate)
+    );
+    assert_eq!(face("빌드"), (DeskBotAnimal::Penguin, DeskBotColor::Sage));
+    assert_eq!(
+        face("Guide"),
+        (DeskBotAnimal::Penguin, DeskBotColor::Lavender)
+    );
+    assert_eq!(
+        face("Music"),
+        (DeskBotAnimal::Koala, DeskBotColor::Charcoal)
+    );
+    assert_eq!(face("요리"), (DeskBotAnimal::Fox, DeskBotColor::Mustard));
+    assert_eq!(face("QA"), (DeskBotAnimal::Otter, DeskBotColor::Coral));
+    assert_eq!(face("Travel"), (DeskBotAnimal::Frog, DeskBotColor::Coral));
     let mut made = BotList::of(&Stored::default()).bots.remove(0);
     made.id = "b1".into();
     made.name = "Reviewer".into();

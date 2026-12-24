@@ -12,9 +12,9 @@ import { useComposerMenus, type ComposerMenus } from "./composer-menus";
 
 const bot = (id: string, name: string, role: string) => ({ id, name, role, default: id === "hide", look: null, look_picked: false, photo: null });
 const MENTIONS: DeskMentions = { sessions: [], projects: [], threads: [
-  { number: 4_503_599_627_370_496, bot: "hide", title: "Hide", state: "done" },
-  { number: 143, bot: "hide", title: "1.6 변경 내역 정리", state: "done" },
-  { number: 146, bot: "hide", title: "변경 내역", state: "done" },
+  { number: 4_503_599_627_370_496, bot: "hide", title: "Hide", state: "done", text: "" },
+  { number: 143, bot: "hide", title: "1.6 변경 내역 정리", state: "done", text: "" },
+  { number: 146, bot: "hide", title: "변경 내역", state: "done", text: "" },
 ] };
 
 // The menu's list measures itself and brings its highlighted row into view, which jsdom does not do.

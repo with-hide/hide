@@ -1149,6 +1149,808 @@ export type StoreSource =
   | {
       kind: "pasted";
     };
+export type DeskAgentState =
+  "install_failed" | "checking" | "ready" | "not_fetched" | "preparing" | "node_missing" | "cli_missing" | "off";
+/**
+ * Why a bot's session cannot open in a profile, the one judgment the box, a
+ * pick and a turn's start read (`Runtime::desk_profile_refusal`).
+ */
+export type DeskProfileRefusal = "gone" | "removing" | "signed_out" | "program";
+/**
+ * What a Hide Bot thread's agent did in one of its sessions' prompts
+ * (`DeskItem::Answered`): typed words, picked with Enter, or refused with
+ * Esc or Ctrl-C. Which choice it picked is not named: nothing the core holds
+ * establishes the row its keys landed on (operator 2026-12-04).
+ */
+export type DeskAnswered = "typed" | "chose" | "refused";
+export type DeskApprovalState = ("waiting" | "rejected") | "allowed" | "closed";
+/**
+ * Who wrote a post (PRD external-connections D-29): the operator, an
+ * automation whose time wrote it (PRD bot-automation D-07), or an outside
+ * connection. A thread's opener (D-20) is its first post's author, which
+ * the threads' index keeps beside its title.
+ */
+export type DeskThreadOpener =
+  | {
+      kind: "operator";
+      /**
+       * Display attribution only. Older readers still see an operator.
+       */
+      from?: string;
+    }
+  | {
+      kind: "automation";
+      id: string;
+      name: string;
+      day: string;
+      /**
+       * The run whose message this is in the automation's one thread, and
+       * how it ended as its agent reported (round-3, ADR 0070); none on a
+       * post from before one thread per automation.
+       */
+      run?: AutomationRunMark;
+    }
+  | {
+      kind: "connection";
+      id: string;
+      name: string;
+    }
+  | {
+      kind: "bot";
+      id: string;
+      name: string;
+    };
+/**
+ * What an asking job waits on the operator for (D-75).
+ */
+export type DeskAskKind = ("question" | "approval" | "plan_review") | "decision" | "blocked";
+export type DeskBotAnimal = "fox" | "cat" | "otter" | "penguin" | "rabbit" | "frog" | "koala";
+export type DeskBotColor = "slate" | "coral" | "teal" | "lavender" | "mustard" | "sage" | "charcoal";
+/**
+ * Why a bot's Memory is not kept while its switch is on.
+ */
+export type DeskBotMemoryProblem =
+  "desk_bot_memory_not_own" | "desk_bot_memory_failed" | "desk_bots_large" | "desk_bots_unreadable";
+/**
+ * What a bot room's list shows (B11): the threads whose sessions went to
+ * one registered project, or the threads none of whose sessions went to
+ * one.
+ */
+export type DeskBotFilter =
+  | {
+      kind: "project";
+      id: string;
+    }
+  | {
+      kind: "no_project";
+    };
+/**
+ * The tab a bot room's right panel stands on (mission-168, Doop
+ * `RoomPanelTabs`): 개요, a room's first, then 스레드, 파일 and 자동화.
+ */
+export type DeskBotPanelTab = "overview" | "threads" | "files" | "automations";
+/**
+ * Where a bot's source conversation comes from (mission-156, decision E2):
+ * one thread per bot and source that every message from that place joins,
+ * kept off the room's center list, which holds only the threads a person
+ * started in Hide (E3). Its line's `source` says so; a thread with none is
+ * an ordinary thread.
+ */
+export type DeskThreadSource = ("program" | "terminal") | "hotkey" | "conversation" | "connection";
+export type DeskThreadOpenedBy = "operator" | "bot" | "automation";
+export type DeskThreadAskedIn = "conversation" | "thread";
+/**
+ * What a thread's row shows under its post (B7): the last reply's words
+ * from their first line, at most 200 characters, whose first line with
+ * words once Markdown marks are dropped the row draws; or for a reply with
+ * no words its session card or handed letter.
+ */
+export type DeskThreadPreview =
+  | {
+      kind: "text";
+      text: string;
+    }
+  | {
+      kind: "job";
+      job_id: string;
+    }
+  | {
+      kind: "handed";
+      name: string;
+      line: string;
+    };
+/**
+ * Why a thread's agent cannot take a reply now (D-10).
+ */
+export type DeskThreadBlocked = "agent_off" | "not_installed" | "signed_out" | "node_missing" | "install_failed";
+export type DeskOutputKind = "image" | "page" | "doc" | "pr";
+/**
+ * How a bot takes part in a thread.
+ */
+export type DeskParticipantRole = "lead" | "guest" | "caller";
+/**
+ * Why a bot of another device cannot be called now.
+ */
+export type DeskBotUnreachable = "not_connected" | "not_permitted" | "update_needed" | "gone";
+/**
+ * What a [`DeskCheck`] asks and how it is answered. The kinds a thread's
+ * 내 차례 line has too keep that line's fields ([`DeskThreadAskKind`]), so a
+ * screen words both alike.
+ */
+export type DeskCheckKind =
+  | {
+      kind: "question";
+      question: string;
+      choices?: string[];
+      item?: number;
+      /**
+       * The operator's own words answer it. Not so for a question whose
+       * choices are Hide's own to act on: the use of the screen, an
+       * automation's call, work lost with a device.
+       */
+      writes: boolean;
+      /**
+       * `3번 더` stands on it ([`DeskThreadAsk::more`]).
+       */
+      more?: boolean;
+    }
+  | {
+      kind: "approval";
+      card: DeskCardKind;
+    }
+  | {
+      kind: "session";
+      name: string;
+      pane_id: string;
+      line: string;
+      subject?: AskSubject;
+      asks?: DeskAskKind;
+    }
+  | {
+      kind: "mission";
+      mission: string;
+      title: string;
+      line?: string;
+    }
+  | {
+      kind: "blocked";
+      line: string;
+    }
+  | {
+      kind: "stopped";
+      limit?: DeskLimit;
+    }
+  | {
+      kind: "automation_stopped";
+      id: string;
+      reason: AutomationPauseReason;
+      /**
+       * What its last run said of itself.
+       */
+      note?: string;
+    };
+export type DeskCardKind = ("command" | "edit" | "other") | "read";
+/**
+ * Why an agent has no command list yet.
+ */
+export type DeskCommandsUnread =
+  "reading" | "sign_in" | "not_installed" | "agent_off" | "no_list" | "failed" | "desk_off";
+/**
+ * 한눈에's two tabs.
+ */
+export type DeskGlanceTab = "sessions" | "files";
+/**
+ * One line of the conversation, kept in Desk's store as it is sent.
+ */
+export type DeskItem =
+  | {
+      kind: "topic";
+      id: number;
+      at_ms: number;
+    }
+  | {
+      kind: "user";
+      id: number;
+      text: string;
+      at_ms: number;
+      mentions: DeskMention[];
+      /**
+       * The files sent with the message, drawn on its bubble; the agent
+       * got their paths before the words.
+       */
+      attachments?: DeskAttachment[];
+      /**
+       * Who wrote it (PRD external-connections D-29); the operator when
+       * unsaid, as every message kept before authors were.
+       */
+      author?: DeskThreadOpener;
+      /**
+       * Its author's retry key, kept from its wait in the line (B10).
+       */
+      intent?: string;
+      /**
+       * A bot's call: the bot it woke and its place in the talk (PRD
+       * bot-to-bot-talk 3); none on every other message, and a reader
+       * from before it reads past it.
+       */
+      call?: DeskCall;
+      /**
+       * The operator spoke it in talk mode and Hide sent it as they
+       * stopped (docs/ui-behavior/voice-input.md, Talk mode): every screen
+       * that draws the conversation marks it with 🎤. Absent for a typed
+       * message, and a reader from before it reads past it.
+       */
+      spoken?: boolean;
+    }
+  | {
+      kind: "reply";
+      id: number;
+      agent: string;
+      text: string;
+      at_ms: number;
+      state: DeskReplyState;
+      /**
+       * The bot that wrote it when it is not its thread's seat bot: a
+       * guest's reply placed in the thread it takes part in (PRD
+       * bot-to-bot-talk 3). None for the thread's own; a reader from
+       * before it reads past it.
+       */
+      bot?: string;
+      /**
+       * An event, letter or answer opened this turn while the thread
+       * conducted active work. It leaves the operator's read mark alone.
+       */
+      mission_wake?: boolean;
+      /**
+       * From the message to the reply's first words: `생각 8초`.
+       */
+      thought_ms: number | null;
+      /**
+       * Why a reply that is `stopped` ended short and how long its turn
+       * worked, which its thread draws as the turn's end line
+       * (mission-132); none for a reply that finished, one a size cap
+       * cut, one whose failure its notice says, and one kept before it.
+       */
+      end?: DeskReplyEnd;
+      /**
+       * What the agent did in the turn besides its words, in the order it
+       * came: its tool calls, its thoughts and the conversation's own items
+       * that came while it ran (mockup v3 section 8). A reply kept before
+       * they were has none, and an older build reads past them.
+       */
+      lines?: DeskTurnLine[];
+      /**
+       * How many of the turn's oldest lines a cap dropped
+       * (`crate::desk::MAX_TURN_LINES`, `crate::desk::MAX_RECORD_LINES`).
+       */
+      lines_cut?: number;
+      /**
+       * Where the agent compacted during the turn, beside its lines; a
+       * reply kept before them has none, and an older build reads past
+       * them. Compactions do not count as activity lines.
+       */
+      compactions?: DeskCompaction[];
+      /**
+       * Written for a screen from before `lines`, read by nothing now.
+       */
+      steps: {
+        [k: string]: number;
+      };
+      /**
+       * The sessions the reply names as `@session(<id> <name>)`, each a
+       * chip.
+       */
+      mentions: DeskSessionChip[];
+      /**
+       * The missions the reply names as `@mission(<id> <title>)`, each
+       * the app's mission chip.
+       */
+      missions: DeskMissionMention[];
+      /**
+       * The automations the reply names as `@automation(<id> <name>)`,
+       * each the automation's chip (PRD bot-automation B7); none in a
+       * reply kept before them.
+       */
+      automations?: DeskAutomationMention[];
+      /**
+       * The files the agent opened for the operator in its turn (`hide
+       * file open`), at most [`DESK_REPLY_FILES`], the newest kept (PRD
+       * external-connections D-27, B15); none in a reply kept before them.
+       */
+      files?: DeskReplyFile[];
+      /**
+       * The automation drafts the agent put on the reply in its turn
+       * (`hide automation draft`, round-3 카드): the card the
+       * operator registers with one press, its blank filled; none in a
+       * reply kept before them, and an older phone draws the words alone.
+       */
+      automation_drafts?: AutomationDraftCard[];
+      /**
+       * The threads whose results this reply of the main bot tells, each
+       * once in the order they came: a screen heads the reply with their
+       * names. None on any other reply. Its name on the wire is from when
+       * only automations' threads were told so (round-3 decision 13), so
+       * a reader and a file from then read on.
+       */
+      automation_threads?: number[];
+      /**
+       * The bot automations its agent changed in its turn (`hide
+       * automation edit` from its seat, round-3 정한 것 3): each one's card
+       * stands under it as it is now, and the older card of it folds. None
+       * on any other reply, and a reader from before it reads past it.
+       */
+      changed_automations?: string[];
+    }
+  | {
+      kind: "handed";
+      id: number;
+      thread?: number;
+      agent_id: string;
+      /**
+       * The recipient's pane, where its row and status mark are.
+       */
+      pane_id: string;
+      name: string;
+      project: string | null;
+      /**
+       * The letter's kind: `request`, `block`, `progress` or `report`.
+       */
+      letter_kind: string;
+      /**
+       * The letter's first line.
+       */
+      line: string;
+      /**
+       * The whole letter, cut at `crate::desk::MAX_LETTER_BYTES`, which
+       * its band opens to; empty on one kept before it was.
+       */
+      body?: string;
+      letter_id: string | null;
+      /**
+       * The recipient's runtime took the letter in (`읽음`).
+       */
+      read: boolean;
+      agent_kind: string | null;
+      /**
+       * The recipient's row mark now, for its chip.
+       */
+      mark: RowMark | null;
+    }
+  | {
+      kind: "letter";
+      id: number;
+      thread?: number;
+      /**
+       * The sender's registration and pane, where its row and mark are.
+       */
+      agent_id: string;
+      pane_id: string;
+      name: string;
+      /**
+       * The letter's kind: `request`, `block`, `progress` or `report`.
+       */
+      letter_kind: string;
+      line: string;
+      /**
+       * The whole letter, cut at `crate::desk::MAX_LETTER_BYTES`.
+       */
+      body?: string;
+      letter_id: string;
+      at_ms: number;
+      agent_kind: string | null;
+      /**
+       * The sender's row mark now, for its chip.
+       */
+      mark: RowMark | null;
+    }
+  | {
+      kind: "answered";
+      id: number;
+      /**
+       * The session's registration, none while it was still starting.
+       */
+      agent_id: string | null;
+      pane_id: string;
+      name: string;
+      /**
+       * The text typed and then each key by its name (`[down] [enter]`),
+       * what a reader older than `answer` draws. Cut at
+       * `crate::desk::MAX_ANSWERED_BYTES`.
+       */
+      sent: string;
+      /**
+       * What the send did (operator 2026-12-04: never a key's name); none
+       * on a line kept before it.
+       */
+      answer?: DeskAnswered;
+      /**
+       * The text typed, for a line whose `answer` is `typed`. Cut as
+       * `sent` is.
+       */
+      words?: string;
+      at_ms: number;
+    }
+  | {
+      kind: "session_end";
+      id: number;
+      /**
+       * The session's registration and pane, where its row is.
+       */
+      agent_id: string;
+      pane_id: string;
+      name: string;
+      end: SessionEnd;
+      /**
+       * When the turn that ended began: with `agent_id`, which end this is.
+       */
+      turn: number;
+      at_ms: number;
+    }
+  | {
+      kind: "mission_answer";
+      id: number;
+      /**
+       * The mission, by its id.
+       */
+      mission: string;
+      /**
+       * The question in its own words (the decision's `--line`), cut at
+       * `crate::desk::MAX_MISSION_QUESTION_BYTES` on a character.
+       */
+      question: string;
+      /**
+       * The answer as the mission took it: the option's words, or the
+       * operator's own.
+       */
+      answer: string;
+      /**
+       * The option pressed, from 1; none for words of the operator's own.
+       */
+      option?: number;
+      /**
+       * The question's key in the mission (`Question::key`): while the
+       * mission holds an answer under it, the line says where it is.
+       */
+      key: number;
+      /**
+       * The plan node the question is about, when it names one.
+       */
+      node?: string;
+      at_ms: number;
+    }
+  | {
+      kind: "ask";
+      id: number;
+      question: string;
+      /**
+       * The answers the agent offers, in its order; the operator may
+       * also write their own (`직접 답하기`).
+       */
+      choices: string[];
+      /**
+       * The session the question is about, when the agent named one.
+       */
+      session: DeskAskSession | null;
+      at_ms: number;
+      /**
+       * What the operator answered: a choice's words or their own;
+       * none while it waits.
+       */
+      answer: DeskAskAnswer | null;
+      /**
+       * A later question of the agent took its place before the operator
+       * answered: it waits no more.
+       */
+      replaced?: boolean;
+      /**
+       * Hide's own question for using the screen (mission-156 takeover):
+       * the desktop host's request id, which its mini binds to, raised
+       * when the agent's `hide app` step needs a real mouse or keyboard.
+       * None for the agent's own questions.
+       */
+      screen?: string;
+      /**
+       * The bot that asks when it is not the thread's lead
+       * ([`crate::desk::thread_store::ThreadAsk::by`]): a guest or the
+       * room's bot of this machine by its id, any of another device by
+       * its `DeskDeviceBot::id`, whose work Hide may ask about (`lost`).
+       * None for the lead's own, and on a card kept from before a bot of
+       * this machine was named, which reads as the lead's.
+       */
+      bot?: string;
+      /**
+       * Hide's own question, not the bot's: its device stopped while it
+       * worked and the work went with it. `choices` holds the two answers
+       * (go on, stop), answered as any question's are; a reader from
+       * before it draws a plain question with the same two.
+       */
+      lost?: DeskLostWork;
+      /**
+       * Its agent said, as it asked, that the turn finished nothing
+       * (`hide thread ask --no-result`): that turn's reply is no result.
+       */
+      no_result?: boolean;
+    }
+  | {
+      kind: "job";
+      id: number;
+      job_id: string;
+    }
+  | {
+      kind: "model";
+      id: number;
+      model: string | null;
+      effort: string | null;
+    }
+  | {
+      kind: "profile";
+      id: number;
+      name: string | null;
+      agent?: string;
+    }
+  | {
+      kind: "approval";
+      id: number;
+      card: DeskCardKind;
+      /**
+       * The command, or the files an edit changes, as the agent asked.
+       */
+      command: string;
+      /**
+       * The folder the command runs in, or that holds the files an edit
+       * changes; none where Hide cannot name one.
+       */
+      folder: string | null;
+      reason: string | null;
+      /**
+       * The command lines the line would have Hide run in `folder`, each
+       * whole (a `hide wait run`, a plan's run waits; operator decision
+       * D3, mission-151); empty otherwise and on a card kept from before.
+       */
+      runs?: string[];
+      /**
+       * The command lines the plan the line reads would have Hide run in
+       * the mission's checkout, each whole; empty otherwise.
+       */
+      plan_runs?: string[];
+      /**
+       * The agent's own options, as it names them, in its order (D-92):
+       * what goes back to the agent is the one the operator pressed. None
+       * on a card kept from before they were sent.
+       */
+      options: DeskOption[];
+      state: DeskApprovalState;
+      /**
+       * The kind of the option the operator pressed; none while it waits,
+       * once closed, when `거절…` ended a card that offered no rejecting
+       * option, and on a card kept from before it was sent.
+       */
+      chosen: DeskOptionKind | null;
+      /**
+       * The agent's own name for the option pressed, which the answered
+       * line shows for an option Hide has no word for; none where
+       * `chosen` is none.
+       */
+      answer?: string;
+      /**
+       * The line the operator sent Desk with `거절…` (D-83).
+       */
+      refusal: string | null;
+      /**
+       * The bot of another device whose agent asks (`DeskDeviceBot::id`,
+       * PRD bot-other-device): the command runs, and the answer applies,
+       * on that device. None for this machine's bots, and a reader from
+       * before it reads past it.
+       */
+      bot?: string;
+    }
+  | {
+      kind: "notice";
+      id: number;
+      notice: DeskNotice;
+      /**
+       * The agent the notice is about.
+       */
+      agent: string | null;
+      /**
+       * What the notice names: the install's last line, the sign-in
+       * command for `login_needed`, the call that was blocked, the
+       * agent's own reason for `turn_failed` when it gave one.
+       */
+      detail: string | null;
+      /**
+       * The bot of another device `bot_refused` is about
+       * (`DeskDeviceBot::id`, PRD bot-other-device); none on every other
+       * notice, and a reader from before it reads past it.
+       */
+      bot?: string;
+      /**
+       * On a `turn_failed` whose agent said its account has no usage
+       * left; a reader from before it reads past it and shows `detail`.
+       */
+      limit?: DeskLimit;
+    };
+export type DeskMentionKind = ("session" | "project") | "thread";
+export type DeskReplyState = "done" | "stopped";
+/**
+ * How a delegated session's turn ended, as the parent that started it is
+ * told when the session ended it without a word to that parent
+ * (`runtime::child_ends`): done, or stopped and why. A Hide Bot thread's
+ * line (`DeskItem::SessionEnd`) and a pane parent's Hide cell carry it.
+ */
+export type SessionEnd = "done" | "interrupted" | "error" | "limit" | "exited";
+/**
+ * One thing Desk's agent did in a turn besides its words, in the order it
+ * came (mockup v3 section 8), with where in the reply's words it came
+ * (`at`, the bytes of `text` written before it): the screen cuts the words
+ * there and folds the calls between them as a session's thread folds its
+ * own (`conversationTurns` in `web/src/components/conversation/rows.ts`).
+ */
+export type DeskTurnLine =
+  | {
+      kind: "tool";
+      at: number;
+      call: ThreadUpdate;
+    }
+  | {
+      kind: "thought";
+      at: number;
+      text: string;
+    }
+  | {
+      kind: "item";
+      at: number;
+      id: number;
+    };
+/**
+ * The kind of an answer; `other` is one this build has no name for.
+ */
+export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always" | "other";
+export type DeskNotice =
+  | ("login_needed" | "install_failed")
+  | "preparing"
+  | "host_stopped"
+  | "resume_failed"
+  | "profile_login_needed"
+  | "turn_failed"
+  | "attachments_gone"
+  | "command_left_out"
+  | "restart_in_room"
+  | "switch_failed"
+  | "history_gap"
+  | "guest_joined"
+  | "guest_left"
+  | "seats_full"
+  | "bot_refused";
+export type DeskJobLocationKind = "checkout" | "worktree";
+/**
+ * Where a job stands for Desk: in its queue, starting, open, or ended for
+ * Desk by its session's end, a failure, a cancel, the operator's close or
+ * move, or the archive. What its agent does is [`DeskJobActivity`], a
+ * separate fact.
+ */
+export type DeskJobState =
+  ("queued" | "cancelled" | "archived") | "starting" | "open" | "ended" | "failed" | "closed" | "moved_out";
+/**
+ * What a job's agent does, as its session's sidebar row reads it.
+ */
+export type DeskJobActivity = ("working" | "done") | "asking" | "sleeping";
+export type DeskJobReason = "spawn_failed" | "device_disconnected";
+/**
+ * Why a job's start failed, grouped by what the operator can do about it;
+ * the start's own code goes to the diagnostic log.
+ */
+export type DeskJobFailure =
+  | "other"
+  | "device_unavailable"
+  | "agent_not_installed"
+  | "agent_hook_not_ready"
+  | "branch_in_use"
+  | "project_unavailable"
+  | "already_started"
+  | "busy"
+  | "not_started"
+  | "invalid_request";
+/**
+ * Where a mission stands. A cancelled mission is an end that nothing
+ * reopens (D-51); a done one reopens on a further instruction or a change
+ * to one of its pull requests (D-12, D-39).
+ */
+export type MissionStatus = ("planning" | "running" | "done" | "cancelled") | "merge_wait";
+/**
+ * What of an open mission waits on the operator, as every mission chip
+ * marks it (`web/src/missions.ts` `missionTurn`): its decision, else a node
+ * raised to the operator.
+ */
+export type MissionTurn = "decision" | "attention";
+/**
+ * Where a thread was opened (`거르기 › 어디서 연 스레드`): in the room, by
+ * the operator or the bot; by an automation; from outside, anywhere or in
+ * one place as `DeskOutsidePlace` names it (a connection by its id, a
+ * program by its name, the hotkey, a terminal).
+ */
+export type DeskThreadsOpened =
+  | {
+      kind: "room";
+    }
+  | {
+      kind: "automation";
+    }
+  | {
+      kind: "outside";
+    }
+  | {
+      kind: "place";
+      place: DeskThreadSource;
+      id?: string;
+      name?: string;
+    };
+/**
+ * What Desk's agent does with its newest tool call, in the working line's
+ * words.
+ */
+export type DeskStepKind = "sessions" | "files" | "letters" | "starts" | "other";
+export type DeskLocation = "desk" | "worktree" | "checkout";
+/**
+ * What a Hide Bot thread asks the operator (D-29). Read back by the phone's
+ * page of a thread (`tally::phone::bot_thread`), which reads its question in
+ * this one shape.
+ */
+export type DeskThreadAskKind =
+  | {
+      kind: "approval";
+      card: DeskCardKind;
+    }
+  | {
+      kind: "question";
+      line: string;
+    }
+  | {
+      kind: "bot";
+      line: string;
+    }
+  | {
+      kind: "session";
+      name: string;
+      pane_id: string;
+      line: string;
+      /**
+       * What stopped it, while it stands on a screen only a person ends
+       * (`AskSubject::Screen`, the session row's own `ask_subject`),
+       * which the window words in place of `line`, then empty.
+       */
+      subject?: AskSubject;
+      /**
+       * What it waits on, as the session's card says it (a question,
+       * an approval, a block), which a window words after the name
+       * while `line` says nothing (mission-147: a native approval left no
+       * words); none for a letter.
+       */
+      asks?: DeskAskKind;
+    }
+  | {
+      kind: "mission";
+      mission: string;
+      title: string;
+      line?: string;
+    };
+/**
+ * Why a line did not go, drawn under it while the line is paused (B23,
+ * B24).
+ */
+export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused";
+/**
+ * Why `되돌리기` could not bring a cleared line back: the waiting line would
+ * hold too much.
+ */
+export type QueueRefusal = "queue_full" | "queue_files_full";
+/**
+ * Why `hide bot read --wait` stopped waiting (PRD external-connections
+ * D-31, B8, B13, B27, B29): the first four the thread says, the rest the
+ * connection and Hide Bot, and `timeout` after [`DESK_WAIT_MS`].
+ */
+export type DeskWaitEnd =
+  ("bot_deleted" | "disconnected" | "hide_bot_off" | "timeout") | "replied" | "question" | "approval" | "stopped";
 export type ViewNode =
   | {
       area: ViewAreaSnapshot;
@@ -1668,20 +2470,9 @@ export type HeldReason = MissionAttentionReason | MissionHeldCellReason;
  */
 export type MissionHeldCellReason = "warning_stopped" | "warning_review_fails";
 /**
- * Whether a pane's waiting words go at its agent's rests
- * (`input_queue_state`).
+ * Whether a pane's waiting words go at its agent's rests.
  */
 export type InputQueueState = "waiting" | "paused";
-/**
- * Why a line did not go, drawn under it while the line is paused (B23,
- * B24).
- */
-export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused";
-/**
- * Why `되돌리기` could not bring a cleared line back: the waiting line would
- * hold too much.
- */
-export type QueueRefusal = "queue_full" | "queue_files_full";
 /**
  * Where keys sent against a creation request stand: kept until the engine
  * answers, following the pane the engine named, or dropped.
@@ -1882,7 +2673,7 @@ export type MemoryChange = {
   undo_blocked: MemoryUndoBlocked | null;
 } & MemoryChange1;
 /**
- * Why a change cannot be taken back (`memory_undo_blocked`).
+ * Why a change cannot be taken back.
  */
 export type MemoryUndoBlocked = "later_change" | "merged_card_changed" | "merged_card_gone" | "recheck_finished";
 export type MemoryChange1 =
@@ -1960,12 +2751,6 @@ export type MemoryUnavailableSnapshot =
   | {
       reason: "unreadable";
     };
-/**
- * Where a mission stands. A cancelled mission is an end that nothing
- * reopens (D-51); a done one reopens on a further instruction or a change
- * to one of its pull requests (D-12, D-39).
- */
-export type MissionStatus = ("planning" | "running" | "done" | "cancelled") | "merge_wait";
 /**
  * The kinds of node, each finished by its own rule (D-15; PRD node-presets
  * D-01): a code node (`change`) leaves a branch; a general node leaves a
@@ -2790,7 +3575,7 @@ export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" |
 export type SessionSearchKind = "request" | "title" | "flow";
 /**
  * Why a thread's record could not be read, the one line the screen words
- * beside `터미널로` (B27; `session_thread_failure`).
+ * beside `터미널로` (B27).
  */
 export type SessionThreadFailure = "no_record" | "refused";
 /**
@@ -2825,8 +3610,7 @@ export type ThreadPart =
     };
 export type ThreadViewKind = "browser" | "file" | "diff";
 /**
- * What became of the words the thread's input box sent
- * (`session_thread_input_state`).
+ * What became of the words the thread's input box sent.
  */
 export type ThreadInputState = "sending" | "sent" | "queued" | "refused";
 /**
@@ -2835,8 +3619,8 @@ export type ThreadInputState = "sending" | "sent" | "queued" | "refused";
  */
 export type SessionThreadOlder = "idle" | "loading" | "failed";
 /**
- * Whether the pane still runs the session the thread was opened for
- * (`session_thread_pane`). Input goes only to the same session.
+ * Whether the pane still runs the session the thread was opened for. Input
+ * goes only to the same session.
  */
 export type SessionThreadPane = "same" | "changed" | "gone";
 /**
@@ -2916,6 +3700,7 @@ export interface SnapshotTypes {
   Automation?: Automation;
   AutomationAgent?: AutomationAgent;
   AutomationBot?: AutomationBot;
+  AutomationDraftCard?: AutomationDraftCard;
   AutomationFolder?: AutomationFolder;
   AutomationMethod?: AutomationMethod;
   AutomationMissedReason?: AutomationMissedReason;
@@ -2929,6 +3714,7 @@ export interface SnapshotTypes {
   AutomationRecentSpend?: AutomationRecentSpend;
   AutomationRecord?: AutomationRecord;
   AutomationRun?: AutomationRun;
+  AutomationRunMark?: AutomationRunMark;
   AutomationRunResult?: AutomationRunResult;
   AutomationRunState?: AutomationRunState;
   AutomationRunThread?: AutomationRunThread;
@@ -3026,9 +3812,132 @@ export interface SnapshotTypes {
   DescendantCounts?: DescendantCounts;
   DescendantMark?: DescendantMark;
   DescendantMarkKind?: DescendantMarkKind;
+  DeskAgent?: DeskAgent;
+  DeskAgentProfile?: DeskAgentProfile;
+  DeskAgentState?: DeskAgentState;
+  DeskAnswered?: DeskAnswered;
+  DeskApprovalState?: DeskApprovalState;
+  DeskAskAnswer?: DeskAskAnswer;
+  DeskAskKind?: DeskAskKind;
+  DeskAskSession?: DeskAskSession;
+  DeskAttachment?: DeskAttachment;
+  DeskAutomationMention?: DeskAutomationMention;
+  DeskBot?: DeskBot;
+  DeskBotAnimal?: DeskBotAnimal;
+  DeskBotColor?: DeskBotColor;
+  DeskBotFilter?: DeskBotFilter;
+  DeskBotLook?: DeskBotLook;
+  DeskBotMemoryProblem?: DeskBotMemoryProblem;
+  DeskBotPanelTab?: DeskBotPanelTab;
+  DeskBotPart?: DeskBotPart;
+  DeskBotProject?: DeskBotProject;
+  DeskBotSide?: DeskBotSide;
+  DeskBotThreads?: DeskBotThreads;
+  DeskBotUnreachable?: DeskBotUnreachable;
+  DeskCall?: DeskCall;
+  DeskCardKind?: DeskCardKind;
+  DeskCheck?: DeskCheck;
+  DeskCheckKind?: DeskCheckKind;
+  DeskChoice?: DeskChoice;
+  DeskCommand?: DeskCommand;
+  DeskCommands?: DeskCommands;
+  DeskCommandsUnread?: DeskCommandsUnread;
+  DeskCompaction?: DeskCompaction;
+  DeskContextUsage?: DeskContextUsage;
+  DeskDeviceBot?: DeskDeviceBot;
+  DeskGlance?: DeskGlance;
+  DeskGlanceFile?: DeskGlanceFile;
+  DeskGlanceFolds?: DeskGlanceFolds;
+  DeskGlanceTab?: DeskGlanceTab;
+  DeskHotkeyAsk?: DeskHotkeyAsk;
+  DeskItem?: DeskItem;
+  DeskJob?: DeskJob;
+  DeskJobActivity?: DeskJobActivity;
+  DeskJobFailure?: DeskJobFailure;
+  DeskJobLocation?: DeskJobLocation;
+  DeskJobLocationKind?: DeskJobLocationKind;
+  DeskJobPlan?: DeskJobPlan;
+  DeskJobProject?: DeskJobProject;
+  DeskJobReason?: DeskJobReason;
+  DeskJobState?: DeskJobState;
+  DeskJobsSection?: DeskJobsSection;
+  DeskLane?: DeskLane;
+  DeskLimit?: DeskLimit;
+  DeskLive?: DeskLive;
+  DeskLiveTurn?: DeskLiveTurn;
+  DeskLocation?: DeskLocation;
+  DeskLostWork?: DeskLostWork;
+  DeskMention?: DeskMention;
+  DeskMentionKind?: DeskMentionKind;
+  DeskMentionProject?: DeskMentionProject;
+  DeskMentionSession?: DeskMentionSession;
+  DeskMentionThread?: DeskMentionThread;
+  DeskMentions?: DeskMentions;
+  DeskMission?: DeskMission;
+  DeskMissionMention?: DeskMissionMention;
+  DeskMoved?: DeskMoved;
+  DeskNotice?: DeskNotice;
+  DeskOpenedCounts?: DeskOpenedCounts;
+  DeskOpening?: DeskOpening;
+  DeskOption?: DeskOption;
+  DeskOptionKind?: DeskOptionKind;
+  DeskOutput?: DeskOutput;
+  DeskOutputKind?: DeskOutputKind;
+  DeskOutsidePlace?: DeskOutsidePlace;
+  DeskPartThread?: DeskPartThread;
+  DeskParticipantRole?: DeskParticipantRole;
+  DeskPicked?: DeskPicked;
+  DeskProfileRefusal?: DeskProfileRefusal;
+  DeskPullRequest?: DeskPullRequest;
+  DeskReconnecting?: DeskReconnecting;
+  DeskRecord?: DeskRecord;
+  DeskReplyEnd?: DeskReplyEnd;
+  DeskReplyFile?: DeskReplyFile;
+  DeskReplyState?: DeskReplyState;
+  DeskSection?: DeskSection;
   DeskSelection?: DeskSelection;
+  DeskSessionChip?: DeskSessionChip;
+  DeskSettings?: DeskSettings;
+  DeskStartingMessage?: DeskStartingMessage;
+  DeskStepKind?: DeskStepKind;
+  DeskThreadAsk?: DeskThreadAsk;
+  DeskThreadAskKind?: DeskThreadAskKind;
+  DeskThreadAskMenu?: DeskThreadAskMenu;
+  DeskThreadAskedIn?: DeskThreadAskedIn;
+  DeskThreadBlocked?: DeskThreadBlocked;
+  DeskThreadCancelled?: DeskThreadCancelled;
+  DeskThreadChildSession?: DeskThreadChildSession;
+  DeskThreadChildWork?: DeskThreadChildWork;
+  DeskThreadCounts?: DeskThreadCounts;
+  DeskThreadEnding?: DeskThreadEnding;
+  DeskThreadEndingSession?: DeskThreadEndingSession;
+  DeskThreadHead?: DeskThreadHead;
+  DeskThreadHit?: DeskThreadHit;
+  DeskThreadListPage?: DeskThreadListPage;
+  DeskThreadMade?: DeskThreadMade;
+  DeskThreadOpenedBy?: DeskThreadOpenedBy;
+  DeskThreadOpener?: DeskThreadOpener;
+  DeskThreadOrigin?: DeskThreadOrigin;
+  DeskThreadOutput?: DeskThreadOutput;
+  DeskThreadPage?: DeskThreadPage;
+  DeskThreadParticipant?: DeskThreadParticipant;
+  DeskThreadPreview?: DeskThreadPreview;
+  DeskThreadProject?: DeskThreadProject;
+  DeskThreadPull?: DeskThreadPull;
+  DeskThreadRow?: DeskThreadRow;
+  DeskThreadSource?: DeskThreadSource;
+  DeskThreadSpawned?: DeskThreadSpawned;
+  DeskThreadSpot?: DeskThreadSpot;
   DeskThreadState?: DeskThreadState;
+  DeskThreadStopped?: DeskThreadStopped;
+  DeskThreadTalk?: DeskThreadTalk;
+  DeskThreadsOpened?: DeskThreadsOpened;
+  DeskThreadsPage?: DeskThreadsPage;
+  DeskThreadsSection?: DeskThreadsSection;
+  DeskTurnLine?: DeskTurnLine;
   DeskViewSnapshot?: DeskViewSnapshot;
+  DeskWaitEnd?: DeskWaitEnd;
+  DeskWaitingMessage?: DeskWaitingMessage;
   DetailItem?: DetailItem;
   Device?: Device;
   DeviceCatalog?: DeviceCatalog;
@@ -3290,6 +4199,7 @@ export interface SnapshotTypes {
   MissionStatus?: MissionStatus;
   MissionStopCause?: MissionStopCause;
   MissionStrength?: MissionStrength;
+  MissionTurn?: MissionTurn;
   MissionTurnAsk?: MissionTurnAsk;
   MissionVerdict?: MissionVerdict;
   MissionWaitOutcome?: MissionWaitOutcome;
@@ -3514,9 +4424,11 @@ export interface SnapshotTypes {
   SearchTone?: SearchTone;
   ServerDiscovery?: ServerDiscovery;
   ServerEndpointSnapshot?: ServerEndpointSnapshot;
+  SessionCardsSection?: SessionCardsSection;
   SessionCheckoutFolds?: SessionCheckoutFolds;
   SessionDraft?: SessionDraft;
   SessionDrafts?: SessionDrafts;
+  SessionEnd?: SessionEnd;
   SessionFormat?: SessionFormat;
   SessionGroup?: SessionGroup;
   SessionPrChip?: SessionPrChip;
@@ -6770,6 +7682,35 @@ export interface Report {
   due_unix_ms?: number;
 }
 /**
+ * A bot automation's draft its bot put on a reply (round-3 카드, `hide
+ * automation draft`): every line of the card, `schedule` none while
+ * 언제 is the blank the operator fills. The book holds nothing of it until
+ * the operator registers it, with one `add` naming it (`Draft::card`).
+ */
+export interface AutomationDraftCard {
+  name: string;
+  task: string;
+  /**
+   * The bot the automation writes to and what its posts take.
+   */
+  bot: AutomationBot;
+  schedule?: AutomationSchedule;
+  notify?: AutomationNotify;
+  until?: AutomationUntil;
+  method?: AutomationMethod;
+}
+/**
+ * A run's mark on its message in the automation's thread (round-3): the
+ * run, and how it ended as its agent reported it; none of `outcome` once
+ * a reply follows the message is a run that ended without reporting, which
+ * counts as found (decision 11). What the thread folds a quiet run by.
+ */
+export interface AutomationRunMark {
+  number: number;
+  outcome?: AutomationOutcome;
+  note?: string;
+}
+/**
  * The `automations` snapshot section (PRD automations D-02, D-20): every
  * automation as the table, the detail and the phone draw it, its records
  * newest first, and what the form starts from. Its own revisioned section.
@@ -8543,6 +9484,2368 @@ export interface DeliveryWatch {
   last_activity_at_unix_ms: number;
 }
 /**
+ * One agent of Desk's bar: an agent switched on in Hide's catalog that Desk
+ * speaks ACP with (D-79), or the selected one after it was switched off.
+ */
+export interface DeskAgent {
+  id: string;
+  /**
+   * The catalog's name for it (`Claude Code`, `omp`), or the name its
+   * definition file gives an agent that file adds.
+   */
+  label: string;
+  /**
+   * Whether Desk can start it: its adapter and its own CLI.
+   */
+  state: DeskAgentState;
+  /**
+   * What the state names: the Node version found, the install's last
+   * line, the CLI that is missing.
+   */
+  detail: string | null;
+  /**
+   * Whether the operator is signed in to the agent's own CLI, as Settings
+   * reads it (Hide AI's read of that agent on this machine, D-81): `None`
+   * until the read answered, or where it cannot tell. It never follows
+   * the adapter.
+   */
+  signed_in: boolean | null;
+  /**
+   * The command that signs the agent in, shown with a `login_needed`
+   * notice.
+   */
+  login_command: string;
+  /**
+   * The models and efforts the agent's last session offered; empty until
+   * one has opened.
+   */
+  models: DeskChoice[];
+  efforts: DeskChoice[];
+  /**
+   * The agent's profiles on this machine besides its built-in one, in
+   * the machine's order, each with why a bot cannot take it (mission-132);
+   * absent until the machine's first list is read, which is not a list of
+   * none.
+   */
+  profiles?: DeskAgentProfile[];
+}
+export interface DeskChoice {
+  id: string;
+  label: string;
+  /**
+   * The model a session started with this one records where that is not
+   * the id (Claude Code's `opus` runs as `claude-opus-5-5`), as the
+   * agent's model list on this machine says (`model_runs`), so a bar
+   * finds the entry a thread's records name; added as the section is
+   * composed and never kept, as a session offers none.
+   */
+  runs?: string;
+}
+/**
+ * One profile of an agent as a bot's box lists it (mission-132): what the
+ * start panel's agent menu lists for a pane, with why a bot's session
+ * cannot open in it now.
+ */
+export interface DeskAgentProfile {
+  id: string;
+  name: string;
+  /**
+   * Why it cannot be picked for a bot now; none when it can.
+   */
+  refused: DeskProfileRefusal | null;
+  /**
+   * A message in it waits for its sign-in (`Runtime::desk_login_blocked`):
+   * its list says signed out, or the agent itself refused one for it, which
+   * leaves the profile pickable.
+   */
+  login_blocked?: boolean;
+}
+/**
+ * The answer to a bot's ask (B18, B46): the operator's, or a connection's
+ * that replied first (PRD external-connections B12).
+ */
+export interface DeskAskAnswer {
+  /**
+   * The choice pressed, by its place; none for words of their own.
+   */
+  choice: number | null;
+  text: string;
+  at_ms: number;
+  /**
+   * The reply that carries the answer to the agent, by its id while it
+   * waits (`DeskQueuedMessage::id`), so its turn names the question.
+   */
+  message: number;
+  /**
+   * Who answered (D-29), which the card's answered line names.
+   */
+  author?: DeskThreadOpener;
+}
+/**
+ * The session a bot's ask is about (PRD Hide Bot 2 B18: `세션으로 가기`).
+ */
+export interface DeskAskSession {
+  /**
+   * The session's registration, none while it is still starting.
+   */
+  agent_id: string | null;
+  pane_id: string;
+  name: string;
+}
+/**
+ * A file the operator dropped, pasted or picked into Desk's composer
+ * (PRD desk-2-ui B41): its name and size as the composer showed them, and
+ * the path the window's hided staged it at, which the agent was given.
+ */
+export interface DeskAttachment {
+  name: string;
+  bytes: number;
+  path: string;
+}
+/**
+ * An automation a reply names (PRD bot-automation B7): its id, and the name
+ * the reply wrote, shown while the app holds no automation of that id.
+ */
+export interface DeskAutomationMention {
+  id: string;
+  name: string;
+}
+/**
+ * One bot as Settings, the sidebar's tiles, the room's head and the `@`
+ * menu show it (PRD Hide Bot 2 B4-B9, B28, B29).
+ */
+export interface DeskBot {
+  id: string;
+  name: string;
+  /**
+   * The default bot, Hide: renamed but never deleted (D-16).
+   */
+  default: boolean;
+  /**
+   * Its face: the animal and colour picked, else read from its name, so
+   * every screen draws the same one (D-19, B6); none for the default
+   * bot, which wears Hide's icon.
+   */
+  look: DeskBotLook | null;
+  /**
+   * Whether the operator picked `look` rather than its name giving it.
+   */
+  look_picked: boolean;
+  /**
+   * The picture the operator gave it, read back as a sent file by its
+   * name (`file_bytes` with `sent`); it is drawn over `look`.
+   */
+  photo: DeskAttachment | null;
+  /**
+   * The agent, model and effort a new post takes unless its box picks
+   * another for that post (D-10, B8).
+   */
+  agent: string | null;
+  model: string | null;
+  effort: string | null;
+  /**
+   * The agent's profile by id; none for its built-in one (mission-132).
+   */
+  profile: string | null;
+  /**
+   * What its room's box has picked for the next post; it goes back to
+   * the four above once a post took it.
+   */
+  selection: DeskSelection;
+  /**
+   * Where a session of a post that names no project starts (D-15, B9).
+   */
+  project: DeskBotProject | null;
+  /**
+   * Words every new thread of it is told (B26), shown as its 역할
+   * (PRD bot-to-bot-talk 3).
+   */
+  words: string;
+  /**
+   * The first sentence of `words`, what another bot and the `@` menu
+   * read of its role (PRD bot-to-bot-talk 3); none for empty words.
+   */
+  role: string | null;
+  /**
+   * How it answers, in the operator's own words (`답변 스타일`), added to
+   * the default (`contracts/bot-answer-style.json`); empty for the default
+   * alone.
+   */
+  answer_style: string;
+  /**
+   * How many times bots may call each other in a talk that starts in
+   * its room, 0 to 20 (PRD bot-to-bot-talk 3, 봇 설정): 0 turns bots
+   * calling bots off there, a person's `@` still going.
+   */
+  talk_limit: number;
+  /**
+   * Its Memory switch (B25).
+   */
+  memory: boolean;
+  /**
+   * Why its Memory is not kept while the switch is on; none when it is,
+   * or the switch is off.
+   */
+  memory_problem: DeskBotMemoryProblem | null;
+  /**
+   * Its threads, and its sessions still running, a mission's Conductor
+   * and workers among them, which a delete names (B28).
+   */
+  threads: number;
+  running: number;
+}
+/**
+ * A bot's drawn face (D-19): one of seven animals wearing Hide's green
+ * eye mask, on one of seven tile colours.
+ */
+export interface DeskBotLook {
+  animal: DeskBotAnimal;
+  color: DeskBotColor;
+}
+/**
+ * A bot's default project as its settings show it: gone once no
+ * registered Project has its id (B9).
+ */
+export interface DeskBotProject {
+  id: string;
+  name: string;
+  gone: boolean;
+}
+/**
+ * One part of a bot room's 개요: a project, or no project for the threads
+ * that worked in none, with how many of the bot's threads worked there and
+ * the newest of them.
+ */
+export interface DeskBotPart {
+  /**
+   * None for `프로젝트 없음`.
+   */
+  project: DeskThreadProject | null;
+  /**
+   * The project is the bot's start folder (`시작 폴더`).
+   */
+  start: boolean;
+  /**
+   * Every thread `listed` counts that worked there.
+   */
+  threads: number;
+  /**
+   * The newest of them by when each last moved, newest first, at most
+   * [`DESK_PART_THREADS`]: `threads` past its length were cut, which the
+   * part's `스레드 n` says and its press lists in the room.
+   */
+  recent: DeskPartThread[];
+}
+/**
+ * A project a thread worked in as every screen names it: the catalog's id,
+ * which the room's filter keeps, the catalog's name while Hide lists it,
+ * else the name it was recorded under, and `gone` while it is one of this
+ * machine's the catalog no longer lists (`GoneProjects`, the one judge; a
+ * device's never is), which a screen draws dimmed.
+ */
+export interface DeskThreadProject {
+  id: string;
+  label: string;
+  gone: boolean;
+}
+/**
+ * A thread in a part of 개요 as its row there draws it.
+ */
+export interface DeskPartThread {
+  number: number;
+  title: string;
+  replies: number;
+  last_at_unix_ms: number;
+}
+/**
+ * One bot room's right side (`desk.lane.bot_sides`), as the window's room
+ * last showed it (`desk_front`): a thread (its replies tab, or the tab of
+ * `session`), a session beside the room (with `from`, a quick view out of
+ * that thread), or with neither, 개요; and the tab its panel stood on.
+ */
+export interface DeskBotSide {
+  thread?: number;
+  /**
+   * The pane of the session open there; a connected device's pane id
+   * spells the device (`DESK_MACHINE_FIELDS`). A session whose pane closed
+   * stays: the panel draws it from its record (이어서 하기), asleep, or in
+   * the pane it resumed in.
+   */
+  session?: string;
+  from?: number;
+  /**
+   * The panel's tab where `thread` alone does not say it (mission-168):
+   * 파일, 자동화, or 스레드 on its list. Written only when it is not 개요,
+   * so an older Hide reads the side as before, and read leniently, a tab
+   * this Hide does not know coming back as 개요.
+   */
+  tab?: DeskBotPanelTab;
+  /**
+   * The panel is folded (`▯`), so the room's chat takes the room's width
+   * until something opens in the panel.
+   */
+  glance_folded?: boolean;
+  /**
+   * `확인할 것` over the room's main box is folded to its head line.
+   */
+  checks_folded?: boolean;
+}
+/**
+ * One bot's threads, over all of them, not only the rows the section
+ * carries.
+ */
+export interface DeskBotThreads {
+  bot: string;
+  /**
+   * The lasting conversation's number, even before it has a row.
+   */
+  desk: number;
+  /**
+   * Absent on an older host, null until the first message.
+   */
+  conversation: DeskThreadRow | null;
+  /**
+   * The latest row revision of this bot, including rows left out of a frame.
+   */
+  rows_rev: number;
+  /**
+   * 읽을 것 holds a thread of it (`reads`), one from outside included
+   * (B2).
+   */
+  unread: boolean;
+  /**
+   * A thread of it stands in Needs You (B2's orange dot).
+   */
+  turn: boolean;
+  /**
+   * What waits on the operator over its main box, the oldest first.
+   */
+  checks?: DeskCheck[];
+  /**
+   * Its threads in 내 차례, 읽을 것 and 작업 중, from the section's lists.
+   * One written from outside counts in 내 차례 alone: its place is 외부
+   * 대화 (bot contract B17).
+   */
+  counts: DeskThreadCounts;
+  /**
+   * Its threads older than the section's rows, which `list` with its
+   * `bot` reads (B7).
+   */
+  more: boolean;
+  /**
+   * Its room's 개요, one part per project (operator 2026-12-04, drawing
+   * `overview-by-project`), composed from every thread of the bot, not
+   * only the rows the section carries: its start folder first, even with
+   * no thread, then the projects its threads worked in by how many, then
+   * by name, the project its room is filtered to among them even with
+   * none, at most [`DESK_BOT_PARTS`] of them; then the threads that worked
+   * in no project, while there is one. Every thread the 스레드 tab lists
+   * counts: talk from outside and the hotkey's conversations too.
+   */
+  parts: DeskBotPart[];
+  /**
+   * Projects left out past [`DESK_BOT_PARTS`], the fewest threads'
+   * first; the start folder and the filtered project never are. Absent
+   * while none is.
+   */
+  parts_more?: number;
+  /**
+   * How many threads `모든 스레드` lists: every one started in Hide, so
+   * neither its lasting conversations nor what was written from outside.
+   */
+  listed: number;
+  /**
+   * Its threads by where each was opened, as the 스레드 tab's `거르기`
+   * counts them (mission-168 T1), every project's.
+   */
+  opened: DeskOpenedCounts;
+  /**
+   * Where talk from outside came from, its hotkey first, then the one
+   * that moved last first (`외부 대화`, bot contract B17), at most
+   * [`DESK_OUTSIDE_PLACES`].
+   */
+  outside: DeskOutsidePlace[];
+  /**
+   * Places left out past [`DESK_OUTSIDE_PLACES`], the quietest first and
+   * never a connection that stands; their threads are still read by
+   * `threads`, each naming where it came from.
+   * Absent while none is.
+   */
+  outside_more?: number;
+  /**
+   * A thread written from outside has an answer no window has read,
+   * which 개요's 외부 대화 line says, since it counts nowhere else there.
+   */
+  outside_unread: boolean;
+}
+/**
+ * One thread as the center list and every reader of it shows it (D-16).
+ */
+export interface DeskThreadRow {
+  number: number;
+  /**
+   * The bot whose room it is in (PRD Hide Bot 2 D-06).
+   */
+  bot: string;
+  opener: DeskThreadOpener;
+  /**
+   * The place its bot's source conversation comes from (mission-156):
+   * such a row is not in the center list's rows but in the section's
+   * `sources`; absent for an ordinary thread and from a core before it.
+   */
+  source?: DeskThreadSource;
+  origin?: DeskThreadOrigin;
+  at_unix_ms: number;
+  last_at_unix_ms: number;
+  /**
+   * When the operator last wrote in it themselves
+   * (`ThreadLine::operator_at`): ⌘K's 이어서 lists by it. Absent when
+   * they never did, and from a core before it.
+   */
+  operator_at_unix_ms?: number;
+  /**
+   * When Hide Bot sent the reply used for this row's preview.
+   */
+  last_reply_at_unix_ms?: number;
+  /**
+   * The agent it runs to its end; none only for the thread moved from an
+   * earlier Desk that named none, until its first reply.
+   */
+  agent: string | null;
+  /**
+   * Hide AI's short title of the thread, the goal of its conversation
+   * as a session's title is, renamed when its flow changes (PRD
+   * bot-thread-analysis D-05, B1); its first post's first line, at most
+   * 120 characters, with no line break or control character
+   * (`thread_title`), before Hide AI named it, while Hide AI is off, and
+   * for an automation's thread, which its name and day title (D-13, B3).
+   */
+  title: string;
+  /**
+   * Its first post, cut at 400 bytes; chips read as their names. The
+   * title's hover shows it and the searches match it (D-06, B2, B4).
+   */
+  text: string;
+  text_cut: boolean;
+  /**
+   * Hide AI's line for the turn its bot runs now, its turn start's as a
+   * session's working line is (D-07, B6); absent before that line came,
+   * once the turn ended, and with Hide AI off.
+   */
+  working_line?: string;
+  /**
+   * The files its first post carried.
+   */
+  files: number;
+  /**
+   * The first of them, at most three, which the row draws (D-31); the
+   * rest are counted from `files`.
+   */
+  attachments: DeskAttachment[];
+  preview: DeskThreadPreview | null;
+  /**
+   * Hide AI's one line about the reply `preview` shows (D-30); none
+   * before its read lands, with Hide AI off or failing, and for a reply
+   * with no words.
+   */
+  summary: string | null;
+  /**
+   * The operator's messages after the first and Hide Bot's replies.
+   */
+  replies: number;
+  /**
+   * The projects the thread worked in, the core's record, each once, in
+   * the order it recorded them (operator decision 2026-12-04): its bot's
+   * start folder at the start, the projects its sessions started in and
+   * those whose files and pages its bot opened, at most
+   * `MAX_THREAD_PROJECTS`; the row names those other than its bot's start
+   * folder (drawing ⑫), and the room's filter reads them; none from a
+   * core before them.
+   */
+  projects: DeskThreadProject[];
+  /**
+   * `projects` is not every project the thread worked in: its record lost
+   * one at its cap (`MAX_THREAD_PROJECTS`, review round 1 O1). No screen
+   * shows it, as the operator cannot act on it; absent while whole.
+   */
+  projects_cut?: boolean;
+  /**
+   * The sessions it started, the cancelled left out.
+   */
+  sessions: number;
+  /**
+   * Its sessions that still run (a mission's Conductor one of them
+   * became, and its workers, among them), which keep running as the
+   * operator's own when the thread is deleted; none from a core before it.
+   */
+  running: number;
+  /**
+   * What `스레드 지우기…` offers to end with it and what it leaves
+   * (with-hide/hide#3784), while any of its sessions runs; none
+   * otherwise and from a core before it.
+   */
+  ending?: DeskThreadEnding;
+  subagents?: number;
+  subagent_rows?: SubagentRow[];
+  background?: number;
+  background_rows?: SubagentRow[];
+  state: DeskThreadState;
+  /**
+   * Its seat runs a turn, a card it waits on and its opening included:
+   * it is in `desk_live`, which a phone is not sent and whose box draws
+   * ■ by this. Absent otherwise and from a core before it.
+   */
+  answering?: boolean;
+  /**
+   * Its place in the seat line, from 1, while `waiting`.
+   */
+  wait: number | null;
+  /**
+   * Since when it waits for a seat, while `waiting` and before a turn
+   * starts: the time the room's reply bar counts its working line from,
+   * as the thread's own conversation does (mission-132; a running turn's
+   * `desk_live` gives its own). None otherwise and from a core before it.
+   */
+  waiting_since_unix_ms: number | null;
+  /**
+   * Hide Bot replied since the operator last read its replies.
+   */
+  unread: boolean;
+  /**
+   * Its state as the sidebar's status mark draws a task row's (D-30), read
+   * as a session whose parent is its bot: `turn` while it asks, `going`
+   * while its bot thinks, `waiting` while it waits for its bot to take a
+   * message or a session it started works, `done` (green) or `unread` at
+   * rest with a reply not read, as a session's finished turn to read,
+   * `quiet` otherwise (stopped is a word on its last line); it is the
+   * thread's one dot (operator decision 2026-12-06).
+   */
+  mark: RowMark;
+  /**
+   * A `turn` drawn hollow: the ask has left Needs You because the operator
+   * read it (its bot's question, or a reply or a session's ask Hide AI
+   * read as one), as a session's question does. A card that waits, a
+   * session's call and a mission's question stay filled, read or not,
+   * until answered, or for a session's call folded.
+   */
+  mark_read: boolean;
+  blocked: DeskThreadBlocked | null;
+  /**
+   * The usage limit its last turn stopped at, until it goes on; absent
+   * otherwise and from a core before it.
+   */
+  limit?: DeskLimit;
+  /**
+   * What the sessions it started made, which its head draws as
+   * `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`); absent while
+   * they made nothing and from a core before it.
+   */
+  made?: DeskThreadMade;
+  /**
+   * The missions its line records that ask the operator now, the one
+   * that asked first first, none the operator put away
+   * (with-hide/hide#3802): the one choice its 내 차례 line, its card over
+   * the box and the missions' own lines all read, whatever `made` cuts.
+   */
+  asking_missions?: string[];
+  /**
+   * Every mission its line records, oldest first, at most
+   * `MAX_THREAD_MISSIONS` (with-hide/hide#3802): each finished one
+   * leaves its completion card in the thread, which the head's chips,
+   * cut to the open and the newest, would lose.
+   */
+  missions?: string[];
+  /**
+   * The missions its row stands for on the operator's lists, each worn
+   * as its chip (operator decision 2026-12-11, mission-147): those still
+   * open as `child_work` orders them, then those that closed since a
+   * window last showed the thread, oldest first, which make it a line to
+   * read. The one list every screen's thread row draws.
+   */
+  row_missions?: string[];
+  /**
+   * When it last moved, or a session of a mission it stands for did
+   * (mission-147): the time its row at work shows, the Conductor's own row
+   * having said how long since that session moved. `last_at_unix_ms` while
+   * it stands for no mission.
+   */
+  moved_at_unix_ms: number;
+  /**
+   * When the newest of the missions it has to read the end of closed
+   * (`ended_missions`, mission-147), the time its line to read stands by
+   * when later than its last reply; absent while none.
+   */
+  ended_at_unix_ms?: number;
+  /**
+   * What its missions and the sessions it started do now while any of
+   * them works or waits on the operator, which its reply bar's lines
+   * under it show whatever its bot does (operator decision 2026-12-10,
+   * child-working-9 B); absent while none does and from a core before it.
+   */
+  child_work?: DeskThreadChildWork;
+  /**
+   * The bot that leads it when it is not its room's bot (PRD
+   * bot-to-bot-talk 3): its replies wear that bot's face, and a message
+   * with no `@` goes to it. Absent when the room's bot leads, and from a
+   * core before it.
+   */
+  lead?: string;
+  /**
+   * The bots taking part in it, its lead first, while more than its
+   * room's own bot alone does: at most two (PRD 3). Absent otherwise.
+   */
+  participants?: DeskThreadParticipant[];
+  /**
+   * Its talk between bots and the count it used (`주고받기 n / N`,
+   * `받으면 끝`, PRD 3, 4); absent while bots never called each other in
+   * it, and from a core before it.
+   */
+  talk?: DeskThreadTalk;
+  /**
+   * The bots of other devices that take or took part in it (PRD
+   * bot-other-device), each by the id its lead, participants, replies,
+   * calls and cards name it by: its name, face and device, and why it
+   * cannot be reached now. Kept once it left, so what it wrote stays its
+   * own. Absent while there are none and from a core before them.
+   */
+  device_bots?: DeskDeviceBot[];
+  /**
+   * The device whose connection it waits for (화면 4): a bot of that
+   * device has work, an answer or a card of this thread under way there
+   * while the two are not connected. It goes on by itself, and a card of
+   * that device takes no answer meanwhile. Absent otherwise.
+   */
+  reconnecting?: DeskReconnecting;
+  /**
+   * Moves on every change of the thread, so a window holding it reads it
+   * again.
+   */
+  rev: number;
+}
+/**
+ * The item id survives paging and archival. The opener and the place
+ * work was requested are independent of the author of that item.
+ */
+export interface DeskThreadOrigin {
+  conversation: number;
+  item: number;
+  opened_by: DeskThreadOpenedBy;
+  asked_in: DeskThreadAskedIn;
+}
+/**
+ * What deleting a thread can end with it (with-hide/hide#3784): the
+ * sessions the thread started itself, which `세션도 끝내기` ends as `hide
+ * agent end` would. Its mission can be taken over by another session.
+ * What a listed session delegated follows `hide agent end`'s rule and runs
+ * on.
+ */
+export interface DeskThreadEnding {
+  sessions: DeskThreadEndingSession[];
+}
+/**
+ * A session `세션도 끝내기` ends, as its sidebar row shows it.
+ */
+export interface DeskThreadEndingSession {
+  pane_id: string;
+  title: string;
+  mark: RowMark;
+  project: string;
+  /**
+   * Its work goes on now, which ending it stops: its own turn, what it
+   * started, or a background task or checks it waits on
+   * (`has_work_in_progress`, `progressing`).
+   */
+  working: boolean;
+}
+/**
+ * The usage limit a turn ran into, as far as its agent says it.
+ */
+export interface DeskLimit {
+  /**
+   * The agent whose account it is.
+   */
+  agent: string;
+  opens_at_unix_ms?: number;
+  /**
+   * It opens bit by bit over a rolling window this long.
+   */
+  rolling_hours?: number;
+  /**
+   * The agent's own line of it, where nothing Hide could read says when it
+   * opens.
+   */
+  said?: string;
+  /**
+   * The thread runs on its automation's bot's own agent, so no other can
+   * go on in it; a retry is all it offers.
+   */
+  fixed?: boolean;
+}
+/**
+ * What the sessions a Hide Bot thread started made (PRD Hide Bot 2 D-43,
+ * B47; mission-135), decided once in the core and read by the desktop's
+ * thread head and the phone's alike: the Views each session opened and the
+ * ones the thread's bot opened in it, each file or page once, not a pull
+ * request; the missions they lead, each once; and their pull requests with
+ * their descendants', each once, with the pane of the session whose list
+ * holds it. Each list has what the operator would still act on first
+ * (`made.rs`, `Gather::done`).
+ */
+export interface DeskThreadMade {
+  outputs?: DeskThreadOutput[];
+  /**
+   * Older Views were left out of `outputs`.
+   */
+  more?: boolean;
+  /**
+   * The missions, by id.
+   */
+  missions?: string[];
+  pulls?: DeskThreadPull[];
+  /**
+   * Missions or pull requests past their cap were left out; no screen
+   * shows it, as the operator cannot act on it.
+   */
+  cut?: boolean;
+}
+/**
+ * One View a thread's sessions or its bot opened, with the project of the
+ * session that opened it, which a press opens it in; none for the bot's.
+ */
+export interface DeskThreadOutput {
+  id: string;
+  kind: DeskOutputKind;
+  label: string;
+  thumb: string | null;
+  seen: boolean;
+  /**
+   * A pull request's one state, the PR mark's (`PrState::of`), so it
+   * reads the same on a card, in a thread and in 결과물.
+   */
+  pr_state: PrState | null;
+  /**
+   * Where a View's file is read from, so the lane's 보기 column shows it
+   * with the file viewers without opening a View of its own (B31): the
+   * device and the checkout whose View list holds it, and the file. A
+   * page and a pull request carry their address instead.
+   */
+  device_id: string | null;
+  checkout: string | null;
+  path: string | null;
+  url: string | null;
+  project: string | null;
+}
+/**
+ * One pull request a thread's sessions made, with the pane of the session
+ * whose list holds it, which a press opens it as.
+ */
+export interface DeskThreadPull {
+  url: string;
+  number: number;
+  title: string;
+  state: PrState;
+  /**
+   * The session the list is of holds or made it itself, not only a
+   * descendant: the 프로젝트 tree's child rows draw these alone.
+   */
+  own: boolean;
+  /**
+   * Who holds or made it, by name, the session itself among them.
+   */
+  holders: string[];
+  /**
+   * GitHub could not be read again, or its list no longer holds it:
+   * `state` is the one last read, at `last_read_at_unix_ms`.
+   */
+  stale: boolean;
+  /**
+   * When a stale state was read; none while the read is fresh.
+   */
+  last_read_at_unix_ms: number | null;
+  /**
+   * The pull request as its host's unit names it, which the screen
+   * compares and opens it by; `None` for an address no registered host
+   * reads.
+   */
+  reference: ChangeRequestRef | null;
+  pane: string;
+}
+/**
+ * What a thread's missions and the sessions it started do now
+ * ([`DeskThreadRow::child_work`]), read by the same pass that reads its
+ * state (`SpawnedFacts`), so its lines and its dot never disagree.
+ */
+export interface DeskThreadChildWork {
+  /**
+   * The missions its line records that are still open (planning, running
+   * or waiting on a merge), those that ask the operator first, the one
+   * that asked first first, then the newest; the screen draws each from
+   * the mission's own record.
+   */
+  missions?: string[];
+  /**
+   * The sessions it started that conduct none of those missions and
+   * work, newest started first, after the one its 내 차례 line calls the
+   * operator about, which stands first with what it asks; a session that
+   * asks only its bot, which takes it up, is not listed, so this line
+   * and the row's dot never disagree on whose turn it is (operator,
+   * 2026-12-10). At most `MAX_SPAWNED`, a thread's own cap.
+   */
+  sessions?: DeskThreadChildSession[];
+}
+/**
+ * One session a thread started that works or that its thread calls the
+ * operator about, as its card names it: what a press opens (`pane_id`, none
+ * while it waits in Desk's queue or starts), its name and agent, and what
+ * it waits for.
+ */
+export interface DeskThreadChildSession {
+  /**
+   * Its card's id, the spawn's intent.
+   */
+  job: string;
+  pane_id: string | null;
+  title: string;
+  agent_kind: string;
+  /**
+   * Its sidebar row's mark, as every list draws the session; none while
+   * it has no row (waiting in Desk's queue, starting).
+   */
+  mark: RowMark | null;
+  /**
+   * What it asks the operator, while its thread's 내 차례 line calls the
+   * operator about it; none while it works.
+   */
+  ask?: DeskAskKind;
+  /**
+   * When its thread started it.
+   */
+  started_at_unix_ms: number;
+}
+/**
+ * A bot taking part in a thread (PRD bot-to-bot-talk 3, 4).
+ */
+export interface DeskThreadParticipant {
+  bot: string;
+  role: DeskParticipantRole;
+  /**
+   * What it does there now, its own seat's state; the thread's `state`
+   * is the two together.
+   */
+  state: DeskThreadState;
+}
+/**
+ * A thread's talk between bots as every screen draws it (PRD 3, 4).
+ */
+export interface DeskThreadTalk {
+  /**
+   * The calls it made, `주고받기 used / total`.
+   */
+  used: number;
+  total: number;
+  /**
+   * What ends it, as its first call said (`받으면 끝`).
+   */
+  expect?: string;
+  /**
+   * The bot that made its first call, which writes the question when its
+   * count runs out (`<starter>의 질문`).
+   */
+  starter?: string;
+  /**
+   * The message of the call the count stopped (`주고받기를 다 써서
+   * 멈춤`), which `more` sends.
+   */
+  held?: number;
+  /**
+   * Its count is used up with no conclusion: only a question to the
+   * person is left.
+   */
+  out?: boolean;
+  /**
+   * `3번 더` stands on its question, with a call held or none: a press
+   * (`talk_more`) adds three calls and sends the call the count stopped,
+   * or, with none held, wakes the bot that asked to call again.
+   */
+  more?: boolean;
+  /**
+   * The reply that concluded it, a turn that called nobody, which went
+   * back to the bot that called (`결론`).
+   */
+  ended?: number;
+}
+/**
+ * A bot of another device, as the `@` menu lists it and as a thread it
+ * takes part in names it (PRD bot-other-device): never its instructions,
+ * its Memory or its projects.
+ */
+export interface DeskDeviceBot {
+  /**
+   * `core:<device id>:bot:<its id there>`: what `lead`, `participants`,
+   * a reply's `bot`, a call's `to`, an ask's `asker` and a send's `to`
+   * name it by.
+   */
+  id: string;
+  device_id: string;
+  /**
+   * The device's name, drawn beside the bot's.
+   */
+  device: string;
+  name: string;
+  /**
+   * Its face; none for that device's default bot, which wears Hide's
+   * icon, and for one this build cannot draw.
+   */
+  look?: DeskBotLook;
+  /**
+   * The first sentence of its words, in the menu's list alone.
+   */
+  role?: string;
+  /**
+   * Why no message reaches it now; absent while one does.
+   */
+  unreachable?: DeskBotUnreachable;
+}
+/**
+ * The device a thread waits for ([`DeskThreadRow::reconnecting`]).
+ */
+export interface DeskReconnecting {
+  device_id: string;
+  device: string;
+}
+/**
+ * One thing that waits on the operator over a bot's main box (`확인할 것`),
+ * its main conversation's own or one of its threads': read or not, it
+ * stands until it is answered or put away. The core decides what is on the
+ * list and in what order (`Runtime::desk_checks`), and every screen draws it.
+ */
+export interface DeskCheck {
+  /**
+   * Its own name. A thread's is `desk:<thread>:<item>`, the name the
+   * thread's own `확인할 것` lists it by and `desk_ask_fold` takes.
+   */
+  id: string;
+  /**
+   * Where its answer goes: the thread that asks, a guest's own seat for a
+   * guest's card. None for an automation stopped before it had a thread.
+   */
+  thread?: number;
+  /**
+   * The thread it stands in when `thread` is a guest's seat.
+   */
+  in_thread?: number;
+  /**
+   * The thread's title as its row shows it, the automation's name for a
+   * stopped automation.
+   */
+  title: string;
+  since_unix_ms: number;
+  what: DeskCheckKind;
+  /**
+   * `×` puts it away (`desk_ask_fold`); a card, a mission's question and
+   * Hide's own question for the screen stand until answered.
+   */
+  folds: boolean;
+  /**
+   * An automation wakes the thread, so its name wears the bolt.
+   */
+  automation?: boolean;
+  /**
+   * The bot that asks when it is not the room's own
+   * ([`DeskThreadAsk::asker`]).
+   */
+  asker?: string;
+  /**
+   * `asker` when it is a bot of another device, with why no answer
+   * reaches it now ([`DeskThreadAsk::device_bot`]).
+   */
+  device_bot?: DeskDeviceBot;
+  /**
+   * Hide asks about work that went when its device stopped
+   * ([`DeskThreadAsk::lost`]).
+   */
+  lost?: DeskLostWork;
+}
+/**
+ * The work of a bot of another device that went when its device stopped
+ * (PRD bot-other-device, 화면 5): on the question Hide asks about it.
+ */
+export interface DeskLostWork {
+  /**
+   * When this machine heard of it.
+   */
+  at_unix_ms: number;
+}
+/**
+ * How many threads stand in each of the groups a session's row stands in
+ * (operator decision 2026-12-10, thread #85), each thread in one: 내 차례
+ * (`asking`), 읽을 것 (`reads`) and 작업 중 (`active`), as the section's
+ * lists of the same names hold them. Counted in one place,
+ * `desk_thread_counts` (`hide-core/src/runtime/desk/threads.rs`).
+ */
+export interface DeskThreadCounts {
+  asking: number;
+  reads: number;
+  active: number;
+}
+/**
+ * A bot's threads by where each was opened ([`DeskThreadsOpened`]):
+ * `room` and `automation` add up to `listed`, and `outside` counts what was
+ * written from outside, the hotkey's conversations among it.
+ */
+export interface DeskOpenedCounts {
+  room: number;
+  automation: number;
+  outside: number;
+}
+/**
+ * One place a bot's talk from outside comes from, with how many of its
+ * threads came from there. A connection that was cut stays while it has a
+ * thread.
+ */
+export interface DeskOutsidePlace {
+  /**
+   * The hotkey, a connection, a program of this computer or a terminal.
+   */
+  place: DeskThreadSource;
+  /**
+   * A connection's id, the same one its threads' `opener` names.
+   */
+  id?: string;
+  /**
+   * A connection's or a program's name, as its newest thread says it.
+   */
+  name?: string;
+  threads: number;
+  last_at_unix_ms: number;
+  /**
+   * The title of the newest thread that came from there, which 개요's
+   * row shows under its name (mission-168, frame 17).
+   */
+  last_words?: string;
+}
+/**
+ * A bot's message that woke another bot in a thread (PRD 3, `@로 깨움 · k`).
+ */
+export interface DeskCall {
+  /**
+   * The bot it woke, by id.
+   */
+  to: string;
+  /**
+   * Its place in the talk, from 1.
+   */
+  n: number;
+}
+/**
+ * One command an agent lists: its name as the operator types it to run it
+ * (`/compact`; [`written`]), what it does, and the hint for what follows
+ * it.
+ */
+export interface DeskCommand {
+  name: string;
+  description: string;
+  hint?: string;
+}
+/**
+ * The `desk_commands` section, the `/` menus: each agent's commands as it
+ * listed them last, in its order, with what Desk leaves out already gone
+ * (`hide_desk::commands`). Desk's composer reads its selected agent's, and
+ * a session's input its session's agent's (docs/ARCHITECTURE.md, Desk's
+ * commands). A list is the agent's last session's, saved in
+ * `desk/commands.json` across a restart, so a new conversation's first `/`
+ * has it before its session opens, and Hide reads each agent's list ahead
+ * of the operator, so an agent Desk never talked to has one too. An agent
+ * is absent until it has ever sent a list, with why in `unread`, and its
+ * list empty while its open session has sent none.
+ */
+export interface DeskCommands {
+  lists: {
+    [k: string]: DeskCommand[];
+  };
+  /**
+   * Why each of Desk's agents absent from `lists` has no list yet, which
+   * the `/` menu says in its one line; Hide reads every agent's list
+   * ahead of the operator (`runtime/desk/lists.rs`).
+   */
+  unread: {
+    [k: string]: DeskCommandsUnread;
+  };
+}
+/**
+ * Where Desk's agent compacted its conversation during a turn, as the
+ * reader of its record marks it (`_meta.hide.compaction`): `at`, the bytes
+ * of the turn's words written before it, `before`, how many of the turn's
+ * lines stand before it, and `at_ms`, when the record wrote it. It is kept
+ * beside the lines, never among them, so an older screen, which cuts the
+ * words at every line, draws the turn as it did (mission-124
+ * compaction-line).
+ */
+export interface DeskCompaction {
+  at: number;
+  before: number;
+  at_ms?: number;
+}
+/**
+ * How full a Hide Bot thread's session context is: `used` tokens of its
+ * model's window, `size`.
+ */
+export interface DeskContextUsage {
+  used: number;
+  size: number;
+}
+/**
+ * 한눈에: the sessions Desk started and the ones the operator opened beside
+ * Desk, and the Views they and Desk's own agent opened.
+ */
+export interface DeskGlance {
+  /**
+   * The sessions by pane, the newest first, at most 32 (Desk's store
+   * keeps them, `Stored::glance`); each has its card in `jobs`, `workers`
+   * or `named`, and one with none (its pane gone, no job of Desk's) is
+   * left out.
+   */
+  sessions: string[];
+  /**
+   * The Views those sessions and Desk's agent opened, read from each
+   * View's own record (its openers and whether it was looked at): those
+   * not looked at first, then the newest first, at most 32 of each bot's
+   * (B51) and 32 of those no bot's work opened, which no room lists.
+   */
+  files: DeskGlanceFile[];
+  /**
+   * How many more of each bot's Views there are than `files` holds, by
+   * bot id, the list's cut said in the answer; a bot with none past its
+   * 32 is not named. 개요 lists only what `files` holds (the operator's
+   * 12-04 screen), so no screen shows it.
+   */
+  bot_files_more: {
+    [k: string]: number;
+  };
+}
+/**
+ * One View 한눈에 lists, with the session that opened it last.
+ */
+export interface DeskGlanceFile {
+  id: string;
+  kind: DeskOutputKind;
+  label: string;
+  thumb: string | null;
+  seen: boolean;
+  /**
+   * A pull request's one state, the PR mark's (`PrState::of`), so it
+   * reads the same on a card, in a thread and in 결과물.
+   */
+  pr_state: PrState | null;
+  /**
+   * Where a View's file is read from, so the lane's 보기 column shows it
+   * with the file viewers without opening a View of its own (B31): the
+   * device and the checkout whose View list holds it, and the file. A
+   * page and a pull request carry their address instead.
+   */
+  device_id: string | null;
+  checkout: string | null;
+  path: string | null;
+  url: string | null;
+  /**
+   * The pane of the session that opened it; none for Desk's own agent.
+   */
+  pane_id: string | null;
+  /**
+   * The Hide Bot thread whose agent opened it, as its opener records
+   * it (PRD Hide Bot 2 D-43, B47, B51); none for a session's file and
+   * for one opened before threads were recorded.
+   */
+  thread: number | null;
+  /**
+   * The bot of that thread or of that session's thread (B51), so a
+   * room's 개요 lists its own bot's files.
+   */
+  bot: string | null;
+  /**
+   * When an agent last opened it (B51), none for a View stored before
+   * this was kept.
+   */
+  opened_at_unix_ms: number | null;
+}
+/**
+ * Whether each of 한눈에's session groups is folded. Each is read on its
+ * own (`Deserialize` below), so one a later Hide wrote in another shape
+ * starts as it would.
+ */
+export interface DeskGlanceFolds {
+  turn: boolean;
+  working: boolean;
+  ended: boolean;
+}
+/**
+ * What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
+ */
+export interface DeskHotkeyAsk {
+  /**
+   * The window it was asked over; none when it was sent without one.
+   */
+  picked?: DeskPicked;
+  /**
+   * The agent, profile, model and effort the small window showed when
+   * it was sent, which its conversation moves to when its own turn
+   * starts (`Runtime::desk_hotkey_switch`); none from before it.
+   */
+  pick?: DeskSelection;
+}
+/**
+ * The window a hotkey message was asked over, as the desktop host's
+ * reader named it (`DeskThreadSend::picked`), each field at most
+ * [`DESK_PICKED_BYTES`].
+ */
+export interface DeskPicked {
+  app: string;
+  pid: number;
+  window_id: string;
+  title: string;
+}
+/**
+ * A session or project the operator named with `@`; the message's text
+ * holds it as `@session(<id> <name>)` or `@project(<path> <name>)`.
+ */
+export interface DeskMention {
+  kind: DeskMentionKind;
+  id: string;
+  name: string;
+}
+/**
+ * How a stopped reply's turn ended: the operator's stop (`interrupted`) or
+ * its program ending under it (`exited`), and how long it worked, from the
+ * message that began it, else its start, to the end.
+ */
+export interface DeskReplyEnd {
+  reason: SessionEnd;
+  worked_ms: number;
+}
+/**
+ * The shape of one ACP session update: `sessionUpdate` names the variant,
+ * and its other fields are the protocol's, in camelCase.
+ */
+export interface ThreadUpdate {
+  sessionUpdate: string;
+  [k: string]: unknown;
+}
+/**
+ * A session a line of the conversation names, drawn as a chip with the
+ * row's mark as the sidebar draws it now.
+ */
+export interface DeskSessionChip {
+  pane_id: string;
+  name: string;
+  agent_kind: string | null;
+  mark: RowMark | null;
+}
+/**
+ * A mission a reply names: its id, and the title the reply wrote, shown
+ * while the app holds no mission of that id.
+ */
+export interface DeskMissionMention {
+  id: string;
+  title: string;
+}
+/**
+ * A file a reply carries: one its agent opened in its turn, on machine
+ * `device` in the checkout at `root` there, by its absolute `path` (PRD
+ * external-connections D-27, B15). An outside connection reads it as a path
+ * of the core's machine, a device's file copied into Hide Bot's files.
+ */
+export interface DeskReplyFile {
+  device: string;
+  root: string;
+  path: string;
+}
+/**
+ * One answer the request offers, as the agent offers it: its id, its kind
+ * and its own name ("Yes, and don't ask again for git commands").
+ */
+export interface DeskOption {
+  id: string;
+  kind: DeskOptionKind;
+  name: string;
+}
+/**
+ * One session Desk started, or one waiting to start.
+ */
+export interface DeskJob {
+  /**
+   * The spawn's intent, stable from the queue to the end.
+   */
+  id: string;
+  /**
+   * The ledger agent once it registered.
+   */
+  agent_id: string | null;
+  pane_id: string | null;
+  title: string;
+  agent_kind: string;
+  project: DeskJobProject;
+  location: DeskJobLocation;
+  /**
+   * Where the job stands for Desk; what its agent does is `activity`.
+   */
+  state: DeskJobState;
+  /**
+   * What its agent does now, read only from its session's sidebar row
+   * (the value the row's mark and the terminal's status show); absent
+   * while it has no row (queued, starting, closed, archived, or a row not
+   * read yet).
+   */
+  activity: DeskJobActivity | null;
+  /**
+   * Its place in the queue, from 1, while `queued`.
+   */
+  queue_position: number | null;
+  /**
+   * What the session does now: its pane's second line.
+   */
+  now: string | null;
+  plan: DeskJobPlan | null;
+  /**
+   * What it asks the operator, while `asking`.
+   */
+  question: string | null;
+  /**
+   * What stopped it, while `asking` on a screen only a person ends
+   * (`AskSubject::Screen`), which the window words in place of
+   * `question`.
+   */
+  subject?: AskSubject;
+  /**
+   * The last turn's summary line, once `done`.
+   */
+  summary: string | null;
+  pull_requests: DeskPullRequest[];
+  /**
+   * The Views its session opened, newest first, at most 32, then its
+   * pull requests (PRD desk-own-desk B23, B27).
+   */
+  outputs: DeskOutput[];
+  /**
+   * Whether its session opened more Views than `outputs` lists, the
+   * oldest left out (B27).
+   */
+  outputs_more: boolean;
+  /**
+   * The operator typed into its terminal (B36).
+   */
+  joined: boolean;
+  reason: DeskJobReason | null;
+  /**
+   * Why its start failed, for the failed card's words.
+   */
+  failure: DeskJobFailure | null;
+  /**
+   * What the operator's turn is about while it is `asking`.
+   */
+  ask: DeskAskKind | null;
+  /**
+   * The sidebar row's own mark, drawn by the same `StatusMark`; absent
+   * while it has no row (queued, failed, closed).
+   */
+  mark: RowMark | null;
+  /**
+   * The ask its mark shows was read and is still unanswered (hollow `!`).
+   */
+  mark_read: boolean;
+  /**
+   * The device it runs on, when not this machine (B23).
+   */
+  machine: string | null;
+  disconnected: boolean;
+  changed_at_unix_ms: number;
+  /**
+   * The operator saw it since it ended.
+   */
+  read: boolean;
+  mission: DeskMission | null;
+  /**
+   * The panes of a Conductor's workers, each its thread's key.
+   */
+  workers: string[];
+  /**
+   * The Hide Bot thread that started it (D-06, D-28); none for a card
+   * that is no thread's (a named or worker card, or one from before
+   * threads).
+   */
+  thread: number | null;
+  /**
+   * The bot whose thread started it (PRD Hide Bot 2 B21, B50), with
+   * `thread`, so a room's 개요 lists its own bot's sessions and missions
+   * however old the thread's row is.
+   */
+  bot: string | null;
+}
+export interface DeskJobProject {
+  workspace_id: string | null;
+  label: string;
+}
+export interface DeskJobLocation {
+  kind: DeskJobLocationKind;
+  /**
+   * The branch or worktree folder the card's ⌂ names.
+   */
+  label: string;
+}
+export interface DeskJobPlan {
+  done: number;
+  total: number;
+}
+/**
+ * A pull request the job's session holds or made, as its PR mark draws it.
+ */
+export interface DeskPullRequest {
+  number: number;
+  state: PrState;
+}
+export interface DeskOutput {
+  id: string;
+  kind: DeskOutputKind;
+  label: string;
+  thumb: string | null;
+  seen: boolean;
+  /**
+   * A pull request's one state, the PR mark's (`PrState::of`), so it
+   * reads the same on a card, in a thread and in 결과물.
+   */
+  pr_state: PrState | null;
+  /**
+   * Where a View's file is read from, so the lane's 보기 column shows it
+   * with the file viewers without opening a View of its own (B31): the
+   * device and the checkout whose View list holds it, and the file. A
+   * page and a pull request carry their address instead.
+   */
+  device_id: string | null;
+  checkout: string | null;
+  path: string | null;
+  url: string | null;
+}
+/**
+ * The mission a job conducts, as its card's `미션 k/n` chip draws it; the
+ * chip's colour is the screen's, from `status` and `turn`, by the rule
+ * every mission chip follows.
+ */
+export interface DeskMission {
+  id: string;
+  title: string;
+  status: MissionStatus;
+  done: number;
+  total: number;
+  /**
+   * What of the open mission waits on the operator, the chip's `!`.
+   */
+  turn: MissionTurn | null;
+  /**
+   * The delay holding the open mission, the chip's grey pause.
+   */
+  delay: string | null;
+  /**
+   * When that delay ends by itself, said by the chip's name with its reason.
+   */
+  delay_until_unix_ms: number | null;
+}
+/**
+ * The `desk_jobs` section: the sessions Desk started and the ones waiting
+ * in its queue, newest first (B20-B24, B36-B39).
+ */
+export interface DeskJobsSection {
+  jobs: DeskJob[];
+  /**
+   * The workers of the missions Desk's jobs conduct, as cards of their
+   * own, so the Threads list opens a Conductor to them and a mission map's
+   * node opens a worker's thread (B28, B34); none is Desk's job, and none
+   * is drawn in the chat.
+   */
+  workers: DeskJob[];
+  /**
+   * The other sessions the newest lines of the conversation name (a
+   * reply's chips, a letter's line), the one open beside Desk and
+   * 한눈에's, as cards of their own read from
+   * their sidebar rows, so a chip's hover card and its thread show what
+   * the row shows (D-86); none is drawn in the chat or listed in Threads.
+   */
+  named: DeskJob[];
+  /**
+   * The sessions the newest lines name whose pane is gone, as Hide's
+   * record keeps them (feedback 2, frame K): a chip draws its record's
+   * title and opens the record beside Desk. A session with no record has
+   * none, and its chip stays dimmed.
+   */
+  records: DeskRecord[];
+  /**
+   * The sessions the newest lines name whose pane is gone and that run
+   * now in another pane, the same session on the same machine (one
+   * `이어서 하기` resumed): a chip naming the gone pane is the live
+   * session's, drawn from its row and opening it, and has no record.
+   */
+  moved: DeskMoved[];
+  /**
+   * 한눈에 at Desk's right.
+   */
+  glance: DeskGlance;
+}
+/**
+ * A session whose pane is gone, as its record keeps it (frame K): what its
+ * chip, its hover card and its read-only thread draw, and where `이어서
+ * 하기` resumes it.
+ */
+export interface DeskRecord {
+  /**
+   * The pane the conversation's chips name it by.
+   */
+  pane_id: string;
+  session: WorkSession;
+  /**
+   * Its Hide agent kind, the one its row had.
+   */
+  agent_kind: string;
+  title: string;
+  started_at_unix_ms: number | null;
+  ended_at_unix_ms: number | null;
+  /**
+   * Its last turn's line: what it last answered.
+   */
+  line: string | null;
+  pull_requests: DeskPullRequest[];
+  /**
+   * The folder it worked in, where a resume starts it again.
+   */
+  cwd: string | null;
+  /**
+   * Its session file, which a resume names.
+   */
+  path: string | null;
+  project: string | null;
+  /**
+   * Whether Hide kept where its conversation is read, so the record opens
+   * as a thread.
+   */
+  thread: boolean;
+}
+/**
+ * A chip's gone pane and the pane its session runs in now.
+ */
+export interface DeskMoved {
+  /**
+   * The pane the conversation's chips name it by.
+   */
+  pane_id: string;
+  /**
+   * The pane its session runs in now.
+   */
+  live_pane_id: string;
+}
+/**
+ * The widths of Desk's two panels as the operator last dragged them (PRD
+ * desk-2-ui D-06, D-07, B22, B23), in CSS pixels; `None` until dragged, so
+ * the shell draws its own first width. Whether Desk's desk shows is the
+ * window's; the desk's tabs are the core's (`DeskViewSnapshot`, PRD
+ * desk-own-desk D-02), and so is what each bot's room was left with
+ * (`bot_sides`).
+ */
+export interface DeskLane {
+  /**
+   * Desk's desk's width: its left edge.
+   */
+  view_width: number | null;
+  /**
+   * The session panel's width: the edge between it and Desk's desk.
+   * 한눈에 takes the same width, standing where the session panel does.
+   */
+  session_width: number | null;
+  /**
+   * The width of a thread's list column at the left's edge, dragged by
+   * the edge between it and what the left shows; it stays while the
+   * column is folded, which unfolds back to it. Written only once
+   * dragged, so a store no one dragged it in reads as before.
+   */
+  list_width?: number;
+  /**
+   * The thread's list column folded to its icon rail; written only while
+   * true.
+   */
+  list_folded?: boolean;
+  /**
+   * The tab 한눈에 shows, `sessions` or `files`; written only for `files`.
+   */
+  glance_tab?: DeskGlanceTab;
+  /**
+   * Which of 한눈에's session groups are folded; written only once one
+   * differs from how they start (끝남 folded, the others open).
+   */
+  glance_groups?: DeskGlanceFolds;
+  /**
+   * Each bot room's project filter (B11), by bot id: a bot with no
+   * entry shows every project. An entry leaves with its bot, so there
+   * are never more than the bots kept.
+   */
+  bot_filters?: {
+    [k: string]: DeskBotFilter;
+  };
+  /**
+   * Where each bot room's 스레드 tab takes its threads from (mission-168
+   * T1, `거르기 › 어디서 연 스레드`), by bot id, beside its project filter
+   * so an older Hide reads that one as ever and passes this by; a bot
+   * with no entry lists every one. An entry leaves with its bot.
+   */
+  bot_opened?: {
+    [k: string]: DeskThreadsOpened;
+  };
+  /**
+   * What stands at the right of each bot's room, by bot id, so a room
+   * comes back as it was left: after another bot's, another screen and a
+   * restart. A bot with no entry shows 개요, unfolded. An entry leaves
+   * with its bot, deleted here or found gone at a start once the bots are
+   * read (`Runtime::desk_sides_settle`), so there are never more than the
+   * live bots ([`DESK_BOTS_MAX`]); while the bots' list cannot be read,
+   * the entries stay as read.
+   */
+  bot_sides?: {
+    [k: string]: DeskBotSide;
+  };
+}
+/**
+ * The replies being written: each running turn's text so far.
+ */
+export interface DeskLive {
+  /**
+   * Each thread's turn being written, by thread number (PRD
+   * hide-bot-threads D-06).
+   */
+  threads: {
+    [k: string]: DeskLiveTurn;
+  };
+  /**
+   * The boxes whose seat opens ahead of their post (mission-132).
+   */
+  opening?: DeskOpening;
+}
+/**
+ * One turn being written, per thread, in `desk_live.threads`.
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema definition
+ * via the `patternProperty` "^\d+$".
+ */
+export interface DeskLiveTurn {
+  text: string;
+  started_at_ms: number;
+  /**
+   * When the operator sent the message it answers, which its working
+   * line counts from, its wait for a seat and its process's open
+   * included (mission-132); its start for a turn no message began.
+   */
+  sent_at_ms: number;
+  /**
+   * Its seat's process still opens: the working line says `불러오는 중`
+   * until the agent has its message (mission-132).
+   */
+  loading?: boolean;
+  step: DeskStepKind | null;
+  lines: DeskTurnLine[];
+  lines_cut: number;
+  compactions?: DeskCompaction[];
+  mentions: DeskSessionChip[];
+  missions: DeskMissionMention[];
+  automations?: DeskAutomationMention[];
+  /**
+   * How full the thread's session context is, as its agent last told
+   * it, newer than its page's while the turn runs; absent while unknown.
+   */
+  context?: DeskContextUsage;
+}
+/**
+ * The boxes whose seat's process opens while they are written in, before
+ * any post of theirs (mission-132): each says `준비 중` until it is ready.
+ */
+export interface DeskOpening {
+  /**
+   * Threads' reply boxes, by number.
+   */
+  threads: number[];
+  /**
+   * Bots' boxes for a new post, by bot id.
+   */
+  bots: string[];
+}
+export interface DeskMentionProject {
+  id: string;
+  name: string;
+  /**
+   * Its sessions running now, which `⇥` lists (B18).
+   */
+  sessions: string[];
+}
+export interface DeskMentionSession {
+  id: string;
+  name: string;
+  agent_kind: string;
+  mark: RowMark;
+  detail: string | null;
+  /**
+   * The pane of the session it was spawned from, always one the menu
+   * lists too, so the menu folds it under that parent (D-84).
+   */
+  parent: string | null;
+  /**
+   * The project its pane sits in, as the sidebar names it.
+   */
+  project: string;
+  /**
+   * The branch of the checkout its pane sits in; none for a folder or a
+   * pane the navigator has not placed.
+   */
+  branch: string | null;
+  /**
+   * Its latest request, the time the sidebar row shows.
+   */
+  last_prompt_at_unix_ms: number | null;
+}
+/**
+ * A thread in the `@` menu: its number, title, first post and state
+ * (`deskMentionThread` in `contracts/hided-ws.schema.json`).
+ */
+export interface DeskMentionThread {
+  number: number;
+  /**
+   * The bot whose room it is in (PRD Hide Bot 2 D-18, B15).
+   */
+  bot: string;
+  /**
+   * The title its row shows (`DeskThreadRow::title`).
+   */
+  title: string;
+  /**
+   * Its first post as its row holds it (`DeskThreadRow::text`), which the
+   * menu also matches, so a word only the post has still finds the thread
+   * once Hide AI named it (PRD bot-thread-analysis D-06, B4).
+   */
+  text: string;
+  state: DeskThreadState;
+}
+/**
+ * The `desk_mentions` section, the `@` menu: recent sessions, then
+ * projects (B18).
+ */
+export interface DeskMentions {
+  sessions: DeskMentionSession[];
+  projects: DeskMentionProject[];
+  /**
+   * Each bot's newest threads, at most [`DESK_MENTION_THREADS`] a bot
+   * (D-14, PRD Hide Bot 2 B15).
+   */
+  threads: DeskMentionThread[];
+}
+/**
+ * The section: absent until Desk is installed in the daemon.
+ */
+export interface DeskSection {
+  /**
+   * The default bot's selection (`bots[0].selection`), for a shell from
+   * before many bots.
+   */
+  selection: DeskSelection;
+  /**
+   * Every agent Desk can talk to, in the order the selector lists them.
+   */
+  agents: DeskAgent[];
+  settings: DeskSettings;
+  lane: DeskLane;
+  /**
+   * This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot
+   * first and the others in the order they were made; a bot being
+   * deleted is left out.
+   */
+  bots: DeskBot[];
+  /**
+   * This core keeps whether a message was spoken (`DeskThreadSend::spoken`),
+   * so a screen may send it; a core from before it sends none and a
+   * screen leaves the field out there.
+   */
+  spoken_posts: boolean;
+  /**
+   * This core lets bots call bots and a person call another bot with
+   * `@` (PRD bot-to-bot-talk): a screen sends `DeskThreadSend::to` and
+   * `desk_talk_more` only then, since an older core refuses them.
+   */
+  bot_talk: boolean;
+  /**
+   * The bots of the devices this one opens that run a Hide of their own
+   * (PRD bot-other-device), which the `@` menu lists after this machine's
+   * `bots`: by device, each device's in its own order, those that cannot
+   * be reached now included. Its `id` is what `DeskThreadSend::to` takes
+   * and what a thread names the bot by. Absent while there are none and
+   * from a core before them.
+   */
+  device_bots?: DeskDeviceBot[];
+}
+/**
+ * Settings › 봇: what every Hide bot shares. The snapshot carries it as
+ * it is; the store writes it through [`settings_file`], which keeps the
+ * fields an older Hide reads.
+ */
+export interface DeskSettings {
+  /**
+   * Settings › Bots' Hide Bot switch: on for an install that never saved
+   * Desk's settings, and as saved otherwise (PRD external-connections
+   * D-41, B43). While off no entry to Desk is drawn, its process does not
+   * run and every `desk_*` event but this setting is refused; its
+   * sessions stay ordinary sessions.
+   */
+  enabled: boolean;
+  location: DeskLocation;
+  /**
+   * Hide Bot's conversations answering at once, each in a seat of its
+   * own (PRD hide-bot-threads D-07): 1 to [`DESK_THREADS_CAP_MAX`], or
+   * none for no limit, the default (mission-135). With no limit only the
+   * seats' memory together, half the machine's (`max_seats_rss_bytes`,
+   * `runtime/desk/seats.rs`), holds how many run.
+   */
+  threads_cap: number | null;
+}
+/**
+ * A quotation from the message a thread was opened on, read from its
+ * conversation even if the message is now in an older part.
+ */
+export interface DeskStartingMessage {
+  item: number;
+  author: DeskThreadOpener;
+  agent: string | null;
+  text: string;
+  mentions: DeskMention[];
+  attachments: DeskAttachment[];
+  at_unix_ms: number;
+}
+/**
+ * A Hide Bot thread's Needs You line (D-29), by thread, oldest first; the
+ * scope's `desk_asks` counts it.
+ */
+export interface DeskThreadAsk {
+  /**
+   * The ask's own name, `desk:<thread>:<item>`, the item being the
+   * waiting card's or the reply read as a question: a new card or a new
+   * question is a new id, so a window tells each once (structure 5.3).
+   */
+  id: string;
+  thread: number;
+  /**
+   * The bot whose thread asks, whose face its line wears (B18).
+   */
+  bot: string;
+  title: string;
+  since_unix_ms: number;
+  ask: DeskThreadAskKind;
+  menu: DeskThreadAskMenu;
+  /**
+   * Every mission the thread conducts that asks the operator now, the
+   * first asked first (with-hide/hide#3802): while the line calls, each
+   * calls as this line and not as its own. Kept on the ask, which no row
+   * cap drops, so the missions' lines and their notices read one fact.
+   */
+  missions?: string[];
+  /**
+   * Hide's own question for using the screen (`DeskItem::Ask::screen`):
+   * the desktop host's request, which the notice list names as its own
+   * kind and the screen mini binds to (mission-156 takeover).
+   */
+  screen?: string;
+  /**
+   * A talk's last question, on which `3번 더` stands (PRD bot-to-bot-talk 4).
+   */
+  more?: boolean;
+  /**
+   * The bot that asks when it is not the room's own: the thread's lead,
+   * its guest, or the room's bot on a talk's last turn, whose face the
+   * line wears (PRD bot-to-bot-talk 5); absent otherwise.
+   */
+  asker?: string;
+  /**
+   * The thread a guest's card stands in, when `thread` is the guest's
+   * own seat, which the card is answered on (PRD bot-to-bot-talk 5,
+   * 손님 봇의 허락 카드); absent for every other line.
+   */
+  in_thread?: number;
+  /**
+   * `asker` when it is a bot of another device (PRD bot-other-device):
+   * its name, face and device, and why no answer reaches it now. Absent
+   * for this machine's bots.
+   */
+  device_bot?: DeskDeviceBot;
+  /**
+   * Hide asks about work that went when its device stopped
+   * (`DeskItem::Ask::lost`); absent for every other line.
+   */
+  lost?: DeskLostWork;
+}
+/**
+ * The menu facts for each ask/resting row, including the ones beyond
+ * the thread row cap. The phone ask projection does not use these.
+ */
+export interface DeskThreadAskMenu {
+  replies: number;
+  unread: boolean;
+  running: number;
+  /**
+   * The row's `ending`, which the line's `스레드 지우기…` asks with.
+   */
+  ending?: DeskThreadEnding;
+}
+/**
+ * A cancelled post, given back to the box.
+ */
+export interface DeskThreadCancelled {
+  text: string;
+  mentions: DeskMention[];
+  /**
+   * Its files, held for [`DESK_KEPT_MS`] so the box can send them again.
+   */
+  kept: DeskAttachment[];
+}
+/**
+ * The first post, whole.
+ */
+export interface DeskThreadHead {
+  author: DeskThreadOpener;
+  is_start?: boolean;
+  /**
+   * Its item id, which `다시 시도` names as `again` when the first
+   * post's turn failed, since `items` leaves the head out.
+   */
+  item: number;
+  text: string;
+  mentions: DeskMention[];
+  attachments: DeskAttachment[];
+  at_unix_ms: number;
+}
+/**
+ * The line of a thread a find's words stand in.
+ */
+export interface DeskThreadHit {
+  thread: number;
+  /**
+   * The message it is in, which a press opens the thread at; none for a
+   * first post from before its item was kept.
+   */
+  item?: number;
+  /**
+   * That line as it was written, cut around the words, at most
+   * [`DESK_FOUND_CHARS`] characters.
+   */
+  text: string;
+}
+/**
+ * Older threads, oldest first, at most [`DESK_THREAD_ROWS`].
+ */
+export interface DeskThreadListPage {
+  rows: DeskThreadRow[];
+  more: boolean;
+}
+/**
+ * One page of a thread (D-02, D-28): its row, its first post, the newest
+ * items (or those before `before`), what waits, the sessions it started
+ * and the cards of the sessions its items name.
+ */
+export interface DeskThreadPage {
+  row: DeskThreadRow;
+  agent: string | null;
+  model: string | null;
+  effort: string | null;
+  /**
+   * The agent's profile the thread's session opens in, by id; none for
+   * its built-in one (mission-132).
+   */
+  profile: string | null;
+  /**
+   * A hotkey conversation's own choice for its next messages
+   * (`ThreadLine::next`); none until chosen and on every other thread.
+   */
+  next?: DeskSelection;
+  /**
+   * Another agent the operator chose for the thread, which its next turn
+   * opens (`ThreadLine::switch`, mission-163); none while it runs on its
+   * own. A window that does not know it draws the thread's agent.
+   */
+  switch?: DeskSelection;
+  /**
+   * The room's new topic asked for while its answer runs, which stands
+   * once that answer ended (`ThreadLine::topic_due`, mission-163).
+   */
+  topic_due?: boolean;
+  /**
+   * The model and the effort its box's bar shows, each with where it came
+   * from: `model` and `effort` as picked, else what its session's records
+   * name ([`crate::model::ThreadChoice::of`], the rule a pane's session
+   * bar shows by); absent where neither says.
+   */
+  choice?: ThreadChoice;
+  /**
+   * The first post, which is never among `items` or `queued`.
+   */
+  head: DeskThreadHead;
+  start?: DeskStartingMessage;
+  threads?: DeskThreadRow[];
+  threads_more?: boolean;
+  /**
+   * Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or the call's
+   * bytes ([`DESK_THREAD_PAGE_BYTES`] for a window,
+   * [`DESK_THREAD_READ_BYTES`] for `hide thread read`).
+   */
+  items: DeskItem[];
+  /**
+   * Older items exist before `items`.
+   */
+  more: boolean;
+  /**
+   * The replies waiting their turn; a post still waiting for a seat is
+   * taken back with `cancel`, not from here.
+   */
+  queued: DeskWaitingMessage[];
+  queued_max: number;
+  queued_paused: boolean;
+  queued_held: boolean;
+  queued_cleared: InputQueueCleared | null;
+  spawned: DeskThreadSpawned[];
+  cards: DeskJob[];
+  records: DeskRecord[];
+  /**
+   * Threads its items name that are gone (B20).
+   */
+  gone_threads: number[];
+  /**
+   * What the thread asks the operator now, read or not, which stands
+   * over its input box (`확인할 것`) until answered or folded (final.html
+   * 4): its one 내 차례 pick, the one its state reads, so a thread that
+   * asks always shows what (with-hide/hide#3838): its agent's own
+   * question, a reply Hide AI read as one, a card that waits, a mission's
+   * question or a session's ask or call.
+   */
+  question?: DeskThreadAsk;
+  /**
+   * `×` folds `question`: a question the thread holds (its agent's own,
+   * a reply or a session's ask Hide AI read) or a session's call, put away
+   * with nothing sent to the session (with-hide/hide#4058); never a card
+   * that waits or a mission's question, which their answer ends.
+   */
+  question_folds?: boolean;
+  /**
+   * The question the thread holds, read or not, while `question` is
+   * another ask that comes before it (a card that waits, a mission's
+   * question or a session's call): the tray lists it under that ask, and
+   * `×` folds it.
+   */
+  held_question?: DeskThreadAsk;
+  /**
+   * The question cards (`DeskItem::Ask`) on this page the operator
+   * folded with `×` (`desk_ask_fold`), by item: each draws as its one
+   * `다시 보기` line, in every window, on the phone and after a restart,
+   * until it is opened again, answered or replaced.
+   */
+  folded_asks?: number[];
+  /**
+   * How full the thread's session context is, as its agent last told
+   * it, which its reply box draws; absent while unknown.
+   */
+  context?: DeskContextUsage;
+  /**
+   * A read `after` an item left newer items out at the page's bounds:
+   * reading on after its last item brings them.
+   */
+  newer?: boolean;
+  /**
+   * Why a connection's wait on the thread ended (`hide bot read --wait`,
+   * PRD external-connections D-31, B8); absent for every other read and
+   * while nothing ends it.
+   */
+  ended?: DeskWaitEnd;
+}
+/**
+ * The model and the effort a session's bar shows: what the operator picked
+ * in Hide, else what the session's records name; each absent where neither
+ * says, which a screen shows as the agent's default. A pane's session and a
+ * Hide Bot thread's both carry it, made by [`ThreadChoice::of`].
+ */
+export interface ThreadChoice {
+  model?: ThreadChoiceValue;
+  effort?: ThreadChoiceValue;
+}
+/**
+ * One field of a [`ThreadChoice`].
+ */
+export interface ThreadChoiceValue {
+  value: string;
+  from: ChoiceFrom;
+}
+/**
+ * A waiting message as a page shows it: what can be done with it now.
+ */
+export interface DeskWaitingMessage {
+  id: number;
+  text: string;
+  at_ms: number;
+  mentions: DeskMention[];
+  /**
+   * The files sent with it, which reach the agent as paths when it goes.
+   */
+  attachments?: DeskAttachment[];
+  /**
+   * It goes ahead of its stopped line, alone (a reply written while the
+   * line is stopped, or `보내기` on one of its messages), while the rest
+   * stay stopped (PRD desk-queue B16).
+   */
+  once?: boolean;
+  /**
+   * What reaches the agent in place of `text`, for an answer to its
+   * question (PRD Hide Bot 2 B18): the question and its session first,
+   * fixed when the answer was taken, so it never depends on the card.
+   */
+  to_agent?: string;
+  /**
+   * Who wrote it (D-29); the operator when unsaid.
+   */
+  author?: DeskThreadOpener;
+  /**
+   * Its author's retry key (PRD external-connections D-31, B10): the same
+   * reply sent again with it answers this message.
+   */
+  intent?: string;
+  /**
+   * A message asked with the hotkey, and the window it was asked over
+   * if it carried one (mission-156 round 2, A2): when its turn starts,
+   * that window, or none, is its conversation's for `hide app`
+   * (`Runtime::desk_caller_picked`). It goes with the message, so a
+   * message that waits, is taken back or is cancelled takes its window
+   * along (review N1, N3).
+   */
+  hotkey?: DeskHotkeyAsk;
+  /**
+   * Its turn's place in the order its conversation's turns started, for
+   * a message put back in line because its agent never took it: its next
+   * start is that same turn. None for one that never started.
+   */
+  turn?: number;
+  /**
+   * It was spoken in talk mode (`DeskItem::User::spoken`), which its
+   * post keeps once it goes.
+   */
+  spoken?: boolean;
+  /**
+   * A bot's call (PRD bot-to-bot-talk 3): its post keeps it
+   * (`DeskItem::User::call`).
+   */
+  call?: DeskCall;
+  /**
+   * It stands in the conversation already, as item `id` (a bot's call
+   * placed when it was made, PRD bot-to-bot-talk 3): its turn places
+   * nothing more.
+   */
+  placed?: boolean;
+  /**
+   * `지금 전달` gave it to the running turn, and the agent has not said
+   * whether it took it: its seat holds that wait (`Seat::handing`), and
+   * with none there nobody can say any more, so it is never sent again
+   * but by the operator (with-hide/hide#4185).
+   */
+  handing?: boolean;
+  /**
+   * `지금 전달` gives it to the turn that runs (with-hide/hide#4185).
+   */
+  deliverable?: boolean;
+  /**
+   * It is on its way to the running turn.
+   */
+  delivering?: boolean;
+  /**
+   * Why it did not go, as a session's waiting line says it.
+   */
+  failure?: InputQueueFailure;
+}
+export interface InputQueueCleared {
+  count: number;
+  /**
+   * When `되돌리기` stops being offered.
+   */
+  until_unix_ms: number;
+  /**
+   * Why the last `되돌리기` could not bring them back now.
+   */
+  refused?: QueueRefusal;
+}
+/**
+ * A session the thread started, with its card while Hide Bot shows one.
+ */
+export interface DeskThreadSpawned {
+  job_id: string;
+  pane_id: string | null;
+  card: DeskJob | null;
+}
+/**
+ * A place in a bot's threads by when each last moved. Reading goes on after
+ * it; with `part`, a find goes on in that same thread, from that part of
+ * its record back.
+ */
+export interface DeskThreadSpot {
+  at_unix_ms: number;
+  thread: number;
+  part?: number;
+}
+/**
+ * What ■ gave back: the operator's message that began the turn when the
+ * agent had done nothing but think, its files held as a cancelled post's;
+ * none otherwise, or when no turn was under way. The message leaves the
+ * thread once the window says its box holds it ([`DeskThreadStopTaken`]).
+ */
+export interface DeskThreadStopped {
+  back: DeskThreadCancelled | null;
+  /**
+   * That message's item, which `stop_taken` names; none with no `back`.
+   */
+  item?: number;
+  /**
+   * The thread holds nothing but that message and leaves with it, so its
+   * box is no place for the words.
+   */
+  thread_leaves?: boolean;
+}
+/**
+ * A page of [`DeskThreadsRead`].
+ */
+export interface DeskThreadsPage {
+  /**
+   * The one that moved last first.
+   */
+  rows: DeskThreadRow[];
+  /**
+   * Where the words of a find stand, for a row they stand in past its
+   * title and number.
+   */
+  hits: DeskThreadHit[];
+  /**
+   * Where to go on reading; none once every thread was read. A find
+   * reads a bounded part of the record at a time, so a page can hold few
+   * rows or none and still have a `next`.
+   */
+  next: DeskThreadSpot | null;
+  /**
+   * How far the threads had changed when this was answered, which a
+   * later read takes as `since`; counted anew by each core that starts.
+   */
+  rev: number;
+  /**
+   * Threads where the search encountered a gap. A readable part of
+   * the same thread may also have supplied a hit.
+   */
+  unreadable: number[];
+  /**
+   * How many threads the read takes, its words aside: what a group's
+   * head counts before every page was read. None for a find, whose
+   * count is what it found.
+   */
+  total?: number;
+}
+/**
+ * The `desk_threads` section: Hide Bot's threads as every window shares
+ * them (D-11, D-16, D-18, D-29). A thread's body is read by a window's own
+ * call, never sent here.
+ */
+export interface DeskThreadsSection {
+  /**
+   * The newest threads, at most [`DESK_THREAD_ROWS`], oldest first.
+   */
+  rows: DeskThreadRow[];
+  /**
+   * Older threads exist before `rows`.
+   */
+  more: boolean;
+  /**
+   * Live threads older than `rows` (work left, unread, an ask), oldest
+   * first, at most [`DESK_LIVE_ROWS`]; never drawn in the list.
+   */
+  live_rows: DeskThreadRow[];
+  /**
+   * Live rows left out past [`DESK_LIVE_ROWS`].
+   */
+  live_more: number;
+  /**
+   * Every bot's source conversations (mission-156, E3), by bot then
+   * source, one per bot and source but Hide & Peek's, of which a bot has
+   * many, the one that moved last first, at most [`DESK_HOTKEY_ROWS`]
+   * at rest: never in `rows`, `live_rows` or
+   * a `list` page, so the center list holds only threads a person started
+   * in Hide, while 개요's `외부 대화`, the sidebar's lists and
+   * every reader of a thread by its number still find them here.
+   */
+  sources: DeskThreadRow[];
+  /**
+   * A bot's Hide & Peek conversations at rest left out of `sources` past
+   * [`DESK_HOTKEY_ROWS`], by bot, a bot with none left out not named: the
+   * list of them says so, since a list cut at a cap says it was cut.
+   */
+  sources_more?: {
+    [k: string]: number;
+  };
+  /**
+   * Moves each time threads are swept, so a window reads again every
+   * thread it holds in neither list.
+   */
+  sweep_rev: number;
+  /**
+   * Every bot's threads in each group; each bot's own are its `counts`.
+   */
+  counts: DeskThreadCounts;
+  /**
+   * 내 차례: the threads whose 내 차례 line asks (`asks`), when each
+   * began asking, oldest first, each once, a guest's card counting as the
+   * thread it takes part in; a line the operator read (`resting`) stands
+   * in no group.
+   */
+  asking: number[];
+  /**
+   * 작업 중: the threads thinking, waiting for a seat or with a session
+   * they started at work that stand in neither 내 차례 nor 읽을 것
+   * (`reads`), oldest first.
+   */
+  active: number[];
+  /**
+   * 읽을 것 holds a thread (`reads`).
+   */
+  unread: boolean;
+  /**
+   * The threads' 내 차례 lines, oldest first.
+   */
+  asks: DeskThreadAsk[];
+  /**
+   * The lines the operator read, which left 내 차례 and rest in the 태스크
+   * list's 쉬는 중 (a question Hide AI read, the thread's own or a
+   * session's), oldest first, until answered or the thread's next turn;
+   * none of a thread in `reads`, whose newer reply stands over it.
+   */
+  resting: DeskThreadAsk[];
+  /**
+   * The threads that hold a finished reply no window has read, each a
+   * line to read as a session's finished turn is, the thread being a
+   * session whose parent is its bot (mission-132 bot-reads): unread and
+   * asking nothing but a question the operator read before that reply, a
+   * finished reply over a session it started at work
+   * included, by when that reply came, oldest first; 읽을 것, and the
+   * scope's `desk_reads` lists them.
+   */
+  reads: number[];
+  /**
+   * No thread can be read or posted: the folder holds an index this build
+   * cannot read.
+   */
+  unreadable: boolean;
+  /**
+   * Each bot's threads as its tile and its room's head show them (PRD
+   * Hide Bot 2 B2, B7), in `desk.bots`'s order, a bot with no thread
+   * included.
+   */
+  bots: DeskBotThreads[];
+}
+/**
  * Hide Bot's desk in front (PRD desk-own-desk D-01, D-02; a desk per
  * thread, operator decision 2026-12-04): the room's own or the front
  * thread's, its View areas as a Workspace's desk carries them, under the
@@ -10096,20 +13399,9 @@ export interface InputQueueLine {
    */
   sending: boolean;
   /**
-   * Why it did not go (`input_queue_failure`).
+   * Why it did not go.
    */
   failure?: InputQueueFailure;
-}
-export interface InputQueueCleared {
-  count: number;
-  /**
-   * When `되돌리기` stops being offered.
-   */
-  until_unix_ms: number;
-  /**
-   * Why the last `되돌리기` could not bring them back now.
-   */
-  refused?: QueueRefusal;
 }
 export interface InputRequest {
   request_id: string;
@@ -15514,6 +18806,15 @@ export interface StoreAnswer {
    */
   refused?: StoreRefusal;
 }
+/**
+ * The `session_cards` section: the sessions the open session conversation
+ * names, newest first and at most 32, as Desk's cards read from their
+ * sidebar rows, so a name in a tab's conversation opens the same card on a
+ * rest as one in Desk's, Desk on or off.
+ */
+export interface SessionCardsSection {
+  cards: DeskJob[];
+}
 export interface SessionRecord {
   session: WorkSession;
   title: string;
@@ -15783,14 +19084,6 @@ export interface ThreadPage {
   };
 }
 /**
- * The shape of one ACP session update: `sessionUpdate` names the variant,
- * and its other fields are the protocol's, in camelCase.
- */
-export interface ThreadUpdate {
-  sessionUpdate: string;
-  [k: string]: unknown;
-}
-/**
  * Where a session a thread names runs: its pane as the agent rows key it,
  * on its machine.
  */
@@ -15887,23 +19180,6 @@ export interface ThreadLeftover {
    * A send was refused for them: `터미널 입력칸에 남은 말이 있어 안 보냈어요`.
    */
   refused: boolean;
-}
-/**
- * The model and the effort a session's bar shows: what the operator picked
- * in Hide, else what the session's records name; each absent where neither
- * says, which a screen shows as the agent's default. A pane's session and a
- * Hide Bot thread's both carry it, made by [`ThreadChoice::of`].
- */
-export interface ThreadChoice {
-  model?: ThreadChoiceValue;
-  effort?: ThreadChoiceValue;
-}
-/**
- * One field of a [`ThreadChoice`].
- */
-export interface ThreadChoiceValue {
-  value: string;
-  from: ChoiceFrom;
 }
 export interface SessionWorkSearch {
   query: string;

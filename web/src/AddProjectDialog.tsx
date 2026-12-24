@@ -142,6 +142,7 @@ export function AddProjectViews({
   const node = localDeviceId(useShellStore.getState().rest);
   const [view, setView] = useState<"add" | OtherWay["id"]>(() => {
     if (cloneRunning(running)) return "clone";
+    // The core keeps the draft's view as text this shell wrote; any other word, a later build's, opens the list.
     const kept = draft?.form?.view;
     return kept === "create" || kept === "clone" ? kept : "add";
   });

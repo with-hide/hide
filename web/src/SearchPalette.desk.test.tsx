@@ -44,7 +44,7 @@ const thread: DeskThreadRow = {
   number: 3, bot: "b-deploy", opener: { kind: "operator" }, at_unix_ms: 5, last_at_unix_ms: 25,
   agent: null, title: "Sign the build", text: "Sign the build\nCheck the signing key.", text_cut: false, files: 0,
   attachments: [], preview: { kind: "text", text: "The signature is ready." }, summary: null, replies: 2, sessions: 1,
-  state: "working", wait: null, unread: true, mark: "going", mark_read: false, blocked: null, rev: 2,
+  state: "working", wait: null, unread: true, mark: "going", mark_read: false, blocked: null, rev: 2, projects: [], running: 0, waiting_since_unix_ms: null, moved_at_unix_ms: 25,
 };
 
 describe("⌘K on Desk", () => {

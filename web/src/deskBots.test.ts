@@ -4,7 +4,7 @@ import { botDraft, botEditOf, botTiles, handingCard, passesFilter, roomProjects,
 import { nowSections } from "./deskNow";
 import type { Notice, Notices } from "./notices";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
-import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskBot, DeskBotPart, DeskBotThreads, DeskJob, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const row = (number: number, bot: string | undefined, projects: { id: string; label: string }[] = []) => ({ number, bot, projects }) as unknown as DeskThreadRow;
 const ROWS = [row(1, undefined), row(2, "b1", [{ id: "ws-app", label: "app" }]), row(3, "b1"), row(4, "b1", [{ id: "ws-app", label: "app" }, { id: "ws-api", label: "api" }]), row(5, "hide", [{ id: "ws-api", label: "api" }])];
@@ -42,7 +42,7 @@ describe("a bot's room", () => {
 const BOT: DeskBot = {
   id: "b2", name: "배포 점검", default: false, look: { animal: "penguin", color: "teal" }, look_picked: true, photo: { name: "me.png", bytes: 9, path: "/sent/me.png" },
   agent: "claude", model: "opus", effort: "high", selection: { agent: "claude", model: "opus", effort: "high" }, project: { id: "ws-app", name: "app", gone: false },
-  words: "세 줄로", memory: true, threads: 3, running: 1,
+  words: "세 줄로", memory: true, threads: 3, running: 1, profile: null, role: null, answer_style: "", talk_limit: 6, memory_problem: null,
 };
 
 describe("a bot's settings as a save sends them", () => {
@@ -70,7 +70,7 @@ describe("a bot's settings as a save sends them", () => {
     expect(draft.answerStyle).toBe("반말로");
     expect(botEditOf(styled, draft, null)).toEqual({});
     expect(botEditOf(styled, { ...draft, answerStyle: "" }, null)).toEqual({ answer_style: "" });
-    const older = botDraft(BOT, { agent: null, model: null, effort: null });
+    const older = botDraft({ ...BOT, answer_style: undefined } as unknown as DeskBot, { agent: null, model: null, effort: null });
     expect(older.answerStyle).toBeNull();
     expect(botEditOf(BOT, { ...older, words: "두 줄로" }, null)).toEqual({ words: "두 줄로" });
   });
@@ -157,7 +157,7 @@ describe("개요's projects", () => {
 // draws only that.
 describe("a bot's tile", () => {
   const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
-  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, reads: 0, active: 1 }, more: false });
+  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, reads: 0, active: 1 }, more: false }) as DeskBotThreads;
   const working = (bot: string, thread: number): Notice => ({ kind: "bot_thread_working", place: { kind: "bot", device: "local", bot, thread }, group: "working", alerts: { dot: true, count: false, push: false } });
 
   it("works only while the notice list says a thread of it works, and its turn is the section's", () => {

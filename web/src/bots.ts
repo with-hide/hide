@@ -12,11 +12,11 @@ import koala from "./assets/bots/koala.png";
 import otter from "./assets/bots/otter.png";
 import penguin from "./assets/bots/penguin.png";
 import rabbit from "./assets/bots/rabbit.png";
-import type { DeskAttachment, DeskBotLook, ToolWork } from "./snapshot";
+import type { DeskAttachment, DeskBotAnimal, DeskBotColor, DeskBotLook, ToolWork } from "./snapshot";
 
-/** In the core's order (`desk_bot_animal`, `desk_bot_color`), which the name's hash indexes. */
-export const BOT_ANIMALS = ["fox", "cat", "otter", "penguin", "rabbit", "frog", "koala"] as const;
-export const BOT_COLORS = ["slate", "coral", "teal", "lavender", "mustard", "sage", "charcoal"] as const;
+/** In the core's order (`DeskBotLook::ANIMALS`, `COLORS`), which the name's hash indexes. */
+export const BOT_ANIMALS = ["fox", "cat", "otter", "penguin", "rabbit", "frog", "koala"] as const satisfies readonly DeskBotAnimal[];
+export const BOT_COLORS = ["slate", "coral", "teal", "lavender", "mustard", "sage", "charcoal"] as const satisfies readonly DeskBotColor[];
 export type BotAnimal = (typeof BOT_ANIMALS)[number];
 export type BotColor = (typeof BOT_COLORS)[number];
 export type BotLook = DeskBotLook;

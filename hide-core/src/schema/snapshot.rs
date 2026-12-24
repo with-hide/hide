@@ -16,8 +16,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde_json::{Map, Value, json};
 
 /// The parts of the snapshot whose screen types are generated: each type
-/// named here brings every type it reaches. The rest of `web/src/snapshot.ts`
-/// is still written by hand.
+/// named here brings every type it reaches.
 fn snapshot_parts(generator: &mut SchemaGenerator) {
     // Skills and MCP servers (`KitSnapshot::store`, `status.store_answers`,
     // `status.store_asks`).
@@ -123,6 +122,19 @@ fn snapshot_parts(generator: &mut SchemaGenerator) {
     generator.subschema_for::<crate::runtime::turn_answer::TurnAnswerReadSnapshot>();
     // Automations.
     generator.subschema_for::<crate::automations::AutomationsSnapshot>();
+    // Hide Bot's sections, and the answers of a call on its threads.
+    generator.subschema_for::<crate::model::DeskSnapshot>();
+    generator.subschema_for::<crate::model::DeskLiveSnapshot>();
+    generator.subschema_for::<crate::model::DeskCommandsSnapshot>();
+    generator.subschema_for::<crate::model::DeskMentionsSnapshot>();
+    generator.subschema_for::<crate::model::DeskJobsSnapshot>();
+    generator.subschema_for::<crate::model::SessionCardsSnapshot>();
+    generator.subschema_for::<crate::model::DeskThreadsSection>();
+    generator.subschema_for::<crate::model::DeskThreadPage>();
+    generator.subschema_for::<crate::model::DeskThreadListPage>();
+    generator.subschema_for::<crate::model::DeskThreadsPage>();
+    generator.subschema_for::<crate::model::DeskThreadCancelled>();
+    generator.subschema_for::<crate::model::DeskThreadStopped>();
     // Everything else the shell holds, which names the parts above.
     generator.subschema_for::<crate::model::RestSections>();
 }

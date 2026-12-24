@@ -36,7 +36,7 @@ const file = (over: Partial<DeskGlanceFile>): DeskGlanceFile => ({ id: "v1", kin
 
 it("names the thread that opened the file and when, its path read in any spelling, and opens that thread from its number", async () => {
   const openDeskThread = vi.fn();
-  useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({})] } } });
+  useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({})], bot_files_more: {} } } });
   await render(<FileOpenedBy device="win" path={"c:\\work\\hide-app\\docs\\plan.md"} actions={{ openDeskThread } as unknown as Actions} />);
   const chip = document.querySelector<HTMLElement>("[data-desk-file-opened-by='31']")!;
   expect(chip.textContent).toBe("#31");
@@ -47,7 +47,7 @@ it("names the thread that opened the file and when, its path read in any spellin
 
 it("stands nothing beside the thread that opened the file, and its number beside another thread", async () => {
   const room = useUiStore.getState().deskRoom;
-  useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({})] } } });
+  useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({})], bot_files_more: {} } } });
   await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
   try {
     await act(async () => useUiStore.setState({ deskRoom: { ...room, thread: 31 } }));
@@ -60,7 +60,7 @@ it("stands nothing beside the thread that opened the file, and its number beside
 });
 
 it("stands nothing for a file no thread of the room's bot opened", async () => {
-  useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ bot: "other" }), file({ id: "v2", path: "C:/work/hide-app/docs/other.md" })] } } });
+  useShellStore.setState({ deskThreads: { rows: [row], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ bot: "other" }), file({ id: "v2", path: "C:/work/hide-app/docs/other.md" })], bot_files_more: {} } } });
   await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
   expect(document.querySelector("[data-desk-file-opened-by]")).toBeNull();
 });
@@ -76,7 +76,7 @@ it("says a file was opened just now apart from minutes ago, in every interface l
     for (const [language, [now, before]] of Object.entries(words)) {
       await act(async () => { await clientI18n.changeLanguage(language); });
       for (const [ago, said] of [[59_999, now], [12 * 60_000, before]] as const) {
-        useShellStore.setState({ deskThreads: { rows: [{ ...row, title: "예고편 만들기" }], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ opened_at_unix_ms: NOW - ago })] } } });
+        useShellStore.setState({ deskThreads: { rows: [{ ...row, title: "예고편 만들기" }], live_rows: [], bots: [] } as unknown as DeskThreadsSection, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [file({ opened_at_unix_ms: NOW - ago })], bot_files_more: {} } } });
         await render(<FileOpenedBy device="win" path="C:/work/hide-app/docs/plan.md" actions={{} as Actions} />);
         const chip = document.querySelector("[data-desk-file-opened-by='31']")!;
         expect(chip.getAttribute("aria-label")?.split(" · ")[0], `${language} ${ago}`).toBe(said);
