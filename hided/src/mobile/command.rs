@@ -15,7 +15,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Mobile, phones};
+use super::{Mobile, phones, relay};
 use crate::pairing::Caller;
 
 /// How long `pair` waits for the relay before it can show a code: a relay
@@ -83,6 +83,7 @@ pub fn next_action(code: &str) -> &'static str {
         "mobile_unreachable" => {
             "Hide could not reach its relay from this computer: check the network and run hide phone pair again"
         }
+        relay::CERTIFICATE_UNTRUSTED => crate::access::CERTIFICATE_UNTRUSTED_NEXT_ACTION,
         // Made by no build since the phone switch went (mission-127); kept
         // because the contract only grows (hided/AGENTS.md, Renaming).
         "mobile_failed" => {
@@ -219,9 +220,21 @@ impl Mobile {
         let mut frames = self.subscribe_frame();
         self.show_code();
         let reached = tokio::time::timeout(EXPOSED_WITHIN, async {
+            // A refused certificate ends the wait, since no retry within it
+            // changes one. The state may stand from a try before this ask,
+            // so it counts once another was seen after it.
+            let mut asked_anew = false;
             loop {
-                if frames.borrow_and_update()["qr"].is_string() {
-                    return true;
+                {
+                    let frame = frames.borrow_and_update();
+                    if frame["qr"].is_string() {
+                        return true;
+                    }
+                    let untrusted = frame["relay"]["reason"] == relay::CERTIFICATE_UNTRUSTED;
+                    if untrusted && asked_anew {
+                        return false;
+                    }
+                    asked_anew |= !untrusted;
                 }
                 if frames.changed().await.is_err() {
                     return false;
@@ -250,7 +263,13 @@ impl Mobile {
                     self.roads_changed();
                     self.publish();
                 }
-                refused("mobile_unreachable")
+                refused(
+                    if frame["relay"]["reason"] == relay::CERTIFICATE_UNTRUSTED {
+                        relay::CERTIFICATE_UNTRUSTED
+                    } else {
+                        "mobile_unreachable"
+                    },
+                )
             }
         }
     }

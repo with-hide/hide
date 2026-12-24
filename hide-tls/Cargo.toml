@@ -1,0 +1,25 @@
+[package]
+name = "hide-tls"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Whose certificates Hide's own connections to the internet accept, decided
+# once for every client: the relay sockets, the device relay and the HTTPS
+# downloads (docs/adr/0075-outbound-tls-trust.md). It has no hide
+# dependencies.
+
+[dependencies]
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+# The operating system's own judgment of a certificate: Security.framework,
+# CryptoAPI, and the CA files of a Linux distribution. iroh's HTTP client
+# already builds it.
+rustls-platform-verifier = "=0.7.1"
+# `block_in_place`, for a judge a handshake asks from a runtime's worker.
+tokio = { version = "=1.53.2", features = ["rt-multi-thread"] }
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+webpki-roots = "=1.0.12"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
