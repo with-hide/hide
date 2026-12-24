@@ -94,7 +94,7 @@ function BottomSheet({ dim, className, children }: { dim: RefObject<HTMLElement 
       <div ref={grip} aria-hidden="true" data-slot="sheet-grip" className="flex h-xl shrink-0 items-center justify-center">
         <span className="h-xs w-(--size-control-lg) rounded-full bg-muted-foreground opacity-(--opacity-dimmed)" />
       </div>
-      <div data-slot="sheet-body" className={cn("flex flex-col", className, "phone-safe-bottom [--phone-foot:var(--spacing-lg)] max-h-full min-h-0 overflow-y-auto overscroll-contain rounded-none px-xl pt-none")}>{children}</div>
+      <div data-slot="sheet-body" className={cn("flex flex-col [&>p]:shrink-0", className, "phone-safe-bottom [--phone-foot:var(--spacing-lg)] max-h-full min-h-0 overflow-y-auto overscroll-contain rounded-none px-xl pt-none")}>{children}</div>
       <SheetPrimitive.Close ref={close} data-slot="sheet-close" className="sr-only">{t("common.close")}</SheetPrimitive.Close>
     </>
   );

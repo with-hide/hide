@@ -92,7 +92,7 @@ test("a computer that answers late moves no row of the last list", async ({ page
   await page.goto("about:blank");
   await page.goto(relay.origin + "/");
   await expect(page.locator('[data-phone-agent$="|pane-one"]')).toBeVisible();
-  await expect(page.locator("header")).toContainText("다른 폰 1대 연결됨");
+  await expect(page.locator("[data-phone-list]")).toContainText("다른 폰 1대 연결됨");
   await page.clock.fastForward(5_000);
   await expect(page.locator("[data-phone-unreachable]")).toBeVisible();
   await expect(page.locator("[data-phone-kept-looks]")).toBeVisible();
