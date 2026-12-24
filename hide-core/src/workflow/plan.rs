@@ -236,10 +236,14 @@ pub(crate) fn plan(
     if input.nodes.len() > NODE_LIMIT {
         return Err("mission_too_many_nodes".into());
     }
-    check_text("title", input.title.as_deref(), TITLE_LIMIT)?;
-    check_text("github account", input.github.as_deref(), TITLE_LIMIT)?;
-    check_text("check", input.check.as_deref(), LINE_LIMIT)?;
-    check_text("strength_why", input.strength_why.as_deref(), LINE_LIMIT)?;
+    check_text("plan.title", input.title.as_deref(), TITLE_LIMIT)?;
+    check_text("plan.github", input.github.as_deref(), TITLE_LIMIT)?;
+    check_text("plan.check", input.check.as_deref(), LINE_LIMIT)?;
+    check_text(
+        "plan.strength_why",
+        input.strength_why.as_deref(),
+        LINE_LIMIT,
+    )?;
     if input
         .destination
         .as_deref()
@@ -262,12 +266,12 @@ pub(crate) fn plan(
     }
     for (key, repo) in &input.repos {
         check_text(
-            &format!("repos.{key}: check"),
+            &format!("plan.repos.{key}.check"),
             repo.check.as_deref(),
             LINE_LIMIT,
         )?;
         check_text(
-            &format!("repos.{key}: path"),
+            &format!("plan.repos.{key}.path"),
             repo.path.as_deref(),
             LINE_LIMIT,
         )?;
@@ -973,7 +977,7 @@ mod tests {
         );
         assert_eq!(
             refused(&|input| input.check = Some("c".repeat(601))),
-            "check is 601 bytes, at most 600"
+            "plan.check is 601 bytes, at most 600"
         );
         assert_eq!(
             refused(&|input| {
@@ -986,7 +990,7 @@ mod tests {
                     },
                 );
             }),
-            "repos.api: path is empty"
+            "plan.repos.api.path is empty"
         );
         // Sixteen dependencies stay within the limit: what is wrong then is
         // that the plan does not hold them.

@@ -7,6 +7,7 @@
 //! the node (`NodeState::line_work`), which `mission_health::evaluate`
 //! reads.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,11 +17,12 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use super::mission_criteria::{Caller, merged, pull_in};
+use super::mission_outside::{Main, held, resolve_mains};
 use crate::delivery::Actor;
-use crate::mission_criteria::{CriterionKind, CriterionState, same_commit};
+use crate::mission_criteria::{CriterionKind, CriterionState};
 use crate::missions::{LineWork, Mission, MissionCommand, Node};
 use crate::model::PullRequestBadge;
-use crate::node_access::NodeLink;
+use crate::node_access::{LinkError, NodeLink};
 
 /// How long a record waits for its worker's folder to be read, all of its
 /// questions together.
@@ -34,12 +36,23 @@ pub(crate) struct WorkAsk {
     commit: Option<String>,
     /// The branches the node's pull requests go to.
     bases: Vec<String>,
-    /// What names the work of each pull request the node holds, oldest
-    /// first: a merged one's head alone, since its branch may carry new work
-    /// after the merge, and an open one's branch too, which may be ahead of
-    /// what the code host last answered. Empty for one Hide has read nothing
-    /// of yet, just named by its worker: its work is the worker's.
-    pulls: Vec<(u32, Vec<String>)>,
+    /// The pull requests the node holds, oldest first, each with what names
+    /// its work.
+    pulls: Vec<(u32, PullWork)>,
+}
+
+/// What names the work of one of a node's pull requests.
+enum PullWork {
+    /// Hide has read nothing of it yet, just named by its worker: its work
+    /// is the worker's.
+    Unread,
+    /// A merged one's head alone, since its branch may carry new work after
+    /// the merge, and an open one's branch too, which may be ahead of what
+    /// the code host last answered.
+    Read {
+        head: Option<String>,
+        branch: Option<String>,
+    },
 }
 
 /// What a worker's folder answered: the commit the record is for, and
@@ -69,6 +82,9 @@ impl RecordedWork {
 impl WorkAsk {
     pub(crate) fn read(self) -> RecordedWork {
         let until = Instant::now() + WORK_READ_TIME;
+        // A question the machine did not answer, unlike one its Git refused,
+        // says nothing of the commit.
+        let unanswered = Cell::new(false);
         let git = |command: GitCommand| {
             crate::node_access::call_as::<String>(
                 self.node.as_ref(),
@@ -78,6 +94,18 @@ impl WorkAsk {
                 },
                 until.saturating_duration_since(Instant::now()),
             )
+            .map_err(|error| {
+                if !matches!(error, LinkError::Refused(_)) {
+                    unanswered.set(true);
+                }
+                error.to_string()
+            })
+        };
+        let unread = |cause: &str| {
+            crate::diagnostic!(json!({
+                "component": "missions", "kind": "mission.record_folder_unread", "cause": cause,
+            }));
+            RecordedWork::default()
         };
         let commit = match &self.commit {
             Some(commit) => commit.clone(),
@@ -85,41 +113,41 @@ impl WorkAsk {
                 name: "HEAD".into(),
             }) {
                 Ok(head) => head.trim().to_owned(),
-                Err(error) => {
-                    crate::diagnostic!(json!({
-                        "component": "missions", "kind": "mission.record_folder_unread",
-                        "cause": error.to_string(),
-                    }));
-                    return RecordedWork::default();
-                }
+                Err(cause) => return unread(&cause),
             },
         };
-        // None when this repository does not have `holder` or the commit.
-        let holds = |holder: &str| {
-            if same_commit(holder, &commit) {
-                return Some(true);
-            }
-            git(GitCommand::CountCommits {
-                base: holder.to_owned(),
-                head: commit.clone(),
-            })
-            .ok()
-            .map(|count| count.trim() == "0")
+        let holds = |branch: &str| {
+            resolve_mains(&git, branch)
+                .is_ok_and(|mains| held(&git, &mains, &commit).unwrap_or(false))
         };
-        // A base as last fetched, or the local branch where no remote has it.
-        let in_base = self.bases.iter().any(|base| {
-            holds(&format!("refs/remotes/origin/{base}"))
-                .or_else(|| holds(&format!("refs/heads/{base}")))
-                == Some(true)
-        });
+        let at_head = |head: &String| {
+            let head = Main {
+                name: head.clone(),
+                commit: head.clone(),
+            };
+            held(&git, &[head], &commit).unwrap_or(false)
+        };
+        let in_base = self.bases.iter().any(|base| holds(base));
         let holder = || {
             self.pulls
                 .iter()
-                .find(|(_, names)| names.iter().any(|name| holds(name) == Some(true)))
-                .or_else(|| self.pulls.iter().find(|(_, names)| names.is_empty()))
+                .find(|(_, work)| match work {
+                    PullWork::Unread => false,
+                    PullWork::Read { head, branch } => {
+                        head.as_ref().is_some_and(at_head) || branch.as_deref().is_some_and(holds)
+                    }
+                })
+                .or_else(|| {
+                    self.pulls
+                        .iter()
+                        .find(|(_, work)| matches!(work, PullWork::Unread))
+                })
                 .map(|(number, _)| *number)
         };
         let pr = if in_base { None } else { holder() };
+        if !in_base && pr.is_none() && unanswered.get() {
+            return unread("the folder's machine stopped answering");
+        }
         RecordedWork {
             commit: Some(commit),
             in_base,
@@ -186,18 +214,8 @@ impl Runtime {
     /// each it holds (`WorkAsk`), a closed one left out: its work reaches
     /// nothing. A stale answer of the code host serves, and one no answer
     /// lists is read from what Hide last saw of it and the node's branch.
-    fn node_work(
-        &self,
-        mission: &Mission,
-        row: Node<'_>,
-    ) -> (Vec<String>, Vec<(u32, Vec<String>)>) {
+    fn node_work(&self, mission: &Mission, row: Node<'_>) -> (Vec<String>, Vec<(u32, PullWork)>) {
         let listed = self.mission_reads(mission).of(row);
-        let branch = |name: &str| {
-            [
-                format!("refs/heads/{name}"),
-                format!("refs/remotes/origin/{name}"),
-            ]
-        };
         let mut bases: Vec<String> = mission
             .node_repository(row)
             .and_then(|repository| {
@@ -209,33 +227,27 @@ impl Runtime {
             .collect();
         let mut pulls = Vec::new();
         for &number in &row.prs {
-            let mut holders = Vec::new();
-            match pull_in(listed, number) {
-                Some(pull) => {
+            let work = match (pull_in(listed, number), row.seen(number)) {
+                (Some(pull), _) => {
                     if !bases.contains(&pull.base_branch) {
                         bases.push(pull.base_branch.clone());
                     }
                     if pull.badge == PullRequestBadge::Closed {
                         continue;
                     }
-                    holders.extend(pull.head_oid.clone());
-                    if !merged(pull) {
-                        holders.extend(branch(&pull.head_branch));
+                    PullWork::Read {
+                        head: pull.head_oid.clone(),
+                        branch: (!merged(pull)).then(|| pull.head_branch.clone()),
                     }
                 }
-                None => {
-                    if let Some(seen) = row.seen(number) {
-                        if seen.closed {
-                            continue;
-                        }
-                        holders.extend(seen.head.clone());
-                        if !seen.merged {
-                            holders.extend(row.branch.iter().flat_map(|name| branch(name)));
-                        }
-                    }
-                }
-            }
-            pulls.push((number, holders));
+                (None, Some(seen)) if seen.closed => continue,
+                (None, Some(seen)) => PullWork::Read {
+                    head: seen.head.clone(),
+                    branch: row.branch.clone().filter(|_| !seen.merged),
+                },
+                (None, None) => PullWork::Unread,
+            };
+            pulls.push((number, work));
         }
         (bases, pulls)
     }
@@ -389,6 +401,10 @@ mod tests {
         let two = commit(root, "two");
         // #1 merged at its head (a squash, so main holds none of it); #2 is
         // open and its branch is a commit past the code host's answer.
+        let at = |head: Option<&str>, branch: Option<&str>| PullWork::Read {
+            head: head.map(str::to_owned),
+            branch: branch.map(str::to_owned),
+        };
         let ask = |named: Option<&str>| {
             WorkAsk {
                 node: Arc::new(hide_node::Local::of_process()),
@@ -396,15 +412,11 @@ mod tests {
                 commit: named.map(str::to_owned),
                 bases: vec!["main".into()],
                 pulls: vec![
-                    (1, vec![merged.clone()]),
-                    (
-                        2,
-                        vec![
-                            two_listed.clone(),
-                            "refs/heads/feat/two".into(),
-                            "refs/remotes/origin/feat/two".into(),
-                        ],
-                    ),
+                    (1, at(Some(&merged), None)),
+                    (2, at(Some(&two_listed), Some("feat/two"))),
+                    // Merged with a head its host did not name: it holds
+                    // nothing, unlike one not read yet.
+                    (3, at(None, None)),
                 ],
             }
             .read()
@@ -436,8 +448,44 @@ mod tests {
             folder: root.join("gone").to_string_lossy().into_owned(),
             commit: None,
             bases: vec!["main".into()],
-            pulls: vec![(1, vec![merged.clone()])],
+            pulls: vec![(1, at(Some(&merged), None))],
         };
         assert_eq!(gone.read(), RecordedWork::default());
+
+        // The machine goes away after it named the commit: not read, never
+        // "in none of them"; one just named and not read yet holds it.
+        struct Leaves;
+        impl NodeLink for Leaves {
+            fn call(
+                &self,
+                call: Call,
+                _: Duration,
+            ) -> Result<crate::node_access::LinkAnswer, LinkError> {
+                match call {
+                    Call::Git {
+                        command: GitCommand::RefCommit { name },
+                        ..
+                    } if name == "HEAD" => Ok(crate::node_access::LinkAnswer::Parsed(json!(
+                        "f".repeat(40)
+                    ))),
+                    _ => Err(LinkError::NotConnected("gone".into())),
+                }
+            }
+        }
+        let left = |pulls| {
+            WorkAsk {
+                node: Arc::new(Leaves),
+                folder: "/anywhere".into(),
+                commit: None,
+                bases: vec!["main".into()],
+                pulls,
+            }
+            .read()
+        };
+        assert_eq!(
+            left(vec![(1, at(Some(&merged), None))]),
+            RecordedWork::default()
+        );
+        assert_eq!(left(vec![(8, PullWork::Unread)]).pr, Some(8));
     }
 }

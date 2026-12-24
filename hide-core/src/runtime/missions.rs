@@ -1935,10 +1935,15 @@ fn apart_words(node: Node<'_>, pr: &str) -> Option<(String, String)> {
             None => format!("{} at a commit Hide could not read", work.line),
         })
         .collect();
+    let merged = node
+        .current_pr()
+        .and_then(|number| node.seen(number))
+        .is_none_or(|seen| seen.merged);
     (!lines.is_empty()).then(|| {
         (
             format!(
-                "{pr} is merged, but its worker recorded lines on work in none of its merged pull requests: {}",
+                "{pr} is {}, but its worker recorded lines on work in none of its pull requests: {}",
+                if merged { "merged" } else { "ready" },
                 lines.join(", ")
             ),
             format!(
@@ -1983,7 +1988,7 @@ fn attention_words(
         ),
         Some(Reason::UnplannedPr) => raise(
             format!("its worker opened {pr}, which no node holds"),
-            "attach it with `hide mission node --pr`, or leave it",
+            "attach it with `hide mission node --pr`, or leave it outside and set the node done yourself when its own work is: Hide does not finish the node past it",
         ),
         Some(Reason::WakeRefused) => raise(
             format!("Hide could not wake its sleeping worker about {pr}"),

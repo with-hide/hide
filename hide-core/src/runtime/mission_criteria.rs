@@ -202,8 +202,9 @@ impl Runtime {
     /// catalog reads for the checkout its check command ran in, whoever
     /// works the node now, or, once its pull request is merged, that pull
     /// request's head, which is the work that reached main. None when Hide
-    /// cannot read it, its machine not answering included, and then no
-    /// check passes.
+    /// cannot read it, its machine not answering included, and then a check
+    /// passes only for the head of the node's pull request
+    /// (`Criterion::shown`).
     pub(super) fn node_head(
         &self,
         mission: &Mission,
@@ -352,8 +353,9 @@ impl Runtime {
         out
     }
 
-    /// The node's view of each line now: a check command passed for another
-    /// commit, or for a folder Hide cannot read, shows open (B7, B32).
+    /// The node's view of each line now: a check command passed for a commit
+    /// that is neither its folder's nor its pull request's head shows open
+    /// (B7, B32).
     pub(super) fn shown_criteria(
         &self,
         mission: &Mission,
@@ -826,14 +828,17 @@ impl Runtime {
         Ok((self.record_answer(&id, node, key, &caller), true))
     }
 
-    /// What `hide mission record` answers: the mission, and why the line it
-    /// recorded does not count now, when it does not (`not_counted`).
+    /// What `hide mission record` answers: why the line it recorded does not
+    /// count now, when it does not (`not_counted`), then the mission. A big
+    /// mission's answer is hundreds of kilobytes on one line, which an
+    /// agent's shell cuts at its end, so what its worker has to act on goes
+    /// first.
     fn record_answer(&self, id: &str, node: &str, key: &str, caller: &Caller<'_>) -> Value {
-        let mut answer = json!({"mission": self.mission_view_for(id, caller)});
-        if let Some(why) = self.not_counted(id, node, key) {
-            answer["not_counted"] = why;
+        let mission = self.mission_view_for(id, caller);
+        match self.not_counted(id, node, key) {
+            Some(why) => json!({"not_counted": why, "mission": mission}),
+            None => json!({"mission": mission}),
         }
-        answer
     }
 
     /// `hide mission skip` (B11, B12): the Conductor goes past a line with

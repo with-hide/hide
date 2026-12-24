@@ -612,7 +612,9 @@ pub struct Attention {
     /// mission-multi-repo D-7, D-14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
-    /// The worker registration it is about, for a worker that ended.
+    /// The worker registration it is about: one that ended, or the one that
+    /// recorded the node's lines on other work (`NodeState::apart`), which
+    /// makes that a cause of its own beside a line left open at the merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The mission's count of raises, which names this one in its letters.
@@ -1943,8 +1945,8 @@ impl NodeState {
     }
 
     /// Makes `number` the node's current pull request, keeping the others.
-    /// One it did not hold carries the work its lines were recorded on, so
-    /// none is recorded again for it.
+    /// One it did not hold is taken to carry the work its lines were recorded
+    /// on, without asking Git, so none is recorded again for it.
     pub(crate) fn attach_pr(&mut self, number: u32) {
         if !self.prs.contains(&number) {
             self.line_work.clear();

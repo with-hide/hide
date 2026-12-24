@@ -81,7 +81,11 @@ impl crate::node_access::NodeLink for WorkFolder {
             Call::Git {
                 command: GitCommand::RefCommit { name },
                 ..
-            } if name == "HEAD" => self.head.clone(),
+            } => match name.as_str() {
+                "HEAD" => self.head.clone(),
+                // A branch stands for itself in `held`.
+                branch => Some(branch.to_owned()),
+            },
             Call::Git {
                 command: GitCommand::CountCommits { base, head },
                 ..
@@ -8794,6 +8798,21 @@ fn three_merged(runtime: &mut Runtime) {
     .unwrap();
     read_pulls(runtime, merged_three());
     assert_eq!(node_view(runtime, "fix").status, NodeStatus::Working);
+    // The Conductor was told of the line open at the merge, and read it.
+    assert_eq!(raised_letters(runtime).len(), 1);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.wakes.clear();
+}
+
+/// The letters waiting for the Conductor about the mission's raises.
+fn raised_letters(runtime: &Runtime) -> Vec<String> {
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    mission
+        .wakes
+        .iter()
+        .filter(|wake| wake.event == WakeEvent::Attention)
+        .map(|wake| crate::runtime::missions::wake_body(mission, wake))
+        .collect()
 }
 
 fn merged_three() -> Vec<PullRequestSnapshot> {
@@ -8839,6 +8858,8 @@ fn a_line_recorded_on_work_no_pull_request_of_the_node_holds_does_not_finish_it(
         fix.attention.map(|attention| attention.reason),
         Some(AttentionReason::MergedUnproven)
     );
+    // What the worker does next leads an answer its shell may cut.
+    assert!(answer.to_string().starts_with(r#"{"not_counted":"#));
     assert_eq!(answer["not_counted"]["line"], "c1");
     assert_eq!(answer["not_counted"]["commit"], NEXT_HEAD);
     assert_eq!(answer["not_counted"]["judged_by"], HEAD);
@@ -8848,19 +8869,17 @@ fn a_line_recorded_on_work_no_pull_request_of_the_node_holds_does_not_finish_it(
             .unwrap()
             .contains("hide mission node fix --pr")
     );
-    let mission = runtime.missions.book.get("mission-1").unwrap();
-    let raised = mission
-        .wakes
-        .iter()
-        .rfind(|wake| wake.event == WakeEvent::Attention)
-        .expect("the Conductor is told");
-    let body = crate::runtime::missions::wake_body(mission, raised);
+    // Two evaluations after the record, one new letter.
+    let letters = raised_letters(&runtime);
+    let [letter] = letters.as_slice() else {
+        panic!("{letters:?}");
+    };
     assert!(
-        body.contains(&format!("c1 at {}", &NEXT_HEAD[..10])) && body.contains("--pr <n>"),
-        "{body}"
+        letter.contains(&format!("c1 at {}", &NEXT_HEAD[..10])) && letter.contains("--pr <n>"),
+        "{letter}"
     );
-
     // A restart keeps what the line was recorded on.
+    let mission = runtime.missions.book.get("mission-1").unwrap();
     let bytes = crate::missions::encode_mission(mission).unwrap();
     let read = crate::missions::decode(&bytes)
         .unwrap()
@@ -8917,7 +8936,7 @@ fn a_line_recorded_on_other_work_leaves_the_conductors_word_and_a_record_on_the_
     // The folder moved on to main after the merge, which holds its commit.
     runtime.use_own_node(Arc::new(WorkFolder::on(
         OTHER_HEAD,
-        &[(OTHER_HEAD, &["refs/remotes/origin/main"])],
+        &[(OTHER_HEAD, &["origin/main"])],
     )));
     let (answer, changed) =
         command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
@@ -8941,11 +8960,10 @@ fn a_line_recorded_from_a_folder_hide_cannot_read_does_not_finish_the_node() {
     assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Working);
     assert_eq!(answer["not_counted"]["line"], "c1");
     assert!(answer["not_counted"]["commit"].is_null());
-    let mission = runtime.missions.book.get("mission-1").unwrap();
-    let body = crate::runtime::missions::wake_body(mission, mission.wakes.last().unwrap());
+    let letters = raised_letters(&runtime);
     assert!(
-        body.contains("c1 at a commit Hide could not read"),
-        "{body}"
+        letters.len() == 1 && letters[0].contains("c1 at a commit Hide could not read"),
+        "{letters:?}"
     );
 
     command(
@@ -8956,6 +8974,40 @@ fn a_line_recorded_from_a_folder_hide_cannot_read_does_not_finish_the_node() {
     .unwrap();
     read_pulls(&mut runtime, merged_three());
     assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Done);
+}
+
+/// A node whose pull request the operator merges is finished once that is
+/// ready, before its merge: a line recorded on other work keeps it, and its
+/// Conductor is told rather than left with a node that waits on no one.
+#[test]
+fn a_ready_node_the_operator_merges_is_raised_for_a_line_recorded_on_other_work() {
+    use crate::missions::AttentionReason;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    met_fix(&mut runtime);
+    on_next_work(&mut runtime);
+    command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "c1", json!({"evidence": "the next part"})),
+    )
+    .unwrap();
+    read_pulls(
+        &mut runtime,
+        vec![pull(7, HEAD, PullRequestBadge::Open, None)],
+    );
+    let fix = node_view(&runtime, "fix");
+    assert_eq!(fix.status, NodeStatus::Working);
+    assert_eq!(
+        fix.attention.map(|attention| attention.reason),
+        Some(AttentionReason::MergedUnproven)
+    );
+    let letters = raised_letters(&runtime);
+    assert!(
+        letters.len() == 1 && letters[0].contains("is ready, but its worker recorded"),
+        "{letters:?}"
+    );
 }
 
 /// A line recorded on the work of a pull request the node holds is not for
