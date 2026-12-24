@@ -42,12 +42,12 @@ export type PracticeFieldKey = { input: string; key: "Enter"; words?: string };
 
 export type PracticeStep<M = unknown> = {
   id: string;
-  /** Listed on the quest card; a step without it is not a task of its own. */
+  /** A task of its own, named on the chapter's card on the list and on its end card. */
   quest?: true;
   /** What the spotlight rings: a selector into the real shell; every match is ringed as one box. */
   target?: string;
-  /** Where the bubble sits beside the target; `center` floats it low in the middle. */
-  side: "right" | "left" | "bottom" | "inside" | "center";
+  /** What the step's words are about when its target is one small control in it (a card, a dialog): the guide's card stands clear of all of it. */
+  about?: string;
   /** The three parts of the screen, drawn as labeled zones. */
   zones?: true;
   /** The command the step teaches; ⏎ presses its chord unless the step has a gesture. */
@@ -71,7 +71,7 @@ export type PracticeStep<M = unknown> = {
   wait?: true;
   /**
    * How long, in ms, the screen plays alone before the guide comes in: no dim,
-   * ring or bubble until then, so a scene the learner meets first is seen
+   * ring or card until then, so a scene the learner meets first is seen
    * before anything covers it. ⏎ brings the guide in at once.
    */
   scene?: number;
@@ -104,8 +104,6 @@ export type PracticeChapter<M = unknown> = {
   resumeStep?: (version: number, step: number) => number;
   world: PracticeWorld<M>;
   steps: PracticeStep<M>[];
-  /** Whether the quest card lists the steps; a look-only tour has nothing to tick. */
-  quest: boolean;
   /** The move its card plays on the list. */
   preview: PracticePreviewKind;
   /** The app version the chapter came with, when a release named it among its main features; its card says `새로 · <since>` until it is played. */
