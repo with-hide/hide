@@ -74,6 +74,20 @@ pub fn certificate_refused(error: &(dyn Error + 'static)) -> bool {
     within.is_some_and(certificate_refused)
 }
 
+/// Runs `ask`, which reads the system's store and on Windows may wait on the
+/// network for ten seconds, with this thread's other tasks handed to another
+/// one. rustls asks for its answer in the middle of a handshake, so it
+/// cannot be awaited; a runtime of one thread has nothing to hand on.
+fn off_the_worker<T>(ask: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(ask)
+        }
+        _ => ask(),
+    }
+}
+
 /// The compiled-in roots, then the operating system.
 #[derive(Debug)]
 struct Judge {
@@ -117,10 +131,13 @@ impl ServerCertVerifier for Judge {
         // Read anew each time, so a root the operator just installed counts
         // on the next attempt without a restart. A system with no store to
         // read has nothing to add to the refusal.
-        let Ok(system) = rustls_platform_verifier::Verifier::new(Arc::clone(&self.provider)) else {
-            return Err(refused);
-        };
-        system.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
+        off_the_worker(|| {
+            let Ok(system) = rustls_platform_verifier::Verifier::new(Arc::clone(&self.provider))
+            else {
+                return Err(refused);
+            };
+            system.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
+        })
     }
 
     fn verify_tls12_signature(

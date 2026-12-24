@@ -19,7 +19,9 @@ The compiled-in roots are asked first, and the system only about a certificate t
 A connection that worked before the system was asked works the same, with no wait on the system's store, and a machine whose store is missing or empty (a bare container, a small Linux device) still connects.
 The system's judge is `rustls-platform-verifier`: Security.framework on macOS, CryptoAPI on Windows, and the distribution's CA files on Linux, where `SSL_CERT_FILE` and `SSL_CERT_DIR` name others.
 It is read anew for each certificate the compiled-in roots refuse, so a root installed while Hide runs counts on the next attempt.
-So a root the account removed from its own store but Mozilla still lists is accepted, as it was before.
+Asking blocks the thread that asks, and on Windows may take ten seconds when the address that lists revoked certificates does not answer.
+`hide_tls` hands that thread's other tasks to another one meanwhile, and `hided/src/wss.rs` gives a handshake twenty seconds, apart from the ten an address has to take the connection.
+A root the account removed from its own store but Mozilla still lists is accepted, as it was before.
 
 | Connection | How it takes the rule |
 | --- | --- |

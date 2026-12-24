@@ -498,9 +498,7 @@ async fn admitted(
         REGISTERED_FIELDS_HEADER,
         HeaderValue::from_static(REGISTERED_FIELD_FCM),
     );
-    let mut socket = tokio::time::timeout(DEADLINE, wss::connect(request, config))
-        .await
-        .map_err(|_| LinkError::Closed)??;
+    let mut socket = wss::connect(request, config).await?;
     let hello = DeviceHello::new(&keys.device.public_key(), PHONE_PROTOCOL)?;
     let (push, fcm) = tokio::time::timeout(DEADLINE, async {
         socket

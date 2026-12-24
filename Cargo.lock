@@ -1824,8 +1824,10 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "noq",
  "reqwest",
+ "rustls",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "workspace-hack",
 ]
 
@@ -1954,6 +1956,7 @@ version = "0.1.0"
 dependencies = [
  "rustls",
  "rustls-platform-verifier",
+ "tokio",
  "ureq",
  "webpki-roots 1.0.12",
  "workspace-hack",

@@ -29,7 +29,6 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::mobile::relay::CERTIFICATE_UNTRUSTED;
 
-const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 const IO_DEADLINE: Duration = Duration::from_secs(10);
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 const ANSWER_DEADLINE: Duration = Duration::from_secs(30);
@@ -146,9 +145,8 @@ async fn exchange_async(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
-    let mut socket = tokio::time::timeout(CONNECT_DEADLINE, crate::wss::connect(relay_url, config))
+    let mut socket = crate::wss::connect(relay_url, config)
         .await
-        .map_err(|_| RelayRefusal::lost(false))?
         .map_err(|error| {
             if hide_tls::certificate_refused(&error) {
                 RelayRefusal::known(CERTIFICATE_UNTRUSTED, false)

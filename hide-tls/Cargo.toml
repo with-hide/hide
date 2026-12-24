@@ -15,6 +15,8 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring", "
 # CryptoAPI, and the CA files of a Linux distribution. iroh's HTTP client
 # already builds it.
 rustls-platform-verifier = "=0.7.1"
+# `block_in_place`, for a judge a handshake asks from a runtime's worker.
+tokio = { version = "=1.53.2", features = ["rt-multi-thread"] }
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 webpki-roots = "=1.0.12"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
