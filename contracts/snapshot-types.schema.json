@@ -9204,7 +9204,7 @@
         "what",
         "folds"
       ],
-      "description": "One thing that waits on the operator over a bot's main box (`확인할 것`),\nits main conversation's own or one of its threads': read or not, it\nstands until it is answered or put away. The core decides what is on the\nlist and in what order (`Runtime::desk_checks`), and every screen draws it."
+      "description": "One thing that waits on the operator over a bot's main box (`확인할 것`),\nits main conversation's own or one of its threads': read or not, it\nstands until it is answered or put away, but for a reply Hide AI read as\na question, which leaves once the operator read it in its thread. The\ncore decides what is on the list and in what order\n(`Runtime::desk_checks`), and every screen draws it."
     },
     "DeskCheckKind": {
       "oneOf": [

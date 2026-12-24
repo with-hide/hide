@@ -382,6 +382,8 @@ type PhoneState = {
   botStops: boolean;
   /** Whether the open computer folds a Hide Bot thread's question card in its core (`ask_fold` in its hello on this page, `bot_ask_fold`); false until it says so, so a card on a computer before it shows no `×`. */
   askFolds: boolean;
+  /** Whether it folds several of them in one message (`ask_fold_many` in its hello); false until it says so, so one before it gets a message for each. */
+  askFoldsMany: boolean;
   /** Whether the open computer puts an agent's own question away from the phone (`session_ask_fold` in its hello); false until it says so, so its tray shows no `×`. */
   sessionAskFolds: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
@@ -560,6 +562,7 @@ const initial: PhoneState = {
   botApprovals: false,
   botStops: false,
   askFolds: false,
+  askFoldsMany: false,
   sessionAskFolds: false,
   queues: false,
   terminalKeys: false,
@@ -697,6 +700,7 @@ export function applyFrame(frame: ServerFrame): void {
         botApprovals: frame.bot_approval === true,
         botStops: frame.bot_stop === true,
         askFolds: frame.ask_fold === true,
+        askFoldsMany: frame.ask_fold_many === true,
         sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,

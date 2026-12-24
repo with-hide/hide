@@ -373,7 +373,7 @@ impl Runtime {
             // The bot tells the result, not the question, which the operator
             // has still to read.
             if !matches!(unanswered, Some(Unanswered::Waits)) {
-                line.seen = line.seen.max(reply);
+                line.read_as_told(reply);
                 line.read_mission_ends();
             }
             self.desk.threads.results_due.remove(&thread);

@@ -18,13 +18,14 @@ export type AskLine = { id: string; text: string; at_unix_ms: number; quote?: st
  * place, oldest first, while the list stays drawn: a line put away holds
  * 되돌리기 and leaves that state when the core lists it as open again after
  * it was gone. The session record, the turn card and Desk's question line
- * read this one hold.
+ * read this one hold. One press may put several away or bring them back, and
+ * is one call of `onSet`.
  */
-export function useAwayAsks(asks: readonly AskLine[], onSet: (id: string, status: "open" | "dismissed") => void): {
+export function useAwayAsks(asks: readonly AskLine[], onSet: (ids: readonly string[], status: "open" | "dismissed") => void): {
   lines: AskLine[];
   isAway: (id: string) => boolean;
-  putAway: (ask: AskLine) => void;
-  bringBack: (id: string) => void;
+  putAway: (...asks: AskLine[]) => void;
+  bringBack: (...ids: string[]) => void;
 } {
   // `gone` is set once the core no longer lists the line; listed again after that, it is open again.
   const [away, setAway] = useState<readonly { ask: AskLine; gone: boolean }[]>([]);
@@ -39,13 +40,13 @@ export function useAwayAsks(asks: readonly AskLine[], onSet: (id: string, status
   return {
     lines,
     isAway: (id) => away.some((one) => one.ask.id === id),
-    putAway: (ask) => {
-      onSet(ask.id, "dismissed");
-      setAway((held) => [...held, { ask, gone: false }]);
+    putAway: (...put) => {
+      onSet(put.map((ask) => ask.id), "dismissed");
+      setAway((held) => [...held, ...put.map((ask) => ({ ask, gone: false }))]);
     },
-    bringBack: (id) => {
-      onSet(id, "open");
-      setAway((held) => held.filter((one) => one.ask.id !== id));
+    bringBack: (...ids) => {
+      onSet(ids, "open");
+      setAway((held) => held.filter((one) => !ids.includes(one.ask.id)));
     },
   };
 }
@@ -71,7 +72,7 @@ export function OpenAskList({ asks, onSet, time, frame, mark = "text-warning" }:
   mark?: string;
 }) {
   const { t } = useInterfaceTranslation();
-  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
+  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, (ids, status) => ids.forEach((id) => onSet(id, status)));
   if (!lines.length) return null;
   const small = "h-auto shrink-0 px-xs py-0 text-micro";
   return frame(

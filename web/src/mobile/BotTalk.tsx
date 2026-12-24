@@ -35,7 +35,7 @@ import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDe
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { deskAskItem } from "../ownAsks";
 import { askedOnDevice, deviceStops, waitsForAnswer, workUnheard } from "../deviceBots";
-import { answerApproval, answerBot, boxKey, deliverFromPhone, findInThread, foldAsk, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, stopBot, viewThread, type BotBox } from "./botThreads";
+import { answerApproval, answerBot, boxKey, deliverFromPhone, findInThread, foldAsks, talkMoreFromPhone, openThreadPage, pageItems, readLater, readThread, seeThread, stopBot, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
 import { FindBar } from "./FindBar";
 import { LookCards, lookOutputs } from "./Looks";
@@ -188,7 +188,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const answerQuestion = (ask: AskLine) => { setBotDraft(key, { quote: questionQuote(ask) ?? undefined }); focusBotBox(key); };
   const foldQuestion = (id: string, status: "open" | "dismissed") => {
     if (status === "dismissed" && answered === id) setBotDraft(key, { quote: undefined });
-    foldAsk(id, status);
+    foldAsks([id], status);
   };
   const outputs = row?.made?.outputs;
   const views = useMemo(() => outputTrayViews(lookOutputs(outputs ?? []), (output) => {
@@ -378,7 +378,7 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   const botWords = useBotWords(talkOn, row);
   const actions: DeskChatActions = {
     // A computer before `ask_fold` keeps no fold, so its cards show no `×`.
-    questionFold: askFolds && page.page ? questionFoldOf(thread, page.page, foldAsk) : undefined,
+    questionFold: askFolds && page.page ? questionFoldOf(thread, page.page, (id, status) => foldAsks([id], status)) : undefined,
     onAsk: (card, text, way) => answerBot(thread, card, text, way === "choice" ? "choice" : "direct"),
     // The desktop's card with the agent's own options, to a computer that takes the answer; its words cut on the way, it is read whole on the desktop.
     onApproval: approvals ? (id, option, text) => answerApproval(thread, id, option, text) : undefined,

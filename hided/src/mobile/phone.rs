@@ -1765,6 +1765,9 @@ async fn run(
     // It folds a thread's question card in the core (`bot_ask_fold`), so a
     // fold stands on every screen; to an older one the phone shows no `×`.
     hello["ask_fold"] = json!(true);
+    // It folds several in one message (`bot_ask_fold` with `ids`); to an
+    // older one the phone sends one message for each.
+    hello["ask_fold_many"] = json!(true);
     // It puts a question an agent's session asked away (`session_ask_fold`);
     // to an older one the phone shows no `×` over an agent's reply bar.
     hello["session_ask_fold"] = json!(true);
