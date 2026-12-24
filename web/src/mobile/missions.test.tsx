@@ -765,7 +765,8 @@ it("keeps the written answer when it is refused, shows why in words, and sends i
 
     await serve({ type: "mission_result", request_id: answers()[0]!.request_id as string, mission: "m-turn", ok: false, reason: "gone" });
     expect(container.querySelector("[data-phone-answer-error]")!.textContent).toContain("no longer open");
-    expect(container.querySelector<HTMLInputElement>("[data-phone-answer-input]")!.value).toBe("  merge after lunch ");
+    const kept = container.querySelector<HTMLInputElement>("[data-phone-answer-input]")!;
+    expect([kept.value, kept.closest("[inert]")], "back with the question, open on what was written").toEqual(["  merge after lunch ", null]);
 
     // Nothing reached the Conductor, so pressing again is a new request, not a repeat.
     await click("[data-phone-answer-send]");
