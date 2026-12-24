@@ -2173,7 +2173,7 @@ mod worktree_observer_tests {
     }
 
     #[test]
-    fn unchanged_and_rejected_worktree_answers_leave_the_observer_silent() {
+    fn an_overtaken_worktree_answer_is_shown_while_loading_goes_on() {
         let fixture = ObserverFixture::new();
         let catalog = fixture.catalog();
         let original_request = fixture.answer(catalog.clone()).request;
@@ -2187,31 +2187,37 @@ mod worktree_observer_tests {
         );
         assert_eq!(after["rest"]["git_worktrees_loading"], false);
 
+        // On a machine whose agents keep running Git every read is overtaken:
+        // one that waited for a quiet moment kept the old rows for as long.
         fixture.runtime.lock().expect("runtime").refresh_worktrees();
         assert_eq!(fixture.snapshot()["rest"]["git_worktrees_loading"], true);
-        let mut rejected = fixture.catalog();
-        rejected.projects[0].worktrees[0].lock_reason = Some("Unaccepted facts".into());
-        let mut stale_request = fixture.answer(rejected.clone());
-        stale_request.request = original_request;
-        let _ = publish_worktrees(&fixture.context, stale_request);
-        fixture.expect_silence();
-        let after = fixture.snapshot();
-        assert_eq!(
-            after["rest"]["git_worktrees"],
-            before["rest"]["git_worktrees"]
-        );
-        assert_eq!(after["rest"]["git_worktrees_loading"], true);
+        for (reason, request, observations_current) in [
+            ("Overtaken by a request", original_request, true),
+            (
+                "Overtaken by a Git change",
+                fixture.answer(fixture.catalog()).request,
+                false,
+            ),
+        ] {
+            let mut catalog = fixture.catalog();
+            catalog.projects[0].worktrees[0].lock_reason = Some(reason.into());
+            let answer = WorktreeAnswer {
+                request,
+                observations_current,
+                ..fixture.answer(catalog)
+            };
+            let _ = publish_worktrees(&fixture.context, answer.clone());
+            fixture.expect_wake_after_unlock();
+            let after = fixture.snapshot();
+            assert_eq!(
+                after["rest"]["git_worktrees"]["worktrees"][0]["lock_reason"],
+                reason
+            );
+            assert_eq!(after["rest"]["git_worktrees_loading"], true);
 
-        let mut stale_observation = fixture.answer(rejected);
-        stale_observation.observations_current = false;
-        let _ = publish_worktrees(&fixture.context, stale_observation);
-        fixture.expect_silence();
-        let after = fixture.snapshot();
-        assert_eq!(
-            after["rest"]["git_worktrees"],
-            before["rest"]["git_worktrees"]
-        );
-        assert_eq!(after["rest"]["git_worktrees_loading"], true);
+            let _ = publish_worktrees(&fixture.context, answer);
+            fixture.expect_silence();
+        }
     }
 }
 
