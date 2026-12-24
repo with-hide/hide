@@ -47,7 +47,12 @@ final class AllowNotificationsUITests: XCTestCase {
         let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         middle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
         XCTAssertTrue(back.exists, "a swipe inside the conversation must stay in the conversation")
+        // Held short of the middle, the page has come along with the finger, and settles back once it is let go.
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+        let rest = back.frame.minX
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        let settled = expectation(for: NSPredicate { _, _ in back.exists && abs(back.frame.minX - rest) < 1 }, evaluatedWith: nil)
+        wait(for: [settled], timeout: 5)
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
         XCTAssertTrue(back.waitForNonExistence(timeout: 5), "an edge swipe must use the List back action")
     }

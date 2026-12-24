@@ -520,6 +520,8 @@ export type StartTarget = {
   branch?: string | null;
   /** The project's main checkout, where choosing the project starts; absent from a Mac that predates it. */
   main?: boolean;
+  /** Whether a start here takes files (`stages`); absent from a computer whose starts take none, which shows no `+` in the sheet. */
+  files?: boolean;
   /** The device's name; null is the core's own machine, named from the catalog's `core_platform`. */
   device_label: string | null;
   connected: boolean;
@@ -775,7 +777,7 @@ export type PhoneMessage =
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
   | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string; effort?: string }
   | { type: "start_sheet"; open: boolean }
-  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string; effort?: string }
+  | { type: "start_agent"; request_id: string; text: string; target: string; kind: StartKind; model?: string; effort?: string; /** The files attached, by their upload stages; only to a target that says `files`. */ stages?: string[] }
   /**
    * Each registration says which notices this phone opens beyond an agent's: `own`, a Hide Bot, mission or automation line of
    * 내 차례 (`ownTarget`). A computer sends those only to a phone that said so; an older phone opened them as an agent's.
@@ -1544,6 +1546,55 @@ export function mergeConversation(
   };
   // Updates the live page replaced take the parts and places only they named with them.
   return withinCaps(held.length < current.updates.length ? { ...next, ...namedBy(next.updates, next) } : next, false);
+}
+
+type ConversationFrame = Parameters<typeof mergeConversation>[1];
+
+/** `frame` with its updates numbered `shift` past the computer's own numbers, as the conversation the phone held already numbers them. */
+export function renumbered<F extends ConversationFrame>(frame: F, shift: number): F {
+  if (shift === 0) return frame;
+  return {
+    ...frame,
+    ...(frame.updates ? { updates: frame.updates.map((item) => ({ ...item, id: item.id + shift })) } : {}),
+    ...(typeof frame.drop_from === "number" ? { drop_from: frame.drop_from + shift } : {}),
+    ...(typeof frame.before === "number" ? { before: frame.before + shift } : {}),
+  };
+}
+
+/**
+ * The newest page of a conversation read anew, joined to what the phone held of it: the computer numbers a conversation from the page
+ * it opens, so the same words come under other numbers, and the place read in them would be lost. The two are matched by what they
+ * say; `shift` is how far the computer's numbers now stand from the phone's. Null when they share nothing (more was said meanwhile
+ * than one page holds, or another session), or for a computer that sends words alone.
+ */
+export function rejoined(held: Conversation | null, frame: ConversationFrame): { conversation: Conversation; shift: number } | null {
+  const page = frame.updates ?? [];
+  if (!held || held.apart || frame.found || held.updates.length === 0 || page.length === 0) return null;
+  const said = (item: PhoneThreadUpdate | undefined) => (item ? JSON.stringify(item.update) : null);
+  const places = new Map(held.updates.map((item, at) => [said(item), at]));
+  for (const [at, item] of page.entries()) {
+    const place = places.get(said(item));
+    if (place === undefined) continue;
+    // Two in a row are the same place; one alone may be a word said twice.
+    const [heldNext, pageNext] = [said(held.updates[place + 1]), said(page[at + 1])];
+    if (heldNext !== null && pageNext !== null && heldNext !== pageNext) continue;
+    const shift = held.updates[place]!.id - item.id;
+    const next = renumbered(frame, shift);
+    const first = next.updates![0]!.id;
+    const over = held.updates.filter((one) => one.id < first);
+    return {
+      shift,
+      conversation: withinCaps({
+        messages: [],
+        updates: [...over, ...next.updates!],
+        parts: { ...held.parts, ...frame.parts },
+        sessions: { ...held.sessions, ...frame.sessions },
+        // Read back to its start already, there is nothing before it; else the computer's pages go on from its own newest one.
+        before: over.length > 0 && held.before === null ? null : (next.before ?? null),
+      }, false),
+    };
+  }
+  return null;
 }
 
 /**

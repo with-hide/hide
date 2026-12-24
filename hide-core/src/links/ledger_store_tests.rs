@@ -4118,6 +4118,59 @@ fn the_next_flow_closes_the_questions_before_it_and_a_later_ask_opens_one_again(
     assert!(asks(&store).is_empty());
 }
 
+/// The row reads whether the turn it rests on asked a question the operator
+/// put away: only the newest judged turn's counts, and bringing the question
+/// back takes it away again.
+#[test]
+fn a_summary_says_the_newest_turns_question_is_put_away_until_it_is_brought_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+    let project = origin_project("device-a", "acme/app", 0);
+    store.apply_project(&project, 500).unwrap();
+    let away = |store: &LinkStore| {
+        store
+            .ledger_summaries(&project.key)
+            .unwrap()
+            .into_iter()
+            .find(|summary| summary.session == session())
+            .unwrap()
+            .ask_put_away_at_unix_ms
+    };
+    let set = |store: &mut LinkStore, id: &str, status| {
+        store
+            .apply_ledger_update(&LedgerUpdate::MissedStatus {
+                session: session(),
+                id: id.to_owned(),
+                status,
+            })
+            .unwrap();
+    };
+    request(&mut store, 1, "대시보드 정리해줘");
+    stopped(
+        &mut store,
+        1,
+        LabelEnd::Question,
+        "뺄 카드 고르기",
+        &["뺄 카드가 있나요?", "커스텀 뷰어도 넣을까요?"],
+    );
+    assert_eq!(away(&store), None);
+    let first = store.ledger_record(&session()).unwrap().asks[0].id.clone();
+    set(&mut store, &first, MissedStatus::Dismissed);
+    assert_eq!(away(&store), Some(1_500));
+    set(&mut store, &first, MissedStatus::Open);
+    assert_eq!(away(&store), None);
+    set(&mut store, &first, MissedStatus::Dismissed);
+    request(&mut store, 2, "계속");
+    stopped(
+        &mut store,
+        2,
+        LabelEnd::Question,
+        "색 고르기",
+        &["어떤 색으로 할까요?"],
+    );
+    assert_eq!(away(&store), None, "the newest turn's question stands");
+}
+
 /// D-06, B9, B10: the record is named after the flow the operator asked
 /// most of, the later on a tie; the pane's title is the current flow's, and
 /// a record with no flows keeps its title.

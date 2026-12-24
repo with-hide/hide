@@ -354,7 +354,12 @@ pub(super) fn written() -> Vec<Written> {
                 branch: RemovalBranch::Kept,
             }),
         ),
-        ("RemovalStop", value(RemovalStop::RegistrationUnreadable)),
+        (
+            "RemovalStop",
+            value(RemovalStop::RegistrationUnreadable {
+                reason: text("reason"),
+            }),
+        ),
         ("RemovalStop", value(RemovalStop::NotRegistered)),
         ("RemovalStop", value(RemovalStop::Main)),
         (
@@ -367,7 +372,12 @@ pub(super) fn written() -> Vec<Written> {
         ("RemovalStop", value(RemovalStop::IdentityChanged)),
         ("RemovalStop", value(RemovalStop::HoldsBase)),
         ("RemovalStop", value(RemovalStop::Nested)),
-        ("RemovalStop", value(RemovalStop::StateUnreadable)),
+        (
+            "RemovalStop",
+            value(RemovalStop::StateUnreadable {
+                reason: text("reason"),
+            }),
+        ),
         ("RemovalStop", value(RemovalStop::Changed { files: 1 })),
         (
             "RemovalStop",
@@ -1402,7 +1412,6 @@ fn band() -> Band {
         kind: BandKind::Approval,
         reason: Some(text("reason")),
         since_unix_ms: Some(1),
-        read: true,
         action: Some(action()),
         more: 1,
         raised: Some(raised_ask()),

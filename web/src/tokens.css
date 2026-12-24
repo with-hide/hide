@@ -532,6 +532,8 @@
   --blur-bar: 18px;
   --opacity-bar: 0.82;
   --motion-sheet: 0.44;
+  --motion-page: 0.4;
+  --motion-tab-fade: 0.16;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;

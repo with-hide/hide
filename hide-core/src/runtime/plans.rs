@@ -60,7 +60,7 @@ pub(crate) struct PlanRuntime {
     /// edit that leaves them as they were lays nothing again.
     /// None once a sync laid rows from other questions, so the next
     /// refresh relays every row set whatever it reads.
-    asked: Option<Vec<CoreAsk>>,
+    asked: Option<CoreAsks>,
     /// The plan book's, the mission book's, the typed inputs' and the open
     /// questions' edit `asked` was read at.
     made_asks_at: (u64, u64, u64, u64),
@@ -123,12 +123,22 @@ enum Asked {
 /// it (`ask_id`).
 type CoreAsk = (Asked, u64, AskSubject, String);
 
-/// What laying a core question changed on a row: the question it put
-/// there, what it asks, and the demand the row had before.
+/// What the core lays on the rows, oldest first, and the sessions whose
+/// newest judged turn asked a question the operator put away, with when it
+/// was asked: that turn asks nothing any more, whatever Hide AI read its end
+/// as (`put_away`).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct CoreAsks {
+    asks: Vec<CoreAsk>,
+    put_away: Vec<(SessionIdentity, u64)>,
+}
+
+/// What laying the core's questions changed on a row: the question it put
+/// there and what it asks, none where it only took away the turn's own
+/// question the operator put away, and the demand the row had before.
 #[derive(Clone)]
 struct Laid {
-    turn: hide_session::turns::UserTurnFact,
-    subject: AskSubject,
+    question: Option<(hide_session::turns::UserTurnFact, AskSubject)>,
     demand: String,
 }
 
@@ -195,6 +205,24 @@ fn open_ask_stands(agent: &SidebarAgentSnapshot, subject: &AskSubject, since: u6
             .as_ref()
             .and_then(|facts| facts.operator_request.as_ref())
             .is_none_or(|request| request.at_unix_ms < since)
+}
+
+/// Whether the question Hide AI read `agent`'s turn to end on is one the
+/// operator put away (무시하기), asked `at`: it asks the operator nothing any
+/// more, on every surface that reads the row, until they bring it back. Any
+/// request since starts another turn, whose question is its own; a question
+/// the agent holds open on its own screen ends only with its answer; and a
+/// delegated child's is its parent's.
+fn put_away(agent: &SidebarAgentSnapshot, at: u64) -> bool {
+    !agent.delegated
+        && agent.user_turn.is_none()
+        && crate::agent_state::demand_of(agent) == crate::agent_state::AgentDemand::Question
+        && agent.row_facts.as_ref().is_none_or(|facts| {
+            [&facts.operator_request, &facts.other_request]
+                .into_iter()
+                .flatten()
+                .all(|request| request.at_unix_ms < at)
+        })
 }
 
 /// What a plan that waits for the operator's review asks on its row; the
@@ -1027,7 +1055,10 @@ impl Runtime {
         let carrying: Vec<usize> = agents
             .iter()
             .enumerate()
-            .filter(|(_, agent)| agent.delegated && agent.open_asks.is_some())
+            .filter(|(_, agent)| {
+                agent.delegated
+                    && (agent.open_asks.is_some() || self.plans.laid.contains_key(&agent.pane_id))
+            })
             .map(|(index, _)| index)
             .collect();
         if carrying.is_empty() {
@@ -1051,7 +1082,7 @@ impl Runtime {
         &mut self,
         device: &str,
         agents: &mut [SidebarAgentSnapshot],
-        asks: &[CoreAsk],
+        asks: &CoreAsks,
     ) -> bool {
         let before = agents.to_vec();
         for agent in agents.iter_mut() {
@@ -1060,9 +1091,14 @@ impl Runtime {
             let Some(laid) = self.plans.laid.remove(&agent.pane_id) else {
                 continue;
             };
+            let Some((turn, subject)) = laid.question else {
+                agent.demand = laid.demand;
+                crate::agent_state::derive_from_axes(agent);
+                continue;
+            };
             // A question the agent asked since is its own, and stays.
-            if agent.user_turn.as_ref() == Some(&laid.turn)
-                && agent.ask_subject.as_ref() == Some(&laid.subject)
+            if agent.user_turn.as_ref() == Some(&turn)
+                && agent.ask_subject.as_ref() == Some(&subject)
             {
                 agent.user_turn = None;
                 agent.ask_subject = None;
@@ -1085,18 +1121,37 @@ impl Runtime {
     /// are also carried on the row whatever it does, for its `?N`. A session
     /// whose conversation went on in its agent's background asks nothing
     /// here: the operator answers it there, and only a turn of this session
-    /// would close its question.
+    /// would close its question. A turn's own question the operator put away
+    /// leaves the row first, so the next one that still waits takes its place.
     fn lay_reviews_on(
         &mut self,
         device: &str,
         agents: &mut [SidebarAgentSnapshot],
-        asks: &[CoreAsk],
+        CoreAsks {
+            asks,
+            put_away: away,
+        }: &CoreAsks,
     ) {
-        if asks.is_empty() {
+        if asks.is_empty() && away.is_empty() {
             return;
         }
         for agent in agents.iter_mut() {
             let session = row_session(device, agent);
+            let before = agent.demand.clone();
+            if away
+                .iter()
+                .any(|(asked, at)| session.as_ref() == Some(asked) && put_away(agent, *at))
+            {
+                agent.demand = crate::agent_state::AgentDemand::None.name().to_owned();
+                self.plans.laid.insert(
+                    agent.pane_id.clone(),
+                    Laid {
+                        question: None,
+                        demand: before.clone(),
+                    },
+                );
+                crate::agent_state::derive_from_axes(agent);
+            }
             // Oldest first, as `core_asks` sorts them.
             let mine: Vec<&CoreAsk> = asks
                 .iter()
@@ -1151,11 +1206,11 @@ impl Runtime {
             self.plans.laid.insert(
                 agent.pane_id.clone(),
                 Laid {
-                    turn: turn.clone(),
-                    subject: subject.clone(),
-                    demand: std::mem::replace(&mut agent.demand, "question".to_owned()),
+                    question: Some((turn.clone(), subject.clone())),
+                    demand: before,
                 },
             );
+            agent.demand = crate::agent_state::AgentDemand::Question.name().to_owned();
             agent.user_turn = Some(turn);
             agent.ask_subject = Some(subject);
             agent.laid_since_unix_ms = Some(since);
@@ -1171,7 +1226,7 @@ impl Runtime {
     /// confirm and the questions a session put to the operator that still
     /// wait. A mission's decision and raises are never among them: they are
     /// the mission's own 내 차례 row (`mission_asks`), not its Conductor's.
-    fn core_asks(&self) -> Vec<CoreAsk> {
+    fn core_asks(&self) -> CoreAsks {
         let reviews = self
             .plans
             .book
@@ -1197,30 +1252,40 @@ impl Runtime {
                     ask_id::input(id),
                 )
             });
-        let open = self.open_asks();
+        let (open, put_away) = self.open_asks();
         let mut asks: Vec<_> = reviews.chain(inputs).chain(open).collect();
         asks.sort_by_key(|(_, since, ..)| *since);
-        asks
+        CoreAsks { asks, put_away }
     }
 
     /// The questions each session put to the operator that still wait, as
     /// its record's `나를 기다리는 것` lists them (the link summaries' `asks`),
-    /// while Hide AI reads the sessions' turns: with summaries off nothing
-    /// keeps the list, so none is asked (docs/status-model.md, A question
-    /// still waiting).
-    fn open_asks(&self) -> Vec<CoreAsk> {
+    /// and the sessions whose newest judged turn asked one the operator put
+    /// away, while Hide AI reads the sessions' turns: with summaries off
+    /// nothing keeps the list, so none is asked (docs/status-model.md, A
+    /// question still waiting).
+    fn open_asks(&self) -> (Vec<CoreAsk>, Vec<(SessionIdentity, u64)>) {
         if !super::backlog::summaries_on(self.ai_settings.as_ref()) {
-            return Vec::new();
+            return Default::default();
         }
         let Some(summaries) = self.snapshot.link_summaries.as_ref() else {
-            return Vec::new();
+            return Default::default();
         };
+        // A session worked on in two projects is listed in both.
         let mut seen = std::collections::BTreeSet::new();
-        summaries
+        let works: Vec<_> = summaries
             .projects
             .values()
             .flat_map(|project| &project.work)
-            .filter(|work| !work.asks.is_empty() && seen.insert(&work.session))
+            .filter(|work| !work.asks.is_empty() || work.ask_put_away_at_unix_ms.is_some())
+            .filter(|work| seen.insert(&work.session))
+            .collect();
+        let put_away = works
+            .iter()
+            .filter_map(|work| Some((work.session.clone(), work.ask_put_away_at_unix_ms?)))
+            .collect();
+        let open = works
+            .into_iter()
             .flat_map(|work| {
                 work.asks.iter().map(|ask| {
                     (
@@ -1235,7 +1300,8 @@ impl Runtime {
                     )
                 })
             })
-            .collect()
+            .collect();
+        (open, put_away)
     }
 
     /// `plan` as the screen draws it from `pane`, each handed step's child

@@ -77,6 +77,11 @@ export function importPhoneApp(load?: () => Promise<unknown>): void {
   importAppFirst(load);
 }
 
+/** The screen on view: the ones kept under it stay in the page, hidden (`PageStack.tsx`). */
+export const ON_VIEW = '[data-phone-page="top"]';
+/** Whether a person sees `element`, as far as the stack of screens goes: it is no kept screen's. */
+export const onView = (element: Element): boolean => element.closest(`[data-phone-page]:not(${ON_VIEW})`) === null;
+
 /** Ends the page before this one and starts the next, on a computer of its own, as a load of the app would. */
 export async function freshPage(): Promise<void> {
   const connection = await import("./connection");

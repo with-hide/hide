@@ -228,6 +228,7 @@ const renderers: Renderers = {
     "Extra Small": () => <GalleryToggle size="xs" />,
     "Swatch": () => <GallerySwatch />,
     "Chip": () => <GalleryChips />,
+    "Soft": () => <GallerySoftChips />,
     "Tint": () => <GalleryTintChips />,
     "Swatch Hover": () => <GallerySwatch state="hover" />,
     "Swatch Focus": () => <GallerySwatch state="focus" />,
@@ -456,6 +457,20 @@ function GalleryChips() {
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
+  );
+}
+
+/** The phone's agents at a finger's height, in one row that scrolls sideways, over a strip of the same height. */
+function GallerySoftChips() {
+  return (
+    <div className="flex w-(--size-picker-popover) flex-col gap-sm">
+      <ToggleGroup type="single" variant="soft" defaultValue="claude" aria-label="Agent" className="w-auto overflow-x-auto">
+        {["Claude", "Codex", "Grok", "Antigravity"].map((name) => <ToggleGroupItem key={name} value={name.toLowerCase()} variant="soft" size="touch">{name}</ToggleGroupItem>)}
+      </ToggleGroup>
+      <ToggleGroup type="single" defaultValue="high" aria-label="Effort" className="w-full">
+        {["low", "high", "max"].map((name) => <ToggleGroupItem key={name} value={name} size="touch" className="flex-1">{name}</ToggleGroupItem>)}
+      </ToggleGroup>
+    </div>
   );
 }
 

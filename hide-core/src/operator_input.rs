@@ -138,6 +138,16 @@ impl Attach {
         if paths.is_empty() {
             return Ok(text.to_owned());
         }
+        // The caller's answer names no cause, so the log keeps it.
+        let failed = |step: &str, message: String| {
+            crate::diagnostic!(serde_json::json!({
+                "kind": "operator_input.attachment_failed",
+                "request_id": request_id,
+                "step": step,
+                "message": message,
+            }));
+            "attachment_failed"
+        };
         let destinations = if self.on_device {
             let link = self
                 .staging
@@ -151,9 +161,9 @@ impl Attach {
                 paths,
                 &cancelled,
             )
-            .map_err(|_| "attachment_failed")?;
+            .map_err(|message| failed("read", message))?;
             crate::terminal_attachments::stage(link.as_ref(), request_id, &files, &cancelled)
-                .map_err(|_| "attachment_failed")?
+                .map_err(|message| failed("stage", message))?
         } else {
             paths.to_vec()
         };

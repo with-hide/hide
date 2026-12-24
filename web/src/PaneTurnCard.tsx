@@ -1,4 +1,4 @@
-import { useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type ComponentProps, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import { askWhat } from "./components/agent-tree";
@@ -31,15 +31,22 @@ export type TurnCardTrigger = {
   onToggle: () => void;
 };
 
+/** What opens under a pane's head: whether it is open, the handlers its trigger wears and its close. */
+type PaneLayerState = {
+  open: boolean;
+  close: () => void;
+  trigger: TurnCardTrigger;
+  anchor: RefObject<HTMLSpanElement | null>;
+  content: Pick<ComponentProps<typeof PopoverContent>, "onFocus" | "onBlur" | "onKeyDown" | "onInteractOutside" | "onEscapeKeyDown"> & { ref: RefObject<HTMLDivElement | null> };
+  dismiss: () => void;
+};
+
 /**
- * The pane's turn card (PRD pane-last-request D-05, B6-B9): what the
- * operator asked, what the agent is doing about it and the turns before,
- * under the pane's second row, whose `<request> → <answer>` is its trigger. A press or
- * the keyboard's focus on the turn opens it, never the pointer passing
- * over, which kept raising it in the way of the terminal; a second press or
- * Esc closes it. Opening never takes the keyboard from the terminal.
+ * How what opens from the pane's second row opens and closes, the turn card and the questions' sheet alike. A press or
+ * the keyboard's focus on the row opens it, never the pointer passing over, which kept raising it in the way of the
+ * terminal; a second press, a press outside or Esc closes it. Opening never takes the keyboard from the terminal.
  */
-export function PaneTurnCard({ paneId, actions, trigger, anchorClassName = "flex min-w-0 items-center" }: { paneId: string; actions: Actions; trigger: (state: TurnCardTrigger) => ReactNode; /** Where the trigger sits; the card opens under it. */ anchorClassName?: string }) {
+export function usePaneLayer(): PaneLayerState {
   const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(false);
   // Closed from inside with the keyboard sent back to the trigger: the
@@ -47,8 +54,6 @@ export function PaneTurnCard({ paneId, actions, trigger, anchorClassName = "flex
   const [dismissed, setDismissed] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const agent = agentsByPane(useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote))).get(paneId);
-  const header = useShellStore((state) => state.rest?.terminal?.headers?.[paneId]);
   const open = !dismissed && (pinned || focused);
   const close = () => {
     setPinned(false);
@@ -74,75 +79,113 @@ export function PaneTurnCard({ paneId, actions, trigger, anchorClassName = "flex
     setDismissed(true);
     toTrigger();
   };
-  const state: TurnCardTrigger = {
+  return {
     open,
-    pinned,
-    onFocus: () => setFocused(true),
-    onBlur: blur,
-    onKeyDown: (event) => {
-      const first = focusable()[0];
-      if (event.key !== "Tab" || event.shiftKey || !open || !first) return;
-      event.preventDefault();
-      first.focus();
+    close,
+    dismiss,
+    anchor,
+    trigger: {
+      open,
+      pinned,
+      onFocus: () => setFocused(true),
+      onBlur: blur,
+      onKeyDown: (event) => {
+        const first = focusable()[0];
+        if (event.key !== "Tab" || event.shiftKey || !open || !first) return;
+        event.preventDefault();
+        first.focus();
+      },
+      onToggle: () => {
+        setDismissed(false);
+        if (pinned) close();
+        else setPinned(true);
+      },
     },
-    onToggle: () => {
-      setDismissed(false);
-      if (pinned) close();
-      else setPinned(true);
+    content: {
+      ref: content,
+      // A click on the card's text focuses the card itself, which is
+      // not the keyboard moving in.
+      onFocus: (event) => {
+        if (event.target !== content.current) setFocused(true);
+      },
+      onBlur: blur,
+      onKeyDown: (event) => {
+        // The card sits at the end of the page, so Shift+Tab before its
+        // first control goes back to the trigger with the card open, and
+        // Tab past its last closes it there, so the next Tab moves on.
+        const items = focusable();
+        const edge = event.shiftKey ? items[0] : items[items.length - 1];
+        if (event.key !== "Tab" || document.activeElement !== edge) return;
+        event.preventDefault();
+        if (event.shiftKey) toTrigger();
+        else dismiss();
+      },
+      // The trigger is outside the card, so its own press would dismiss
+      // the card before its click toggles the pin; the click alone decides.
+      onInteractOutside: (event) => {
+        if (event.target instanceof Node && anchor.current?.contains(event.target)) event.preventDefault();
+      },
+      onEscapeKeyDown: (event) => {
+        // Esc closes the card and stops there, so an agent CLI in the
+        // focused terminal is not interrupted by it.
+        event.stopPropagation();
+        dismiss();
+      },
     },
   };
-  const session = agent ? sessionOfAgent(agent) : null;
+}
+
+/**
+ * Draws a `usePaneLayer`'s trigger and what it opens. It opens under the trigger at the card's own width, or with
+ * `cover` over the trigger's row at that row's width, so the row itself grows down over the terminal.
+ */
+export function PaneLayer({ layer, trigger, anchorClassName = "flex min-w-0 items-center", cover = false, className, children, ...data }: { layer: PaneLayerState; trigger: ReactNode; /** Where the trigger sits. */ anchorClassName?: string; cover?: boolean; className?: string; /** What opens; null opens nothing. */ children: ReactNode } & { [data: `data-${string}`]: string | undefined }) {
+  const held = <span ref={layer.anchor} className={anchorClassName}>{trigger}</span>;
   return (
-    <Popover open={open && agent !== undefined} onOpenChange={(next) => (next ? undefined : dismiss())} modal={false}>
-      <PopoverAnchor asChild>
-        <span ref={anchor} className={anchorClassName}>{trigger(state)}</span>
-      </PopoverAnchor>
-      {agent ? (
+    <Popover open={layer.open && children !== null} onOpenChange={(next) => (next ? undefined : layer.dismiss())} modal={false}>
+      {cover ? <>
+        <PopoverAnchor asChild><span aria-hidden="true" className="absolute inset-x-0 top-0" /></PopoverAnchor>
+        {held}
+      </> : <PopoverAnchor asChild>{held}</PopoverAnchor>}
+      {children === null ? null : (
         <PopoverContent
-          ref={content}
+          {...layer.content}
           side="bottom"
           align="start"
-          collisionPadding={8}
-          className="w-(--size-turn-card) p-0 text-caption"
-          data-pane-turn-card={paneId}
+          // Over its row it never moves off it: the row's own place is the whole point.
+          {...(cover ? { sideOffset: 0, avoidCollisions: false } : { collisionPadding: 8 })}
+          className={cn("p-0 text-caption", cover ? "w-(--radix-popover-trigger-width) rounded-t-none" : "w-(--size-turn-card)", className)}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
-          // A click on the card's text focuses the card itself, which is
-          // not the keyboard moving in.
-          onFocus={(event) => {
-            if (event.target !== content.current) setFocused(true);
-          }}
-          onBlur={blur}
-          onKeyDown={(event) => {
-            // The card sits at the end of the page, so Shift+Tab before its
-            // first control goes back to the trigger with the card open, and
-            // Tab past its last closes it there, so the next Tab moves on.
-            const items = focusable();
-            const edge = event.shiftKey ? items[0] : items[items.length - 1];
-            if (event.key !== "Tab" || document.activeElement !== edge) return;
-            event.preventDefault();
-            if (event.shiftKey) toTrigger();
-            else dismiss();
-          }}
-          // The trigger is outside the card, so its own press would dismiss
-          // the card before its click toggles the pin; the click alone decides.
-          onInteractOutside={(event) => {
-            if (event.target instanceof Node && anchor.current?.contains(event.target)) event.preventDefault();
-          }}
-          onEscapeKeyDown={(event) => {
-            // Esc closes the card and stops there, so an agent CLI in the
-            // focused terminal is not interrupted by it.
-            event.stopPropagation();
-            dismiss();
-          }}
+          {...data}
         >
-          <TurnCard agent={agent} header={header} onReadWhole={(offset) => actions.readTurnAnswer(paneId, offset)} onAsk={(asked, id, status) => actions.setMissedStatus(asked, id, status)} onRecord={session ? () => {
-            close();
-            actions.openSessionRecord(session);
-          } : null} />
+          {children}
         </PopoverContent>
-      ) : null}
+      )}
     </Popover>
+  );
+}
+
+/**
+ * The pane's turn card (PRD pane-last-request D-05, B6-B9): what the
+ * operator asked, what the agent is doing about it and the turns before,
+ * under the pane's second row, whose `<request> → <answer>` is its trigger.
+ * A turn that asks the operator opens its questions instead (`PaneAskRow`).
+ */
+export function PaneTurnCard({ paneId, actions, trigger, anchorClassName }: { paneId: string; actions: Actions; trigger: (state: TurnCardTrigger) => ReactNode; /** Where the trigger sits; the card opens under it. */ anchorClassName?: string }) {
+  const layer = usePaneLayer();
+  const agent = agentsByPane(useShellStore((state) => allAgents(state.agents, state.rest?.status?.remote))).get(paneId);
+  const header = useShellStore((state) => state.rest?.terminal?.headers?.[paneId]);
+  const session = agent ? sessionOfAgent(agent) : null;
+  return (
+    <PaneLayer layer={layer} trigger={trigger(layer.trigger)} anchorClassName={anchorClassName} data-pane-turn-card={paneId}>
+      {agent ? (
+        <TurnCard agent={agent} header={header} onReadWhole={(offset) => actions.readTurnAnswer(paneId, offset)} onAsk={(asked, id, status) => actions.setMissedStatus(asked, id, status)} onRecord={session ? () => {
+          layer.close();
+          actions.openSessionRecord(session);
+        } : null} />
+      ) : null}
+    </PaneLayer>
   );
 }
 
@@ -392,8 +435,6 @@ export function TurnCard({ agent, header, onRecord, onReadWhole, onAsk, answerOp
   const letters = view?.letters;
   const open = agent.open_asks ?? null;
   const asking = askingSession(agent);
-  // A question of the list laid on the row is the list's to say, not a second line's.
-  const askIsListed = header?.band?.subject?.cause === "open_ask";
   const before = lettersBefore(letters);
   const progress = letters?.progress ?? 0;
   const later = letters !== undefined;
@@ -487,7 +528,7 @@ export function TurnCard({ agent, header, onRecord, onReadWhole, onAsk, answerOp
                 ) : null}
               </RailItem>
             ) : null}
-            {response && !answerIsNow && !askIsListed ? (
+            {response && !answerIsNow ? (
               <RailItem dot={tone}>
                 <p className="min-w-0 whitespace-normal [overflow-wrap:anywhere]" data-turn-card-response="true">
                   <span className={cn("mr-xs inline-flex items-center rounded-full px-xs font-semibold", TONE[tone])}>{response.verb}</span>

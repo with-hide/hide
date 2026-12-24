@@ -441,6 +441,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
           menus,
           bar,
           queue: <>{queue}{leftover}</>,
+          // Held by the one place that writes to the session now.
+          voice: taken || !paneId ? null : `session:${paneId}`,
           onStop: working && adapter?.interrupt ? stop : undefined,
           band: answers ? <AnswerBand line={answers.text} onRemove={() => answerQuestion(null)} /> : null,
           onChange: (value, next) => {

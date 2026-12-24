@@ -5,7 +5,7 @@
 // the missions and the pull requests, which open their phone pages; `작업공간 ↗` and `파일` stay off, as a session opens nothing
 // on the phone (B40). A new thread not sent yet (`BotStart`) is the same page with its quote and its box alone.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { OpeningWords, OriginQuote } from "../components/desk/origin-quote";
 import { MadeParts } from "../components/made-parts";
 import { MissionChipOf } from "../components/mission-chip";
@@ -18,11 +18,11 @@ import { BotTalk, useBotPage } from "./BotTalk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, startFrom, startOf } from "./botDesk";
 import { openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
-import { FindButton } from "./FindBar";
+import { FindButton, useFinding } from "./FindBar";
 import { PageHead } from "./layout";
 import { LooksChip, LooksList, LookScreen } from "./Looks";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
-import { closeOverTalk, heldRow, openAutomation, openMission, showInTalk, usePhone } from "./store";
+import { heldRow, openAutomation, openMission, showInTalk, usePhone } from "./store";
 import { automationOfThread } from "../autoCard";
 import { AutomationThreadBand } from "../components/desk/auto-card";
 import { ThreadAutoMark } from "../components/desk/thread-face";
@@ -73,8 +73,8 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   }, [connected, looksUp, thread, viewsKey]);
   const box = useMemo(() => ({ kind: "reply" as const, thread }), [thread]);
   const finds = usePhone((s) => s.finds);
-  const [finding, setFinding] = useState(false);
-  const back = { label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "thread" };
+  const [finding, setFinding] = useFinding();
+  const back = { label: t("common.back"), onClick: goBack, tag: "thread" };
   if (page?.state === "gone") {
     return (
       <main data-phone-bot-thread={thread}>
@@ -137,7 +137,7 @@ export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversat
   const box = useMemo(() => ({ kind: "start" as const, bot: bot.id, start: { conversation, item } }), [bot.id, conversation, item]);
   return (
     <main className="flex h-full flex-col" data-phone-bot-start={item}>
-      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "start" }} title={t("desk.talk.new")} />
+      <PageHead back={{ label: t("common.back"), onClick: goBack, tag: "start" }} title={t("desk.talk.new")} />
       <BotTalk
         bot={bot} thread={null} row={null} page={null} box={box} scrollKey={`phone:start:${bot.id}:${item}`}
         empty={<OriginQuote size="phone" message={message} opened={null} bot={bot.name} onShow={() => showInTalk(bot.id, conversation, item)} />}

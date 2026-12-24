@@ -627,7 +627,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
    * ■ stands in send's place while the agent works, ↵ still sending (B10). Null while the session sleeps: nothing is
    * typed into it until it is awake.
    */
-  composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; /** The question the next message answers, at the box's top (`AnswerBand`). */ band?: ReactNode; bar?: ReactNode; queue?: ReactNode; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
+  composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; /** The question the next message answers, at the box's top (`AnswerBand`). */ band?: ReactNode; bar?: ReactNode; queue?: ReactNode; /** The box's key for dictation (`DeskComposer` `voice`). */ voice?: string | null; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
   /**
    * For a screen that draws its own input box (the phone's reply bar), in `composer`'s place: handed the tray over the box, which
    * it stands directly over its field, so the tray reads as one with the box as Desk's does.
@@ -901,6 +901,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
                 onMenuOpenChange={composer.menus?.onMenuOpenChange}
                 onKeyDown={composer.menus?.onKeyDown}
                 sent={sent}
+                voice={composer.voice}
                 onChange={composer.onChange}
                 onCaret={composer.onCaret}
                 onSend={composer.onSend}

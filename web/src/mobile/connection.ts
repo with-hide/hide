@@ -16,6 +16,7 @@ import {
   messageCount,
   automationFailure,
   inputFailure,
+  keyTag,
   missionAnswerFailure, missionNetFailure,
   missionMaterialFailure,
   missionReopenFailure,
@@ -30,7 +31,6 @@ import {
   type AgentKey,
   type AutomationAction,
   type DetailTab,
-  type DetailView,
   type LookRow,
   type PhoneAgent,
   type PhoneAutomation,
@@ -44,7 +44,7 @@ import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startFailure
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, REPLY_DRAFTS, replyTaken, resetForHost, setListScope, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -56,13 +56,14 @@ import { Acks, ASKS_ACKS } from "./acks";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
 import { searching, stepped } from "./sessionFind";
+import { tapFelt } from "./appBridge";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
-import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import type { Presence } from "./presence";
@@ -266,7 +267,19 @@ export function send(message: PhoneMessage): boolean {
   try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); }
   catch { if (socket) lose(socket); return false; }
   if (transfer === "freed") pumpStills();
+  if (felt(message)) tapFelt();
   return true;
+}
+
+/** Whether a message is what a person sends off for good, which the phone answers with a tap: words, an answer or an approval, a merge. */
+function felt(message: PhoneMessage): boolean {
+  switch (message.type) {
+    case "input": return "text" in message || "choice" in message || "leftover" in message;
+    case "queue": return message.action === "send";
+    case "bot_thread": return "send" in message.call || "deliver" in message.call || "approval" in message.call;
+    case "start_agent": case "delegate_pr": case "answer_mission": case "human_turn_done": case "merge_pr": return true;
+    default: return false;
+  }
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
@@ -460,7 +473,10 @@ function connect(): void {
       applyFrame(frame);
       return;
     }
+    const held = heldUpdates();
     applyFrame(frame);
+    // A page the phone held already, from before the conversation was read anew: the one before it is what was asked for.
+    if (frame.type === "conversation" && frame.mode === "older" && frame.updates?.length && heldUpdates() === held) loadOlder();
     // The hits are counted: the newest one is shown, where the phone holds it or as the computer brings it.
     if (frame.type === "found") stepFind(1);
     if (frame.type === "looks") forgetUnlisted(frame);
@@ -568,10 +584,15 @@ function openPending(): void {
 /**
  * A tapped notification opens what its line opens: an agent as the row does, on 볼 것 while it has a View to look at (B11,
  * status-model.md A View to look at); a Hide Bot thread at its card (PRD Hide Bot 2 B37), a mission's page and an automation's
- * page, as their lines of 내 차례 do; several lines at once open 내 차례 (mission-126).
+ * page, as their lines of 내 차례 do; several lines at once open 내 차례 (mission-126). Nobody pressed a row of this page for it, so
+ * the screen stands at once (`unpressed`).
  */
 export function openNoticed(key: AgentKey): void {
   const own = ownTarget(key);
+  patch({ unpressed: usePhone.getState().unpressed + 1 });
+  // What a notice opens takes the place of an agent's detail, as it stands over none.
+  const open = usePhone.getState().detail;
+  if (open && !(own === null && sameKey(open.key, key))) closeDetail();
   if (!own) {
     // A session no frame holds (a thread's mission session past the frame's room, mission-147) opens by its address; the
     // computer says whether it is gone.
@@ -580,7 +601,6 @@ export function openNoticed(key: AgentKey): void {
     openDetail(key, listed?.mark === "look" ? "looks" : "conversation", listed || !state.groups ? undefined : "");
     return;
   }
-  if (usePhone.getState().detail) closeDetail();
   if (own.kind === "list") setPhoneTab("agents");
   else if (own.kind === "bot") openBotAsk(own.id);
   else if (own.kind === "mission") openMission(own.id);
@@ -615,14 +635,14 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   // A session of a mission a Hide Bot thread started rides beside the list (`folded`, the computer's fold): it keeps its title so
   // its detail stays answerable after a later frame leaves it out.
   offList ??= foldedAgents(state.folded).find((one) => sameKey(one, key))?.title;
-  const view: DetailView = "conversation";
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
+  const { over, backTrail } = overAgent(state, key);
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
-  patch({ pendingOpen: null, detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  patch({ pendingOpen: null, backTrail, detail: { ...unreadDetail(key, tab, offList), ...(over ? { over: true as const } : {}) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
-  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
+  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view: "conversation", thread: true, background_end: true, turn_end: true });
 }
 
 /**
@@ -644,18 +664,31 @@ export function setTab(tab: DetailTab): void {
 
 /**
  * A page's back (mission-131): the screen it was opened from on another tab, an agent's detail opened again when that was it; with
- * nothing recorded, the page's own back (`fallback`, to its tab's list). Android's back presses the same button.
+ * nothing recorded, the page's own home (`stepBack` in store.ts). Android's back presses the same button.
  */
-export function goBack(fallback: () => void): void {
+export function goBack(): void {
+  const left = usePhone.getState().detail;
   const place = popBack();
-  if (!place) { fallback(); return; }
-  if (place.kind === "agent") openDetail(place.key, place.view, place.offList);
+  if (!place) return;
+  if (left) letGoOfDetail();
+  if (place.kind === "agent") {
+    // What it had read stands while the computer sends it again, as after a lost connection.
+    dropTransfer();
+    patch({ pendingOpen: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+    reopenDetail();
+  } else if (left) send({ type: "close" });
+}
+
+/** What was on its way for the detail that closes is no longer waited for. */
+function letGoOfDetail(): void {
+  dropTransfer();
+  dropFilesOf(REPLY_BAR);
+  patch({ inputError: null, pendingInput: null, ...NOTHING_WAITS });
 }
 
 export function closeDetail(): void {
-  dropTransfer();
-  dropFilesOf(REPLY_BAR);
-  patch({ detail: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  patch({ detail: null });
+  letGoOfDetail();
   send({ type: "close" });
 }
 
@@ -981,6 +1014,12 @@ export function loadMore(): void {
   send({ type: "more" });
 }
 
+/** How many updates the open detail holds of its conversation. */
+function heldUpdates(): number {
+  const conversation = usePhone.getState().detail?.conversation;
+  return conversation && conversation !== "none" ? conversation.updates.length : 0;
+}
+
 /** Asks for the page of messages before the oldest one held, once per page and up to MAX_MESSAGES and MAX_UPDATES. */
 export function loadOlder(): void {
   const detail = usePhone.getState().detail;
@@ -989,7 +1028,7 @@ export function loadOlder(): void {
   const before = conversation.before;
   if (before === null || messageCount(conversation) >= MAX_MESSAGES || conversation.updates.length >= MAX_UPDATES || detail.olderAskedAt === before) return;
   patch({ detail: { ...detail, olderAskedAt: before } });
-  send({ type: "older", before });
+  send({ type: "older", before: before - (detail.shift ?? 0) });
 }
 
 /**
@@ -1027,11 +1066,13 @@ export function readLatest(): void {
 }
 
 let requestCounter = 0;
+type SentReply = { intent: string; files: string[]; requestId: string; key: AgentKey; words: string };
 /**
- * The last reply sent: the same words with the same files are the same reply, sent again under the same request id (B27); the files
- * it named, by what was picked, are the ones that leave the bar when it lands.
+ * The last reply sent to each agent and not yet taken, the newest last and as many as there are drafts: the same words with the same
+ * files are the same reply, sent again under the same request id (B27); the files it named, by what was picked, are the ones that
+ * leave the bar when it lands.
  */
-let lastReply: { intent: string; files: string[]; requestId: string } | null = null;
+const sentReplies = new Map<string, SentReply>();
 
 function newRequestId(): string {
   requestCounter += 1;
@@ -1233,8 +1274,8 @@ function onMissionResult(frame: Extract<ServerFrame, { type: "mission_result" }>
 }
 
 /**
- * Sends a reply with Enter after it, with the files on the bar once the computer has every one of them; the caller clears its field
- * only on success (B26, B27).
+ * Sends a reply with Enter after it, with the files on the bar once the computer has every one of them; its words leave the field only
+ * once the computer took them (B26, B27, `replyLanded`).
  */
 export function sendReply(text: string): boolean {
   const state = usePhone.getState();
@@ -1253,8 +1294,12 @@ export function sendReply(text: string): boolean {
   // What is said goes at the session's end, so the conversation goes back there from where a find took it.
   if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const intent = `${text}\u0000${attached.ids.join(",")}`;
-  const requestId = lastReply?.intent === intent ? lastReply.requestId : newRequestId();
-  lastReply = { intent, files: attached.ids, requestId };
+  const tag = keyTag(detail.key);
+  const before = sentReplies.get(tag);
+  const requestId = before?.intent === intent ? before.requestId : newRequestId();
+  sentReplies.delete(tag);
+  sentReplies.set(tag, { intent, files: attached.ids, requestId, key: detail.key, words: state.replyDrafts[tag]?.text ?? text });
+  if (sentReplies.size > REPLY_DRAFTS) sentReplies.delete(sentReplies.keys().next().value!);
   const sent = send(replyMessage(detail.key, text, requestId, attached.stages));
   patch(sent ? { pendingInput: { requestId, kind: "text" }, inputError: null } : { inputError: inputFailure("offline") });
   return sent;
@@ -1408,13 +1453,14 @@ function onHumanTurnResult(requestId: string | undefined, ok: boolean): void {
   patch({ humanTurn: ok ? null : { ...pending, requestId: null, failed: true } });
 }
 
-type ReplyListener = (ok: boolean) => void;
-const replyListeners = new Set<ReplyListener>();
-
-/** The reply bar clears its field when its reply landed. */
-export function onReplyResult(listener: ReplyListener): () => void {
-  replyListeners.add(listener);
-  return () => replyListeners.delete(listener);
+/** The computer took a reply: its words and files leave the bar, whatever screen stands over it by now. */
+function replyLanded(requestId: string): void {
+  for (const [tag, reply] of sentReplies) {
+    if (reply.requestId !== requestId) continue;
+    filesTaken(reply.files);
+    replyTaken(reply.key, reply.words);
+    sentReplies.delete(tag);
+  }
 }
 
 function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null): void {
@@ -1424,6 +1470,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
     return;
   }
   const { pendingInput: pending } = usePhone.getState();
+  if (ok && requestId !== undefined) replyLanded(requestId);
   // A result for a reply or key no longer waited on (its detail closed) is not this one's.
   if (!pending || pending.kind === "choice" || (requestId !== undefined && pending.requestId !== requestId)) return;
   const { detail: open, waitingKeys } = usePhone.getState();
@@ -1440,12 +1487,10 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   const said = usePhone.getState().inputError;
   patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, takesLines(usePhone.getState())) });
   if (pending?.kind === "text") {
-    const detail = usePhone.getState().detail;
-    if (ok && detail && lastReply) filesTaken(lastReply.files);
     // The computer no longer holds a file the reply named: every file goes up again, and the reply is sent once they are in.
     if (!ok && reason === "attachment_lost") reuploadFiles(REPLY_BAR);
-    if (ok) lastReply = null;
-    for (const listener of replyListeners) listener(ok);
+    // One a computer answers without its id is the one waited for.
+    if (ok) replyLanded(pending.requestId);
   }
   sendWaitingStop();
 }
@@ -1475,22 +1520,26 @@ export function editStartSheet(next: Partial<Pick<StartSheet, "text" | "choice">
 }
 
 /** A start whose outcome is unknown keeps its request id, so a resend of the same start lands once (B43). */
-let lastStart: { key: string; requestId: string } | null = null;
+let lastStart: { key: string; requestId: string; files: readonly string[] } | null = null;
 
 /** Sends the sheet's start; the sheet keeps its text until hided says an agent started (B43, B44). */
 export function submitStart(): boolean {
   const state = usePhone.getState();
   const sheet = state.startSheet;
-  if (sheet.pending) return false;
-  const problem = startProblem(sheet.text);
+  // The files picked in the sheet, once the computer has every one of them.
+  const attached = replyFiles(START_BOX);
+  if (sheet.pending || !attached) return false;
+  const problem = startProblem(sheet.text, attached.stages.length);
   const selection = selectionOf(state.startCatalog, sheet.choice);
   if (problem || !selection.target) {
     patch({ startSheet: { ...sheet, error: startFailure(problem ?? "unknown_target") } });
     return false;
   }
-  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model, selection.effort]);
+  // A place that takes no file would start the agent without it.
+  if (attached.stages.length > 0 && selection.target.files !== true) return false;
+  const key = JSON.stringify([sheet.text, selection.target.id, selection.kind, selection.model, selection.effort, attached.ids]);
   const requestId = lastStart?.key === key ? lastStart.requestId : newRequestId();
-  lastStart = { key, requestId };
+  lastStart = { key, requestId, files: attached.ids };
   const sent = send({
     type: "start_agent",
     request_id: requestId,
@@ -1499,6 +1548,7 @@ export function submitStart(): boolean {
     kind: selection.kind,
     ...(selection.model ? { model: selection.model } : {}),
     ...(selection.effort ? { effort: selection.effort } : {}),
+    ...(attached.stages.length > 0 ? { stages: attached.stages } : {}),
   });
   patch({ startSheet: { ...sheet, pending: sent ? requestId : null, error: sent ? null : startFailure("offline") } });
   return sent;
@@ -1511,9 +1561,12 @@ function onStartResult(frame: Extract<ServerFrame, { type: "start_result" }>): v
   if (!sheet.pending || frame.request_id !== sheet.pending) return;
   if (!frame.ok || !frame.device_id || !frame.pane_id) {
     if (!mayHaveStarted(frame.reason)) lastStart = null;
+    // The computer no longer holds a file the start named: every file goes up again, and the send can be pressed once they are in.
+    if (frame.reason === "attachment_lost") reuploadFiles(START_BOX);
     patch({ startSheet: { ...sheet, pending: null, error: startFailure(frame.reason) } });
     return;
   }
+  if (lastStart) filesTaken(lastStart.files);
   lastStart = null;
   // From whichever list it was started, the person stands on the agents' as its row comes in; a sheet closed meanwhile leaves them where they are.
   if (sheet.open) setPhoneTab("agents");
@@ -1942,7 +1995,7 @@ export function leaveHost(listScope: "all" | "one"): void {
 
 /** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
 function forgetRequests(): void {
-  lastReply = null;
+  sentReplies.clear();
   lastMissionAnswer = null;
   lastMaterial = null;
   lastNow = null;

@@ -4,7 +4,7 @@
 // the desktop panel's lists do.
 
 import type { ReactNode } from "react";
-import { CheckIcon, ChevronLeftIcon, FolderIcon, GitBranchIcon, LaptopIcon, ServerIcon } from "lucide-react";
+import { FolderIcon, GitBranchIcon, LaptopIcon, ServerIcon } from "lucide-react";
 import type { TFunction } from "i18next";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -12,8 +12,9 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { systemMachineKey } from "../screenMachine";
-import { WORD, WordMark } from "./AgentChoice";
+import { Chosen, WORD, WordMark } from "./AgentChoice";
 import type { StartCatalog } from "./protocol";
+import { SheetPageHead } from "./SheetPages";
 import { startDevices, type StartDevice, type StartSelection } from "./start";
 
 /** The list the sheet has turned to. */
@@ -67,23 +68,14 @@ export function WhereWords({ selection, disabled, onOpen }: { selection: StartSe
 /** A row of a list: a finger's height, lit while pressed rather than by the list's own highlight. */
 const ROW = "min-h-(--size-touch-target) gap-md rounded-md px-sm text-title data-[selected=true]:bg-transparent active:bg-accent";
 
-function Chosen() {
-  return <CheckIcon aria-hidden="true" className="size-(--size-icon) text-primary" data-phone-start-chosen="true" />;
-}
-
 /** The list the sheet turned to, under its name and the way back; a pick or `‹` turns the sheet back. */
 export function PlaceList({ list, catalog, selection, onPick, onBack }: { list: PlaceListName; catalog: StartCatalog | null; selection: StartSelection; onPick: (target: string) => void; onBack: () => void }) {
   const { t } = useInterfaceTranslation();
   const { target, project } = selection;
   const title = t(list === "project" ? "startPanel.project" : "startPanel.branch");
   return (
-    <section aria-label={title} className="flex h-full min-h-0 flex-col gap-sm" data-phone-start-list={list}>
-      <div className="flex shrink-0 items-center gap-xs">
-        <Button variant="ghost" size="icon" aria-label={t("common.back")} className="-ml-sm size-(--size-touch-target) text-foreground" onClick={onBack} data-phone-start-list-back="true">
-          <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-        </Button>
-        <h2 className="text-headline font-semibold text-foreground">{title}</h2>
-      </div>
+    <section aria-label={title} className="flex h-(--size-search-sheet-h) min-h-0 flex-col gap-sm" data-phone-start-list={list}>
+      <SheetPageHead title={title} onBack={onBack} />
       <Command className="min-h-0 flex-1 bg-transparent">
         <CommandInput placeholder={t(list === "project" ? "startPanel.findProject" : "startPanel.findBranch")} wrapperClassName="h-(--size-touch-target) shrink-0 rounded-lg border-0 bg-input" className="text-title" data-phone-start-search={list} />
         <CommandList className="max-h-full min-h-0 flex-1 overscroll-contain px-none pt-xs">

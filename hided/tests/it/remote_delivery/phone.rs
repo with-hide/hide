@@ -1,7 +1,7 @@
 //! A phone over Hide's relay reads what an agent opened, on this machine and
 //! on a connected device alike, with no desktop window: a real core, the
 //! production relay (`hide-relay`) on a loopback port and a real device over
-//! SSH (mission-177).
+//! SSH (mission-177); and what an agent it starts on either is given.
 
 use std::path::Path;
 
@@ -210,6 +210,120 @@ fn a_phone_reads_a_devices_changed_code_and_pdf_as_this_machines() -> Result<()>
                 );
                 Ok(())
             })?;
+        }
+        Ok(())
+    })
+}
+
+/// Uploads `bytes` under `stage`, as the phone does.
+async fn upload(session: &mut Session, stage: &str, name: &str, bytes: &[u8]) -> Result<()> {
+    let begin = json!({"type": "attach_begin", "stage": stage, "name": name, "size": bytes.len()});
+    let chunks = bytes.chunks(12_000).enumerate().map(|(seq, part)| {
+        json!({"type": "attach_chunk", "stage": stage, "seq": seq, "data": STANDARD.encode(part)})
+    });
+    let end = json!({"type": "attach_end", "stage": stage});
+    for frame in std::iter::once(begin).chain(chunks).chain([end]) {
+        send_phone(&mut session.phone, frame).await;
+        let ack = session
+            .until(|frame| frame["type"] == "attach_ack" && frame["stage"] == stage)
+            .await?;
+        ensure!(ack["failed"].is_null(), "{ack}");
+    }
+    Ok(())
+}
+
+/// A start from the phone gives its agent the attached files as a reply
+/// does: their paths, quoted, before the words, each a file of the machine
+/// the agent runs on that holds what the phone sent, on this machine and on
+/// a connected device alike.
+#[test]
+#[ignore = "external lane requires this worktree's CLI binaries (scripts/verify-cargo.sh cli)"]
+fn a_phone_s_start_gives_the_agent_its_files_on_a_device_and_here() -> Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let relay = runtime.block_on(Relay::start());
+    Fixture::journey(|fixture| {
+        let url = relay.url.clone();
+        fixture.local.environment.set("HIDE_RELAY_URL", url);
+        // While the device is connected: the restarted core dials it again,
+        // and takes no change of its kit until then.
+        fixture.agent_ready_on_device("claude-code", ".claude")?;
+        fixture.restart_core(|_| Ok(()))?;
+        let mut session = runtime.block_on(pair(fixture, &relay))?;
+        let own = hide_platform::host::machine_id().map_err(|error| anyhow::anyhow!("{error}"))?;
+        for (agent, device, digit) in [
+            (&fixture.local, own.as_str(), '1'),
+            (&fixture.remote, fixture::DEVICE, '2'),
+        ] {
+            let before = fixture::ready_panes(&agent.environment.home)?;
+            // Past one chunk, so its order counts.
+            let photo: Vec<u8> = (0..30_000_u32).map(|at| (at % 251) as u8).collect();
+            let sheet = format!("{device},1\n").into_bytes();
+            let files = [("화면 1.png", photo), ("sheet.csv", sheet)];
+            let stages: Vec<String> = (0..files.len())
+                .map(|at| format!("{digit}{at}234567-0123-4123-8123-0123456789ab"))
+                .collect();
+            // As long as a phone may write, so the paths come on top of it.
+            let words: String = "이 화면처럼 정산표를 보여 줘.\n칸 이름은 그대로. "
+                .chars()
+                .cycle()
+                .take(3_999)
+                .chain(['.'])
+                .collect();
+            runtime.block_on(async {
+                for (stage, (name, bytes)) in stages.iter().zip(&files) {
+                    upload(&mut session, stage, name, bytes).await?;
+                }
+                send_phone(
+                    &mut session.phone,
+                    json!({"type": "start_sheet", "open": true}),
+                )
+                .await;
+                let listed = |frame: &Value| {
+                    frame["targets"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|target| target["device_id"] == device && target["connected"] == true)
+                        .cloned()
+                };
+                let catalog = session
+                    .until(|frame| frame["type"] == "start_catalog" && listed(frame).is_some())
+                    .await?;
+                let target = listed(&catalog).context("the machine's project")?;
+                ensure!(target["files"] == true, "{target}");
+                let start = json!({
+                    "type": "start_agent", "request_id": format!("start-{digit}"), "text": words,
+                    "target": target["id"], "kind": "claude", "stages": stages,
+                });
+                send_phone(&mut session.phone, start).await;
+                let answer = session
+                    .until(|frame| frame["type"] == "start_result")
+                    .await?;
+                ensure!(answer["ok"] == true, "{answer}");
+                Ok(())
+            })?;
+            let pane = wait_for("the started agent's pane", || {
+                Ok(fixture::ready_panes(&agent.environment.home)?
+                    .into_iter()
+                    .find(|pane| !before.contains(pane)))
+            })?;
+            let argv = fixture::started_with(&agent.environment.home, &pane)?
+                .context("the stand-in's arguments")?;
+            let given = argv.last().context("a first instruction")?;
+            let quoted = given
+                .strip_suffix(&words)
+                .with_context(|| format!("the words are not last: {argv:?}"))?;
+            let paths: Vec<&str> = quoted
+                .split('"')
+                .filter(|part| !part.trim().is_empty())
+                .collect();
+            ensure!(paths.len() == files.len(), "{given}");
+            for (path, (name, bytes)) in paths.iter().zip(&files) {
+                ensure!(
+                    &std::fs::read(path).with_context(|| format!("{name} at {path}"))? == bytes,
+                    "{path} holds other bytes than {name}"
+                );
+            }
         }
         Ok(())
     })

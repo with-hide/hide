@@ -35,6 +35,7 @@ fn work(child: &str, parent: &str) -> SessionWorkSummary {
         thread: None,
         missed: Vec::new(),
         asks: Vec::new(),
+        ask_put_away_at_unix_ms: None,
         last_line: None,
         committed_at_unix_ms: None,
         parent: Some(identity(parent)),

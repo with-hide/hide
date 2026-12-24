@@ -11,8 +11,10 @@ import { App } from "./App";
 import { currentHost, openAddress, openNoticed, start } from "./connection";
 import { PhoneLanguageBoundary } from "./language";
 import { openKey } from "./protocol";
+import { followPulledSheets } from "./appBridge";
 import { markAppHost, serviceWorkerAllowed } from "./appHost";
 import { followAppSpeech } from "./appSpeech";
+import { scrollToTop } from "./keptTop";
 import { followNativeLinks } from "./nativeLink";
 import { followPushOpens, pushOpenAddress } from "./pushOpen";
 import { followPhoneTheme } from "./settings";
@@ -25,6 +27,9 @@ markAppHost();
 followAppSpeech();
 followPhoneTheme();
 followVisualViewport();
+followPulledSheets();
+// The iPhone's status bar was tapped, which the app hands over (`HideAppPlugin.swift`): the page itself scrolls nothing for it.
+window.addEventListener("statusTap", scrollToTop);
 // A pairing link that opens the app while a computer is connected goes to the start page, which asks before connecting.
 followNativeLinks((_pair, link) => window.location.assign(`/${new URL(link).hash}`), () => patch({ relayError: "qrError" }));
 

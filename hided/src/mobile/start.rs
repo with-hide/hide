@@ -10,7 +10,8 @@
 //! id, dispatches the same `agent_start_in_checkout` event the desktop sends
 //! with `stay_behind`, so the desktop's screen does not follow it, and
 //! answers with what the core's task slot or last error said about that
-//! request id.
+//! request id. Files the start names (`stages`) stand before its text as a
+//! reply's do, put there by the reply's own step (`phone::attached_words`).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -66,6 +67,10 @@ pub struct Target {
     /// names in its language from the catalog's `core_platform`.
     pub device_label: Option<String>,
     pub connected: bool,
+    /// Whether a start here takes files (`Request::stages`): a machine whose
+    /// node dials this core takes files from its own screen alone. A computer
+    /// whose starts take none sends no such field.
+    pub files: bool,
     /// While its connected machine lists a profile of any agent, the profile a start of
     /// each kind here runs with, by the name the operator gave it; a kind
     /// left out runs in the agent's default account. `None` while the machine
@@ -176,13 +181,16 @@ impl Catalog {
             catalog.add_device(id, Some(label), false, connected, &workspaces, &mut used);
         }
         catalog.keep_recent(&used);
-        // A machine that is not connected starts nothing, so it lists no
-        // profile, as the desktop's start menu has it.
-        for target in catalog.targets.iter_mut().filter(|t| t.connected) {
+        for target in &mut catalog.targets {
             let device = devices
                 .iter()
                 .find(|device| str_of(device, "id") == target.device_id);
-            target.profiles = profile_names(rest, device, &target.project_id);
+            target.files = device.is_none_or(|device| device["dials_in"] != true);
+            // A machine that is not connected starts nothing, so it lists no
+            // profile, as the desktop's start menu has it.
+            if target.connected {
+                target.profiles = profile_names(rest, device, &target.project_id);
+            }
         }
         catalog.agents = agent_lists(rest, devices, node, &catalog.targets);
         for kind in KINDS {
@@ -303,6 +311,7 @@ impl Catalog {
                     main: index == main,
                     device_label: device_label.map(str::to_owned),
                     connected,
+                    files: true,
                     profiles: None,
                 });
                 used.push(at);
@@ -508,6 +517,9 @@ pub struct Request<'a> {
     pub kind: &'a str,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// The files attached to it, by the stages the phone uploaded them under
+    /// (`uploads`), whose paths the event's prompt gets as it is sent.
+    pub stages: &'a [String],
 }
 
 /// A choice a phone's message may leave out: absent or null is the agent's
@@ -544,8 +556,10 @@ pub(super) fn put_choice(
     Ok(())
 }
 
-pub(super) fn prompt_problem(text: &str) -> Option<&'static str> {
-    if text.trim().is_empty() {
+/// Why a first instruction of `text` with `files` files is not one a phone
+/// may send; files alone are an instruction, as they are a reply.
+pub(super) fn prompt_problem(text: &str, files: usize) -> Option<&'static str> {
+    if text.trim().is_empty() && files == 0 {
         return Some("empty");
     }
     if text.chars().count() > MAX_PROMPT_CHARS {
@@ -562,7 +576,7 @@ pub(super) fn prompt_problem(text: &str) -> Option<&'static str> {
 
 /// The core event for one request, or why it is not one.
 fn event(request: &Request<'_>, catalog: &Catalog) -> Result<Value, &'static str> {
-    if let Some(problem) = prompt_problem(request.text) {
+    if let Some(problem) = prompt_problem(request.text, request.stages.len()) {
         return Err(problem);
     }
     let kind = hide_agent_adapter::start_kind(request.kind).ok_or("unknown_kind")?;
@@ -670,7 +684,8 @@ impl Desk {
     }
 
     /// The start itself: resolve, claim, dispatch, then wait for the core's
-    /// answer to this request id for at most `limit`.
+    /// answer to this request id for at most `limit`. `dispatch` runs once
+    /// for an id, off the async loop, and says why nothing reached the core.
     pub async fn start(
         &self,
         phone_id: &str,
@@ -678,7 +693,7 @@ impl Desk {
         catalog: &Catalog,
         answers: tokio::sync::watch::Receiver<Answers>,
         limit: Duration,
-        dispatch: impl FnOnce(Vec<u8>) -> Result<(), String> + Send + 'static,
+        dispatch: impl FnOnce(Value) -> Result<(), &'static str> + Send + 'static,
     ) -> Value {
         let event = event(&request, catalog);
         self.start_event(
@@ -702,7 +717,7 @@ impl Desk {
         event: Result<Value, &'static str>,
         answers: tokio::sync::watch::Receiver<Answers>,
         limit: Duration,
-        dispatch: impl FnOnce(Vec<u8>) -> Result<(), String> + Send + 'static,
+        dispatch: impl FnOnce(Value) -> Result<(), &'static str> + Send + 'static,
     ) -> Value {
         let reply = |ok: bool, reason: Option<&str>| json!({"type": "start_result", "request_id": request_id, "ok": ok, "reason": reason});
         let event = match event {
@@ -719,16 +734,16 @@ impl Desk {
             Claim::Seen(Some(answer)) => return answer,
             Claim::Seen(None) => return self.repeat(phone_id, request_id, limit).await,
         }
-        let bytes = event.to_string().into_bytes();
-        let sent = tokio::task::spawn_blocking(move || dispatch(bytes))
+        let sent = tokio::task::spawn_blocking(move || dispatch(event))
             .await
-            .unwrap_or_else(|error| Err(error.to_string()));
-        if let Err(message) = sent {
+            .unwrap_or(Err("unavailable"));
+        if let Err(reason) = sent {
             hide_core::diagnostic!(json!({
-                "component": "mobile_phone", "kind": "start.dispatch_failed", "phone_id": phone_id, "message": message,
+                "component": "mobile_phone", "kind": "start.dispatch_failed", "phone_id": phone_id,
+                "request_id": request_id, "reason": reason,
             }));
             self.settle(phone_id, request_id, None);
-            return reply(false, Some("unavailable"));
+            return reply(false, Some(reason));
         }
         self.follow(phone_id, request_id, answers, limit).await
     }
@@ -955,6 +970,27 @@ mod tests {
         assert_eq!(catalog.frame()["core_platform"], "windows x86_64");
         assert_eq!(catalog.targets[3].device_label.as_deref(), Some("mini"));
         assert!(catalog.targets.iter().all(|target| target.connected));
+    }
+
+    /// The core puts a start's files on the target's machine, so every place
+    /// takes them but those of a machine whose node dials this core.
+    #[test]
+    fn a_target_takes_files_unless_its_machine_dials_in() {
+        let files = |rest: &Value| {
+            let frame = Catalog::of(rest, "local").frame();
+            let targets = frame["targets"].as_array().unwrap().clone();
+            targets
+                .into_iter()
+                .map(|t| t["files"].clone())
+                .collect::<Vec<_>>()
+        };
+        let mut rest = rest();
+        assert_eq!(files(&rest), vec![json!(true); 4]);
+        rest["navigator"]["devices"][1]["dials_in"] = json!(true);
+        assert_eq!(
+            files(&rest),
+            [json!(true), json!(true), json!(true), json!(false)]
+        );
     }
 
     /// The sheet asks for a project, then a branch (docs/UI_BEHAVIOR.md, The
@@ -1209,6 +1245,7 @@ mod tests {
             kind: "claude",
             model,
             effort: None,
+            stages: &[],
         }
     }
 
@@ -1275,6 +1312,19 @@ mod tests {
                 ..request("c1", None)
             }),
             "control_characters"
+        );
+        // Files alone are an instruction, as they are a reply.
+        let stage = ["01234567-0123-4123-8123-0123456789ab".to_owned()];
+        assert!(
+            event(
+                &Request {
+                    text: "",
+                    stages: &stage,
+                    ..request("c1", None)
+                },
+                &catalog
+            )
+            .is_ok()
         );
         let long = "가".repeat(MAX_PROMPT_CHARS + 1);
         assert_eq!(
@@ -1406,7 +1456,7 @@ mod tests {
         tokio::sync::watch::Sender<Answers>,
         tokio::sync::watch::Receiver<Answers>,
     );
-    type Dispatch = Box<dyn FnOnce(Vec<u8>) -> Result<(), String> + Send>;
+    type Dispatch = Box<dyn FnOnce(Value) -> Result<(), &'static str> + Send>;
 
     fn channel() -> AnswerChannel {
         tokio::sync::watch::channel(Arc::new(Vec::new()))
@@ -1418,7 +1468,7 @@ mod tests {
             let count = Arc::clone(&count);
             move || {
                 let count = Arc::clone(&count);
-                Box::new(move |_: Vec<u8>| {
+                Box::new(move |_: Value| {
                     count.fetch_add(1, Ordering::SeqCst);
                     Ok(())
                 }) as Dispatch
@@ -1606,10 +1656,10 @@ mod tests {
                 &catalog,
                 receiver.clone(),
                 ANSWER_LIMIT,
-                |_| Err("core owner thread is gone".into()),
+                |_| Err("attachment_lost"),
             )
             .await;
-        assert_eq!(failed["reason"], "unavailable");
+        assert_eq!(failed["reason"], "attachment_lost");
         let (count, dispatch) = counter();
         let _ = desk
             .start(

@@ -6,8 +6,8 @@
 import type { AnsweredHere } from "../answeredHere";
 import type { BotPick } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
-import { useMemo } from "react";
-import { create } from "zustand";
+import { createContext, useContext, useMemo } from "react";
+import { create, useStore, type StoreApi } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
 import type { DeskAgentId, InputQueue, SessionThreadFindSection, ThreadLeftover } from "../snapshot";
@@ -15,7 +15,7 @@ import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
+import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, rejoined, renumbered, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -25,6 +25,7 @@ import type { KeptFrame, KeptFrameType } from "./keptList";
 import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
+import { scrollToTop } from "./keptTop";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -56,7 +57,7 @@ export type PhonePlace =
   | { kind: "pr"; key: string }
   | { kind: "automation"; id: string }
   | BotPlace
-  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; under: Exclude<PhonePlace, { kind: "agent" }> };
+  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; over?: true; under: Exclude<PhonePlace, { kind: "agent" }> };
 
 /**
  * A page of a bot, one at a time (contract B21 on the phone): its lasting conversation, a thread, a new thread written from message
@@ -89,6 +90,12 @@ export type BotPage = {
   olderReading: boolean;
   olderFailed: boolean;
 };
+
+/** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`). */
+export type ReplyDraft = { text: string; question?: { id: string; text: string } };
+
+/** How many agents' unsent replies the phone holds; past it the one written longest ago goes. */
+export const REPLY_DRAFTS = 32;
 
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
 /** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
@@ -196,6 +203,10 @@ export type Detail = {
   moreAskedAt: number | null;
   conversation: Conversation | "none" | null;
   olderAskedAt: number | null;
+  /** How far the conversation's numbers stand from the computer's own of this reading (`rejoined`); a page before one is asked for by the computer's. */
+  shift?: number;
+  /** Opened from another agent's conversation, to which its back returns (`backTrail`); absent, it closes to the page under it. */
+  over?: true;
   looks: Looks | null;
   look: Viewing | null;
   /** What the agent asks on its own screen, from a computer that answers; null otherwise. */
@@ -289,7 +300,7 @@ export function withoutEnded(answers: Record<string, ChoiceState>, key: AgentKey
   return Object.fromEntries(Object.entries(answers).filter(([identity]) => !gone.has(identity)));
 }
 
-type PhoneState = {
+export type PhoneState = {
   /** The sample host is open (demoSocket.ts): every host name is marked as sample data and nothing is stored. */
   demo: boolean;
   screen: Screen;
@@ -454,6 +465,8 @@ type PhoneState = {
   botTurns: Readonly<Record<string, LiveTurnFacts>>;
   /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
   backTrail: PhonePlace[];
+  /** Counts what opened without a press on this page, a tapped notification: such a screen stands at once, with no slide (`PageStack.tsx`). */
+  unpressed: number;
   /** The bot open on the 에이전트 tab, and the one page open over its conversation: a thread, a new thread from a message (its item), or the bot's threads. */
   botOpen: string | null;
   threadOpen: number | null;
@@ -501,6 +514,8 @@ type PhoneState = {
   /** The deep link waiting for the first list (B32). */
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
+  /** The reply being written to each agent (`keyTag`), kept under another screen and after its detail closes until it is sent. */
+  replyDrafts: Record<string, ReplyDraft>;
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
   waitingKeys: readonly string[];
   /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
@@ -548,6 +563,7 @@ const initial: PhoneState = {
   detail: null,
   tab: "agents",
   backTrail: [],
+  unpressed: 0,
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
   threadLook: false,
@@ -620,6 +636,7 @@ const initial: PhoneState = {
   prDelegated: null,
   pendingOpen: null,
   pendingInput: null,
+  replyDrafts: {},
   ...NOTHING_WAITS,
   inputError: null,
   answers: {},
@@ -632,7 +649,18 @@ const initial: PhoneState = {
   startedAgent: null,
 };
 
-export const usePhone = create<PhoneState>(() => initial);
+const phoneStore = create<PhoneState>(() => initial);
+/** The store itself, for a screen on view to draw from (`DrawnFrom`). */
+export const livePhone: StoreApi<PhoneState> = phoneStore;
+
+/** The store a screen draws from: the one the socket writes, or, for a screen under another, what it held as it was covered (`PageStack.tsx`). */
+export const DrawnFrom = createContext<StoreApi<PhoneState>>(phoneStore);
+
+/** Whether the screen this is called in is the one on view, and not one kept under it. */
+export const useOnView = (): boolean => useContext(DrawnFrom) === livePhone;
+
+/** What the phone shows now; as a hook, what the screen it is called in draws (`DrawnFrom`). */
+export const usePhone: typeof phoneStore = Object.assign(<T,>(selector: (state: PhoneState) => T = (state) => state as T) => useStore(useContext(DrawnFrom), selector), phoneStore);
 
 /**
  * Whether a reply may have several lines. A computer that has said nothing yet is taken for one that takes them, as every one from
@@ -832,10 +860,14 @@ export function applyFrame(frame: ServerFrame): void {
       const detail = state.detail;
       if (!detail || !sameKey(detail.key, frame)) return;
       const current = detail.conversation === "none" ? null : detail.conversation;
-      const conversation = frame.state === "ok" ? mergeConversation(current, frame) : "none";
+      // Read anew, it goes on from what the phone held of it, so the place being read stays where it is.
+      const anew = frame.state === "ok" && (frame.mode === "reset" || !frame.mode);
+      const joined = anew ? rejoined(current, frame) : null;
+      const shift = anew ? (joined?.shift ?? 0) : (detail.shift ?? 0);
+      const conversation = frame.state !== "ok" ? "none" : (joined?.conversation ?? mergeConversation(current, renumbered(frame, shift)));
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
-      patch({ detail: { ...detail, conversation, running, find } });
+      patch({ detail: { ...detail, conversation, shift, running, find } });
       return;
     }
     case "found": {
@@ -1010,10 +1042,16 @@ export function setTab(tab: PhoneTab): void {
 
 /**
  * A tab pressed in the bottom bar. The 에이전트 tab pressed from another opens the bot room or thread it showed when it
- * was left, the bot still listed (`botKept`, operator 2026-12-07, mission-135); otherwise a tab opens on its list.
+ * was left, the bot still listed (`botKept`, operator 2026-12-07, mission-135); otherwise a tab opens on its list, and the one
+ * whose list is on view takes it to its top.
  */
 export function pressTab(tab: PhoneTab): void {
   const state = usePhone.getState();
+  const at = placeOf(state);
+  if (at.kind === "list" && at.tab === tab) {
+    scrollToTop();
+    return;
+  }
   const kept = state.botKept;
   if (tab === "agents" && state.tab !== "agents" && kept && state.bots?.bots.some((bot) => bot.id === botOfPlace(kept))) {
     usePhone.setState({ ...placeFields(state, kept), backTrail: [] });
@@ -1038,7 +1076,7 @@ export function followBotAddress(state: PhoneState, previous: PhoneState): void 
 /** The screen on view now, as the back record keeps it; Settings is no place of its own, since it opens only over a list. */
 export function placeOf(state: PhoneState): PhonePlace {
   const under = pageOf(state);
-  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, ...(state.detail.offList === undefined ? {} : { offList: state.detail.offList }), under } : under;
+  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, ...(state.detail.offList === undefined ? {} : { offList: state.detail.offList }), ...(state.detail.over ? { over: true as const } : {}), under } : under;
 }
 
 function pageOf(state: PhoneState): Exclude<PhonePlace, { kind: "agent" }> {
@@ -1083,10 +1121,80 @@ function botPlace(place: PhonePlace): BotPlace | null {
 function trailTo(state: PhoneState, to: PhonePlace): PhonePlace[] {
   const from = placeOf(state);
   if (JSON.stringify(from) === JSON.stringify(to)) return state.backTrail;
+  readOf.set(from, { detail: state.detail, botPage: state.botPage, botTalk: state.botTalk, botRoomOlder: state.botRoomOlder });
+  for (const place of state.backTrail.slice(0, 1 - KEPT_UNDER)) readOf.delete(place);
   return [...state.backTrail, from].slice(-BACK_TRAIL_CAP);
 }
 
-/** What puts `place` on view, every other page on its tab closed; an agent's detail is opened by its caller (`goBack`). */
+/** What a screen of the back record had read of its conversation as it was left, so going back shows it at once while it is read again. */
+type PlaceRead = Pick<PhoneState, "detail" | "botPage" | "botTalk" | "botRoomOlder">;
+/**
+ * How many screens are kept under the one on view, as they are drawn (`stack.ts`) and with what they had read: a list, a mission and an
+ * agent opened from it are the usual walk, and each back's swipe shows the next one as it was left. What one costs is its memory.
+ */
+export const KEPT_UNDER = 3;
+const readOf = new WeakMap<PhonePlace, PlaceRead>();
+
+/** An agent's detail before anything of it was read. */
+export function unreadDetail(key: AgentKey, tab: DetailTab, offList?: string): Detail {
+  return { key, view: "conversation", tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) };
+}
+
+/** The detail going back to `place` shows: what was read of its agent as it was left, while the newest few are kept; null for any other screen. */
+function detailOf(place: PhonePlace): Detail | null {
+  if (place.kind !== "agent") return null;
+  const left = readOf.get(place)?.detail;
+  // A search ended with the connection's read of that conversation.
+  return left && sameKey(left.key, place.key) ? { ...left, find: null } : { ...unreadDetail(place.key, place.view, place.offList), ...(place.over ? { over: true as const } : {}) };
+}
+
+/** Where a page's own back goes when no screen it was opened from is recorded; null for a list, which has none. */
+function homeOf(place: Exclude<PhonePlace, { kind: "agent" }>): PhonePlace | null {
+  switch (place.kind) {
+    case "list": return null;
+    case "mission": case "pr": case "automation": case "bot": return { kind: "list", tab: placeTab(place) };
+    case "thread": case "start": case "threads": return { kind: "bot", id: place.bot };
+  }
+}
+
+/** A screen as the stack of them names it (`PageStack.tsx`): a place, or Settings, which opens only over a list. */
+export type StackPlace = PhonePlace | { kind: "settings" };
+
+/**
+ * One step back from the screen on view, as a change of the store: an agent's detail to what it stands over, Settings to its list, a
+ * page to the screen it was opened from, else to its own home. Null for a list, which goes back to nothing. The one rule of where back
+ * goes: the back button (`popBack`), the screen drawn under (`backState`) and the order they stand in (`placesBack`) all read it.
+ */
+function stepBack(state: PhoneState): Partial<PhoneState> | null {
+  if (state.detail && !(state.detail.over && state.backTrail.length > 0)) return { detail: null };
+  if (!state.detail && state.settingsOpen) return { settingsOpen: false };
+  const page = pageOf(state);
+  const place = state.detail || page.kind !== "list" ? state.backTrail.at(-1) ?? homeOf(page) : null;
+  if (!place) return null;
+  // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
+  const left = !state.detail && botPlace(page) ? { botKept: null } : {};
+  return { ...placeFields(state, place), ...left, detail: detailOf(place), backTrail: state.backTrail.slice(0, -1) };
+}
+
+/** The store as going back once from the screen on view leaves it, for drawing the screen under it before anyone goes there. */
+export const backState = (state: PhoneState): PhoneState => ({ ...state, ...stepBack(state) });
+
+/** The screen on view and, after it, every screen going back from it passes, the nearest first. */
+export function placesBack(state: PhoneState): StackPlace[] {
+  const places: StackPlace[] = [];
+  for (let at = state, step: Partial<PhoneState> | null = {}; step; step = stepBack(at), at = { ...at, ...step }) places.push(onView(at));
+  return places;
+}
+
+const onView = (state: PhoneState): StackPlace => (!state.detail && state.settingsOpen ? { kind: "settings" } : placeOf(state));
+
+/** The back record as another agent's conversation opens over the one on view, which its own back returns to. */
+export function overAgent(state: PhoneState, key: AgentKey): Pick<PhoneState, "backTrail"> & { over: boolean } {
+  const over = state.detail !== null && !sameKey(state.detail.key, key);
+  return { over, backTrail: over ? trailTo(state, { kind: "agent", key, view: "conversation", under: pageOf(state) }) : state.backTrail };
+}
+
+/** What puts `place` on view, every other page on its tab closed; an agent's detail over it is its caller's (`stepBack`). */
 function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> {
   const page = place.kind === "agent" ? place.under : place;
   // A room or thread left for another tab is kept for the 에이전트 tab's press (`pressTab`); any page of that tab replaces it.
@@ -1096,41 +1204,36 @@ function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> 
     tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, missionNetError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
     automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, startOpen: null, threadsOpen: false, talkSeek: null, botPage: null, botTalk: null, botRoomOlder: null, botRefusal: null, threadLooks: null,
   };
-  // Every page of one bot keeps what was read of its conversation and its threads, so going back finds them as they stood.
+  // Every page of one bot keeps what was read of its conversation and its threads, so going back finds them as they stood; one gone
+  // back to from elsewhere shows what it had read as it was left.
   const bot = botPlace(page);
-  if (bot && state.botOpen === botOfPlace(bot)) Object.assign(closed, { botTalk: state.botTalk, botRoomOlder: state.botRoomOlder });
+  const read = bot && state.botOpen === botOfPlace(bot) ? state : bot ? readOf.get(place) : undefined;
+  if (read) Object.assign(closed, { botTalk: read.botTalk, botRoomOlder: read.botRoomOlder });
   switch (page.kind) {
     case "list": return closed;
     case "mission": return { ...closed, missionOpen: page.id };
     case "pr": return { ...closed, prOpen: page.key };
     case "automation": return { ...closed, automationOpen: page.id, automationNotice: state.automationNotice?.id === page.id ? state.automationNotice : null };
     case "bot": return { ...closed, botOpen: page.id };
-    case "thread": return { ...closed, botOpen: page.bot, threadOpen: page.thread, botPage: state.botPage?.thread === page.thread ? state.botPage : null };
+    case "thread": return { ...closed, botOpen: page.bot, threadOpen: page.thread, botPage: read?.botPage?.thread === page.thread ? read.botPage : null };
     case "start": return { ...closed, botOpen: page.bot, startOpen: page.item };
     case "threads": return { ...closed, botOpen: page.bot, threadsOpen: true };
   }
 }
 
 /**
- * Takes the newest screen off the back record and puts it on view, returning it so the caller reopens an agent's detail; null when
- * the record is empty, and the page's own back (to its tab's list) applies.
+ * Goes back one step and returns the screen gone back to, null on a list; its caller asks the computer again for an agent it names
+ * (`goBack`). One change of the store, so no other screen stands in between.
  */
-export function popBack(): PhonePlace | null {
-  const state = usePhone.getState();
-  const place = state.backTrail.at(-1);
-  if (!place) return null;
-  // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
-  const left = botPlace(pageOf(state));
-  usePhone.setState({ ...placeFields(state, place), ...(left ? { botKept: null } : {}), backTrail: state.backTrail.slice(0, -1) });
-  return place;
+export function popBack(): StackPlace | null {
+  const step = stepBack(usePhone.getState());
+  if (!step) return null;
+  usePhone.setState(step);
+  return onView(usePhone.getState());
 }
 
 export function openSettings(): void {
   usePhone.setState({ settingsOpen: true });
-}
-
-export function closeSettings(): void {
-  usePhone.setState({ settingsOpen: false });
 }
 
 /** Opens a bot's room, from its tile in the 에이전트 tab's bot section. */
@@ -1193,6 +1296,11 @@ function toTalk(state: PhoneState, bot: string): Partial<PhoneState> {
   return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: at < 0 ? state.backTrail : state.backTrail.slice(0, at) };
 }
 
+/** Shows `bot`'s conversation in place of what stands over it. */
+export function backToTalk(bot: string): void {
+  usePhone.setState((state) => toTalk(state, bot));
+}
+
 /** Opens the bot's threads, from the pill of its conversation. */
 export function openBotThreads(bot: string): void {
   const to: PhonePlace = { kind: "threads", bot };
@@ -1215,17 +1323,18 @@ export function showInTalk(bot: string, thread: number, item: number): void {
  */
 export function openBotAsk(id: string): void {
   usePhone.setState((state) => {
-    if (!state.bots) return { tab: "agents", botNoticed: id, settingsOpen: false, backTrail: trailTo(state, { kind: "list", tab: "agents" }) };
+    const unpressed = state.unpressed + 1;
+    if (!state.bots) return { tab: "agents", botNoticed: id, settingsOpen: false, unpressed, backTrail: trailTo(state, { kind: "list", tab: "agents" }) };
     const ask = state.bots.asks?.find((one) => one.id === id);
     const thread = ask?.thread ?? askThread(id);
     const bot = ask?.bot ?? state.bots.rows.find((row) => row.number === thread)?.bot;
     if (thread === null || !bot || !state.bots.bots.some((one) => one.id === bot)) {
-      return { ...placeFields(state, { kind: "list", tab: "agents" }), botNoticed: null };
+      return { ...placeFields(state, { kind: "list", tab: "agents" }), unpressed, botNoticed: null };
     }
     // A notice waiting on the frame already recorded where it was tapped from.
     const to = threadPlace(state, bot, thread);
     const backTrail = state.botNoticed !== null ? state.backTrail : trailTo(state, to);
-    return { ...placeFields(state, to), botNoticed: null, botRefusal: null, backTrail };
+    return { ...placeFields(state, to), unpressed, botNoticed: null, botRefusal: null, backTrail };
   });
 }
 
@@ -1234,16 +1343,23 @@ export function ownListed(state: Pick<PhoneState, "notices" | "bots">): OwnListe
   return ownListedOf(state.notices, state.bots ? state.bots.asks ?? [] : null);
 }
 
-/** Back from a page over a bot's conversation to the conversation, where no screen it was opened from is recorded. */
-export function closeOverTalk(): void {
-  usePhone.setState({ threadOpen: null, startOpen: null, threadsOpen: false, botPage: null, botRefusal: null, threadLooks: null });
-}
-
-export function closeBot(): void {
-  usePhone.setState({ botOpen: null, threadOpen: null, startOpen: null, threadsOpen: false, talkSeek: null, botPage: null, botTalk: null, botRoomOlder: null, botRefusal: null, threadLooks: null });
-}
-
 const NO_DRAFT: BotDraft = { text: "" };
+
+/** Changes the reply being written to `key`; one left with nothing is let go. */
+export function setReplyDraft(key: AgentKey, change: Partial<ReplyDraft>): void {
+  usePhone.setState((state) => {
+    const tag = keyTag(key);
+    const { [tag]: was, ...rest } = state.replyDrafts;
+    const { text, question } = { text: "", ...was, ...change };
+    return { replyDrafts: text || question ? Object.fromEntries([...Object.entries(rest), [tag, { text, ...(question ? { question } : {}) }]].slice(-REPLY_DRAFTS)) : rest };
+  });
+}
+
+/** The reply `words` to `key` was taken: they leave its field, what was written after them stays. */
+export function replyTaken(key: AgentKey, words: string): void {
+  const draft = usePhone.getState().replyDrafts[keyTag(key)];
+  if (draft) setReplyDraft(key, { text: draft.text.startsWith(words) ? draft.text.slice(words.length) : draft.text, question: undefined });
+}
 
 /** What two boxes hold as one, `first`'s words before `then`'s. */
 export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefined): BotDraft {
@@ -1269,10 +1385,6 @@ export function openMission(id: string): void {
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
-export function closeMission(): void {
-  usePhone.setState({ missionOpen: null, missionAnswerError: null, missionNetError: null });
-}
-
 /** Opens or closes a fold on the missions tab, on this phone only. */
 export function setMissionFold(key: string, open: boolean): void {
   usePhone.setState((state) => {
@@ -1294,10 +1406,6 @@ export function openAutomation(id: string): void {
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
-export function closeAutomation(): void {
-  usePhone.setState({ automationOpen: null, automationNotice: null });
-}
-
 /** The automation a page shows, from the current list; null once it left. */
 export function automationOf(automations: readonly PhoneAutomation[] | null, id: string | null): PhoneAutomation | null {
   return automations?.find((automation) => automation.id === id) ?? null;
@@ -1307,10 +1415,6 @@ export function automationOf(automations: readonly PhoneAutomation[] | null, id:
 export function openPr(key: string): void {
   const to: PhonePlace = { kind: "pr", key };
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
-}
-
-export function closePr(): void {
-  usePhone.setState({ prOpen: null, prConfirm: null, prNotice: null, prDelegated: null });
 }
 
 /** The mission a page shows, from the current record; null once it left the list. */

@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { pr, project } from "./prFixture";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import type { DeskAgent } from "../snapshot";
-import { freshPage, importPhoneApp, openPairing, pageRoot } from "./testPage";
+import { freshPage, importPhoneApp, openPairing, pageRoot, onView } from "./testPage";
 import { notice } from "../../test/notices";
 
 // Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); the phone's talk tests keep it offered.
@@ -358,8 +358,8 @@ async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?
   };
   await open();
   await act(async () => root.render(<App />));
-  const q = (selector: string) => container.querySelector<HTMLElement>(selector);
-  const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
+  const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].filter(onView);
+  const q = (selector: string) => all(selector)[0] ?? null;
   const click = (selector: string) => act(async () => q(selector)!.click());
   // Every bot call this phone sent, on any of its connections.
   const calls = () => opened.flatMap((one) => one.sent).filter((message) => message.type === "bot_thread") as { request_id: string; call: Record<string, unknown> }[];
@@ -576,8 +576,8 @@ it("keeps a noticed mission session answerable after a later frame omits it, inc
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes after omission" });
     // Cross-page back records the detail even though the later frame has no row to recover its kind from.
     await serve({ type: "missions", items: [MADE_MISSION], failed: false });
-    await act(async () => store.openMission("m7"));
-    await act(async () => connection.goBack(() => { throw new Error("expected the recorded detail"); }));
+    await act(async () => { store.openMission("m7"); connection.closeDetail(); });
+    await act(async () => connection.goBack());
     await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
     expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
     await type("[data-phone-reply]", "yes after back");
@@ -1237,10 +1237,10 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     // The mission and the pull request open their phone pages.
     await click('[data-phone-head-line] [data-mission-chip="m7"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
-    await act(async () => connection.goBack(() => undefined));
+    await act(async () => connection.goBack());
     await click('[data-phone-head-line] [data-agent-pr]');
     expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
-    await act(async () => connection.goBack(() => undefined));
+    await act(async () => connection.goBack());
     // A computer that sends no `made` leaves the head its one line.
     await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);
     expect(q("[data-phone-head-line]")).toBeNull();
@@ -1992,8 +1992,10 @@ it("lists the room's unread answer in 읽을 것 beside its bot's dot, opens the
   } finally { await unmount(); }
 });
 
-/** A finger held on message `item`, as a phone's browser reports it. */
-const hold = (q: (selector: string) => HTMLElement | null, item: number) => act(async () => q(`[data-desk-message-hold="${item}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+/** A finger put down on message `item`, held and lifted, as a phone's browser reports it. */
+const hold = (q: (selector: string) => HTMLElement | null, item: number) => act(async () => {
+  for (const type of ["pointerdown", "contextmenu", "touchend"]) q(`[data-desk-message-hold="${item}"]`)!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+});
 const pick = (action: string) => act(async () => document.body.querySelector<HTMLElement>(`[data-phone-message-action="${action}"]`)!.click());
 
 // The desktop's `@` group on the phone (operator 2026-12-21): three bots, the one called last first, and the rest behind one press.

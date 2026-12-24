@@ -1,6 +1,6 @@
 # Replying and answering
 
-- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/QuickKeys.tsx`, `web/src/mobile/KeyChooser.tsx`, `web/src/mobile/HeldKeyField.tsx`, `web/src/mobile/terminalKeys.ts`, `web/src/mobile/Attachments.tsx`, `web/src/mobile/uploads.ts`, `web/src/mobile/QueueGroup.tsx`, `web/src/mobile/AskCard.tsx`
+- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/QuickKeys.tsx`, `web/src/mobile/KeyChooser.tsx`, `web/src/mobile/HeldKeyField.tsx`, `web/src/mobile/terminalKeys.ts`, `web/src/mobile/Attachments.tsx`, `web/src/mobile/uploads.ts`, `web/src/mobile/pickFiles.ts`, `web/src/mobile/Dictation.tsx`, `web/src/mobile/QueueGroup.tsx`, `web/src/mobile/AskCard.tsx`
 - Index: [phone-app.md](../phone-app.md)
 
 ## The reply field
@@ -13,6 +13,8 @@ Every other detail view has a rounded reply field with a round send at its end, 
 
 On a computer that answers from the phone (its hello says `answer`; every computer from this version on) the field takes several lines: the keyboard's return key writes a new line and only the send sends, the field grows to four lines ([Parts every screen shares](shared-parts.md#parts-every-screen-shares)), and the reply reaches the agent as one message, new lines and tabs kept, as the desktop conversation's input sends it; a reply too long for one phone message is named before it is sent (`답장이 한 번에 보내기엔 너무 길어요. 나눠서 보내세요`).
 A computer before it keeps the one-line field, whose reply over 2,000 characters is named before it is sent.
+
+In the app the field dictates over the conversation and over a View, with 🎤 before the send as a bot's box has it ([On the phone](../voice-input.md#on-the-phone)); over the terminal, whose reply is typed into it, there is none.
 
 When hide cannot tell whether a reply reached the pane, the line says so and asks the operator to check the terminal before sending it again.
 

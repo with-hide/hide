@@ -2331,7 +2331,7 @@ async fn handle(
             let (mobile, phone_id, message) =
                 (Arc::clone(mobile), phone_id.to_owned(), message.clone());
             spawn_beside_loop(&mut open.start, frames, busy, async move {
-                mobile.start_agent(&phone_id, &message).await
+                mobile.start_agent(connection, &phone_id, &message).await
             })
         }
         "ping" => liveness(message, mobile.still_admitted(phone_id), phone_id),
@@ -3608,10 +3608,12 @@ pub(super) fn stages_of(message: &Value) -> Result<Vec<String>, &'static str> {
     Ok(stages)
 }
 
-/// The words a reply types: its attached files' paths, committed from the
-/// store and, for a pane of another machine, staged there first (the
-/// desktop conversation's own step, `operator_input::Attach`), then its text.
-fn reply_words(
+/// The words an agent of `device_id` reads from the phone, a reply's or the
+/// first instruction of a start: the attached files' paths, committed from
+/// the store and, for another machine, staged there first (the desktop
+/// conversation's own step, `operator_input::Attach`), then the text.
+/// Blocks on the store and the nodes.
+pub(super) fn attached_words(
     mobile: &Mobile,
     connection: u64,
     device_id: &str,
@@ -3888,7 +3890,7 @@ async fn input(
                     return Ok(Written::Queued);
                 }
                 (Some(text), _, _) => {
-                    words = reply_words(&writer, connection, &device_id, text, &stages)?;
+                    words = attached_words(&writer, connection, &device_id, text, &stages)?;
                     composer = writer
                         .config
                         .core
@@ -7241,7 +7243,7 @@ mod tests {
         let stages = vec![shot.clone(), log.clone()];
         let worker = Arc::clone(&mobile);
         let words = tokio::task::spawn_blocking(move || {
-            reply_words(&worker, 7, "test-node", "차이 나는 부분 봐 줘.", &stages)
+            attached_words(&worker, 7, "test-node", "차이 나는 부분 봐 줘.", &stages)
         })
         .await
         .unwrap()
@@ -7265,8 +7267,8 @@ mod tests {
         let stages = vec![shot.clone(), log.clone()];
         let retried = tokio::task::spawn_blocking(move || {
             (
-                reply_words(&again, 7, "test-node", "차이 나는 부분 봐 줘.", &stages),
-                reply_words(&again, 8, "test-node", "", &stages),
+                attached_words(&again, 7, "test-node", "차이 나는 부분 봐 줘.", &stages),
+                attached_words(&again, 8, "test-node", "", &stages),
             )
         })
         .await

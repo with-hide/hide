@@ -3,7 +3,7 @@
 // the words for each refusal, named by catalog key. Pure, so every rule is
 // tested without a socket.
 
-import type { Notice, PhoneUsage, StartCatalog, StartKind, StartKindEntry, StartTarget } from "./protocol";
+import { inputFailure, type Notice, type PhoneUsage, type StartCatalog, type StartKind, type StartKindEntry, type StartTarget } from "./protocol";
 import { PROVIDER_KINDS, catalogFor, effortToSend, effortsFor, providerLabel, takesModel, type ModelCatalog } from "../agentPicker";
 import { agentAdapter } from "../agentAdapters";
 import { accountLeft, weeklyLeft } from "../agentProfiles";
@@ -34,9 +34,9 @@ export type StartSelection = {
   catalog: ModelCatalog | null;
 };
 
-/** Why an instruction cannot be sent yet, checked before it leaves the phone. */
-export function startProblem(text: string): "empty" | "too_long" | "control_characters" | null {
-  if (text.trim().length === 0) return "empty";
+/** Why an instruction cannot be sent yet, checked before it leaves the phone; `files` alone are one, as they are a reply. */
+export function startProblem(text: string, files = 0): "empty" | "too_long" | "control_characters" | null {
+  if (text.trim().length === 0 && files === 0) return "empty";
   if ([...text].length > MAX_START_CHARS) return "too_long";
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(text)) return "control_characters";
@@ -179,6 +179,11 @@ export function startFailure(reason: string | null): Notice {
       return { key: "mobile.start.unavailable" };
     case "agent_failed":
       return { key: "mobile.start.agentFailed" };
+    // The files' own refusals are a reply's.
+    case "attachment_lost":
+    case "attachment_failed":
+    case "device_unreachable":
+      return inputFailure(reason);
     default:
       return { key: "mobile.start.failed" };
   }

@@ -128,7 +128,7 @@ pub fn delegate(message: &Value, prs: &PhonePrs, request_id: &str) -> Result<Val
     let (Some(prompt), Some(kind)) = (text("prompt"), text("kind")) else {
         return Err("invalid_request");
     };
-    if let Some(problem) = start::prompt_problem(prompt) {
+    if let Some(problem) = start::prompt_problem(prompt, 0) {
         return Err(problem);
     }
     let kind = hide_agent_adapter::start_kind(kind).ok_or("unknown_kind")?;

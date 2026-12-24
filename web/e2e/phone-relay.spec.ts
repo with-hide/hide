@@ -1,9 +1,8 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, NEWER_STARTS, openSettings, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { atRest, LOOK_CHUNK, NEWER_STARTS, openSettings, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
+import { serveAppHost } from "./phone-app-host";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 const test = relayTest;
@@ -21,6 +20,7 @@ test.describe("narrow heads", () => {
     const chips = page.locator("[data-phone-detail-links]");
     await expect(title).toBeVisible();
     await expect(chips).toBeVisible();
+    await atRest(page);
     const [a, b] = [await title.boundingBox(), await chips.boundingBox()];
     const apart = a!.x + a!.width <= b!.x || b!.x + b!.width <= a!.x || a!.y + a!.height <= b!.y || b!.y + b!.height <= a!.y;
     expect(apart, "the chips never sit on the title").toBe(true);
@@ -79,11 +79,15 @@ test.describe("mission map touch", () => {
     const scale = async () => Number(await canvas.getAttribute("data-mission-scale"));
     const middleOf = async () => { const at = (await card.boundingBox())!; return { x: at.x + at.width / 2, y: at.y + at.height / 2 }; };
     try {
+      // Let go, the map coasts, and a pinch that begins while it does is the browser's own scroll still (`usePinch`): the fingers come
+      // down once it has come to rest.
+      const rested = await canvas.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("scrollend", () => done(), { once: true })) }));
       const from = await middleOf();
       await touch("touchStart", [from]);
       for (const distance of [20, 40, 60, 80]) await touch("touchMove", [{ x: from.x, y: from.y - distance }]);
       await touch("touchEnd", []);
       await expect.poll(scrolled).toBeGreaterThan(30);
+      await rested.evaluate(({ done }) => done);
       await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
       const pinch = async (spreads: number[]) => {
         await card.scrollIntoViewIfNeeded();
@@ -455,9 +459,9 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   await expect(page.locator("[data-phone-sleep]")).toHaveCount(0);
   await page.locator("[data-phone-back]").click();
   await page.locator("[data-phone-start]").click();
-  // The computer is one from before its lists and efforts: a bare default over its models' ids, and no effort to choose or send.
-  await expect(page.locator("[data-phone-start-model]")).toHaveText("Default");
-  await expect(page.locator("[data-phone-start-effort]")).toHaveCount(0);
+  // The computer is one from before its lists, its efforts and a start's files: a bare default, no effort to send and no `+`.
+  await expect(page.locator("[data-phone-start-agent]")).toHaveText("Default");
+  await expect(page.locator("[data-phone-start-sheet] [data-phone-attach]")).toHaveCount(0);
   await page.locator("[data-phone-start-text]").fill("Start the next task");
   await page.locator("[data-phone-start-submit]").click();
   await expect(page.locator("[data-phone-start-sheet]")).toHaveCount(0);
@@ -465,46 +469,54 @@ test("start and wake use the same encrypted command path", async ({ page, relay 
   const started = relay.received.filter((frame) => frame.type === "start_agent");
   expect(started).toMatchObject([{ text: "Start the next task", target: "checkout-one", kind: "claude" }]);
   expect(started[0]).not.toHaveProperty("effort");
+  expect(started[0]).not.toHaveProperty("stages");
 });
 
 test.describe("the start sheet", () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  // docs/ui-behavior/phone-app.md, the start sheet: the menus open over their words with the keyboard left in the text, the project
-  // list slides over the words in the same sheet, and the model and effort chosen are what the start names.
-  test("chooses in place with the desktop's names, turns to its lists inside the sheet, and sends the effort", async ({ page, relay }) => {
-    relay.state.starts = NEWER_STARTS;
+  // docs/ui-behavior/phone-app.md, the start sheet: the project list and who starts slide over the words in the same sheet, the
+  // words keep the keyboard as they come back, and the model, the effort and the files chosen are what the start names.
+  test("turns to its lists and to who starts inside the sheet, and sends the effort and the files picked", async ({ page, relay }) => {
+    relay.state.starts = { ...NEWER_STARTS, targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true, files: true }] };
+    relay.state.attachments = true;
     await pair(page, relay);
     await page.locator("[data-phone-start]").tap();
     const text = page.locator("[data-phone-start-text]");
-    const model = page.locator("[data-phone-start-model]");
-    const effort = page.locator("[data-phone-start-effort]");
-    await expect(model).toHaveText("Default · Opus 5.6");
-    await expect(effort).toHaveText("Default · xhigh");
+    const agent = page.locator("[data-phone-start-agent]");
+    const side = page.locator("[data-phone-sheet-side]");
+    const back = page.locator("[data-phone-sheet-back]");
+    await expect(agent).toHaveText("Opus 5.6· xhigh");
     await text.fill("Start the next task");
-    await model.tap();
+    await agent.tap();
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "page");
     await expect(page.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
-    await expect(text).toBeFocused();
     await page.locator('[data-phone-start-model-option="sonnet"]').tap();
-    await expect(text).toBeFocused();
-    await expect(effort).toHaveText("Default · high");
-    await effort.tap();
+    await expect(page.locator('[data-phone-start-effort-option="high"]')).toHaveAttribute("aria-checked", "true");
     await page.locator('[data-phone-start-effort-option="max"]').tap();
-    await expect(effort).toHaveText("max");
+    // Every choice in reach of the page, and none of them past the screen's edge.
+    await expect(page.locator('[data-phone-start-effort-option="max"]')).toBeInViewport({ ratio: 1 });
+    await back.tap();
+    await expect(text).toBeFocused();
+    await expect(agent).toHaveText("Sonnet 5.6· max");
 
-    const side = page.locator("[data-phone-start-side]");
     await page.locator("[data-phone-start-project]").tap();
-    await expect(side).toHaveAttribute("data-phone-start-side", "list");
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "page");
     await expect(page.locator("[data-phone-start-list] [data-phone-start-option]")).toBeInViewport();
     await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(1);
-    await page.locator("[data-phone-start-list-back]").tap();
-    await expect(side).toHaveAttribute("data-phone-start-side", "words");
+    await back.tap();
+    await expect(side).toHaveAttribute("data-phone-sheet-side", "words");
     await expect(text).toBeFocused();
     await expect(text).toHaveValue("Start the next task");
 
+    const picker = page.waitForEvent("filechooser");
+    await page.locator("[data-phone-start-sheet] [data-phone-attach]").tap();
+    await (await picker).setFiles({ name: "sheet.csv", mimeType: "text/csv", buffer: Buffer.from("total,1\n") });
+    await expect(page.locator('[data-phone-start-sheet] [data-phone-attached="ready"]')).toHaveCount(1);
+
     await page.locator("[data-phone-start-submit]").tap();
     await expect(page.locator("[data-phone-start-sheet]")).toHaveCount(0);
-    expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ kind: "claude", model: "sonnet", effort: "max" }]);
+    expect(relay.received.filter((frame) => frame.type === "start_agent")).toMatchObject([{ kind: "claude", model: "sonnet", effort: "max", stages: [relay.received.find((frame) => frame.type === "attach_begin")!.stage] }]);
   });
 });
 
@@ -927,7 +939,7 @@ test("the missions tab lists a mission, and its answer reaches the device as one
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
   await expect(page.locator("[data-phone-tabs]")).toBeVisible();
   await page.locator('[data-phone-mission="mission-one"]').click();
-  await expect(page.locator("[data-phone-tabs]")).toHaveCount(0);
+  await expect(page.locator("[data-phone-tabs]")).toBeHidden();
   await expect(page.locator("[data-phone-question]")).toHaveText("Sign the build?");
 
   // A refusal comes back in words, the written answer stays, and the same press goes again.
@@ -986,16 +998,10 @@ test.describe("the Android app's notifications", () => {
   // service, and no environment). Pairing goes through the app's own link hand-off (`HideApp.takeLink`); the connection,
   // the Noise session and the device are the fixture's real ones.
   const REGISTRATION = { token: "c".repeat(26) + ":APA91b" + "d".repeat(120), p256dh: "P".repeat(87), auth: "A".repeat(22) };
-  const dist = fileURLToPath(new URL("../phone-dist/", import.meta.url));
 
   /** Opens the app on the computer, then its settings unless `list`; `shows` the computers whose notices the stand-in says it shows. */
   async function openAndroidApp(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, { list = false, shows = [] as string[] } = {}) {
-    await page.route("https://localhost/**", async (route) => {
-      const pathname = new URL(route.request().url()).pathname;
-      const file = path.resolve(dist, "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname));
-      if (!file.startsWith(dist)) return route.fulfill({ status: 403 });
-      return route.fulfill({ path: file, headers: { "Cache-Control": "no-store" } });
-    });
+    await serveAppHost(page);
     await page.addInitScript(({ link, registration, shows }) => {
       const read = (key: string) => JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, { noiseKey: string; credential?: string }>;
       const granted = () => localStorage.getItem("fixture.permission") === "granted";

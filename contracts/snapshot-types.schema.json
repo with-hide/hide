@@ -26404,10 +26404,6 @@
           "format": "uint64",
           "minimum": 0
         },
-        "read": {
-          "type": "boolean",
-          "description": "The operator has had the pane focused since the ask arrived."
-        },
         "action": {
           "anyOf": [
             {
@@ -26445,11 +26441,10 @@
         "kind",
         "reason",
         "since_unix_ms",
-        "read",
         "action",
         "more"
       ],
-      "description": "The operator's turn: the pane's own approval, answer, block or stop, or a\nraised descendant's ask. It stays until it is answered; reading the pane\nonly marks it read."
+      "description": "The operator's turn: the pane's own approval, answer, block or stop, or a\nraised descendant's ask. It stays until it is answered or put away;\nreading the pane changes nothing of it."
     },
     "PaneBandAction": {
       "type": "object",
@@ -31970,12 +31965,17 @@
             "code": {
               "type": "string",
               "const": "registration_unreadable"
+            },
+            "reason": {
+              "type": "string",
+              "default": ""
             }
           },
           "required": [
-            "code"
+            "code",
+            "reason"
           ],
-          "description": "Git's worktree list could not be read again."
+          "description": "Git's worktree list could not be read again; `reason` is Git's words,\nempty from a node that sends none."
         },
         {
           "type": "object",
@@ -32064,12 +32064,17 @@
             "code": {
               "type": "string",
               "const": "state_unreadable"
+            },
+            "reason": {
+              "type": "string",
+              "default": ""
             }
           },
           "required": [
-            "code"
+            "code",
+            "reason"
           ],
-          "description": "The worktree's status or folder could not be read again."
+          "description": "The worktree's status or folder could not be read again; `reason` is\nGit's or the system's words, empty from a node that sends none."
         },
         {
           "type": "object",

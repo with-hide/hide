@@ -996,6 +996,53 @@ fn moved_remote_ref_refreshes_one_project_once_after_a_burst() {
     assert_eq!(git_call_count(&quiet_path, "status") - quiet_before, 0);
 }
 
+/// A branch's upstream is a line in the repository's `config`, which moves
+/// no ref: one set, or repaired, outside Hide is read without a refresh
+/// (with-hide/hide#4466).
+#[test]
+fn a_branch_setting_written_outside_hide_is_read_again() {
+    let repo = Repository::new();
+    let sentinel = Repository::new();
+    git(
+        &repo.0,
+        &["remote", "add", "origin", "https://example.invalid/repo"],
+    )
+    .unwrap();
+    let mut reader = WorktreeReader::spaced(
+        std::sync::Arc::new(hide_node::Local::of_process()),
+        Duration::ZERO,
+    );
+    let request = WorktreeRequest {
+        projects: [&repo, &sentinel]
+            .into_iter()
+            .map(|repo| WorktreeProjectRequest {
+                root_path: repo.0.clone(),
+                bases: BTreeMap::new(),
+                base_override: None,
+                remote_default: None,
+                generation: 0,
+                turn_ends: BTreeMap::new(),
+            })
+            .collect(),
+        generation: 0,
+        removals: 0,
+    };
+    let first = next_answer(&mut reader, &request, "the first read").catalog;
+    assert_eq!(first.projects[0].worktrees[0].upstream_state, "no_upstream");
+    settle_setup_writes(&sentinel, &mut reader, &request);
+    git(&repo.0, &["config", "branch.main.remote", "origin"]).unwrap();
+    git(&repo.0, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+    // The two writes may be read apart; every answer comes from the watch,
+    // and `next_answer` fails when none does.
+    while next_answer(&mut reader, &request, "the written setting")
+        .catalog
+        .projects[0]
+        .worktrees[0]
+        .upstream_state
+        != "pushed"
+    {}
+}
+
 #[test]
 fn a_watch_change_during_a_read_keeps_the_old_answer_stale() {
     let repo = Repository::new();

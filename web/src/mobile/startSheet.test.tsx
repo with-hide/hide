@@ -2,7 +2,7 @@
 // The phone's start sheet (docs/ui-behavior/phone-app.md, Starting an agent): where over the text as words, the project and the
 // branch, with the device only where it is another one, each turning the sheet to its own list; the project list gathers each
 // device's projects once, a device that is not connected dimmed and not choosable, and past hided's cap ends with one line counting
-// the places left out. Under the text who starts, each word a menu in place, and the send.
+// the places left out. Under the text one line, who starts as one word that turns the sheet to its page, and the send.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -60,26 +60,26 @@ const find = (selector: string) => document.body.querySelector<HTMLElement>(sele
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const press = async (selector: string) => act(async () => find(selector)!.click());
 const words = () => find('[data-phone-start-where="true"]')!.textContent;
-const side = () => find("[data-phone-start-side]")!.dataset.phoneStartSide;
-const enter = (element: HTMLElement) => act(async () => {
-  element.focus();
-  element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-});
+const side = () => find("[data-phone-sheet-side]")!.dataset.phoneSheetSide;
 /** A row's words as a screen reader has them, without the marks beside them (a profile's badge). */
 const spoken = (row: HTMLElement) => {
   const words = row.cloneNode(true) as HTMLElement;
   for (const mark of words.querySelectorAll("[aria-hidden]")) mark.remove();
   return words.textContent;
 };
-/** Opens the menu of `word`, reads its rows and picks `pick`, or closes it with nothing picked. */
-async function menu(word: "kind" | "model" | "effort", pick?: string) {
-  await enter(find(`[data-phone-start-${word}]`)!);
-  const rows = all(`[data-phone-start-${word}-option]`);
-  const texts = rows.map(spoken);
-  const chosen = pick === undefined ? find(`[data-phone-start-${word}-option][data-state="checked"]`)! : find(`[data-phone-start-${word}-option="${pick}"]`)!;
-  await enter(chosen);
+const who = () => find("[data-phone-start-agent]")!;
+/** Turns the sheet to who starts, reads the rows of `what`, picks `pick` if one is named, and turns back. */
+async function page(what: "kind" | "model" | "effort", pick?: string) {
+  await press("[data-phone-start-agent]");
+  const texts = all(`[data-phone-start-${what}-option]`).map(spoken);
+  if (pick !== undefined) await press(`[data-phone-start-${what}-option="${pick}"]`);
+  // A pick applies and the page stays; the way back is the one way out.
+  expect(side()).toBe("page");
+  await press("[data-phone-sheet-back]");
   return texts;
 }
+/** The row of `what` that is chosen. */
+const lit = (what: "kind" | "model" | "effort") => all(`[data-phone-start-${what}-option]`).filter((row) => row.getAttribute("aria-checked") === "true").map(spoken);
 
 it("puts where over the text: the project, then the branch of its main checkout, with no device named on this machine", async () => {
   await open(catalog(TARGETS));
@@ -92,7 +92,7 @@ it("lists each device's projects once with their branch counts, and leaves a dis
   await open(catalog(TARGETS, 3));
   expect(side()).toBe("words");
   await press('[data-phone-start-project]');
-  expect(side()).toBe("list");
+  expect(side()).toBe("page");
   const list = find('[data-phone-start-list="project"]')!;
   const groups = [...list.querySelectorAll<HTMLElement>("[data-phone-start-device-group]")].map((group) => group.getAttribute("data-phone-start-device-group"));
   expect(groups).toEqual(["local", "mini", "window"]);
@@ -119,9 +119,24 @@ it("lists only the chosen project's checkouts in the branch list, its main one f
   expect(find("[data-phone-start-branch]")!.getAttribute("data-phone-start-branch")).toBe("c2");
   // The way back leaves the choice as it was, and the text is there to go on writing.
   await press("[data-phone-start-project]");
-  await press("[data-phone-start-list-back]");
+  await press("[data-phone-sheet-back]");
   expect([side(), find("[data-phone-start-branch]")!.getAttribute("data-phone-start-branch")]).toEqual(["words", "c2"]);
   expect(document.activeElement).toBe(find("[data-phone-start-text]"));
+});
+
+// The installed apps press the sheet's first `data-phone-back`, and close the sheet as Escape does where there is none
+// (ShellActivity.pressPageBack, ShellViewController.swipeBack).
+it("gives the app's back a turned page to go back from, and nothing once it turned back, so the next one closes the sheet", async () => {
+  await open(catalog(TARGETS));
+  const appBack = () => find('[role="dialog"][data-state="open"]')!.querySelector<HTMLElement>("button[data-phone-back]:not(:disabled)");
+  expect(appBack()).toBeNull();
+  for (const word of ["[data-phone-start-agent]", "[data-phone-start-project]"]) {
+    await press(word);
+    expect(appBack()).not.toBeNull();
+    await act(async () => appBack()!.click());
+    expect(side()).toBe("words");
+    expect(appBack()).toBeNull();
+  }
 });
 
 it("draws no branch for a folder, and an older Mac's places as projects of their own", async () => {
@@ -134,14 +149,14 @@ it("draws no branch for a folder, and an older Mac's places as projects of their
   expect(words()).toBe("hide · main");
 });
 
-it("puts who under the text: the agent by its logo, then the model with the CLI's default first, as an older computer sends them", async () => {
+it("puts who under the text in one word, and its page lists the models with the CLI's default first, as an older computer sends them", async () => {
   await open(catalog(TARGETS));
-  expect(find("[data-phone-start-kind]")!.getAttribute("aria-label")).toBe("Claude");
-  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Default");
-  expect(await menu("model", "opus")).toEqual(["Default", "opus"]);
-  expect(find("[data-phone-start-model]")!.textContent).toBe("opus");
+  expect(who().getAttribute("aria-label")).toBe("Claude, Model: Default");
+  expect(who().textContent).toBe("Default");
+  expect(await page("model", "opus")).toEqual(["Default", "opus"]);
+  expect(who().textContent).toBe("opus");
   // It takes no effort from a phone, so none is offered.
-  expect(find("[data-phone-start-effort]")).toBeNull();
+  expect(find("[data-phone-start-effort-option]")).toBeNull();
 });
 
 it("names the models as the desktop does, says what the default runs, and keeps the effort chosen for the send", async () => {
@@ -151,14 +166,26 @@ it("names the models as the desktop does, says what the default runs, and keeps 
     kinds: [{ id: "claude", models: ["opus", "sonnet"], efforts: ["low", "high", "xhigh"] }, { id: "grok", models: [], efforts: [] }],
     agents: [{ agent: "claude-code", device_id: null, state: "ready", models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, cli_default_model: "opus", model_efforts: { opus: { default: "xhigh" }, sonnet: { default: "high" } }, profile_models: [] }],
   });
-  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Default · Opus 5.6" + "Default · xhigh");
-  expect(await menu("model", "sonnet")).toEqual(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
-  expect(await menu("effort", "low")).toEqual(["Default · high", "low", "high", "xhigh"]);
+  // What runs, not that it is the default; the page says which the default is.
+  expect(who().textContent).toBe("Opus 5.6· xhigh");
+  expect(await page("model", "sonnet")).toEqual(["Default · Opus 5.6", "Opus 5.6", "Sonnet 5.6"]);
+  expect(who().textContent).toBe("Sonnet 5.6· high");
+  expect(lit("effort")).toEqual(["high"]);
+  expect(await page("effort", "low")).toEqual(["low", "high", "xhigh"]);
   expect(usePhone.getState().startSheet.choice).toMatchObject({ model: "sonnet", effort: "low" });
-  expect(find("[data-phone-start-effort]")!.getAttribute("aria-label")).toBe("Effort: low");
-  // An agent whose start takes no effort has no word for one.
-  await menu("kind", "grok");
-  expect(find("[data-phone-start-effort]")).toBeNull();
+  expect(who().getAttribute("aria-label")).toBe("Claude, Model: Sonnet 5.6, Effort: low");
+  expect(lit("effort")).toEqual(["low"]);
+  // Both ways back to the agent's own default: the lit effort pressed again, and the default's own.
+  await page("effort", "low");
+  expect(usePhone.getState().startSheet.choice.effort).toBe("");
+  await page("effort", "xhigh");
+  await page("effort", "high");
+  expect(usePhone.getState().startSheet.choice.effort).toBe("");
+  expect(who().textContent).toBe("Sonnet 5.6· high");
+  // An agent whose start takes no effort says none, and its page has no strip.
+  await page("kind", "grok");
+  expect(who().textContent).toBe("Default");
+  expect(find("[data-phone-start-effort-option]")).toBeNull();
 });
 
 // PRD agent-profiles-phase2 D-11, B3: the agent list says how much is left of the week of the account a start here runs in, only on a
@@ -170,13 +197,13 @@ it("says what is left of the account each agent starts in where the machine list
   const usage = { preferences: { pinned: [], hidden: [] }, agents: [{ agent: "claude", limits: read(10), profiles: [{ label: "work", limits: read(82) }, { label: "same", shared: true as const }] }, { agent: "codex", limits: read(40) }] };
   const at = async (...targets: StartTarget[]) => {
     await act(async () => applyFrame(catalog(targets)));
-    return (await menu("kind")).slice(0, 3);
+    return (await page("kind")).slice(0, 3);
   };
   await open(catalog(TARGETS));
   await act(async () => applyFrame({ type: "usage", ...usage }));
   expect(await at(target("c1", "hide", "main", true))).toEqual(["Claude", "Codex", "Grok"]);
   expect(await at({ ...target("c1", "hide", "main", true), profiles: { claude: "work" } })).toEqual(["Claude Code · work18% left", "Codex60% left", "Grok—"]);
-  expect(find("[data-phone-start-kind]")!.getAttribute("aria-label")).toBe("Claude Code · work");
+  expect(who().getAttribute("aria-label")).toBe("Claude Code · work, Model: Default");
   // A profile in the agent's default account says that account's figure.
   expect((await at({ ...target("c1", "hide", "main", true), profiles: { claude: "same" } }))[0]).toBe("Claude Code · same90% left");
   expect(await at({ ...target("rc1", "contong", "main", true, "mini", "mini"), profiles: {} })).toEqual(["Claude Code—", "Codex—", "Grok—"]);

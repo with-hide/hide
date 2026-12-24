@@ -27,8 +27,9 @@ export function useAwayAsks(asks: readonly AskLine[], onSet: (ids: readonly stri
   putAway: (...asks: AskLine[]) => void;
   bringBack: (...ids: string[]) => void;
 } {
-  // `gone` is set once the core no longer lists the line; listed again after that, it is open again.
-  const [away, setAway] = useState<readonly { ask: AskLine; gone: boolean }[]>([]);
+  // `gone` is set once the core no longer lists the line; listed again after that, it is open again. `later` is what
+  // stood after it as it was put away, which keeps its place among the questions one turn asked at the same moment.
+  const [away, setAway] = useState<readonly { ask: AskLine; gone: boolean; later: ReadonlySet<string> }[]>([]);
   useEffect(() => {
     const open = new Set(asks.map((ask) => ask.id));
     setAway((held) => {
@@ -36,13 +37,15 @@ export function useAwayAsks(asks: readonly AskLine[], onSet: (ids: readonly stri
       return next.length === held.length && next.every((one, index) => one === held[index]) ? held : next;
     });
   }, [asks]);
-  const lines = [...asks, ...away.map((one) => one.ask).filter((ask) => !asks.some((open) => open.id === ask.id))].sort((a, b) => a.at_unix_ms - b.at_unix_ms);
+  const stoodBefore = (a: AskLine, b: AskLine) => away.some((one) => one.ask.id === a.id && one.later.has(b.id));
+  const lines = [...asks, ...away.map((one) => one.ask).filter((ask) => !asks.some((open) => open.id === ask.id))]
+    .sort((a, b) => a.at_unix_ms - b.at_unix_ms || Number(stoodBefore(b, a)) - Number(stoodBefore(a, b)));
   return {
     lines,
     isAway: (id) => away.some((one) => one.ask.id === id),
     putAway: (...put) => {
       onSet(put.map((ask) => ask.id), "dismissed");
-      setAway((held) => [...held, ...put.map((ask) => ({ ask, gone: false }))]);
+      setAway((held) => [...held, ...put.map((ask) => ({ ask, gone: false, later: new Set(lines.slice(lines.findIndex((line) => line.id === ask.id) + 1).map((line) => line.id)) }))]);
     },
     bringBack: (...ids) => {
       onSet(ids, "open");

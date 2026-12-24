@@ -265,6 +265,35 @@ final class ShellViewControllerTests: XCTestCase {
         XCTAssertEqual(seen, [true, true, true, true, true, true, false, false])
     }
 
+    /// The page scrolls its lists in boxes of its own, so it is told of a tap on the status bar, and it draws its own swipe
+    /// from the edge, which the app leaves alone but for the bundles published before that. Its tap under the finger is
+    /// answered; whether a finger feels it only a phone tells.
+    func testThePageHearsTheStatusBarAndOnlyAnOlderBundleLeavesTheSwipeToTheApp() throws {
+        try "<!doctype html><body><script>addEventListener('statusTap', () => { window.tapped = true; }); Capacitor.nativePromise('HideApp', 'tapFelt').then(() => { window.felt = true; })</script></body>"
+            .write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let shell = AppPluginShell()
+        shell.folder = folder
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        let heard = expectation(description: "the page heard the tap")
+        func ask() {
+            // The page may not have loaded yet: tapped again, asked again.
+            NotificationCenter.default.post(name: .capacitorStatusBarTapped, object: nil)
+            guard let webView = shell.webView else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { ask() }; return }
+            webView.evaluateJavaScript("window.tapped === true && window.felt === true") { value, _ in
+                if value as? Bool == true { heard.fulfill(); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { ask() }
+            }
+        }
+        ask()
+        wait(for: [heard], timeout: 30)
+        let leaves = ["capacitor://localhost/p/5/?host=a", "capacitor://localhost/p/1/", "capacitor://localhost/p/6/?demo=1", "capacitor://localhost/", "capacitor://localhost/?add=1"]
+            .map { ShellViewController.leavesSwipeToTheApp(URL(string: $0)) }
+        XCTAssertEqual(leaves, [true, true, false, false, false])
+    }
+
     /// The page finds `openWeb` in the header Capacitor writes for `HideApp`, an address that is not an https page is
     /// refused with nothing shown, an https one is up in Safari's view when the call answers, a second one meanwhile is
     /// `busy`, the page hears that the app was left from the view and came back, and a tapped notification closes the

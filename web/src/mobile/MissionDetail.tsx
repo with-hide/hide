@@ -27,7 +27,7 @@ import { phoneSteps, progress } from "./missionModel";
 import { useThreadBot } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, rowOpens, type PhoneDecisionView, type PhoneMission } from "./protocol";
-import { agentOf, answerSentFor, closeMission, missionOf, openThread, outOfReach, setMissionDraft, setMissionFold, usePhone } from "./store";
+import { agentOf, answerSentFor, missionOf, openThread, outOfReach, setMissionDraft, setMissionFold, usePhone } from "./store";
 
 export function MissionDetail() {
   const mission = usePhone((s) => missionOf(s.missions, s.missionOpen));
@@ -64,7 +64,7 @@ function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
   return (
     <main className="flex h-full flex-col" data-phone-mission-page={mission.id}>
       <PageHead
-        back={{ label: t("mobile.tab.missions"), onClick: () => goBack(closeMission), tag: "missions" }}
+        back={{ label: t("mobile.tab.missions"), onClick: goBack, tag: "missions" }}
         title={<span data-phone-mission-title="true">{mission.title}</span>}
         line={
           // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.

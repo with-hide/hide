@@ -9,9 +9,10 @@ import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HEAD, card, keyOf, pr, project, standing } from "./prFixture";
 import type { PhonePr, PhonePrFeedback, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 
 vi.hoisted(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
@@ -152,7 +153,7 @@ it("opens a page that reads the card, shows its files and lines and GitHub's add
     await click(`[data-phone-pr="${keyOf(1)}"]`);
     expect(sent("read_pr")).toHaveLength(1);
     expect(sent("read_pr")[0]).toMatchObject({ type: "read_pr", pr: "p1#1" });
-    expect(container.querySelector("[data-phone-tabs]")).toBeNull();
+    expect(container.querySelector(`${ON_VIEW} [data-phone-tabs]`)).toBeNull();
     expect(q("[data-phone-pr-github]")!.getAttribute("href")).toBe("https://github.com/with-hide/hide/pull/1");
     expect(q("[data-phone-pr-branch]")!.textContent).toContain("feat/change-1");
     expect(q('[data-phone-pr-file="hided/src/mobile/wire.rs"] [data-phone-pr-lines]')!.getAttribute("data-phone-pr-lines")).toBe("+71 -8");
@@ -372,9 +373,8 @@ it("hands a pull request to an agent with the desktop card's prompt, the remembe
     expect(prompt.value).toContain("Fix the failed CI and change requests of PR #1 (feat/change-1): Change 1");
     expect(prompt.value).toContain("- web-e2e https://ci.example/1");
     expect(prompt.value).toContain("- tansfil: Rename it");
-    expect(q("[data-phone-pr-delegate-kind]")!.getAttribute("data-phone-pr-delegate-kind")).toBe("codex");
-    expect(q("[data-phone-pr-delegate-model]")!.getAttribute("data-phone-pr-delegate-model")).toBe("gpt");
-    expect(q("[data-phone-pr-delegate-effort]")!.textContent).toBe("high");
+    expect(q("[data-phone-pr-delegate-agent]")!.getAttribute("data-phone-pr-delegate-agent")).toBe("codex");
+    expect(q("[data-phone-pr-delegate-agent]")!.textContent).toBe("gpt· high");
     expect(q("[data-phone-pr-delegate-branch]")!.textContent).toBe("feat/change-1");
 
     await typeInto(prompt, `${prompt.value}\nAlso update the docs.`);

@@ -77,6 +77,18 @@
       ]
     },
     {
+      "name": "pane-asks",
+      "title": "A pane that asks",
+      "code": [
+        "web/src/PaneAskRow.tsx",
+        "web/src/paneAsk.ts",
+        "web/src/PaneHead.tsx"
+      ],
+      "sections": [
+        "A pane that asks the operator"
+      ]
+    },
+    {
       "name": "agent-rows",
       "title": "Agent rows: Hide AI work, bots, subagents, closing and lineage",
       "code": [

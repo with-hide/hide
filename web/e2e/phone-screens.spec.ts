@@ -6,7 +6,7 @@
 // back button, and back, the page's or the system's, returns to where a screen was opened from (c3); and how a sheet moves (mission-184).
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 
@@ -14,12 +14,12 @@ test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: tru
 
 type Relay = Awaited<ReturnType<typeof startPhoneRelay>>;
 
-/** What the Android app does on the system back (`ShellActivity.pressPageBack`): it presses the page's own visible back. */
+/** What the Android app's system back comes to with no menu open (`appBack.ts`): the visible back of the screen on view, never of one that is leaving. */
 async function systemBack(page: Page): Promise<void> {
   const pressed = await page.evaluate(() => {
     const dialog = [...document.querySelectorAll('[role="dialog"][data-state="open"]')].pop();
-    const back = (dialog || document).querySelector<HTMLButtonElement>("button[data-phone-back]:not(:disabled)");
-    if (!back || !back.getClientRects().length) return false;
+    const back = [...(dialog || document).querySelectorAll<HTMLButtonElement>("button[data-phone-back]:not(:disabled)")].filter((one) => one.getClientRects().length > 0 && !one.closest("[inert]")).at(-1);
+    if (!back) return false;
     (document.activeElement as HTMLElement | null)?.blur();
     back.click();
     return true;
@@ -148,6 +148,7 @@ test("a session's head is two lines, its conversation and terminal cells at the 
   const views = detail.locator("[data-phone-views]");
   const chip = line.locator('[data-phone-detail-mission="mission-one"]');
   await expect(chip).toBeVisible();
+  await atRest(page);
   const [backBox, leadBox, titleBox, lineBox, viewsBox] = await Promise.all([back, detail.locator("[data-phone-head-lead]"), title, line, views].map(async (part) => (await part.boundingBox())!));
   expect(Math.abs(backBox.y + backBox.height / 2 - (titleBox.y + titleBox.height / 2))).toBeLessThan(4);
   expect(Math.abs(lineBox.x - leadBox.x)).toBeLessThan(1);
@@ -305,6 +306,7 @@ test("a finger lights a row and dims a button while it is down, and the app sele
   await under('[data-phone-tab="missions"]', "backgroundColor");
   await page.locator('[data-phone-tab="prs"]').tap();
   await page.locator("[data-phone-pr]").first().tap();
+  await atRest(page);
   expect(await under("[data-phone-pr-merge]", "opacity")).toEqual(["1", "0.55"]);
 
   await page.reload();
