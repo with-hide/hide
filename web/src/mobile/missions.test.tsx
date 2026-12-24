@@ -761,8 +761,6 @@ it("says of an answer given to a stopped mission that it goes when the mission d
   try {
     await click('[data-phone-tab="missions"]');
     await click('[data-phone-mission="m-turn"]');
-    const map = container.querySelector('[data-phone-mission-map-toggle="map"]');
-    if (map) await click('[data-phone-mission-map-toggle="map"]');
     await click("[data-phone-decision]");
     expect(container.querySelector("[data-phone-answer-sent]")?.textContent).toContain("Goes when the mission goes on");
   } finally {
