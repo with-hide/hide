@@ -839,14 +839,16 @@ fn worktree_name(listed: &ListedWorktree) -> String {
 /// written.
 #[derive(Debug, Default)]
 pub struct Measured {
-    /// Beside the measurements, why the repository's upstreams were asked for
-    /// apart in its last read ([`Refs::apart`]), which is recorded when it
-    /// starts and when it changes, never on each read that repeats it.
-    repositories: Mutex<BTreeMap<PathBuf, (Instant, Kept, Option<String>)>>,
+    repositories: Mutex<BTreeMap<PathBuf, LastRead>>,
     folder: Option<PathBuf>,
 }
 
 type Kept = BTreeMap<PathBuf, KeptWorktree>;
+
+/// A repository's last read: when, what it measured, and why its upstreams
+/// were asked for apart ([`Refs::apart`]), which is recorded when it starts
+/// and when it changes, never on each read that repeats it.
+type LastRead = (Instant, Kept, Option<String>);
 
 /// One worktree's last measurement: the inputs it was taken from, the facts
 /// it answered, and Git's settled answers about its commits, apart, so a
