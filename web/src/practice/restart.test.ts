@@ -94,11 +94,9 @@ const words = (key: string) => clientI18n.t(key as MessageKey) as string;
 const askHide = (key: string) => event("desk_thread_call", { call: { send: { bot: BOT, text: words(`practice.automation.world.${key}`), mentions: [] } } });
 
 const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
-  "overview/search": [search("")],
   // The reviewer, once closed and reopened, is the pane the desk numbered after it (`ag<n>`).
   "agents/look": (model: AgentsModel) => [event("pair_view", { pane_id: model.panes.find((pane) => pane.id.startsWith("ag"))?.id ?? "rev", display_id: "view1" })],
-  "mission/chip": [event("detail_open", { item: { kind: "mission", mission: "practice-mission" } })],
-  "mission/leave": [event("workspace_view", { open: false })],
+  "mission/turn": [event("detail_open", { item: { kind: "mission", mission: "practice-mission" } })],
   "mission/answer": [event("mission_answer", { mission: "practice-mission", key: 1, option: 1 })],
   "find/open": [search("")],
   "find/type": [search("login")],

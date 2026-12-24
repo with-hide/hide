@@ -546,7 +546,6 @@ pub enum MissionOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PracticeChapter {
     Mission,
-    Overview,
     Agents,
     Find,
     Project,
@@ -562,7 +561,6 @@ impl PracticeChapter {
     pub(crate) fn of(id: &str) -> Option<Self> {
         Some(match id {
             "mission" => Self::Mission,
-            "overview" => Self::Overview,
             "agents" => Self::Agents,
             "find" => Self::Find,
             "project" => Self::Project,
@@ -801,7 +799,6 @@ impl Event {
                     "chapter",
                     match chapter {
                         PracticeChapter::Mission => "mission",
-                        PracticeChapter::Overview => "overview",
                         PracticeChapter::Agents => "agents",
                         PracticeChapter::Find => "find",
                         PracticeChapter::Project => "project",
