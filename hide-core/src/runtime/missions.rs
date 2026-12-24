@@ -981,6 +981,16 @@ impl FolderRead {
     }
 }
 
+/// What a command read off the runtime's lock before it runs under it.
+#[derive(Default)]
+pub(crate) struct CommandReads {
+    /// The paths a plan names (`PlanRepositoryAsk`).
+    pub repositories: crate::mission_repos::RepoReads,
+    /// The work a worker's record is for (`mission_work::WorkAsk`); none
+    /// when nothing was asked.
+    pub work: Option<super::mission_work::RecordedWork>,
+}
+
 /// How long a plan waits for its machine to read the paths it names.
 const PLAN_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -1714,9 +1724,15 @@ pub(super) fn wake_words(mission: &Mission, wake: &PendingWake, units: &UnitFor<
             let owed = node
                 .and_then(super::mission_gates::start_fix_owed)
                 .filter(|_| wake.reason == Some(crate::missions::AttentionReason::NotStarted));
-            let (what, act) = match owed {
-                Some(line) => fix_owed_words(line),
-                None => attention_words(wake.reason, &pr, &start_words(mission, node, unit)),
+            let apart = node
+                .filter(|_| wake.reason == Some(crate::missions::AttentionReason::MergedUnproven))
+                .and_then(|node| apart_words(node, &pr));
+            let (what, act) = match (owed, apart) {
+                (Some(line), _) => fix_owed_words(line),
+                (None, Some(words)) => words,
+                (None, None) => {
+                    attention_words(wake.reason, &pr, &start_words(mission, node, unit))
+                }
             };
             news(
                 format!("Node {} needs you to look: {what}", wake.node),
@@ -1906,6 +1922,31 @@ fn fix_owed_words(line: &str) -> (String, String) {
             "make the fix and record its line with `hide mission record`, and the start gate asks the operator again; the operator is shown it in {minutes} minutes"
         ),
     )
+}
+
+/// What a merge raised for lines recorded on other work tells the Conductor
+/// (`NodeState::apart`), worded as `attention_words` words a raise; none
+/// when every line was recorded on the node's own.
+fn apart_words(node: Node<'_>, pr: &str) -> Option<(String, String)> {
+    let lines: Vec<String> = node
+        .apart()
+        .map(|work| match &work.commit {
+            Some(commit) => format!("{} at {}", work.line, commit.get(..10).unwrap_or(commit)),
+            None => format!("{} at a commit Hide could not read", work.line),
+        })
+        .collect();
+    (!lines.is_empty()).then(|| {
+        (
+            format!(
+                "{pr} is merged, but its worker recorded lines on work in none of its merged pull requests: {}",
+                lines.join(", ")
+            ),
+            format!(
+                "attach the pull request that carries it with `hide mission node {key} --pr <n>`, and nothing is recorded again; if there is none, set the node done yourself with `--status done`; record or skip any line still open",
+                key = node.key
+            ),
+        )
+    })
 }
 
 /// What a raise tells the Conductor, and what it asks of it. A stall ends
@@ -3194,9 +3235,9 @@ impl Runtime {
         self.mission_command_with(device, caller, expected, command, None)
     }
 
-    /// `mission_command_read`, with the paths a plan names read here, under
-    /// the lock, which only a test does: a start reads them off the lock
-    /// (`Core::mission_command`).
+    /// `mission_command_read`, with what the command reads first
+    /// (`CommandReads`) read here, under the lock, which only a test does: a
+    /// start reads them off the lock (`Core::mission_command`).
     #[cfg(test)]
     pub(crate) fn mission_command_with(
         &mut self,
@@ -3206,11 +3247,36 @@ impl Runtime {
         command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
     ) -> Result<(Value, bool), String> {
-        let reads = self
-            .plan_repository_asks(device, caller, &command)
-            .map(PlanRepositoryAsk::read)
-            .unwrap_or_default();
+        let reads = CommandReads {
+            repositories: self
+                .plan_repository_asks(device, caller, &command)
+                .map(PlanRepositoryAsk::read)
+                .unwrap_or_default(),
+            work: self
+                .record_work_ask(device, caller, &command)
+                .map(super::mission_work::WorkAsk::read),
+        };
         self.mission_command_read(device, caller, expected, command, visiting, reads)
+    }
+
+    /// Who `command` comes from, for a read made before the command is
+    /// admitted; none for a caller it would refuse.
+    pub(super) fn command_actor(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &MissionCommand,
+    ) -> Option<Actor> {
+        match Caller::parse(caller) {
+            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => self
+                .broad_authority(device, broad, crate::access::mission_need(command))
+                .ok(),
+            Caller::Pane(pane) => {
+                let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
+                Some(self.delivery_observations.get(&pane)?.actor.clone())
+            }
+            _ => None,
+        }
     }
 
     /// The repositories a plan names that the mission's machine should read
@@ -3228,16 +3294,7 @@ impl Runtime {
         let MissionCommand::Plan { mission, plan } = command else {
             return None;
         };
-        let actor = match Caller::parse(caller) {
-            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => self
-                .broad_authority(device, broad, crate::access::mission_need(command))
-                .ok()?,
-            Caller::Pane(pane) => {
-                let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
-                self.delivery_observations.get(&pane)?.actor.clone()
-            }
-            _ => return None,
-        };
+        let actor = self.command_actor(device, caller, command)?;
         let id = self
             .conducted_mission(&actor, mission.as_deref(), true)
             .ok()?;
@@ -3253,8 +3310,7 @@ impl Runtime {
 
     /// `mission_command`, with the shelved mission the command names read
     /// back off the lock (`Core::mission_command`), or why it could not be,
-    /// and the paths a plan names read on the mission's machine
-    /// (`plan_repository_asks`).
+    /// and what the command read first (`CommandReads`).
     pub(crate) fn mission_command_read(
         &mut self,
         device: &str,
@@ -3262,7 +3318,7 @@ impl Runtime {
         expected: &Context,
         command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
-        reads: crate::mission_repos::RepoReads,
+        reads: CommandReads,
     ) -> Result<(Value, bool), String> {
         // Only a command that can change the record is measured, and only
         // it pays for the copy a refusal puts back.
@@ -3272,7 +3328,7 @@ impl Runtime {
             _ => None,
         };
         let answer =
-            self.apply_mission_command(device, caller, expected, command, visiting, &reads)?;
+            self.apply_mission_command(device, caller, expected, command, visiting, reads)?;
         let Some(before) = before.filter(|_| answer.1) else {
             return Ok(answer);
         };
@@ -3326,7 +3382,7 @@ impl Runtime {
         expected: &Context,
         mut command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
-        reads: &crate::mission_repos::RepoReads,
+        reads: CommandReads,
     ) -> Result<(Value, bool), String> {
         if !command.valid() {
             return Err("mission_text_invalid".into());
@@ -3535,7 +3591,7 @@ impl Runtime {
                     .cloned()
                     .ok_or("mission_unknown")?;
                 self.plan_profiles(&current, &mut plan)?;
-                self.plan_issues(&current, &mut plan, reads)?;
+                self.plan_issues(&current, &mut plan, &reads.repositories)?;
                 // A plan opens nothing in the lane: the map opens only from
                 // the operator's press, and the shell shows a first plan on
                 // the Conductor pane's own chip (PRD mission-pane-chip D-02).
@@ -3548,7 +3604,7 @@ impl Runtime {
                     &plan,
                     now,
                     self.interface_language(),
-                    reads,
+                    &reads.repositories,
                 )
                 .map_err(|code| {
                     match crate::coordination::split_refusal(&code) {
@@ -4008,6 +4064,7 @@ impl Runtime {
                 &node,
                 &line,
                 (pass, evidence, summary, commit, rerun),
+                reads.work,
                 now,
             ),
             MissionCommand::Skip {

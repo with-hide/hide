@@ -886,6 +886,22 @@ pub struct Worker {
     pub effort_auto: bool,
 }
 
+/// The work one of a node's lines was recorded on, kept with the node while
+/// the pull requests it holds are the ones it held then
+/// (`runtime::mission_work`, with-hide/hide#4467).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct LineWork {
+    /// The line's key.
+    pub line: String,
+    /// The commit it was recorded for; none when Hide could not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The pull request of the node that held the commit; none when none
+    /// did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u32>,
+}
+
 /// The GitHub facts of a node's pull request as Hide last told the
 /// Conductor about them, so a restart neither repeats nor misses a wake
 /// (D-39, engineering #11).
@@ -1488,6 +1504,12 @@ pub struct NodeState {
     pub review: Option<String>,
     /// The node's finish lines (PRD mission-map-git-criteria D-09).
     pub criteria: Vec<Criterion>,
+    /// The work its worker recorded its passed lines on, at most one entry a
+    /// line; none for a line recorded on a commit its base already had, by
+    /// the Conductor or by an earlier build. Emptied when a pull request
+    /// joins the node (`attach_pr`): its lines are then for the work of every
+    /// one it holds. An older build ignores the field.
+    pub line_work: Vec<LineWork>,
     /// The first prompt the node's worker was spawned on, kept when the
     /// Conductor binds the worker: the delivery ledger lets its letter go a
     /// day after it finished, and the panel shows the brief as long as the
@@ -1735,6 +1757,7 @@ impl NodeState {
             reported: None,
             review: None,
             criteria: Vec::new(),
+            line_work: Vec::new(),
             brief: None,
             wait_outcome: None,
             reopened: 0,
@@ -1886,8 +1909,46 @@ impl NodeState {
         self.pr_seen.iter().find(|seen| seen.number == number)
     }
 
+    /// Keeps `work` as what line `line` was last recorded on, or forgets
+    /// what it held; whether that changed anything.
+    pub(crate) fn note_line_work(&mut self, line: &str, work: Option<LineWork>) -> bool {
+        let mut next: Vec<LineWork> = self
+            .line_work
+            .iter()
+            .filter(|kept| kept.line != line)
+            .filter(|kept| self.criteria.iter().any(|line| line.key == kept.line))
+            .cloned()
+            .chain(work)
+            .collect();
+        next.sort_by(|a, b| a.line.cmp(&b.line));
+        let moved = next != self.line_work;
+        self.line_work = next;
+        moved
+    }
+
+    /// The passed lines recorded on work that none of the node's pull
+    /// requests brings to its base: a commit none of them held, one Hide
+    /// could not read, or one of a pull request closed without its merge.
+    /// Hide does not finish the node by itself while there is one
+    /// (`mission_health::evaluate`); its Conductor still may.
+    pub(crate) fn apart(&self) -> impl Iterator<Item = &LineWork> {
+        self.line_work.iter().filter(|work| {
+            work.pr
+                .is_none_or(|number| self.seen(number).is_some_and(|seen| seen.closed))
+                && self.criteria.iter().any(|line| {
+                    line.key == work.line
+                        && line.state == crate::mission_criteria::CriterionState::Pass
+                })
+        })
+    }
+
     /// Makes `number` the node's current pull request, keeping the others.
+    /// One it did not hold carries the work its lines were recorded on, so
+    /// none is recorded again for it.
     pub(crate) fn attach_pr(&mut self, number: u32) {
+        if !self.prs.contains(&number) {
+            self.line_work.clear();
+        }
         self.prs.retain(|pr| *pr != number);
         self.prs.push(number);
     }

@@ -365,16 +365,20 @@ fn node_acts(
     if !ready {
         return;
     }
-    if fact.unmet.is_empty() {
+    // Lines recorded on work none of the node's pull requests brought to its
+    // base prove nothing of what merged (with-hide/hide#4467): the node waits
+    // for the pull request that carries it, which `attach_pr` clears them on.
+    let apart = node.apart().next().is_some();
+    if fact.unmet.is_empty() && !apart {
         // A node a person took back to work stays there until it holds
         // another pull request.
         if !resumed(node) {
             acts.push(Act::Done { node: at });
         }
     } else if merged && fact.unmet != [crate::mission_criteria::GATE_KEY] {
-        // Merged, but a line is missing or failed (B6, B13); a node whose
-        // gate alone is left waits on the operator's answer to it instead
-        // (PRD mission-human-gate D-10).
+        // Merged, but a line is missing, failed or was recorded on other
+        // work (B6, B13); a node whose gate alone is left waits on the
+        // operator's answer to it instead (PRD mission-human-gate D-10).
         raise(
             acts,
             node,
@@ -522,7 +526,7 @@ fn still_holds(
         // the line it left is being worked, and that pull request's own
         // merge is judged on its own.
         AttentionReason::MergedUnproven => {
-            !fact.unmet.is_empty()
+            (!fact.unmet.is_empty() || node.apart().next().is_some())
                 && facts
                     .pulls
                     .of(node)

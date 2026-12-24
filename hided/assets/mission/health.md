@@ -3,6 +3,8 @@
 Hide looks at the mission whenever a fact it rests on arrives (a read of the project's host, a worker falling asleep or ending, a `record`, a node finishing, you leaving) and does what is certain by itself; each shows on the node as Hide's own line in `hide mission show <node>` and in the map's history.
 
 - A node at work whose pull requests are all merged (scope `merge`), or all merged or ready with nothing a person owes on them: CI passed or none, no conflict, no changes asked for, out of draft, and approved where the branch rule asks for an approval (scope `pr`, or a node with `operator_merge`), and whose lines all pass, is set `done`; a general or `direct` node with no pull request is set `done` when its lines all pass.
+  A line its worker recorded on a commit in none of those pull requests nor in their base, or in a checkout Hide could not read, does not let Hide finish the node: once they are merged it is raised to you as `merged_unproven`, naming the lines and their commits.
+  Attach the pull request that carries the work (`hide mission node <key> --pr <n>`) and nothing is recorded again, or set the node `done` yourself.
 - A new pull request opened from the node's own branch (not a fork) is added to the node; a done node it joins works again.
 - A sleeping worker whose pull request fails CI or gets a review asking for changes is woken with a cell naming it, once per pull request, reason and commit.
   A conflict with the base is told to the worker asleep or at work, since its pull request's CI does not run until it is gone: once while the conflict lasts, whatever it pushes meanwhile, within the five minutes its host is read in, and again only after the host read it gone.

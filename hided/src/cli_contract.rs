@@ -2884,7 +2884,7 @@ pub const COMMANDS: &[Spec] = &[
             switch("--rerun"),
         ],
         rest: None,
-        answers: &["mission"],
+        answers: &["mission", "mission_recorded"],
         refusals: &[
             "mission_node_unknown",
             "mission_criterion_unknown",
@@ -5230,6 +5230,28 @@ fn core_answers() -> Value {
         }),
     );
     map.insert("mission".into(), shape(&["mission"]));
+    // A record that does not count now says why (`Runtime::not_counted`): the
+    // commit it is for, the one the line is judged by, and what to do.
+    map.insert(
+        "mission_recorded".into(),
+        json!({
+            "type": "object",
+            "properties": {
+                "mission": object,
+                "not_counted": {
+                    "type": "object",
+                    "properties": {
+                        "line": {"type": "string"},
+                        "commit": {"type": ["string", "null"]},
+                        "judged_by": {"type": ["string", "null"]},
+                        "next_action": {"type": "string"},
+                    },
+                    "required": ["line", "commit", "judged_by", "next_action"],
+                },
+            },
+            "required": ["mission"],
+        }),
+    );
     map.insert("mission_created".into(), shape(&["mission", "settings"]));
     map.insert("mission_planned".into(), shape(&["mission", "overlaps"]));
     map.insert("mission_list".into(), shape(&["items"]));
