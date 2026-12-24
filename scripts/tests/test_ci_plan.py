@@ -498,6 +498,8 @@ class Selection(unittest.TestCase):
             ("desktop/src/main/index.ts", {"desktop-e2e"}),
             ("desktop/src/main/updater.ts", {"desktop-e2e", "package"}),
             ("desktop/src/main/updater.test.ts", set()),
+            ("desktop/src/main/signedFeed.ts", {"desktop-e2e", "package"}),
+            ("scripts/update-signature.mjs", {"package"}),
             ("desktop/scripts/installers.mjs", {"package"}),
             ("hide-kit/src/lib.rs", {"package"}),
             ("hide-ai/src/omp.rs", {"omp-contract"}),

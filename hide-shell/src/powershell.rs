@@ -44,9 +44,23 @@ pub(crate) fn read(text: &str) -> ShellLine {
         join: Join::List,
     };
     match reader.run() {
-        Ok(()) => reader.line,
+        Ok(()) => {
+            reader.line.background |= reader.line.commands.iter().any(|words| lets_go(words));
+            reader.line
+        }
         Err(Refused) => ShellLine::empty(),
     }
+}
+
+/// Whether a command starts another that goes on by itself: `Start-Process` and
+/// `Start-Job`, by name or alias.
+fn lets_go(words: &[String]) -> bool {
+    const STARTERS: [&str; 5] = ["Start-Process", "saps", "start", "Start-Job", "sajb"];
+    words.first().is_some_and(|word| {
+        STARTERS
+            .iter()
+            .any(|starter| word.eq_ignore_ascii_case(starter))
+    })
 }
 
 /// PowerShell would refuse to run the line.
@@ -210,6 +224,7 @@ impl Reader {
                         continue;
                     }
                     self.end_command();
+                    self.line.background = true;
                     self.join = Join::List;
                 }
                 '(' => {

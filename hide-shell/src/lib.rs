@@ -182,6 +182,9 @@ pub struct ShellLine {
     pub bodies: Vec<bool>,
     /// The line defines a function, which a later word may call.
     pub functions: bool,
+    /// An `&`, or PowerShell's `Start-Process` or `Start-Job`, lets a command
+    /// go on beside the line, which may end before it does.
+    pub background: bool,
     /// A redirection has no word after it: the line's end, a list separator
     /// or another operator stands where its file should be (`echo x >`,
     /// `cmd >> ; hide ps`, `> >& f`). The commands are read as before, for a
@@ -206,6 +209,7 @@ impl ShellLine {
             scopes: Vec::new(),
             bodies: Vec::new(),
             functions: false,
+            background: false,
             missing_target: false,
         }
     }
@@ -296,6 +300,7 @@ struct Lexer {
     scopes: Vec<Vec<usize>>,
     bodies: Vec<bool>,
     functions: bool,
+    background: bool,
 }
 
 impl Lexer {
@@ -335,6 +340,7 @@ impl Lexer {
             scopes: Vec::new(),
             bodies: Vec::new(),
             functions: false,
+            background: false,
         }
     }
 
@@ -470,6 +476,7 @@ impl Lexer {
             scopes: self.scopes,
             bodies: self.bodies,
             functions: self.functions,
+            background: self.background,
             missing_target: self.missing_target,
         }
     }
@@ -831,6 +838,8 @@ impl Lexer {
             self.join = if self.and_or { Join::And } else { Join::List };
             if self.and_or {
                 self.at += 1;
+            } else {
+                self.background = true;
             }
         }
     }
@@ -1103,6 +1112,23 @@ mod tests {
                 .backquoted
                 .is_empty()
         );
+    }
+
+    /// Only an `&` that lets a command go counts: not `&&`, a redirection, a
+    /// quoted one, or PowerShell's call operator.
+    #[test]
+    fn an_ampersand_that_lets_a_command_go_is_told_from_the_others() {
+        for (text, syntax, background) in [
+            ("nohup make > log 2>&1 &", Syntax::Posix, true),
+            ("(sleep 9 &) ; ls", Syntax::Posix, true),
+            ("make &> log && echo 'a & b' |& cat", Syntax::Posix, false),
+            ("make &", Syntax::PowerShell, true),
+            ("& make && ls", Syntax::PowerShell, false),
+            ("cd x; start-process make", Syntax::PowerShell, true),
+            ("Start-Service x", Syntax::PowerShell, false),
+        ] {
+            assert_eq!(shell_line(text, syntax).background, background, "{text}");
+        }
     }
 
     #[test]

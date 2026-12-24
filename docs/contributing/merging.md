@@ -130,7 +130,7 @@ An official release requires:
 - The candidate's Linux and Windows installers pass their installation, packaged-app and local-feed update checks.
   The official macOS app and dmg pass Developer ID signing, notarization, mounting and isolated packaged-app checks, including the app expanded from its update zip.
   Those macOS checks do not measure an installed app replacing itself through its updater.
-- The [release asset gate](../../docs/BUILD.md#release-asset-gate) accepts exactly twenty files, a device kit for every platform of `contracts/device-kits.json` among them, and their matching checksums and update digests; until with-hide/hide-private#501 N3 (release-kits) makes the macOS and Windows kits, it refuses every release.
+- The [release asset gate](../../docs/BUILD.md#release-asset-gate) accepts exactly twenty-three files, a device kit for every platform of `contracts/device-kits.json` among them, with their matching checksums and update digests, and each update file's signature by a key in `scripts/update-signature.mjs`.
 - The operator approves that version after reviewing the evidence and its limits.
 
 The publisher creates the public source tag and adds the verified files to its matching draft without deleting or overwriting assets.
