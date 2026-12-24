@@ -109,7 +109,8 @@ export function HaltBox({ mission, actions, focus, onFocus }: { mission: Mission
             bare
             autoFocus={focus}
             onFocus={onFocus}
-            rows={2}
+            rows={1}
+            className="field-sizing-content max-h-(--size-start-text-max) min-h-(--size-control)"
             maxLength={WORDS_LIMIT}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}

@@ -160,6 +160,8 @@ it("says a mission the operator stopped is stopped, with the pause and the stopp
     expect(stopped.chip()?.querySelector("[data-mission-chip-delay]")).not.toBeNull();
     expect(stopped.chip()?.querySelector("[data-mission-chip-tone]")?.getAttribute("data-mission-chip-tone")).toBe("stopped");
     expect(stopped.chip()?.getAttribute("aria-label")).toContain("Stopped by you");
+    await act(async () => stopped.chip()!.focus());
+    expect(stopped.popover()?.querySelector("[data-mission-mini-head]")?.textContent).toContain("Stopped");
   } finally { await stopped.unmount(); }
   const planning = await mount([mission({ halt: { ...halt, stage: { at: "planning", waits_on: "conductor" } } })]);
   try {

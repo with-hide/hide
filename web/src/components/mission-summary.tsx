@@ -4,7 +4,7 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { planNowLine } from "../plans";
 import type { TFunction } from "i18next";
-import { attentionReasonText, cardLine, escalationWhy, holdReason, missionHalted, missionOpen, missionPulls, missionResultCounts, nodeRepo, pullKey, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
+import { attentionReasonText, cardLine, escalationWhy, holdReason, missionHalted, missionOpen, missionPulls, missionResultCounts, nodePace, nodeRepo, nodeSteps, pullKey, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
 import { useWorkerEscalation } from "../missionWorkers";
 import type { Mission, MissionAttentionTo, MissionNode, MissionSkip } from "../snapshot";
 import { formatElapsed, useElapsed } from "./elapsed";
@@ -85,6 +85,13 @@ export function SummaryRow({ name, field, children }: { name: string; field: str
   );
 }
 
+/** The step of its plan a worker is at, or where a stopped one stopped, as its card says it (`StepNow`). */
+function nowLine(mission: Mission, node: MissionNode, t: TFunction<"translation">): string | null {
+  if (!node.plan) return null;
+  const now = nodePace(mission, node) === "stopped" ? nodeSteps(node)?.now : null;
+  return now ? `${t("mission.steps.stoppedAt")} ${now}` : planNowLine(node.plan, t);
+}
+
 function OpenRows({ mission, onSelect }: { mission: Mission; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
   const escalationOf = useWorkerEscalation();
@@ -97,12 +104,18 @@ function OpenRows({ mission, onSelect }: { mission: Mission; onSelect: (key: str
     return words?.to === "operator" ? [] : [{ node, words }];
   });
   const going = [...held, ...working.map((node) => ({ node, words: null }))];
+  // Under the operator's stop a step counts as stopped once its worker rests; one still at work stays in progress.
+  const rests = (node: MissionNode) => missionHalted(mission) && nodePace(mission, node) !== "working";
+  const groups = [
+    { field: "working", name: "mission.summary.working", rows: going.filter(({ node }) => !rests(node)) },
+    { field: "stopped", name: "mission.halt.summary", rows: going.filter(({ node }) => rests(node)) },
+  ] as const;
   return (
     <>
-      {going.length > 0 ? (
-        <SummaryRow name={t(missionHalted(mission) ? "mission.halt.summary" : "mission.summary.working", { count: going.length })} field="working">
-          {going.map(({ node, words }) => {
-            const line = words ? `${words.who} · ${words.why}` : (cardLine(mission, node, node.plan ? planNowLine(node.plan, t) : null, t)?.text ?? t(stageWord(node)));
+      {groups.map(({ field, name, rows }) => rows.length > 0 ? (
+        <SummaryRow key={field} name={t(name, { count: rows.length })} field={field}>
+          {rows.map(({ node, words }) => {
+            const line = words ? `${words.who} · ${words.why}` : (cardLine(mission, node, nowLine(mission, node, t), t)?.text ?? t(stageWord(node)));
             return (
               <span key={node.key} className="flex min-w-0 flex-col">
                 <NodeName node={node} onSelect={onSelect} />
@@ -111,7 +124,7 @@ function OpenRows({ mission, onSelect }: { mission: Mission; onSelect: (key: str
             );
           })}
         </SummaryRow>
-      ) : null}
+      ) : null)}
       {done.length > 0 ? (
         <SummaryRow name={t("mission.summary.done", { count: done.length })} field="done">
           <span className="flex min-w-0 flex-wrap gap-x-sm gap-y-xxs">

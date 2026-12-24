@@ -14,7 +14,7 @@ import { MissionNumber, useWorkerRow, ResultTail } from "./missionParts";
 import { nodeDestination, nodeRepoName } from "./missionRepos";
 import { allAgents } from "./paneAgents";
 import { heldBy, useDelayWords } from "./components/mission-hold";
-import { liveNodes, missionCells, missionNumber, missionOfPane, missionOpen, missionResults, missionTally, missionTone, nodeMark, paneChipWords, stageWord, TURN_WORDS, type PaneChipState } from "./missions";
+import { liveNodes, missionCells, missionHalted, missionNumber, missionOfPane, missionOpen, missionResults, missionTally, missionTone, nodeMark, paneChipWords, stageWord, TURN_WORDS, type PaneChipState } from "./missions";
 import { PanePlanChip, usePaneChipPopover } from "./PanePlanChip";
 import { machineName } from "./screenMachine";
 import { useMissionListed } from "./notices";
@@ -202,7 +202,7 @@ function OpenHead({ mission }: { mission: Mission }) {
   return (
     <div className="flex min-w-0 flex-col gap-xs" data-mission-mini-head={head.state}>
       <span className="flex min-w-0 items-center gap-sm">
-        <span className="shrink-0 text-muted-foreground">{t(HEAD_WORD[head.state])}</span>
+        <span className="shrink-0 text-muted-foreground">{t(missionHalted(mission) ? "mission.pill.halted" : HEAD_WORD[head.state])}</span>
         <ProgressCells tones={missionCells(mission)} size="head" />
         {head.counts ? <span className="shrink-0 font-semibold tabular-nums text-foreground">{head.counts}</span> : null}
       </span>

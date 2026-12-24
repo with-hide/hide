@@ -737,7 +737,7 @@ const ko: Catalog<typeof missionsEnglish> = {
   "mission.halt.moving.unsupported": "멈추는 키가 없는 에이전트",
   "mission.halt.moving.unconfirmed": "멈췄는지 확인 못 함",
   "mission.halt.moving.background": "뒤에서 하던 일이 아직 돌아감",
-  "mission.halt.moving.working": "다시 일하는 중",
+  "mission.halt.moving.working": "다시 작업 중",
   "mission.pill.mergeWait": "머지 대기",
   "mission.pill.done": "끝남",
   "mission.pill.cancelled": "취소",
