@@ -409,7 +409,7 @@ impl ModelStore {
     /// Appends the rest of the model to `file`, which holds `have` bytes,
     /// and answers how many it holds after.
     fn receive(&self, file: &mut File, mut have: u64) -> Result<u64, Stop> {
-        let agent = hide_kit::https::agent(self.spec.url, None, self.stall);
+        let agent = hide_tls::https::download_agent(self.spec.url, None, self.stall);
         let mut request = agent.get(self.spec.url);
         if have > 0 {
             request = request.header("Range", format!("bytes={have}-"));

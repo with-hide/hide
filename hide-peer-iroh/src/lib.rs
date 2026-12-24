@@ -43,7 +43,7 @@ use iroh::endpoint::{
 };
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
-    TransportAddr, Watcher,
+    TransportAddr, Watcher, tls::CaTlsConfig,
 };
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -140,6 +140,11 @@ async fn bind(secret: &SecretKey, options: &Options) -> Result<Endpoint, BindFai
         .alpns(vec![ALPN.to_vec()])
         .portmapper_config(PortmapperConfig::Disabled)
         .transport_config(transport)
+        // The relay's certificate, for its connection and its address
+        // discovery; a machine's own identity is its key, never this.
+        .ca_tls_config(CaTlsConfig::custom_server_cert_verifier(Arc::new(
+            |provider| Ok(hide_tls::verifier(provider)),
+        )))
         .proxy_from_env();
     builder = match &options.relay {
         Some(url) => {
@@ -534,8 +539,12 @@ async fn relay_answer(url: &str, endpoint: &Endpoint) -> RelayState {
     let Ok(client) = client else {
         return RelayState::Unreachable;
     };
-    let Ok(mut answer) = client.get(url).send().await else {
-        return RelayState::Unreachable;
+    let mut answer = match client.get(url).send().await {
+        Ok(answer) => answer,
+        Err(error) if hide_tls::certificate_refused(&error) => {
+            return RelayState::CertificateUntrusted;
+        }
+        Err(_) => return RelayState::Unreachable,
     };
     if answer.status().as_u16() != LIMIT_STATUS {
         return RelayState::Unreachable;

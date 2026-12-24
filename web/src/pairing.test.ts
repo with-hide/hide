@@ -51,6 +51,7 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
   it("offers Retry with the relay's reason for a machine it opens and cannot reach, and nothing for one that only opens it", () => {
     expect(peerState(peer({ connected: false, path: null, reason: "relay_monthly_limit" }))).toEqual({ state: "not_connected", key: "pairing.state.notConnected", tone: "warn", action: "retry", reason: "pairing.reason.relayMonthlyLimit" });
     expect(peerState(peer({ connected: false, reason: "relay_unreachable" })).reason).toBe("pairing.reason.relayUnreachable");
+    expect(peerState(peer({ connected: false, reason: "relay_certificate_untrusted" })).reason).toBe("pairing.reason.relayCertificateUntrusted");
     expect(peerState(peer({ opens: null, opened_by: "active", connected: false })).action).toBeNull();
   });
 

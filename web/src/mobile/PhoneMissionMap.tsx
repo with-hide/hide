@@ -1,23 +1,19 @@
+import { useMemo } from "react";
 import type { TFunction } from "i18next";
-import { useMemo, useState } from "react";
 import { agentProductName } from "../agentAdapters";
 import { agentMarkOf } from "../agentLogos";
 import { useMinuteClock } from "../components/elapsed";
 import { useWaitWords } from "../components/mission-hold";
-import { MissionGraphReport } from "../components/mission-graph-card";
 import { issueName } from "../components/mission-issues";
-import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, TurnTag, useNodeTimes, type NodeCardFacts, type NodeCardRun } from "../components/mission-node-card";
-import { SatelliteGroup, SatelliteMark } from "../components/mission-satellite-mark";
-import { TooltipProvider } from "../components/ui/tooltip";
+import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, useNodeTimes, type SmallCardFacts } from "../components/mission-node-card";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { MissionGraph } from "../MissionGraph";
 import { MissionMapCanvas } from "../MissionMapCanvas";
 import { resultLine, waitCard } from "../missionLine";
-import { checkerState, checkerWords, failedVerdict, gateWaitedLong, holdReason } from "../missions";
-import type { MissionMapFlow } from "../snapshot";
+import { checkerState, checkerWords, failedVerdict, gateWaitedLong } from "../missions";
 import { openDetail } from "./connection";
-import { stepState, usePhoneBranchLine, workerOf } from "./missionModel";
-import type { PhoneChecker, PhoneMission, PhoneMissionNode } from "./protocol";
+import { stepState, usePhoneBranchLine } from "./missionModel";
+import type { PhoneMission, PhoneMissionNode } from "./protocol";
 import { agentOf, usePhone } from "./store";
 
 /** Only the PRs actually sent to the phone, with no invented desktop metadata. */
@@ -25,126 +21,78 @@ function graphNode(node: PhoneMissionNode) {
   return { ...node, prs: node.pr === null ? [] : [{ number: node.pr }] };
 }
 
+/** The mission's steps as the desktop's graph in small cards: all of the page under its head, from its top (mission-184 M1). */
 export function PhoneMissionMap({ mission }: { mission: PhoneMission }) {
-  const { t } = useInterfaceTranslation();
-  const [flow, setFlow] = useState<MissionMapFlow>("down");
   const nodes = useMemo(() => mission.nodes.map(graphNode), [mission.nodes]);
   const graph = useMemo(() => ({ status: mission.status, nodes }), [mission.status, nodes]);
-  const focus = nodes.filter((node) => node.status === "working" || node.merge?.state === "due" || holdReason(mission, node, workerOf) !== null).map((node) => node.key);
-  const note = t(mission.status === "done" ? "mission.report.done" : mission.status === "cancelled" ? "mission.cancelled" : "mission.report.waiting");
-  const omitted = mission.nodes_omitted ?? 0;
   return (
-    <TooltipProvider><section className="pt-lg" data-phone-mission-steps="true">
-      <h2 className="pb-xs text-body text-muted-foreground">{t("mobile.mission.steps")}</h2>
-      {omitted > 0 ? (
-        <p className="text-body text-muted-foreground" data-phone-mission-steps-omitted={omitted}>{t("mobile.mission.stepsOmitted", { count: omitted })}</p>
-      ) : nodes.length === 0 ? (
-        <p className="text-body text-muted-foreground" data-phone-mission-empty="true">{t(mission.status === "done" ? "mission.report.done" : mission.status === "cancelled" ? "mission.cancelled" : "mission.planning")}</p>
-      ) : (
-        <div className="flex h-[50svh] min-w-0 flex-col" data-phone-mission-map="true">
-          <MissionMapCanvas wide page={null} flow={flow} onFlow={setFlow} touch focusNodes={focus}>
-            <MissionGraph
-              mission={graph} flow={flow} selected={null} onSelect={() => {}}
-              drawNode={(node) => <PhoneNode mission={mission} node={node} />}
-              report={(dimmed) => <MissionGraphReport status={mission.status} note={note} look={mission.status === "done" ? "done" : mission.status === "cancelled" ? "cancelled" : "waiting"} dimmed={dimmed} />}
-            />
-          </MissionMapCanvas>
-        </div>
-      )}
-    </section></TooltipProvider>
+    <div className="flex min-h-0 flex-1 flex-col" data-phone-mission-map="true">
+      <MissionMapCanvas size="phone">
+        <MissionGraph mission={graph} size="phone" flow="down" selected={null} onSelect={() => {}} drawNode={(node) => <PhoneNode mission={mission} node={node} />} />
+      </MissionMapCanvas>
+    </div>
   );
 }
 
 /**
- * A step's card on the phone: the desktop's card (`MissionNodeCard`, PRD
- * mission-destination D-51-D-55, B59) read from what the phone's frame
- * carries, its checkers beside it. What differs is the phone's alone: a tap
- * opens the worker's conversation and a satellite's tap its checker's, while
- * the phone lists that row (no popover, D-38); what the desktop says on hover
- * is in the card's name; a passed gate says how it was passed under its band;
- * and from a Mac that sends no run the worker row names the agent.
+ * A step's card on the phone: the desktop's card at `size="phone"`, read from what the phone's frame carries. It draws the title, the
+ * state that asks for a look and the worker's mark with the pull request; everything else the frame carries, its checkers included, is
+ * in the card's name and on its row of the step list. A tap opens the worker's conversation while the phone lists that row.
  */
 function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissionNode }) {
   const { t } = useInterfaceTranslation();
-  // Where it stands, by the one rule the step list reads too (`stepState`); a start gate once passed is the desktop panel's alone (PRD node-presets D-09).
+  // Where it stands, by the one rule the step list reads too (`stepState`).
   const { look, pace, gate, attention, turn, mergeDue, stopped, asleep, why: detail, word } = stepState(mission, node, t);
   const minute = useMinuteClock();
-  const long = gateWaitedLong(gate, minute);
   const agent = usePhone((s) => node.agent && agentOf(s.groups, node.agent, s.folded) ? node.agent : null);
   const { line, branch, repo } = usePhoneBranchLine(mission, node);
-  // A waiting step says what it waits for and how that stands, as the desktop's card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait B22); a step a Mac before waits sent with nothing it watches has none.
   const waits = useMemo(() => waitCard(line, look, minute, repo), [line, look, minute, repo]);
   const result = branch || waits || line.kind === "wait" ? null : resultLine(line);
   const waitLine = useWaitWords(node.wait);
-  // The time as the desktop's card counts it (`nodeTook`); a stopped step's time since it stopped stays on the Mac (operator decision 2026-11-13).
+  // A stopped step's time since it stopped stays on the Mac (operator decision 2026-11-13).
   const times = useNodeTimes(mission, node, mission.closed_at_unix_ms ?? minute);
   const took = stopped ? null : nodeTimeWords(node, times, t);
   const run = phoneRun(node, t);
   const bar = node.step_bar ?? null;
   const done = bar ? bar.tones.filter((tone) => tone === "done").length : 0;
-  // `내 차례` stands at the right end of the line's first row as the desktop's marks do (D-56).
-  const marks = turn ? <span className="flex min-w-0 items-center justify-end gap-x-xs overflow-hidden" data-node-foot-end="true"><TurnTag tag={gate?.state ?? "turn"} long={long} /></span> : null;
-  const facts: NodeCardFacts = {
-    look, word, yours: mergeDue || turn, pace, failed: failedVerdict(node), gate, mergeDue, issues: node.issues ?? [], run, took,
-    doing: stopped ? { text: stopped, state: node.work?.state ?? "stopped", stopped: true } : asleep ? { text: asleep, state: "asleep", stopped: false } : null,
-    wait: node.wait && waitLine ? { wait: node.wait, words: waitLine } : null,
-    human: null,
-    // A waiting step's foot says how its wait failed and whose turn that is, so the reason is not said twice.
-    reason: detail && !waits ? detail : null,
-    steps: bar ? { source: bar.source, tones: bar.tones, now: bar.now ?? null, planned: null } : null,
-    waits, branch, result, marks,
+  const checkers = (node.checkers ?? []).map((checker) => ({ checker, state: checkerState(checker.state, checker.bound === true) }));
+  const checking = checkers.find(({ state }) => state === "running");
+  const facts: SmallCardFacts = {
+    look, word, yours: mergeDue || turn, pace, failed: failedVerdict(node), mergeDue, waits, branch, agent: run?.agent ?? null,
+    doing: stopped ? { text: stopped, state: node.work?.state ?? "stopped", stopped: true }
+      : asleep ? { text: asleep, state: "asleep", stopped: false }
+        : look === "working" && checking ? { text: checkerWords(checking.checker.kind, checking.state, t), state: "checking", stopped: false } : null,
   };
-  const checkers = node.checkers ?? [];
-  const card = (
-    <MissionNodeCard
-      node={node} facts={facts}
-      gateVia={gate?.state === "passed" && gate.via ? `${t(`mission.gate.via.${gate.via}`)}${gate.said ? ` · “${gate.said}”` : ""}` : null}
-      aria-label={[
-        node.title, word, node.issues?.length ? `${t("mission.issues")} ${node.issues.map(issueName).join(" ")}` : null, run ? [run.model ?? run.name, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
-        bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${done}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
-        bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
-        asleep, detail, waitLine?.full ?? null,
-        ...footWords({ branch, waits, result }, t),
-        gate ? gateWords(gate, long, t) : null,
-        mergeDue && !branch?.person ? t("mission.merge.turn") : null,
-      ].filter(Boolean).join(" · ")}
-      aria-disabled={!agent} onClick={agent ? () => openDetail(agent) : undefined}
-      data-node-attention={attention?.to}
-    />
-  );
   return (
     <MissionNodeBox
       nodeKey={node.key}
-      card={card}
-      satellites={checkers.length > 0 ? (
-        <SatelliteGroup count={checkers.length} dimmed={false}>
-          {checkers.map((checker, index) => <PhoneSatellite key={index} checker={checker} />)}
-        </SatelliteGroup>
-      ) : null}
+      satellites={null}
+      card={(
+        <MissionNodeCard
+          size="phone" node={node} facts={facts}
+          aria-label={[
+            node.title, word, node.issues?.length ? `${t("mission.issues")} ${node.issues.map(issueName).join(" ")}` : null, run?.words ?? null, took?.text ?? null,
+            bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${done}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
+            bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
+            asleep, detail, waitLine?.full ?? null,
+            ...footWords({ branch, waits, result }, t),
+            gate ? gateWords(gate, gateWaitedLong(gate, minute), t) : null,
+            gate?.state === "passed" && gate.via ? `${t(`mission.gate.via.${gate.via}`)}${gate.said ? ` · “${gate.said}”` : ""}` : null,
+            mergeDue && !branch?.person ? t("mission.merge.turn") : null,
+            ...checkers.map(({ checker, state }) => [t(`mission.role.${checker.kind}`), agentMarkOf(checker.agent)?.label ?? checker.agent, checkerWords(checker.kind, state, t)].join(" ")),
+          ].filter(Boolean).join(" · ")}
+          aria-disabled={!agent} onClick={agent ? () => openDetail(agent) : undefined}
+          data-node-attention={attention?.to}
+        />
+      )}
     />
   );
 }
 
-/** The worker row's run, decided on the Mac as the desktop's is (`PhoneNode::run`); only a Mac before it sends none at all, and then the worker's agent names the row. */
-function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): NodeCardRun | null {
+/** Who works the step, as the Mac decided it by the desktop's rule (`PhoneNode::run`): the agent whose mark the card wears, and the words its name says. A Mac before the run sends the worker's agent alone. */
+function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): { agent: string | null; words: string } | null {
   const run = node.run;
-  if (run === undefined) return node.worker_agent ? { agent: node.worker_agent, model: null, name: agentProductName(node.worker_agent), mark: null, from: "worker" } : null;
+  if (run === undefined) return node.worker_agent ? { agent: node.worker_agent, words: agentProductName(node.worker_agent) } : null;
   if (run === null) return null;
-  return run.from === "launch"
-    ? { agent: run.agent, model: run.model ?? t("desk.bar.default"), mark: null, from: "launch" }
-    : { agent: run.agent, model: run.model ?? null, mark: t("mission.plannedMark"), from: "plan" };
-}
-
-/** A checker beside the card, in a press of a touch target's size: its tap opens its conversation while the phone lists its row, as the card's tap opens the worker's. */
-function PhoneSatellite({ checker }: { checker: PhoneChecker }) {
-  const { t } = useInterfaceTranslation();
-  const row = usePhone((s) => checker.row && agentOf(s.groups, checker.row, s.folded) ? checker.row : null);
-  const state = checkerState(checker.state, checker.bound === true);
-  const label = [agentMarkOf(checker.agent)?.label ?? checker.agent, checkerWords(checker.kind, state, t)].join(" · ");
-  return (
-    <SatelliteMark
-      agent={checker.agent} state={state} label={label} role={t(`mission.role.${checker.kind}`)} touch
-      aria-disabled={!row} onClick={row ? () => openDetail(row) : undefined}
-    />
-  );
+  return { agent: run.agent, words: run.from === "launch" ? (run.model ?? t("desk.bar.default")) : [run.model, t("mission.plannedMark")].filter(Boolean).join(" ") };
 }
