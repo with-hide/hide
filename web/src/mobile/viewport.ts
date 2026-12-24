@@ -46,3 +46,41 @@ export function followVisualViewport(view: View = window, root: HTMLElement = do
     root.style.removeProperty(VIEWPORT_HEIGHT);
   };
 }
+
+/**
+ * Keeps `field`, written in within a page that scrolls under a bar (`bar`), where the person opened it, moved only as far as it takes
+ * to stand whole between the bar and the keyboard, so what it answers stays in sight over it. An Android's browser brings the field of
+ * a page the keyboard made shorter up to the page's top by itself, under the bar and with the question out of sight, before or after
+ * the resize, so every move is answered until a finger comes down on the page, which is the person's to scroll then; a press on the field,
+ * which brings a closed keyboard back without focusing it anew, holds it again from there. The returned stop ends it.
+ */
+export function holdField(field: HTMLElement, scroller: Element, bar: Element, view: Pick<Window, "visualViewport"> = window): () => void {
+  /** Where the page stood as the field was opened; null while the page is the person's. */
+  let opened: number | null = null;
+  const hold = () => {
+    if (opened === null) return;
+    const { top, bottom } = field.getBoundingClientRect();
+    const room = parseFloat(getComputedStyle(field).getPropertyValue("--spacing-lg")) || 0;
+    const now = scroller.scrollTop;
+    const lowest = now + bottom + room - scroller.getBoundingClientRect().bottom;
+    const highest = now + top - room - bar.getBoundingClientRect().bottom;
+    const to = Math.round(Math.min(Math.max(opened, lowest), highest));
+    if (Math.abs(to - now) > 1) scroller.scrollTop = to;
+  };
+  const begin = () => {
+    opened = scroller.scrollTop;
+    hold();
+  };
+  const letGo = () => { opened = null; };
+  begin();
+  field.addEventListener("click", begin);
+  scroller.addEventListener("touchstart", letGo, { passive: true });
+  scroller.addEventListener("scroll", hold, { passive: true });
+  view.visualViewport?.addEventListener("resize", hold);
+  return () => {
+    field.removeEventListener("click", begin);
+    scroller.removeEventListener("touchstart", letGo);
+    scroller.removeEventListener("scroll", hold);
+    view.visualViewport?.removeEventListener("resize", hold);
+  };
+}

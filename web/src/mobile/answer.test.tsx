@@ -157,7 +157,7 @@ it("draws the agent's question with each choice's note and sends the picked choi
     const answerButton = () => card.querySelector<HTMLButtonElement>("[data-phone-ask-send]")!;
     expect(answerButton().disabled).toBe(true);
     await act(async () => card.querySelector<HTMLElement>('[data-phone-ask-choice="2"]')!.click());
-    expect(card.querySelector("[data-phone-ask-hint]")).not.toBeNull();
+    expect(answerButton().closest("[inert]"), "marked, 답하기 unfolds").toBeNull();
     expect(inputs()).toEqual([]);
     await act(async () => answerButton().click());
     expect(inputs()).toEqual([expect.objectContaining({ type: "input", device_id: "local", pane_id: "w1:p1", turn: "100", kind: "question", choice: "2" })]);

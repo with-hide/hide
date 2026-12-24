@@ -208,7 +208,7 @@ it("draws an ask's Answer off until the last key that waits was taken, so its pr
   const send = () => container.querySelector<HTMLButtonElement>("[data-phone-ask-send]")!;
   // A choice can be marked meanwhile.
   await act(async () => container.querySelector<HTMLElement>("[data-phone-ask-choice='allow']")!.click());
-  expect(container.querySelector("[data-phone-ask-hint]")).not.toBeNull();
+  expect(send().closest("[inert]")).toBeNull();
   expect(send().disabled).toBe(true);
   await answer();
   expect(send().disabled).toBe(true);

@@ -13,7 +13,8 @@ import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { WorkingOwl } from "../WorkingOwl";
-import { scrollerOf } from "./keptTop";
+import { StatusMark } from "../components/status-mark";
+import { scrollerOf, scrollToTop } from "./keptTop";
 import { LinkDot } from "./OfflineText";
 
 /** The column a row's second line starts in: under the title, after the lead column. */
@@ -82,20 +83,35 @@ export function SectionHead({ title, count, warning = false, end = false, fold, 
   );
 }
 
+type HeadBase = {
+  back: { label: string; onClick: () => void; tag: string };
+  title: ReactNode;
+  line?: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
+} & DataProps;
+type SmallHead = HeadBase & { lead?: ReactNode; titleEnd?: ReactNode };
+type LargeHead = HeadBase & {
+  /** What the page asks at its top, which the bar's title says and goes up to while it is out of sight. */
+  asks?: string | null;
+  /** What stays under the bar, the line of a computer out of reach. */
+  under?: ReactNode;
+};
+
 /**
  * A page's head, two lines beside the back button: the marks that lead the title (`lead`, an agent's status mark and logo) and the
  * title, cut with `…`; under them one line (`line`, an agent's project · branch) and then what never shrinks after it (`titleEnd`, an
  * agent's chips). An action stands at the right of both, and what the page keeps under its head (cells, buttons) comes as `children`,
  * a third line only where a page has one. `LinkDot` stands beside the title. `back.tag` marks the back press for tests and names the
- * list it returns to.
+ * list it returns to. `large` is a page that is one scroller, head and all (`LargePageHead`).
  */
-export function PageHead({ back, lead, title, titleEnd, line, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
+export function PageHead({ large, ...props }: (SmallHead & { large?: false }) | (LargeHead & { large: true })) {
+  if (large) return <LargePageHead {...(props as LargeHead)} />;
+  const { back, lead, title, titleEnd, line, action, children, ...data } = props as SmallHead;
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
       <div className="flex min-w-0 items-center gap-xs pt-xs">
-        <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
-          <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-        </Button>
+        <BackButton back={back} />
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-w-0 items-center gap-sm">
             {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
@@ -117,8 +133,68 @@ export function PageHead({ back, lead, title, titleEnd, line, action, children, 
   );
 }
 
+function BackButton({ back }: { back: HeadBase["back"] }) {
+  return (
+    <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
+      <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+    </Button>
+  );
+}
+
 /**
- * A row of a phone list that is no session's (an automation, a run, a mission step; a session's row is the desktop's
+ * The head of a page that scrolls as one: back and the action on a low bar that stays, and under it the title on two lines at most, its
+ * `line` and `children`, which go up with the page. Once the title is out of sight the bar says it small, and with something the page
+ * `asks` a turn mark before it and a press on it goes back up there.
+ */
+function LargePageHead({ back, title, line, action, asks, under, children, ...data }: LargeHead) {
+  const { ref, scrolled } = useScrolled();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [past, setPast] = useState(false);
+  useLayoutEffect(() => {
+    const read = () => setPast((heading.current?.getBoundingClientRect().bottom ?? 0) < (ref.current?.getBoundingClientRect().bottom ?? 0));
+    read();
+    window.addEventListener("scroll", read, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", read, { capture: true });
+  }, [ref]);
+  const small = <span className="min-w-0 truncate text-body font-semibold text-foreground">{title}</span>;
+  return (
+    <>
+      <header ref={ref} className="phone-bar phone-safe-top sticky top-0 z-10 shrink-0" data-scrolled={scrolled} {...data}>
+        <div className="flex min-w-0 items-center gap-xs px-lg py-xxs">
+          <BackButton back={back} />
+          <div className={cn("flex min-w-0 flex-1 justify-center transition-opacity duration-[calc(var(--motion-press-fade)*1s)] motion-reduce:transition-none", past ? "opacity-100" : "invisible opacity-0")} aria-hidden={!past || undefined} data-phone-head-small={past}>
+            {asks ? (
+              <Button variant="text" size="inline" className="min-h-(--size-touch-target) min-w-0 max-w-full" aria-label={asks} data-phone-head-asks="true" onClick={scrollToTop}>
+                <StatusMark mark="turn" />
+                {small}
+              </Button>
+            ) : <span className="flex min-w-0 items-center">{small}</span>}
+          </div>
+          <LinkDot />
+          <div className="-mr-md flex min-w-(--size-touch-target) shrink-0 justify-end">{action}</div>
+        </div>
+        {under}
+      </header>
+      <div className="flex min-w-0 shrink-0 flex-col px-xl pb-lg">
+        <h1 ref={heading} className="line-clamp-2 min-w-0 break-keep text-headline leading-tight font-semibold text-foreground" data-phone-head-title="">{title}</h1>
+        {line ? <div className="pt-xs text-caption text-muted-foreground" data-phone-head-line="">{line}</div> : null}
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** What unfolds in place under what opened it, and folds again: its height moves, and folded nothing of it is pressed or read out. Opened, it takes the cursor at once. */
+export function Unfold({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div className={cn("grid duration-[calc(var(--motion-list-move)*1s)] ease-glide motion-reduce:transition-none", open ? "visible grid-rows-[1fr] transition-[grid-template-rows]" : "invisible grid-rows-[0fr] transition-[grid-template-rows,visibility]")} aria-hidden={!open || undefined} inert={!open}>
+      <div className="min-h-0 min-w-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * A row of a phone list that is no session's (an automation, a run; a session's row is the desktop's
  * `SessionRowBody` at `size="phone"`): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined` leaves it
  * out), the head (a title with what never shrinks after it), the time at the right; under them, from the title's column, the
  * second line, what the row says now, and `foot`, the third. A line with nothing in it is not drawn. The caller makes it a press.

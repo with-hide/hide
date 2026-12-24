@@ -6,9 +6,8 @@
 import { CheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "../components/ui/button";
-import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { cn } from "../lib/utils";
+import { AskChoices, type AskChoice } from "./AskChoices";
 import { renderMarkdown } from "./markdown";
 import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
@@ -28,9 +27,7 @@ const ALLOW_COMMAND_ALWAYS = { label: "mobile.ask.allowCommandAlways", note: "mo
 /** The suffix Claude Code's question tool asks the agent to put on the choice it recommends, read off the label it wrote. */
 const RECOMMENDED = /\s*\(recommended\)\s*$/i;
 
-type Shown = { id: string; label: string; note: string | null; recommended: boolean };
-
-function shownChoices(ask: PhoneAsk, t: TFunction<"translation">): Shown[] {
+function shownChoices(ask: PhoneAsk, t: TFunction<"translation">): AskChoice[] {
   return ask.choices.map((choice) => {
     if (choice.label !== undefined) {
       const recommended = RECOMMENDED.test(choice.label);
@@ -60,7 +57,9 @@ function headOf(ask: PhoneAsk): { word: MessageKey; about: MessageKey | null; ti
  * The card as drawn, from what is marked and where its answer stands: the phone's own card, a What's new scene and a practice
  * chapter draw this one, each holding the mark and the answer its own way.
  */
-export function AskCardView({ ask, disabled, held = false, waited, picked, answer, error, inTerminal = false, onPick, onAnswer, onTerminal }: {
+export function AskCardView({ size, ask, disabled, held = false, waited, picked, answer, error, inTerminal = false, onPick, onAnswer, onTerminal }: {
+  /** The phone's choices, a row's width each (`AskChoices`); left out, the desktop's. */
+  size?: "phone";
   ask: PhoneAsk;
   disabled: boolean;
   /** Something sent before has no answer yet, so a choice can be marked but not sent. */
@@ -111,37 +110,16 @@ export function AskCardView({ ask, disabled, held = false, waited, picked, answe
         </pre>
       ) : null}
       {ask.truncated ? <p className="text-caption text-muted-foreground">{t("mobile.truncated")}</p> : null}
-      {choices.length ? (
-        <RadioGroup
-          value={picked ?? ""}
-          onValueChange={onPick}
-          disabled={disabled || !ask.answerable || sending || sent || inTerminal}
-          className="gap-xs"
-          aria-label={ask.text ?? t(head.word)}
-        >
-          {choices.map((shown) => (
-            <label
-              key={shown.id}
-              className={cn(
-                "flex min-h-(--size-touch-target) min-w-0 items-start gap-sm rounded-md border px-md py-sm text-body",
-                ask.answerable ? "cursor-pointer" : "opacity-(--opacity-secondary)",
-                picked === shown.id ? "border-primary bg-accent" : "border-border",
-              )}
-            >
-              <RadioGroupItem value={shown.id} className="mt-xxs shrink-0" data-phone-ask-choice={shown.id} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="break-keep">{shown.label}</span>
-                {shown.note ? <span className="break-keep text-subhead text-muted-foreground">{shown.note}</span> : null}
-              </span>
-              {shown.recommended ? (
-                <span className="shrink-0 rounded-full bg-secondary px-sm text-caption font-semibold text-subtle-foreground" data-phone-ask-recommended="true">
-                  {t("mobile.ask.recommended")}
-                </span>
-              ) : null}
-            </label>
-          ))}
-        </RadioGroup>
-      ) : null}
+      <AskChoices
+        size={size}
+        name={ask.text ?? t(head.word)}
+        choices={choices}
+        picked={picked}
+        disabled={disabled || !ask.answerable || sending || sent || inTerminal}
+        dimmed={!ask.answerable}
+        answer={ask.answerable && !inTerminal && !sent ? { disabled: disabled || held || sending, onAnswer } : null}
+        onPick={onPick}
+      />
       {!ask.answerable ? (
         // Hide has no keys for this agent's screen, or the card cannot show the command whole on one line (`hided/src/mobile/ask.rs`), so
         // the choice is the operator's to make in its terminal.
@@ -165,20 +143,7 @@ export function AskCardView({ ask, disabled, held = false, waited, picked, answe
           <CheckIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-success" />
           {t("mobile.ask.sent")}
         </p>
-      ) : (
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-sm">
-          {picked !== null ? <span className="break-keep text-caption text-muted-foreground" data-phone-ask-hint="true">{t("mobile.ask.marked")}</span> : null}
-          <Button
-            variant={picked !== null ? "default" : "secondary"}
-            className="min-h-(--size-touch-target)"
-            disabled={disabled || held || picked === null || sending}
-            data-phone-ask-send="true"
-            onClick={() => picked !== null && onAnswer(picked)}
-          >
-            {t("mobile.ask.answer")}
-          </Button>
-        </div>
-      )}
+      ) : null}
       {error ? (
         <p role="alert" className="break-keep text-body text-destructive" data-phone-ask-error="true">
           {error}

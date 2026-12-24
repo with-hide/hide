@@ -19,11 +19,11 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { CLOSED_SHOWN, STATE_PILL, entryLineText, groupMissions, rowLine, rowMark, type MissionEntry, type MissionGroup } from "../missionList";
-import { gatesAhead, missionCells } from "../missions";
+import { gatesAhead } from "../missions";
 import { cn } from "../lib/utils";
 import { ListConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
-import { missionEntries, progress, useMissionEntries } from "./missionModel";
+import { missionEntries, phoneCells, progress, useMissionEntries } from "./missionModel";
 import type { PhoneMission } from "./protocol";
 import type { Notices } from "../notices";
 import { TabBar } from "./TabBar";
@@ -148,13 +148,14 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
 
 /** A mission row's line three: the computer's letters while the list mixes computers, a cell per step with `n/m` and the gates ahead, then its SSH device. */
 function MissionFoot({ mission, computer, gates = false }: { mission: PhoneMission; computer?: string; gates?: boolean }) {
+  const { t } = useInterfaceTranslation();
   const { done, total } = progress(mission);
   return (
     <>
       {computer ? <DeviceTag label={computer} computer /> : null}
       {mission.nodes.length > 0 ? (
         <>
-          <ProgressCells tones={missionCells(mission)} size="chip" />
+          <ProgressCells tones={phoneCells(mission, t)} size="chip" />
           <span className="shrink-0 font-mono" data-phone-mission-counts={`${done}/${total}`}>{done}/{total}</span>
           {gates ? <GateAheadCount count={gatesAhead(mission).length} /> : null}
         </>

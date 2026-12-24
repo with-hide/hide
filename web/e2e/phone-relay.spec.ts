@@ -51,60 +51,102 @@ test.describe("narrow heads", () => {
   });
 });
 
-test.describe("mission map touch", () => {
-  // Low enough that the sample mission's map is longer than the screen.
+test.describe("a mission's page", () => {
+  // Low enough that the mission's steps are longer than the screen.
   test.use({ viewport: { width: 360, height: 420 }, hasTouch: true, isMobile: true });
 
-  // UI_BEHAVIOR.md: the map fills the page under the head from its top, a finger scrolls it from a card, two fingers enlarge it and
-  // never draw it smaller, and a tap opens the step's worker. Native input matters: a synthetic event scrolls nothing.
-  test("the map opens from its top at its own size, scrolls and enlarges under the fingers, and a tap opens the worker", async ({ page, relay }) => {
-    await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
-    await page.locator('[data-phone-tab="missions"]').tap();
-    await page.locator('[data-phone-mission="mission-release"]').tap();
-    // It asks, so the page opens on its list; its head's second line is one line, the count and the branch.
-    const progress = (await page.locator("[data-phone-mission-progress]").boundingBox())!;
-    const branch = (await page.locator("[data-mission-destination]").boundingBox())!;
-    expect(Math.abs(branch.y + branch.height / 2 - (progress.y + progress.height / 2))).toBeLessThan(4);
-    await page.locator("[data-phone-mission-map-toggle]").tap();
-    const canvas = page.locator("[data-mission-canvas]");
-    await expect(canvas.locator('[data-dependency-layout="layered"]')).toBeVisible();
-    const box = await canvas.evaluate((element) => ({ bottom: element.getBoundingClientRect().bottom, wide: element.scrollWidth - element.clientWidth, top: element.scrollTop, scale: element.dataset.missionScale }));
-    expect(box).toEqual({ bottom: 420, wide: 0, top: 0, scale: "1.00" });
-    const card = page.locator('[data-mission-node="rehearse"]');
-    const input = await page.context().newCDPSession(page);
-    const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => input.send("Input.dispatchTouchEvent", {
-      type, touchPoints: points.map((point, id) => ({ ...point, id, radiusX: 4, radiusY: 4, force: 1 })),
-    });
-    const scrolled = () => canvas.evaluate((element) => element.scrollTop);
-    const scale = async () => Number(await canvas.getAttribute("data-mission-scale"));
-    const middleOf = async () => { const at = (await card.boundingBox())!; return { x: at.x + at.width / 2, y: at.y + at.height / 2 }; };
-    try {
-      // Let go, the map coasts, and a pinch that begins while it does is the browser's own scroll still (`usePinch`): the fingers come
-      // down once it has come to rest.
-      const rested = await canvas.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("scrollend", () => done(), { once: true })) }));
-      const from = await middleOf();
-      await touch("touchStart", [from]);
-      for (const distance of [20, 40, 60, 80]) await touch("touchMove", [{ x: from.x, y: from.y - distance }]);
-      await touch("touchEnd", []);
-      await expect.poll(scrolled).toBeGreaterThan(30);
-      await rested.evaluate(({ done }) => done);
-      await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
-      const pinch = async (spreads: number[]) => {
-        await card.scrollIntoViewIfNeeded();
-        const middle = await middleOf();
-        const fingers = (spread: number) => [{ x: middle.x - spread, y: middle.y }, { x: middle.x + spread, y: middle.y }];
-        await touch("touchStart", fingers(spreads[0]!));
-        for (const spread of spreads.slice(1)) await touch("touchMove", fingers(spread));
-        await touch("touchEnd", []);
-      };
-      await pinch([20, 25, 30, 35]);
-      await expect.poll(scale).toBeGreaterThan(1.3);
-      await pinch([45, 35, 25, 10]);
-      await expect.poll(scale).toBe(1);
-      await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
-      await card.tap();
-      await expect(page.locator('[data-phone-detail="local|a3"]')).toBeVisible();
-    } finally { await input.detach(); }
+  /** Eight steps, six of them side by side. */
+  const step = (key: string, after: string[], over: Record<string, unknown> = {}) => ({ key, title: `Step ${key}`, kind: "change", depends_on: after, status: "working", blocked: null, delivery: "pr", pr: null, pr_state: null, base_pr: null, stage: null, attention: null, landing: null, agent_runtime: "running", worker_agent: "claude", agent: null, escalation: null, ...over });
+  const missions = (over: Record<string, unknown>) => ({ type: "missions", failed: false, items: [{
+    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, stale: false,
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null },
+    nodes: [step("a", []), ...["b", "c", "d", "e", "f", "g"].map((key) => step(key, ["a"])), step("h", ["b", "c", "d", "e", "f", "g"], { status: "planned" })], ...over,
+  }] }) as unknown as Parameters<Awaited<ReturnType<typeof startPhoneRelay>>["tell"]>[0];
+  const QUESTION = { decision: "Sign the build?", question: { key: 2, why: null, options: ["Sign it", "Wait"], recommend: 1, node: "b", asked_at_unix_ms: 1 } };
+
+  // A question that comes over the steps is laid out over what is read, and a WebKit holds nothing in place by itself, so only a real
+  // scroller shows whether the page does (`useStillUnder`); the head's own place is the browser's too.
+  test("scrolls as one from its large title to its last step, and a question that comes while the steps are read moves none and is one press away", async ({ page, relay }) => {
+    await pair(page, relay);
+    await relay.tell(missions({}));
+    await page.locator('[data-phone-tab="missions"]').click();
+    await page.locator('[data-phone-mission="mission-one"]').click();
+    await atRest(page);
+    const scroller = page.locator('[data-phone-page="top"] > [data-phone-scroller]');
+    const small = page.locator("[data-phone-head-small]");
+    await expect(small).toHaveAttribute("data-phone-head-small", "false");
+    const asked = missions(QUESTION);
+    // The first step half under the bar is read too: a card that comes over it and goes moves none.
+    const second = page.locator('[data-phone-step="b"]');
+    await scroller.evaluate((element) => { element.scrollTop += element.querySelector("[data-phone-mission-steps]")!.getBoundingClientRect().top - element.querySelector("header")!.getBoundingClientRect().bottom + 10; });
+    const near = (await second.boundingBox())!.y;
+    /** How far it stands from there, once the frame that draws the change is over. */
+    const moved = () => expect.poll(async () => Math.abs((await second.boundingBox())!.y - near));
+    await relay.tell(asked);
+    await expect(page.locator("[data-phone-question]")).toHaveCount(1);
+    await moved().toBeLessThan(1);
+    await relay.tell(missions({}));
+    await expect(page.locator("[data-phone-question]")).toHaveCount(0);
+    await moved().toBeLessThan(1);
+    const last = page.locator('[data-phone-step="h"]');
+    await last.scrollIntoViewIfNeeded();
+    // The title went up with the page; the bar that stayed says it.
+    await expect(small).toHaveAttribute("data-phone-head-small", "true");
+    await expect(small).toBeInViewport();
+    await expect(page.locator("[data-phone-head-asks]")).toHaveCount(0);
+    expect(await scroller.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+
+    const at = async () => (await last.boundingBox())!.y;
+    const read = await at();
+    await relay.tell(asked);
+    const asks = page.locator("[data-phone-head-asks]");
+    await expect(asks).toBeVisible();
+    await expect(page.locator("[data-phone-question]")).not.toBeInViewport();
+    await expect.poll(async () => Math.abs(await at() - read)).toBeLessThan(1);
+    await asks.tap();
+    await expect(page.locator("[data-phone-question]")).toBeInViewport();
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+  });
+
+  // An Android's browser scrolls a field it made room for up to the page's top, under the bar and past the question it answers. No
+  // headless browser has that keyboard, so the test makes both moves in its place: the page made shorter, and the scroll.
+  test("the field of a written answer stands whole over the keyboard with the question in sight, until a finger scrolls the page, and again from a press on it", async ({ page, relay }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await pair(page, relay);
+    await relay.tell(missions(QUESTION));
+    await page.locator('[data-phone-tab="missions"]').click();
+    await page.locator('[data-phone-mission="mission-one"]').click();
+    await atRest(page);
+    await page.locator("[data-phone-answer-own]").tap();
+    const field = page.locator("[data-phone-answer-input]");
+    await expect(field).toBeFocused();
+    await page.setViewportSize({ width: 360, height: 420 });
+    const scroller = page.locator('[data-phone-page="top"] > [data-phone-scroller]');
+    const under = () => scroller.evaluate((element) => { element.scrollTop += element.querySelector("[data-phone-answer-input]")!.getBoundingClientRect().top; return element.scrollTop; });
+    /** The field between the bar and the page's foot, and the question over it. */
+    const seen = () => expect.poll(() => scroller.evaluate((element) => {
+      const at = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
+      return at("[data-phone-answer-input]").bottom <= innerHeight && at("[data-phone-question]").bottom > at("header").bottom;
+    }));
+    await under();
+    await seen().toBe(true);
+    // The page is the person's again from the first touch.
+    await scroller.dispatchEvent("touchstart");
+    const left = await under();
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(left);
+    await seen().toBe(false);
+    // A keyboard put away and called back by a press on the field, which kept the cursor all along.
+    await page.setViewportSize({ width: 360, height: 780 });
+    await scroller.evaluate((element) => { element.scrollTop = 0; });
+    // The press is over before the keyboard rises: Chromium tells of it after the finger's own events.
+    const pressed = await field.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("click", () => done(), { once: true })) }));
+    // Pressed where it stands: a locator's own press would scroll the page to it first.
+    const at = (await field.boundingBox())!;
+    await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+    await pressed.evaluate(({ done }) => done);
+    await page.setViewportSize({ width: 360, height: 420 });
+    await under();
+    await seen().toBe(true);
   });
 });
 
@@ -944,6 +986,8 @@ test("the missions tab lists a mission, and its answer reaches the device as one
 
   // A refusal comes back in words, the written answer stays, and the same press goes again.
   relay.state.refuseMission = "gone";
+  await page.locator("[data-phone-answer-own]").click();
+  await expect(page.locator("[data-phone-answer-input]")).toBeFocused();
   await page.locator("[data-phone-answer-input]").fill("sign it after lunch");
   await page.locator("[data-phone-answer-send]").click();
   await expect(page.locator("[data-phone-answer-error]")).toContainText("no longer open");
@@ -951,10 +995,10 @@ test("the missions tab lists a mission, and its answer reaches the device as one
 
   relay.state.refuseMission = "";
   // A press only marks the choice; 답하기 sends it (PRD mission-human-gate B19).
-  await expect(page.locator("[data-phone-choice-send]")).toBeDisabled();
-  await page.locator('[data-phone-option="1"]').click();
-  await expect(page.locator('[data-phone-option="1"]')).toHaveAttribute("aria-checked", "true");
-  await page.locator("[data-phone-choice-send]").click();
+  await expect(page.locator("[data-phone-ask-send]")).toBeDisabled();
+  await page.locator('[data-phone-ask-choice="1"]').click();
+  await expect(page.locator('[data-phone-ask-choice="1"]')).toHaveAttribute("aria-checked", "true");
+  await page.locator("[data-phone-ask-send]").click();
   await expect(page.locator("[data-phone-decision]")).toHaveAttribute("data-phone-decision", "sending");
   const answers = () => relay.received.filter((frame) => frame.type === "answer_mission");
   await expect.poll(() => answers().length).toBe(2);

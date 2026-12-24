@@ -2,7 +2,7 @@
 // B28, B31-B36): the groups are the desktop Mission tool's own rules
 // (`missionList.ts`) run over the missions hided sent and the computer's
 // notice list, which says which stand in 내 차례 (mission-135), and a mission
-// page's steps use the shared desktop graph, so a
+// page's steps read the desktop's own rules of a node (`stepState`), so a
 // mission reads the same on both screens. Pure, so every rule is tested
 // without a socket.
 
@@ -11,10 +11,11 @@ import { useMemo } from "react";
 import { missionEntry, type MissionEntry } from "../missionList";
 import {
   nodeRepo,
-  attentionReasonText, cardGate, escalationWhy, holdReason, missionCounts, missionOpen, nodeLook, nodePace, openAttention, pullRefs, workerAsleep, type MissionPulls,
+  attentionReasonText, cardGate, type CellTone, checkerState, checkerWords, decisionAnswered, dependencyNodes, escalationWhy, failedVerdict, holdReason, missionCounts, missionOpen, nodeLook, nodePace, nodeTone, openAttention, pullRefs, workerAsleep, type MissionPulls,
   type NodeLook, type NodePace, type WorkerEscalation,
 } from "../missions";
 import { branchLine, type BranchLine, type LineNode } from "../missionLine";
+import { flowOrder } from "./missionFlow";
 import { nodeRepoName, repoDestination, sameRepoNodes } from "../missionRepos";
 import type { Notices } from "../notices";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePr } from "./protocol";
@@ -44,7 +45,7 @@ export function workerOf(node: PhoneMissionNode): WorkerEscalation | null {
 }
 
 /**
- * A step as the card's bottom line reads it (`branchLine`, `resultLine`, PRD
+ * A step as its line reads it (`branchLine`, `resultLine`, PRD
  * mission-destination D-52, B59): the flat fields the Mac sends the phone put
  * back in the desktop node's shape, so both screens run one computation. The
  * frame carries no branch, so the line names none, and a finished general
@@ -118,27 +119,46 @@ export function agentLinks(key: AgentKey, missions: readonly PhoneMission[] | nu
   return { missions: linked, prs: (prs ?? []).filter((pr) => pr.agents.some((agent) => sameAgent(agent, key))) };
 }
 
-/** Where a step stands as the phone says it, read once for the map's card and the step list's row (Doop 14). */
+/** The steps as the phone stands them, each with the ones it waits on. */
+export function flowSteps(nodes: readonly PhoneMissionNode[]) {
+  return flowOrder(nodes.map((node) => ({ key: node.key, node, after: dependencyNodes(node), done: node.status === "done" || node.status === "dropped" })));
+}
+
+/** A mission's bar, on its row of the list and at its page's head: a cell per step in the steps' own order, the operator's turn in its colour as the step's dot. */
+export function phoneCells(mission: PhoneMission, t: TFunction<"translation">): CellTone[] {
+  return flowSteps(mission.nodes).flatMap(({ node }): CellTone[] => {
+    const tone = stepState(mission, node, t).tone === "turn" ? "hold" : nodeTone(mission, node);
+    return tone === "dropped" ? [] : [tone];
+  });
+}
+
+/** Where a step stands as the phone says it, read once for its row and the lines beside it (`MissionSteps.tsx`). */
 export type StepState = {
   look: NodeLook;
   pace: NodePace | null;
   gate: ReturnType<typeof cardGate<NonNullable<PhoneMissionNode["gate"]>>>;
-  attention: ReturnType<typeof openAttention<NonNullable<PhoneMissionNode["attention"]>>>;
-  /** The step waits on the operator for something beyond its merge: a gate reached, a raised reason, a decision or the worker's turn. */
+  /** The step waits on the operator for something beyond its merge: a gate reached, a raised reason, a decision not answered yet or the worker's turn. */
   turn: boolean;
-  /** The core says merging it is the operator's now (D-53); the card's band draws it, the list's row counts it as the operator's turn. */
+  /** The core says merging it is the operator's now (D-53); the row counts it as the operator's turn. */
   mergeDue: boolean;
   /** Stopped, in its words, without the cause or the time, which stay on the Mac (operator decision 2026-11-13). */
   stopped: string | null;
   /** A worker Hide put to sleep, said asleep and never a wait on it (letters-missions-simplify B23). */
   asleep: string | null;
-  /** Why it waits on someone, in the desktop's words. */
+  /** Why it waits on someone, in the desktop's words; a decision's reason is the question's card's to say. */
   why: string | null;
-  /** The step's state word, as the card draws it: stopped, else its look. */
+  /** The step's state word: stopped, else its look. */
   word: string;
   /** Its worker is at work now, so its time since it went to work means something. */
   working: boolean;
+  /** The reviewer or verifier at work on it now, in its words, while the step is neither stopped nor asleep. */
+  checking: string | null;
+  /** What the step's dot and the lines that leave it say, by their colour. */
+  tone: StepTone;
 };
+
+/** Where a step stands as its dot draws it: the operator's turn first, then a failure, done, worked now, and all that is still. */
+export type StepTone = "turn" | "failed" | "done" | "working" | "still";
 
 export function stepState(mission: PhoneMission, node: PhoneMissionNode, t: TFunction<"translation">): StepState {
   const look = nodeLook(mission, node);
@@ -150,15 +170,16 @@ export function stepState(mission: PhoneMission, node: PhoneMissionNode, t: TFun
   const asleep = pace === "waiting" && (node.work?.state === "asleep" || workerAsleep(node)) ? t("mission.worker.asleep") : null;
   const why = reason?.kind === "attention"
     ? `${reason.attention.to === "conductor" ? `${t("mission.attention.to.conductor")} · ` : ""}${attentionReasonText(reason.attention.reason, reason.attention.pr, t, 0, phonePulls(mission), reason.attention.repo ?? "")}`
-    : reason?.kind === "worker" ? escalationWhy(reason.escalation, t)
-      : reason?.kind === "decision" ? t("mobile.mission.waitsDecision") : null;
+    : reason?.kind === "worker" ? escalationWhy(reason.escalation, t) : null;
+  const turn = gate?.state === "open" || attention?.to === "operator" || (reason?.kind === "decision" && !decisionAnswered(mission)) || reason?.kind === "worker";
+  const mergeDue = node.merge?.state === "due";
+  const working = look === "working" && pace === "working";
+  const checker = look === "working" && !stopped && !asleep ? (node.checkers ?? []).find((one) => checkerState(one.state, one.bound === true) === "running") : undefined;
   return {
-    look, pace, gate, attention,
-    turn: gate?.state === "open" || attention?.to === "operator" || reason?.kind === "decision" || reason?.kind === "worker",
-    mergeDue: node.merge?.state === "due",
-    stopped, asleep, why,
+    look, pace, gate, turn, mergeDue, stopped, asleep, why, working,
     word: stopped ?? t(`mission.look.${look}`),
-    working: look === "working" && pace === "working",
+    checking: checker ? checkerWords(checker.kind, "running", t) : null,
+    tone: turn || mergeDue ? "turn" : failedVerdict(node) || (look === "external" && node.wait_outcome) ? "failed" : look === "done" ? "done" : working ? "working" : "still",
   };
 }
 

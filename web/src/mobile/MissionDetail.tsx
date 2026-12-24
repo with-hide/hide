@@ -1,29 +1,32 @@
-// A mission's page on the phone: its head, then its map in small cards (`PhoneMissionMap`) or its list, where what it asks is answered.
+// A mission's page on the phone, one scroller from its head to its foot (mission-184 F1-F8): its title and progress, what it asks,
+// and its steps as one flow (`MissionSteps`).
 
-import { CheckIcon, ChevronRightIcon, CircleAlertIcon, FilePlusIcon, ListIcon, NetworkIcon, ThumbsUpIcon } from "lucide-react";
-import { useState } from "react";
-import { useElapsed } from "../components/elapsed";
+import { CheckIcon, CircleAlertIcon, MessageSquareIcon } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { formatElapsed, useAgo, useElapsed } from "../components/elapsed";
 import { GatePlanList } from "../components/mission-gate";
 import { MissionDestinationTag } from "../components/mission-options";
 import { ProgressCells } from "../components/mission-tone";
 import { HeldRowMenu, NetHandBack } from "../components/safety-net-choices";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
-import { PRESS_FADE, PRESS_ROW } from "../components/ui/press";
-import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { RowButton } from "../components/ui/row-button";
+import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer } from "../missionAnswer";
+import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer, type AnswerView } from "../missionAnswer";
 import { STATE_PILL } from "../missionList";
 import { headDestinations } from "../missionRepos";
-import { DECISION_VIEWS_SHOWN, decisionAnswered, gatesAhead, missionCells, missionOpen, heldReasonText, heldRowChoices, type HeldRowChoice, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, skipWords } from "../missions";
+import { DECISION_VIEWS_SHOWN, decisionAnswered, gatesAhead, missionOpen, heldReasonText, heldRowChoices, type HeldRowChoice, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, skipWords } from "../missions";
+import { AskChoices } from "./AskChoices";
 import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionView, settleMissionAnswer, settleMissionNet } from "./connection";
-import { PhoneMissionMap } from "./PhoneMissionMap";
+import { scrollerOf } from "./keptTop";
 import { MissionSteps } from "./MissionSteps";
-import { Composer, PageHead, SectionHead } from "./layout";
+import { Composer, PageHead, SectionHead, Unfold } from "./layout";
 import { ConnectionLine } from "./OfflineText";
-import { phoneSteps, progress } from "./missionModel";
+import { phoneCells, phoneSteps, progress } from "./missionModel";
+import { holdField } from "./viewport";
 import { useThreadBot } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, rowOpens, type PhoneDecisionView, type PhoneMission } from "./protocol";
@@ -40,103 +43,139 @@ export function MissionDetail() {
 function Page({ mission, dim }: { mission: PhoneMission; dim: boolean }) {
   const { t } = useInterfaceTranslation();
   const open = missionOpen(mission);
-  const { done, total } = progress(mission);
   const conductorRow = usePhone((s) => open && !mission.conductor.present ? null : agentOf(s.groups, mission.conductor.agent, s.folded));
-  // As on the map, only a present thread Conductor opens. Older Macs put its address on the agent row.
+  // Only a present thread Conductor opens, as on the desktop's map. Older Macs put its address on the agent row.
   const thread = (mission.conductor.present ? mission.conductor.thread : null) ?? (conductorRow ? rowOpens(conductorRow) : null);
   const bot = useThreadBot(thread);
   const agent = conductorRow ? mission.conductor.agent : null;
   const onConductor = thread && bot ? () => openThread(bot.id, thread.thread) : agent ? () => openDetail(agent) : null;
   const asking = open && mission.decision !== null;
   const net = open ? (mission.safety_net ?? null) : null;
-  // What the list has to answer, in one line: an answer on its way asks nothing more.
-  const ask = asking && !decisionAnswered(mission) ? t("mobile.mission.decision") : net ? safetyNetLine(net, t) : null;
-  // A finished mission whose steps stayed on the Mac has no progress to count, and no map.
-  const stepsOmitted = (mission.nodes_omitted ?? 0) > 0;
-  const mapped = mission.nodes.length > 0 && !stepsOmitted;
-  // A mission that asks opens on the list, where the answer is; any other opens on its map. What comes later never turns the page by itself.
-  const [wanted, setWanted] = useState<"map" | "list">(ask ? "list" : "map");
-  const map = mapped && wanted === "map";
-  // The count says `끝남` already, so a word leads it only where it says more: a cancelled mission, one with no count, or one nobody conducts.
-  const stateWord = open ? (mission.conductor.present ? null : t("mission.noConductor")) : stepsOmitted || mission.status === "cancelled" ? t(STATE_PILL[mission.status]) : null;
-  const destinations = headDestinations(mission);
-  const named = destinations.some((to) => to.repo != null);
+  // What the page asks, for the bar over the steps: an answer on its way asks nothing more.
+  const asks = asking && !decisionAnswered(mission) ? t("mobile.mission.decision") : net ? safetyNetLine(net, t) : null;
+  const cells = phoneCells(mission, t);
+  const cards = useRef<HTMLDivElement>(null);
+  useStillUnder(cards);
   return (
-    <main className="flex h-full flex-col" data-phone-mission-page={mission.id}>
+    // The page keeps what is read in place itself (`useStillUnder`), which a WebKit does not.
+    <main className="flex min-h-full flex-col [overflow-anchor:none]" data-phone-mission-page={mission.id}>
       <PageHead
+        large
         back={{ label: t("mobile.tab.missions"), onClick: goBack, tag: "missions" }}
         title={<span data-phone-mission-title="true">{mission.title}</span>}
-        line={
-          // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.
-          <span className="flex min-w-0 flex-1 items-center gap-x-xs overflow-hidden whitespace-nowrap">
-            {stateWord ? <span className="min-w-0 shrink truncate" data-phone-mission-state={open ? "conductor" : mission.status}>{stateWord}</span> : null}
-            {stepsOmitted ? null : <span className="shrink-0" data-phone-mission-progress="true">{stateWord ? "· " : null}{t("mobile.mission.progress", { done, total })}</span>}
-            {/* Where the results go as the desktop's head names it, in the line's own text (Doop 14), only while a step lands there and the Mac sent the branch (PRD mission-destination D-18, D-38, B17); one repository's branch stays on this line. */}
-            {named ? null : destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} touch className="shrink-[10] border-none px-none text-body" />)}
-          </span>
-        }
-        action={
-          <div className="flex items-center">
-            {onConductor ? <ConductorButton name={thread && bot ? `${bot.name} #${thread.thread}` : t("mission.conductor")} onOpen={onConductor} /> : null}
-            {mapped ? (
-              <Button variant="ghost" size="icon" aria-pressed={map} aria-label={t(map ? "mobile.mission.showSteps" : "mobile.mission.showMap")} className="-mr-md size-(--size-touch-target)" data-phone-mission-map-toggle={map ? "map" : "steps"} onClick={() => setWanted(map ? "list" : "map")}>
-                {map ? <ListIcon aria-hidden="true" className="size-(--size-icon-lg)" /> : <NetworkIcon aria-hidden="true" className="size-(--size-icon-lg)" />}
-              </Button>
-            ) : null}
-          </div>
-        }
-      >
-        {/* Several repositories' branches wrap on a row of their own under the line, each tag whole on a narrow phone, its name and branch cut with `…` only past their own widths (PRD mission-multi-repo D-18). */}
-        {named ? (
-          <div className="mt-xxs flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-body" data-phone-mission-destinations={destinations.length}>
-            {destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch wide className="border-none px-none text-body" />)}
-          </div>
+        asks={asks}
+        under={<ConnectionLine className="px-lg" />}
+        line={<HeadLine mission={mission} />}
+        action={onConductor ? (
+          <Button variant="ghost" size="icon" className="size-(--size-touch-target)" aria-label={`${t("mobile.mission.chat")} · ${thread && bot ? `${bot.name} #${thread.thread}` : t("mission.conductor")}`} onClick={onConductor} data-phone-mission-chat="true">
+            <MessageSquareIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+          </Button>
         ) : null}
-        {mission.nodes.length > 0 ? <div className="mt-sm"><ProgressCells tones={missionCells(mission)} size="head" /></div> : null}
+      >
+        {cells.length > 0 ? <div className="flex pt-md"><ProgressCells tones={cells} size="head" className="h-(--size-mission-step-h) gap-xs" /></div> : null}
       </PageHead>
-      <ConnectionLine className="px-lg" />
-      {map ? (
-        <div className={cn("flex min-h-0 flex-1 flex-col", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-          {ask ? (
-            <RowButton className="min-h-(--size-touch-target) shrink-0 gap-sm rounded-none border-b border-border px-lg text-body font-semibold text-mission-hold" onClick={() => setWanted("list")} data-phone-mission-ask="true">
-              <StatusMark mark="turn" />
-              <span className="min-w-0 flex-1 truncate">{ask}</span>
-              <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-            </RowButton>
-          ) : null}
-          <PhoneMissionMap mission={mission} />
-        </div>
-      ) : (
-        <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div className={cn("flex min-w-0 flex-1 flex-col", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+        <div ref={cards} className="flex min-w-0 flex-col" data-phone-mission-cards="true">
           {asking ? <DecisionCard mission={mission} reachable={!dim} /> : null}
           {net ? <SafetyNet key={safetyNetKey(net)} mission={mission} net={net} onConductor={onConductor} /> : null}
           <NetRefusal mission={mission} />
           {/* Where the operator will look, over a plan that waits for approval, as the desktop's map lists it (PRD mission-human-gate B1, B13). */}
-          <GatePlanList nodes={mission.status === "planning" ? gatesAhead(mission) : []} className="pt-lg" />
-          <MissionSteps mission={mission} />
-          <Decided mission={mission} />
+          <GatePlanList nodes={mission.status === "planning" ? gatesAhead(mission) : []} className="px-xl pb-lg" />
         </div>
-      )}
-      {asking && !map ? <WrittenAnswer mission={mission} reachable={!dim} /> : null}
+        <MissionSteps mission={mission} />
+        <Decided mission={mission} />
+        <div className="phone-safe-bottom shrink-0" />
+      </div>
     </main>
   );
 }
 
 /**
- * The way to whoever conducts the mission, `대화 ›` in the head beside the map's button (operator decision 2026-12-22, mission-184 M5), so
- * it is in reach however far the steps are scrolled. Its accessible name says whose conversation it is. The pill is lower than the press.
+ * The line under the title: how many steps of how many are done, then where the results go while a step lands there, as the desktop's
+ * head names it (PRD mission-destination D-18, D-38, B17), and for a closed mission when it closed and how long it took. A word leads it
+ * only where the count does not say it: a cancelled mission, one whose steps stayed on the Mac, or one nobody conducts. Several
+ * repositories' branches stand on rows of their own (PRD mission-multi-repo D-18).
  */
-function ConductorButton({ name, onOpen }: { name: string; onOpen: () => void }) {
+function HeadLine({ mission }: { mission: PhoneMission }) {
   const { t } = useInterfaceTranslation();
+  const { done, total } = progress(mission);
+  const open = missionOpen(mission);
+  const omitted = (mission.nodes_omitted ?? 0) > 0;
+  const word = open ? (mission.conductor.present ? null : t("mission.noConductor")) : omitted || mission.status === "cancelled" ? t(STATE_PILL[mission.status]) : null;
+  const destinations = headDestinations(mission);
+  const named = destinations.some((to) => to.repo != null);
+  const parts: { key: string; part: ReactNode }[] = [
+    ...(word ? [{ key: "word", part: <span data-phone-mission-state={open ? "conductor" : mission.status}>{word}</span> }] : []),
+    ...(omitted || total === 0 ? [] : [{ key: "count", part: <span data-phone-mission-progress={`${done}/${total}`}>{done === total ? t("mobile.mission.allDone", { count: total }) : t("mobile.mission.progress", { done, count: total })}</span> }]),
+    ...(named ? [] : destinations.map((to) => ({ key: to.key, part: <span data-mission-destination={to.branch}>{t("mobile.mission.goesTo", { branch: to.branch })}</span> }))),
+    ...(open || mission.closed_at_unix_ms == null ? [] : [{ key: "closed", part: <Closed mission={mission} at={mission.closed_at_unix_ms} /> }]),
+  ];
   return (
-    <Button variant="text" size="inline" className="min-h-(--size-touch-target)" aria-label={`${t("mobile.mission.chat")} · ${name}`} onClick={onOpen} data-phone-mission-chat="true">
-      <span className="flex h-(--size-control) items-center gap-xxs rounded-full bg-secondary pr-xs pl-sm text-caption">
-        {t("mobile.mission.chat")}
-        <ChevronRightIcon aria-hidden="true" />
-      </span>
-    </Button>
+    <>
+      <p className="break-keep">{parts.map(({ key, part }, index) => <Fragment key={key}>{index > 0 ? " · " : null}{part}</Fragment>)}</p>
+      {named ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs pt-xxs" data-phone-mission-destinations={destinations.length}>
+          {destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch wide className="border-none px-none text-caption" />)}
+        </div>
+      ) : null}
+    </>
   );
 }
+
+/** When a mission closed and how long it took from its start: `어제 · 12시간 걸림`. */
+function Closed({ mission, at }: { mission: PhoneMission; at: number }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const ago = useAgo(at);
+  const took = mission.started_at_unix_ms == null ? null : t("mission.elapsed.total", { elapsed: formatElapsed(requireInterfaceLanguage(i18n.language), at - mission.started_at_unix_ms) });
+  return <span data-phone-mission-closed="true">{[ago, took].filter(Boolean).join(" · ")}</span>;
+}
+
+/**
+ * Keeps what is read under `box` where it is when the box, out of sight above, grows or shrinks: a question that comes while a person
+ * reads the steps is told by the page's bar and moves no step. Out of sight is under that bar, the page's header. A box still in sight
+ * moves what is under it, as anything opening does.
+ */
+function useStillUnder(box: RefObject<HTMLElement | null>) {
+  /** The box as it last stood: its height, where on the screen it ended, and how far the page was scrolled then. */
+  const last = useRef<{ height: number; foot: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    const scroller = element && scrollerOf(element);
+    const bar = element?.closest("main")?.querySelector("header");
+    if (!element || !scroller || !bar) return;
+    const settle = () => {
+      const before = last.current;
+      if (before && before.height !== element.offsetHeight && before.foot <= bar.getBoundingClientRect().bottom) {
+        // From where it ends now, not by what it grew: a page grown shorter may have been scrolled back to its new end already. A whole
+        // pixel, which a WebKit would cut it down to.
+        scroller.scrollTop = Math.round(scroller.scrollTop + element.getBoundingClientRect().bottom - before.foot);
+      }
+      last.current = { height: element.offsetHeight, foot: element.getBoundingClientRect().bottom, top: scroller.scrollTop };
+    };
+    const scrolled = () => {
+      const before = last.current;
+      const top = scroller.scrollTop;
+      // A scroll is told of a frame later, when the box may have changed since: it ended as much higher as the page went, before that.
+      // A page the box left too short is put back to its new end by the browser, which is no scroll of the person's.
+      const cut = before && element.offsetHeight < before.height && top < before.top && top >= scroller.scrollHeight - scroller.clientHeight - 1;
+      if (before && !cut) last.current = { ...before, foot: before.foot - (top - before.top), top };
+      settle();
+    };
+    settle();
+    window.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(settle);
+    observer?.observe(element);
+    return () => {
+      window.removeEventListener("scroll", scrolled, { capture: true });
+      observer?.disconnect();
+    };
+  }, [box]);
+}
+
+/** The card the page asks in: a fill of its own over the steps, with no line around it. */
+const CARD = "mx-lg mb-lg flex min-w-0 flex-col gap-sm rounded-xl bg-card p-lg";
+/** The card's first line, what it is about after the operator's turn mark. */
+const CARD_HEAD = "flex min-w-0 items-center gap-sm text-micro font-semibold text-mission-hold";
 
 /**
  * The mission's one card for the raises its Conductor has not settled, as
@@ -163,8 +202,8 @@ function SafetyNet({ mission, net, onConductor }: { mission: PhoneMission; net: 
   const off = (sent && !error) || mission.stale === true;
   const settle = (action: "hand_back" | HeldRowChoice, since: number, node?: string) => setSent(settleMissionNet(mission, action, since, node));
   return (
-    <section className="mt-lg flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/40 bg-card px-md py-md" data-phone-safety-net={net.conductor_present ? "present" : "absent"}>
-      <p className="flex min-w-0 items-center gap-sm text-body font-semibold text-mission-hold">
+    <section className={CARD} data-phone-safety-net={net.conductor_present ? "present" : "absent"}>
+      <p className={CARD_HEAD}>
         <StatusMark mark="turn" />
         <span className="min-w-0 break-keep" data-phone-safety-net-head="true">{head}</span>
       </p>
@@ -190,7 +229,7 @@ function SafetyNet({ mission, net, onConductor }: { mission: PhoneMission; net: 
 function NetRefusal({ mission }: { mission: PhoneMission }) {
   const { t } = useInterfaceTranslation();
   const error = usePhone((s) => (s.missionNetError?.mission === mission.id ? s.missionNetError.notice : null));
-  return error ? <p role="alert" className="mt-sm break-keep text-body text-destructive" data-phone-safety-net-error="true">{noticeText(t, error)}</p> : null;
+  return error ? <p role="alert" className="break-keep px-xl pb-lg text-body text-destructive" data-phone-safety-net-error="true">{noticeText(t, error)}</p> : null;
 }
 
 function HeldStep({ mission, held, disabled, onChoose }: { mission: PhoneMission; held: MissionHeldNode; disabled: boolean; onChoose: (choice: HeldRowChoice) => void }) {
@@ -218,7 +257,7 @@ function Decided({ mission }: { mission: PhoneMission }) {
   const skips = mission.skipped_alone ?? [];
   if (skips.length === 0) return null;
   return (
-    <section className="pt-lg" data-phone-mission-decided={unfolded ? "open" : "folded"}>
+    <section className="px-xl pt-lg" data-phone-mission-decided={unfolded ? "open" : "folded"}>
       <SectionHead title={t("mission.decided", { count: skips.length })} count={null} fold={{ open: unfolded, onToggle: () => setMissionFold(key, !unfolded), tag: key }} />
       {unfolded ? (
         <ul className="divide-y divide-border border-b border-border">
@@ -242,11 +281,11 @@ function SkipStep({ skip }: { skip: MissionSkip }) {
 }
 
 /**
- * The decision (B34, B35): the question, why it matters, the Conductor's
- * choices with its recommendation, and where the answer is once sent; a
- * refusal's reason in the desktop's words stands under it, and what was
- * typed stays. As on the desktop's card, a choice is a radio row a press
- * only marks, and `답하기` sends it (PRD mission-human-gate D-19, B19).
+ * The decision (B34, B35): the step it stopped, the question, why it matters, what there is to look at, and the Conductor's choices, the
+ * recommended one saying so and none marked. As on the desktop's card a press only marks a choice, and `답하기` sends it (PRD
+ * mission-human-gate D-19, B19). Under them, quiet, asking for something to look at and `직접 답하기`, which opens the field for words of
+ * one's own. Answered and on its way it is one line; a delivery not confirmed or not readable, and a refusal in the desktop's words,
+ * keep the question over them, and what was written stays.
  */
 function DecisionCard({ mission, reachable }: { mission: PhoneMission; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
@@ -257,162 +296,155 @@ function DecisionCard({ mission, reachable }: { mission: PhoneMission; reachable
   const question = mission.question;
   const stopped = question?.node ? (mission.nodes.find((node) => node.key === question.node) ?? null) : null;
   // The choice marked on this question; a new question starts unmarked.
-  const [picked, setPicked] = useState<{ key: number; index: number } | null>(null);
-  const marked = picked?.key === view.key ? picked.index : null;
+  const [picked, setPicked] = useState<{ key: number; id: string } | null>(null);
   // What was pressed shows until the core answers for it, refuses it, or asks something else (B26).
   usePressedAnswer(mission, pressed, view, settleMissionAnswer);
-  const resend = () => {
-    if (view.sent) answerMission(mission, { resend: true }, view.sent.text);
-  };
-  // Answered and on its way to the Conductor, the card is grey with a still dot, as the desktop's banner (B3); an unconfirmed or failed delivery brings the decision colour back.
-  const answered = decisionAnswered(mission);
-  return (
-    <section
-      aria-label={mission.decision ?? undefined}
-      className={cn("mt-lg flex min-w-0 flex-col gap-sm rounded-lg border bg-card px-md py-md", answered ? "border-border" : "border-mission-hold/40")}
-      data-phone-decision={view.sent?.state ?? (view.closed ? "closed" : "open")}
-      data-phone-decision-tone={answered ? "sent" : "turn"}
-    >
-      <p className={cn("flex min-w-0 items-center gap-sm text-body font-semibold", answered ? "text-muted-foreground" : "text-mission-hold")}>
-        <StatusMark mark={answered ? "waiting" : "turn"} />
-        <span className="min-w-0 break-keep">{stopped ? t("mobile.mission.decisionAt", { node: stopped.title }) : t("mobile.mission.decision")}</span>
-      </p>
-      <p className="break-keep text-title leading-normal text-foreground" data-phone-question="true">{mission.decision}</p>
-      {question?.why ? <p className="break-keep text-body text-muted-foreground">{question.why}</p> : null}
-      {mission.decision_views?.length ? <DecisionViews mission={mission} views={mission.decision_views} reachable={reachable} /> : null}
-      {view.sent?.line === "unconfirmed" ? (
-        <div className="flex min-w-0 flex-col gap-xs" data-phone-answer-sent="unconfirmed">
-          <p className="flex min-w-0 items-start gap-xs text-body">
-            <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-hold" />
-            <span className="min-w-0 break-keep font-semibold">{view.sent.text}</span>
-          </p>
-          <p className="text-body text-mission-hold">{t(view.sent.word)}</p>
-          <Button variant="secondary" className="min-h-(--size-touch-target) self-start" disabled={view.unreachable || !reachable || sent !== null} data-phone-resend="true" onClick={resend}>
-            {t("mission.banner.resend")}
-          </Button>
-        </div>
-      ) : view.sent?.line === "unreadable" ? (
-        // The answer waits on a Conductor session Hide cannot read: it is not delivered until a read lands.
-        <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent="waiting">
-          <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-failed" />
-          <span className="min-w-0 break-keep"><span className="font-semibold">{view.sent.text}</span> <span className="text-mission-failed">· {t(view.sent.word)}</span></span>
-        </p>
-      ) : view.sent ? (
-        <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent={view.sent.state ?? "answered"}>
-          <CheckIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-done" />
-          <span className="min-w-0 break-keep"><span className="font-semibold text-mission-done">{view.sent.text}</span> {view.sent.word ? <span className="text-muted-foreground">· {t(view.sent.word)}</span> : null}</span>
-        </p>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-sm">
-          {/* With nothing linked to look at, asking for material is a row of its own above the choices, as on the desktop's card; it never holds the answer back. */}
-          {!mission.decision_views?.length && question ? (
-            question.material_asked ? (
-              <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-material="asked">
-                <CheckIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-mission-done" />
-                {t("mission.banner.asked")}
-              </p>
-            ) : (
-              <div className="flex min-w-0 flex-col gap-xxs">
-                <Button
-                  variant="outline"
-                  className="min-h-(--size-touch-target) self-start border-dashed text-body text-muted-foreground"
-                  disabled={view.closed || view.unreachable || !reachable}
-                  data-phone-material="ask"
-                  onClick={() => askMissionMaterial(mission)}
-                >
-                  <FilePlusIcon aria-hidden="true" />
-                  {t("mission.banner.ask")}
-                </Button>
-                {/* The phone has no hover, so why to ask is read out, not hinted. */}
-                <span className="break-keep text-caption text-muted-foreground">{t("mission.banner.askHint")}</span>
-              </div>
-            )
-          ) : null}
-          <RadioGroup
-            value={marked == null ? "" : String(marked)}
-            onValueChange={(value) => setPicked({ key: view.key, index: Number(value) })}
-            disabled={view.closed || !reachable}
-            className="gap-xs"
-            aria-label={mission.decision ?? undefined}
-          >
-            {view.options.map((option, index) => {
-              const recommended = view.recommend === index + 1;
-              return (
-                <label
-                  key={index}
-                  className={cn(
-                    "flex min-h-(--size-touch-target) min-w-0 cursor-pointer items-start gap-sm rounded-md border px-md py-sm text-body",
-                    PRESS_FADE, PRESS_ROW,
-                    marked === index ? "border-foreground/40 bg-accent" : recommended ? "border-mission-hold/50 bg-mission-hold/5" : "border-border",
-                  )}
-                >
-                  <RadioGroupItem value={String(index)} className="mt-xxs shrink-0" data-phone-option={index + 1} data-phone-recommended={recommended || undefined} />
-                  <span className={cn("min-w-0 flex-1 break-keep", recommended && "font-semibold")}>{option}</span>
-                  {recommended ? (
-                    <span className="flex shrink-0 items-center gap-xxs rounded-full bg-mission-hold/20 px-sm text-caption font-semibold text-mission-hold" data-phone-recommended-tag="true">
-                      <ThumbsUpIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-                      {t("mission.banner.recommended")}
-                    </span>
-                  ) : null}
-                </label>
-              );
-            })}
-          </RadioGroup>
-          {view.options.length ? (
-            <div className="flex min-w-0 flex-wrap items-center justify-end gap-sm">
-              {marked != null && !view.closed ? <span className="break-keep text-caption text-muted-foreground" data-phone-answer-hint="true">{t("mission.banner.marked")}</span> : null}
-              <Button
-                variant={marked != null && !view.closed ? "default" : "secondary"}
-                className="min-h-(--size-touch-target)"
-                disabled={view.closed || !reachable || marked == null}
-                data-phone-choice-send="true"
-                onClick={() => marked != null && answerMission(mission, { option: marked + 1 }, view.options[marked]!)}
-              >
-                {t("mission.banner.answer")}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      )}
+  const refusals = (
+    <>
       {view.reason ? (
-        <p
-          className={cn("break-keep text-body", view.refused ? "text-mission-failed" : "text-muted-foreground")}
-          data-phone-answer-reason={view.reason.kind === "failed" ? view.reason.failure : view.reason.kind}
-        >
+        <p className={cn("break-keep text-body", view.refused ? "text-mission-failed" : "text-muted-foreground")} data-phone-answer-reason={view.reason.kind === "failed" ? view.reason.failure : view.reason.kind}>
           {t(reasonKey(view.reason), { device: mission.device_label ?? "" })}
         </p>
       ) : null}
       {error ? <p role="alert" className="break-keep text-body text-destructive" data-phone-answer-error="true">{noticeText(t, error)}</p> : null}
+    </>
+  );
+  // On its way to the Conductor the answer asks nothing more; an unconfirmed or failed delivery brings the question back.
+  if (view.sent && (view.sent.line === "delivered" || view.sent.line === null)) {
+    return (
+      <section aria-label={mission.decision ?? undefined} className={CARD} data-phone-decision={view.sent.state ?? "answered"} data-phone-decision-tone="sent">
+        {/* One line; an answer that has not left yet is whole, on a second line where one is too narrow, since what holds it is what the operator acts on. */}
+        <p className="flex min-w-0 items-start gap-sm text-caption text-muted-foreground" data-phone-answer-sent={view.sent.state ?? "answered"}>
+          <span className="flex h-lh shrink-0 items-center"><CheckIcon aria-hidden="true" className="size-(--size-icon) text-mission-done" /></span>
+          {view.sent.state === "waiting" ? <span className="min-w-0 break-keep">{view.sent.text} · {t(view.sent.word)}</span> : (
+            <>
+              <span className="min-w-0 truncate">{view.sent.text}</span>
+              {view.sent.word ? <span className="shrink-0">· {t(view.sent.word)}</span> : null}
+            </>
+          )}
+        </p>
+        {refusals}
+      </section>
+    );
+  }
+  return (
+    <section aria-label={mission.decision ?? undefined} className={CARD} data-phone-decision={view.sent?.state ?? (view.closed ? "closed" : "open")} data-phone-decision-tone="turn">
+      <p className={CARD_HEAD}>
+        <StatusMark mark="turn" />
+        <span className="min-w-0 break-keep">{stopped ? stopped.title : t("mobile.mission.decision")}</span>
+      </p>
+      <p className="break-keep text-title font-semibold leading-snug text-foreground" data-phone-question="true">{mission.decision}</p>
+      {question?.why ? <p className="break-keep text-micro text-muted-foreground">{question.why}</p> : null}
+      {mission.decision_views?.length ? <DecisionViews mission={mission} views={mission.decision_views} reachable={reachable} /> : null}
+      {view.sent ? (
+        // Typed without the terminal confirming it, or waiting on a Conductor session Hide cannot read: it is not delivered.
+        <div className="flex min-w-0 flex-col gap-xs text-body" data-phone-answer-sent={view.sent.line === "unconfirmed" ? "unconfirmed" : "waiting"}>
+          <p className="flex min-w-0 items-start gap-xs">
+            <CircleAlertIcon aria-hidden="true" className={cn("mt-xxs size-(--size-icon) shrink-0", view.sent.line === "unconfirmed" ? "text-mission-hold" : "text-mission-failed")} />
+            <span className="min-w-0 break-keep font-semibold">{view.sent.text}</span>
+          </p>
+          <p className={cn("break-keep", view.sent.line === "unconfirmed" ? "text-mission-hold" : "text-mission-failed")}>{t(view.sent.word)}</p>
+          {view.sent.line === "unconfirmed" ? (
+            <Button variant="secondary" className="min-h-(--size-touch-target) self-start" disabled={view.unreachable || !reachable || sent !== null} data-phone-resend="true" onClick={() => answerMission(mission, { resend: true }, view.sent!.text)}>
+              {t("mission.banner.resend")}
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <AskChoices
+            size="phone"
+            name={mission.decision ?? ""}
+            choices={view.options.map((label, index) => ({ id: String(index + 1), label, note: null, recommended: view.recommend === index + 1 }))}
+            picked={picked?.key === view.key ? picked.id : null}
+            disabled={view.closed || !reachable}
+            answer={{ disabled: view.closed || !reachable, onAnswer: (id) => answerMission(mission, { option: Number(id) }, view.options[Number(id) - 1]!) }}
+            onPick={(id) => setPicked({ key: view.key, id })}
+          />
+          <OwnWords mission={mission} view={view} reachable={reachable} />
+        </>
+      )}
+      {refusals}
     </section>
   );
 }
 
-/** The written answer (B34): one line at the foot of the page, kept when the answer is refused (B35); nothing is sent while the Mac is out of reach (B45). */
-function WrittenAnswer({ mission, reachable }: { mission: PhoneMission; reachable: boolean }) {
+/**
+ * What stands quiet under the choices: `자료 요청` while nothing is linked to look at, once per question and never holding the answer back,
+ * and `직접 답하기`, which opens the written answer (B34). The field stands open from the start where there is no choice to press or where
+ * words are left from before; it is kept when the answer is refused (B35), and nothing is sent while the Mac is out of reach (B45).
+ */
+function OwnWords({ mission, view, reachable }: { mission: PhoneMission; view: AnswerView; reachable: boolean }) {
   const { t } = useInterfaceTranslation();
   const draft = usePhone((s) => s.missionDrafts[mission.id] ?? "");
   const sent = usePhone((s) => answerSentFor(s.missionAnswer, mission.id));
-  const pressed = sent?.pressed ?? null;
-  const view = answerView(mission, mission.device_label, pressed);
+  const [opened, setOpened] = useState(draft !== "");
+  const field = useRef<HTMLInputElement>(null);
+  // While it is written in, the question over it stays in sight.
+  const held = useRef<(() => void) | null>(null);
+  const letGo = () => { held.current?.(); held.current = null; };
+  useEffect(() => letGo, []);
+  const open = opened || view.options.length === 0;
   const blocked = view.closed || !reachable || sent !== null;
   const text = writtenAnswer(draft);
   const left = ANSWER_LIMIT - draft.length;
+  const material = !mission.decision_views?.length && mission.question;
+  const quiet = "min-h-(--size-touch-target) px-md text-micro text-muted-foreground";
   return (
-    <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm">
-      <Composer
-        value={draft}
-        onChange={(value) => setMissionDraft(mission.id, value)}
-        onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
-        placeholder={t("mobile.mission.replyPlaceholder")}
-        ring
-        disabled={view.closed}
-        away={!reachable}
-        sendDisabled={blocked || text.length === 0}
-        input={{ maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}
-        send={{ "data-phone-answer-send": "true" }}
-      />
-      {left <= 100 ? <p className="pt-xs text-body text-muted-foreground" data-phone-answer-left={left}>{t("mission.banner.left", { count: left })}</p> : null}
-    </footer>
+    <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-wrap items-center justify-center empty:hidden">
+        {!material ? null : material.material_asked ? (
+          <p className="flex min-h-(--size-touch-target) items-center gap-xs px-md text-micro text-muted-foreground" data-phone-material="asked">
+            <CheckIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-mission-done" />
+            {t("mission.banner.asked")}
+          </p>
+        ) : (
+          // The phone has no hover, so a screen reader is told why to ask.
+          <Button variant="text" size="inline" className={quiet} aria-description={t("mission.banner.askHint")} disabled={view.closed || view.unreachable || !reachable} data-phone-material="ask" onClick={() => askMissionMaterial(mission)}>
+            {t("mission.banner.ask")}
+          </Button>
+        )}
+        {open ? null : (
+          <Button
+            variant="text" size="inline" className={quiet} disabled={view.closed || !reachable} data-phone-answer-own="true"
+            onClick={() => {
+              // An iPhone opens its keyboard only for a field focused within the press itself.
+              flushSync(() => setOpened(true));
+              field.current?.focus();
+            }}
+          >
+            {t("mobile.mission.own")}
+          </Button>
+        )}
+      </div>
+      <Unfold open={open}>
+        <div className="pt-xs">
+          <Composer
+            value={draft}
+            onChange={(value) => setMissionDraft(mission.id, value)}
+            onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
+            placeholder={t("mobile.mission.replyPlaceholder")}
+            ring
+            disabled={view.closed}
+            away={!reachable}
+            sendDisabled={blocked || text.length === 0}
+            input={{
+              ref: field,
+              onFocus: ({ currentTarget }) => {
+                const scroller = scrollerOf(currentTarget);
+                const bar = currentTarget.closest("main")?.querySelector("header");
+                letGo();
+                if (scroller && bar) held.current = holdField(currentTarget, scroller, bar);
+              },
+              onBlur: letGo,
+              maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true",
+            }}
+            send={{ "data-phone-answer-send": "true" }}
+          />
+          {left <= 100 ? <p className="pt-xs text-body text-muted-foreground" data-phone-answer-left={left}>{t("mission.banner.left", { count: left })}</p> : null}
+        </div>
+      </Unfold>
+    </div>
   );
 }
 

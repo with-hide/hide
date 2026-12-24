@@ -77,6 +77,7 @@ export function AnswerScene({ at }: SceneProps) {
               </div>
             ) : (
               <AskCardView
+                size="phone"
                 ask={ask}
                 disabled={false}
                 waited={t("whatsNewScene.answer.waited")}

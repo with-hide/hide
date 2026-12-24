@@ -623,6 +623,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
   // still shows what was sent.
   return (
     <AskCardView
+      size="phone"
       ask={ask}
       disabled={disabled}
       held={held}

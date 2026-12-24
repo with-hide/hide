@@ -1,4 +1,4 @@
-// A mission node card's bottom line as the desktop's map and the phone draw
+// A mission node card's bottom line as the desktop's map draws
 // it (PRD mission-destination D-52-D-54, D-56, B55-B57, B59): the branch line
 // of a node that changes code and the result line of one that does not, from
 // `branchLine` and `resultLine` (`web/src/missionLine.ts`). The pull

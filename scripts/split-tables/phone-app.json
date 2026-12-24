@@ -121,7 +121,8 @@
         "web/src/mobile/Attachments.tsx",
         "web/src/mobile/uploads.ts",
         "web/src/mobile/QueueGroup.tsx",
-        "web/src/mobile/AskCard.tsx"
+        "web/src/mobile/AskCard.tsx",
+        "web/src/mobile/AskChoices.tsx"
       ],
       "sections": [
         "The reply field",
@@ -138,7 +139,7 @@
         "web/src/mobile/MissionsScreen.tsx",
         "web/src/mobile/MissionDetail.tsx",
         "web/src/mobile/MissionSteps.tsx",
-        "web/src/mobile/PhoneMissionMap.tsx",
+        "web/src/mobile/missionFlow.ts",
         "web/src/mobile/missionModel.ts",
         "web/src/mobile/PrsScreen.tsx",
         "web/src/mobile/PrDetail.tsx",
