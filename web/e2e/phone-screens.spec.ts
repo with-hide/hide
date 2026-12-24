@@ -148,6 +148,7 @@ test("a session's head is two lines, its conversation and terminal cells at the 
   const views = detail.locator("[data-phone-views]");
   const chip = line.locator('[data-phone-detail-mission="mission-one"]');
   await expect(chip).toBeVisible();
+  await atRest(page);
   const [backBox, leadBox, titleBox, lineBox, viewsBox] = await Promise.all([back, detail.locator("[data-phone-head-lead]"), title, line, views].map(async (part) => (await part.boundingBox())!));
   expect(Math.abs(backBox.y + backBox.height / 2 - (titleBox.y + titleBox.height / 2))).toBeLessThan(4);
   expect(Math.abs(lineBox.x - leadBox.x)).toBeLessThan(1);
