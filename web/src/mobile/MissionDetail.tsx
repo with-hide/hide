@@ -2,7 +2,7 @@
 // and its steps as one flow (`MissionSteps`).
 
 import { CheckIcon, CircleAlertIcon, MessageSquareIcon } from "lucide-react";
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { formatElapsed, useAgo, useElapsed } from "../components/elapsed";
 import { GatePlanList } from "../components/mission-gate";
@@ -26,6 +26,7 @@ import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead, SectionHead, Unfold } from "./layout";
 import { ConnectionLine } from "./OfflineText";
 import { phoneCells, phoneSteps, progress } from "./missionModel";
+import { holdField } from "./viewport";
 import { useThreadBot } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, rowOpens, type PhoneDecisionView, type PhoneMission } from "./protocol";
@@ -379,6 +380,10 @@ function OwnWords({ mission, view, reachable }: { mission: PhoneMission; view: A
   const sent = usePhone((s) => answerSentFor(s.missionAnswer, mission.id));
   const [opened, setOpened] = useState(draft !== "");
   const field = useRef<HTMLInputElement>(null);
+  // While it is written in, the question over it stays in sight.
+  const held = useRef<(() => void) | null>(null);
+  const letGo = () => { held.current?.(); held.current = null; };
+  useEffect(() => letGo, []);
   const open = opened || view.options.length === 0;
   const blocked = view.closed || !reachable || sent !== null;
   const text = writtenAnswer(draft);
@@ -423,7 +428,17 @@ function OwnWords({ mission, view, reachable }: { mission: PhoneMission; view: A
             disabled={view.closed}
             away={!reachable}
             sendDisabled={blocked || text.length === 0}
-            input={{ ref: field, maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}
+            input={{
+              ref: field,
+              onFocus: ({ currentTarget }) => {
+                const scroller = scrollerOf(currentTarget);
+                const bar = currentTarget.closest("main")?.querySelector("header");
+                letGo();
+                if (scroller && bar) held.current = holdField(currentTarget, scroller, bar);
+              },
+              onBlur: letGo,
+              maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true",
+            }}
             send={{ "data-phone-answer-send": "true" }}
           />
           {left <= 100 ? <p className="pt-xs text-body text-muted-foreground" data-phone-answer-left={left}>{t("mission.banner.left", { count: left })}</p> : null}

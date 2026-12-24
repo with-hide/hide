@@ -160,7 +160,7 @@ function Step({ mission, node, state, after, row, lanes, toneAt }: { mission: Ph
     node.issues?.length ? `${t("mission.issues")} ${node.issues.map(issueName).join(" ")}` : null, runWords(node, t), stopped ? null : nodeTimeWords(node, times, t)?.text,
     bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${bar.tones.filter((one) => one === "done").length}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
     bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
-    reason, paused?.full,
+    asleep, reason, paused?.full,
     ...footWords({ branch, waits, result }, t),
     gate ? gateWords(gate, gateWaitedLong(gate, minute), t) : null,
     gate?.state === "passed" && gate.via ? `${t(`mission.gate.via.${gate.via}`)}${gate.said ? ` · “${gate.said}”` : ""}` : null,

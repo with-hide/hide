@@ -55,16 +55,19 @@ test.describe("a mission's page", () => {
   // Low enough that the mission's steps are longer than the screen.
   test.use({ viewport: { width: 360, height: 420 }, hasTouch: true, isMobile: true });
 
+  /** Eight steps, six of them side by side. */
+  const step = (key: string, after: string[], over: Record<string, unknown> = {}) => ({ key, title: `Step ${key}`, kind: "change", depends_on: after, status: "working", blocked: null, delivery: "pr", pr: null, pr_state: null, base_pr: null, stage: null, attention: null, landing: null, agent_runtime: "running", worker_agent: "claude", agent: null, escalation: null, ...over });
+  const missions = (over: Record<string, unknown>) => ({ type: "missions", failed: false, items: [{
+    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, stale: false,
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null },
+    nodes: [step("a", []), ...["b", "c", "d", "e", "f", "g"].map((key) => step(key, ["a"])), step("h", ["b", "c", "d", "e", "f", "g"], { status: "planned" })], ...over,
+  }] }) as unknown as Parameters<Awaited<ReturnType<typeof startPhoneRelay>>["tell"]>[0];
+  const QUESTION = { decision: "Sign the build?", question: { key: 2, why: null, options: ["Sign it", "Wait"], recommend: 1, node: "b", asked_at_unix_ms: 1 } };
+
   // A question that comes over the steps is laid out over what is read, and a WebKit holds nothing in place by itself, so only a real
   // scroller shows whether the page does (`useStillUnder`); the head's own place is the browser's too.
   test("scrolls as one from its large title to its last step, and a question that comes while the steps are read moves none and is one press away", async ({ page, relay }) => {
     await pair(page, relay);
-    const step = (key: string, after: string[], over: Record<string, unknown> = {}) => ({ key, title: `Step ${key}`, kind: "change", depends_on: after, status: "working", blocked: null, delivery: "pr", pr: null, pr_state: null, base_pr: null, stage: null, attention: null, landing: null, agent_runtime: "running", worker_agent: "claude", agent: null, escalation: null, ...over });
-    const missions = (over: Record<string, unknown>) => ({ type: "missions", failed: false, items: [{
-      id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, stale: false,
-      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null },
-      nodes: [step("a", []), ...["b", "c", "d", "e", "f", "g"].map((key) => step(key, ["a"])), step("h", ["b", "c", "d", "e", "f", "g"], { status: "planned" })], ...over,
-    }] }) as unknown as Parameters<typeof relay.tell>[0];
     await relay.tell(missions({}));
     await page.locator('[data-phone-tab="missions"]').click();
     await page.locator('[data-phone-mission="mission-one"]').click();
@@ -72,7 +75,7 @@ test.describe("a mission's page", () => {
     const scroller = page.locator('[data-phone-page="top"] > [data-phone-scroller]');
     const small = page.locator("[data-phone-head-small]");
     await expect(small).toHaveAttribute("data-phone-head-small", "false");
-    const asked = missions({ decision: "Sign the build?", question: { key: 2, why: null, options: ["Sign it", "Wait"], recommend: 1, node: "b", asked_at_unix_ms: 1 } });
+    const asked = missions(QUESTION);
     // The first step half under the bar is read too: a card that comes over it and goes moves none.
     const second = page.locator('[data-phone-step="b"]');
     await scroller.evaluate((element) => { element.scrollTop += element.querySelector("[data-phone-mission-steps]")!.getBoundingClientRect().top - element.querySelector("header")!.getBoundingClientRect().bottom + 10; });
@@ -103,6 +106,35 @@ test.describe("a mission's page", () => {
     await asks.tap();
     await expect(page.locator("[data-phone-question]")).toBeInViewport();
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+  });
+
+  // An Android's browser scrolls a field it made room for up to the page's top, under the bar and past the question it answers. No
+  // headless browser has that keyboard, so the test makes both moves in its place: the page made shorter, and the scroll.
+  test("the field of a written answer stands whole over the keyboard with the question in sight, until a finger scrolls the page", async ({ page, relay }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await pair(page, relay);
+    await relay.tell(missions(QUESTION));
+    await page.locator('[data-phone-tab="missions"]').click();
+    await page.locator('[data-phone-mission="mission-one"]').click();
+    await atRest(page);
+    await page.locator("[data-phone-answer-own]").tap();
+    const field = page.locator("[data-phone-answer-input]");
+    await expect(field).toBeFocused();
+    await page.setViewportSize({ width: 360, height: 420 });
+    const scroller = page.locator('[data-phone-page="top"] > [data-phone-scroller]');
+    const under = () => scroller.evaluate((element) => { element.scrollTop += element.querySelector("[data-phone-answer-input]")!.getBoundingClientRect().top; return element.scrollTop; });
+    /** The field between the bar and the page's foot, and the question over it. */
+    const seen = () => expect.poll(() => scroller.evaluate((element) => {
+      const at = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
+      return at("[data-phone-answer-input]").bottom <= innerHeight && at("[data-phone-question]").bottom > at("header").bottom;
+    }));
+    await under();
+    await seen().toBe(true);
+    // The page is the person's again from the first touch.
+    await scroller.dispatchEvent("touchstart");
+    const left = await under();
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(left);
+    await seen().toBe(false);
   });
 });
 

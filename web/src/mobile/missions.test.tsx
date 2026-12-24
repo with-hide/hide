@@ -389,6 +389,7 @@ it("counts a step's time only while its worker works: a stopped or sleeping step
     node("asleep", "working", { worked_at_unix_ms: forty, work: { state: "asleep" } }),
     node("owed", "working", { worked_at_unix_ms: forty, attention: { reason: "worker_ended", pr: null, to: "operator", since_unix_ms: now } }),
     node("merge", "done", { pr: 37, pr_state: "mergeable", merge: { by: "operator", state: "due", why: "DB review", prs: [37] }, landing: { state: "left", action: "merge" } }),
+    node("both", "working", { work: { state: "asleep" }, attention: { reason: "worker_ended", pr: null, to: "operator", since_unix_ms: now } }),
   ] });
   const { container, click, unmount } = await connect([page]);
   try {
@@ -406,6 +407,9 @@ it("counts a step's time only while its worker works: a stopped or sleeping step
     // A merge that is the operator's now is the row's turn too.
     expect(turn("merge")).toBe("true");
     expect(["stopped", "asleep", "owed", "merge"].map((key) => stepOf(container, key).dot)).toEqual(["stopped", "waiting", "turn", "turn"]);
+    // Its line says the operator's turn; that its worker sleeps is in its name.
+    expect(stepOf(container, "both")).toMatchObject({ dot: "turn", line: "Worker ended with work left · Needs you" });
+    expect(stepOf(container, "both").name).toContain("Worker asleep");
   } finally {
     await unmount();
   }
