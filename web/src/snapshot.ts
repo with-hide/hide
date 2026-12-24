@@ -179,6 +179,7 @@ export function sameDetailItem(a: DetailItem | null | undefined, b: DetailItem):
 const ATTENTION_REASONS: Record<MissionAttentionReason, true> = {
   merged_unproven: true, worker_ended: true, pr_closed: true, unplanned_pr: true, conductor_failed: true, wake_refused: true, close_refused: true, human_gate: true,
   not_started: true, warning_stood: true, wait_stood: true, ci_failed: true, mission_cancelled: true, node_dropped: true, wait_expired: true,
+  work_unlinked: true, work_unread: true,
 };
 export const MISSION_ATTENTION_REASONS = Object.keys(ATTENTION_REASONS) as readonly MissionAttentionReason[];
 

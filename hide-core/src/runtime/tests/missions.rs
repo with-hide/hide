@@ -8856,7 +8856,7 @@ fn a_line_recorded_on_work_no_pull_request_of_the_node_holds_does_not_finish_it(
     assert_eq!(mission_status(&runtime), MissionStatus::Running);
     assert_eq!(
         fix.attention.map(|attention| attention.reason),
-        Some(AttentionReason::MergedUnproven)
+        Some(AttentionReason::WorkUnlinked)
     );
     // What the worker does next leads an answer its shell may cut.
     assert!(answer.to_string().starts_with(r#"{"not_counted":"#));
@@ -8957,7 +8957,12 @@ fn a_line_recorded_from_a_folder_hide_cannot_read_does_not_finish_the_node() {
     let (answer, _) =
         command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
     read_pulls(&mut runtime, merged_three());
-    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Working);
+    let fix = node_view(&runtime, "fix");
+    assert_eq!(fix.status, NodeStatus::Working);
+    assert_eq!(
+        fix.attention.map(|attention| attention.reason),
+        Some(crate::missions::AttentionReason::WorkUnread)
+    );
     assert_eq!(answer["not_counted"]["line"], "c1");
     assert!(answer["not_counted"]["commit"].is_null());
     let letters = raised_letters(&runtime);
@@ -9001,7 +9006,7 @@ fn a_ready_node_the_operator_merges_is_raised_for_a_line_recorded_on_other_work(
     assert_eq!(fix.status, NodeStatus::Working);
     assert_eq!(
         fix.attention.map(|attention| attention.reason),
-        Some(AttentionReason::MergedUnproven)
+        Some(AttentionReason::WorkUnlinked)
     );
     let letters = raised_letters(&runtime);
     assert!(
@@ -17497,6 +17502,9 @@ fn expected_for(reason: crate::missions::AttentionReason) -> Expected {
         AttentionReason::MissionCancelled => conductors_raise(),
         AttentionReason::NodeDropped => conductors_raise(),
         AttentionReason::WaitExpired => conductors_raise(),
+        // Lines recorded on other work (with-hide/hide#4467).
+        AttentionReason::WorkUnlinked => conductors_raise(),
+        AttentionReason::WorkUnread => conductors_raise(),
         // A planned gate is the operator's own card (PRD mission-human-gate).
         AttentionReason::HumanGate => operators_raise(),
         // Only on a record from before schema 3.

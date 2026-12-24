@@ -372,19 +372,12 @@ fn node_acts(
     // Lines recorded on work none of the node's pull requests brought to its
     // base prove nothing of what merged (with-hide/hide#4467): the node waits
     // for the pull request that carries it, which `attach_pr` clears them on.
-    // Its raise names who recorded them, so it is a cause of its own: the
-    // Conductor is told once although a line left open at the merge was
-    // raised before, and for a pull request that waits on the operator too.
-    let apart = apart_recorder(node);
-    if fact.unmet.is_empty() && apart.is_some() {
-        raise(
-            acts,
-            node,
-            at,
-            AttentionReason::MergedUnproven,
-            node.current_pr(),
-            apart,
-        );
+    // That is a cause of its own beside a line left open at the merge, and
+    // for a pull request that waits on the operator too.
+    if fact.unmet.is_empty()
+        && let Some(reason) = node.apart_reason()
+    {
+        raise(acts, node, at, reason, node.current_pr(), None);
     } else if fact.unmet.is_empty() {
         // A node a person took back to work stays there until it holds
         // another pull request.
@@ -541,8 +534,8 @@ fn still_holds(
         // A follow-up pull request the node holds open answers the merge:
         // the line it left is being worked, and that pull request's own
         // merge is judged on its own.
-        AttentionReason::MergedUnproven if attention.agent.is_some() => {
-            node.apart().next().is_some()
+        AttentionReason::WorkUnlinked | AttentionReason::WorkUnread => {
+            node.apart_reason() == Some(attention.reason)
         }
         AttentionReason::MergedUnproven => {
             !fact.unmet.is_empty()
@@ -673,18 +666,6 @@ fn left(node: Node<'_>, reason: AttentionReason, pr: Option<u32>) -> bool {
             .attention
             .as_ref()
             .is_none_or(|attention| attention.cause() != cause)
-}
-
-/// The registration that recorded a line of the node on other work
-/// (`NodeState::apart`); none when no line was.
-fn apart_recorder(node: Node<'_>) -> Option<String> {
-    let work = node.apart().next()?;
-    let recorded = node
-        .criteria
-        .iter()
-        .find(|line| line.key == work.line)
-        .and_then(|line| line.by.as_ref()?.agent_id.clone());
-    Some(recorded.unwrap_or_default())
 }
 
 /// Whether a node of `node`'s repository holds pull request `number` of

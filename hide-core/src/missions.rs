@@ -514,6 +514,13 @@ pub enum AttentionReason {
     NodeDropped,
     /// A waiting node passed its deadline (D-07).
     WaitExpired,
+    /// Every line passes, but one was recorded on work that is in none of
+    /// the node's pull requests (`NodeState::apart`): the new work's pull
+    /// request is not on the node.
+    WorkUnlinked,
+    /// Every line passes, but Hide could not read which work one was
+    /// recorded on (`NodeState::apart`).
+    WorkUnread,
 }
 
 impl AttentionReason {
@@ -542,7 +549,9 @@ impl AttentionReason {
     pub fn choices(self, conductor: bool) -> Vec<OperatorAction> {
         use OperatorAction::{Attach, Done, Drop, Leave, Resume};
         let own: &[OperatorAction] = match self {
-            Self::MergedUnproven | Self::CloseRefused => &[Done],
+            Self::MergedUnproven | Self::CloseRefused | Self::WorkUnlinked | Self::WorkUnread => {
+                &[Done]
+            }
             Self::WorkerEnded
             | Self::PrClosed
             | Self::WakeRefused
@@ -593,6 +602,8 @@ impl AttentionReason {
             Self::MissionCancelled => "mission_cancelled",
             Self::NodeDropped => "node_dropped",
             Self::WaitExpired => "wait_expired",
+            Self::WorkUnlinked => "work_unlinked",
+            Self::WorkUnread => "work_unread",
         }
     }
 }
@@ -612,9 +623,7 @@ pub struct Attention {
     /// mission-multi-repo D-7, D-14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
-    /// The worker registration it is about: one that ended, or the one that
-    /// recorded the node's lines on other work (`NodeState::apart`), which
-    /// makes that a cause of its own beside a line left open at the merge.
+    /// The worker registration it is about, for a worker that ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The mission's count of raises, which names this one in its letters.
@@ -1942,6 +1951,18 @@ impl NodeState {
                         && line.state == crate::mission_criteria::CriterionState::Pass
                 })
         })
+    }
+
+    /// Why Hide raises the node for `apart`: a commit known to be in none of
+    /// its pull requests, else one it could not read; none without either.
+    pub(crate) fn apart_reason(&self) -> Option<AttentionReason> {
+        let unlinked = self.apart().any(|work| work.commit.is_some());
+        let unread = self.apart().next().is_some();
+        match (unlinked, unread) {
+            (true, _) => Some(AttentionReason::WorkUnlinked),
+            (false, true) => Some(AttentionReason::WorkUnread),
+            (false, false) => None,
+        }
     }
 
     /// Makes `number` the node's current pull request, keeping the others.

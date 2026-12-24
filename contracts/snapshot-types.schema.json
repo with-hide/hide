@@ -22157,6 +22157,16 @@
           "type": "string",
           "const": "wait_expired",
           "description": "A waiting node passed its deadline (D-07)."
+        },
+        {
+          "type": "string",
+          "const": "work_unlinked",
+          "description": "Every line passes, but one was recorded on work that is in none of\nthe node's pull requests (`NodeState::apart`): the new work's pull\nrequest is not on the node."
+        },
+        {
+          "type": "string",
+          "const": "work_unread",
+          "description": "Every line passes, but Hide could not read which work one was\nrecorded on (`NodeState::apart`)."
         }
       ],
       "description": "Why a node waits on someone to look (PRD mission-node-simple D-04): the\none `!` its card carries, and the line its hover and the operator's\nitem say."

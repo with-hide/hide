@@ -1725,7 +1725,15 @@ pub(super) fn wake_words(mission: &Mission, wake: &PendingWake, units: &UnitFor<
                 .and_then(super::mission_gates::start_fix_owed)
                 .filter(|_| wake.reason == Some(crate::missions::AttentionReason::NotStarted));
             let apart = node
-                .filter(|_| wake.reason == Some(crate::missions::AttentionReason::MergedUnproven))
+                .filter(|_| {
+                    matches!(
+                        wake.reason,
+                        Some(
+                            crate::missions::AttentionReason::WorkUnlinked
+                                | crate::missions::AttentionReason::WorkUnread
+                        )
+                    )
+                })
                 .and_then(|node| apart_words(node, &pr));
             let (what, act) = match (owed, apart) {
                 (Some(line), _) => fix_owed_words(line),
@@ -1924,9 +1932,9 @@ fn fix_owed_words(line: &str) -> (String, String) {
     )
 }
 
-/// What a merge raised for lines recorded on other work tells the Conductor
-/// (`NodeState::apart`), worded as `attention_words` words a raise; none
-/// when every line was recorded on the node's own.
+/// What a raise for lines recorded on other work tells the Conductor, each
+/// line with its commit (`NodeState::apart`), worded as `attention_words`
+/// words a raise; none once no line is, which that words.
 fn apart_words(node: Node<'_>, pr: &str) -> Option<(String, String)> {
     let lines: Vec<String> = node
         .apart()
@@ -2032,6 +2040,10 @@ fn attention_words(
         Some(Reason::WaitExpired) => raise(
             "its wait passed its deadline".to_owned(),
             "replan the node with a later \"for\", wait on something else, drop it, or ask the operator",
+        ),
+        Some(Reason::WorkUnlinked | Reason::WorkUnread) => raise(
+            "its lines were recorded on work Hide did not find in its pull requests".to_owned(),
+            "attach the pull request that carries it with `hide mission node --pr`, or set the node done yourself",
         ),
         Some(Reason::ConductorFailed) | None => raise(
             "the operator is asked to look".to_owned(),
