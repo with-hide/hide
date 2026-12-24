@@ -641,6 +641,8 @@ describe("a finished mission's results and the map's summary (PRD mission-tool B
     expect(conductorState(mission("m"), row("going"))).toBe("working");
     expect(conductorState(mission("m"), row("asleep"))).toBe("asleep");
     expect(conductorState(mission("m"), row("quiet"))).toBe("resting");
+    // A Codex Conductor that asked beside its work wears the question's mark and still works.
+    expect(conductorState(mission("m"), { mark: "turn", activity: "working" } as AgentRow)).toBe("working");
     expect(conductorState(mission("m"), null)).toBe("unknown");
     // A closed mission is never taken over; with no row there is nothing to bring forward.
     expect(conductorState(mission("m", { status: "done", conductor: gone }), row("asleep"))).toBe("asleep");
