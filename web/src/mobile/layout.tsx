@@ -1,6 +1,6 @@
 // The phone's shared layout parts (docs/DESIGN_GUIDE.md, The phone): a list
 // screen's head, a list section's head, a page's one-line head, the two-line row of a list that is no session's,
-// the state strip under a page's head, the line at the foot of a
+// the line at the foot of a
 // conversation that says what the agent does now, and the field a reply is
 // written in. Each screen composes these; none draws its own copy.
 
@@ -134,21 +134,6 @@ export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; 
       {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)}>{line}</span> : null}
       {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)} data-phone-row-foot="">{foot}</span> : null}
     </span>
-  );
-}
-
-/**
- * The state of what a page is about, under its head (Doop 02, 09, 10): what leads it (`lead`, an agent's children chip), the
- * state's word in its colour (`tone`), one line of what it does now, and how long ago it changed at the right.
- */
-export function StatusStrip({ lead, word, tone, line, since }: { lead?: ReactNode; word: string; tone: string; line: string | null; since: number | null | undefined }) {
-  return (
-    <div className="flex min-h-(--size-touch-target) shrink-0 items-center gap-sm border-b border-border bg-background px-lg text-body" data-phone-status-strip={word}>
-      {lead}
-      <span className={cn("shrink-0 font-medium", tone)}>{word}</span>
-      <span className="min-w-0 flex-1 truncate text-foreground" data-phone-status-line="true">{line}</span>
-      <Elapsed since={since} className="shrink-0 font-mono text-muted-foreground" />
-    </div>
   );
 }
 

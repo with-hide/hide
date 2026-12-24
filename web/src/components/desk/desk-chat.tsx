@@ -51,7 +51,7 @@ import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/missi
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { pickedWords } from "../../ask/ask";
-import { JOINED_ROOM, MESSAGE_COLUMN, MINE_WIDTH, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
+import { JOINED_ROOM, MESSAGE_COLUMN, MINE_BUBBLE, MINE_WIDTH, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
 import { useSentPictures, type PictureReads } from "../../sentPictures";
@@ -62,7 +62,7 @@ import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
-import { askedParts, BotAskOver, CardWaits, DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
+import { askedParts, BotAskOver, CardWaits, DeskBotAskCard, questionFolded, type DeskBotAsk, type QuestionFold } from "./bot-ask-card";
 import { BotWordNames, DropLine, GuestLine, TalkBackLine, useTalkBots, type ChatTalk } from "./bot-talk";
 import { cardWaitsFor, cardWords, lostWords, refusedWords, type DeviceRow } from "../../deviceBots";
 import { BotMention, botMentionParts } from "./bot-mention";
@@ -327,9 +327,6 @@ export function SentFileList({ files: sent, device, reads, small, size, more, me
 }
 
 /** The operator's message in the small ask window (Doop 리디자인 ②, AskMine): a quiet bubble whose corner points at who said it. */
-/** The operator's bubble in a bot's conversation (Doop 16, `MineBubble`): the card's fill, the round corners, the words' own size. */
-const MINE_BUBBLE = "rounded-xl bg-card px-[calc(var(--spacing-md)+var(--spacing-xxs))] py-[calc(var(--spacing-sm)+var(--size-hairline))]";
-
 const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog rounded-br-xs bg-secondary px-[calc(var(--spacing-md)-var(--size-hairline))] py-[calc(var(--spacing-sm)-var(--size-hairline))] text-body leading-[calc(19/13)]";
 
 /**
@@ -938,6 +935,8 @@ export type DeskChatActions = DeskJobCardActions & {
   questionFold?: QuestionFold;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
   onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
+  /** The phone's `직접 답하기` on a question card: the box answers it with its next message; the desktop's card has a field of its own. */
+  onAskWrite?: (card: DeskBotAsk) => void;
   /** Absent where a notice's answer is the desktop's (the phone): the notice says what happened and offers nothing. */
   onNoticeAction?: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
@@ -1726,7 +1725,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         if (asked.has(item.id) && !item.answer && !item.replaced && !questionFolded(item, actions.questionFold)) {
           return <div className={cn("py-xs", alone && "px-lg")}><BotAskOver question={item.lost ? lostWords(placeOf(item.bot), t, i18n.language).question : item.screen === undefined ? item.question : askedParts(item.question).line} size={size === "phone" ? "touch" : "compact"} /></div>;
         }
-        const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        const card = <DeskBotAskCard item={item} place={placeOf(item.bot)} waits={waitsOf(item.bot)} fold={item.lost ? undefined : actions.questionFold} who={askedBy(item) || bot?.name || posts?.bot || undefined} talkOut={talk?.out && item.id === lastAsk ? { used: talk.out.used, onMore: talk.out.more } : null} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} onWrite={actions.onAskWrite ? () => actions.onAskWrite!(item) : undefined} size={size === "phone" ? "touch" : "compact"} />;
         return alone ? <div className="px-lg py-sm">{card}</div> : card;
       }
       case "job":

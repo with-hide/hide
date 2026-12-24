@@ -30,7 +30,7 @@ import type { TrayViews } from "./output-shelf";
 import type { AgentRow } from "../../snapshot";
 import { runningWork, workPlace, type RunningChild, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
-import { MESSAGE_COLUMN, MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
+import { MESSAGE_COLUMN, MessageAside, MINE_BUBBLE, MINE_WIDTH, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
 import { splitSessionAnswer } from "../../deskQuote";
 import { PostTools, QuoteBlock, type PostAction } from "./post-menu";
@@ -45,6 +45,7 @@ import { HideNotices } from "../conversation/hide-notice";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
+import { LatestButton } from "../conversation/latest-button";
 import { BackgroundEndLine, LiveToolLine, ThreadImage } from "../conversation/tool-lines";
 import { RunTrail, TrailLine } from "../conversation/run-list";
 import { AT_END, useDrawnRows, useSelectedRows, type RowSpan } from "../conversation/drawn-rows";
@@ -177,11 +178,11 @@ function AgentWords({ line, words, lit, wash = null, live, rail, now = false, ba
 const NO_MENTIONS: readonly DeskMention[] = [];
 
 /**
- * The words the session was given in their message at the left, as every message stands (`ThreadMessage`; D-75), the
- * words then the files and pictures they sent; whose message it is, the operator's or the bot's that handed the task,
+ * The words the session was given in their message at the left, as every message stands (`ThreadMessage`; D-75), or on the
+ * phone in a bubble at the right (`mine`), the words then the files and pictures they sent; whose message it is, the operator's or the bot's that handed the task,
  * is its writer's (`rowWriter`). `found` lights a find's term in them.
  */
-function UserLine({ line, found = null, device, pressOf, size }: { line: Extract<ThreadLine, { kind: "user" }>; found?: string | null; device: string | null; pressOf?: MentionPress; size: RailSize }) {
+function UserLine({ line, mine, found = null, device, pressOf, size }: { line: Extract<ThreadLine, { kind: "user" }>; /** The operator's own words, not the task a bot handed: on the phone a bubble at the right. */ mine: boolean; found?: string | null; device: string | null; pressOf?: MentionPress; size: RailSize }) {
   const { t } = useInterfaceTranslation();
   // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41); a picture
   // this window holds no thumbnail of is read back from the pane's machine.
@@ -200,10 +201,10 @@ function UserLine({ line, found = null, device, pressOf, size }: { line: Extract
   const openPicture = useOpenPicture();
   const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
   return (
-    <div className={cn(MESSAGE_COLUMN, "gap-xxs")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
+    <div className={cn(MESSAGE_COLUMN, size === "phone" && mine ? cn(MINE_WIDTH, "items-end gap-xs") : "gap-xxs")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {answers ? <QuoteBlock quote={answers} /> : null}
       {shown ? (
-        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground"><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
+        <p data-desk-thread-words="true" className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", size === "phone" && mine && MINE_BUBBLE)}><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
       ) : null}
       <SentAttachments files={files} size={size === "phone" ? "phone" : undefined} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
@@ -226,7 +227,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
   const reach = size === "phone" ? PHONE_REACH : undefined;
   switch (row.kind) {
     case "user":
-      return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} size={size} />;
+      return <UserLine line={row.line} mine={writer?.sender.kind === "me"} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} size={size} />;
     case "letter": {
       const peer = row.letter.peer;
       const canOpen = peer?.pane_id || row.letter.direction === "received";
@@ -840,6 +841,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
                       // A message's `글 복사` lights on a pointer's rest, which a phone has not: there its words are selected and copied.
                       tools={copy && size === "desktop" ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
                       size={phoneForm}
+                      // The phone's conversations are one chat: my words stand at the right in a bubble, as in a bot's.
+                      mine={size === "phone" && writer.sender.kind === "me"}
                       data-desk-message={writer.sender.kind}
                     >
                       {body}
@@ -867,7 +870,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
           </div>
         )}
       </div>
-      {onLatest ? (
+      {size === "phone" ? <LatestButton box={box} beyond={onLatest !== undefined} onLeave={scroller.release} onLatest={() => { scroller.toEnd(); onLatest?.(); }} /> : onLatest ? (
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-center pb-xs">
           <Button variant="outline" size="sm" className="rounded-full shadow-overlay" onClick={() => { scroller.toEnd(); onLatest(); }} data-thread-latest="true">
             <ArrowDownIcon aria-hidden="true" />

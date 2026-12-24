@@ -18,7 +18,9 @@ import { ChangesBody, Counts } from "./LookChanges";
 import { lookPlace, type LookPlace } from "./lookPages";
 import { OfflineText } from "./OfflineText";
 import { useKeptTop } from "./keptTop";
+import { ViewsChipFace } from "../components/desk/output-shelf";
 import { PageHead } from "./layout";
+import { PhoneChip } from "./parts";
 import { renderMarkdown } from "./markdown";
 import { deviceNameOf, splitLooks, type LookKind, type LookRow } from "./protocol";
 import { outOfReach, quietRetry, usePhone, type LookCopy, type Looks, type Viewing } from "./store";
@@ -158,6 +160,19 @@ function CopyLine({ copy, renewing }: { copy: LookCopy; renewing: boolean }) {
         {elapsed ? <span>{t("mobile.look.received", { elapsed })}</span> : null}
       </p>
     </div>
+  );
+}
+
+/** `뷰 N` on a head's second line, an agent's and a bot's thread's: the desktop's face in the phone's chip, opening the 볼 것 list; `on` while that list stands under this very head. */
+export function LooksChip({ count, unseen, on, onPress, ...data }: { count: number; unseen: boolean; on?: boolean; onPress: () => void } & Record<`data-${string}`, string | number | undefined>) {
+  const { t } = useInterfaceTranslation();
+  const name = t("desk.views.chip", { count });
+  return (
+    <Button variant="ghost" className="-my-sm h-auto min-h-(--size-touch-target) shrink-0 px-none py-none font-normal hover:bg-transparent" aria-label={unseen ? `${name}, ${t("desk.outputs.unseen")}` : name} aria-pressed={on} onClick={onPress} {...data}>
+      <PhoneChip className={on ? "bg-selected text-foreground" : "text-subtle-foreground"}>
+        <ViewsChipFace count={count} unseen={unseen} icon="size-(--size-icon) shrink-0" />
+      </PhoneChip>
+    </Button>
   );
 }
 

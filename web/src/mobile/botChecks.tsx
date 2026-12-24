@@ -2,7 +2,7 @@
 // (`PhoneBot.checks`), its presses the phone's. A computer before that list sends none, and the phone makes one of what its
 // automations carry, which is what the conversation's foot showed for them (`checksOfOlder`).
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { answeredIn } from "../answeredHere";
 import { checkQuote, checkThread, checkWords, type Check } from "../checks";
 import { AnsweredHereMessages } from "../components/desk/answered-here";
@@ -13,7 +13,6 @@ import type { DeskAgent } from "../snapshot";
 import { botRefusalText, focusBotBox } from "./BotBox";
 import { answerBot, boxKey, continueFromPhone, foldAsks, retryFromPhone, talkMoreFromPhone } from "./botThreads";
 import { pressAutomation } from "./connection";
-import { keptFold } from "./keptFold";
 import type { PhoneAutomation, PhoneBot } from "./protocol";
 import { openMission, openThread, patch, setBotDraft, usePhone } from "./store";
 
@@ -42,22 +41,14 @@ export function checksOfOlder(automations: readonly PhoneAutomation[], bot: stri
   return [...checks.values()].sort((a, b) => a.since_unix_ms - b.since_unix_ms);
 }
 
-/** Whether each bot's part is folded, kept on this phone. */
-const folds = new Map<string, ReturnType<typeof keptFold>>();
-function foldOf(key: string): ReturnType<typeof keptFold> {
-  const held = folds.get(key) ?? keptFold(key);
-  folds.set(key, held);
-  return held;
-}
-
-/** Bot `bot`'s part, the answers written over it that went to another thread, and its conversation's own question cards standing in it. */
+/** Bot `bot`'s part, one line until it is pressed each time its conversation opens, the answers written over it that went to another thread, and its conversation's own question cards standing in it. */
 export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tray: ReactNode; answered: ReactNode; own: ReadonlySet<number> } {
   const { t, i18n } = useInterfaceTranslation();
   const automations = usePhone((s) => s.automations) ?? NO_AUTOMATIONS;
   const checks = useMemo(() => bot.checks ?? checksOfOlder(automations, bot.id), [bot.checks, automations, bot.id]);
-  const host = usePhone((s) => s.room);
-  const { useFold, toggle } = foldOf(`hide.phone.checks.${host ?? ""}.${bot.id}`);
-  const open = useFold((s) => s.open);
+  const [open, setOpen] = useState(false);
+  // Nothing left to check folds it, so what waits next is one line again.
+  if (open && checks.length === 0) setOpen(false);
   const key = boxKey({ kind: "talk", bot: bot.id });
   const answering = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
   const askFolds = usePhone((s) => s.askFolds);
@@ -106,6 +97,6 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
       foldAsks(ids, status);
     } : undefined,
   };
-  const tray = useChecksTray({ checks, more: bot.checks_more, conversation, folded: !open, onToggle: toggle, answering, agents, presses, size: "phone" });
+  const tray = useChecksTray({ checks, more: bot.checks_more, conversation, folded: !open, onToggle: () => setOpen(!open), answering, agents, presses, size: "phone" });
   return { tray, own, answered: answered.length > 0 ? <div className="flex min-w-0 flex-col gap-sm px-lg pt-md pb-sm"><AnsweredHereMessages answered={answered} onThread={(thread) => openThread(bot.id, thread)} /></div> : null };
 }

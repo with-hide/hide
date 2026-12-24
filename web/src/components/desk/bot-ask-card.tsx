@@ -6,7 +6,7 @@
 // next question, the card folds to one dim line.
 
 import { CornerDownLeftIcon, MessageCircleQuestionIcon, RotateCwIcon, XIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DeskSessionRef } from "../../desk";
 import { DESK_ANSWER_MAX } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -24,6 +24,7 @@ import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { deviceLine, lostWords } from "../../deviceBots";
 import { SessionChip } from "./session-chip";
+import { AskedAgo } from "./thread-asks";
 import { ClockWords, ThreadClock } from "./thread-clock";
 
 export type DeskBotAsk = Extract<DeskItem, { kind: "ask" }>;
@@ -107,6 +108,43 @@ export function AskedWords({ note, words }: { note: string; words: string }) {
   );
 }
 
+/** The phone's presses, a finger's height whatever the words. */
+export const TOUCH = "min-h-(--size-touch-target)";
+
+/**
+ * What a question that waits says, the one look of `확인할 것`'s open question and of a thread's card on the phone: whose it is
+ * (`name`), when it was asked and its `×` on one line, then the question, what of it could not be shown and the words that go with it.
+ */
+export function AskSaid({ name, at, away, question, note, words, ...said }: { name: ReactNode; at: number; away: ReactNode; question: string; note: string; words: string } & Record<`data-${string}`, string>) {
+  return (
+    <>
+      <div className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
+        {name}
+        <span className="flex-1" />
+        <AskedAgo at={at} />
+        {away}
+      </div>
+      <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead text-foreground" {...said}>{question}</p>
+      {note || words ? <AskedWords note={note} words={words} /> : null}
+    </>
+  );
+}
+
+/** One press of such a question, its words cut to the row; the first is the warning fill. */
+export function AskAct({ label, first = false, touch, disabled, onPress, ...data }: { label: string; first?: boolean; touch: boolean; disabled: boolean; onPress: () => void } & Record<`data-${string}`, string | number>) {
+  return <Button variant={first ? "ask" : "secondary"} size="sm" className={cn("max-w-full", touch && TOUCH)} disabled={disabled} onClick={onPress} {...data}><span className="min-w-0 truncate">{label}</span></Button>;
+}
+
+/** `×` at the end of a question: put away with no answer. */
+export function DismissAsk({ phone, disabled = false, onAway, ...data }: { phone: boolean; disabled?: boolean; onAway: () => void } & Record<`data-${string}`, string>) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Hint label={t("desk.checks.dismiss")}>
+      <Button variant="row-action" size="icon-xs" className={cn("shrink-0", phone && "-my-sm -mr-md size-(--size-touch-target)")} aria-label={t("desk.checks.dismiss")} disabled={disabled} onClick={onAway} {...data}><XIcon aria-hidden="true" /></Button>
+    </Hint>
+  );
+}
+
 /**
  * The core's folds of a thread's question cards (`desk_ask_fold`, the tray's `×` too), so a card folded here stays folded
  * in every window, on the phone and after a restart: `folded` the page's folded cards (`folded_asks`), `foldable` the
@@ -147,7 +185,7 @@ export function CardWaits({ device }: { device: string }) {
   return <p className="min-w-0 break-keep text-caption text-subtle-foreground" data-desk-card-waits={device}>{deviceLine("card", device, t, i18n.language)}</p>;
 }
 
-export function DeskBotAskCard({ item, fold, who, place = null, waits = null, talkOut = null, onAnswer, onSession, defaultOwn, size = "compact" }: {
+export function DeskBotAskCard({ item, fold, who, place = null, waits = null, talkOut = null, onAnswer, onSession, onWrite, defaultOwn, size = "compact" }: {
   item: DeskBotAsk;
   /**
    * The bot of another device that asks, or whose work Hide asks about (`item.lost`): that question says what happened to
@@ -169,8 +207,10 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
   onAnswer: (text: string, way: AskWay) => Promise<boolean>;
   /** Opens the session the question is about beside the thread; absent where the screen opens no session (the phone, B40). */
   onSession?: (paneId: string) => void;
-  /** `touch` on the phone: every press a finger's height, as its fold is. */
+  /** `touch` on the phone: the look and words of `확인할 것`'s open question (`AskSaid`), every press a finger's height. */
   size?: "compact" | "touch";
+  /** The phone's `직접 답하기`: the box under the conversation answers the question, as it does from `확인할 것`. */
+  onWrite?: () => void;
   /** Opens with `직접 답하기`'s field already holding these words, for the gallery. */
   defaultOwn?: string;
 }) {
@@ -191,11 +231,10 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
   const offersOwn = item.screen === undefined && !lost;
   const still = sending || waits !== null;
   const go = onSession && item.session?.pane_id ? () => onSession(item.session!.pane_id) : undefined;
-  const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const title = lost ? lost.head : who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
   if (fold && questionFolded(item, fold)) {
     return (
-      <Button variant="text" size="inline" className={cn("max-w-full self-start text-body", touch)} aria-expanded={false} data-desk-item="ask" data-desk-ask-card="folded" data-desk-ask-reopen="true" onClick={() => fold.set(item.id, true)}>
+      <Button variant="text" size="inline" className={cn("max-w-full self-start text-body", size === "touch" && TOUCH)} aria-expanded={false} data-desk-item="ask" data-desk-ask-card="folded" data-desk-ask-reopen="true" onClick={() => fold.set(item.id, true)}>
         <span className="min-w-0 truncate text-warning">{title}</span> · {t("desk.botAsk.reopen")}
       </Button>
     );
@@ -221,8 +260,34 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
       if (!taken) setSending(false);
     });
   };
+  const canFold = offersOwn && fold?.foldable.includes(item.id) ? fold : null;
+  if (size === "touch") {
+    return (
+      <section className={cn(BOT_ASK_FRAME, "mt-xs gap-xs rounded-lg bg-warning/10 px-md py-sm")} aria-label={title} data-desk-item="ask" data-desk-ask-card="waiting">
+        <div className={cn("flex min-w-0 flex-col gap-xs", waits !== null && "opacity-(--opacity-dimmed)")}>
+          <AskSaid
+            name={<>
+              <span className="min-w-0 truncate" data-desk-ask-lost={lost ? String(lost.at) : undefined}>{title}</span>
+              {session ? <span className="min-w-0 truncate" data-desk-ask-session="true"><SessionChip session={session} status /></span> : null}
+            </>}
+            at={lost?.at ?? item.at_ms}
+            away={canFold ? <DismissAsk phone disabled={sending} onAway={() => canFold.set(item.id, false)} data-desk-ask-collapse="true" /> : null}
+            question={asked.line} note={asked.note} words={asked.words} data-desk-ask-question="true"
+          />
+          {talkOut ? <p className="break-keep text-caption text-warning" data-desk-ask-talk-out={talkOut.used}>{t("botTalk.ask.why", { count: talkOut.used })}</p> : null}
+          <div className="flex min-w-0 flex-wrap items-center gap-sm pt-xxs">
+            {item.choices.map((choice, at) => <AskAct key={at} label={lost ? t(at === 0 ? "deviceBot.lost.go" : "deviceBot.lost.stop") : choice} first={at === 0} touch disabled={still} onPress={() => answer(choice, "choice")} data-desk-ask-choice={at} />)}
+            {more ? <AskAct label={t("botTalk.ask.more")} touch disabled={still} onPress={more} data-desk-ask-more="true" /> : null}
+            {offersOwn && onWrite ? <AskAct label={t("desk.botAsk.own")} touch disabled={still} onPress={onWrite} data-desk-ask-write="true" /> : null}
+          </div>
+          {moreRefused ? <p role="alert" className="text-caption text-warning" data-desk-ask-more-refused="true">{moreRefused}</p> : null}
+        </div>
+        {waits !== null ? <CardWaits device={waits} /> : null}
+      </section>
+    );
+  }
   return (
-    <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm", size === "touch" && "mt-xs")} aria-label={title} data-desk-item="ask" data-desk-ask-card="waiting">
+    <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm")} aria-label={title} data-desk-item="ask" data-desk-ask-card="waiting">
       <div className={cn("flex min-w-0 flex-col gap-xs", waits !== null && "opacity-(--opacity-dimmed)")}>
       <p className="flex min-w-0 items-center gap-sm">
         {lost ? (
@@ -240,9 +305,9 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
         )}
         {talkOut ? <span className="min-w-0 truncate text-caption text-warning" data-desk-ask-talk-out={talkOut.used}>{t("botTalk.ask.why", { count: talkOut.used })}</span> : null}
         {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={go} /></span> : null}
-        {offersOwn && fold?.foldable.includes(item.id) ? (
+        {canFold ? (
           <Hint label={t("desk.botAsk.collapse")}>
-            <Button variant="row-action" size={size === "touch" ? "icon" : "icon-xs"} className={cn("ml-auto", size === "touch" && "-my-xs -mr-sm size-(--size-touch-target)")} aria-label={t("desk.botAsk.collapse")} aria-expanded disabled={sending} data-desk-ask-collapse="true" onClick={() => { setPressed(false); fold.set(item.id, false); }}>
+            <Button variant="row-action" size="icon-xs" className="ml-auto" aria-label={t("desk.botAsk.collapse")} aria-expanded disabled={sending} data-desk-ask-collapse="true" onClick={() => { setPressed(false); canFold.set(item.id, false); }}>
               <XIcon aria-hidden="true" />
             </Button>
           </Hint>
@@ -253,13 +318,13 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
       {item.choices.length > 0 || more ? (
         <div className="flex flex-wrap items-center justify-end gap-xs pt-xxs">
           {item.choices.map((choice, at) => (
-            <Button key={at} variant="secondary" size="sm" className={cn("max-w-full", touch)} disabled={still} data-desk-ask-choice={at} onClick={() => answer(choice, "choice")}>
+            <Button key={at} variant="secondary" size="sm" className="max-w-full" disabled={still} data-desk-ask-choice={at} onClick={() => answer(choice, "choice")}>
               {/* The two answers about lost work are Hide's own, in this screen's language; the core reads the words it wrote. */}
               <span className="min-w-0 truncate">{lost ? t(at === 0 ? "deviceBot.lost.go" : "deviceBot.lost.stop") : choice}</span>
             </Button>
           ))}
           {more ? (
-            <Button variant="secondary" size="sm" className={cn("max-w-full", touch)} disabled={still} data-desk-ask-more="true" onClick={more}>
+            <Button variant="secondary" size="sm" className="max-w-full" disabled={still} data-desk-ask-more="true" onClick={more}>
               <span className="min-w-0 truncate">{t("botTalk.ask.more")}</span>
             </Button>
           ) : null}
@@ -276,7 +341,6 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
             placeholder={t("desk.botAsk.ownPlaceholder")}
             aria-label={t("desk.botAsk.ownLabel")}
             data-desk-ask-own="true"
-            className={size === "touch" ? "h-(--size-touch-target)" : undefined}
             onChange={(event) => setOwn(event.target.value)}
             onKeyDown={(event) => {
               if (composingKey(event)) return;
@@ -284,15 +348,15 @@ export function DeskBotAskCard({ item, fold, who, place = null, waits = null, ta
               else if (event.key === "Escape" && item.choices.length > 0) { event.preventDefault(); event.stopPropagation(); setOwn(null); }
             }}
           />
-          <Button variant="secondary" size="sm" className={touch} disabled={still || !own.trim()} data-desk-ask-send="true" onClick={() => answer(own, "direct")}>
+          <Button variant="secondary" size="sm" disabled={still || !own.trim()} data-desk-ask-send="true" onClick={() => answer(own, "direct")}>
             {t("desk.botAsk.send")}<CornerDownLeftIcon aria-hidden="true" />
           </Button>
         </div>
       ) : null}
       {go || (own === null && offersOwn) ? (
         <div className="flex flex-wrap items-center justify-end gap-sm">
-          {go ? <Button variant="text" size="inline" className={cn("text-caption", touch)} data-desk-ask-go="true" onClick={go}>{t("desk.botAsk.session")}</Button> : null}
-          {own === null && offersOwn ? <Button variant="text" size="inline" className={cn("text-caption", touch)} disabled={still} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
+          {go ? <Button variant="text" size="inline" className="text-caption" data-desk-ask-go="true" onClick={go}>{t("desk.botAsk.session")}</Button> : null}
+          {own === null && offersOwn ? <Button variant="text" size="inline" className="text-caption" disabled={still} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
         </div>
       ) : null}
       </div>

@@ -6,7 +6,7 @@
 // reply bar's own parts and uploads (`Attachments.tsx`, `uploads.ts`). In an app with its own speech recognition it
 // dictates and talks (docs/ui-behavior/voice-input.md, On the phone) with the desktop box's voice parts at the phone's size.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { TalkButton, TalkSheet, VoiceBar, VoiceButton, VoiceWords, voiceLine, Waveform } from "../components/desk/voice-parts";
 import { clearVoiceLine, hasOwnVoice, useVoiceStore } from "../voice/dictation";
 import { talkBusy, talkPhase } from "../voice/talk";
@@ -29,7 +29,6 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
 import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
-import { useFindWriting } from "./FindBar";
 import { Composer } from "./layout";
 import { BotPicks } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskLimit, DeskThreadBlocked, ThreadChoice } from "../snapshot";
@@ -177,8 +176,6 @@ const NO_AGENTS: readonly DeskAgent[] = [];
  */
 export function BotBoxComposer({ box, placeholder, label, agent = null, bar = null, pickFirst = false, sends = true, context = null, tray = null, blocked = null, limit: stoppedAt, agents = NO_AGENTS, waiting = false, busy: answering = false, onStop, stopping = false }: { box: BotBox; placeholder: string; label: string; agent?: string | null; /** The tray over a thread's box (`ThreadAsks`), directly over the field and tucked behind its top edge, as over the desktop's. */ tray?: ReactNode; /** The box's agent bar (`useBotBar`), under its words as on the desktop. */ bar?: ReactNode; /** No agent chosen: the line under the box asks for one and nothing is sent until one is. */ pickFirst?: boolean; /** Whether send goes now (`useBotBar`): it waits while the chosen agent takes no message. */ sends?: boolean; context?: DeskContextUsage | null; /** What holds the conversation's agent up, that only a person can undo. */ blocked?: DeskThreadBlocked | null; /** The usage limit its agent's last turn stopped at. */ limit?: DeskLimit; /** The agents another can be picked from; none from a computer that takes no pick from the phone. */ agents?: readonly DeskAgent[]; /** Messages wait on the computer for the block to lift. */ waiting?: boolean; /** The conversation answers now (its turn runs, or messages wait): talk mode's 답하는 중. */ busy?: boolean; /** ■ beside send while the conversation's turn runs, as the agent's reply bar has it; send then puts the words in the waiting line. */ onStop?: () => void; /** ■ was pressed and is on its way. */ stopping?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
-  const [composing, setComposing] = useState(false);
-  const finding = useFindWriting();
   const key = boxKey(box);
   const draft = usePhone((s) => s.botDrafts[key]);
   const text = draft?.text ?? "";
@@ -231,7 +228,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {composing || finding ? null : tray}
+        {/* It stands while the box is written in too: taken away, it would move the talk under the finger that pressed the box. */}
+        {tray}
         <BotPicks box={box} boxKey={key} draft={draft} />
         <div className="relative min-w-0">
         {dictating ? (
@@ -259,8 +257,6 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
             "aria-label": label,
             "aria-invalid": tooLong || undefined,
             "data-phone-bot-input": key,
-            onFocus: () => setComposing(true),
-            onBlur: () => setComposing(false),
           }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true", ...(stuck ? { "aria-label": t("desk.talk.sendWaits") } : {}) }}
           onStop={onStop}
