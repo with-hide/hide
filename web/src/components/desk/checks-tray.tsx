@@ -104,7 +104,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
           words={folded ? (open[0]?.text ?? null) : null}
           action={!folded && folds.length > 1 ? {
             rowName: lead,
-            control: <Button variant="text" size="inline" className={cn("px-xxs text-caption", phone && TOUCH)} onClick={() => putAway(...folds)} data-desk-checks-dismiss-all={folds.length}>{t("mission.putAllAway")}</Button>,
+            control: <Button variant="text" size="inline" className={cn("px-xxs text-caption", phone && cn("-my-sm", TOUCH))} onClick={() => putAway(...folds)} data-desk-checks-dismiss-all={folds.length}>{t("mission.putAllAway")}</Button>,
           } : null}
           className={phone ? TOUCH : undefined}
           data-desk-checks-head="true"
@@ -199,7 +199,7 @@ function CheckRow({ check, own, text, phone, column, onAway, onPress }: { check:
       <RowOverlayButton className="rounded-none" aria-label={number ? `${text} ${number}` : text} onClick={onPress} data-desk-check-row={check.id} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
         <span aria-hidden="true" className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-warning" />
-        <span className={cn("min-w-0 flex-1 text-foreground", phone ? "line-clamp-2" : "truncate")} data-desk-check-words="true">{text}</span>
+        <span className={cn("min-w-0 flex-1 text-foreground", phone ? "line-clamp-2 break-keep" : "truncate")} data-desk-check-words="true">{text}</span>
         {number ? <span className="shrink-0 text-caption text-muted-foreground">{number}</span> : null}
       </span>
       {onAway ? <span className="relative flex shrink-0"><DismissCheck phone={phone} onAway={onAway} /></span>
