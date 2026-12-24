@@ -116,7 +116,7 @@ function ViewAreasPanel({ workspaceId, owner, actions, kind = "file" }: { worksp
   return <Tree layout={layout} adapter={adapter} />;
 }
 
-const ASKED = ["테두리를 1px로 줄일까요, 색만 흐리게 할까요?", "밝은 테마도 이번에 같이 바꿀까요?"];
+const ASKED = ["테두리를 더 얇게 할까요, 색만 흐리게 할까요?", "밝은 테마도 이번에 같이 바꿀까요?"] as const;
 
 function PaneFocusDemo({ state }: { state: "split" | "arrive" | "ask" | "ask-elsewhere" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" | "focus-mode" | "focus-mode-view-focused" }) {
   const owner = useKeyboardOwner();
