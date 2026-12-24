@@ -5,7 +5,10 @@
 //!
 //! The list also rides with each message to the main conversation, so its
 //! bot knows what stands when the operator types an answer there, and
-//! `hide thread answer` passes those words on. The words are the
+//! `hide thread answer` passes those words on. What Hide AI read as a
+//! question in a thread's reply is a guess, which the operator judged once
+//! they read that reply, so it leaves the list then and stays in its thread.
+//! The words passed on are the
 //! operator's own, read here from the message the bot answers: a bot names a
 //! question, never an answer.
 
@@ -60,7 +63,8 @@ impl Runtime {
             let list = checks
                 .entry(self.desk.bots.owner(line.bot.as_deref()).to_owned())
                 .or_default();
-            list.extend(self.desk_line_checks(line, fact(line.number)));
+            let shown = self.desk_line_checks(line, fact(line.number));
+            list.extend(shown.into_iter().filter(|check| !guess_read(line, check)));
             // A guest's card stands on its own seat's line, under the thread
             // it takes part in (PRD bot-to-bot-talk 5).
             if let Some(seat) = line
@@ -72,6 +76,7 @@ impl Runtime {
                 list.extend(
                     self.desk_line_checks(seat, fact(seat.number))
                         .into_iter()
+                        .filter(|check| !guess_read(seat, check))
                         .map(|check| DeskCheck {
                             title: title.clone(),
                             asker: seat.lead.clone(),
@@ -385,7 +390,9 @@ impl Runtime {
     }
 
     /// Whether question `item` of thread `thread` stands on bot `bot`'s list
-    /// and the operator's words answer it, and its card when it has one.
+    /// and the operator's words answer it, and its card when it has one. One
+    /// that left the list as they read its thread, after the message that
+    /// brought its name, still takes the words of that message.
     fn desk_check_takes_words(
         &self,
         bot: &str,
@@ -394,13 +401,23 @@ impl Runtime {
     ) -> Result<Option<u64>, &'static str> {
         // A mission's question has its mission after the same name.
         let id = ask_id(thread, item);
+        let named = |check: &DeskCheck| {
+            let rest = check.id.strip_prefix(&id);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+        };
+        let read = || {
+            let line = self.desk.threads.line(thread)?;
+            let owner = self.desk.bots.owner(line.bot.as_deref());
+            let held = (line.listed() && owner == bot)
+                .then(|| self.desk_line_checks(line, &self.desk_thread_facts_of(thread)))?;
+            held.into_iter()
+                .find(|check| named(check) && guess_read(line, check))
+        };
         let check = self
             .desk_bot_checks(bot)
             .into_iter()
-            .find(|check| {
-                let rest = check.id.strip_prefix(&id);
-                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
-            })
+            .find(named)
+            .or_else(read)
             .ok_or("desk_ask_not_waiting")?;
         match check.what {
             DeskCheckKind::Question {
@@ -651,6 +668,13 @@ impl Runtime {
                     != hide_desk::commands::Kind::Message
             })
     }
+}
+
+/// Whether `check` of thread `line` is a question Hide AI read in a reply the
+/// operator has read in the thread: no card asks it (`item`).
+fn guess_read(line: &ThreadLine, check: &DeskCheck) -> bool {
+    matches!(check.what, DeskCheckKind::Question { item: None, .. })
+        && ask_of(&check.id).is_some_and(|(_, reply)| line.operator_read(reply))
 }
 
 /// Whether a message to a main conversation may answer what stands over its

@@ -1877,7 +1877,7 @@ mod tests {
         super::super::tests::event(
             &mut bot.runtime,
             "desk_ask_fold",
-            json!({"id": id, "status": status}),
+            json!({"ids": [id], "status": status}),
         )
     }
 

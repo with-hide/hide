@@ -631,7 +631,7 @@ fn a_question_put_away_holds_off_no_question_about_lost_work() {
         assert!(super::super::super::tests::event(
             runtime,
             "desk_ask_fold",
-            json!({"id": id, "status": "dismissed"}),
+            json!({"ids": [id], "status": "dismissed"}),
         ));
     });
     assert_eq!(pair.mac.lines_asking(), []);

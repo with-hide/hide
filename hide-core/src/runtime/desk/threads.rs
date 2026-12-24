@@ -4009,6 +4009,7 @@ mod tests {
             last_reply_cut: false,
             seen: 0,
             run_read: 0,
+            bot_told: 0,
             run: None,
             turn: None,
             unheard: None,

@@ -3231,7 +3231,7 @@ pub(super) mod tests {
         assert!(super::super::tests::event(
             &mut bot.runtime,
             "desk_ask_fold",
-            json!({"id": id, "status": "dismissed"}),
+            json!({"ids": [id], "status": "dismissed"}),
         ));
         assert!(bot.asks().is_empty(), "left 내 차례");
         assert!(
@@ -3249,7 +3249,7 @@ pub(super) mod tests {
         assert!(super::super::tests::event(
             &mut bot.runtime,
             "desk_ask_fold",
-            json!({"id": id, "status": "open"}),
+            json!({"ids": [id], "status": "open"}),
         ));
         assert_eq!(bot.state(), DeskThreadState::Asking);
         assert_eq!(
@@ -3262,7 +3262,7 @@ pub(super) mod tests {
         assert!(super::super::tests::event(
             &mut bot.runtime,
             "desk_ask_fold",
-            json!({"id": id, "status": "dismissed"}),
+            json!({"ids": [id], "status": "dismissed"}),
         ));
         assert!(bot.asks().is_empty());
 

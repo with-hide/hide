@@ -752,16 +752,17 @@ pub(super) struct SeenPayload {
     bot: Option<String>,
 }
 
-/// A thread's question folded with `×` (무시하기) or opened again with
-/// `되돌리기`, by its name (`DeskThreadAsk::id`), as a session's question is
-/// (`session_missed_status`), in its words. Not `MissedStatus` itself: a
+/// Questions of threads folded with `×` (무시하기) or `모두 치우기`, or opened
+/// again with `되돌리기`, by their names (`DeskThreadAsk::id`), as a session's
+/// question is (`session_missed_status`), in its words: one press, one event,
+/// however many it folds. Not `MissedStatus` itself: a
 /// session's missed item is a ledger record with seven statuses written
 /// through the links client, while a thread's question is a fact of the
 /// thread index that is only open or folded.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AskFoldPayload {
-    id: String,
+    ids: Vec<String>,
     status: AskFoldStatus,
 }
 
@@ -1482,10 +1483,9 @@ impl Runtime {
         };
         let through = through.min(allocated.max(line.newest_read()).unwrap_or(0));
         let ends = line.read_mission_ends();
-        if through <= line.seen && !ends {
+        if !line.read_through(through) && !ends {
             return false;
         }
-        line.seen = line.seen.max(through);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -1503,10 +1503,8 @@ impl Runtime {
             };
             // A mission's end card shows with the thread, so it is read too.
             let ends = line.read_mission_ends();
-            if let Some(newest) = line.newest_read().filter(|newest| *newest > line.seen) {
-                line.seen = newest;
-                read.push(thread);
-            } else if ends {
+            let newest = line.newest_read();
+            if newest.is_some_and(|newest| line.read_through(newest)) || ends {
                 read.push(thread);
             }
         }
@@ -1570,18 +1568,32 @@ impl Runtime {
     /// does (final.html 4). The question the thread holds and any session call
     /// fold, never a card that waits or a mission's question, which their
     /// answer ends; past the cap a fold makes room as [`ThreadLine::fold`]
-    /// says.
+    /// says. Of several, one answered or gone meanwhile is refused alone.
     fn desk_ask_fold(&mut self, payload: &AskFoldPayload) -> bool {
-        let Some((thread, item)) = threads::ask_of(&payload.id) else {
-            return refused("invalid_request");
-        };
-        let Some(line) = self.desk.threads.line(thread) else {
-            return refused("thread_not_found");
-        };
         let open = payload.status == AskFoldStatus::Open;
+        let mut moved = false;
+        for id in &payload.ids {
+            match self.desk_fold_one(id, open) {
+                Ok(()) => moved = true,
+                Err(code) => {
+                    refused(code);
+                }
+            }
+        }
+        if moved {
+            self.compose_desk_threads();
+        }
+        moved
+    }
+
+    /// Question `id` folded, or `open` again; its line alone, which the
+    /// caller composes.
+    fn desk_fold_one(&mut self, id: &str, open: bool) -> Result<(), &'static str> {
+        let (thread, item) = threads::ask_of(id).ok_or("invalid_request")?;
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         if open {
             if !line.folds(item) {
-                return refused("ask_not_folded");
+                return Err("ask_not_folded");
             }
         } else {
             let facts = self.desk_thread_facts_of(thread);
@@ -1590,36 +1602,34 @@ impl Runtime {
                 && page
                     .question
                     .as_ref()
-                    .is_some_and(|question| question.id == payload.id))
+                    .is_some_and(|question| question.id == id))
                 || page
                     .held
                     .as_ref()
-                    .is_some_and(|question| question.id == payload.id)
+                    .is_some_and(|question| question.id == id)
                 || self
                     .desk_line_checks(line, &facts)
                     .iter()
-                    .any(|check| check.folds && check.id == payload.id)
+                    .any(|check| check.folds && check.id == id)
                 || self.automation_stopped_at(thread) == Some(item);
             if !foldable {
-                return refused("ask_not_open");
+                return Err("ask_not_open");
             }
         }
-        let Some(line) = self.desk.threads.line(thread) else {
-            return refused("thread_not_found");
-        };
         let standing: Vec<u64> = line
             .folded
             .iter()
             .copied()
             .filter(|folded| self.desk_thread_question_stands(line, *folded))
             .collect();
-        let Some(line) = self.desk.threads.line_mut(thread) else {
-            return refused("thread_not_found");
-        };
+        let line = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .ok_or("thread_not_found")?;
         line.fold(item, open, |folded| standing.contains(&folded));
         self.desk.threads.line_changed(thread);
-        self.compose_desk_threads();
-        true
+        Ok(())
     }
 
     /// Every thread of bot `bot` read through its last reply (a tile's
