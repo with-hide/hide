@@ -1213,16 +1213,6 @@ pub enum SshHostProblem {
     TimedOut,
 }
 
-impl SshHostProblem {
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::SshMissing => "ssh_missing",
-            Self::SshFailed => "ssh_failed",
-            Self::TimedOut => "timed_out",
-        }
-    }
-}
-
 /// One listed alias and where it leads.
 #[derive(Debug, Eq, PartialEq)]
 pub struct SshHostEntry {
