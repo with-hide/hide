@@ -116,8 +116,8 @@ The phone app (`web/src/mobile`) builds its screens from the same parts and toke
 - A hover fill lights only where a pointer can hover: the shared `hover` variant (`web/src/index.css`) sits in `@media (hover: hover)`, so a tap on a touch screen leaves no filled box behind.
 - A device is drawn as the device picker draws it (`web/src/mobile/HostList.tsx`): its icon in a small rounded `bg-secondary` tile, its name on one line, its state's dot and word, and its 내 차례 and 작업 중 counts as two small mono `Badge`s at the right, the first in `text-warning`.
 - The heads take the top safe area with `phone-safe-top`, and what sits at the bottom of a screen takes `phone-safe-bottom`, which keeps `--spacing-sm` of room under it besides the home bar's inset (a place with another room sets `--phone-foot`); nothing else pads for the notch or the home bar.
-- Every screen scrolls in the one box `App` draws it in (`data-phone-scroller`), never the page, so a part that follows the scroll reads that box (`scrollerOf`, `web/src/mobile/keptTop.ts`).
-- What slides over the phone's screen moves on `--ease-glide` (`ease-glide`), a sheet for `--motion-sheet`, by a keyframe where it has to outlive a close, and stands still under reduced motion.
+- Every screen scrolls in the box `PageStack` draws it in (`data-phone-scroller`), never the page, so a part that follows the scroll reads that box (`scrollerOf`, `web/src/mobile/keptTop.ts`).
+- What slides over the phone's screen moves on `--ease-glide` (`ease-glide`), a screen for `--motion-page` (`slide.ts`), a sheet for `--motion-sheet`, by a keyframe where it has to outlive a close, and stands still under reduced motion.
 - Check a phone screen at 393 by 852 in Light and Dark, with a long Korean title and with `--interface-scale` raised, as the compare captures for a phone pull request do.
 
 ## Tokens at a glance

@@ -73,3 +73,4 @@ With no agents the list is one line, 실행 중인 에이전트가 없어요.
 ## The bar at the foot
 
 A bar at the foot of the lists has 에이전트, 미션 and PR, each an icon and its name, whether or not Hide Bot is on; only 에이전트 carries a count, the core's count of 내 차례 (the `notices` frame's `needs_you`, the icon's number too), none at 0; a notification lands there and the app opens there (mission-135).
+Pressing the tab whose list is on view takes it to its top ([Moving between screens](shared-parts.md#moving-between-screens)).
