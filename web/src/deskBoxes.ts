@@ -35,8 +35,11 @@ export type DeskBox = {
   kept: readonly DeskAttachment[];
   /** Where the caret stood when the box was left, so a folded box pressed again goes on there; null at the words' end. */
   caret: number | null;
-  /** Owned by the box across remounts. After a dropped answer only the same send may go under its key. */
-  pending: { sent: DeskSend; waiting: boolean } | null;
+  /**
+   * Owned by the box across remounts. After a dropped answer only the same send may go under its key. `took`: the press
+   * took the box's words with it, so what stands there since is another message's; a refusal gives them back.
+   */
+  pending: { sent: DeskSend; waiting: boolean; took?: boolean } | null;
   /** A refusal belongs to the sending box even when the operator is in another room. */
   refusal: string | null;
   /** The agent picked to go on with while the box's own is blocked and there was nothing to send (contract, Q-5): the next message goes with it. */
@@ -45,6 +48,9 @@ export type DeskBox = {
 
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
 export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, refusal: null, next: null };
+
+/** The words not taken yet: the box's, or while it is empty those a press on its way took out of it. A new thread's line stands for them. */
+export const unsentDraft = (box: DeskBox): DeskDraft => (box.pending?.took && box.draft.text === "" ? box.pending.sent.draft : box.draft);
 
 /** The message a thread starts from: its item in a bot's conversation. */
 export type ThreadStart = { conversation: number; item: number };
