@@ -1504,7 +1504,7 @@ impl Machine<'_> {
             return;
         };
         let id = super::threads::ask_id(self.work.thread, item);
-        let fold = json!({"id": id, "status": "dismissed"});
+        let fold = json!({"ids": [id], "status": "dismissed"});
         event(&mut self.work.core(), "desk_ask_fold", fold);
         self.answered.extend(run);
     }

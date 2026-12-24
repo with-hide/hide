@@ -970,7 +970,7 @@ fn three_runs_that_could_not_check_stop_it_for_the_operator() {
         "{stop:?}"
     );
     for (status, left) in [("dismissed", 0), ("open", 1)] {
-        let fold = json!({"id": stop.id, "status": status});
+        let fold = json!({"ids": [stop.id], "status": status});
         assert!(event(&mut runtime, "desk_ask_fold", fold));
         assert_eq!(standing(&runtime).len(), left, "{status}");
     }
@@ -2040,7 +2040,7 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
     assert!(event(
         &mut runtime,
         "desk_ask_fold",
-        json!({"id": asked, "status": "dismissed"}),
+        json!({"ids": [asked], "status": "dismissed"}),
     ));
     runtime.snapshot_delta_payload(0);
     runtime.tick_automations(now + 10_000);

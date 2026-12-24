@@ -237,9 +237,9 @@ function useChecks(botId: string, conversation: number | null, last: number | nu
     },
     onResume: (id) => actions.automation("resume", id),
     onMore: async (thread) => taken(await talkMore(thread)),
-    onFold: (id, status) => {
-      if (status === "dismissed" && answering === id) useUiStore.getState().setDeskBox(key, { quote: null });
-      actions.deskAskFold(id, status);
+    onFold: (ids, status) => {
+      if (status === "dismissed" && answering !== null && ids.includes(answering)) useUiStore.getState().setDeskBox(key, { quote: null });
+      actions.deskAskFold(ids, status);
     },
   };
   const tray = useChecksTray({

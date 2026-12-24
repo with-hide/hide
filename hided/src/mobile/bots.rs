@@ -491,23 +491,29 @@ pub(super) fn seen_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &
     .into_bytes())
 }
 
-/// A phone's `×` or `다시 보기` on a thread's question card: the desktop's
-/// own `desk_ask_fold`, which the core judges as it judges a window's.
+/// A phone's `×` or `다시 보기` on a thread's question card (`id`), or one press
+/// on several (`ids`, `ask_fold_many` in its hello): the desktop's own
+/// `desk_ask_fold`, which the core judges as it judges a window's.
 pub(super) fn ask_fold_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &'static str> {
     if bots.bots.is_empty() {
         return Err("desk_off");
     }
-    let id = message
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or("invalid_request")?;
+    let ids: Vec<&str> = match (message.get("id"), message.get("ids")) {
+        (Some(id), None) => id.as_str().map(|id| vec![id]),
+        (None, Some(ids)) => ids
+            .as_array()
+            .filter(|ids| !ids.is_empty())
+            .and_then(|ids| ids.iter().map(Value::as_str).collect()),
+        _ => None,
+    }
+    .ok_or("invalid_request")?;
     let status = match message.get("status").and_then(Value::as_str) {
         Some(status @ ("open" | "dismissed")) => status,
         _ => return Err("invalid_request"),
     };
     Ok(json!({
         "schema_version": hide_core::SCHEMA_VERSION, "kind": "desk_ask_fold",
-        "payload": {"id": id, "status": status},
+        "payload": {"ids": ids, "status": status},
     })
     .to_string()
     .into_bytes())
@@ -1047,14 +1053,28 @@ mod tests {
         assert_eq!(event["kind"], "desk_ask_fold");
         assert_eq!(
             event["payload"],
-            json!({"id": "desk:4:9", "status": "dismissed"})
+            json!({"ids": ["desk:4:9"], "status": "dismissed"})
+        );
+        let several =
+            json!({"type": "bot_ask_fold", "ids": ["desk:4:9", "desk:5:2"], "status": "open"});
+        let event: Value =
+            serde_json::from_slice(&ask_fold_event(&several, &bots(&["hide"])).unwrap()).unwrap();
+        assert_eq!(
+            event["payload"],
+            json!({"ids": ["desk:4:9", "desk:5:2"], "status": "open"})
         );
         let bad = json!({"type": "bot_ask_fold", "id": "desk:4:9", "status": "gone"});
         assert_eq!(
             ask_fold_event(&bad, &bots(&["hide"])).err(),
             Some("invalid_request")
         );
-        assert!(ask_fold_event(&json!({"status": "open"}), &bots(&["hide"])).is_err());
+        for bad in [
+            json!({"status": "open"}),
+            json!({"ids": [], "status": "open"}),
+            json!({"ids": ["desk:4:9", 5], "status": "open"}),
+        ] {
+            assert!(ask_fold_event(&bad, &bots(&["hide"])).is_err(), "{bad}");
+        }
     }
 
     /// mission-135: a phone's agent bar reaches the core as the desktop's

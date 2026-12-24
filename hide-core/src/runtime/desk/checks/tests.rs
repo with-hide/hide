@@ -151,7 +151,7 @@ impl Desk {
 
     /// `desk_ask_fold`: `×` or `되돌리기` on question `id`.
     fn fold(&mut self, id: &str, status: &str) {
-        let payload = json!({"id": id, "status": status});
+        let payload = json!({"ids": [id], "status": status});
         assert!(event(&mut self.runtime, "desk_ask_fold", payload));
     }
 
@@ -391,7 +391,7 @@ fn each_is_put_away_and_brought_back_by_itself() {
         event(
             &mut desk.runtime,
             "desk_ask_fold",
-            json!({"id": id, "status": status}),
+            json!({"ids": [id], "status": status}),
         )
     };
     assert!(fold(&mut desk, &one, "dismissed"));
@@ -407,6 +407,92 @@ fn each_is_put_away_and_brought_back_by_itself() {
     assert_eq!(desk.ids(), [one.as_str()]);
     assert!(fold(&mut desk, &stop, "open"));
     assert_eq!(desk.ids(), [one.as_str(), stop.as_str()]);
+}
+
+/// `모두 치우기` is one press: every question it names goes, one that is gone
+/// already is left out of it, and `되돌리기` brings them back in one press too
+/// (operator, 2026-12-24).
+#[test]
+fn one_press_puts_several_away_and_brings_them_back() {
+    let mut desk = Desk::new();
+    let (first, one) = desk.asking("Which day?", &[]);
+    let (second, two) = desk.asking("Which room?", &[]);
+    let ids = [
+        format!("desk:{first}:{one}"),
+        format!("desk:{second}:{two}"),
+    ];
+    let gone = format!("desk:{first}:999");
+    let fold = |desk: &mut Desk, ids: &[&String], status: &str| {
+        let payload = json!({"ids": ids, "status": status});
+        event(&mut desk.runtime, "desk_ask_fold", payload)
+    };
+    assert!(!fold(&mut desk, &[&gone], "dismissed"), "nothing to fold");
+    assert!(fold(&mut desk, &[&gone, &ids[0], &ids[1]], "dismissed"));
+    assert!(desk.checks().is_empty(), "{:?}", desk.checks());
+    assert!(fold(&mut desk, &[&ids[0], &ids[1]], "open"));
+    assert_eq!(desk.ids(), [ids[0].as_str(), ids[1].as_str()]);
+}
+
+impl Desk {
+    /// The operator opens thread `thread`, or marks it unread.
+    fn reads(&mut self, thread: u64, unread: bool) {
+        let payload = match unread {
+            true => json!({"thread": thread, "unread": true}),
+            false => json!({"thread": thread}),
+        };
+        assert!(event(&mut self.runtime, "desk_thread_seen", payload));
+    }
+}
+
+/// What Hide AI read as a question in a thread's reply leaves the main box
+/// once the operator read that reply in its thread, which keeps it (operator,
+/// 2026-12-24). The bot telling the reply's result is no such read, whichever
+/// came first, and unread again it stands again.
+#[test]
+fn a_question_read_in_a_reply_leaves_the_main_box_once_its_thread_is_read() {
+    for told_first in [true, false] {
+        let mut desk = Desk::new();
+        let thread = desk.worked("draw the list");
+        let mut read = String::new();
+        if !told_first {
+            read = desk.read_as_question(thread, "Merge it?");
+        }
+        let (told, _) = desk.told();
+        desk.end(&told, TurnOutcome::Done);
+        if told_first {
+            read = desk.read_as_question(thread, "Merge it?");
+        }
+        assert_eq!(desk.ids(), [read.as_str()], "told first: {told_first}");
+        let mut desk = desk.restarted();
+        assert_eq!(desk.ids(), [read.as_str()], "told first: {told_first}");
+
+        desk.reads(thread, false);
+        assert!(desk.checks().is_empty(), "told first: {told_first}");
+        let page = call(&mut desk.runtime, json!({"read": {"thread": thread}})).unwrap();
+        assert_eq!(page["question"]["id"], read.as_str(), "its thread keeps it");
+        let mut desk = desk.restarted();
+        assert!(desk.checks().is_empty(), "told first: {told_first}");
+
+        desk.reads(thread, true);
+        assert_eq!(desk.ids(), [read.as_str()], "told first: {told_first}");
+    }
+}
+
+/// The operator answers a question Hide AI read in the main box and opens its
+/// thread before the bot passed the words on: they still reach it.
+#[test]
+fn words_typed_before_their_thread_was_opened_still_answer_what_it_asked() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    let read = desk.read_as_question(thread, "Merge it?");
+    let (_, item) = super::ask_of(&read).unwrap();
+    let (turn, grant) = desk.say("yes, merge it");
+    let name = format!("#{thread}:{item}:");
+    assert!(turn.text.contains(&name), "{}", turn.text);
+    desk.reads(thread, false);
+    assert!(desk.checks().is_empty());
+    desk.answer(grant, thread, item).unwrap();
+    assert_eq!(desk.said(thread), ["draw the list", "yes, merge it"]);
 }
 
 /// Decision 21: the bot is handed what stands with the operator's message,
@@ -605,7 +691,7 @@ fn a_cut_thread_stands_and_goes_again_by_one_rule() {
             // Put away, what waits still waits in the thread.
             let id = desk.checks()[0].id.clone();
             for (status, left) in [("dismissed", 0), ("open", 1)] {
-                let fold = json!({"id": id, "status": status});
+                let fold = json!({"ids": [id], "status": status});
                 assert!(event(&mut desk.runtime, "desk_ask_fold", fold));
                 assert_eq!(desk.checks().len(), left, "{row}");
                 let read = json!({"read": {"thread": thread}});
@@ -664,7 +750,7 @@ fn a_card_put_away_does_not_come_back_as_its_reply_read_as_a_question() {
     assert!(event(
         &mut desk.runtime,
         "desk_ask_fold",
-        json!({"id": id, "status": "dismissed"}),
+        json!({"ids": [id], "status": "dismissed"}),
     ));
     desk.runtime
         .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
@@ -747,7 +833,7 @@ fn the_main_conversations_questions_all_stand_and_each_is_answered_on_its_own() 
     assert!(event(
         &mut desk.runtime,
         "desk_ask_fold",
-        json!({"id": id(room), "status": "dismissed"}),
+        json!({"ids": [id(room)], "status": "dismissed"}),
     ));
     assert!(desk.checks().is_empty());
 }
@@ -773,7 +859,7 @@ fn past_the_cap_a_question_put_away_makes_room_and_none_else_does() {
     event(
         &mut desk.runtime,
         "desk_ask_fold",
-        json!({"id": format!("desk:{ROOM}:{away}"), "status": "dismissed"}),
+        json!({"ids": [format!("desk:{ROOM}:{away}")], "status": "dismissed"}),
     );
     desk.ask(grant, "One more?", &[]);
     assert_eq!(desk.ids().len(), WAITING_ASKS);

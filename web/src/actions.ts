@@ -3666,11 +3666,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * `×` on a thread's question in its `확인할 것` (`dismissed`), or `되돌리기` (`open`), by the question's id
-     * (`desk:<thread>:<item>`): it leaves 내 차례, 쉬는 중, the tray and its bot's list, or comes back, as a session's does.
+     * `×` on a thread's question in its `확인할 것` or `모두 치우기` on several (`dismissed`), or `되돌리기` (`open`), by
+     * the questions' ids (`desk:<thread>:<item>`): each leaves 내 차례, 쉬는 중, the tray and its bot's list, or comes back,
+     * as a session's does. One press is one event, however many it names.
      */
-    deskAskFold(id: string, status: "open" | "dismissed") {
-      dispatch({ schema_version: 2, kind: "desk_ask_fold", payload: { id, status } });
+    deskAskFold(ids: readonly string[], status: "open" | "dismissed") {
+      dispatch({ schema_version: 2, kind: "desk_ask_fold", payload: { ids, status } });
     },
 
     /** `확인할 것` over bot `bot`'s main box folded to its head line or unfolded, kept per bot by the core. */

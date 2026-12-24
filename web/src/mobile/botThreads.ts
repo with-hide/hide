@@ -506,9 +506,13 @@ export function answerApproval(thread: number, id: number, option: string | null
 /** The box a card's refusal stands under (`botRefusal`). */
 const cardBox = (thread: number, id: number) => boxKey({ kind: "answer", thread, ask: id, way: "choice" });
 
-/** `×` or `다시 보기` on a thread's question card `id` (`desk:<thread>:<item>`), kept in the computer's core. */
-export function foldAsk(id: string, status: "open" | "dismissed"): void {
-  sendMessage({ type: "bot_ask_fold", id, status });
+/**
+ * `×`, `모두 치우기`, `다시 보기` or `되돌리기` on threads' question cards `ids` (`desk:<thread>:<item>`), kept in the
+ * computer's core: one message for one press, or one for each card to a computer that takes one alone.
+ */
+export function foldAsks(ids: readonly string[], status: "open" | "dismissed"): void {
+  if (ids.length > 1 && usePhone.getState().askFoldsMany) return void sendMessage({ type: "bot_ask_fold", ids, status });
+  for (const id of ids) sendMessage({ type: "bot_ask_fold", id, status });
 }
 
 /** The thread whose page this phone shows, or none: the computer reads it while it is open. */
