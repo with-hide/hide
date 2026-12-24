@@ -189,16 +189,40 @@ fn a_removal_git_made_is_removed_when_its_readback_cannot_list_worktrees() {
 #[test]
 fn one_branch_git_cannot_follow_leaves_the_other_worktrees_their_state() {
     const CHILD_ROOT: &str = "HIDE_TEST_BROKEN_BRANCH_ROOT";
+    static RECORDS: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
-        let facts = hide_host::worktrees::read(
-            Path::new(&root),
-            &Default::default(),
-            None,
-            None,
-            &hide_host::worktrees::Measured::default(),
-            hide_host::worktrees::Remeasure::Every,
-        )
-        .unwrap();
+        assert!(hide_platform::diagnostic::install(|record| {
+            RECORDS.lock().unwrap().push(record);
+        }));
+        let measured = hide_host::worktrees::Measured::default();
+        let read = || {
+            hide_host::worktrees::read(
+                Path::new(&root),
+                &Default::default(),
+                None,
+                None,
+                &measured,
+                hide_host::worktrees::Remeasure::Every,
+            )
+            .unwrap()
+        };
+        read();
+        let facts = read();
+        // The log names the failure once, a branch with no worktree included,
+        // which no row would.
+        let records = RECORDS.lock().unwrap();
+        let apart: Vec<_> = records
+            .iter()
+            .filter(|record| record["kind"] == "worktrees.upstreams_read_apart")
+            .collect();
+        assert_eq!(apart.len(), 1, "{records:?}");
+        assert!(
+            apart[0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("planted: no such remote"),
+            "{records:?}"
+        );
         assert_eq!(facts.branches, ["broken", "linked", "main"]);
         let row = |branch: &str| {
             facts

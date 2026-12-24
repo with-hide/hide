@@ -16,7 +16,9 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use hide_node_link::worktrees::{FETCH_TIME, FetchOutcome, GIT_WATCH_LIMIT, WORKTREES_READ_TIME};
+use hide_node_link::worktrees::{
+    FETCH_TIME, FetchOutcome, GIT_WATCH_LIMIT, WORKTREES_READ_TIME, git_words,
+};
 
 use hide_platform::process::OwnedChild;
 
@@ -788,7 +790,7 @@ fn measure(
             kept.insert(worktree.path.clone(), entry.clone());
         }
     }
-    measured.keep(root, kept);
+    measured.keep(root, kept, refs.ok().and_then(|refs| refs.apart.as_deref()));
     answers
 }
 
@@ -837,7 +839,10 @@ fn worktree_name(listed: &ListedWorktree) -> String {
 /// written.
 #[derive(Debug, Default)]
 pub struct Measured {
-    repositories: Mutex<BTreeMap<PathBuf, (Instant, Kept)>>,
+    /// Beside the measurements, why the repository's upstreams were asked for
+    /// apart in its last read ([`Refs::apart`]), which is recorded when it
+    /// starts and when it changes, never on each read that repeats it.
+    repositories: Mutex<BTreeMap<PathBuf, (Instant, Kept, Option<String>)>>,
     folder: Option<PathBuf>,
 }
 
@@ -880,7 +885,7 @@ impl Measured {
     }
 
     fn earlier(&self, root: &Path) -> Kept {
-        if let Some((_, kept)) = self
+        if let Some((_, kept, _)) = self
             .repositories
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -894,20 +899,24 @@ impl Measured {
             .unwrap_or_default()
     }
 
-    fn keep(&self, root: &Path, kept: Kept) {
+    fn keep(&self, root: &Path, kept: Kept, apart: Option<&str>) {
         let mut repositories = self
             .repositories
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let changed = repositories
-            .get(root)
-            .is_none_or(|(_, earlier)| *earlier != kept);
+        let last = repositories.get(root);
+        let changed = last.is_none_or(|(_, earlier, _)| *earlier != kept);
+        let started = apart
+            .filter(|apart| last.and_then(|(_, _, earlier)| earlier.as_deref()) != Some(*apart));
         let written = (changed && self.folder.is_some()).then(|| kept.clone());
-        repositories.insert(root.to_path_buf(), (Instant::now(), kept));
+        repositories.insert(
+            root.to_path_buf(),
+            (Instant::now(), kept, apart.map(str::to_owned)),
+        );
         while repositories.len() > GIT_WATCH_LIMIT {
             let Some(oldest) = repositories
                 .iter()
-                .min_by_key(|(_, (at, _))| *at)
+                .min_by_key(|(_, (at, _, _))| *at)
                 .map(|(root, _)| root.clone())
             else {
                 break;
@@ -915,6 +924,9 @@ impl Measured {
             repositories.remove(&oldest);
         }
         drop(repositories);
+        if let Some(reason) = started {
+            kept_record("worktrees.upstreams_read_apart", root, reason);
+        }
         if let (Some(folder), Some(kept)) = (self.folder.as_deref(), written) {
             write_kept(folder, root, kept);
         }
@@ -932,7 +944,7 @@ fn kept_file(folder: &Path, root: &Path) -> PathBuf {
     folder.join(format!("{name}.json"))
 }
 
-/// One record of the memo's file for `root` on the node's error stream.
+/// One record about the memo of `root`, or its file, in the node's log.
 fn kept_record(kind: &str, root: &Path, reason: &str) {
     hide_platform::diagnostic!(serde_json::json!({
         "component": "worktrees",
@@ -1124,7 +1136,11 @@ impl Inputs {
 /// The repository's branches and remote-tracking refs, each with its short
 /// name, the commit it names and its upstream, or why Git could not read
 /// that, from one `git for-each-ref`.
-struct Refs(BTreeMap<String, (String, String, Result<String, String>)>);
+struct Refs {
+    named: BTreeMap<String, (String, String, Result<String, String>)>,
+    /// Why that one command failed, when the upstreams were asked for apart.
+    apart: Option<String>,
+}
 
 /// What [`Refs::read`] asks of every ref; none of it follows a branch's
 /// settings, so no setting can fail it.
@@ -1145,15 +1161,15 @@ impl Refs {
         };
         let all = ["refs/heads", "refs/remotes"];
         let failure = match asked(&format!("{REF_FIELDS}%00%(upstream)"), &all) {
-            Ok(output) => return Ok(Self::parsed(&output, "")),
+            Ok(output) => return Ok(Self::parsed(&output, None)),
             Err(failure) => failure,
         };
         let output = asked(REF_FIELDS, &all)
             .map_err(|_| format!("The repository's branches could not be read: {failure}"))?;
-        let mut refs = Self::parsed(&output, &failure);
+        let mut refs = Self::parsed(&output, Some(failure));
         for branch in listed.iter().filter_map(|row| row.branch.as_deref()) {
             let name = format!("refs/heads/{branch}");
-            if let Some((_, _, upstream)) = refs.0.get_mut(&name) {
+            if let Some((_, _, upstream)) = refs.named.get_mut(&name) {
                 *upstream = asked("%(upstream)", &[&name]).map(|line| line.trim().to_owned());
             }
         }
@@ -1161,10 +1177,10 @@ impl Refs {
     }
 
     /// The refs `output` lists; one listed without its upstream field was
-    /// not asked for it, and `unread` says why.
-    fn parsed(output: &str, unread: &str) -> Self {
-        Self(
-            output
+    /// not asked for it, and `apart` says why.
+    fn parsed(output: &str, apart: Option<String>) -> Self {
+        Self {
+            named: output
                 .lines()
                 .filter_map(|line| {
                     let mut fields = line.split('\0');
@@ -1174,17 +1190,18 @@ impl Refs {
                     let upstream = fields
                         .next()
                         .map(str::to_owned)
-                        .ok_or_else(|| unread.to_owned());
+                        .ok_or_else(|| apart.clone().unwrap_or_default());
                     Some((name, (short, commit, upstream)))
                 })
                 .collect(),
-        )
+            apart,
+        }
     }
 
     /// The local branches by their short names, sorted.
     fn branches(&self) -> Vec<String> {
         let mut branches: Vec<String> = self
-            .0
+            .named
             .iter()
             .filter(|(name, _)| name.starts_with("refs/heads/"))
             .map(|(_, (short, _, _))| short.trim().to_owned())
@@ -1196,12 +1213,12 @@ impl Refs {
     }
 
     fn commit(&self, name: &str) -> Option<String> {
-        self.0.get(name).map(|(_, commit, _)| commit.clone())
+        self.named.get(name).map(|(_, commit, _)| commit.clone())
     }
 
     /// The upstream of the branch `name`; `Err` when Git could not read it.
     fn upstream(&self, name: &str) -> Result<Option<String>, String> {
-        match self.0.get(name) {
+        match self.named.get(name) {
             None => Ok(None),
             Some((_, _, Ok(upstream))) => Ok((!upstream.is_empty()).then(|| upstream.clone())),
             Some((_, _, Err(reason))) => {
@@ -1918,8 +1935,12 @@ fn scan_ignored_repositories(
             "the ignored-folder scan deadline was reached",
         ));
     }
-    let listed = ignored_folders(worktree, budget)
-        .map_err(|_| ignored_scan_failure("Git could not list its ignored folders"))?;
+    let listed = ignored_folders(worktree, budget).map_err(|error| {
+        ignored_scan_failure(&format!(
+            "Git could not list its ignored folders ({})",
+            git_words(&error)
+        ))
+    })?;
     let mut names = std::collections::BTreeSet::new();
     for folder in listed.split('\0').filter(|entry| entry.ends_with('/')) {
         let relative = Path::new(folder);
@@ -1978,8 +1999,11 @@ fn scan_ignored_repositories(
                     &["rev-parse", "--resolve-git-dir", marker],
                     remaining.min(GIT_DEADLINE),
                 )
-                .map_err(|_| {
-                    ignored_scan_failure(&format!("Git could not verify repository {name}"))
+                .map_err(|error| {
+                    ignored_scan_failure(&format!(
+                        "Git could not verify repository {name} ({})",
+                        git_words(&error)
+                    ))
                 })?;
                 names.insert(name);
                 if names.len() > IGNORED_REPOSITORY_CAP {
@@ -2488,7 +2512,7 @@ fn remove_worktree_stopping(
         .map(|rows| rows.iter().any(|row| Path::new(&row.path) == checkout));
     let unreadable = |reason: String| Stopped {
         stop: RemovalStop::StateUnreadable {
-            reason: reason.clone(),
+            reason: git_words(&reason).to_owned(),
         },
         message: reason,
     };
@@ -2948,14 +2972,13 @@ fn check_confirmed_removal(request: &ConfirmedRemoval, panes_closed: bool) -> Re
     };
     let unreadable = |reason: String| {
         let detail = format!("could not recheck the worktree state: {reason}");
+        let reason = git_words(&reason).to_owned();
         stopped(RemovalStop::StateUnreadable { reason }, detail)
     };
     let rows = registered(root).map_err(|error| {
         let detail = format!("could not re-read the worktree registration: {error}");
-        stopped(
-            RemovalStop::RegistrationUnreadable { reason: error },
-            detail,
-        )
+        let reason = git_words(&error).to_owned();
+        stopped(RemovalStop::RegistrationUnreadable { reason }, detail)
     })?;
     let Some(index) = rows.iter().position(|row| Path::new(&row.path) == target) else {
         return Err(stopped(
@@ -3678,7 +3701,7 @@ mod measure_tests {
             "status and ignored-folder listing of each"
         );
 
-        for (_, kept) in measured.repositories.lock().unwrap().values_mut() {
+        for (_, kept, _) in measured.repositories.lock().unwrap().values_mut() {
             let facts = &mut kept.get_mut(&paths[1]).unwrap().facts;
             *facts.measured_at_unix_ms.as_mut().unwrap() -= UNNAMED_KEPT_TIME.as_millis() as u64;
         }
@@ -3814,7 +3837,11 @@ mod measure_tests {
         let folder = tempfile::tempdir().unwrap();
         let measured = Measured::kept_in(folder.path().to_path_buf());
         for n in 0..=GIT_WATCH_LIMIT {
-            measured.keep(&PathBuf::from(format!("/repository-{n}")), Kept::new());
+            measured.keep(
+                &PathBuf::from(format!("/repository-{n}")),
+                Kept::new(),
+                None,
+            );
         }
         let files = std::fs::read_dir(folder.path()).unwrap().count();
         assert_eq!(files, GIT_WATCH_LIMIT);

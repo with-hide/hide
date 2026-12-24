@@ -102,7 +102,10 @@ fn consent(
         if !command.force {
             return Err(RemovalRefused::new(
                 "worktree.remove_needs_force",
-                discard_words(discard, worktree.unavailable_reason.as_deref()),
+                discard_words(
+                    discard,
+                    worktree.unavailable_reason.as_deref().unwrap_or_default(),
+                ),
             ));
         }
         payload.discard_changes = true;
@@ -130,7 +133,7 @@ fn consent(
 
 /// What removing the folder would lose, in the words a caller fixes it by;
 /// `unread` is why the worktree's state could not be read.
-fn discard_words(discard: &crate::model::WorktreeDiscard, unread: Option<&str>) -> String {
+fn discard_words(discard: &crate::model::WorktreeDiscard, unread: &str) -> String {
     let mut words = Vec::new();
     match discard.changed_files {
         Some(0) => words.push("uncommitted changes".to_owned()),
@@ -140,7 +143,7 @@ fn discard_words(discard: &crate::model::WorktreeDiscard, unread: Option<&str>) 
     if discard.status_unknown {
         words.push(format!(
             "a status Git could not read: {}",
-            unread.unwrap_or("no reason was given")
+            hide_node_link::worktrees::git_words(unread)
         ));
     }
     if discard.nested {

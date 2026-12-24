@@ -370,6 +370,17 @@ pub enum GitWatchReport {
     Quiet,
 }
 
+/// The one line of `reason`, a failed Git command's words, that an answer
+/// carries: the line that ended Git, else the first. The log keeps them all.
+pub fn git_words(reason: &str) -> &str {
+    let mut lines = reason.lines();
+    lines
+        .clone()
+        .find(|line| line.contains("fatal: "))
+        .or_else(|| lines.next())
+        .unwrap_or(reason)
+}
+
 /// Whether `relative`, a path under a repository's common directory, names
 /// one of the Git facts the worktree reader reads: the head, the index, the
 /// refs, the branches' settings and the worktrees' own folders. Object writes
@@ -382,4 +393,32 @@ pub fn git_fact_path(relative: &std::path::Path) -> bool {
         )
         || relative.starts_with("refs")
         || relative.starts_with("worktrees")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device's node from before `reason` names the stop alone.
+    #[test]
+    fn a_stop_without_its_reason_still_reads() {
+        for (code, stop) in [
+            (
+                "state_unreadable",
+                RemovalStop::StateUnreadable {
+                    reason: String::new(),
+                },
+            ),
+            (
+                "registration_unreadable",
+                RemovalStop::RegistrationUnreadable {
+                    reason: String::new(),
+                },
+            ),
+        ] {
+            let read: RemovalStop =
+                serde_json::from_value(serde_json::json!({ "code": code })).unwrap();
+            assert_eq!(read, stop);
+        }
+    }
 }

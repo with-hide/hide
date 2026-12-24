@@ -1120,14 +1120,15 @@ fn the_remove_command_refuses_what_the_dialog_refuses_and_closes_nothing() {
 
     set_row(&|row| {
         row.agent_line.agents.clear();
-        row.unavailable_reason = Some("git status: planted refusal".to_owned());
+        row.unavailable_reason =
+            Some("git status: warning: planted\nfatal: planted refusal\nhint: more".to_owned());
         row.deletion_gate = crate::worktrees::deletion_gate(row, false, 0);
     });
     let (code, detail) = refused(removal(&repo.linked));
     assert_eq!(code, "worktree_remove_needs_force");
     assert_eq!(
         detail.as_deref(),
-        Some("a status Git could not read: git status: planted refusal")
+        Some("a status Git could not read: fatal: planted refusal")
     );
     // The refusal had the device read again; its answer replaces the row.
     let reread = || {
