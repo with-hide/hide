@@ -1,0 +1,175 @@
+{
+  "source": "docs/ui-behavior/phone-app.md",
+  "folder": "docs/ui-behavior/phone-app",
+  "pieces": [
+    {
+      "name": "shared-parts",
+      "title": "Shared parts, motion and the connection",
+      "code": [
+        "web/src/mobile/layout.tsx",
+        "web/src/mobile/mobile.css",
+        "web/src/mobile/App.tsx",
+        "web/src/mobile/viewport.ts",
+        "web/src/mobile/keptTop.ts",
+        "web/src/mobile/link.ts",
+        "web/src/mobile/OfflineText.tsx",
+        "web/src/components/ui/sheet.tsx",
+        "web/src/components/ui/sheet-pull.ts",
+        "web/src/components/ui/press.ts",
+        "mobile/"
+      ],
+      "sections": [
+        "The phone app",
+        "Parts every screen shares",
+        "Moving between screens",
+        "Launch and reconnect"
+      ]
+    },
+    {
+      "name": "list",
+      "title": "The agent list and its head",
+      "code": [
+        "web/src/mobile/ListScreen.tsx",
+        "web/src/mobile/ListRows.tsx",
+        "web/src/mobile/Gathered.tsx",
+        "web/src/mobile/gather.ts",
+        "web/src/mobile/HostPicker.tsx",
+        "web/src/mobile/HostList.tsx",
+        "web/src/mobile/UsageRings.tsx",
+        "web/src/mobile/usageModel.ts",
+        "web/src/mobile/TabBar.tsx"
+      ],
+      "sections": [
+        "The list's head",
+        "The device sheet and every computer",
+        "The groups and rows",
+        "The bar at the foot"
+      ]
+    },
+    {
+      "name": "start-and-settings",
+      "title": "The first screen, the start sheet, Settings and notifications",
+      "code": [
+        "web/src/mobile/StartScreens.tsx",
+        "web/src/mobile/loader.tsx",
+        "web/src/mobile/ScanQr.tsx",
+        "web/src/mobile/StartSheet.tsx",
+        "web/src/mobile/StartWords.tsx",
+        "web/src/mobile/AgentChoice.tsx",
+        "web/src/mobile/start.ts",
+        "web/src/mobile/SettingsScreen.tsx",
+        "web/src/mobile/SettingsParts.tsx",
+        "web/src/mobile/push.ts",
+        "web/src/mobile/appPush.ts",
+        "web/src/mobile/appNotices.ts",
+        "hided/src/mobile/push.rs"
+      ],
+      "sections": [
+        "Pairing and the first screen",
+        "Scanning the QR",
+        "The start sheet",
+        "Settings",
+        "Notifications"
+      ]
+    },
+    {
+      "name": "conversation",
+      "title": "An agent's page and its conversation",
+      "code": [
+        "web/src/mobile/Detail.tsx",
+        "web/src/mobile/messages.ts",
+        "web/src/mobile/parts.tsx",
+        "web/src/mobile/FindBar.tsx",
+        "web/src/mobile/sessionFind.ts",
+        "web/src/mobile/markdown.tsx",
+        "hided/src/mobile/conversation.rs"
+      ],
+      "sections": [
+        "An agent's page",
+        "The conversation",
+        "The terminal tab",
+        "Finding in a conversation",
+        "An agent that sleeps or is gone"
+      ]
+    },
+    {
+      "name": "results",
+      "title": "An agent's results on the phone",
+      "code": [
+        "web/src/mobile/Looks.tsx",
+        "web/src/mobile/LookChanges.tsx",
+        "web/src/mobile/LookPdf.tsx",
+        "web/src/mobile/lookPages.ts",
+        "web/src/mobile/lookContent.ts",
+        "web/src/mobile/KeptLooks.tsx",
+        "web/src/mobile/webPage.ts"
+      ],
+      "sections": [
+        "볼 것"
+      ]
+    },
+    {
+      "name": "reply",
+      "title": "Replying and answering",
+      "code": [
+        "web/src/mobile/Detail.tsx",
+        "web/src/mobile/QuickKeys.tsx",
+        "web/src/mobile/KeyChooser.tsx",
+        "web/src/mobile/HeldKeyField.tsx",
+        "web/src/mobile/terminalKeys.ts",
+        "web/src/mobile/Attachments.tsx",
+        "web/src/mobile/uploads.ts",
+        "web/src/mobile/QueueGroup.tsx",
+        "web/src/mobile/AskCard.tsx"
+      ],
+      "sections": [
+        "The reply field",
+        "The quick keys",
+        "Files in a reply",
+        "Words that wait",
+        "Answering what the agent asks"
+      ]
+    },
+    {
+      "name": "missions-and-prs",
+      "title": "Missions and pull requests",
+      "code": [
+        "web/src/mobile/MissionsScreen.tsx",
+        "web/src/mobile/MissionDetail.tsx",
+        "web/src/mobile/MissionSteps.tsx",
+        "web/src/mobile/PhoneMissionMap.tsx",
+        "web/src/mobile/missionModel.ts",
+        "web/src/mobile/PrsScreen.tsx",
+        "web/src/mobile/PrDetail.tsx",
+        "web/src/mobile/PrDelegateSheet.tsx",
+        "web/src/mobile/prModel.ts"
+      ],
+      "sections": [
+        "Missions",
+        "Pull requests"
+      ]
+    },
+    {
+      "name": "bots",
+      "title": "Bots and automations",
+      "code": [
+        "web/src/mobile/BotsScreen.tsx",
+        "web/src/mobile/BotRoom.tsx",
+        "web/src/mobile/BotThread.tsx",
+        "web/src/mobile/BotThreadList.tsx",
+        "web/src/mobile/BotTalk.tsx",
+        "web/src/mobile/BotBox.tsx",
+        "web/src/mobile/botThreads.ts",
+        "web/src/mobile/botChecks.tsx",
+        "web/src/mobile/MessageSheet.tsx",
+        "web/src/mobile/AutomationDetail.tsx",
+        "web/src/mobile/AutomationRows.tsx",
+        "web/src/mobile/botAutomations.tsx"
+      ],
+      "sections": [
+        "Automations",
+        "Bots"
+      ]
+    }
+  ]
+}

@@ -37,6 +37,7 @@
   --text-headline: calc(18px * var(--interface-scale, 1));
   --radius-reply-bar-agent: 3px;
   --text-mobile-message-name: calc(16px * var(--interface-scale, 1));
+  --ease-glide: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @theme inline {
@@ -180,7 +181,6 @@
   --color-practice-keycap-ink: var(--practice-keycap-ink);
   --color-practice-zone-view: var(--practice-zone-view);
   --color-practice-zone-work: var(--practice-zone-work);
-  --color-practice-zone-project: var(--practice-zone-project);
 }
 
 :root {
@@ -526,6 +526,11 @@
   --motion-ask-unfold: 0.18;
   --motion-pane-veil: 0.14;
   --motion-pane-arrive: 1.5;
+  --motion-press-fade: 0.25;
+  --opacity-pressed: 0.55;
+  --blur-bar: 18px;
+  --opacity-bar: 0.82;
+  --motion-sheet: 0.44;
   --motion-subagent-orbit: 9;
   --size-overview-projects-min: 960px;
   --size-overview-usage-content: 1120px;
@@ -760,7 +765,6 @@
   --practice-keycap-ink: #1d1a14;
   --practice-zone-view: #a9cfe2;
   --practice-zone-work: #c3bbe3;
-  --practice-zone-project: #e6cf98;
 }
 
 .dark {
@@ -904,7 +908,6 @@
   --practice-keycap-ink: #1d1a14;
   --practice-zone-view: #a9cfe2;
   --practice-zone-work: #c3bbe3;
-  --practice-zone-project: #e6cf98;
 }
 
 /* The Hide color theme: the document root carries .palette-hide beside its mode class. */

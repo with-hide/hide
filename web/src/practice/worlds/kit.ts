@@ -683,6 +683,17 @@ export function withTasks(rest: SnapshotRest, tasks: ProjectTasksScope): Snapsho
   return everyScope(rest, (scope) => ({ ...scope, tasks }));
 }
 
+/** `rest` with `mission` asking on a row of its own in 내 차례, as the core names one in each scope (`mission_asks`), beside the agents its Conductor and workers are counted as. */
+export function withMissionAsk(rest: SnapshotRest, mission: string): SnapshotRest {
+  return everyScope(rest, (scope) => ({
+    ...scope,
+    mission_asks: [mission],
+    overview_needs_you: scope.overview_needs_you + 1, needs_you_lines: scope.needs_you_lines + 1,
+    groups: { ...scope.groups, needs_you: scope.groups.needs_you + 1 },
+    marks: { ...scope.marks, turn: scope.marks.turn + 1 },
+  }));
+}
+
 /**
  * The Hide AI tool's 제안 section for `workspaceId` with Hide AI on and nothing
  * to choose: the tool draws its tabs only once this section is read, so a world

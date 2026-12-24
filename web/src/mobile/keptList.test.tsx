@@ -158,7 +158,7 @@ it("keeps what stands under the head through a launch, and closes notifications 
   const first = await load();
   await first.greet();
   await first.serve({ type: "meta", push_mode: "off", other_phones: 2 }, agents(agent("결제 수정")), NOTICES, { type: "pong", id: 0 });
-  const others = () => q("header")!.textContent!.includes("2 other phones connected");
+  const others = () => q("[data-phone-list]")!.textContent!.includes("2 other phones connected");
   expect(others()).toBe(true);
   await leave();
   closeStale.mockClear();

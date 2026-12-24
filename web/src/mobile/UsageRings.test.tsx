@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LimitCell } from "../generated/hided-ws";
 import { clientI18n } from "../i18n/translator";
-import { ListScreen } from "./App";
+import { ListScreen } from "./ListScreen";
 import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
 import type { PhoneUsage } from "./protocol";

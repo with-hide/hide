@@ -29,7 +29,7 @@ export function mountPractice(root: Root, params: URLSearchParams) {
   }
   root.render(
     <StrictMode>
-      <PracticeApp opening={params.get("chapter")} show={params.get("show") === "1"} />
+      <PracticeApp opening={params.get("chapter")} />
     </StrictMode>,
   );
 }

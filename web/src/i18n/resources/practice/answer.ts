@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 8's words (`practice/chapters/answer.ts`).
+// The words (`practice/chapters/answer.ts`).
 const en = {
   "practice.answer.title": "From your phone",
   "practice.answer.summary": "Answer an agent's question from your phone while you are away",
