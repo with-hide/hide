@@ -1630,10 +1630,11 @@ pub struct NodeState {
     pub own_met_at_unix_ms: Option<u64>,
     /// The warnings the node carries now, at most one of each kind.
     pub warnings: Vec<NodeWarning>,
-    /// The Conductor holds this node, not yet started, on purpose: why and
-    /// until when, at most `DELAY_LIMIT_MINUTES` (`hide mission node --hold
-    /// --for`). No stall is raised on it, it cannot start, and it ends by
-    /// itself (`Runtime::stall_missions`).
+    /// The Conductor holds this node on purpose: why and until when, at most
+    /// `DELAY_LIMIT_MINUTES` (`hide mission node --hold --for`). Before the
+    /// node starts it cannot start and no stall is raised on it; at work its
+    /// merge alone is held (`Mission::work_waits`). It ends by itself
+    /// (`Runtime::stall_missions`).
     pub hold: Option<NodeHold>,
     /// The title a person gave the node from the map or `hide mission
     /// rename` (with-hide/hide#3465), which every screen and Hide's own
@@ -4061,7 +4062,8 @@ pub struct NodePatch {
     pub reviewer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifier: Option<String>,
-    /// Holds the node, not yet started (`NodeState::hold`); `null` lifts it.
+    /// Holds the node, or its merge once it is at work (`NodeState::hold`);
+    /// `null` lifts it.
     #[serde(
         default,
         deserialize_with = "double",

@@ -1414,9 +1414,9 @@ fn waiting_pull<'a>(
 pub(crate) const IDLE_THAT_TELLS_MS: u64 = 10 * 60_000;
 
 /// Whether nothing on the code host moves a waiting pull request by itself:
-/// its CI ended, it is in no merge queue and its host asks no one's
-/// approval. A queue place or a CI the host has not said is not known to
-/// stand still.
+/// its CI ended, Hide sees it in no merge queue (a host whose queue Hide
+/// does not read included) and its host asks no one's approval. A queue
+/// place or a CI the host has not said is not known to stand still.
 fn stands_still(pull: &PullRequestSnapshot) -> bool {
     matches!(pull.ci_end(), CiEnd::Ended(_) | CiEnd::NoChecks)
         && matches!(

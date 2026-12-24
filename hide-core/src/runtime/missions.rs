@@ -2324,7 +2324,7 @@ fn round_body(
             };
             news(
                 format!(
-                    "Nobody moves {name} on commit {commit}: its CI ended, it is in no merge queue, and its worker, its checkers and you have rested for {} minutes",
+                    "Nobody moves {name} on commit {commit}: its CI ended, Hide sees it in no merge queue, and its worker, its checkers and you have rested for {} minutes",
                     crate::mission_health::IDLE_THAT_TELLS_MS / 60_000
                 ),
                 &format!(

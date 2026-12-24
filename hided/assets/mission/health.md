@@ -35,18 +35,18 @@ A failed CI and a review asking for changes are the working worker's to answer a
 A node stopped at its review round limit is yours to move (Verification strength), so its warning counts in the safety net from when it was raised.
 The operator can still settle a raised node from its panel on the map; you then get a letter saying what they did.
 The same cause is raised once.
-CI, review and merge waits call no one, and a worker waiting on them, or on the operator's answer to a raise on its node or to your `hide mission decide --node` question about it, gets no no-activity letter from its watch, nor does one whose node waits on a delay or a hold.
+CI, review and merge waits call no one, and a worker waiting on them, or on the operator's answer to a raise on its node or to your `hide mission decide --node` question about it, gets no no-activity letter from its watch, nor does one whose node waits on a delay.
 A failed CI is its worker's to run again or fix, so it is no wait: put a wait on the operator that is not a merge on the map with `decide --node`, or the quiet worker is warned.
 
 Two signs that a worker is stuck are told to you first: a node whose review or verification round at the strength's limit failed (`hide mission help review`, says what to do), and a node whose worker stopped for 5 minutes.
 There is no warning about pushes: a stopped worker is told by its stop, and one that goes round in circles by its review's round limit.
 While a node waits on a delay, or on a hold set before it started, no warning of any kind stands or rises on it; once the wait ends each is judged again, and a stop counts its 5 minutes from then.
 A worker asleep is no wait and gets no warning; its card says asleep.
-A worker is stopped when its program runs, its turn ended and it waits on nothing: no question or approval for the operator, no person's turn, child, background task, checks or reply it waits on, no letter of its own waiting for an answer, and no report to you as its last word; and its node waits on no one either (no pull request waiting on CI, a review or the merge, no raise, no question of yours about it, no delay or hold, and no gate that is all it owes).
+A worker is stopped when its program runs, its turn ended and it waits on nothing: no question or approval for the operator, no person's turn, child, background task, checks or reply it waits on, no letter of its own waiting for an answer, and no report to you as its last word; and its node waits on no one either (no pull request waiting on CI, a review or the merge, no raise, no question of yours about it, no delay, and no gate that is all it owes).
 Its letter says why the turn ended when the agent said: a usage limit, with the agent's own line and its reset time when it gave one, or an API error; otherwise that it ended with no report.
 Send it on with a letter saying what is left, or give the node a fresh worker (Handing a node to a fresh worker in `hide mission help run`); on a usage limit, send it on once the limit resets (hold the mission until then with `hide mission delay`) or give the node a fresh worker on another model.
 The map draws the node `Stopped` with its cause and how long ago from the moment Hide sees it stop, before the letter, and the 5 minutes count from then too, not from the worker's last turn.
-Each sends you one letter and puts ⚠ on the node, on the map and in `hide mission show`; a passing or skipped review, the stopped worker at work or waiting again, or its node waiting on someone or on a delay or hold, takes it off with its letter if not sent yet, and a warning that stands is never sent again (one raised while your letters are full is sent once there is room).
+Each sends you one letter and puts ⚠ on the node, on the map and in `hide mission show`; a passing or skipped review, the stopped worker at work or waiting again, or its node waiting on someone or on a delay, takes it off with its letter if not sent yet, and a warning that stands is never sent again (one raised while your letters are full is sent once there is room).
 You get one letter per stop, and while its warning stands its watch sends you no no-activity letter; the raise the stopped warning becomes after 30 minutes does not take that warning off.
 Read the node with `hide mission show <node>` and judge whether its worker needs another approach or the node a fresh worker.
 The round limit's warning stays yours: it stands while the node is stopped at its limit, whether its worker is awake or asleep, and goes when that line passes, you skip it naming a follow-up node, or a fresh worker is bound; it is never raised as stalled, and reaches the operator only through the safety net, as your own unsettled raise does.
@@ -64,7 +64,7 @@ Every node not finished is someone's move, and a move that does not come is rais
 
 A stall is a raise like any other: yours to settle, and part of the safety net once it stands 20 minutes while you rest.
 
-Long before that hour, a pull request nobody moves is told to you once: its CI ended, it is in no merge queue and waits for no approval, the node's worker and checkers rest, and you have rested for 10 minutes too.
+Long before that hour, a pull request nobody moves is told to you once: its CI ended, Hide sees it in no merge queue, it waits for no approval, the node's worker and checkers rest, and you have rested for 10 minutes too.
 It is news, never a raise, and it comes whether or not the node was ready: a line a new commit opened again, or a checker that fell asleep before it answered, stands still the same way.
 Do the next step then: merge it, or take the one that is missing.
 Never end your turn with work you can do yourself left behind a wait that covers only part of it.
