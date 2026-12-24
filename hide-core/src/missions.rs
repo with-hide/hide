@@ -4083,11 +4083,25 @@ fn double<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 pub use crate::dag::valid_key;
 
 pub(crate) fn valid_text(value: &str, limit: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= limit
-        && !value
-            .chars()
-            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    text_fault(value, limit).is_none()
+}
+
+/// What keeps `value` from being a text of at most `limit` bytes, in words a
+/// refusal gives after the text's name; never the text itself, which may
+/// carry a secret.
+pub(crate) fn text_fault(value: &str, limit: usize) -> Option<String> {
+    if value.trim().is_empty() {
+        Some("is empty".into())
+    } else if value.len() > limit {
+        Some(format!("is {} bytes, at most {limit}", value.len()))
+    } else if value
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        Some("holds a control character".into())
+    } else {
+        None
+    }
 }
 
 /// A report's conclusion: its first line with anything but blanks and
