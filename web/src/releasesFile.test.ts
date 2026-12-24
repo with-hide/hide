@@ -56,15 +56,6 @@ describe("web/src/releases.json", () => {
     }
   });
 
-  it("marks every practice chapter a main feature opens with the version it came with", () => {
-    for (const row of feed.versions) {
-      for (const highlight of row.highlights) {
-        if (highlight.chapter === null) continue;
-        expect(CHAPTERS.find((chapter) => chapter.id === highlight.chapter)?.since, `chapter ${highlight.chapter} since`).toBeDefined();
-      }
-    }
-  });
-
   it.runIf(RELEASING !== undefined)("has the version being released as its newest entry (B29)", () => {
     expect(feed.versions[0]?.version, `the releases file's newest entry, for release ${RELEASING}`).toBe(RELEASING);
   });

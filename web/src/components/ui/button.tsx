@@ -2,6 +2,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils";
+import { PRESS_DIM, PRESS_FADE } from "./press";
 
 // shadcn Button on hide tokens; the gallery's Button section draws each
 // variant and size under the same names (docs/DESIGN_GUIDE.md, Which part).
@@ -16,24 +17,24 @@ import { cn } from "../../lib/utils";
 // corner notice: the accent's light fill and the accent as its words, so it
 // stands out without the full lime a screen's one primary action has. `ask`
 // is the primary action of a card on the ask surface (`border-warning/50
-// bg-warning/10`), in the colour the sidebar's 내 차례 rows ask with.
+// bg-warning/10`), in the colour the sidebar's 내 차례 rows ask with. Under a finger every variant answers at once (`press.ts`).
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-xs whitespace-nowrap rounded-sm font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-(--opacity-disabled) aria-invalid:ring-1 aria-invalid:ring-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--size-icon)",
+  `inline-flex shrink-0 items-center justify-center gap-xs whitespace-nowrap rounded-sm font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-(--opacity-disabled) aria-invalid:ring-1 aria-invalid:ring-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--size-icon) ${PRESS_FADE}`,
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
-        outline: "border border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
-        secondary: "border border-hairline bg-secondary text-secondary-foreground hover:fill-hovered",
-        ghost: "text-subtle-foreground hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
-        text: "font-normal text-subtle-foreground hover:text-foreground",
-        "text-link": "font-normal text-subtle-foreground underline-offset-4 hover:text-foreground hover:underline",
-        "row-action": "font-normal text-muted-foreground hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary",
-        practice: "font-semibold bg-practice-accent text-practice-ink hover:bg-practice-accent-strong",
-        tint: "bg-selected text-primary hover:bg-primary/20",
-        ask: "bg-warning text-status-foreground hover:bg-warning/90",
+        default: `bg-primary text-primary-foreground hover:bg-primary/90 ${PRESS_DIM}`,
+        destructive: `bg-destructive text-destructive-foreground hover:bg-destructive/90 ${PRESS_DIM}`,
+        outline: `border border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground ${PRESS_DIM}`,
+        secondary: `border border-hairline bg-secondary text-secondary-foreground hover:fill-hovered ${PRESS_DIM}`,
+        ghost: "text-subtle-foreground hover:bg-accent hover:text-accent-foreground press:bg-accent press:text-accent-foreground",
+        link: `text-primary underline-offset-4 hover:underline ${PRESS_DIM}`,
+        text: `font-normal text-subtle-foreground hover:text-foreground ${PRESS_DIM}`,
+        "text-link": `font-normal text-subtle-foreground underline-offset-4 hover:text-foreground hover:underline ${PRESS_DIM}`,
+        "row-action": "font-normal text-muted-foreground hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary press:bg-secondary press:text-foreground",
+        practice: `font-semibold bg-practice-accent text-practice-ink hover:bg-practice-accent-strong ${PRESS_DIM}`,
+        tint: `bg-selected text-primary hover:bg-primary/20 ${PRESS_DIM}`,
+        ask: `bg-warning text-status-foreground hover:bg-warning/90 ${PRESS_DIM}`,
       },
       size: {
         default: "h-(--size-control) px-md text-body",

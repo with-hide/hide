@@ -1,7 +1,7 @@
 // The phone app's home with one row that needs you, drawn by the phone's own `ListScreen` over invented rows.
 // The phone keeps its state in its own store, which this part seeds and restores on the way out.
 import { useLayoutEffect } from "react";
-import { ListScreen } from "../../mobile/App";
+import { ListScreen } from "../../mobile/ListScreen";
 import type { AgentGroup, GroupRow, PhoneAgent } from "../../mobile/protocol";
 import { patch, usePhone } from "../../mobile/store";
 import "../../mobile/mobile.css";

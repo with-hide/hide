@@ -17,6 +17,9 @@ import { setBotDraft } from "./store";
 /** The room left between the raised message and the sheet, and between it and the page's head. */
 const GAP = 8;
 
+/** Over the raised message (`desk-chat.tsx`, z-55), which stands over the dim every other sheet stands on. */
+const OVER_RAISED = 60;
+
 /** How far the raised message moves up so the sheet does not cover it, its top never past the page's head: a long one keeps its start in sight. */
 function liftOver(sheet: HTMLElement): number {
   const rows = [...document.querySelectorAll<HTMLElement>("[data-desk-message-raised]")].map((row) => row.getBoundingClientRect());
@@ -27,14 +30,14 @@ function liftOver(sheet: HTMLElement): number {
   return Math.max(0, Math.min(bottom + GAP - (window.innerHeight - sheet.offsetHeight), top - head - GAP));
 }
 
-/** The sheet's grip, which tells once how far the raised message moves up (`liftOver`), when the sheet it stands in is laid out. */
-function SheetGrip({ onLift, className }: { onLift: (pixels: number) => void; className: string }) {
-  const grip = useRef<HTMLSpanElement>(null);
+/** The sheet's name, read alone, which tells once how far the raised message moves up (`liftOver`), when the sheet it stands in is laid out. */
+function MenuTitle({ onLift, children }: { onLift: (pixels: number) => void; children: string }) {
+  const title = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    const sheet = grip.current?.closest<HTMLElement>("[data-slot=sheet-content]");
+    const sheet = title.current?.closest<HTMLElement>("[data-slot=sheet-content]");
     if (sheet) onLift(liftOver(sheet));
   }, []);
-  return <span ref={grip} aria-hidden="true" className={className} />;
+  return <SheetTitle ref={title} className="sr-only">{children}</SheetTitle>;
 }
 
 /** `box` is the box a quote goes over; `onStart` opens a thread from the message, in a bot's lasting conversation alone (threads go one level deep). */
@@ -54,16 +57,15 @@ export function MessageSheet({ post, box, onStart, onLift, onClose }: { post: Qu
     }
   };
   const row = (action: PostAction, Icon: LucideIcon, label: string, strong = false) => (
-    <Button variant="ghost" className={cn("h-auto min-h-(--size-touch-target) w-full justify-start gap-lg px-lg py-lg text-title", strong ? "font-semibold" : "font-normal")} data-phone-message-action={action} onClick={() => act(action)}>
+    <Button variant="ghost" className={cn("h-auto min-h-(--size-touch-target) justify-start gap-lg -mx-xl rounded-none px-xl py-lg text-title", strong ? "font-semibold" : "font-normal")} data-phone-message-action={action} onClick={() => act(action)}>
       <Icon aria-hidden="true" className="size-(--size-icon-lg) text-subtle-foreground" />
       {label}
     </Button>
   );
   return (
     <Sheet open={post !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <SheetContent side="bottom" aria-describedby={undefined} className="phone-safe-bottom z-60 rounded-t-xl pt-sm" data-phone-message-sheet={post?.item} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
-        <SheetTitle className="sr-only">{t("deskBots.post.menu")}</SheetTitle>
-        <SheetGrip onLift={onLift} className="mx-auto mb-sm h-xs w-(--size-control-lg) shrink-0 rounded-full bg-muted-foreground opacity-(--opacity-dimmed)" />
+      <SheetContent side="bottom" aria-describedby={undefined} style={{ zIndex: OVER_RAISED }} data-phone-message-sheet={post?.item} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
+        <MenuTitle onLift={onLift}>{t("deskBots.post.menu")}</MenuTitle>
         {row("quote", ReplyIcon, t("deskBots.post.quote"), true)}
         {row("copy", CopyIcon, t("deskBots.post.copy"))}
         {onStart ? row("start", MessageSquarePlusIcon, t("deskBots.post.startHere")) : null}

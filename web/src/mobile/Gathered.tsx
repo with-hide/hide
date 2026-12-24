@@ -377,7 +377,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
         <ul className="divide-y divide-border border-b border-border" data-phone-gathered-asks={own.rows.length}>
           {own.rows.map((ask) => (
             <li key={key(ask.id)} className="relative" data-phone-gathered-ask={key(ask.id)}>
-              <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, ask.id))} />
+              <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} onClick={() => openAddress(automationLink(host, ask.id))} />
               <div className="pointer-events-none relative flex">
                 <AutomationAskBody name={ask.name} reason={ask.reason} computer={computer} />
               </div>
@@ -390,7 +390,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
         <ul data-phone-gathered-looks={own.rows.length}>
           {own.rows.map((look) => (
             <li key={key(look.id)} className="relative" data-phone-gathered-look={key(look.id)}>
-              <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, look.id))} />
+              <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} onClick={() => openAddress(automationLink(host, look.id))} />
               <div className="pointer-events-none relative flex">
                 <AutomationLookBody name={look.name} group={own.group} automation={look} computer={computer} />
               </div>

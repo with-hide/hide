@@ -242,13 +242,13 @@ async fn check(
     address: &str,
     stopping: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let open = tokio_tungstenite::connect_async(address);
+    let open = crate::wss::connect(address, Default::default());
     let opened = tokio::select! {
         opened = tokio::time::timeout(CHECK_DEADLINE, open) => opened,
         _ = stopping.wait_for(|stopping| *stopping) => return Err("stopping".to_owned()),
     };
     match opened {
-        Ok(Ok((mut socket, _))) => {
+        Ok(Ok(mut socket)) => {
             let _ = socket.close(None).await;
             Ok(())
         }

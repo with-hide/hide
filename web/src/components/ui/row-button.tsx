@@ -1,10 +1,12 @@
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils";
+import { PRESS_FADE, PRESS_ROW } from "./press";
 
 // The ring is drawn inside: a row meets the edges of a scrolling list, which
 // would clip a ring drawn outside it.
 // A selected row already reads by its fill, so its focus ring steps back to a quieter line.
-const row = "rounded-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[selected=true]:focus-visible:ring-ring/40 aria-[current=true]:focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-(--opacity-disabled)";
+// A finger lights the row whoever draws its hover (`press.ts`).
+const row = `${PRESS_FADE} ${PRESS_ROW} rounded-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[selected=true]:focus-visible:ring-ring/40 aria-[current=true]:focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-(--opacity-disabled)`;
 
 /**
  * A whole row that is one action (open, pick, expand): it spans its line,

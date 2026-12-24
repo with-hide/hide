@@ -101,7 +101,7 @@ export function AutomationAskRows({ ids, computer }: { ids: readonly string[]; c
     <ul data-phone-automation-asks={asking.length}>
       {asking.map(({ automation, paused }) => (
         <li key={automation.id} className="relative" data-phone-automation-ask={automation.id}>
-          <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => openAutomation(automation.id)} />
+          <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} onClick={() => openAutomation(automation.id)} />
           {/* One line of 내 차례 on the desktop's row (`SidebarAutomationAskRow`): the turn mark and the automation's mark, the name,
               then `자동화 <why> · 고치고`, the computer's letters, and [다시 켜기] at the right. */}
           <div className="pointer-events-none relative flex items-start gap-sm">
@@ -132,7 +132,7 @@ export function AutomationLookRows({ ids, computer, group }: { ids: readonly str
     <ul data-phone-automation-looks={looking.length}>
       {looking.map((automation) => (
         <li key={automation.id} className="relative" data-phone-automation-look={automation.id}>
-          <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => { if (automation.look_run !== undefined) seeAutomationLook(automation.id, automation.look_run); openAutomation(automation.id); }} />
+          <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} onClick={() => { if (automation.look_run !== undefined) seeAutomationLook(automation.id, automation.look_run); openAutomation(automation.id); }} />
           <div className="pointer-events-none relative flex">
             <AutomationLookBody name={automation.name} group={group} automation={automation} computer={computer} />
           </div>
