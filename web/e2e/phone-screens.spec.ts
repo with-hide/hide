@@ -14,12 +14,12 @@ test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: tru
 
 type Relay = Awaited<ReturnType<typeof startPhoneRelay>>;
 
-/** What the Android app does on the system back (`ShellActivity.pressPageBack`): it presses the page's own visible back. */
+/** What the Android app's system back comes to with no menu open (`appBack.ts`): the visible back of the screen on view, never of one that is leaving. */
 async function systemBack(page: Page): Promise<void> {
   const pressed = await page.evaluate(() => {
     const dialog = [...document.querySelectorAll('[role="dialog"][data-state="open"]')].pop();
-    const back = (dialog || document).querySelector<HTMLButtonElement>("button[data-phone-back]:not(:disabled)");
-    if (!back || !back.getClientRects().length) return false;
+    const back = [...(dialog || document).querySelectorAll<HTMLButtonElement>("button[data-phone-back]:not(:disabled)")].filter((one) => one.getClientRects().length > 0 && !one.closest("[inert]")).at(-1);
+    if (!back) return false;
     (document.activeElement as HTMLElement | null)?.blur();
     back.click();
     return true;
