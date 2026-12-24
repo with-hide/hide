@@ -116,7 +116,9 @@ function ViewAreasPanel({ workspaceId, owner, actions, kind = "file" }: { worksp
   return <Tree layout={layout} adapter={adapter} />;
 }
 
-function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" | "focus-mode" | "focus-mode-view-focused" }) {
+const ASKED = ["테두리를 1px로 줄일까요, 색만 흐리게 할까요?", "밝은 테마도 이번에 같이 바꿀까요?"];
+
+function PaneFocusDemo({ state }: { state: "split" | "arrive" | "ask" | "ask-elsewhere" | "beside-view" | "beside-view-focused" | "beside-page" | "zoomed" | "device" | "focus-mode" | "focus-mode-view-focused" }) {
   const owner = useKeyboardOwner();
   const actions = useMemo(() => createActions(() => true), []);
   const zoomed = state === "zoomed";
@@ -124,6 +126,8 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
   const withView = state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || focusMode;
   const viewFocused = state === "beside-view-focused" || state === "focus-mode-view-focused";
   const isDevice = state === "device";
+  // The agent's pane asks two questions, with the keyboard in it or, `ask-elsewhere`, in the pane beside it.
+  const asking = state === "ask" || state === "ask-elsewhere";
 
   const p1 = useMemo(() => makePane("focus-p1", "Claude Code", "포커스 테두리 손보기", isDevice ? "mac-mini" : "local"), [isDevice]);
   const p2 = useMemo(() => makePane("focus-p2", "zsh ~/projects/hide", null, isDevice ? "mac-mini" : "local"), [isDevice]);
@@ -217,6 +221,7 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
       pane_id: p1.id, agent_kind: "claude", status_code: "approval", mark: "turn", identity_label: "포커스 테두리 손보기",
       letters_waiting: 0, notices_waiting: 0, letters_reason: null,
       state: { working: false, mark_tone: { read: false } },
+      ...(asking ? { status_code: "question", open_asks: { session: { device_id: "local", agent: "claude", session_id: "gallery-ask" }, items: ASKED.map((text, index) => ({ id: `ask-${index}`, text, at_unix_ms: Date.now() - 180_000 })) } } : {}),
     } as unknown as AgentRow;
     const rest = legacyRest({
       navigator: {
@@ -231,7 +236,7 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
       pane_layouts: [paneLayout],
       terminal: {
         panes: [p1, p2, p3].map((row) => ({ pane_id: row.id, transport_state: "connected", exit_code: null, closed: false, transport_message: null, transport_generation: 1, transport_attempt: 0, transport_last_attempt_at_unix_ms: null, transport_exit_category: null, transport_retry_decision: "none" })),
-        headers: {},
+        headers: asking ? { [p1.id]: { working: false, notice: null, progress: null, request: { text: "포커스 테두리 색과 두께 다시 보기", images: 0 }, band: { kind: "answer", reason: ASKED[0], since_unix_ms: Date.now() - 180_000, action: null, more: 0 } } } : {},
       },
       workspace_view: { ...blankWorkspaceView(),
         device_id: "local", path: "/fixture/hide", open: withView,
@@ -272,14 +277,15 @@ function PaneFocusDemo({ state }: { state: "split" | "arrive" | "beside-view" | 
       if (viewFocused) {
         noteKeyboardOwner({ kind: "view", workspace: checkout.id, areaId: "v1" });
       } else {
-        focusTerminal(p1.id);
-        noteKeyboardOwner({ kind: "pane", workspace: checkout.id, paneId: p1.id });
+        const keyboard = state === "ask-elsewhere" ? p2.id : p1.id;
+        focusTerminal(keyboard);
+        noteKeyboardOwner({ kind: "pane", workspace: checkout.id, paneId: keyboard });
         // Arrived at from the sidebar or Ctrl+Tab: the keyboard pane rings once (reload to see it again).
         if (state === "arrive") useUiStore.getState().setArrival(p1.id);
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [checkout, tab, paneLayout, agentLayout, p1, p2, p3, withView, viewFocused, isDevice, focusMode, state]);
+  }, [checkout, tab, paneLayout, agentLayout, p1, p2, p3, withView, viewFocused, isDevice, focusMode, asking, state]);
 
   if (focusMode) {
     return (
@@ -318,7 +324,7 @@ export function AreaFocusScene({ theme, palette = "neutral", state }: { theme: "
     return remove;
   }, [theme, palette, state]);
 
-  if (state === "split" || state === "arrive" || state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || state === "zoomed" || state === "device" || state === "focus-mode" || state === "focus-mode-view-focused") {
+  if (state === "split" || state === "arrive" || state === "ask" || state === "ask-elsewhere" || state === "beside-view" || state === "beside-view-focused" || state === "beside-page" || state === "zoomed" || state === "device" || state === "focus-mode" || state === "focus-mode-view-focused") {
     return <TooltipProvider><PaneFocusDemo state={state} /></TooltipProvider>;
   }
   return (
