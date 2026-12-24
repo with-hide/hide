@@ -14,7 +14,7 @@ use super::build::{
 };
 use crate::claude_attachment::Attachment;
 use crate::turns::wake::{
-    TaskEnd, TaskStart, TaskStatus, followed, task_ends, task_start, usage_number,
+    TaskEnd, TaskStart, TaskStatus, followed, start_unknown, task_ends, task_start, usage_number,
 };
 
 pub(super) const LINES: Lines = Lines {
@@ -446,6 +446,9 @@ fn result(record: &Value, block: &Value, thread: &mut Thread) {
     // A call that moved work to the background says so in its result, read
     // as the wait reads it: where it started, for an end that does not say
     // what it was.
+    if start_unknown(record) {
+        thread.skip(super::BACKGROUND_START_UNKNOWN);
+    }
     if let Some(start) = task_start(record, block) {
         let (task, kind) = match start {
             TaskStart::Command(task) => (task, Some(BackgroundKind::Command)),
@@ -544,6 +547,7 @@ mod tests {
             ("Bash", "nohup make > log 2>&1 &", 1),
             ("PowerShell", "& make; ls", 0),
             ("PowerShell", "make &", 1),
+            ("PowerShell", "Start-Process make", 1),
         ] {
             let mut thread = Thread::new(true);
             let call = json!({"type": "assistant", "message": {"role": "assistant", "id": "m1",
@@ -555,6 +559,22 @@ mod tests {
             let count = skipped.get("background_start_unknown").copied();
             assert_eq!(count.unwrap_or(0), counted, "{name} {command}");
         }
+    }
+
+    /// A teammate the agent spawned runs on, and no record says when it ends: it
+    /// is counted, never drawn as running for good.
+    #[test]
+    fn a_spawned_teammate_is_counted_and_never_marked_as_running() {
+        let spawned = json!({"type": "user", "toolUseResult": {"status": "teammate_spawned",
+            "teammate_id": "t1"}, "message": {"role": "user", "content": [{"type": "tool_result",
+            "tool_use_id": "toolu_1", "content": [{"type": "text",
+            "text": "Spawned successfully.\nThe agent is now running and will receive instructions via mailbox."}]}]}});
+        let mut thread = Thread::new(true);
+        record(&spawned, &mut thread);
+        let (updates, skipped) = thread.into_parts();
+        assert_eq!(skipped.get("background_start_unknown"), Some(&1));
+        let drawn = serde_json::to_string(&updates).unwrap();
+        assert!(!drawn.contains("background_start"), "{drawn}");
     }
 
     /// A command moved to the background so that a message could reach the

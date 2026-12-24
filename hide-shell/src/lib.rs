@@ -182,8 +182,8 @@ pub struct ShellLine {
     pub bodies: Vec<bool>,
     /// The line defines a function, which a later word may call.
     pub functions: bool,
-    /// An `&` lets a command go on beside the line, which may end before it
-    /// does.
+    /// An `&`, or PowerShell's `Start-Process` or `Start-Job`, lets a command
+    /// go on beside the line, which may end before it does.
     pub background: bool,
     /// A redirection has no word after it: the line's end, a list separator
     /// or another operator stands where its file should be (`echo x >`,
@@ -1124,6 +1124,8 @@ mod tests {
             ("make &> log && echo 'a & b' |& cat", Syntax::Posix, false),
             ("make &", Syntax::PowerShell, true),
             ("& make && ls", Syntax::PowerShell, false),
+            ("cd x; start-process make", Syntax::PowerShell, true),
+            ("Start-Service x", Syntax::PowerShell, false),
         ] {
             assert_eq!(shell_line(text, syntax).background, background, "{text}");
         }

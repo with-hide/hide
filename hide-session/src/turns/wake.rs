@@ -55,7 +55,10 @@ pub(crate) fn starts_work(name: &str) -> bool {
 /// tool counts as one that may leave work nothing names, a tool a later Claude
 /// Code adds among them, since the operator's own CLI updates by itself: today
 /// a timer that wakes the agent later (`CronCreate`, `ScheduleWakeup`), a
-/// `Workflow`, and a subagent taken up again (`SendMessage`).
+/// `Workflow`, and a subagent taken up again (`SendMessage`). An MCP server's
+/// tools (`mcp__…`) are the one exception to the names: a call of theirs moved
+/// to the background is read, and what the server does by itself after its
+/// answer is not the agent's work and is not seen.
 pub(crate) fn followed(name: &str) -> bool {
     starts_work(name)
         || name.starts_with("mcp__")
@@ -280,8 +283,10 @@ pub(crate) fn task_start<'a>(record: &'a Value, block: &'a Value) -> Option<Task
     if let Some(id) = result["backgroundTaskId"].as_str() {
         return Some(TaskStart::Command(id));
     }
-    // A skill that runs as a subagent of its own.
-    if result["status"] == "forked" && result["background"] == true {
+    // A subagent, or a skill that runs as one, that goes on past its call.
+    if result["status"] == "async_launched"
+        || (result["status"] == "forked" && result["background"] == true)
+    {
         return result["agentId"].as_str().map(TaskStart::Subagent);
     }
     match &block["content"] {
@@ -291,6 +296,22 @@ pub(crate) fn task_start<'a>(record: &'a Value, block: &'a Value) -> Option<Task
             .filter_map(|part| part["text"].as_str())
             .find_map(started_by),
         _ => None,
+    }
+}
+
+/// Whether the result in `record` says its call left something in a state this
+/// reader cannot follow: a teammate it spawned (`teammate_spawned`), whose end
+/// no record names, an agent elsewhere (`remote_launched`), a state a later
+/// Claude Code adds, or one that goes on with no id. Work may run on there that
+/// no start names. A forked skill's result is written once the skill ended,
+/// unless it says `background`.
+pub(crate) fn start_unknown(record: &Value) -> bool {
+    let result = &record["toolUseResult"];
+    match result["status"].as_str() {
+        None | Some("completed") => false,
+        Some("forked") if result["background"] != true => false,
+        Some("async_launched" | "forked") => !result["agentId"].is_string(),
+        Some(_) => true,
     }
 }
 
@@ -655,7 +676,7 @@ mod tests {
         );
     }
 
-    /// Every way Claude Code 2.1.357 says that a call runs on past its result:
+    /// Every way Claude Code (2.1.312, in the pinned adapter, and 2.1.357) says that a call runs on past its result:
     /// the words of its shell tool, an MCP server's and a skill's, and the
     /// fields its shell tool and a skill write beside them. Read again when
     /// the adapter's pin is raised (docs/install/first-launch.md).
@@ -688,6 +709,10 @@ mod tests {
                 subagent: true,
             }]
         );
+        // A subagent says it by its state, whatever its words are.
+        let mut launched = result("Launched.");
+        launched["toolUseResult"] = json!({"status": "async_launched", "agentId": "a1"});
+        assert_eq!(marks(launched), marks(skill.clone()));
         // A skill that ended with its call, and a call its server took back.
         skill["toolUseResult"]["background"] = json!(false);
         assert!(marks(skill).is_empty());
@@ -697,6 +722,29 @@ mod tests {
             ))
             .is_empty()
         );
+    }
+
+    /// A result in a state nobody checked may have left work running.
+    #[test]
+    fn a_result_in_a_state_not_known_is_told_from_one_that_ended() {
+        for (result, unknown) in [
+            (
+                json!({"status": "teammate_spawned", "teammate_id": "t1"}),
+                true,
+            ),
+            (json!({"status": "remote_launched"}), true),
+            (json!({"status": "a_new_state"}), true),
+            (json!({"status": "async_launched"}), true),
+            (json!({"status": "async_launched", "agentId": "a1"}), false),
+            (json!({"status": "forked", "background": true}), true),
+            (json!({"status": "forked", "agentId": "a1"}), false),
+            (json!({"status": "completed"}), false),
+            (json!({"stdout": ""}), false),
+            (json!("Error: it failed"), false),
+        ] {
+            let record = json!({"toolUseResult": result});
+            assert_eq!(start_unknown(&record), unknown, "{result}");
+        }
     }
 
     /// A tool nobody checked is one whose work may run on.
