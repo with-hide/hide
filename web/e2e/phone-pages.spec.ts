@@ -163,8 +163,20 @@ test("a thumb that scrolls from the left edge scrolls, on a list and on a page o
   await onView(page, '[data-phone-mission="mission-release"]').tap();
   await atRest(page);
   const steps = page.locator('[data-phone-page-key="mission:mission-release"] main > div.overflow-auto');
+  const rested = await steps.evaluateHandle((element) => ({ done: new Promise<void>((done) => element.addEventListener("scrollend", () => done(), { once: true })) }));
   await finger(page, thumb(24), async () => { expect((await stands(page)).front).toBe(0); });
   await expect.poll(() => steps.evaluate((element) => element.scrollTop)).toBeGreaterThan(60);
+
+  // A swipe across that starts a little downward still goes back, and the browser scrolls nothing for it on the way. It begins once the
+  // list has come to rest: a finger put down on one that coasts is the browser's.
+  await rested.evaluate(({ done }) => done);
+  const read = await steps.evaluate((element) => element.scrollTop);
+  const across: [number, number][] = [[4, 300], [10, 303], ...Array.from({ length: 14 }, (_, step): [number, number] => [28 + step * 18, 306 + step * 4])];
+  await finger(page, across, async () => {
+    expect((await stands(page)).front).toBeGreaterThan(0.5);
+    expect(await steps.evaluate((element) => element.scrollTop)).toBe(read);
+  });
+  await expect(page.locator('[data-phone-tab="missions"]')).toBeVisible();
 });
 
 test("a mission gone back to shows the steps or the map it was left on, where it was read", async ({ page }) => {

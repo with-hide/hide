@@ -152,6 +152,39 @@ it("takes a reply's words out of the field when the computer took them while ano
   expect(field()).toBe("and tell me");
 });
 
+it("sends a reply pressed again after its screen was covered under the same request, and clears it by that request's answer", async () => {
+  const { on, click, socket, serve, connection, store } = await open();
+  const key = { device_id: "local", pane_id: "a" };
+  await click(`[data-phone-agent="${AGENT}"]`);
+  await act(async () => { store.setReplyDraft(key, { text: "deploy it" }); connection.sendReply("deploy it"); });
+  await click("[data-phone-detail-pr]");
+  await click("[data-phone-back]");
+  // Nothing has answered it yet, and the detail that closed no longer waits for it.
+  expect(store.usePhone.getState().pendingInput).toBeNull();
+  await act(async () => { connection.sendReply("deploy it"); });
+  const sent = socket.sent.filter((message) => message.type === "input").map((message) => message.request_id);
+  expect(sent).toHaveLength(2);
+  expect(new Set(sent).size).toBe(1);
+  await serve({ type: "input_result", request_id: String(sent[0]), ok: true, reason: null });
+  expect(on<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("");
+});
+
+it("holds the replies written last, and none for another computer", async () => {
+  const { store } = await open();
+  const drafts = () => Object.keys(store.usePhone.getState().replyDrafts);
+  const pane = (n: number) => ({ device_id: "local", pane_id: `p${n}` });
+  for (let n = 0; n < store.REPLY_DRAFTS + 2; n += 1) store.setReplyDraft(pane(n), { text: `words ${n}` });
+  expect(drafts()).toHaveLength(store.REPLY_DRAFTS);
+  expect(drafts().slice(0, 1)).toEqual(["local|p2"]);
+  // Written to again, it is the newest and the next oldest goes.
+  store.setReplyDraft(pane(2), { text: "words 2 and more" });
+  store.setReplyDraft(pane(99), { text: "new" });
+  expect(drafts()).toContain("local|p2");
+  expect(drafts()).not.toContain("local|p3");
+  store.resetForHost("all");
+  expect(drafts()).toEqual([]);
+});
+
 it("closes a find left open as another screen covers it, so going back raises no keyboard", async () => {
   const { on, click, serve, said } = await open();
   await serve({ type: "hello", mac_name: "Mac", phone_id: "p", name: null, vapid_public_key: "key", notifications: "off", answer: true, find: true } as ServerFrame);

@@ -95,7 +95,7 @@ export type BotPage = {
 export type ReplyDraft = { text: string; question?: { id: string; text: string } };
 
 /** How many agents' unsent replies the phone holds; past it the one written longest ago goes. */
-const REPLY_DRAFTS = 32;
+export const REPLY_DRAFTS = 32;
 
 /** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
 /** `bots` the bots picked from the box's `@` list (PRD bot-to-bot-talk 3), whose `@<name>` its words hold while they go. */
