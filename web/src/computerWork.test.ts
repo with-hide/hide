@@ -95,7 +95,7 @@ describe("work asked of another computer's screen", () => {
   it("starts in a checkout it lists and says it started once its core answers", () => {
     const view = page(snapshot([project(APP)]));
     view.ask(START);
-    expect(view.actions.startAgent).toHaveBeenCalledWith({ target: { checkoutPath: APP }, provider: "claude", requestId: "r-1", model: null, prompt: "fix the build", profile: null });
+    expect(view.actions.startAgent).toHaveBeenCalledWith({ target: { checkoutPath: APP }, provider: "claude", requestId: "r-1", model: null, effort: null, prompt: "fix the build", profile: null });
     expect(view.actions.createWorkspace).not.toHaveBeenCalled();
     expect(view.results).toEqual([]);
     view.snapshot(snapshot([project(APP)], ready("r-1")));
@@ -106,7 +106,7 @@ describe("work asked of another computer's screen", () => {
   it("makes the new worktree from the repository it lists, answered as a worktree", () => {
     const view = page(snapshot([project(APP)]));
     view.ask({ ...START, place: { repository: APP, branch: "fix", base: "main" } });
-    expect(view.actions.createWorktree).toHaveBeenCalledWith({ requestId: "r-1", deviceId: "host", repositoryRoot: APP, branch: "fix", baseBranch: "main", agentKind: "claude", purpose: null, model: null, prompt: "fix the build", profile: null });
+    expect(view.actions.createWorktree).toHaveBeenCalledWith({ requestId: "r-1", deviceId: "host", repositoryRoot: APP, branch: "fix", baseBranch: "main", agentKind: "claude", purpose: null, model: null, effort: null, prompt: "fix the build", profile: null });
     view.snapshot(snapshot([project(APP)], ready("r-1")));
     expect(view.results).toEqual([]);
     view.snapshot(snapshot([project(APP)], ready("r-1", "worktree_create")));
@@ -329,11 +329,11 @@ describe("work asked of another computer's screen", () => {
 });
 
 describe("a start the panel hands to another computer", () => {
-  const start = { request: "r-1", provider: "codex", model: "o4", prompt: null, profile: "work", branch: "fix", base: null };
+  const start = { request: "r-1", provider: "codex", model: "o4", effort: "high", prompt: null, profile: "work", branch: "fix", base: null };
 
   it("names the checkout, or the repository and branch of a new worktree", () => {
     const checkout = { kind: "checkout", key: "k", deviceId: "win", label: "app", disabled: null, checkoutPath: APP, workspaceId: "w", checkoutId: "c", branch: "main", primary: true } satisfies StartTarget;
-    expect(startWork(checkout, start)).toEqual({ op: "start", request: "r-1", place: { checkout: APP }, provider: "codex", model: "o4", prompt: null, profile: "work" });
+    expect(startWork(checkout, start)).toEqual({ op: "start", request: "r-1", place: { checkout: APP }, provider: "codex", model: "o4", effort: "high", prompt: null, profile: "work" });
     const worktree = { kind: "worktree", key: "k", deviceId: "win", label: "app", disabled: null, repositoryRoot: APP, workspaceId: "w" } satisfies StartTarget;
     expect(startWork(worktree, start).place).toEqual({ repository: APP, branch: "fix", base: null });
   });

@@ -161,7 +161,7 @@ export const useStartPanel = create<StartPanelState>((set) => ({
 export type InlineStartDraft = {
   text: string;
   selection: AgentSelection;
-  request: null | { id: string; sentAt: number; provider: AgentSelection["kind"]; model: string | null; prompt: string | null; target: AgentStartTarget; restored?: boolean; beforeAnswer?: string };
+  request: null | { id: string; sentAt: number; provider: AgentSelection["kind"]; model: string | null; effort: string | null; prompt: string | null; target: AgentStartTarget; restored?: boolean; beforeAnswer?: string };
   phase: "editing" | "pending" | "unknown" | "failed" | "agent_failed";
   taskId: number | null;
   failure: StartFailure | null;

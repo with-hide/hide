@@ -174,13 +174,17 @@ pub(crate) fn run(spec: &Spec<'_>, cancel: &CancelToken) -> Result<Run, RunError
 pub(crate) type Reply<'a> = &'a mut dyn FnMut(&str) -> ControlFlow<(), Option<String>>;
 
 /// [`run`] for a child whose stdin stays open after the spec's own text while
-/// `reply` has more to ask.
+/// `reply` has more to ask. Everything it asks after that text has `limit` in
+/// all, from the first of it on, within the spec's own deadline; a child that
+/// is not done by then is ended, as at the deadline, and what `reply` heard
+/// is the caller's.
 pub(crate) fn converse(
     spec: &Spec<'_>,
     cancel: &CancelToken,
+    limit: Duration,
     reply: Reply<'_>,
 ) -> Result<Run, RunError> {
-    run_answering(spec, cancel, Some(reply))
+    run_answering(spec, cancel, Some((limit, reply)))
 }
 
 /// The open stdin of a [`converse`] child and what it printed so far.
@@ -190,6 +194,9 @@ struct Talk<'a> {
     /// The start of a line whose end has not come.
     line: Vec<u8>,
     reply: Reply<'a>,
+    limit: Duration,
+    /// When everything it asks has to be over; none before it asks.
+    until: Option<Instant>,
 }
 
 impl Talk<'_> {
@@ -204,13 +211,12 @@ impl Talk<'_> {
         }
         while let Some(end) = self.line.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = self.line.drain(..=end).collect();
-            if let Some(next) = (self.reply)(&String::from_utf8_lossy(&line))?
-                && self
-                    .stdin
-                    .write_all(next.as_bytes())
-                    .and_then(|()| self.stdin.flush())
-                    .is_err()
-            {
+            let Some(next) = (self.reply)(&String::from_utf8_lossy(&line))? else {
+                continue;
+            };
+            self.until.get_or_insert(Instant::now() + self.limit);
+            let sent = self.stdin.write_all(next.as_bytes());
+            if sent.and_then(|()| self.stdin.flush()).is_err() {
                 return ControlFlow::Break(());
             }
         }
@@ -222,7 +228,7 @@ impl Talk<'_> {
 fn run_answering(
     spec: &Spec<'_>,
     cancel: &CancelToken,
-    reply: Option<Reply<'_>>,
+    reply: Option<(Duration, Reply<'_>)>,
 ) -> Result<Run, RunError> {
     let mut command = spec.binary.command();
     if let Environment::Login = spec.environment {
@@ -280,15 +286,17 @@ fn run_answering(
         }
         // With nothing more to ask the prompt is complete, and dropping the
         // pipe is the EOF that starts the turn.
-        talk = reply.zip(heard).map(|(reply, heard)| Talk {
+        talk = reply.zip(heard).map(|((limit, reply), heard)| Talk {
             stdin,
             heard,
             line: Vec::new(),
             reply,
+            limit,
+            until: None,
         });
     }
 
-    let until = Instant::now() + spec.deadline;
+    let mut until = Instant::now() + spec.deadline;
     loop {
         match incoming.try_recv() {
             Ok(drained) => {
@@ -331,7 +339,9 @@ fn run_answering(
         let wait = POLL.min(until - now);
         match &mut talk {
             Some(open) => {
-                if open.step(wait).is_break() {
+                let ended = open.step(wait).is_break();
+                until = open.until.map_or(until, |limit| until.min(limit));
+                if ended {
                     talk = None;
                 }
             }

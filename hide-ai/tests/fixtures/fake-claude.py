@@ -131,9 +131,9 @@ ENV_SEEN = [
 # `set_model` named. The effort is FAKE_CONFIGURED_EFFORT, the settings' own
 # for every model, else that model's (measured on claude 2.1.357, 2026-12-24:
 # `medium` for its own models and `high` behind a gateway's). FAKE_MODE
-# settings_unknown refuses the request, as a CLI from before it, and
-# switch_ends ends at the first `set_model`, as a CLI that fails there. A
-# `set_model` of a model the list does not have asks the service in the real
+# settings_unknown refuses the request, as a CLI from before it; for the first
+# `set_model`, switch_unknown refuses it, as a CLI from before that one,
+# switch_ends ends there and switch_silent never answers. A `set_model` of a model the list does not have asks the service in the real
 # CLI, so here it fails the run.
 if "--input-format" in ARGS:
     def next_request():
@@ -178,15 +178,21 @@ if "--input-format" in ARGS:
     runs = configured or "claude-opus-5-5"
     asked = "hide-default-model"
 
-    def answer(request_id, response):
+    def answer(request_id, response, error=None):
+        said = {"subtype": "error", "error": error} if error else {"subtype": "success", "response": response}
         sys.stdout.write(json.dumps({"type": "control_response", "response": {
-            "subtype": "success", "request_id": request_id, "response": response}}) + "\n")
+            "request_id": request_id, **said}}) + "\n")
         sys.stdout.flush()
 
     while request := next_request():
         if request["subtype"] == "set_model":
             if MODE == "switch_ends":
                 sys.exit(1)
+            if MODE == "switch_silent":
+                time.sleep(60)
+            if MODE == "switch_unknown":
+                answer("hide-switch", None, error="Unsupported control request subtype: set_model")
+                continue
             listed = next(model for model in models if model["value"] == request["model"])
             runs = listed.get("resolvedModel", listed["value"])
             asked = "hide-effort"

@@ -34,7 +34,7 @@ import {
   type CloseWatch,
   type CloseWatchFrame,
 } from "./buffers";
-import { createCatalogObserver, type AgentKind, type ProviderKind } from "./agentPicker";
+import { createCatalogObserver, effortToSend, selectKind, type AgentKind, type ProviderKind } from "./agentPicker";
 import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./close";
 import { diagnosticsInputOf, diagnosticsText, draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
@@ -2359,6 +2359,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       deviceId?: string;
       provider: AgentKind;
       model?: string | null;
+      effort?: string | null;
       prompt?: string | null;
       requestId?: string;
       /** The profile the operator picked in the start panel; absent lets the core pick (PRD agent-profiles D-32). */
@@ -2380,6 +2381,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
           ...(request.deviceId ? deviceField(request.deviceId, localDeviceId(rest())) : {}),
           provider: request.provider,
           ...(request.model ? { model: request.model } : {}),
+          ...(request.effort ? { effort: request.effort } : {}),
           ...(request.prompt ? { prompt: request.prompt } : {}),
           ...(request.requestId ? { request_id: request.requestId } : {}),
           ...(request.profile ? { profile: request.profile } : {}),
@@ -2457,7 +2459,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** An agent started on a pull request's branch with `prompt` (D-12); it reports through `task_operation`. */
-    delegatePullRequest(workspace: { id: string; device_id: string }, prNumber: number, provider: ProviderKind, model: string | null, prompt: string, startKind: "agent_start" | "worktree_create", intent?: "review") {
+    delegatePullRequest(workspace: { id: string; device_id: string }, prNumber: number, provider: ProviderKind, launch: { model: string | null; effort: string | null }, prompt: string, startKind: "agent_start" | "worktree_create", intent?: "review") {
       // A start on this machine comes forward through the core's follow, as
       // `createWorktree`'s does; a device's is opened once listed (`followStartedPane`).
       // A pre-check carries its request on a device too: the core follows
@@ -2465,7 +2467,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const local = workspace.device_id === localDeviceId(rest());
       const requestId = local || intent === "review" ? startRequestId() : null;
       if (requestId && local) beginOpening({ startRequestId: requestId, startKind });
-      dispatch({ schema_version: 2, kind: "pr_delegate", payload: { workspace_id: workspace.id, pr_number: prNumber, provider, ...(model ? { model } : {}), prompt, ...(requestId ? { request_id: requestId } : {}), ...(intent ? { intent } : {}) } });
+      dispatch({ schema_version: 2, kind: "pr_delegate", payload: { workspace_id: workspace.id, pr_number: prNumber, provider, ...(launch.model ? { model: launch.model } : {}), ...(launch.effort ? { effort: launch.effort } : {}), prompt, ...(requestId ? { request_id: requestId } : {}), ...(intent ? { intent } : {}) } });
     },
 
     /**
@@ -2742,12 +2744,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     takeOverMission(missionId: string, request?: { requestId: string; confirmOnly: boolean }) {
       const mission = rest()?.missions?.items.find((row) => row.id === missionId);
       if (!mission) return diagnostic(`mission_take: no mission ${missionId}`);
-      const provider = takeOverProvider(mission, rest()?.ui_state?.agent_start);
+      const start = rest()?.ui_state?.agent_start;
+      const provider = takeOverProvider(mission, start);
+      const remembered = selectKind(provider, start);
       this.startAgent({
         target: { checkoutPath: mission.checkout_path },
         ...(mission.device_id !== localDeviceId(rest()) ? { deviceId: mission.device_id } : {}),
         provider,
-        model: rest()?.ui_state?.agent_start?.models?.[provider] ?? null,
+        model: remembered.model,
+        effort: effortToSend(remembered, null),
         prompt: takeOverPrompt(mission),
         ...request,
       });
@@ -4026,6 +4031,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       baseBranch: string | null;
       agentKind: string | null;
       model?: string | null;
+      effort?: string | null;
       purpose: string | null;
       taskKey?: string | null;
       prompt?: string | null;
@@ -4052,6 +4058,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
           base_branch: request.baseBranch,
           agent_kind: request.agentKind,
           ...(request.model ? { model: request.model } : {}),
+          ...(request.effort ? { effort: request.effort } : {}),
           purpose: request.purpose,
           ...(request.taskKey ? { task_key: request.taskKey } : {}),
           ...(request.prompt ? { prompt: request.prompt } : {}),

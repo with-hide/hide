@@ -83,6 +83,10 @@ const MODELS_TTL: Duration = Duration::from_secs(600);
 /// The `initialize` request answers from the CLI's own state without a model
 /// turn; the bound covers a cold Node start on a loaded machine.
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the efforts of all the listed models together may take once the
+/// list is in hand, so a CLI that is slow to say them, or never does, holds
+/// the list no longer than this.
+const EFFORTS_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The availability probe is a local process that reads a token file; it has
 /// no reason to take longer than this, and the router must not stall on it.
@@ -364,6 +368,7 @@ impl ClaudeCliBackend {
                 deadline: MODELS_TIMEOUT,
             },
             &CancelToken::new(),
+            EFFORTS_TIMEOUT,
             &mut |line| read.hear(line),
         );
         match (read.models, run) {
@@ -383,10 +388,11 @@ impl ClaudeCliBackend {
 /// `applied.effort`), so each listed model is switched to and asked in turn
 /// in the one child: the settings' own effort, or that model's where they
 /// name none, which differs between models. A switch to a listed model makes
-/// no request, changes no file and ends with the child (claude 2.1.357,
-/// 2026-12-24: about 10 ms each); one to an unlisted model asks the service,
-/// so none is made. A second request is read before the switch is done, so
-/// each waits for the last one's answer.
+/// no request, changes no settings file and ends with the child (claude
+/// 2.1.357, 2026-12-24: about 10 ms each); one to an unlisted model asks the
+/// service, so none is made. A second request is read before the switch is
+/// done, so each waits for the last one's answer. The list and the default
+/// model are in hand before the first switch, and stand whatever comes of it.
 #[derive(Default)]
 struct ModelsRead {
     models: Option<Vec<Model>>,

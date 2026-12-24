@@ -8,7 +8,7 @@
 import { pullWords } from "./codeHost";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { rememberedSelection, modelToSend, type AgentSelection } from "./agentPicker";
+import { rememberedSelection, effortToSend, modelToSend, type AgentSelection } from "./agentPicker";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
@@ -17,6 +17,7 @@ import { Kbd } from "./components/ui/kbd";
 import { useInterfaceTranslation } from "./i18n/client";
 import type { TFunction } from "i18next";
 import { Note, Status } from "./components/settings-rows";
+import { useStartCatalog } from "./components/agent-picker";
 import { AgentField, Field, submitOnCommandEnter, TextArea } from "./IssueDialogs";
 import { delegatePrompt } from "./prDelegate";
 import { localDeviceId, type PrFeedback, type PrLink, type PullRequest, type Task, type Workspace } from "./snapshot";
@@ -236,6 +237,7 @@ export function PrDelegateDialog({ actions, workspace, pr, intent, onClose }: { 
   const checkout = workspace.checkouts.find((row) => row.exists && row.pull_request?.url === pr.url) ?? null;
   // A pull request is handed to an agent, never a bare terminal: the remembered kind, else Claude.
   const [agent, setAgent] = useState<AgentSelection>(() => rememberedSelection(useShellStore.getState().rest?.ui_state?.agent_start));
+  const catalog = useStartCatalog(agent.kind, workspace);
   // A review asks the agent to read the pull request and report to the operator, never to post to GitHub (B35).
   const reviewing = intent === "review";
   const [prompt, setPrompt] = useState(() => (reviewing ? t("work.card.reviewPrompt", { ...pullWords(pr), branch, title: pr.title }) : ""));
@@ -269,7 +271,7 @@ export function PrDelegateDialog({ actions, workspace, pr, intent, onClose }: { 
   const submit = () => {
     if (working || !branch || agent.kind === "terminal") return;
     setRequest({ afterId: actions.taskIdNow(), at: Date.now(), newWorktree: checkout === null });
-    actions.delegatePullRequest(workspace, pr.number, agent.kind, modelToSend(agent), prompt, checkout === null ? "worktree_create" : "agent_start", intent);
+    actions.delegatePullRequest(workspace, pr.number, agent.kind, { model: modelToSend(agent), effort: effortToSend(agent, catalog) }, prompt, checkout === null ? "worktree_create" : "agent_start", intent);
   };
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
@@ -288,7 +290,7 @@ export function PrDelegateDialog({ actions, workspace, pr, intent, onClose }: { 
                 {t("prWork.newWorktree")}
               </Note>
             ) : null}
-            <AgentField agent={agent} actions={actions} disabled={working} onChange={setAgent} />
+            <AgentField agent={agent} catalog={catalog} actions={actions} disabled={working} onChange={setAgent} />
             <Field label={t("issue.firstPrompt")} aside={reviewing ? undefined : <span className="text-muted-foreground">{t(read?.phase === "reading" || !read ? "prWork.readingFeedback" : "prWork.feedbackPrefilled")}</span>}>
               <TextArea
                 value={prompt}

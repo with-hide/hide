@@ -2,9 +2,9 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, GitBranchIcon, PlusIcon, XIcon 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
-import { catalogFor, rememberedSelection, modelToSend, selectKind, takesModel, type AgentSelection } from "./agentPicker";
+import { rememberedSelection, effortToSend, modelToSend, selectKind, type AgentSelection } from "./agentPicker";
 import { AgentPicker } from "./components/agent-picker";
-import { BUILT_IN_PROFILE, preselectedProfile, profileItem, startItems } from "./agentProfiles";
+import { BUILT_IN_PROFILE, preselectedProfile, startCatalog, startItems } from "./agentProfiles";
 import { Button } from "./components/ui/button";
 import { useEscapeLayer } from "./components/ui/layer";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
@@ -322,7 +322,6 @@ function StartPanel({ actions }: { actions: Actions }) {
   // D-01). What the core would pick is shown chosen (D-03) and the item shown
   // is the item started, `default` included (D-02).
   const usage = useShellStore((s) => s.usage);
-  const ai = useShellStore((s) => s.rest?.status?.background_ai);
   const menu = useMemo(() => (target ? startItems(rest, target.deviceId, usage, Date.now(), target.disabled === null) : null), [rest, target, usage]);
   const itemKey = target && selection.kind !== "terminal" ? `${target.deviceId}:${target.workspaceId}:${selection.kind}` : null;
   const preselected = target && selection.kind !== "terminal" && menu ? preselectedProfile(rest, target.deviceId, target.workspaceId, selection.kind) : BUILT_IN_PROFILE;
@@ -345,9 +344,9 @@ function StartPanel({ actions }: { actions: Actions }) {
   const profileToSend = menu?.listed && selection.kind !== "terminal" ? profile : null;
   // A model remembered for the agent that the chosen item's list does not have opens on the item's own default (B5); only the
   // core machine's list is read, so a device's choice is never swapped.
-  const catalog = selection.kind !== "terminal" && takesModel(selection.kind) ? catalogFor(ai, selection.kind, menu ? profileItem(menu.items, selection.kind, profile) : null) : null;
+  const catalog = target ? startCatalog(rest, selection.kind, target, profile) : null;
   const unlisted = menu?.showLeft === true && target?.deviceId === localDeviceId(rest) && selection.model !== null && catalog?.state === "ready" && !catalog.fromDefault && !catalog.models.includes(selection.model);
-  const effective: AgentSelection = unlisted ? { kind: selection.kind, model: null } : selection;
+  const effective: AgentSelection = unlisted ? { ...selection, model: null } : selection;
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const previous = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -382,10 +381,11 @@ function StartPanel({ actions }: { actions: Actions }) {
   const start = () => {
     if (!canStart || !target || selection.kind === "terminal") return;
     const id = startRequestId();
+    const launch = { model: modelToSend(effective), effort: effortToSend(effective, catalog) };
     // A start on a paired computer is that computer's own work (PRD device-connect-iroh D-59, D-73, B64): its own screen makes it and
     // shows it, and the window moves to that computer's tile. The panel keeps its words until that computer says the start went; one
     // that could not be handed (no screen of it drawn here) does not go at all, never as this computer's work there.
-    const handed = actions.openComputerWork(target.deviceId, startWork(target, { request: id, provider: selection.kind, model: modelToSend(effective), prompt: text.trim() || null, profile: profileToSend, branch: worktreeBranch.trim(), base: base || null }));
+    const handed = actions.openComputerWork(target.deviceId, startWork(target, { request: id, provider: selection.kind, ...launch, prompt: text.trim() || null, profile: profileToSend, branch: worktreeBranch.trim(), base: base || null }));
     if (handed !== "not_paired") {
       const device = targets.groups.find((group) => group.deviceId === target.deviceId)?.deviceLabel ?? target.deviceId;
       if (handed === "handed") useStartPanel.getState().handOff(id, target.key, device);
@@ -396,14 +396,14 @@ function StartPanel({ actions }: { actions: Actions }) {
     const stay = useStartPanel.getState().stay;
     useStartPanel.getState().begin(id, target.kind === "worktree" ? "worktree_create" : "agent_start", !stay);
     if (target.kind === "worktree") {
-      actions.createWorktree({ requestId: id, deviceId: target.deviceId, repositoryRoot: target.repositoryRoot, branch: worktreeBranch.trim(), baseBranch: base || null, agentKind: selection.kind, model: modelToSend(effective), prompt: text.trim() || null, purpose: null, profile: profileToSend, ...(stay ? { present: false } : {}) });
+      actions.createWorktree({ requestId: id, deviceId: target.deviceId, repositoryRoot: target.repositoryRoot, branch: worktreeBranch.trim(), baseBranch: base || null, agentKind: selection.kind, ...launch, prompt: text.trim() || null, purpose: null, profile: profileToSend, ...(stay ? { present: false } : {}) });
       return;
     }
     actions.startAgent({
       target: { checkoutPath: target.checkoutPath },
       deviceId: target.deviceId,
       provider: selection.kind,
-      model: modelToSend(effective),
+      ...launch,
       prompt: text.trim() || null,
       requestId: id,
       profile: profileToSend,
@@ -490,6 +490,7 @@ function StartPanel({ actions }: { actions: Actions }) {
             variant="ghost"
             actions={actions}
             value={effective}
+            catalog={catalog}
             onChange={setSelection}
             items={
               menu
