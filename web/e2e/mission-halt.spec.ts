@@ -11,8 +11,8 @@ import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import type { HideAnswer } from "./agent-pane";
-import { closePane, withControl } from "./daemon-actions";
-import { paneInputLog, startFixture } from "./engine-fixture";
+import { agentIn, closePane, withControl } from "./daemon-actions";
+import { builtHooks, paneInputLog, startFixture } from "./engine-fixture";
 import { setAgentState, spawnChild } from "./fixture-agents";
 import { FIXTURE_MINUTE_MS, shortMinute, startHided, type Daemon } from "./hided-fixture";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
@@ -47,6 +47,8 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     const pane = await spawnChild(fixture, daemon, lead, { name: "worker", repo, branch: "worker-task", session });
     const listed = (await ok(conductor, ["agent", "list"])) as { items: { id: string; pane: string }[] };
     const worker = listed.items.find((agent) => agent.pane === pane)!.id;
+
+    const leadSession = await withControl(daemon, (control) => control.until((rest) => agentIn(rest, lead)?.session_id ?? undefined, "the Conductor's session", 20_000));
 
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
@@ -99,6 +101,19 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await expect(head.locator('[data-mission-pill="halted"]')).toHaveCount(0);
     await expect.poll(() => typed(pane, rested), { message: "the held letter rings once the mission goes on", timeout: 60_000 }).not.toBe(""); // wait-ok: the held letter's bell, or the line to go on, in the worker's pane
 
+    /** The Conductor takes `prompt` and ends the turn it began, as Claude Code reports both through Hide's hooks. */
+    const conductorTurn = async (prompt: string) => {
+      const report = { session_id: leadSession, cwd: repo };
+      const events = [{ ...report, hook_event_name: "UserPromptSubmit", prompt }, { ...report, hook_event_name: "Stop", stop_hook_active: false }];
+      const run = `const { spawnSync } = require("node:child_process");
+for (const event of ${JSON.stringify(events)}) {
+  const ran = spawnSync(${JSON.stringify(builtHooks())}, ["hook", "--runtime", "claude-code", "--event", event.hook_event_name], { input: JSON.stringify(event) });
+  if (ran.status !== 0) process.exit(1);
+}`;
+      expect((await conductor(["-e", run], { program: process.execPath, hook: true })).status).toBe(0);
+    };
+    await conductorTurn("끊겼던 일을 이어서 하세요.");
+
     // Stopped again, the operator's words go to the Conductor, once.
     await map.locator("[data-mission-halt-stop]").click();
     await expect(map.locator("[data-mission-halt-input]")).toBeFocused();
@@ -106,12 +121,15 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await page.keyboard.type(words);
     await screenshot(page, "mission-halt-words");
     await page.keyboard.press("Enter");
-    // The stand-in is typed its commands and submits none, so Hide reads a draft there and waits; the operator sends past it.
-    await map.locator("[data-mission-halt-now]").click();
     await expect.poll(() => typed(lead).split(words).length - 1, { message: "the words typed into the Conductor's pane", timeout: 60_000 }).toBe(1); // wait-ok: the words in the Conductor's pane once its input is free
     await screenshot(page, "mission-halt-told");
     await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a second delivery would be typed at the next minute pass");
     expect(typed(lead).split(words).length - 1).toBe(1);
+    // The turn that took them ends with nothing asked, so everyone goes on.
+    await conductorTurn(typed(lead).split("\n").findLast((line) => line.includes(words))!.replace(/[^[]*(?=\[미션)/, "").trim());
+    await expect(map.locator("[data-mission-halt]")).toHaveCount(0, { timeout: 20_000 }); // wait-ok: the core reads the turn's end and lets the rest go on
+    await expect(head.locator("[data-mission-pill]")).toHaveText("진행 중");
+    await screenshot(page, "mission-halt-went-on");
   } finally {
     daemon?.stop();
     fixture.stop();
