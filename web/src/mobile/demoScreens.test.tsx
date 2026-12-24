@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { openDetail, stop, start } from "./connection";
+import { closeDetail, openDetail, stop, start } from "./connection";
 import { PhoneLanguageBoundary } from "./language";
 import { SettingsScreen } from "./SettingsScreen";
 import { PRIVACY_POLICY_URL } from "./SettingsParts";
@@ -104,6 +104,15 @@ describe("the sample host's screens", () => {
     expect(usePhone.getState().tab).toBe("missions");
     expect(usePhone.getState().missionOpen).toBe("mission-release");
     await act(async () => setTab("agents"));
+  });
+
+  it("open an agent on its conversation from the first frame, before the sample host answers, and never on the terminal", async () => {
+    await act(async () => openDetail({ device_id: "local", pane_id: "a4" }));
+    const looks = () => ({ answered: usePhone.getState().detail!.conversation !== null, tab: document.querySelector('[data-phone-view="conversation"]')?.getAttribute("data-state"), terminal: document.querySelector("[data-phone-scrollback]") !== null });
+    expect(looks()).toEqual({ answered: false, tab: "active", terminal: false });
+    await settle();
+    expect(looks()).toEqual({ answered: true, tab: "active", terminal: false });
+    await act(async () => closeDetail());
   });
 
   it("open the host sheet on the sample host, which leads to the real connect flow and back", async () => {

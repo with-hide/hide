@@ -101,6 +101,11 @@ describe("the sample host", () => {
     // One sample project, with the branches its sample agents work on, its main checkout marked.
     const targets = state().startCatalog?.targets ?? [];
     expect(new Set(targets.map((target) => target.project_id))).toEqual(new Set(["demo"]));
+    // Its pull requests are of that project, so a hand-over of one says the model the start sheet says.
+    const { NO_CHOICE, delegateSelection, selectionOf } = await import("./start");
+    const starts = selectionOf(state().startCatalog, NO_CHOICE).catalog;
+    expect(starts && (await import("../agentPicker")).defaultModel(starts)).toBe("Opus 5.6");
+    for (const pr of state().prs!.items) expect(delegateSelection(state().startCatalog, NO_CHOICE, pr.project).catalog).toEqual(starts);
     expect(targets.filter((target) => target.main).map((target) => target.branch)).toEqual(["main"]);
     connection.editStartSheet({ text: "Tidy the changelog" });
     expect(connection.submitStart()).toBe(true);

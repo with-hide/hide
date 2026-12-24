@@ -19,6 +19,8 @@ import type {
 type T = TFunction<"translation">;
 
 export const DEMO_DEVICE = "local";
+/** The sample project's id: its pull requests' and its start places' alike, so a hand-over of one starts there. */
+const PROJECT = "demo";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
@@ -352,7 +354,7 @@ function counts(total: number, passed: number, running: number, failed = 0) {
 }
 
 function open(number: number, title: string, branch: string, over: Partial<PhonePr>): PhonePr {
-  return pr(number, { title, head_branch: branch, url: `${SAMPLE_URL}/pull/${number}`, card: null, ...over });
+  return pr(number, { project: PROJECT, title, head_branch: branch, url: `${SAMPLE_URL}/pull/${number}`, card: null, ...over });
 }
 
 function work(over: Partial<NonNullable<PhonePr["work"]>>): NonNullable<PhonePr["work"]> {
@@ -461,7 +463,7 @@ export function prsFrame(t: T, state: DemoState): ServerFrame {
       }),
     }),
   ].filter((item) => !state.merged.includes(item.number));
-  return { type: "prs", projects: [project({ label: "demo/app" })], items, feedback, omitted: 0 };
+  return { type: "prs", projects: [project({ id: PROJECT, label: "demo/app" })], items, feedback, omitted: 0 };
 }
 
 /** What the start sheet lists: the sample checkout, and the agents the sample Mac has. */
@@ -469,7 +471,7 @@ export function startCatalog(): StartCatalog {
   return {
     // The sample project's branches its agents work on, its main checkout first.
     targets: ["main", "fix/review", "perf", "site", "notes"].map((branch, index) => ({
-      id: `demo-${index}`, device_id: DEMO_DEVICE, place: `demo · ${branch}`, project: "demo", project_id: "demo", branch, main: index === 0, device_label: null, connected: true,
+      id: `demo-${index}`, device_id: DEMO_DEVICE, place: `demo · ${branch}`, project: "demo", project_id: PROJECT, branch, main: index === 0, device_label: null, connected: true,
     })),
     core_platform: "macos aarch64",
     // The sample Mac has two of the agents the app knows, and Claude lists its model aliases.
