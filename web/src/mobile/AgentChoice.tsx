@@ -20,8 +20,8 @@ import { SheetPageHead } from "./SheetPages";
 import { START_KINDS, startAccount, type StartChoice, type StartSelection } from "./start";
 import { usePhone } from "./store";
 
-/** A word of the sheet's lines that opens a choice: a quiet press as tall as a finger, its name cut to one line. */
-export const WORD = "h-(--size-touch-target) min-w-0 max-w-full shrink gap-xs px-sm text-title font-normal text-foreground data-[state=open]:bg-accent";
+/** A word of the sheet's where line that opens a list: a quiet press as tall as a finger, its name cut to one line. */
+export const WORD = "h-(--size-touch-target) min-w-0 max-w-full shrink gap-xs px-sm text-title font-normal text-foreground";
 
 /** The mark at a word's end that says it opens. */
 export function WordMark() {
