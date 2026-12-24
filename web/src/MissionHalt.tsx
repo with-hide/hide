@@ -33,13 +33,14 @@ export function HaltButton({ mission, onStop }: { mission: Mission; onStop: () =
   );
 }
 
-const PLAN_WORD: Record<Exclude<MissionHaltPlan, "end">, MessageKey> = {
+const PLAN_WORD: Record<MissionHaltPlan, MessageKey> = {
   conductor: "mission.halt.plan.conductor",
   question: "mission.halt.plan.question",
   error: "mission.halt.plan.error",
   limit: "mission.halt.plan.limit",
   interrupted: "mission.halt.plan.interrupted",
   gone: "mission.halt.plan.gone",
+  end: "mission.halt.plan.end",
 };
 
 /**
@@ -50,21 +51,19 @@ const PLAN_WORD: Record<Exclude<MissionHaltPlan, "end">, MessageKey> = {
  */
 export function HaltBox({ mission, actions, focus, onFocus }: { mission: Mission; actions: Actions; focus: boolean; onFocus: () => void }) {
   const { t } = useInterfaceTranslation();
-  const [draft, setDraft] = useState("");
   const halt = mission.halt;
   if (!halt) return null;
   const { stage } = halt;
   const moving = <Moving halt={halt} mission={mission} actions={actions} />;
   if (stage.at === "planning") {
-    // The head already says the Conductor was asked to end it.
-    if (stage.waits_on === "end") return halt.moving.length > 0 ? <Frame at="planning">{moving}</Frame> : null;
-    const stuck = stage.waits_on !== "conductor";
+    const stuck = stage.waits_on !== "conductor" && stage.waits_on !== "end";
     return (
       <Frame at="planning">
         <p className="flex min-w-0 items-start gap-xs text-body" data-mission-halt-plan={stage.waits_on}>
           {stuck ? <span className="flex h-lh shrink-0 items-center"><CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></span> : null}
           <span className="min-w-0 break-keep text-muted-foreground">{t(PLAN_WORD[stage.waits_on])}</span>
         </p>
+        {halt.unsent ? <p className="min-w-0 break-keep text-caption text-muted-foreground" data-mission-halt-unsent="true">{t("mission.halt.unsent", { words: halt.unsent })}</p> : null}
         {moving}
       </Frame>
     );
@@ -82,10 +81,7 @@ export function HaltBox({ mission, actions, focus, onFocus }: { mission: Mission
           ) : null}
           <Button
             size="sm" variant="ghost" data-mission-halt-rewrite="true"
-            onClick={() => {
-              setDraft(stage.words);
-              actions.haltMission(mission.id);
-            }}
+            onClick={() => actions.haltMission(mission.id)}
           >
             {t("mission.halt.rewrite")}
           </Button>
@@ -94,6 +90,13 @@ export function HaltBox({ mission, actions, focus, onFocus }: { mission: Mission
       </Frame>
     );
   }
+  return <Ask key={halt.key} mission={mission} halt={halt} actions={actions} focus={focus} onFocus={onFocus} moving={moving} />;
+}
+
+/** What asks what to change: it starts with the words no turn of the Conductor's took, which the core keeps for every window. */
+function Ask({ mission, halt, actions, focus, onFocus, moving }: { mission: Mission; halt: MissionHalt; actions: Actions; focus: boolean; onFocus: () => void; moving: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const [draft, setDraft] = useState(halt.unsent ?? "");
   // An agent the doorbell does not ring takes no words from here, and with no Conductor nobody reads them: everyone can still go on.
   const writes = mission.conductor.present && mission.conductor.takes_answers;
   const goOn = () => {

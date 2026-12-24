@@ -122,14 +122,14 @@ it("shows the words on their way, brings them back into the field to write again
       ["mission_go_on", { mission: "mission-1", key: 9, text: "Skip the search screen" }],
       ["mission_halt", { mission: "mission-1" }],
     ]);
-    await map.core(mission(halt({ failed: "session_unreadable" })));
+    await map.core(mission(halt({ key: 10, failed: "session_unreadable", unsent: "Skip the search screen" })));
     expect((map.q("[data-mission-halt-input]") as HTMLTextAreaElement).value).toBe("Skip the search screen");
     expect(map.q("[data-mission-halt-failed]")).not.toBeNull();
   } finally { await map.unmount(); }
 });
 
 it("runs again while the Conductor changes the plan, saying what the others wait on, and a new stop starts with an empty field", async () => {
-  const planning = (waits_on: "conductor" | "question" | "end") => mission(halt({ stage: { at: "planning", waits_on } }));
+  const planning = (waits_on: "conductor" | "question") => mission(halt({ stage: { at: "planning", waits_on } }));
   const map = await mount(mission(halt()));
   try {
     await map.write("Skip the search screen");
@@ -142,8 +142,9 @@ it("runs again while the Conductor changes the plan, saying what the others wait
     expect(map.q('[data-mission-summary-row="working"]')).toBeNull();
     await map.core(planning("question"));
     expect(map.q("[data-mission-halt-plan]")?.textContent).toBe("Everyone goes on once you answer the Conductor");
-    await map.core(planning("end"));
-    expect(map.q("[data-mission-halt]")).toBeNull();
+    await map.core(mission(halt({ stage: { at: "planning", waits_on: "end" }, unsent: "Skip the search screen" })));
+    expect(map.q("[data-mission-halt-plan]")?.textContent).toBe("The Conductor is ending the mission · to keep it instead, stop everyone, then go on");
+    expect(map.q("[data-mission-halt-unsent]")?.textContent).toBe("Not sent: Skip the search screen");
     await map.core(mission(halt({ key: 10 })));
     expect((map.q("[data-mission-halt-input]") as HTMLTextAreaElement).value).toBe("");
     await map.core(mission());

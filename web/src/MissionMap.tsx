@@ -158,8 +158,7 @@ function MissionBody({ mission, actions }: { mission: Mission; actions: Actions 
       {!open ? <PullList mission={mission} onSelect={select} /> : null}
       {mission.report && !open ? <ReportLine mission={mission} /> : null}
       <ConductorRow mission={mission} actions={actions} />
-      {/* Keyed by where the stop is, so the box of a new one starts empty and words on their way can come back to it. */}
-      <HaltBox key={!mission.halt || mission.halt.stage.at === "planning" ? "going" : "stopped"} mission={mission} actions={actions} focus={stopped} onFocus={() => setStopped(false)} />
+      <HaltBox mission={mission} actions={actions} focus={stopped} onFocus={() => setStopped(false)} />
       <MissionTurn mission={mission} device={device} actions={actions} onSelect={select} />
       <GatePlan mission={mission} onSelect={select} />
       {device ? <p className="px-md pb-xs text-caption text-muted-foreground" data-mission-stale-note="true">{t("mission.stale", { device })}</p> : null}
