@@ -169,6 +169,21 @@ it("sends a reply pressed again after its screen was covered under the same requ
   expect(on<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("");
 });
 
+it("settles each agent's reply by its own answer when two wait at once, the same words to both being two replies", async () => {
+  const { click, socket, serve, connection, store } = await open();
+  const keys = ["a", "b"].map((pane_id) => ({ device_id: "local", pane_id }));
+  for (const key of keys) {
+    await act(async () => { connection.openDetail(key); store.setReplyDraft(key, { text: "go on" }); connection.sendReply("go on"); });
+    await click("[data-phone-back]");
+  }
+  const sent = socket.sent.filter((message) => message.type === "input").map((message) => String(message.request_id));
+  expect(new Set(sent).size).toBe(2);
+  await serve({ type: "input_result", request_id: sent[0]!, ok: true, reason: null });
+  expect(Object.keys(store.usePhone.getState().replyDrafts)).toEqual(["local|b"]);
+  await serve({ type: "input_result", request_id: sent[1]!, ok: true, reason: null });
+  expect(store.usePhone.getState().replyDrafts).toEqual({});
+});
+
 it("holds the replies written last, and none for another computer", async () => {
   const { store } = await open();
   const drafts = () => Object.keys(store.usePhone.getState().replyDrafts);

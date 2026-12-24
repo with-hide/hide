@@ -44,7 +44,7 @@ import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startFailure
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, replyTaken, resetForHost, setListScope, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, REPLY_DRAFTS, replyTaken, resetForHost, setListScope, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -1066,11 +1066,13 @@ export function readLatest(): void {
 }
 
 let requestCounter = 0;
+type SentReply = { intent: string; files: string[]; requestId: string; key: AgentKey; words: string };
 /**
- * The last reply sent: the same words with the same files are the same reply, sent again under the same request id (B27); the files
- * it named, by what was picked, are the ones that leave the bar when it lands.
+ * The last reply sent to each agent and not yet taken, the newest last and as many as there are drafts: the same words with the same
+ * files are the same reply, sent again under the same request id (B27); the files it named, by what was picked, are the ones that
+ * leave the bar when it lands.
  */
-let lastReply: { intent: string; files: string[]; requestId: string; key: AgentKey; words: string } | null = null;
+const sentReplies = new Map<string, SentReply>();
 
 function newRequestId(): string {
   requestCounter += 1;
@@ -1292,8 +1294,12 @@ export function sendReply(text: string): boolean {
   // What is said goes at the session's end, so the conversation goes back there from where a find took it.
   if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const intent = `${text}\u0000${attached.ids.join(",")}`;
-  const requestId = lastReply?.intent === intent ? lastReply.requestId : newRequestId();
-  lastReply = { intent, files: attached.ids, requestId, key: detail.key, words: state.replyDrafts[keyTag(detail.key)]?.text ?? text };
+  const tag = keyTag(detail.key);
+  const before = sentReplies.get(tag);
+  const requestId = before?.intent === intent ? before.requestId : newRequestId();
+  sentReplies.delete(tag);
+  sentReplies.set(tag, { intent, files: attached.ids, requestId, key: detail.key, words: state.replyDrafts[tag]?.text ?? text });
+  if (sentReplies.size > REPLY_DRAFTS) sentReplies.delete(sentReplies.keys().next().value!);
   const sent = send(replyMessage(detail.key, text, requestId, attached.stages));
   patch(sent ? { pendingInput: { requestId, kind: "text" }, inputError: null } : { inputError: inputFailure("offline") });
   return sent;
@@ -1447,12 +1453,14 @@ function onHumanTurnResult(requestId: string | undefined, ok: boolean): void {
   patch({ humanTurn: ok ? null : { ...pending, requestId: null, failed: true } });
 }
 
-/** The last reply was taken by the computer: its words and files leave the bar, whatever screen stands over it by now. */
-function replyLanded(): void {
-  if (!lastReply) return;
-  filesTaken(lastReply.files);
-  replyTaken(lastReply.key, lastReply.words);
-  lastReply = null;
+/** The computer took a reply: its words and files leave the bar, whatever screen stands over it by now. */
+function replyLanded(requestId: string): void {
+  for (const [tag, reply] of sentReplies) {
+    if (reply.requestId !== requestId) continue;
+    filesTaken(reply.files);
+    replyTaken(reply.key, reply.words);
+    sentReplies.delete(tag);
+  }
 }
 
 function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null): void {
@@ -1462,7 +1470,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
     return;
   }
   const { pendingInput: pending } = usePhone.getState();
-  if (ok && requestId !== undefined && lastReply?.requestId === requestId) replyLanded();
+  if (ok && requestId !== undefined) replyLanded(requestId);
   // A result for a reply or key no longer waited on (its detail closed) is not this one's.
   if (!pending || pending.kind === "choice" || (requestId !== undefined && pending.requestId !== requestId)) return;
   const { detail: open, waitingKeys } = usePhone.getState();
@@ -1482,7 +1490,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
     // The computer no longer holds a file the reply named: every file goes up again, and the reply is sent once they are in.
     if (!ok && reason === "attachment_lost") reuploadFiles(REPLY_BAR);
     // One a computer answers without its id is the one waited for.
-    if (ok) replyLanded();
+    if (ok) replyLanded(pending.requestId);
   }
   sendWaitingStop();
 }
@@ -1979,7 +1987,7 @@ export function leaveHost(listScope: "all" | "one"): void {
 
 /** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
 function forgetRequests(): void {
-  lastReply = null;
+  sentReplies.clear();
   lastMissionAnswer = null;
   lastMaterial = null;
   lastNow = null;
