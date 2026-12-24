@@ -238,7 +238,12 @@ impl Runtime {
                     .iter()
                     .map(|a| a.answer.key)
                     .chain(mission.answer.iter().map(|a| a.key))
-                    .chain(mission.halt.iter().filter_map(|halt| Some(halt.telling()?.key)));
+                    .chain(
+                        mission
+                            .halt
+                            .iter()
+                            .filter_map(|halt| Some(halt.telling()?.key)),
+                    );
                 for key in keys {
                     owed.entry(number).or_default().push(MissionInput::Answer {
                         mission: mission.id.clone(),

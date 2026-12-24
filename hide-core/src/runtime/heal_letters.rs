@@ -810,12 +810,9 @@ impl Runtime {
     ) {
         let line = go_on_line(self.interface_language());
         let record = registration.and_then(|id| self.registration(id)).cloned();
-        let Some(record) = record.filter(|record| {
-            record
-                .actor
-                .desk_thread_on(self.node.as_str())
-                .is_none()
-        }) else {
+        let Some(record) =
+            record.filter(|record| record.actor.desk_thread_on(self.node.as_str()).is_none())
+        else {
             let subject = format!("heal:go-on:{}", registration.unwrap_or(&actor.pane_id));
             if self
                 .post_status(actor, subject, line.to_owned(), true, now)

@@ -1060,9 +1060,9 @@ impl Runtime {
     /// done, so nothing hands it again before the thread's next turn.
     pub(in crate::runtime) fn desk_mission_input_handed(&self, number: u64, key: u64) -> bool {
         self.desk.parent.told.get(&number).is_some_and(|told| {
-            told.missions
-                .iter()
-                .any(|one| matches!(one, MissionInput::Answer { key: handed, .. } if *handed == key))
+            told.missions.iter().any(
+                |one| matches!(one, MissionInput::Answer { key: handed, .. } if *handed == key),
+            )
         })
     }
 

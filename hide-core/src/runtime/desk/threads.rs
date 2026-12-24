@@ -3475,9 +3475,8 @@ impl Runtime {
         // While the mission it conducts is stopped, only the operator's own
         // message goes, past any other waiting before it.
         let halted = self.halt_holds_thread(number);
-        let goes = |message: &crate::model::DeskQueuedMessage| {
-            !halted || message.author.is_operator()
-        };
+        let goes =
+            |message: &crate::model::DeskQueuedMessage| !halted || message.author.is_operator();
         let next = self.desk.threads.body(number);
         let next = next
             .and_then(|body| body.queued.iter().find(|one| goes(one)))

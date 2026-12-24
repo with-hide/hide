@@ -38,7 +38,9 @@ use super::missions::{AnswerHold, AnswerState};
 use crate::coordination::AgentRecord;
 use crate::delivery::Actor;
 use crate::delivery::ledger::Ledger;
-use crate::mission_halt::{Halt, HaltFailure, HaltStage, HaltedAgent, HaltedState, Next, Seen, Step};
+use crate::mission_halt::{
+    Halt, HaltFailure, HaltStage, HaltedAgent, HaltedState, Next, Seen, Step,
+};
 use crate::missions::{Answer, AnswerFailure, Mission, MissionStatus, NodeStatus};
 use crate::model::{InterfaceLanguage, TurnEnd, TurnPhase, TurnWait};
 
@@ -168,12 +170,17 @@ fn words_question(language: InterfaceLanguage) -> &'static str {
 /// `mission`'s own agents by registration: its nodes' workers and checkers,
 /// and its Conductor's.
 fn own_agents(mission: &Mission) -> impl Iterator<Item = &str> {
-    mission.conductor.agent_id.as_deref().into_iter().chain(
-        mission
-            .nodes
-            .iter()
-            .flat_map(|node| node.agent_id.as_deref().into_iter().chain(node.checker_agents())),
-    )
+    mission
+        .conductor
+        .agent_id
+        .as_deref()
+        .into_iter()
+        .chain(mission.nodes.iter().flat_map(|node| {
+            node.agent_id
+                .as_deref()
+                .into_iter()
+                .chain(node.checker_agents())
+        }))
 }
 
 /// `record` and every registration above it, nearest first; bounded by the
@@ -189,9 +196,8 @@ fn above<'a>(ledger: &'a Ledger, record: &'a AgentRecord) -> impl Iterator<Item 
 /// Whether `record` is one of `mission`'s: its Conductor, a worker or
 /// checker of its nodes, or an agent one of those started.
 fn belongs(mission: &Mission, ledger: &Ledger, record: &AgentRecord) -> bool {
-    above(ledger, record).any(|one| {
-        conducts(mission, one) || own_agents(mission).any(|id| id == one.id)
-    })
+    above(ledger, record)
+        .any(|one| conducts(mission, one) || own_agents(mission).any(|id| id == one.id))
 }
 
 /// Whether `record` is `mission`'s Conductor.
@@ -386,13 +392,15 @@ impl Runtime {
             .map(|halt| {
                 self.halt_members(mission)
                     .into_iter()
-                    .filter(|member| match halt.agent(&member.id).map(|one| &one.state) {
-                        Some(HaltedState::Failed { .. }) => true,
-                        Some(HaltedState::Resting) => {
-                            self.halt_seen(member) == Some(Seen::Working)
-                        }
-                        Some(HaltedState::Stopping { .. }) | None => false,
-                    })
+                    .filter(
+                        |member| match halt.agent(&member.id).map(|one| &one.state) {
+                            Some(HaltedState::Failed { .. }) => true,
+                            Some(HaltedState::Resting) => {
+                                self.halt_seen(member) == Some(Seen::Working)
+                            }
+                            Some(HaltedState::Stopping { .. }) | None => false,
+                        },
+                    )
                     .map(|member| member.id)
                     .collect()
             })
@@ -915,7 +923,10 @@ impl Runtime {
                     .iter()
                     .filter(|node| node.status != NodeStatus::Dropped)
                     .flat_map(|node| {
-                        node.agent_id.as_deref().into_iter().chain(node.checker_agents())
+                        node.agent_id
+                            .as_deref()
+                            .into_iter()
+                            .chain(node.checker_agents())
                     }),
             )
             .collect();
