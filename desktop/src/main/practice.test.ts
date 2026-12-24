@@ -11,8 +11,8 @@ describe("practiceUrl", () => {
   });
 
   it("opens on the chapter asked for, and refuses a chapter id the core would not keep", () => {
-    const url = new URL(practiceUrl("http://127.0.0.1:53111", "en", "win32", "overview") as string);
-    expect(url.searchParams.get("chapter")).toBe("overview");
+    const url = new URL(practiceUrl("http://127.0.0.1:53111", "en", "win32", "agents") as string);
+    expect(url.searchParams.get("chapter")).toBe("agents");
     expect(practiceUrl("http://127.0.0.1:53111", "en", "win32", "../x")).toEqual({ refused: "chapter" });
     expect(practiceUrl("http://127.0.0.1:53111", "en", "win32", 0)).toEqual({ refused: "chapter" });
   });
