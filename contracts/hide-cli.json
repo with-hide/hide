@@ -6924,6 +6924,66 @@
         },
         {
             "answers": [
+                "agent"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "agent wake",
+            "options": [
+                {
+                    "name": "--profile",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--actor",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "agent_pane_required",
+                "agent_unavailable",
+                "agent_ended",
+                "parent_authority_required",
+                "actor_identity_conflict",
+                "agent_wake_not_asleep",
+                "agent_wake_ending",
+                "agent_wake_waking",
+                "agent_wake_pane_closed",
+                "agent_wake_not_started",
+                "agent_wake_not_ready",
+                "agent_wake_launch_choice_refused",
+                "profile_gone",
+                "profile_refused",
+                "profile_invalid",
+                "profiles_unread",
+                "profile_unanswered",
+                "profiles_unsupported"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
                 "agent_archived"
             ],
             "arguments": [
@@ -15512,7 +15572,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:ec5fce19bdc396a3c2e504b010776882cfdc96b2e950dffcca7380c3cba9faee",
+    "digest": "sha256:3d6e70bb83e2981188071aa06672c0b54a3e80a8c63b3588e917e51e62f92794",
     "envelopes": {
         "access": {
             "answer": "value",
