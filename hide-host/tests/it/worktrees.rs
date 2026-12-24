@@ -223,6 +223,14 @@ fn one_branch_git_cannot_follow_leaves_the_other_worktrees_their_state() {
         &["remote", "add", "origin", "https://example.invalid/r"],
     );
     git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        &root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
     git(&root, &["branch", "-q", "-u", "origin/main", "linked"]);
     let broken = fixture.path().join("broken");
     git(
