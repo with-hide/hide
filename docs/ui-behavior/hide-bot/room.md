@@ -1,6 +1,6 @@
 # The bot room and finding
 
-- Code: `web/src/DeskScreen.tsx`, `web/src/DeskConversation.tsx`, `web/src/DeskTalk.tsx`, `web/src/talkLines.ts`, `web/src/talkSend.ts`, `web/src/sentParts.ts`, `web/src/deskFront.ts`, `web/src/deskBoxes.ts`, `web/src/useStartedThreads.ts`, `web/src/keptThreads.ts`, `web/src/checks.ts`, `web/src/components/desk/checks-tray.tsx`, `web/src/components/desk/result-head.tsx`, `hide-core/src/runtime/desk/checks.rs`, `hide-core/src/runtime/desk/limit.rs`, `web/src/deskLimit.ts`, `web/src/components/desk/thread-lines.tsx`, `web/src/components/desk/origin-quote.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/thread-child-work.tsx`, `web/src/threadChildWork.ts`, `web/src/components/desk/glance-panel.tsx`, `web/src/deskNow.ts`, `web/src/components/desk/glance-now.tsx`, `web/src/components/desk/thread-row.tsx`, `web/src/components/desk/thread-face.tsx`, `web/src/useThreadPresses.ts`, `web/src/components/desk/threads-list.tsx`, `web/src/useThreadPages.ts`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/bots.rs`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`, `web/src/components/conversation/rule-line.tsx`, `web/src/sentPictures.ts`, `web/src/escapeStops.ts`
+- Code: `web/src/DeskScreen.tsx`, `web/src/DeskConversation.tsx`, `web/src/DeskTalk.tsx`, `web/src/talkLines.ts`, `web/src/talkSend.ts`, `web/src/sentParts.ts`, `web/src/deskFront.ts`, `web/src/deskBoxes.ts`, `web/src/useStartedThreads.ts`, `web/src/keptThreads.ts`, `web/src/components/desk/result-head.tsx`, `web/src/components/desk/thread-lines.tsx`, `web/src/components/desk/origin-quote.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/thread-child-work.tsx`, `web/src/threadChildWork.ts`, `web/src/components/desk/glance-panel.tsx`, `web/src/deskNow.ts`, `web/src/components/desk/glance-now.tsx`, `web/src/components/desk/thread-row.tsx`, `web/src/components/desk/thread-face.tsx`, `web/src/useThreadPresses.ts`, `web/src/components/desk/threads-list.tsx`, `web/src/useThreadPages.ts`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/bots.rs`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`, `web/src/components/conversation/rule-line.tsx`, `web/src/sentPictures.ts`, `web/src/escapeStops.ts`
 - Index: [hide-bot.md](../hide-bot.md)
 
 ## The room
@@ -55,46 +55,11 @@ The conversation never calls the operator: only a question card or a permission 
 
 ### What waits over the main box
 
-Everything of the bot that waits on the operator stands in one place, `확인할 것 N` over its main box, on the desktop and the phone alike, so nobody has to find a thread to learn that it waits (operator, 2026-12-22, mission-181; `useChecksTray` in `web/src/components/desk/checks-tray.tsx`).
-The core alone decides what is on it and in what order (`desk_threads.bots[].checks`, `Runtime::desk_checks`), and answers each kind so:
-
-| What waits | What answers it |
-| --- | --- |
-| A question of the bot's own, a thread's or an automation's thread's, a reply Hide AI read as one among them | Its choices, the first on the ask's amber, and `직접 쓰기`, which puts it over the box's words ([Answering a question from the box](../session-thread/waiting-line.md#answering-a-question-from-the-box)) |
-| Hide's own question for using the screen, an automation's call, work lost with a device or [cut by an end of Hide](threads.md#a-thread-at-the-right) | Its two answers alone; the first of them has no `×` |
-| A mission's question | The mission's own card with its choices, as over its thread's box, or one line and `미션으로` while the window has nothing of it to answer; the phone opens the mission's page |
-| A session a thread started, once the thread left it to the operator | `세션으로 가기`; the phone, which opens no session of a thread's, opens the thread |
-| An approval, an agent signed out, off or not installed | One line and `스레드로`, since what it approves is read there |
-| A thread whose turn failed, or whose process ended with a message not answered or one waiting behind it | `다시 시도`: the message it was cut in goes again once with its files, as whoever wrote it and with the question it answered, then what waited behind it, once each; an automation's run runs again (`Runtime::desk_thread_retry`, which the thread's line and its notice press too); past its agent's usage limit `다른 에이전트로 이어 가기` stands first ([below](#a-usage-limit)) |
-| An automation stopped for a person | `다시 켜기` |
-
-They stand oldest first, read or not, until answered or put away; the oldest is open with its buttons and the rest are a line each, the question's first line alone, two on the phone, which a press opens in its place.
-A bot writes the request alone on that line; an open card keeps its lines.
-Its name, `#n <title> ›` with an automation's bolt, opens the thread, or goes to the bot's own question in the conversation.
-An answer given here goes to the thread that asked, and the same question leaves that thread's `확인할 것`, 내 차례 and here together, wherever it was answered.
-`×` says `답하지 않고 치우기` and puts one away as it does in its thread; its line stays struck through with its own `되돌리기` while the room stays drawn.
-The part is at most twelve lines or two fifths of the window tall, scrolling inside, the open question's buttons in sight, so box and talk stay in view; its head folds it to one line with the oldest question's words, kept per bot: by the core on the desktop (`checks_fold`, `DeskBotSide.checks_folded`), by the phone on it.
-A question of a bot of another device stands the same and, while its device is away, says that its answer waits for it, with nothing to press.
-No `볼 것` of a thread's Views stands here (operator, 2026-12-23): the bot's message about the result opens the thread, and what the conversation itself opened stays in the same tray under this part as before.
-The bot's own question is one line in the conversation where it was asked while it stands here, so its buttons stand once.
-The main conversation holds up to 16 questions of the bot's at once, and a new one replaces none (operator, 2026-12-22): past that the oldest put away gives its place, and with none the bot's next question is refused (`desk_ask_full`).
-One asking stands once: a card the bot puts up while it only tells one thread's result, with no question of that thread told as standing, asks what that reply asks; otherwise it asks for the threads the bot names among those whose results it was told (`hide thread ask '#<thread>:<item>' --thread <n>`, `ThreadLine::relayed`); its answer names them to the bot, and two threads that ask by cards of their own stay two lines.
-A thread's finished reply is its bot's result once, whatever question stands, one Hide AI read too; the bot is told that it waits here, was put away (`Runtime::desk_unanswered`) or was answered, does not raise it, may end silent and cannot replace it (`desk_ask_stands`, `desk_ask_put_away`).
-A turn that left only its card, or whose card has `--no-result` (it finished nothing) with no file or automation on its reply, is no result; what follows the answer is, and `×` sends the bot nothing.
-A thread that asked by a card asks by it alone, whatever Hide AI reads in the words beside it, and a mission's question stands once, on its card.
-A stopped thread leaves the list as its next turn starts, by the press or by itself: behind a turn that failed what waits goes on, and behind a process that ended it waits for the press, in the thread too once `×` put the stop away.
-N can be more than the amber count of the pill in the room's head, which counts threads in 내 차례: a thread stopped by an error rests in 읽을 것, and an automation stopped before it had a thread has none.
-
-Words just typed in the main box count too, and only as far as the bot says they answer something, since they may be about anything: with one question of its own standing too, a message about something else leaves it standing.
-Every message carries the open questions to the bot, whatever its agent (`Runtime::desk_with_checks`), and the bot passes the words on with `hide thread answer '#<thread>:<item>:<message>'`, the name the message brought: the core takes the words of that one message, never the bot's and never what the operator asked beside it, sends them to that thread as the operator's own answer, once however often the command runs, and refuses it in a turn that answers no message of the operator's or only one that was a card's answer already (`desk_answer_no_words`) and for what only a card or a mission answers (`desk_answer_on_card`).
-When the bot cannot tell which question they are for, it asks, and nothing is answered.
+Moved to [What waits over a bot's main box](waiting.md#what-waits-over-the-main-box).
 
 ### A usage limit
 
-A turn its agent's account had no usage left for says so with the time it opens, as far as the agent says it, in its notice, its line, `확인할 것` and under the box: `Codex 사용 한도를 다 썼어요 · 1월 19일 오후 5:32에 풀려요` (`DeskLimit`, `hide-core/src/runtime/desk/limit.rs`, `web/src/deskLimit.ts`).
-Claude Code, Codex and Grok name it over ACP, Grok a rolling window and no time; where the agent names none, the usage Hide reads of that account does, else the agent's own line stands; Pi, omp and Antigravity name none, so theirs look as any other end.
-While it stands `다른 에이전트로 이어 가기` comes before `다시 시도`, in `확인할 것` and in the box, and sends the message that turn was cut in to the one picked, once; an automation's thread keeps the retry alone (`DeskLimit::fixed`), and what waits behind is held and goes after that message, until a new message of anyone's goes there, which lets it go on.
-A turn that ends as done with nothing but thoughts for the operator's message reads `답을 끝내지 못했어요` with `다시 시도`, since Pi's connector ends a refused turn so (`Runtime::desk_left_unanswered`); a turn no message of theirs began may end in silence.
+Moved to [What waits over a bot's main box](waiting.md#a-usage-limit).
 
 ### A thread's line
 
@@ -127,7 +92,7 @@ If the draft changed, the window asks about the key with an empty message.
 An accepted key returns its thread without another send.
 Only a refusal for an empty message (`message_size`) lets the new press go under a fresh key.
 Any other failure keeps the first key and says the outcome is unknown.
-Emptying the start and leaving, or pressing `지우기`, lets the key go even if the answer is still due.
+Pressing `지우기`, or emptying the start after a lost answer and leaving, lets the key go; leaving while the press is on its way keeps it.
 A thread the computer took still appears in the conversation.
 The thread stands where the draft was written and any later edits follow it into the reply box (`sentStart` in `web/src/deskRoom.ts`).
 A thread waiting for a seat that is taken back with `취소` comes back as the message's unsent thread with its words and files, and one the bot opened goes.
@@ -144,9 +109,10 @@ A thread at work keeps its ■ in its dimmed box, which stops the turn and leave
 Each bot keeps which of its boxes was open, so coming back to the room, or to the bot, puts the cursor where it was (`boxes`); a thread pressed anywhere gives its box the keyboard, and `✕` gives it to the conversation's.
 A thread opened by a press, from any list, link, notice or Ctrl+Tab, already open or not, draws the pane's arrival ring once around itself, in a narrow room too, so it is not taken for the bot's conversation (`useArrivalRing`, [areas.md](../areas.md); operator decision 2026-12-22); the conversation, a press or typing inside the thread, a new reply, a thread that comes back with its room or its tab, and a thread brought under something else the press opens draw none.
 Every box keeps its words, quote, caret and kept files apart from every other while the window lives: the conversation's per bot, each thread's, each new thread's per message (`deskBoxes` in `web/src/ui.ts`, `web/src/deskBoxes.ts`), and its files in the tray of the same key (`deskComposer.ts`), whose files together are capped at eight messages' worth, the one left longest ago let go first, never one shown or one whose dashed line stands.
+A send takes the words out of its box as it is pressed (`DeskBox.pending`, `took`), since the core answers only once the message is on disk ([ADR 0074](../../adr/0074-cut-turns.md)), so what is typed meanwhile is the next message; a refusal puts them back before what was typed since, and the files and the quote stay until the core took them.
 A press captures one message under one key in its box (`useTalkSend`), including its words with their chips, quote, chosen agent and files.
 A lost answer keeps the key across a trip to another room, and a changed conversation post, shortcut or reply gets a fresh key.
-After acceptance the window reads the box again, removing only the same draft revision, the same quote, the stored paths sent and the picked file ids sent (`sentParts.ts`).
+The words leave the box with the press; after acceptance the window reads the box again, removing only the same quote, the stored paths sent and the picked file ids sent (`sentParts.ts`).
 An upload lost before delivery can be staged again once from that press.
 A refusal stays with the sending box across a change of rooms, leaves the draft and changes only uploads still there that the computer has kept into stored files; it goes once the operator clears the words it kept, and a press while the window is not connected says so, never that a file was refused (`desk.send.not_connected`).
 Clearing the draft or reloading the window ends its ownership of the answer.

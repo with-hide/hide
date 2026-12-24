@@ -61,7 +61,7 @@ A letter is handed to one turn and is the thread's intake once that turn ended d
 While the thread's own question about a session waits for the operator, that session's prompt wakes the thread no more.
 
 A shortcut, a thread the bot opens or a request the conversation sends to an existing thread owes one result ([delegation commands](../delivery/identities-and-views.md#delegating-from-the-conversation)).
-The core waits for the thread and its children to finish, and for no question to the operator: the reply goes back while one stands, and then the thread's next finished reply is owed as well ([확인할 것](../ui-behavior/hide-bot/room.md)).
+The core waits for the thread and its children to finish, and for no question to the operator: the reply goes back while one stands, and then the thread's next finished reply is owed as well ([확인할 것](../ui-behavior/hide-bot/waiting.md)).
 An idle conversation allows one second from the change to Done to gather nearby ends.
 The conversation saves the letter and a receipt keyed by thread and finished reply together, so an older sending index cannot repeat the letter.
 The thread counts as read, unless it still asks, and the next conversation turn takes pending results together, including those received during an earlier answer.

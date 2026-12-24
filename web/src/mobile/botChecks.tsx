@@ -11,7 +11,7 @@ import { deskAskItem } from "../ownAsks";
 import { useInterfaceTranslation } from "../i18n/translator";
 import type { DeskAgent } from "../snapshot";
 import { botRefusalText, focusBotBox } from "./BotBox";
-import { answerBot, boxKey, continueFromPhone, foldAsk, retryFromPhone, talkMoreFromPhone } from "./botThreads";
+import { answerBot, boxKey, continueFromPhone, foldAsks, retryFromPhone, talkMoreFromPhone } from "./botThreads";
 import { pressAutomation } from "./connection";
 import { keptFold } from "./keptFold";
 import type { PhoneAutomation, PhoneBot } from "./protocol";
@@ -101,9 +101,9 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
       return answer.ok ? answer : refused(answer.code);
     },
     // A computer before `ask_fold` keeps no fold, so nothing is put away from here.
-    onFold: askFolds ? (id, status) => {
-      if (status === "dismissed" && answering === id) setBotDraft(key, { quote: undefined });
-      foldAsk(id, status);
+    onFold: askFolds ? (ids, status) => {
+      if (status === "dismissed" && answering !== null && ids.includes(answering)) setBotDraft(key, { quote: undefined });
+      foldAsks(ids, status);
     } : undefined,
   };
   const tray = useChecksTray({ checks, more: bot.checks_more, conversation, folded: !open, onToggle: toggle, answering, agents, presses, size: "phone" });

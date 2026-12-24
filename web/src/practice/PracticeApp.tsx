@@ -61,7 +61,7 @@ function chapterById(id: string | null | undefined): PracticeChapter | null {
 }
 
 /**
- * Back to Hide: the practice window closes, and the desktop host brings the main window forward
+ * End practice: the window closes, and the desktop host brings the main window forward
  * (`openPractice` in `desktop/src/main/host.ts`); a browser tab the shell opened closes back to the shell's tab.
  */
 function leave() {
@@ -288,7 +288,7 @@ type HubRow = { chapter: PracticeChapter; status: ChapterStatus; step: number };
 function ChapterDetail({ row, operator, onPlay, returnTo }: { row: HubRow; operator: OperatorChoices; onPlay: (fromStart: boolean) => void; returnTo: () => HTMLElement | null }) {
   const { t } = useInterfaceTranslation();
   const { chapter, status } = row;
-  const tasks = chapter.quest ? chapter.steps.filter((step) => step.quest) : [];
+  const tasks = chapter.steps.filter((step) => step.quest);
   const go = useRef<HTMLButtonElement>(null);
   return (
     <DialogContent

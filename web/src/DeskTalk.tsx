@@ -43,7 +43,7 @@ import { limitStands, limitWords } from "./deskLimit";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
 import { keptScroll } from "./conversationScroll";
 import { deskBoxSends } from "./deskBox";
-import { EMPTY_BOX, type DeskDraft } from "./deskBoxes";
+import { EMPTY_BOX, unsentDraft, type DeskDraft } from "./deskBoxes";
 import type { HIDE_FACE } from "./deskBots";
 import { pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { findsIn, takeKeyboard, takeSeek, enterBox, type TalkSide } from "./deskRoom";
@@ -229,8 +229,9 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionP
   }, [takes, layers]);
   const mentions = useShellStore((s) => s.deskMentions);
   const commandSection = useShellStore((s) => s.deskCommands);
-  // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.
-  const typed = useDeskTyping(typing, draft.text, actions.deskTyping, dimmed === null);
+  // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened. Words on their
+  // way to it count until the core took them, so it is not let go in front of them.
+  const typed = useDeskTyping(typing, unsentDraft(held).text, actions.deskTyping, dimmed === null);
   // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
@@ -433,7 +434,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const answerAsk = (ask: AskLine) => set(key, { quote: questionQuote(ask) });
   const foldAsk = (id: string, status: "open" | "dismissed") => {
     if (status === "dismissed" && quote?.asks === id) set(key, { quote: null });
-    actions.deskAskFold(id, status);
+    actions.deskAskFold([id], status);
   };
   const elsewhere = answeredThread(quote);
   const takes = useUiStore((s) => s.deskRoom.keyboard !== null) && (look === "only" || look === "open");
@@ -463,7 +464,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     onAutomation: (id) => actions.openAutomation(id, null, "bot"),
     onApproval: (id, option, text) => { if (thread !== null) actions.deskApproval(thread, id, option, text); },
     onAsk: send.answer,
-    questionFold: thread === null || page === null ? undefined : questionFoldOf(thread, page, actions.deskAskFold),
+    questionFold: thread === null || page === null ? undefined : questionFoldOf(thread, page, (id, status) => actions.deskAskFold([id], status)),
     onNoticeAction,
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: room.mention,

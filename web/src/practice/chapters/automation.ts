@@ -14,6 +14,8 @@ import { AUTOMATION, AUTOMATION_WORLD, BOT, callMade, called, dailyCard, ITEM, M
 /** The room's own conversation, which a thread open at the right has a box and lines of its own beside. */
 const TALK = "[data-desk-chat-drop]";
 const BOX = `${TALK} [data-desk-composer-input]`;
+/** What waits on the learner over the box, its question with its choices. */
+const CHECK = `${TALK} [data-desk-check]`;
 /** Words typed into the room's box and sent with its button; the bot's tile brings the box back when the room was left. */
 const ask = (words: string) => ({ type: { input: BOX, words: `practice.automation.world.${words}`, open: `[data-sidebar-bot="${BOT}"]`, send: `${TALK} [data-desk-composer-send]` } });
 
@@ -24,22 +26,21 @@ export default chapter<AutomationModel>({
   version: 5,
   since: "1.5.1",
   world: AUTOMATION_WORLD,
-  quest: true,
   preview: "automation",
   steps: [
     // The room opens on the bot telling what its automations found, each run's thread at the head of its words.
-    { id: "report", target: `${TALK} [data-scroll-anchor="${ITEM.told}"]`, side: "left", scene: 1500 },
+    { id: "report", target: `${TALK} [data-scroll-anchor="${ITEM.told}"]`, scene: 1500 },
     // A job by the clock: the bot answers with a card to check, then asks one thing back once it is registered.
-    { id: "daily", quest: true, target: BOX, side: "inside", gesture: ask("dailyAsk"), done: dailyCard },
-    { id: "register", quest: true, target: "[data-auto-draft-register]", side: "left", gesture: { click: true }, done: registered },
-    { id: "question", quest: true, target: `${TALK} [data-desk-check-act="choice-1"]`, side: "right", gesture: { click: true }, done: picked },
+    { id: "daily", quest: true, target: BOX, gesture: ask("dailyAsk"), done: dailyCard },
+    { id: "register", quest: true, target: "[data-auto-draft-register]", about: "[data-auto-draft]", gesture: { click: true }, done: registered },
+    { id: "question", quest: true, target: `${TALK} [data-desk-check-act="choice-1"]`, about: CHECK, gesture: { click: true }, done: picked },
     // A job by a condition, and a call: said whole, the bot makes each outright under its answer.
-    { id: "wait", quest: true, target: BOX, side: "inside", gesture: ask("waitAsk"), done: waitMade },
-    { id: "call", quest: true, target: BOX, side: "inside", gesture: ask("callAsk"), done: callMade },
+    { id: "wait", quest: true, target: BOX, gesture: ask("waitAsk"), done: waitMade },
+    { id: "call", quest: true, target: BOX, gesture: ask("callAsk"), done: callMade },
     // The practice skips to tomorrow 09:00 as the step comes up: the call rings over the box.
-    { id: "morning", quest: true, target: `${TALK} [data-desk-check-act="choice-0"]`, side: "left", enter: { kind: MORNING, payload: {} }, gesture: { click: true }, done: called },
-    { id: "glance", quest: true, target: '[data-room-panel-tab="automations"]', side: "left", gesture: { click: true }, shown: `[data-auto-row="${AUTOMATION.daily}"]` },
+    { id: "morning", quest: true, target: `${TALK} [data-desk-check-act="choice-0"]`, about: CHECK, enter: { kind: MORNING, payload: {} }, gesture: { click: true }, done: called },
+    { id: "glance", quest: true, target: '[data-room-panel-tab="automations"]', gesture: { click: true }, shown: `[data-auto-row="${AUTOMATION.daily}"]` },
     // What else the bot takes, said in words.
-    { id: "more", side: "center" },
+    { id: "more" },
   ],
 });

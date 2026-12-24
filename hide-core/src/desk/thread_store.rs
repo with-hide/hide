@@ -461,6 +461,12 @@ pub(crate) struct ThreadLine {
     /// reads in it still stands in 내 차례 (`question_read` reads `seen`).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub run_read: u64,
+    /// The last reply that is read (`seen`) only because its bot told it in
+    /// the main conversation: the operator has not opened the thread since,
+    /// so a question Hide AI reads in it still stands over the main box
+    /// ([`Self::operator_read`]). An older Hide reads past it.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub bot_told: u64,
     /// The bot automation run it works for ([`ThreadRun`]): the one record
     /// of which run a turn is, which the run's report, its end and what its
     /// main bot is told are read from. None where no run began a turn, and
@@ -892,6 +898,7 @@ impl ThreadLine {
             last_reply_cut: false,
             seen: 0,
             run_read: 0,
+            bot_told: 0,
             run: None,
             turn: None,
             unheard: None,
@@ -1507,6 +1514,33 @@ impl ThreadLine {
     /// question leaves Needs You and rests (PRD Hide Bot 2 D-30).
     pub(crate) fn question_read(&self, reply: Option<u64>) -> bool {
         reply.is_some_and(|reply| self.seen >= reply)
+    }
+
+    /// Whether the operator read the reply `reply` in the thread itself, not
+    /// only its result as the thread's bot told it.
+    pub(crate) fn operator_read(&self, reply: u64) -> bool {
+        self.seen >= reply && self.bot_told != reply
+    }
+
+    /// Its bot told the reply `reply` in the main conversation, so it is no
+    /// line to read any more.
+    pub(crate) fn read_as_told(&mut self, reply: u64) {
+        if self.seen < reply {
+            self.seen = reply;
+            self.bot_told = reply;
+        }
+    }
+
+    /// The operator reads the thread through item `through`; whether that
+    /// read anything they had not.
+    pub(crate) fn read_through(&mut self, through: u64) -> bool {
+        let told = self.bot_told != 0 && self.bot_told <= through;
+        if told {
+            self.bot_told = 0;
+        }
+        let newer = through > self.seen;
+        self.seen = self.seen.max(through);
+        newer || told
     }
 
     /// Whether Hide AI read the last reply as a question still open: the

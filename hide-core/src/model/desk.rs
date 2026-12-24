@@ -3407,8 +3407,10 @@ pub struct DeskThreadAsk {
 
 /// One thing that waits on the operator over a bot's main box (`확인할 것`),
 /// its main conversation's own or one of its threads': read or not, it
-/// stands until it is answered or put away. The core decides what is on the
-/// list and in what order (`Runtime::desk_checks`), and every screen draws it.
+/// stands until it is answered or put away, but for a reply Hide AI read as
+/// a question, which leaves once the operator read it in its thread. The
+/// core decides what is on the list and in what order
+/// (`Runtime::desk_checks`), and every screen draws it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskCheck {

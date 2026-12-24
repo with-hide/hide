@@ -284,11 +284,11 @@ test("Back over a step that changed the screen plays the chapter again up to tha
   });
 });
 
-test("the bubble's Exit closes the practice from any step, keeping where the chapter stopped", async ({ page }) => {
+test("End practice closes the window from any step, keeping where the chapter stopped", async ({ page }) => {
   await withPractice(page, async (practice) => {
     await playFromList(practice, "overview");
     await pressTo(practice, "overview", 1);
-    await clickClosingItsPage(practice.locator('[data-practice-chapter="overview"] [data-practice-exit]'));
+    await clickClosingItsPage(practice.locator('[data-practice-chapter="overview"] [data-practice-leave]'));
     // The step reached went to the shell before the window went, so the list opened again offers to continue there.
     await page.locator("[data-help-menu-trigger]").click();
     const reopened = page.context().waitForEvent("page");
