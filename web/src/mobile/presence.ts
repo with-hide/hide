@@ -1,7 +1,7 @@
 import type { PairedHost } from "./hosts";
 import { botTilesOf, gatheredOf, type BotTileOf, type OwnFrames } from "./gather";
 import { overReadings } from "./usageModel";
-import { ASKS, missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneNotices, type PhoneUsage, type ServerFrame } from "./protocol";
+import { ASKS, missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneDevice, type PhoneMessage, type PhoneNotices, type PhoneUsage, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 import { Acks, ASKS_ACKS } from "./acks";
 import { awayClock, type Away } from "./link";
@@ -23,6 +23,10 @@ export type Presence = {
   revoked?: boolean;
   /** Its last list's groups for the gathered view (`gather.ts`); absent until a list arrived. */
   gathered?: AgentGroup[];
+  /** The devices it reaches, from its last list, for a row that waits on one that is away. */
+  devices?: readonly PhoneDevice[];
+  /** Sends a person's Done to this computer over the line that watches it, while that is up, and says whether it took it. */
+  finishTurn?: (done: HumanTurnDone) => Promise<boolean>;
   /** The agents its last list left out to fit one relay message, which the gathered view says it does not show. */
   omitted?: number;
   /**
@@ -43,8 +47,10 @@ export type Presence = {
   usage?: PhoneUsage | null;
 };
 
+type HumanTurnDone = Extract<PhoneMessage, { type: "human_turn_done" }>;
+
 /** What a computer's frames say of it, apart from its connection. */
-type Said = Omit<Presence, "online" | "whole" | "away" | "lastSeen" | "name" | "protocolMismatch" | "revoked">;
+type Said = Omit<Presence, "online" | "whole" | "away" | "lastSeen" | "name" | "protocolMismatch" | "revoked" | "finishTurn">;
 
 const NO_FRAMES: OwnFrames = { missions: null, automations: null, bots: null };
 
@@ -54,7 +60,7 @@ function hears(said: Said, frame: ServerFrame): Said {
     case "hello":
       return frame.look_code === true ? said : { ...said, usage: null };
     case "agents":
-      return { ...said, working: frame.groups.find((g) => g.group === "working")?.count ?? 0, gathered: gatheredOf(frame.groups), omitted: frame.omitted ?? 0 };
+      return { ...said, working: frame.groups.find((g) => g.group === "working")?.count ?? 0, gathered: gatheredOf(frame.groups), devices: frame.devices, omitted: frame.omitted ?? 0 };
     case "automations":
       return { ...said, frames: { ...(said.frames ?? NO_FRAMES), automations: frame.items } };
     case "missions":
@@ -96,13 +102,13 @@ export function overLast(last: Presence | undefined, now: Presence): Presence {
   const before = last.frames ?? NO_FRAMES;
   const frames = now.frames ? { missions: now.frames.missions ?? before.missions, automations: now.frames.automations ?? before.automations, bots: now.frames.bots ?? before.bots } : before;
   // Not which notices stand (`noticeStanding`): that is the computer's own word of now, never of before.
-  const { needs, working, gathered, omitted, bots, notices } = last;
-  return { needs, working, gathered, omitted, bots, notices, ...now, usage, frames };
+  const { needs, working, gathered, devices, omitted, bots, notices } = last;
+  return { needs, working, gathered, devices, omitted, bots, notices, ...now, usage, frames };
 }
 
 /**
- * One list observer, owned by a visible picker or the visible gathered view; it sends no command and keeps only the groups the
- * gathered view draws. A revoked host is never watched.
+ * One list observer, owned by a visible picker or the visible gathered view; it keeps only the groups the gathered view draws and sends
+ * one command, a person's Done on a row of its computer (`finishTurn`). A revoked host is never watched.
  */
 export function watchHost(host: PairedHost & { credential: string }, changed: (presence: Presence) => void): () => void {
   let ended = false;
@@ -116,6 +122,13 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
   const lost = (more: Partial<Presence> = {}) => changed({ online: false, away, lastSeen, ...(name ? { name } : {}), ...more });
   const clock = awayClock((step) => { away = step; if (step !== "retrying") lost(); });
   const clear = () => { if (timer) clearTimeout(timer); timer = null; };
+  // The Dones on their way, answered by their request, and as not taken once the line that carries them is gone.
+  const asked = new Map<string, (ok: boolean) => void>();
+  const answered = (requestId: string | undefined, ok: boolean) => {
+    asked.get(requestId ?? "")?.(ok);
+    asked.delete(requestId ?? "");
+  };
+  const unanswered = () => { for (const requestId of [...asked.keys()]) answered(requestId, false); };
   const open = () => {
     if (ended) return;
     clock.lost();
@@ -126,7 +139,12 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let said: Said = {};
     let whole = false;
     const came = new Set<string>();
-    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...said, ...(whole ? { whole } : {}) });
+    const finishTurn: Presence["finishTurn"] = (done) => new Promise((settle) => {
+      if (ws.readyState !== WebSocket.OPEN) return settle(false);
+      asked.set(done.request_id, settle);
+      try { ws.send(JSON.stringify(done)); } catch { ws.close(); }
+    });
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...said, ...(whole ? { whole } : {}), finishTurn });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     // It asks to be paced like the phone's own session, and confirms what it reads to a computer that does (`acks.ts`).
@@ -140,12 +158,13 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
       heard = Date.now();
       try {
         const frame = JSON.parse(String(event.data)) as ServerFrame;
-        if (frame.type === "hello") { acks.hello(frame); attempt = 0; clock.rest(); lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); ws.send(JSON.stringify({ type: "ping", id: FIRST_LISTS_PING })); }
+        if (frame.type === "hello") { acks.hello(frame); attempt = 0; clock.rest(); lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}), finishTurn }); ws.send(JSON.stringify({ type: "ping", id: FIRST_LISTS_PING })); }
         if (frame.type === "pong" && !whole) {
           whole = true;
           dropFrames(host, KEPT_TYPES.filter((type) => type !== "usage" && !came.has(type)));
           tell();
         }
+        if (frame.type === "human_turn_result") answered(frame.request_id, frame.ok);
         came.add(frame.type);
         keepFrame(host, frame);
         const before = said;
@@ -167,6 +186,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     timer = setTimeout(health, 10_000);
     ws.onclose = () => {
       clear(); socket = null;
+      unanswered();
       if (denied) clock.rest(); else clock.lost();
       lost(denied ? { away: undefined, protocolMismatch, ...(revoked ? { revoked } : {}) } : {});
       if (!ended && !denied) timer = setTimeout(open, Math.min(10_000, 1000 * 2 ** Math.min(attempt++, 4)) * (0.75 + Math.random() * 0.5));
@@ -176,5 +196,6 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
   return () => {
     ended = true; clear(); clock.rest();
     if (socket) { socket.onclose = socket.onmessage = socket.onopen = null; socket.close(); socket = null; }
+    unanswered();
   };
 }

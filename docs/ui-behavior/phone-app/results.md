@@ -51,5 +51,5 @@ A reply sent while a View is open leaves with its name in front (`[경로 구분
 What was looked at stays on the phone, encrypted, for seven days and at most 50 MiB over every computer, the oldest going first ([What the phone keeps](../../adr/0059-mobile-companion/files-and-input.md#what-the-phone-keeps)): opened again it shows at once and is read anew under it, and it stays while the computer sends nothing newer.
 While the computer is out of reach the list stays, dimmed, and a row opens the copy kept of it, under a line that says so and how old it is (`… · 10분 전에 받은 내용`), the reply field reading `연결되면 답장할 수 있어요`; a View never looked at says `불러오지 못했어요`.
 Only the computer says which Views an agent has, so an app opened while it is out of reach lists what was kept of it as `이 폰에 남은 결과물` under its last list (`KeptLooks.tsx`), which stays where it is as the section comes and goes.
-A copy goes when the computer says the View is gone, and all of a computer's with its pairing: `기기 지우기`, a computer that lets this phone go, or a new pairing.
+A copy goes when the computer says the View is gone, and all of a computer's with its pairing: `컴퓨터 지우기`, a computer that lets this phone go, or a new pairing.
 The phone asks for a View only by its id, and only for one open now; the rule that keeps it so is in [ARCHITECTURE.md](../../ARCHITECTURE.md#the-mobile-companion).

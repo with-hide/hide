@@ -34,7 +34,7 @@ export default function PhonePart() {
   useLayoutEffect(() => {
     const before = usePhone.getState();
     patch({
-      screen: "app", connected: true, macName: MAC, otherPhones: 0, groups: groups(), devices: [], childrenOpen: {}, foldsOpen: {}, detail: null, agentsOmitted: 0, tab: "agents",
+      screen: "app", connected: true, macName: MAC, groups: groups(), devices: [], childrenOpen: {}, foldsOpen: {}, detail: null, agentsOmitted: 0, tab: "agents",
     });
     return () => usePhone.setState(before, true);
   }, []);

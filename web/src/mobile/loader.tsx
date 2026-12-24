@@ -205,7 +205,7 @@ function Loader() {
   if (adding) return <AddScreen t={t} full={(known ?? 0) >= MAX_HOSTS} onPair={(qr) => { setError(null); setPair(qr); setAdding(false); }} onBack={leaveAdding} />;
   return <main className="phone-safe-top phone-safe-bottom flex min-h-full flex-col gap-lg px-xl">
     <h1 className="pt-lg text-headline font-semibold">hide</h1>
-    <h2 className="text-title">{t("mobile.relay.devices")}</h2>
+    <h2 className="text-title">{t("mobile.gather.computers")}</h2>
     <HostList t={t} choose={(host) => { setError(null); setTarget(host); }} />
     <div className="flex flex-col gap-xs">
       <Button variant="ghost" className="min-h-(--size-touch-target) justify-start gap-sm px-sm text-body" data-phone-demo-entry="true" onClick={demo}>

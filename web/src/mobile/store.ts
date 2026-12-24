@@ -315,7 +315,6 @@ export type PhoneState = {
   macName: string;
   /** The room of the computer this page is open on, set where it is entered (`connection.ts`); null on a page with no relay computer. */
   room: string | null;
-  otherPhones: number;
   /** The core's explicit language as the last `agents` frame carried it; null before the first frame and while unset. */
   interfaceLanguage: string | null;
   /** The operator's color theme as the last `agents` frame carried it; null before the first frame (drawn as Hide). */
@@ -535,7 +534,7 @@ export type PhoneState = {
   /** What the start sheet lists; null until hided sends it after the sheet opens. */
   startCatalog: StartCatalog | null;
   startSheet: StartSheet;
-  /** The agent a start just made, waiting to appear in the list before its detail opens. */
+  /** The agent a start just made, until its row came into the list (`useArrival`). */
   startedAgent: AgentKey | null;
 };
 
@@ -549,7 +548,6 @@ const initial: PhoneState = {
   away: "retrying",
   macName: "",
   room: null,
-  otherPhones: 0,
   interfaceLanguage: null,
   colorTheme: null,
   notifications: "unasked",
@@ -688,7 +686,7 @@ export function patch(next: Partial<PhoneState>): void {
 export function resetForHost(listScope: "all" | "one"): void {
   const { interfaceLanguage, colorTheme, relayError } = usePhone.getState();
   // A page that could not load part of itself still says so: that is the page's, not the computer's. Another computer opens on the
-  // 에이전트 tab, where its device line was picked.
+  // 에이전트 tab, where the computer was picked.
   usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
 }
 
@@ -755,7 +753,7 @@ export function applyFrame(frame: ServerFrame): void {
       if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, leftover: frame.leftover }, ...(frame.leftover && state.inputError?.key === "desk.leftover.refused" ? { inputError: null } : {}) });
       return;
     case "meta":
-      patch({ otherPhones: frame.other_phones, otherMachines: frame.machines ?? [] });
+      patch({ otherMachines: frame.machines ?? [] });
       return;
     case "notice_state":
       patch({ noticeStanding: { tags: frame.tags, complete: frame.complete } });
@@ -929,7 +927,7 @@ type ListFrameType = Exclude<KeptFrameType, "usage">;
 
 /** Each such frame's part of the store, empty: what stands while the computer sent none. */
 const NONE_SENT = {
-  meta: { otherPhones: 0, otherMachines: [] },
+  meta: { otherMachines: [] },
   agents: { groups: null, folded: [], devices: [], agentsOmitted: 0 },
   missions: { missions: null, missionsFailed: false, missionsOmitted: 0 },
   prs: { prs: null },
@@ -941,7 +939,7 @@ const NONE_SENT = {
 /** The kinds of frame the screen draws something from now. */
 function heldFrames(state: PhoneState): ListFrameType[] {
   const held: Record<ListFrameType, boolean> = {
-    meta: state.otherPhones > 0 || state.otherMachines.length > 0,
+    meta: state.otherMachines.length > 0,
     agents: state.groups !== null, missions: state.missions !== null || state.missionsFailed, prs: state.prs !== null, automations: state.automations !== null,
     bots: state.bots !== null, notices: state.notices !== null,
   };

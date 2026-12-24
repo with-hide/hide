@@ -14,6 +14,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
 import { SentFileViewer } from "./Looks";
 import { KeptLookViewer } from "./KeptLooks";
+import { StartSheet } from "./StartSheet";
 import { openWebPage } from "./webPage";
 import { ThreadAutos } from "../components/desk/thread-face";
 import { PHONE_THREAD_AUTOS } from "./botAutomations";
@@ -59,6 +60,8 @@ function Shared({ children }: { children: ReactNode }) {
               </ThreadAutos.Provider>
               <SentFileViewer />
               <KeptLookViewer />
+              {/* Opened from any list's `+`, and once started it goes down over the list it turns to. */}
+              <StartSheet />
             </LinkOpenContext.Provider>
           </SentFileOpenerContext.Provider>
         </SentPictureReaderContext.Provider>
