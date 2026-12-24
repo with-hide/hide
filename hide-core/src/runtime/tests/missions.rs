@@ -23873,6 +23873,46 @@ fn a_merge_nobody_moves_is_told_once_to_its_resting_conductor() {
     assert!(idle_lines(&mut runtime).is_empty(), "told once per head");
 }
 
+/// A pull request list that could not be read is no move: GitHub's limit had
+/// 68 of 252 reads of one project fail within hours on 2026-12-24, and each
+/// started the wait again. Nothing is told or raised on the kept answer, and
+/// the first current one counts from when the wait began.
+#[test]
+fn a_failed_read_keeps_the_time_a_merge_has_stood() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    standing_still(&mut runtime, now);
+    let stale = |runtime: &mut Runtime, stale: bool| {
+        for project in &mut runtime.github.projects {
+            project.status.stale = stale;
+        }
+    };
+    runtime.stall_missions(now);
+    stale(&mut runtime, true);
+    for minute in [5, 10, 11] {
+        assert!(!runtime.stall_missions(now + minute * MINUTE));
+    }
+    assert!(
+        idle_lines(&mut runtime).is_empty(),
+        "nothing current says it"
+    );
+    stale(&mut runtime, false);
+    assert!(runtime.stall_missions(now + 12 * MINUTE));
+    assert_eq!(idle_lines(&mut runtime).len(), 1);
+
+    let raised = |runtime: &Runtime| runtime.missions.book.missions[0].nodes[0].attention.clone();
+    stale(&mut runtime, true);
+    runtime.stall_missions(now + 61 * MINUTE);
+    assert_eq!(raised(&runtime), None);
+    stale(&mut runtime, false);
+    runtime.stall_missions(now + 62 * MINUTE);
+    assert_eq!(
+        raised(&runtime).map(|attention| attention.reason),
+        Some(crate::missions::AttentionReason::WaitStood)
+    );
+}
+
 /// Someone at work is someone moving: while the Conductor, the worker or the
 /// reviewer works nothing is told, and the ten minutes start again once the
 /// last of them rests. An agent asleep or ended moves nothing.

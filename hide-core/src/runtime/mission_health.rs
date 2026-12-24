@@ -1051,9 +1051,10 @@ impl Runtime {
     /// where a move did not come (`mission_health::stalls`) for as long as
     /// its reason allows (`stall_after`), counted from the first judgment
     /// that saw it stand: a hold lifted, a place freed, a decision answered
-    /// or a restart starts its clock again. Run in the minute decision, the
-    /// only clock a stall needs. A mission whose device does not answer is
-    /// left as it is (B29).
+    /// or a restart starts its clock again, while a pull request list that
+    /// could not be read is no move and keeps it. Run in the minute decision,
+    /// the only clock a stall needs. A mission whose device does not answer
+    /// is left as it is (B29).
     ///
     /// A pull request's wait that nobody moves (`Stall::still`, no agent of
     /// the node at work) is told to its resting Conductor once it stood
@@ -1132,9 +1133,13 @@ impl Runtime {
             }
             let mission = &self.missions.book.missions[index];
             let operator_waits = self.operator_waits(mission);
+            // The last answer, a stale one too: a read that failed is no
+            // move, so a wait it showed keeps its clock, while only a current
+            // answer starts one, raises or tells.
+            let pulls = self.mission_pulls(mission);
             let standing = crate::mission_health::stalls(
                 mission,
-                &self.mission_pulls(mission),
+                &self.mission_reads(mission),
                 cap_full,
                 &operator_waits,
                 &self.lines_now(mission),
@@ -1150,35 +1155,40 @@ impl Runtime {
             let mut due = Vec::new();
             let mut idle = Vec::new();
             for stall in standing {
-                let node = &mission.nodes[stall.node];
+                let node = mission.node_at(stall.node);
+                let current =
+                    stall.reason != AttentionReason::WaitStood || pulls.of(node).is_some();
                 // A new push to the pull request is a move: its wait is
                 // counted from the head it waits on.
-                let cause = crate::missions::cause_key(stall.reason, stall.pr, None);
-                let since_key = format!("{cause}:{}", stall.head.as_deref().unwrap_or_default());
-                let key = (mission.id.clone(), node.key.clone(), since_key);
-                let since = self.missions.stall_clock.get(&key).copied().unwrap_or(now);
-                // A stall raised now keeps no clock: should it go and stand
-                // again, it is counted from then.
-                if now.saturating_sub(since) >= crate::mission_health::stall_after(stall.reason) {
-                    due.push(stall);
-                    continue;
-                }
-                clock.insert(key, since);
-                let node = mission.node_at(stall.node);
-                if let (true, Some(rested), Some(pr), Some(head)) =
-                    (stall.still, rested, stall.pr, stall.head)
-                    && untold_idle(node, pr, &head)
-                    && !self.node_moves(node, ledger.as_deref(), &sleeping)
-                {
-                    let key = (mission.id.clone(), node.key.clone(), format!("idle:{head}"));
-                    let since = self.missions.stall_clock.get(&key).copied().unwrap_or(now);
-                    if now.saturating_sub(since.max(rested))
-                        >= crate::mission_health::IDLE_THAT_TELLS_MS
-                    {
-                        idle.push((stall.node, pr, head));
-                    } else {
+                let head = stall.head.as_deref().unwrap_or_default();
+                let mut stood = |cause: &str, from: u64, long_enough: u64| {
+                    let key = (
+                        mission.id.clone(),
+                        node.key.clone(),
+                        format!("{cause}:{head}"),
+                    );
+                    let since = match self.missions.stall_clock.get(&key) {
+                        Some(since) => *since,
+                        None if current => now,
+                        None => return false,
+                    };
+                    // One raised or told now keeps no clock: should it go
+                    // and stand again, it is counted from then.
+                    let due = current && now.saturating_sub(since.max(from)) >= long_enough;
+                    if !due {
                         clock.insert(key, since);
                     }
+                    due
+                };
+                let cause = crate::missions::cause_key(stall.reason, stall.pr, None);
+                if stood(&cause, 0, crate::mission_health::stall_after(stall.reason)) {
+                    due.push(stall);
+                } else if let (true, Some(rested), Some(pr)) = (stall.still, rested, stall.pr)
+                    && untold_idle(node, pr, head)
+                    && !self.node_moves(node, ledger.as_deref(), &sleeping)
+                    && stood("idle", rested, crate::mission_health::IDLE_THAT_TELLS_MS)
+                {
+                    idle.push((stall.node, pr, head.to_owned()));
                 }
             }
             if due.is_empty() && idle.is_empty() {
