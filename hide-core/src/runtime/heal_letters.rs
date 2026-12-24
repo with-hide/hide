@@ -132,7 +132,7 @@ impl Note {
 /// The line that tells an agent whose work was cut off to go on, in the
 /// operator's language: a healed agent's, and a mission worker's a provider
 /// error stopped (`worker_resume`).
-pub(super) fn go_on_line(language: InterfaceLanguage) -> &'static str {
+pub(super) pub(in crate::runtime) fn go_on_line(language: InterfaceLanguage) -> &'static str {
     match language {
         InterfaceLanguage::Korean => "끊겼던 일을 이어서 하세요.",
         InterfaceLanguage::Japanese => "中断された作業を続けてください。",

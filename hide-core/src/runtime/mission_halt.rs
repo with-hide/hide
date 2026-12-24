@@ -1131,8 +1131,25 @@ impl Runtime {
         self.wait_moved(id, None);
         self.note_conductor_arrived(id, now);
         self.save_missions();
+        let line = super::heal_letters::go_on_line(self.interface_language());
         for (actor, registration) in go_on {
-            self.owe_go_on(&actor, registration.as_deref(), now);
+            // A kind no bell rings would read a cell only at its next
+            // prompt, so the line goes as the operator's own, whose press
+            // this is: their waiting line types it at the agent's rest.
+            let typed = actor.desk_thread_on(self.node.as_str()).is_none()
+                && !crate::delivery::doorbell::bell_target(&actor.kind)
+                && self
+                    .queue_input(
+                        &actor.pane_id,
+                        line.to_owned(),
+                        Vec::new(),
+                        0,
+                        String::new(),
+                    )
+                    .is_ok();
+            if !typed {
+                self.owe_go_on(&actor, registration.as_deref(), now);
+            }
         }
         for actor in resume {
             match actor.desk_thread_on(self.node.as_str()) {

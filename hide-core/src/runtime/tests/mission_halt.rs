@@ -73,6 +73,9 @@ struct Team {
     engine: Arc<FakeEngine<'static>>,
     /// Each pane's status and the engine's sequence for it.
     now: Vec<(&'static str, &'static str, u64)>,
+    /// The pane that runs Pi, an agent no bell rings; Claude Code runs in
+    /// every other.
+    pi: Option<&'static str>,
 }
 
 impl Team {
@@ -98,6 +101,7 @@ impl Team {
                 .zip(statuses)
                 .map(|(pane, status)| (pane, status, 1))
                 .collect(),
+            pi: None,
         };
         team.show();
         let mut ledger = Ledger::default();
@@ -141,7 +145,8 @@ impl Team {
             .iter()
             .map(|(pane, status, seq)| {
                 json!({
-                    "id": pane, "pane_id": pane, "agent": "claude", "agent_status": status,
+                    "id": pane, "pane_id": pane, "agent_status": status,
+                    "agent": if self.pi == Some(*pane) { "pi" } else { "claude" },
                     "state_change_seq": seq, "cwd": CHECKOUT,
                     "agent_session": {"kind": "id", "value": native(pane)},
                     "lineage_session": crate::engine::tokens::session_digest(&native(pane)),
@@ -257,6 +262,7 @@ impl Team {
         let ledger = self.runtime.delivery_ledger.clone().unwrap();
         let mut next = Self::new(["idle"; 4]);
         next.now = self.now.clone();
+        next.pi = self.pi;
         next.show();
         next.runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
         next.runtime.delivery_ledger = Ok(ledger);
@@ -890,6 +896,29 @@ fn the_operators_waiting_line_goes_after_the_mission_goes_on() {
     assert!(team.go_on(""));
     team.runtime.send_queued_lines(later + 60_000);
     assert_eq!(typed(&team), ["Then the docs"]);
+}
+
+/// An agent no bell rings is told to go on through the operator's waiting
+/// line, which types to every kind.
+#[test]
+fn an_agent_no_bell_rings_is_typed_the_line_to_go_on() {
+    let mut team = Team::new(["idle", "idle", "working", "idle"]);
+    team.pi = Some(TABLE);
+    let mut ledger = (*team.runtime.delivery_state().unwrap()).clone();
+    ledger.agents[2].actor.kind = "pi".into();
+    team.runtime.delivery_ledger = Ok(Arc::new(ledger));
+    team.show();
+    team.stop();
+    assert_eq!(team.interrupted(), [TABLE]);
+    team.becomes(TABLE, "idle");
+    team.tick(0);
+    assert!(team.go_on(""));
+    assert!(team.told().is_empty(), "no cell it would not read");
+    team.runtime
+        .send_queued_lines(crate::runtime::memory::now_ms() + 60_000);
+    let typed = team.engine.calls_of("prompt_agent");
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0]["target"], TABLE);
 }
 
 /// A worker whose own work still runs is not at rest on its node either.
