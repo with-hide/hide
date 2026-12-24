@@ -269,11 +269,7 @@ impl Runtime {
             address,
             wsl_distro: None,
             added_as: None,
-            problem: entry
-                .address
-                .as_ref()
-                .err()
-                .map(crate::schema::word),
+            problem: entry.address.as_ref().err().map(crate::schema::word),
             device_id: None,
             connect_state: "saved".to_owned(),
             connect_refusal: None,

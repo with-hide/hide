@@ -115,7 +115,10 @@ pub(super) fn written() -> Vec<Written> {
         ),
         ("MissionWaitTarget", value(WaitTarget::Memory(memory_ask()))),
         // No size: the ask is written `true`.
-        ("MissionWaitTarget", value(WaitTarget::Memory(MemoryAsk::default()))),
+        (
+            "MissionWaitTarget",
+            value(WaitTarget::Memory(MemoryAsk::default())),
+        ),
         ("MissionWaitTarget", value(WaitTarget::Run(run_ask()))),
         (
             "MissionStopCause",
