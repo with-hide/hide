@@ -16,6 +16,7 @@ import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, nodeRepo, resultLine, waitCard, waitCardWords } from "./missionLine";
 import type { BriefPull, AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, OlderHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHalt, MissionHaltPlan, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionOutside, MissionWaitTarget, BriefAttention, BriefGate } from "./snapshot";
+import { ATTENTION_REASONS } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
 export function missionOf(rest: SnapshotRest | null | undefined, id: string): Mission | null {
@@ -1383,8 +1384,15 @@ function prWords(pr: number | null, t: TFunction<"translation">, pulls?: Mission
   return pr != null ? t("mission.attention.pr", { pull: pullWords(pr, pulls, repo) }) : t("mission.attention.prNone");
 }
 
+/** Every reason this build has a sentence for (`mission.attention.reason.*`), which the compiler holds complete. */
+const REASON_WORDS: Record<MissionAttentionReason | MissionHeldCellReason | OlderHeldCellReason, true> = {
+  ...ATTENTION_REASONS, warning_review_fails: true, warning_stopped: true, ci_cancelled: true, changes_requested: true, outside_failed: true,
+};
+
 /** Why a node waits on someone to look, in one line (PRD mission-node-simple B2): its hover, its panel and its 내 차례 item say the same. `repo` is the key of the repository `pr` is in. */
 export function attentionReasonText(reason: MissionAttentionReason | MissionHeldCellReason | OlderHeldCellReason, pr: number | null, t: TFunction<"translation">, unmet = 0, pulls?: MissionPulls, repo = ""): string {
+  // A reason a newer core added, which this build has no words for: someone has to look, and the rest of the screen draws.
+  if (!Object.hasOwn(REASON_WORDS, reason)) return t("mission.attention");
   // A refused close says how many finished nodes have a line empty when the core counted them.
   if (reason === "close_refused" && unmet > 0) return t("mission.attention.reason.close_refused_unmet", { count: unmet });
   return t(`mission.attention.reason.${reason}`, { pr: prWords(pr, t, pulls, repo) });

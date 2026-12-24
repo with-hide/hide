@@ -6,15 +6,15 @@
 // group's head says the state, so no row draws a pill. What waits on the operator,
 // the groups and the line are `missionList.ts`'s rules; this draws them.
 
-import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import { CheckIcon, XIcon } from "lucide-react";
 import { ProgressCells } from "../components/mission-tone";
 import { KindIcon } from "../components/kind-mark";
+import { ListMotion, motionKey } from "../components/list-motion";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { useElapsed } from "../components/elapsed";
 import { GateAheadCount } from "../components/mission-gate";
 import { RowButton } from "../components/ui/row-button";
-import { Button } from "../components/ui/button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -23,12 +23,12 @@ import { gatesAhead, missionCells } from "../missions";
 import { cn } from "../lib/utils";
 import { ListConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
-import { missionEntries, openCount, progress, useMissionEntries } from "./missionModel";
+import { missionEntries, progress, useMissionEntries } from "./missionModel";
 import type { PhoneMission } from "./protocol";
 import type { Notices } from "../notices";
-import { SettingsButton, TabBar } from "./TabBar";
+import { TabBar } from "./TabBar";
 import { useKeptTop } from "./keptTop";
-import { ScreenHead } from "./layout";
+import { ScreenHead, SectionHead } from "./layout";
 import { openMission, outOfReach, setMissionFold, usePhone } from "./store";
 
 export function MissionsScreen() {
@@ -41,11 +41,7 @@ export function MissionsScreen() {
   const screen = useKeptTop(`missions:${usePhone((s) => s.room) ?? ""}`, { whole: entries !== null });
   return (
     <main ref={screen} className="flex min-h-full flex-col" data-phone-list="missions" data-phone-missions="true">
-      <ScreenHead
-        title={t("mobile.missions.title")}
-        line={entries && entries.length > 0 ? <span data-phone-missions-open={openCount(entries)}>{t("mobile.missions.running", { count: openCount(entries) })}</span> : null}
-        action={<SettingsButton />}
-      />
+      <ScreenHead title={t("mobile.missions.title")} />
       <ListConnectionLine waiting={entries === null && !failed} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {failed ? (
@@ -57,7 +53,7 @@ export function MissionsScreen() {
             <p className="text-body text-subtle-foreground">{t("mobile.missions.start")}</p>
           </div>
         ) : (
-          groupMissions(entries ?? []).map(({ group, entries: rows }) => <Group key={group} group={group} entries={rows} />)
+          <ListMotion root={screen}>{groupMissions(entries ?? []).map(({ group, entries: rows }) => <Group key={group} group={group} entries={rows} />)}</ListMotion>
         )}
         {!failed && omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-missions-omitted={omitted}>{t("mobile.missions.omitted", { count: omitted })}</p>
@@ -76,19 +72,10 @@ function Group({ group, entries }: { group: MissionGroup; entries: MissionEntry<
   const shown = closed && !all ? entries.slice(0, CLOSED_SHOWN) : entries;
   return (
     <section className="px-xl pt-lg" aria-label={`${t(`missionScreen.group.${group}`)} ${entries.length}`} data-phone-mission-group={group} data-phone-mission-group-count={entries.length}>
-      <h2 className={cn("flex items-center gap-sm pb-xs text-body", group === "turn" ? "font-semibold text-mission-hold" : "text-muted-foreground")}>
-        <span>{t(`missionScreen.group.${group}`)}</span>
-        <span className="font-mono font-normal">{entries.length}</span>
-        {closed && !all && entries.length > CLOSED_SHOWN ? (
-          <Button variant="text" size="inline" className="ml-auto min-h-(--size-touch-target) gap-0" data-phone-fold="closed" onClick={() => setMissionFold("closed", true)}>
-            {t("missionScreen.all")}
-            <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
-          </Button>
-        ) : null}
-      </h2>
+      <SectionHead title={t(`missionScreen.group.${group}`)} count={entries.length} warning={group === "turn"} action={closed && !all && entries.length > CLOSED_SHOWN ? { label: t("missionScreen.all"), onPress: () => setMissionFold("closed", true), tag: "closed" } : undefined} data-motion-key={motionKey("head", group)} />
       <ul>
         {shown.map((entry) => (
-          <li key={entry.mission.id}>{closed ? <ClosedRow mission={entry.mission} /> : <OpenRow entry={entry} />}</li>
+          <li key={entry.mission.id} data-motion-key={motionKey("mission", "", entry.mission.id)}>{closed ? <ClosedRow mission={entry.mission} /> : <OpenRow entry={entry} />}</li>
         ))}
       </ul>
     </section>
@@ -107,7 +94,7 @@ export function MissionAskRows({ ids, computer }: { ids: readonly string[]; comp
   return (
     <ul data-phone-mission-asks={asking.length}>
       {asking.map((entry) => (
-        <li key={entry.mission.id}>
+        <li key={entry.mission.id} data-motion-key={motionKey("mission", "", entry.mission.id)}>
           <OpenRow entry={entry} computer={computer} />
         </li>
       ))}

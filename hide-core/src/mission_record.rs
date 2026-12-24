@@ -142,6 +142,8 @@ pub(crate) struct StoredNode {
     #[serde(default)]
     criteria: Vec<Criterion>,
     #[serde(default)]
+    line_work: Vec<LineWork>,
+    #[serde(default)]
     steps: Vec<String>,
     #[serde(default)]
     brief: Option<String>,
@@ -345,6 +347,8 @@ struct NodeOut<'a> {
     #[serde(skip_serializing_if = "slice_empty")]
     criteria: &'a [Criterion],
     #[serde(skip_serializing_if = "slice_empty")]
+    line_work: &'a [LineWork],
+    #[serde(skip_serializing_if = "slice_empty")]
     steps: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     brief: Option<&'a String>,
@@ -540,6 +544,7 @@ impl<'a> NodeOut<'a> {
             reported,
             review,
             criteria,
+            line_work,
             brief,
             wait_outcome,
             reopened,
@@ -593,6 +598,7 @@ impl<'a> NodeOut<'a> {
             change: change.as_ref(),
             review: review.as_ref(),
             criteria,
+            line_work,
             steps,
             brief: brief.as_ref(),
             wait_target: wait_target.as_ref(),
@@ -791,6 +797,7 @@ impl StoredNode {
             reported: self.reported,
             review: self.review,
             criteria: self.criteria,
+            line_work: self.line_work,
             brief: self.brief,
             wait_outcome: self.wait_outcome,
             reopened: self.reopened,

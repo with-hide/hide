@@ -37,7 +37,8 @@
         "web/src/mobile/HostList.tsx",
         "web/src/mobile/UsageRings.tsx",
         "web/src/mobile/usageModel.ts",
-        "web/src/mobile/TabBar.tsx"
+        "web/src/mobile/TabBar.tsx",
+        "web/src/components/list-motion.tsx"
       ],
       "sections": [
         "The list's head",
@@ -55,6 +56,7 @@
         "web/src/mobile/ScanQr.tsx",
         "web/src/mobile/StartSheet.tsx",
         "web/src/mobile/StartWords.tsx",
+        "web/src/mobile/AgentChoice.tsx",
         "web/src/mobile/start.ts",
         "web/src/mobile/SettingsScreen.tsx",
         "web/src/mobile/SettingsParts.tsx",

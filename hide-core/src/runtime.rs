@@ -110,6 +110,7 @@ mod mission_pull;
 mod mission_report;
 pub(crate) mod mission_stills;
 pub(crate) mod mission_views;
+pub(crate) mod mission_work;
 pub(crate) mod missions;
 mod op_timing;
 mod operations;

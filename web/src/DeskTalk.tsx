@@ -717,7 +717,7 @@ function BlockedFix({ blocked, agent, agents, profile, actions }: { blocked: Des
   if (start) {
     return (
       <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-sign-in={agent}
-        onClick={() => actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device, provider: start.provider, ...(profile ? { profile } : {}), requestId: startRequestId() })}>
+        onClick={() => actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device, provider: start.provider, launch: null, ...(profile ? { profile } : {}), requestId: startRequestId() })}>
         {t("desk.talk.signIn")}
       </Button>
     );

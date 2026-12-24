@@ -65,7 +65,7 @@ A slot Hide has no line for (omp's model, whose own command opens a menu or is s
 
 ## Answering a question from the box
 
-`답하기` stands on each question of the `확인할 것` tray, over a session's box and a Hide Bot thread's, and as `직접 쓰기` on a question over a bot's main box ([What waits over the main box](../hide-bot/waiting.md#what-waits-over-the-main-box)), the desktop's and the phone's alike (operator 2026-12-22).
+`답하기` stands on each question of the `확인할 것` tray, over a session's box and a Hide Bot thread's, and as `직접 쓰기` (`직접 답하기` on the phone, where a thread's own card offers it too) on a question over a bot's main box ([What waits over the main box](../hide-bot/waiting.md#what-waits-over-the-main-box)), the desktop's and the phone's alike (operator 2026-12-22).
 A press puts the question over the words, `질문에 답하기` with its line in the question colour (`AnswerBand`), gives the box the keyboard and keeps what was written; a thread's box drops its `#n <title>에 답하기` line while the band stands, which says it already (operator 2026-12-22); the question's row or card stays lit, and the band's `✕` or Esc takes it out, the words staying.
 The desktop's band stands inside the box, at its top; the phone's stands over its field, where a quote does.
 The next message answers that question, so an agent that asked several reads which one is meant:

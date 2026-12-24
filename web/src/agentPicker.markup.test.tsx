@@ -7,10 +7,10 @@ import type { BackgroundAi } from "./snapshot";
 
 let ai: BackgroundAi | undefined;
 
-function draw(kind: "claude" | "codex" | "terminal", model: string | null, withTerminal = false) {
+function draw(kind: "claude" | "codex" | "grok" | "terminal", model: string | null, withTerminal = false, effort: string | null = null) {
   return renderToStaticMarkup(
     <TooltipProvider>
-      <AgentPickerView value={{ kind, model }} catalog={kind === "terminal" ? null : catalogFor(ai, kind)} onKind={() => undefined} onModel={() => undefined} withTerminal={withTerminal} />
+      <AgentPickerView value={{ kind, model, effort }} catalog={kind === "terminal" ? null : catalogFor(ai, kind)} onKind={() => undefined} onModel={() => undefined} onEffort={() => undefined} withTerminal={withTerminal} />
     </TooltipProvider>,
   );
 }
@@ -45,6 +45,14 @@ describe("the agent picker (B27, B28)", () => {
     const html = draw("claude", "opus");
     expect(html).not.toContain("data-agent-model-reason");
     expect(html).toContain('data-agent-model="opus"');
+  });
+
+  it("draws the effort menu beside the model for an agent that takes one, and none for one that does not", () => {
+    expect(draw("claude", null, false, "high")).toContain('data-agent-effort="high"');
+    // An effort the agent does not take is not what a start sends.
+    expect(draw("codex", null, false, "max")).toContain('data-agent-effort=""');
+    expect(draw("grok", null, false, "high")).not.toContain("data-agent-effort");
+    expect(draw("terminal", null, true)).not.toContain("data-agent-effort");
   });
 
   it("has no model menu for a terminal, which only New worktree offers", () => {

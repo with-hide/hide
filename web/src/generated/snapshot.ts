@@ -104,7 +104,9 @@ export type MissionAttentionReason =
   | "ci_failed"
   | "mission_cancelled"
   | "node_dropped"
-  | "wait_expired";
+  | "wait_expired"
+  | "work_unlinked"
+  | "work_unread";
 /**
  * What was typed, for the notice and the row: a spawn's brief or a letter.
  */
@@ -3710,6 +3712,7 @@ export interface SnapshotTypes {
   AgentWait?: AgentWait;
   AgentWorkLeft?: AgentWorkLeft;
   AiFallback?: AiFallback;
+  AiModelEfforts?: AiModelEfforts;
   AiProfileModels?: AiProfileModels;
   AiProvider?: AiProvider;
   AiRefusal?: AiRefusal;
@@ -7025,15 +7028,19 @@ export interface AgentSleepAction {
   reason: AgentActionRefusal | null;
 }
 /**
- * The agent kind and each kind's model the operator last chose, kept in the
- * core's store so every start surface and every window preselects the same
- * pair (PRD home-device-rail D-18). A kind with no model here starts with
- * its CLI's own default, and no kind at all means the first start of this
- * store.
+ * The agent kind and each kind's model and effort the operator last chose,
+ * kept in the core's store so every start surface and every window
+ * preselects the same ones (PRD home-device-rail D-18). A kind with no model
+ * or no effort here starts with its CLI's own default, and no kind at all
+ * means the first start of this store. A store from before efforts were
+ * chosen has none, and an older Hide passes them by.
  */
 export interface AgentStartChoice {
   kind: string | null;
   models: {
+    [k: string]: string;
+  };
+  efforts?: {
     [k: string]: string;
   };
 }
@@ -7079,6 +7086,19 @@ export interface AiFallback {
   model: string;
 }
 /**
+ * What an agent's CLI says of one listed model's reasoning efforts.
+ */
+export interface AiModelEfforts {
+  /**
+   * The one the model runs at when a start names none.
+   */
+  default?: string;
+  /**
+   * The ones the model takes, none for a model that takes no effort.
+   */
+  takes?: string[];
+}
+/**
  * One profile's model list, beside its agent's built-in default's.
  */
 export interface AiProfileModels {
@@ -7102,6 +7122,14 @@ export interface AiProfileModels {
   };
   model_runs?: {
     [k: string]: string;
+  };
+  /**
+   * [`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's
+   * own account.
+   */
+  cli_default_model?: string;
+  model_efforts?: {
+    [k: string]: AiModelEfforts;
   };
   models_fixed: boolean;
   models_unavailable_reason: string | null;
@@ -7218,6 +7246,19 @@ export interface AiProvider {
    */
   model_runs?: {
     [k: string]: string;
+  };
+  /**
+   * The listed model the agent runs with when a start names none, as its
+   * CLI resolves the account's settings on the row's machine; absent
+   * where the CLI does not say or runs one it does not list.
+   */
+  cli_default_model?: string;
+  /**
+   * What the CLI says of each listed model's reasoning efforts; a model
+   * it says nothing of has none here.
+   */
+  model_efforts?: {
+    [k: string]: AiModelEfforts;
   };
   /**
    * The list came from documented aliases rather than an account query,

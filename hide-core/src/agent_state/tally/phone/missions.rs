@@ -188,6 +188,11 @@ pub struct PhoneHeldNode {
     pub key: String,
     pub title: String,
     pub reason: String,
+    /// The reason as this build names it, when `reason` is an older one that
+    /// stands for it (`released_reason`); absent otherwise and from a core
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised_as: Option<String>,
     #[serde(default)]
     pub pr: Option<u32>,
     /// `pr` as its host's unit names it (`HeldNodeView::reference`); absent
@@ -248,6 +253,11 @@ pub struct PhoneConductor {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneAttention {
     pub reason: String,
+    /// The reason as this build names it, when `reason` is an older one that
+    /// stands for it (`released_reason`); absent otherwise and from a core
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised_as: Option<String>,
     #[serde(default)]
     pub pr: Option<u32>,
     /// The key of the repository `pr` is in (`AttentionView::repo`); absent
@@ -260,6 +270,19 @@ pub struct PhoneAttention {
     pub reference: Option<crate::code_host::ChangeRequestRef>,
     pub to: String,
     pub since_unix_ms: u64,
+}
+
+/// A raise's reason as a frame names it, and the one it stands for when they
+/// differ: a phone app already installed throws on a reason it has no words
+/// for and draws nothing at all, so a reason added since the 1.5.2 app
+/// crosses as the nearest one that app knows. A new `AttentionReason` or
+/// `CellReason` joins here, which
+/// `no_raise_crosses_to_a_phone_under_a_name_its_released_app_lacks` holds.
+fn released_reason(reason: String) -> (String, Option<String>) {
+    match reason.as_str() {
+        "work_unlinked" | "work_unread" => ("merged_unproven".to_owned(), Some(reason)),
+        _ => (reason, None),
+    }
 }
 
 /// Where a node's work is on its way to main (`NodeLanding`), copied variant
@@ -1422,7 +1445,14 @@ fn phone_mission(
                     .and_then(|outside| outside.reference.clone()),
                 external_state: source.outside.and_then(|outside| outside.state),
                 stage: source.stage,
-                attention: source.attention,
+                attention: source.attention.map(|attention| {
+                    let (reason, raised_as) = released_reason(attention.reason);
+                    PhoneAttention {
+                        reason,
+                        raised_as,
+                        ..attention
+                    }
+                }),
                 landing: source.landing,
                 // A step a stopped mission rests is told as one nothing works
                 // until it is woken, beside its stopped work: a phone from
@@ -1554,9 +1584,14 @@ fn phone_mission(
             nodes: net
                 .nodes
                 .into_iter()
-                .map(|node| PhoneHeldNode {
-                    title: cut(&node.title),
-                    ..node
+                .map(|node| {
+                    let (reason, raised_as) = released_reason(node.reason);
+                    PhoneHeldNode {
+                        title: cut(&node.title),
+                        reason,
+                        raised_as,
+                        ..node
+                    }
                 })
                 .collect(),
             ..net
@@ -1919,6 +1954,73 @@ mod tests {
             missions.items[0].nodes[0].worker_agent.as_deref(),
             Some("codex")
         );
+    }
+
+    /// The words the phone app 1.5.2 has for why a node waits
+    /// (`mission.attention.reason.*` in `web/src/i18n/resources/missions.ts`
+    /// at its tag): an app in the store, so this list never grows with a
+    /// reason added here.
+    const WORDS_OF_1_5_2: [&str; 20] = [
+        "merged_unproven",
+        "worker_ended",
+        "pr_closed",
+        "unplanned_pr",
+        "conductor_failed",
+        "wake_refused",
+        "close_refused",
+        "human_gate",
+        "not_started",
+        "warning_stood",
+        "wait_stood",
+        "ci_failed",
+        "ci_cancelled",
+        "changes_requested",
+        "outside_failed",
+        "warning_review_fails",
+        "warning_stopped",
+        "mission_cancelled",
+        "node_dropped",
+        "wait_expired",
+    ];
+
+    /// Every reason the core can raise or hold a node for crosses, on the
+    /// step and on the safety net's row, under a name the released app has
+    /// words for, with its own beside it when that is another one: that app
+    /// draws an empty screen for a name it does not know.
+    #[test]
+    fn no_raise_crosses_to_a_phone_under_a_name_its_released_app_lacks() {
+        let reasons: Vec<Value> = ["MissionAttentionReason", "MissionHeldCellReason"]
+            .into_iter()
+            .flat_map(crate::schema::words)
+            .collect();
+        assert!(reasons.len() > WORDS_OF_1_5_2.len() - 3);
+        for reason in reasons {
+            let mut one = mission(
+                "m1",
+                10,
+                "running",
+                vec![node(
+                    "a",
+                    json!({"attention": {"reason": reason, "pr": 7, "to": "conductor", "since_unix_ms": 1}}),
+                )],
+            );
+            one["safety_net"] = json!({"conductor_present": true, "since_unix_ms": 5, "nodes": [
+                {"key": "a", "title": "A", "reason": reason, "pr": 7, "since_unix_ms": 5}]});
+            let sent = serde_json::to_value(projected(&rest(vec![one], json!({})))).unwrap();
+            let mission = &sent["items"][0];
+            for raise in [
+                &mission["nodes"][0]["attention"],
+                &mission["safety_net"]["nodes"][0],
+            ] {
+                let named = raise["reason"].as_str().unwrap();
+                assert!(
+                    WORDS_OF_1_5_2.contains(&named),
+                    "{reason} crosses as {named}"
+                );
+                let own = raise.get("raised_as").unwrap_or(&raise["reason"]);
+                assert_eq!(own, &reason);
+            }
+        }
     }
 
     /// B2 review, finding 4: the Conductor's held notices and the safety

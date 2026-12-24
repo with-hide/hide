@@ -4638,11 +4638,15 @@ mod tests {
                 replies.extend(typed_replies(kind));
             }
             let server = server(replies);
-            let args = crate::runtime::agent_choice::agent_arguments(
-                Some(kind),
-                model,
+            let args = crate::runtime::agent_choice::launch_arguments(
+                kind,
+                &hide_agent_adapter::LaunchChoice {
+                    model: model.map(str::to_owned),
+                    effort: None,
+                },
                 &crate::agent_permission::AgentPermission::Full,
-            );
+            )
+            .unwrap();
             let outcome = launch_with_prompt(
                 &*server,
                 Some(&Starts(StartForm::Program)),

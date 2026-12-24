@@ -23,7 +23,7 @@ A press on the dim and Android's back close it too.
 Its title, side room, room at the foot and height are the sheet's own, the same in all of them: it is as tall as what it holds, up to a finger's height under the top of the screen, then scrolls under its head, and in a browser it stands over the keyboard.
 As it goes, what is under it takes a press at once, the button that opens it again included; a sheet closed as it rises, or opened again as it goes, turns from where it stands.
 
-A list's head (에이전트, 미션, PR; `ScreenHead`) stays at the top while its list goes under it: once the list is off its top the head is lower, its title smaller, and what passes under shows blurred over a line, while the line under the title goes with the list; nothing in the list moves for it.
+A list's head (에이전트, 미션, PR; `ScreenHead`) stays at the top while its list goes under it: once the list is off its top the head is lower, its title smaller, and what passes under shows blurred over a line; nothing in the list moves for it.
 A page's head (`PageHead`) is two lines beside the back button, the title over one line of what the page is about, with its action at the right.
 
 A reply field (`Composer`) lights its send in lime while there is something to send, and a press on send, ■, 🎤 or anything else in its frame leaves the cursor in the words and the phone's keyboard up.

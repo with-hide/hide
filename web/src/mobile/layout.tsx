@@ -1,10 +1,10 @@
 // The phone's shared layout parts (docs/DESIGN_GUIDE.md, The phone): a list
 // screen's head, a list section's head, a page's one-line head, the two-line row of a list that is no session's,
-// the state strip under a page's head, the line at the foot of a
+// the line at the foot of a
 // conversation that says what the agent does now, and the field a reply is
 // written in. Each screen composes these; none draws its own copy.
 
-import { ArrowUpIcon, ChevronLeftIcon, SquareIcon, TerminalIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, SquareIcon, TerminalIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { Elapsed, useRunningClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
@@ -35,27 +35,22 @@ function useScrolled() {
 }
 
 /**
- * A list screen's head: the big title with its action at the right, which stays at the top while the list goes under it, and one line
- * under them, the head's width, which goes with the list. Once the list is off its top the head is low, its title small, and what
+ * A list screen's head: the big title with its action at the right, which stays at the top while the list goes under it. Once the list is off its top the head is low, its title small, and what
  * passes under it shows blurred over a line (`phone-bar`, mobile.css); it keeps its place in the list all along, so nothing under it
- * moves. Beside the title stands `LinkDot`: `retrying` says it for more than the open computer, and `ownDot` leaves it to a title that
- * has the connection's dot in it (`HostPicker`).
+ * moves. Beside the title stands `LinkDot`, and `retrying` says it for more than the open computer.
  */
-export function ScreenHead({ title, line, action, retrying, ownDot = false, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode; retrying?: boolean; ownDot?: boolean } & DataProps) {
+export function ScreenHead({ title, action, retrying, ...data }: { title: ReactNode; action?: ReactNode; retrying?: boolean } & DataProps) {
   const { ref, scrolled } = useScrolled();
   return (
-    <>
-      <header ref={ref} className="phone-bar phone-safe-top sticky -top-sm z-10 min-w-0 shrink-0 px-xl" data-scrolled={scrolled} {...data}>
-        <div className="flex min-h-(--size-touch-target) min-w-0 items-center gap-md pt-md pb-xs">
-          <div className="flex min-w-0 flex-1 items-center gap-sm">
-            <h1 className={cn("phone-bar-title min-w-0 break-keep text-headline font-semibold text-foreground", ownDot && "flex-1")}>{title}</h1>
-            {ownDot ? null : <LinkDot on={retrying} />}
-          </div>
-          {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
+    <header ref={ref} className="phone-bar phone-safe-top sticky -top-sm z-10 min-w-0 shrink-0 px-xl" data-scrolled={scrolled} {...data}>
+      <div className="flex min-w-0 items-center gap-md pt-md pb-xs">
+        <div className="flex min-h-(--size-touch-target) min-w-0 flex-1 items-center gap-sm">
+          <h1 className="phone-bar-title min-w-0 break-keep text-headline font-semibold text-foreground">{title}</h1>
+          <LinkDot on={retrying} />
         </div>
-      </header>
-      {line ? <div className="min-w-0 px-xl pb-sm text-subhead text-muted-foreground">{line}</div> : null}
-    </>
+        {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
+      </div>
+    </header>
   );
 }
 
@@ -63,18 +58,24 @@ export function ScreenHead({ title, line, action, retrying, ownDot = false, ...d
  * A list section's head (a group of the agent list, the 에이전트 tab's bot section): its title and how many it holds, 내 차례's in
  * the warning colour. One part draws every head of a list, so none folds or reads apart from the others. `end` stands the count at
  * the row's right, over the numbers and times its rows end with. `fold` is a section the person folds and unfolds from its head,
- * where the press stays in place however long the section is.
+ * where the press stays in place however long the section is; `action` is a press that leaves the section otherwise, such as 끝남's 모두 ›.
  */
-export function SectionHead({ title, count, warning = false, end = false, fold }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string } }) {
+export function SectionHead({ title, count, warning = false, end = false, fold, action, ...data }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean; fold?: { open: boolean; onToggle: () => void; tag: string }; action?: { label: string; onPress: () => void; tag: string } } & DataProps) {
   const { t } = useInterfaceTranslation();
   return (
-    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", fold && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")} data-phone-section-head="">
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", (fold || action) && "items-center", warning ? "font-semibold text-warning" : "text-muted-foreground")} data-phone-section-head="" {...data}>
       <span>{title}</span>
       {count === null ? null : <span className="font-mono" data-phone-group-count={count}>{count}</span>}
       {fold ? (
         // As tall as a finger without making this head taller than the others.
         <Button variant="text" size="inline" aria-expanded={fold.open} className="-my-sm ml-auto min-h-(--size-touch-target) min-w-(--size-touch-target) justify-end text-body" data-phone-fold={fold.tag} onClick={fold.onToggle}>
           {t(fold.open ? "taskLens.fold.close" : "mobile.mission.unfold")}
+        </Button>
+      ) : null}
+      {action ? (
+        <Button variant="text" size="inline" className="-my-sm ml-auto min-h-(--size-touch-target) gap-0 text-body" data-phone-fold={action.tag} onClick={action.onPress}>
+          {action.label}
+          <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
         </Button>
       ) : null}
     </h2>
@@ -134,21 +135,6 @@ export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; 
       {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)}>{line}</span> : null}
       {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)} data-phone-row-foot="">{foot}</span> : null}
     </span>
-  );
-}
-
-/**
- * The state of what a page is about, under its head (Doop 02, 09, 10): what leads it (`lead`, an agent's children chip), the
- * state's word in its colour (`tone`), one line of what it does now, and how long ago it changed at the right.
- */
-export function StatusStrip({ lead, word, tone, line, since }: { lead?: ReactNode; word: string; tone: string; line: string | null; since: number | null | undefined }) {
-  return (
-    <div className="flex min-h-(--size-touch-target) shrink-0 items-center gap-sm border-b border-border bg-background px-lg text-body" data-phone-status-strip={word}>
-      {lead}
-      <span className={cn("shrink-0 font-medium", tone)}>{word}</span>
-      <span className="min-w-0 flex-1 truncate text-foreground" data-phone-status-line="true">{line}</span>
-      <Elapsed since={since} className="shrink-0 font-mono text-muted-foreground" />
-    </div>
   );
 }
 

@@ -475,8 +475,10 @@ impl Criterion {
     }
 
     /// The state the line shows against `heads`: a check command passes
-    /// only for the commit the node's work folder is at now, so one that
-    /// passed on an older commit, or with no folder Hide can read, is open
+    /// for the commit the node's work folder is at now, or for the head of
+    /// its pull request, which that pass proves whatever checkout the folder
+    /// has out (with-hide/hide#4469), as its CI and its reviews are judged;
+    /// one that passed on another commit is open
     /// again (B7, D-16), unless the node's pull request landed with its CI
     /// passed on the merged head (`Heads::landed`): the commits after the
     /// check, a merge of main among them, were proved there, and a check
@@ -492,7 +494,7 @@ impl Criterion {
         };
         match (self.kind, self.state) {
             (CriterionKind::Check, CriterionState::Pass)
-                if !heads.landed && !heads.work.is_some_and(on) =>
+                if !heads.landed && !heads.work.is_some_and(on) && !heads.pull.is_some_and(on) =>
             {
                 CriterionState::Open
             }
@@ -1194,10 +1196,11 @@ pub(crate) fn push_defect(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Heads<'a> {
     /// The commit the node's work folder is on, which a check command's
-    /// line is for; `None` when Hide cannot read it.
+    /// line is for, as for `pull`; `None` when Hide cannot read it.
     pub work: Option<&'a str>,
     /// The head of the node's pull request as the last read names it, which
-    /// its CI line is for; `None` when no read names it.
+    /// its CI line is for, and its check line whatever the work folder has
+    /// out; `None` when no read names it.
     pub pull: Option<&'a str>,
     /// The node's pull request is merged and its CI line passed on the
     /// merged head: a check that passed on an earlier commit stands.

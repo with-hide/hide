@@ -34,11 +34,11 @@ afterEach(async () => {
 /** A fresh copy of the modules (the socket and the store are module state), started on the demo address and let to answer. */
 async function demoPhone() {
   const connection = await import("./connection");
-  const { usePhone } = await import("./store");
+  const { usePhone, setTab } = await import("./store");
   connection.start();
   const settle = (ms = 400) => vi.advanceTimersByTimeAsync(ms);
   await settle();
-  return { connection, usePhone, settle, state: usePhone.getState };
+  return { connection, usePhone, setTab, settle, state: usePhone.getState };
 }
 
 const titles = (agents: PhoneAgent[]) => agents.map((agent) => agent.title);
@@ -93,8 +93,9 @@ describe("the sample host", () => {
     expect(after.at(-1)!.text).toMatch(/sample answer/i);
   });
 
-  it("starts a sample agent from the start sheet and opens its detail", async () => {
-    const { connection, settle, state } = await demoPhone();
+  it("starts a sample agent from the start sheet, which lands on the list its row comes into", async () => {
+    const { connection, settle, setTab, state } = await demoPhone();
+    setTab("prs");
     connection.openStartSheet();
     await settle();
     // One sample project, with the branches its sample agents work on, its main checkout marked.
@@ -107,7 +108,8 @@ describe("the sample host", () => {
     const listed = titles(listedAgents(state().groups!));
     expect(listed).toContain("Tidy the changelog");
     expect(state().startSheet.open).toBe(false);
-    expect(state().detail?.key.pane_id).toMatch(/^s\d+$/);
+    expect(state()).toMatchObject({ tab: "agents", detail: null });
+    expect(state().startedAgent?.pane_id).toMatch(/^s\d+$/);
   });
 
   it("draws an HTML result, an image, a PDF and a change's lines through the phone's own look transfer", async () => {

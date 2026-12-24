@@ -60,8 +60,8 @@ test("the app opens on its last list with a dot alone, and the computer's answer
 });
 
 test("a computer that answers late moves no row of the last list", async ({ page, relay }) => {
-  // What stands under the head and what this phone kept of a View are drawn with the list, and the line of a loss that lasts comes and goes.
-  relay.state.otherPhones = 1;
+  // The hint to add a machine and what this phone kept of a View come under the list, and the line of a loss that lasts comes and goes.
+  relay.state.machines = [{ machine: "mini-node", name: "Mac mini" }];
   relay.state.macName = "맥북 프로";
   relay.state.look = { id: "v-report", kind: "doc", name: "report.md", mode: "markdown", bytes: Buffer.from("# Kept report\n") };
   await pairRelay(page, relay);
@@ -92,7 +92,7 @@ test("a computer that answers late moves no row of the last list", async ({ page
   await page.goto("about:blank");
   await page.goto(relay.origin + "/");
   await expect(page.locator('[data-phone-agent$="|pane-one"]')).toBeVisible();
-  await expect(page.locator("[data-phone-list]")).toContainText("다른 폰 1대 연결됨");
+  await expect(page.locator("[data-phone-add-hint]")).toBeAttached();
   await page.clock.fastForward(5_000);
   await expect(page.locator("[data-phone-unreachable]")).toBeVisible();
   await expect(page.locator("[data-phone-kept-looks]")).toBeVisible();

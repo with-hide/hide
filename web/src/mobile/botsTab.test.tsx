@@ -22,6 +22,7 @@ vi.mock("../voice/talkOffer", () => ({ get TALK_OFFERED() { return talkOffer.on;
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
   Element.prototype.scrollIntoView = () => undefined;
+  Element.prototype.scrollTo = () => undefined;
 });
 
 class FakeSocket {
@@ -547,7 +548,7 @@ it.each([
     // The thread page carries the same address even when no list row ever arrived.
     await act(async () => { connection.closeDetail(); store.openThread("deploy", 12); });
     await answer({ ok: true, value: { ...page(), question: { id: ask.id, since_unix_ms: NOW, ask: ask.ask, ...key } } satisfies PhoneThreadPage });
-    await click("[data-phone-bot-box] [data-desk-thread-ask]");
+    await click("[data-phone-over-box] [data-desk-thread-ask]");
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "open", ...key });
     await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
     await type("[data-phone-reply]", "continue");
@@ -825,17 +826,18 @@ it("answers a card in the operator's own words, and says why the core refused a 
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
-    await click("[data-desk-ask-own-open]");
-    // The press is gone; its field has the focus.
-    expect(document.activeElement).toBe(q("[data-desk-ask-own]"));
-    await type("[data-desk-ask-own]", "Rotate it next week");
-    await click("[data-desk-ask-send]");
-    expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, text: "Rotate it next week", ask: 40, way: "direct" } });
+    // The card has no field of its own: the box under it answers, as it does from `확인할 것`, in the same words.
+    expect([q("[data-desk-ask-own]"), q("[data-desk-ask-write]")!.textContent]).toEqual([null, "Answer in my own words"]);
+    await click("[data-desk-ask-write]");
+    await act(async () => { await new Promise((drawn) => requestAnimationFrame(drawn)); });
+    expect(document.activeElement).toBe(q("[data-phone-bot-input]"));
+    await type("[data-phone-bot-input]", "Rotate it next week");
+    await click("[data-phone-bot-send]");
+    expect(calls().at(-1)!.call).toMatchObject({ send: { thread: 12, text: expect.stringMatching(/Rotate it next week$/), ask: 40, way: "direct" } });
     await answer({ ok: false, code: "desk_ask_not_waiting" });
-    expect(q("[data-phone-bot-card-refusal]")!.getAttribute("data-phone-bot-card-refusal")).toBe("desk_ask_not_waiting");
+    expect(q("[data-phone-bot-refusal]")!.getAttribute("data-phone-bot-refusal")).toBe("desk_ask_not_waiting");
     // The words stay until the core took them.
-    expect((q("[data-desk-ask-own]") as HTMLInputElement).value).toBe("Rotate it next week");
-    expect(q("[data-desk-ask-send]")!.hasAttribute("disabled")).toBe(false);
+    expect((q("[data-phone-bot-input]") as HTMLTextAreaElement).value).toBe("Rotate it next week");
   } finally {
     await unmount();
   }
@@ -1259,12 +1261,12 @@ it("draws the desktop's tray over a thread's box and opens its View full screen 
     await serve({ ...BOTS, rows: [busy] });
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: { ...page(), row: busy, question: { id: "desk:12:40", since_unix_ms: NOW - 30_000, ask: { kind: "bot", line: "Make a new signing key?" } } } satisfies PhoneThreadPage });
-    const tray = () => q("[data-phone-bot-box] [data-desk-thread-asks]");
+    const tray = () => q("[data-phone-over-box] [data-desk-thread-asks]");
     expect(tray()!.querySelector("[data-desk-thread-ask-words]")!.textContent).toBe("Make a new signing key?");
     expect(tray()!.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
     expect(tray()!.querySelector("[data-tray-views-head]")!.textContent).toContain("plan.md");
     expect(tray()!.querySelector("[data-running-head]")!.getAttribute("data-running-subagents")).toBe("2");
-    await click("[data-phone-bot-box] [data-tray-views-head]");
+    await click("[data-phone-over-box] [data-tray-views-head]");
     expect(sent().filter((message) => message.type === "look_open").at(-1)).toMatchObject({ thread: 12, view_id: "v1" });
     expect(q("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("plan.md");
   } finally {
@@ -1331,8 +1333,8 @@ it.each([
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: { ...page(), question: { id: "desk:12:9", since_unix_ms: NOW - 30_000, ask } } satisfies PhoneThreadPage });
-    expect(q("[data-phone-bot-box] [data-desk-thread-ask-words]")?.textContent).toBe(words);
-    await click("[data-phone-bot-box] [data-desk-thread-ask]");
+    expect(q("[data-phone-over-box] [data-desk-thread-ask-words]")?.textContent).toBe(words);
+    await click("[data-phone-over-box] [data-desk-thread-ask]");
     expect(store.usePhone.getState().missionOpen ?? null).toBe(opens);
   } finally {
     await unmount();
@@ -1414,23 +1416,45 @@ it("opens a thread a reply names from its chip, and keeps one it holds no row of
   }
 });
 
-// PRD Hide Bot 2 B35: Settings opens from the button at the top of every list, and its back arrow returns to that list.
-it("opens Settings from the top of every list and goes back to that list", async () => {
-  const { q, all, serve, click, store, unmount } = await connect();
+// mission-184 H4: `+` stands on every list, and what it started lands on the agents' list, where its row comes in; a refused start stays.
+it.each(["agents", "missions", "prs"])("starts an agent from the %s list and lands on the agents' list", async (tab) => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    await click(`[data-phone-tab="${tab}"]`);
+    await click("[data-phone-start]");
+    expect(document.querySelector("[data-phone-start-sheet]")).not.toBeNull();
+    const pending = () => act(async () => store.patch({ startSheet: { ...store.usePhone.getState().startSheet, text: "정리해 줘", pending: "r1" } }));
+    await pending();
+    await serve({ type: "start_result", request_id: "r1", ok: false, reason: "device_unreachable" });
+    expect(store.usePhone.getState()).toMatchObject({ tab, startSheet: { open: true, text: "정리해 줘", error: { key: expect.any(String) } } });
+    await pending();
+    await serve({ type: "start_result", request_id: "r1", ok: true, reason: null, device_id: "local", pane_id: "new" });
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", detail: null, startSheet: { open: false, text: "" } });
+    const row = { kind: "agent" as const, device_id: "local", pane_id: "new", root_pane_id: "new", group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude" as const, title: "정리해 줘", place: "shop", device_label: null, changed_at_unix_ms: 1, line: null, status_code: "working" as const, demand: "none" as const, emphasized: false, holds_notification: false };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
+    expect(q('[data-phone-group="working"] [data-phone-agent="local|new"]')).not.toBeNull();
+    expect(store.usePhone.getState()).toMatchObject({ detail: null, startedAgent: null });
+    // One whose row had not come when the person went elsewhere brings them back to nothing.
+    await act(async () => store.patch({ startedAgent: { device_id: "local", pane_id: "late" } }));
+    await click('[data-phone-tab="missions"]');
+    expect(store.usePhone.getState().startedAgent).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-184 H3: Settings opens from the foot of the device sheet, and its back arrow returns to the list it was opened over.
+it("opens Settings from the device sheet and goes back to the list", async () => {
+  const { q, serve, click, store, unmount } = await connect();
   try {
     await serve(BOTS);
-    await serve({ type: "missions", items: [], failed: false });
-    const tabs = all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab")!);
-    expect(tabs).toEqual(["agents", "missions", "prs"]);
-    for (const tab of tabs) {
-      await click(`[data-phone-tab="${tab}"]`);
-      await click("[data-phone-settings-open]");
-      expect(q('[data-phone-back="settings"]'), tab).not.toBeNull();
-      expect(q("[data-phone-tab]"), tab).toBeNull();
-      await click('[data-phone-back="settings"]');
-      expect(store.usePhone.getState().tab).toBe(tab);
-      expect(q(`[data-phone-tab="${tab}"]`)!.getAttribute("aria-current")).toBe("page");
-    }
+    await click("[data-phone-host-picker]");
+    await act(async () => document.querySelector<HTMLElement>("[data-phone-settings-open]")!.click());
+    expect(q('[data-phone-back="settings"]')).not.toBeNull();
+    expect(q("[data-phone-tab]")).toBeNull();
+    await click('[data-phone-back="settings"]');
+    expect(store.usePhone.getState().tab).toBe("agents");
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("aria-current")).toBe("page");
   } finally {
     await unmount();
   }
@@ -1540,6 +1564,28 @@ it("pages past the phone items it keeps, shows a history gap and returns from th
     await click("[data-phone-bot-earlier]");
     await answer({ ok: true, value: { ...page(), items: [{ kind: "notice", id: 800, notice: "history_gap", agent: null }], more: true } });
     expect(q('[data-desk-notice="history_gap"]')?.textContent).toContain("conversation");
+  } finally {
+    await unmount();
+  }
+});
+
+// The pages held end before the thread does once its newest gave way to older ones: a refresh keeps them, the way back does not.
+it("reads the newest page in place of the held ones from the way back to the end", async () => {
+  const { q, serve, click, calls, answer, store, unmount } = await connect();
+  try {
+    const threads = await import("./botThreads");
+    const said = (id: number) => ({ kind: "user" as const, id, text: `post ${id}`, at_ms: NOW, mentions: [], files: [] });
+    const held = () => threads.pageItems(store.usePhone.getState().botPage!).map((item) => item.id);
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), items: [said(10), said(11)], newer: true } });
+    await act(async () => { threads.readThread(12); });
+    await answer({ ok: true, value: { ...page(), items: [said(90), said(91)], more: true } });
+    expect(held()).toEqual([10, 11]);
+    await click("[data-thread-latest]");
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
+    await answer({ ok: true, value: { ...page(), items: [said(90), said(91)], more: true } });
+    expect([held(), q("[data-thread-latest]")]).toEqual([[90, 91], null]);
   } finally {
     await unmount();
   }
@@ -2614,6 +2660,7 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
     await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [], agents: DESK_AGENTS } as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check-question]")?.textContent).toBe("Claude Code has no usage left · it comes back bit by bit over 24 hours");
     const trigger = q("[data-desk-check] [data-desk-talk-continue]")!;
     await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
@@ -2626,7 +2673,7 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
   }
 });
 
-it("stands what waits over a bot's main box, answers its thread by the card, and keeps the fold on this phone", async () => {
+it("stands what waits over a bot's main box, one line until it is pressed and there while it is answered, and answers its thread by the card", async () => {
   const { q, serve, click, type, unmount } = await connect();
   try {
     const frame = (checks: typeof CHECKS): ServerFrame => ({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [] }) as ServerFrame;
@@ -2634,6 +2681,8 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
+    expect([q("[data-desk-checks-list]"), q("[data-desk-checks-head]")?.textContent]).toEqual([null, expect.stringContaining("Make a new signing key?")]);
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check-question]")?.textContent).toBe("Make a new signing key?");
     expect(q("[data-desk-check-words].line-clamp-2"), "a folded one takes two lines").not.toBeNull();
 
@@ -2643,20 +2692,19 @@ it("stands what waits over a bot's main box, answers its thread by the card, and
     expect(calls().at(-1)).toEqual({ retry: { thread: 14, since: NOW - 20_000 } });
     await click("[data-desk-check-row='desk:12:40']");
     await click("[data-desk-check-act='write']");
-    // The field takes the keyboard on the next frame, and what waits gives its room to the keyboard while they write.
+    // The field takes the keyboard on the next frame, the question over its words, and what waits is one line again.
     await act(async () => { await new Promise((drawn) => requestAnimationFrame(drawn)); });
     expect(document.activeElement).toBe(q("[data-phone-bot-input]"));
-    expect(q("[data-desk-checks]")).toBeNull();
+    expect([q("[data-desk-checks-list]"), q("footer")!.textContent]).toEqual([null, expect.stringContaining("Make a new signing key?")]);
     await type("[data-phone-bot-input]", "Keep it, for now");
     await click("[data-phone-bot-send]");
-    await act(async () => q("[data-phone-bot-input]")!.blur());
     expect(calls().at(-1)).toMatchObject({ send: { thread: 12, ask: 40, way: "direct" } });
 
-    await click("[data-desk-checks-head]");
-    expect(q("[data-desk-checks-list]")).toBeNull();
-    expect(Object.keys(localStorage).filter((key) => key.startsWith("hide.phone.checks."))).toHaveLength(1);
     await serve(frame([]));
     expect(q("[data-desk-checks]")).toBeNull();
+    // What waits next is one line again.
+    await serve(frame(CHECKS));
+    expect([q("[data-desk-checks]")?.dataset.deskChecks, q("[data-desk-checks-list]")]).toEqual(["2", null]);
   } finally {
     await unmount();
   }
@@ -2671,10 +2719,12 @@ it.each([
 ] as const)("puts all that waits over a bot's main box away on a computer that %s", async (_, hello, sent) => {
   const { q, serve, click, unmount } = await connect(false, hello);
   try {
-    await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: CHECKS })], asks: [] } as ServerFrame);
+    const waits = (checks: typeof CHECKS) => serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [] } as ServerFrame);
+    await waits(CHECKS);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
+    await click("[data-desk-checks-head]");
     if (sent === null) {
       expect([q("[data-desk-checks-dismiss-all]"), q("[data-desk-check-dismiss]")]).toEqual([null, null]);
       return;
@@ -2682,8 +2732,11 @@ it.each([
     const folds = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_ask_fold");
     await click("[data-desk-checks-dismiss-all]");
     expect(folds()).toEqual(sent.map((one) => ({ type: "bot_ask_fold", ...one, status: "dismissed" })));
+    await waits([]);
     await click("[data-desk-check-undo]");
     expect(folds().slice(sent.length)).toEqual(sent.map((one) => ({ type: "bot_ask_fold", ...one, status: "open" })));
+    await waits(CHECKS);
+    expect(q("[data-desk-checks-list]")?.children, "back as the open list they were put away from").toHaveLength(2);
   } finally {
     await unmount();
   }
@@ -2698,6 +2751,7 @@ it("says when a question came cut and how many more wait on the computer", async
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks-head]")?.textContent).toContain("To check 4");
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check]")?.textContent).toContain("Too long to come here whole");
     expect(q("[data-desk-check-act='write']"), "it is answered where it can be read").toBeNull();
     expect(q("[data-desk-check-act='thread']")).not.toBeNull();
@@ -2732,6 +2786,7 @@ it("makes the list of its automations' questions for a computer that sends none"
     await serve({ type: "automations", zone: "UTC", items: [{ id: "a", name: "Issue watch", bot: "deploy", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, records: [], thread }] } as unknown as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
+    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check]")?.dataset.deskCheck).toBe("desk:21:4");
     await click("[data-desk-check-act='choice-0']");
     const calls = FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);

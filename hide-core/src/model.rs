@@ -6960,11 +6960,12 @@ impl Default for IssueSettingsSnapshot {
 pub const AGENT_KINDS: [&str; hide_agent_adapter::START_KINDS.len()] =
     hide_agent_adapter::START_KINDS;
 
-/// The agent kind and each kind's model the operator last chose, kept in the
-/// core's store so every start surface and every window preselects the same
-/// pair (PRD home-device-rail D-18). A kind with no model here starts with
-/// its CLI's own default, and no kind at all means the first start of this
-/// store.
+/// The agent kind and each kind's model and effort the operator last chose,
+/// kept in the core's store so every start surface and every window
+/// preselects the same ones (PRD home-device-rail D-18). A kind with no model
+/// or no effort here starts with its CLI's own default, and no kind at all
+/// means the first start of this store. A store from before efforts were
+/// chosen has none, and an older Hide passes them by.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct AgentStartChoice {
@@ -6972,6 +6973,8 @@ pub struct AgentStartChoice {
     pub kind: Option<String>,
     #[serde(default)]
     pub models: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts: BTreeMap<String, String>,
 }
 
 impl AgentStartChoice {
@@ -6984,6 +6987,7 @@ impl AgentStartChoice {
                 .filter(|kind| AGENT_KINDS.contains(kind))
                 .map(str::to_owned),
             models: BTreeMap::new(),
+            efforts: BTreeMap::new(),
         }
     }
 }
@@ -10252,11 +10256,14 @@ pub struct BackgroundAiProviderSnapshot {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_runs: BTreeMap<String, String>,
     /// The listed model the agent runs with when a start names none, as its
-    /// CLI resolves the account's settings on the row's machine; `None`
-    /// where the CLI does not say or runs one it does not list. Only
-    /// `hide agent catalog` reads it, so no frame carries it.
-    #[serde(skip)]
+    /// CLI resolves the account's settings on the row's machine; absent
+    /// where the CLI does not say or runs one it does not list.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cli_default_model: Option<String>,
+    /// What the CLI says of each listed model's reasoning efforts; a model
+    /// it says nothing of has none here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_efforts: BTreeMap<String, BackgroundAiModelEfforts>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -10279,6 +10286,18 @@ pub struct BackgroundAiProviderSnapshot {
     pub profile_models: Vec<BackgroundAiProfileModels>,
 }
 
+/// What an agent's CLI says of one listed model's reasoning efforts.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiModelEfforts"))]
+pub struct BackgroundAiModelEfforts {
+    /// The one the model runs at when a start names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// The ones the model takes, none for a model that takes no effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Vec<String>>,
+}
+
 /// One profile's model list, beside its agent's built-in default's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "AiProfileModels"))]
@@ -10298,8 +10317,10 @@ pub struct BackgroundAiProfileModels {
     pub model_runs: BTreeMap<String, String>,
     /// [`BackgroundAiProviderSnapshot::cli_default_model`] in the profile's
     /// own account.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cli_default_model: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_efforts: BTreeMap<String, BackgroundAiModelEfforts>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it

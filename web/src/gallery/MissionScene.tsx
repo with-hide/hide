@@ -13,6 +13,7 @@
 // the engine confirming it), stack (the merge order), no-conductor, stale, failed
 // (the record unreadable), halted and its states (the operator's stop of a whole
 // mission: `fixtureOf`), wide (a row wider than the slot, shrunk to fit),
+// other-work (running, two nodes raised for lines recorded on work outside them),
 // human-turn (running, its screen worker waiting on a step only a person can take, in 내 차례 with Done),
 // done, stills (done with the kept page pictures of mission-136's cases on its
 // done nodes: one page on the screen node, the same name three times then a
@@ -573,6 +574,15 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
     one.landing = MERGE_LEFT;
     one.merge = { by: "operator", state: shown === "operator-merge" ? "due" : "ahead", prs: [1503], pulls: [{ repo: "", number: 1503 }], ...(shown === "operator-merge" ? { why: "DB 변경은 직접 확인" } : {}) };
     fixture.mission.landing_order = [one.key];
+    return fixture;
+  }
+  // `other-work`: every line of two nodes passed, one recorded on work whose PR the node does not hold, one where Hide could not read which work it was.
+  if (shown === "other-work") {
+    const fixture = missionFixture("running", now);
+    for (const [key, reason] of [["api", "work_unlinked"], ["fix-1481", "work_unread"]] as const) {
+      const one = fixture.mission.nodes.find((node) => node.key === key)!;
+      Object.assign(one, { status: "working" as const, finished_at_unix_ms: null, landing: null, pr_state: "merged" as const, attention: { reason, pr: one.pr, to: "conductor" as const, since_unix_ms: now - 6 * MINUTE, unmet_nodes: 0, choices: ["leave" as const, "done" as const] } });
+    }
     return fixture;
   }
   // `close-refused`: the no-Conductor mission with every node's work finished, whose close Hide could not make because three nodes' check lines are empty.

@@ -10,7 +10,7 @@ import { ChevronDownIcon } from "lucide-react";
 import { CLOSED_DIM, PR_LOOK, prCountsSummary, prMarkParts } from "../prMark";
 import { cn } from "../lib/utils";
 import { agentLinks, type AgentLinks } from "./missionModel";
-import { OtherRowMissions } from "./rowMissions";
+import { OtherComputers } from "./rowMissions";
 import type { PhoneMission } from "./protocol";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
@@ -20,6 +20,7 @@ import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import { agentProductName } from "../agentAdapters";
 import { TOLD_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
 import { AgentMark } from "../AgentMark";
+import { motionKey } from "../components/list-motion";
 import { SessionRowBody } from "../components/session-row";
 import type { SessionFace } from "../components/desk/thread-asks";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -30,18 +31,28 @@ import { toggleRestFold, useRestFold } from "./keptFold";
 import { SectionHead } from "./layout";
 import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
-import { humanTurnText } from "../humanTurn";
 import { AgentLead, AgentTitle, DeviceTag, MissionRowChip, PhoneChip, PhoneHumanTurn, PlaceParts, useOpensBot } from "./parts";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
-import { agentSince, agentWorking, GROUP_TITLE, keyTag, rowOpens, type AgentGroup, type GroupId, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
+import { agentSince, agentWorking, GROUP_TITLE, keyTag, rowOpens, type AgentGroup, type AgentKey, type GroupId, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, openThread, outOfReach, setChildrenOpen, usePhone } from "./store";
 
-/** A group's title and count, on one computer's list and 모든 기기 alike; 쉬는 중's folds and unfolds the group (`useRestFold`). */
-export function GroupHead({ group, count }: { group: GroupId; count: number }) {
+/** The name a row slides under (`ListMotion`), the same in every group and on 모든 기기; `room` is another computer's, whose rows may have the open one's ids. */
+export function rowMotion(row: ({ kind: "agent" } & AgentKey) | Extract<GroupRow, { kind: "sleeping" }>, room = ""): string {
+  return motionKey("row", room, row.kind === "agent" ? keyTag(row) : row.sleep_id);
+}
+
+/**
+ * A group's title and count, on one computer's list and 모든 기기 alike; 쉬는 중's folds and unfolds the group (`useRestFold`), and folded
+ * it stands for the rows it `holds`, so one that starts working slides out from it.
+ */
+export function GroupHead({ group, count, holds }: { group: GroupId; count: number; holds: readonly string[] }) {
   const { t } = useInterfaceTranslation();
   const open = useRestFold((s) => s.open);
-  return <SectionHead title={t(GROUP_TITLE[group])} count={count} warning={group === "needs_you"} fold={group === "seen" ? { open, onToggle: toggleRestFold, tag: "resting" } : undefined} />;
+  return (
+    <SectionHead title={t(GROUP_TITLE[group])} count={count} warning={group === "needs_you"} fold={group === "seen" ? { open, onToggle: toggleRestFold, tag: "resting" } : undefined}
+      data-motion-key={motionKey("head", group)} data-motion-holds={group === "seen" && !open ? holds.join(" ") : undefined} />
+  );
 }
 
 /**
@@ -105,7 +116,7 @@ function AgentItem({ agent, nested = false }: { agent: PhoneAgent; nested?: bool
   return (
     <li data-phone-item={tag}>
       {/* Only the row itself dims: its children keep their own state. */}
-      <div className={rowDimmed(agent) ? "opacity-(--opacity-dimmed)" : undefined} data-phone-row={tag}>
+      <div className={rowDimmed(agent) ? "opacity-(--opacity-dimmed)" : undefined} data-phone-row={tag} data-motion-key={rowMotion({ kind: "agent", ...agent })}>
         <AgentRow agent={agent} nested={nested} chip={<TreeChip agent={agent} open={open} onPress={opens ? () => setChildrenOpen(agent, !open) : null} />} />
       </div>
       {opens && open ? <ChildrenList agent={agent} rail /> : null}
@@ -131,8 +142,8 @@ function ChildrenList({ agent, rail }: { agent: PhoneAgent; rail: boolean }) {
       {more.length > 0 && !moreOpened ? (
         <li><FoldButton label={t("mobile.more", { count: more.length })} note={null} data-phone-fold={foldKeyOf} onOpen={() => openFold(foldKeyOf)} /></li>
       ) : null}
-      {subagents.rows.map((row) => <li key={row.id} data-phone-subagent={row.id}><SubagentLine row={row} size="body" /></li>)}
-      {subagents.more > 0 ? <li data-phone-subagent-more=""><SubagentMoreLine count={subagents.more} listed={subagents.rows.length} size="body" /></li> : null}
+      {subagents.rows.map((row) => <li key={row.id} data-phone-subagent={row.id} data-motion-key={motionKey("subagent", tag, row.id)}><SubagentLine row={row} size="body" /></li>)}
+      {subagents.more > 0 ? <li data-phone-subagent-more="" data-motion-key={motionKey("subagent-more", tag)}><SubagentMoreLine count={subagents.more} listed={subagents.rows.length} size="body" /></li> : null}
     </ul>
   );
 }
@@ -297,7 +308,7 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
             </>
           }
         >
-          <PhoneHumanTurn agent={agent} inset="pointer-events-auto mt-xs" />
+          <PhoneHumanTurn agent={agent} row />
         </AgentRowBody>
       </div>
     </div>
@@ -370,7 +381,7 @@ export function SleepingRow({ session, computer }: { session: PhoneSleepingSessi
   const caption = t(sleepingCaption(session));
   const lineShown = failed || session.phase !== "sleeping" || session.checking;
   return (
-    <li className="flex min-w-0 items-start gap-sm" data-phone-sleeping={session.sleep_id}>
+    <li className="flex min-w-0 items-start gap-sm" data-phone-sleeping={session.sleep_id} data-motion-key={rowMotion({ kind: "sleeping", ...session })}>
       {/* A grey moon at full strength beside the agent's logo, as the desktop's sleeping row (status-marks D-21, B31); sleeping says
           itself there, waking or failing on line two. */}
       <SessionRowBody
@@ -400,31 +411,31 @@ export function SleepingRow({ session, computer }: { session: PhoneSleepingSessi
 }
 
 /**
- * A row of the gathered view (`gather.ts`, PRD device-connect-iroh B55): the row's head, the computer it came from and its line,
- * read-only. A press opens it where it lives: the open computer's detail here, another computer's through the start page, which
- * opens that computer's bundle on the agent as a notification does. A sleeping conversation of another computer opens that
- * computer's own list, where its wake is. `dim` while the row's own computer is out of reach.
+ * A row of the gathered view (`gather.ts`, PRD device-connect-iroh B55): the row's head, the computer it came from and its line. A
+ * press opens it where it lives: the open computer's detail here, another computer's through the start page, which opens that
+ * computer's bundle on the agent as a notification does; a person's turn has its Copy and Done here, which reaches the row's own
+ * computer (`finishTurn`). A sleeping conversation of another computer opens that computer's own list, where its wake is. `dim` while
+ * the row's own computer is out of reach.
  */
 export function GatheredRowItem({ item, dim, computer }: { item: GatheredRow; dim: boolean; computer: string | undefined }) {
   const { row } = item;
   if (row.kind === "sleeping" && item.here) return <SleepingRow session={row} computer={computer} />;
   return (
-    <li className={dim ? "opacity-(--opacity-dimmed)" : undefined} data-phone-gathered={`${item.host.room}|${rowKey(row)}`}>
-      {row.kind === "agent" ? <GatheredAgentRow agent={row} item={item} computer={computer} /> : <GatheredSleepingRow session={row} item={item} computer={computer} />}
+    <li className={dim ? "opacity-(--opacity-dimmed)" : undefined} data-phone-gathered={`${item.host.room}|${rowKey(row)}`} data-motion-key={rowMotion(row, item.here ? "" : item.host.room)}>
+      {row.kind === "agent" ? <GatheredAgentRow agent={row} item={item} computer={computer} dim={dim} /> : <GatheredSleepingRow session={row} item={item} computer={computer} />}
     </li>
   );
 }
 
-function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: GatheredRow; computer: string | undefined }) {
+function GatheredAgentRow({ agent, item, computer, dim }: { agent: PhoneAgent; item: GatheredRow; computer: string | undefined; dim: boolean }) {
   const { t } = useInterfaceTranslation();
   const elapsed = useElapsed(agentSince(agent));
   const words = agent.status_code === "sleeping" && agent.mark === "asleep" ? t("panes.sleep.sleeping") : markWords(t, agent);
-  const turn = agent.human_turn ? humanTurnText(t, agent.human_turn) : null;
   // Every row carries its marks as on its computer's own list, from that computer's missions: the open computer's from this
   // page, another's from its own missions frame. Pull requests are watched on the open computer only, so another's rows show none.
   const own = useRowLinks(agent);
-  const others = useContext(OtherRowMissions)[item.host.room];
-  const otherLinks = useMemo(() => (item.here ? null : conductorLinks(agent, others?.missions ?? null, null, others?.notices ?? null)), [item.here, agent, others]);
+  const other = useContext(OtherComputers)[item.host.room];
+  const otherLinks = useMemo(() => (item.here ? null : conductorLinks(agent, other?.missions ?? null, null, other?.notices ?? null)), [item.here, agent, other]);
   const links = otherLinks ?? own;
   const marks = [...links.prs.map((pr) => pullLabel(pr)), ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`)];
   const label = [words, agent.title, ...marks, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
@@ -436,23 +447,23 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
     else openAddress(hostLink(item.host, keyTag(agent)));
   };
   return (
-    <RowButton
-      aria-label={label}
-      data-phone-agent={`${agent.device_id}|${agent.pane_id}`}
-      className={cn("rounded-none px-none py-none hover:bg-transparent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
-      onClick={open}
-    >
-      <GatheredAgentFace agent={agent} links={links} elapsed={elapsed} turn={turn} computer={computer} here={item.here} />
-    </RowButton>
+    <div className={cn("relative", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}>
+      <RowOverlayButton aria-label={label} hover={false} data-phone-agent={`${agent.device_id}|${agent.pane_id}`} onClick={open} />
+      <div className="pointer-events-none relative flex">
+        <GatheredAgentFace agent={agent} links={links} elapsed={elapsed} computer={computer} here={item.here}>
+          <PhoneHumanTurn agent={agent} row elsewhere={item.here ? undefined : { away: dim, devices: other?.devices ?? [], finish: other?.finishTurn }} />
+        </GatheredAgentFace>
+      </div>
+    </div>
   );
 }
 
 /**
- * A gathered agent row's face from its values alone: the marks, the title and its time, what it asks or did, and its computer's
- * letters before its project. The gathered list draws it inside its press; a scene that shows the phone (What's new) draws it
- * with no links and no press.
+ * A gathered agent row's face from its values alone: the marks, the title and its time, what it asks or did, its computer's letters
+ * before its project, and `children` under them. The gathered list draws it over its press; a scene that shows the phone (What's new)
+ * draws it with no links and no press.
  */
-export function GatheredAgentFace({ agent, links = NO_LINKS, elapsed, turn, computer, here = true }: { agent: PhoneAgent; links?: AgentLinks; elapsed: string | null; turn: string | null; computer: string | undefined; /** The open computer's row, whose bot a Conductor's face is read from. */ here?: boolean }) {
+export function GatheredAgentFace({ agent, links = NO_LINKS, elapsed, computer, here = true, children }: { agent: PhoneAgent; links?: AgentLinks; elapsed: string | null; computer: string | undefined; /** The open computer's row, whose bot a Conductor's face is read from. */ here?: boolean; children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   return (
     <AgentRowBody
@@ -460,17 +471,16 @@ export function GatheredAgentFace({ agent, links = NO_LINKS, elapsed, turn, comp
       here={here}
       links={links}
       elapsed={elapsed}
-      detail={
-        /* A person's turn says what it waits on; its Done is on the row's own computer. */
-        turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : agentDetail(t, agent)
-      }
+      detail={agent.human_turn ? null : agentDetail(t, agent)}
       foot={
         <>
           {computer ? <DeviceTag label={computer} computer /> : null}
           <PlaceParts agent={agent} project />
         </>
       }
-    />
+    >
+      {children}
+    </AgentRowBody>
   );
 }
 

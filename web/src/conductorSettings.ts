@@ -3,7 +3,7 @@
 // core checks the value before it keeps it (`ConductorSettings::validate`);
 // these mirror its bounds so the page never offers what it would refuse.
 
-import { agentAdapter, builtinAgentAdapter } from "./agentAdapters";
+import { builtinAgentAdapter } from "./agentAdapters";
 import { PROVIDER_KINDS, type ProfileItem, type ProviderKind } from "./agentPicker";
 import { agentItems, BUILT_IN_PROFILE, listedProfiles, type AgentItem } from "./agentProfiles";
 import type { ConductorCandidate, ConductorSettings, Device, MissionStrength } from "./snapshot";
@@ -23,11 +23,6 @@ export const DEFAULT_CONDUCTOR: ConductorSettings = { concurrency: 4, default_sc
 export function candidateAgent(agent: string): ProviderKind | null {
   const row = builtinAgentAdapter(agent);
   return row?.can_start ? (row.agent_cli as ProviderKind) : null;
-}
-
-/** The efforts the agent takes; none for one that takes no effort, which is then sent none (B9). */
-export function effortsOf(agent: string): readonly string[] {
-  return agentAdapter(agent)?.efforts ?? [];
 }
 
 /** The value with one more candidate: the first agent not listed yet, else the first agent. */

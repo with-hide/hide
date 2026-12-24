@@ -35,6 +35,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
 import { SentFileViewer } from "./Looks";
 import { KeptLookViewer } from "./KeptLooks";
+import { StartSheet } from "./StartSheet";
 import { openWebPage } from "./webPage";
 import { ThreadAutos } from "../components/desk/thread-face";
 import { PHONE_THREAD_AUTOS } from "./botAutomations";
@@ -80,6 +81,8 @@ function Shared({ children }: { children: ReactNode }) {
               </ThreadAutos.Provider>
               <SentFileViewer />
               <KeptLookViewer />
+              {/* Opened from any list's `+`, and once started it goes down over the list it turns to. */}
+              <StartSheet />
             </LinkOpenContext.Provider>
           </SentFileOpenerContext.Provider>
         </SentPictureReaderContext.Provider>
@@ -131,7 +134,7 @@ function Screens() {
   if (waiting) return <main className="min-h-full" />;
   // A worker or a Conductor opened from a mission step is the agent's own detail, on either tab (B36).
   if (detail) return <Detail onBack={closeDetail} />;
-  // Settings opens from the button at the top of every list (PRD Hide Bot 2 B35), over whichever tab it was pressed on.
+  // Settings opens from the foot of the device sheet, over the list whose title opened it, and back returns there.
   if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
   // A page asked for before its computer's list came, or one the kept list is from before, waits on that list's screen, head and tabs drawn.
   if (tab === "missions") return missionOpen && missionHere ? <MissionDetail /> : <MissionsScreen />;

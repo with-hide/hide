@@ -41,7 +41,9 @@ FAKE_MCP_STARTED_FILE. FAKE_THREAD_START_REFUSED refuses every thread for
 another reason. FAKE_THREADS_FILE gets one line per `thread/start`: its
 parameters, and FAKE_STARTS_FILE one per app-server start: its argument vector.
 `model/list` gives each model FAKE_DEFAULT_EFFORT as its
-`defaultReasoningEffort` when set, and marks the first `isDefault`.
+`defaultReasoningEffort` when set, with the efforts it takes (`low` and
+`high`, the shape codex-cli 0.179.0 answered on 2026-12-24), and marks the
+first `isDefault`.
 FAKE_SECOND_MODEL is a second model the list names.
 """
 import atexit
@@ -168,7 +170,9 @@ for raw in sys.stdin:
             models.append({"id": second, "model": second})
         models = [{**model, "isDefault": at == 0} for at, model in enumerate(models)]
         if effort := os.environ.get("FAKE_DEFAULT_EFFORT"):
-            models = [{**model, "defaultReasoningEffort": effort} for model in models]
+            taken = [{"reasoningEffort": level, "description": level} for level in ["low", "high"]]
+            models = [{**model, "defaultReasoningEffort": effort, "supportedReasoningEfforts": taken}
+                      for model in models]
         result(rid, {"data": models, "nextCursor": None})
     elif method == "account/rateLimits/read":
         result(rid, {"rateLimits": {"primary": {"usedPercent": 100, "resetsAt": int(time.time()) + 120}}})

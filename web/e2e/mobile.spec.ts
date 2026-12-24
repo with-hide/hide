@@ -27,10 +27,11 @@ import { initGithubRepository } from "./github-remote";
 import { fakeGh, git, head, moveHead, writes } from "./work-prs-fixture";
 import { elsewhereTab, finishUnseenTurn, sessionIn, setAgentAsking, setAgentSession, setAgentState } from "./fixture-agents";
 import { claudeProjects, continueFixtureTranscript, labelMarker } from "./pane-fixture";
+import { openSettings } from "./phone-relay-fixture";
 import { startLoopbackRelay, routeToRelay, type LoopbackRelay } from "./loopback-relay";
 import { connectButton, forgetPhoneFrames, phoneFrames, phoneRow, qrName, recordPhoneFrames } from "./phone-pair";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot, sendEvent, THIS_MACHINE } from "./wire";
+import { enterWorkspace, screenshot, sendEvent } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
 import { deskStore } from "./hide-bot-stack";
@@ -314,7 +315,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     const macName = qrName((await page.locator("[data-mobile-qr]").getAttribute("data-mobile-qr"))!);
     await phone.goto(pairUrl);
     await expect(phone.getByRole("heading", { name: macName, exact: true })).toBeVisible();
-    await expect(phone.getByText("QR expires in 5 minutes. Reopen it on your device if it expires.")).toBeVisible();
+    await expect(phone.getByText("QR expires in 5 minutes. Reopen it on your computer if it expires.")).toBeVisible();
     await screenshot(phone, "mobile-phone-pair");
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
@@ -480,7 +481,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
 
     // The phone owns receiving: turning its switch on registers the subscription.
     await choosePush(page, "always");
-    await phone.locator('[data-phone-back="true"]').tap(); await phone.locator('[data-phone-settings-open]').tap();
+    await phone.locator('[data-phone-back="true"]').tap(); await openSettings(phone);
     const enable = phone.getByRole("switch", { name: "Receive notifications", exact: true });
     await expect(enable).toBeVisible({ timeout: 20_000 });
     await enable.tap();
@@ -596,7 +597,7 @@ test("a phone retries failed notification cleanup and can receive again", async 
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible();
-    await phone.locator('[data-phone-settings-open]').tap();
+    await openSettings(phone);
     const receive = phone.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.tap();
     await expect(receive).toHaveAttribute("aria-checked", "true");
@@ -833,7 +834,7 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
   let daemon: Daemon | null = null;
   const contexts: BrowserContext[] = [];
   try {
-    daemon = await startHided(fixture, "mobile-start", undefined, relay.env);
+    daemon = await startHided(fixture, "mobile-start", undefined, { ...relay.env, HIDE_E2E_MODEL_LABELS: "1" });
     await openMobileSettings(page, daemon);
     const phoneContextA = await phoneContext(browser, relay);
     contexts.push(phoneContextA);
@@ -848,7 +849,8 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await expect(sheet).toBeVisible();
     const project = sheet.locator("[data-phone-start-project]");
     await expect(project).not.toHaveAttribute("data-phone-start-target", "", { timeout: 20_000 });
-    await expect(sheet.locator("[data-phone-start-device]")).toHaveText(THIS_MACHINE);
+    // This machine is not named: only another device is.
+    await expect(sheet.locator("[data-phone-start-device]")).toHaveCount(0);
     await expect(sheet.locator('[data-phone-start-kind="claude"]')).toBeVisible();
     await expect(sheet.locator('[data-phone-start-submit="true"]')).toBeDisabled();
     // B46: the Korean text and a long checkout name stay inside the phone's width.
@@ -859,29 +861,39 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     }
     await screenshot(phone, "mobile-phone-start-sheet");
 
-    // B43: a project of the checkout fixture, on its main checkout, with the model the catalog lists; the phone lands on that agent's detail.
+    // B43: a project of the checkout fixture, on its main checkout, with the model the catalog lists; the phone lands on the list, where that agent's row comes in.
     await project.tap();
     const projects = phone.locator('[data-phone-start-list="project"]');
     await expect(projects.locator("[data-phone-start-option]", { hasText: "Home" })).toHaveCount(0);
     await projects.locator("[data-phone-start-option]", { hasText: "fixture" }).first().tap();
-    await expect(projects).toHaveCount(0);
+    await expect(sheet.locator('[data-phone-start-side="words"]')).toBeVisible();
     const model = sheet.locator("[data-phone-start-model]");
     await expect(model).toBeEnabled({ timeout: 20_000 });
+    // The desktop's names in the desktop's order, the default first with what it runs.
+    await expect(model).toHaveText("Default · Opus 5.5");
+    await expect(sheet.locator("[data-phone-start-effort]")).toHaveText("Default · high");
     await model.tap();
-    await phone.locator('[data-phone-start-list="model"] [data-phone-start-option="opus"]').tap();
+    await expect(phone.locator("[data-phone-start-model-option]")).toHaveText(["Default · Opus 5.5", "Opus 5.5", "Sonnet 5.5"]);
+    await phone.locator('[data-phone-start-model-option="opus"]').tap();
     await expect(model).toHaveAttribute("data-phone-start-model", "opus");
+    // The effort stands beside the model, and what is chosen is what the desktop's and every phone's next start opens on.
+    const effort = sheet.locator("[data-phone-start-effort]");
+    await effort.tap();
+    await phone.locator('[data-phone-start-effort-option="high"]').tap();
+    await expect(effort).toHaveAttribute("data-phone-start-effort", "high");
+    const rows = phone.locator("[data-phone-agent]");
+    const listed = await rows.count();
     await sheet.locator('[data-phone-start-submit="true"]').tap();
-    const detail = phone.locator("[data-phone-detail]");
-    await expect(detail).toBeVisible({ timeout: 45_000 });
-    const pane = ((await detail.getAttribute("data-phone-detail")) ?? "").split("|").slice(1).join("|");
-    expect(pane).not.toBe("");
-    await screenshot(phone, "mobile-phone-start-detail");
+    await expect(sheet).toHaveCount(0, { timeout: 45_000 }); // wait-ok: the core made the pane and started its agent
+    await expect(rows).toHaveCount(listed + 1, { timeout: 45_000 });
+    await expect(phone.locator("[data-phone-detail]")).toHaveCount(0);
+    await screenshot(phone, "mobile-phone-start-row");
 
     // B44: the text was spent by the start; the remembered model is now the sheet's; offline keeps a new draft.
-    await phone.locator('[data-phone-back="true"]').tap();
     await phone.locator('[data-phone-start="true"]').tap();
     await expect(sheet.locator('[data-phone-start-text="true"]')).toHaveValue("");
     await expect(model).toHaveAttribute("data-phone-start-model", "opus", { timeout: 20_000 });
+    await expect(sheet.locator("[data-phone-start-effort]")).toHaveAttribute("data-phone-start-effort", "high");
     await sheet.locator('[data-phone-start-text="true"]').fill("오프라인 초안");
     await phoneContextA.setOffline(true);
     const reconnect = relay.cutPhones();
@@ -893,12 +905,11 @@ test("the phone's start sheet starts an agent in a checkout, lists no Home, and 
     await phoneContextA.setOffline(false);
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 30_000 });
 
-    // B42, B43: the first project's main checkout is the default target again; the start lands on its agent.
+    // B42, B43: the first project's main checkout is the default target again; the start lands on the list again.
     await expect(project).not.toHaveAttribute("data-phone-start-target", "");
     await sheet.locator('[data-phone-start-submit="true"]').tap();
-    await expect(detail).toBeVisible({ timeout: 45_000 });
-    await expect(detail).not.toHaveAttribute("data-phone-detail", new RegExp(`\\|${pane}$`));
-    await expect(sheet).toHaveCount(0);
+    await expect(sheet).toHaveCount(0, { timeout: 45_000 }); // wait-ok: the core made the pane and started its agent
+    await expect(rows).toHaveCount(listed + 2, { timeout: 45_000 });
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();
