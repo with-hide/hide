@@ -42,7 +42,7 @@ export type PracticeFieldKey = { input: string; key: "Enter"; words?: string };
 
 export type PracticeStep<M = unknown> = {
   id: string;
-  /** A task of its own, named on the chapter's card on the list and on its end card. */
+  /** A task of its own, named on the chapter's end card. */
   quest?: true;
   /** What the spotlight rings: a selector into the real shell; every match is ringed as one box. */
   target?: string;
@@ -83,19 +83,11 @@ export type PracticeStep<M = unknown> = {
   enter?: CoreEvent;
 };
 
-/** The move a chapter's card plays on the practice list (`PracticePreview.tsx`). */
-export type PracticePreviewKind = "mission" | "zones" | "split" | "switch" | "rows" | "children" | "search" | "lane" | "automation" | "focus";
-
-/** A group of chapters the list draws under a heading of its own (`practice.section.<id>`), below the chapters of none. */
-export type PracticeSection = "bots";
-
 export type PracticeChapter<M = unknown> = {
   /** The catalog prefix (`practice.<id>.title`, `practice.<id>.<step>.title`) and the chapter's file name. */
   id: string;
-  /** The flow's number as the list shows it; the next flow is the next number there is. */
+  /** Its place in the list, and what the next chapter's comes after; never shown. */
   number: number;
-  /** The section the list draws it in; a section's chapters take numbers after every chapter of none, in the order they play. */
-  section?: PracticeSection;
   /** The flow its end card leads on to when that is not the next one in the list (the mission, where a newcomer starts, leads to the first flow). */
   next?: string;
   /** Bumped when the steps change, so a learner's progress on the old steps reads as changed. */
@@ -104,10 +96,6 @@ export type PracticeChapter<M = unknown> = {
   resumeStep?: (version: number, step: number) => number;
   world: PracticeWorld<M>;
   steps: PracticeStep<M>[];
-  /** The move its card plays on the list. */
-  preview: PracticePreviewKind;
-  /** The app version the chapter came with, when a release named it among its main features; its card says `새로 · <since>` until it is played. */
-  since?: string;
 };
 
 /** Types a chapter against its own world, then lets the list hold chapters of every world. */

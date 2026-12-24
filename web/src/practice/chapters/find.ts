@@ -16,7 +16,6 @@ export default chapter<FindModel>({
   number: 4,
   version: 2,
   world: FIND_WORLD,
-  preview: "search",
   steps: [
     { id: "open", quest: true, target: "[data-sidebar-search]", command: "search", gesture: { click: true }, done: (model) => model.searched },
     // Any word of yesterday's session finds it, not only the one the bubble suggests.

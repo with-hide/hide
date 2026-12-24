@@ -3,7 +3,7 @@ import type { Catalog, Catalogs } from "../../schema";
 // Flow 4's words (`practice/chapters/find.ts`).
 const en = {
   "practice.find.title": "Find and look again",
-  "practice.find.summary": "Session search, a session's record, the PR card, Revisit",
+  "practice.find.summary": "Open yesterday's talk and its pull request again from search",
   "practice.find.open.quest": "Open search",
   "practice.find.open.title": "Search is at the top of the sidebar",
   "practice.find.open.text": "One box finds agents, projects, PRs, and the sessions that already ended.",
@@ -32,7 +32,7 @@ const en = {
 
 const ko = {
   "practice.find.title": "찾고 다시 보기",
-  "practice.find.summary": "세션 검색, 세션 기록, PR 카드, 다시 볼 것",
+  "practice.find.summary": "어제 한 대화와 PR을 검색으로 다시 열어요",
   "practice.find.open.quest": "검색 열기",
   "practice.find.open.title": "검색은 사이드바 맨 위에 있어요",
   "practice.find.open.text": "에이전트, 프로젝트, PR, 이미 끝난 세션까지 한 칸에서 찾아요.",
@@ -61,7 +61,7 @@ const ko = {
 
 const zhCN = {
   "practice.find.title": "查找与回看",
-  "practice.find.summary": "会话搜索、会话记录、PR 卡片、稍后再看",
+  "practice.find.summary": "用搜索重新打开昨天的对话和 PR",
   "practice.find.open.quest": "打开搜索",
   "practice.find.open.title": "搜索在侧边栏最上方",
   "practice.find.open.text": "智能体、项目、PR，连已经结束的会话都在一个框里找。",
@@ -90,7 +90,7 @@ const zhCN = {
 
 const ja = {
   "practice.find.title": "探して、あとで見る",
-  "practice.find.summary": "セッション検索・セッションの記録・PR カード・あとで見る",
+  "practice.find.summary": "昨日の会話と PR を検索で開き直します",
   "practice.find.open.quest": "検索を開く",
   "practice.find.open.title": "検索はサイドバーのいちばん上",
   "practice.find.open.text": "エージェント、プロジェクト、PR、終わったセッションまでひとつの欄で探せます。",

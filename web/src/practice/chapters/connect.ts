@@ -15,9 +15,7 @@ export default chapter<ConnectModel>({
   id: "connect",
   number: 7,
   version: 3,
-  since: "1.2.12",
   world: CONNECT_WORLD,
-  preview: "switch",
   steps: [
     { id: "add", quest: true, target: "[data-rail-add]", scene: 1500, gesture: { click: true }, shown: '[data-add-choice="ssh"]' },
     { id: "ssh", target: '[data-add-choice="ssh"]', about: DIALOG, gesture: { click: true }, shown: `[data-ssh-host="${HOST}"]` },

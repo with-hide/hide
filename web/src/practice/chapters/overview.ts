@@ -8,7 +8,6 @@ export default chapter<TourModel>({
   number: 1,
   version: 6,
   world: TOUR_WORLD,
-  preview: "zones",
   steps: [
     { id: "parts", zones: true },
     { id: "left", target: "[data-sidebar-box] [data-sidebar]" },

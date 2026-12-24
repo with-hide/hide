@@ -10,7 +10,6 @@ export default chapter<ProjectModel>({
   number: 5,
   version: 4,
   world: PROJECT_WORLD,
-  preview: "lane",
   steps: [
     // The pin waits for the pointer in the project row's buttons; pressed, the project moves to the top with a line under the pinned ones.
     { id: "pin", quest: true, target: `[data-row-pin="${PIN_TARGET}"]`, gesture: { click: true }, done: (model) => isPinned(model, PIN_TARGET) },

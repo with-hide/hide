@@ -16,9 +16,7 @@ export default chapter<AnswerModel>({
   version: 2,
   // Version 1 also stopped on the question on the phone (now part of the first step) and on the running command.
   resumeStep: (_version, step) => [0, 1, 1, 2, 3, 4, 4][step] ?? 0,
-  since: "1.2.12",
   world: ANSWER_WORLD,
-  preview: "rows",
   steps: [
     // The row in 내 차례, as on any day, and the same question on the phone beside it.
     { id: "row", target: `[data-agent-open="${ASKING}"]`, scene: 1200 },

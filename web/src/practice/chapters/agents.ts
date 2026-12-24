@@ -17,9 +17,7 @@ export default chapter<AgentsModel>({
   id: "agents",
   number: 2,
   version: 1,
-  since: "1.2.5",
   world: AGENTS_WORLD,
-  preview: "rows",
   steps: [
     // Hide's own split starts a second terminal beside the first; an agent is started in it as in any terminal.
     { id: "beside", quest: true, target: pane(LEAD), command: "split_right", done: besideLead },

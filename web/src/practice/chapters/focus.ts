@@ -12,9 +12,7 @@ export default chapter<FocusModel>({
   id: "focus",
   number: 6,
   version: 1,
-  since: "1.2.11",
   world: FOCUS_WORLD,
-  preview: "focus",
   steps: [
     // Only the agent with a View to show wears the ◧ on its pane head; ⌘. does the same for the pane the keyboard is in.
     { id: "enter", quest: true, target: `[data-pane-view="${BUILDER}"] [data-pane-pair]`, command: "pair_view", gesture: { click: true }, done: focusedOnBuilder },

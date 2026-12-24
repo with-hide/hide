@@ -3,7 +3,7 @@ import type { Catalog, Catalogs } from "../../schema";
 // Flow 5's words (`practice/chapters/project.ts`).
 const en = {
   "practice.project.title": "The project at a glance",
-  "practice.project.summary": "The right lane: counts, the last 7 days, Hide AI, and the file list beside the viewer",
+  "practice.project.summary": "See the week's work and the changed files in one place",
   "practice.project.pin.quest": "Pin a project",
   "practice.project.pin.title": "Pin a project",
   "practice.project.pin.text": "Point at a project row: buttons appear at its right end, and the **pin** is the first. This practice has two projects; pin **docs-site**.",
@@ -35,7 +35,7 @@ const en = {
 
 const ko = {
   "practice.project.title": "프로젝트 한눈에",
-  "practice.project.summary": "오른쪽 레인: 숫자, 최근 7일, Hide AI, 보기 옆 파일 목록",
+  "practice.project.summary": "이번 주에 한 일과 바뀐 파일을 한곳에서 봐요",
   "practice.project.pin.quest": "프로젝트 고정",
   "practice.project.pin.title": "프로젝트 고정하기",
   "practice.project.pin.text": "프로젝트 줄에 마우스를 올리면 오른쪽 끝에 버튼들이 나오고, 그 첫 번째가 **핀**이에요. 연습에는 프로젝트가 둘 있고, **docs-site**를 고정해요.",
@@ -67,7 +67,7 @@ const ko = {
 
 const zhCN = {
   "practice.project.title": "项目一览",
-  "practice.project.summary": "右侧面板：数字、最近 7 天、Hide AI，以及查看器旁的文件列表",
+  "practice.project.summary": "在一处看本周做的事和改动的文件",
   "practice.project.pin.quest": "固定项目",
   "practice.project.pin.title": "固定一个项目",
   "practice.project.pin.text": "把鼠标放到项目行上，右端会出现几个按钮，第一个就是**图钉**。这个练习里有两个项目，固定 **docs-site**。",
@@ -99,7 +99,7 @@ const zhCN = {
 
 const ja = {
   "practice.project.title": "プロジェクトをひと目で",
-  "practice.project.summary": "右のレーン：件数、直近 7 日、Hide AI、ビューアー横のファイル一覧",
+  "practice.project.summary": "今週の作業と変わったファイルを一か所で見ます",
   "practice.project.pin.quest": "プロジェクトを固定",
   "practice.project.pin.title": "プロジェクトを固定する",
   "practice.project.pin.text": "プロジェクトの行にマウスを重ねると、右端にボタンが並び、その最初が**ピン**です。この練習にはプロジェクトが2つあり、**docs-site** を固定します。",

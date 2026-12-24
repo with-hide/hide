@@ -3,7 +3,7 @@ import type { Catalog, Catalogs } from "../../schema";
 // The several-agents flow's words (`practice/chapters/agents.ts`).
 const en = {
   "practice.agents.title": "Run several agents",
-  "practice.agents.summary": "Start another agent beside or by words, answer what waits on you first, look at what an agent opened, go back and forth, and close and reopen",
+  "practice.agents.summary": "Start another beside it and answer your turn first",
   "practice.agents.beside.quest": "Another terminal beside",
   "practice.agents.beside.title": "Put another terminal beside it",
   "practice.agents.beside.text": "Split to start a second agent next to the first, so both stay in view.",
@@ -39,7 +39,7 @@ const en = {
 
 const ko = {
   "practice.agents.title": "에이전트 여러 개 돌리기",
-  "practice.agents.summary": "옆에 에이전트를 더 띄우고, 말로도 시키고, 내 차례부터 답하고, 에이전트가 열어 준 걸 보고, 오가고, 닫았다 되살려요",
+  "practice.agents.summary": "옆에 하나 더 띄우고, 내 차례부터 답해요",
   "practice.agents.beside.quest": "옆에 터미널 하나 더",
   "practice.agents.beside.title": "옆에 터미널 하나 더 두기",
   "practice.agents.beside.text": "화면을 나눠 첫 에이전트 옆에 둘째를 띄워요. 둘 다 눈에 들어와요.",
@@ -75,7 +75,7 @@ const ko = {
 
 const zhCN = {
   "practice.agents.title": "同时运行多个智能体",
-  "practice.agents.summary": "在旁边再开一个智能体，也可以用话让它开，先答“轮到你”的，查看智能体打开的东西，来回切换，关闭再重开",
+  "practice.agents.summary": "在旁边再开一个，先回答轮到你的",
   "practice.agents.beside.quest": "旁边再开一个终端",
   "practice.agents.beside.title": "在旁边再放一个终端",
   "practice.agents.beside.text": "拆分窗格，在第一个旁边再开第二个，两个都看得见。",
@@ -111,7 +111,7 @@ const zhCN = {
 
 const ja = {
   "practice.agents.title": "エージェントを何本も動かす",
-  "practice.agents.summary": "横にもう一本起動し、言葉でも頼み、「自分の番」から答え、エージェントが開いたものを見て、行き来し、閉じて開き直します",
+  "practice.agents.summary": "隣にもうひとつ開き、自分の番から答えます",
   "practice.agents.beside.quest": "横にもう一つターミナル",
   "practice.agents.beside.title": "横にもう一つターミナルを置く",
   "practice.agents.beside.text": "画面を分けて、最初のエージェントの横に二つ目を起動します。両方見えたままです。",

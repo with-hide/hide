@@ -3,7 +3,7 @@ import type { Catalog, Catalogs } from "../../schema";
 // Flow 6's words (`practice/chapters/focus.ts`).
 const en = {
   "practice.focus.title": "See an agent beside its work",
-  "practice.focus.summary": "When an agent makes something, keep its terminal beside the result and watch it change as the agent works",
+  "practice.focus.summary": "Watch the page change beside the terminal that edits it",
   "practice.focus.enter.quest": "Turn on focus mode",
   "practice.focus.enter.title": "Turn on focus mode",
   "practice.focus.enter.text": "The ◧ icon shows on an agent's pane head once it opens something. Press it, or press ⌘. in the agent.",
@@ -21,7 +21,7 @@ const en = {
 
 const ko = {
   "practice.focus.title": "에이전트와 결과물 나란히 보기",
-  "practice.focus.summary": "에이전트가 무언가 만들 때, 터미널과 결과물을 나란히 놓고 고치는 대로 바뀌는 걸 봐요",
+  "practice.focus.summary": "터미널 옆에서 결과물이 바뀌는 걸 바로 봐요",
   "practice.focus.enter.quest": "집중 모드 켜기",
   "practice.focus.enter.title": "집중 모드 켜기",
   "practice.focus.enter.text": "에이전트가 무언가 열면 칸 위쪽에 ◧ 아이콘이 생겨요. 그 아이콘을 누르거나, 에이전트에서 ⌘.를 눌러요.",
@@ -39,7 +39,7 @@ const ko = {
 
 const zhCN = {
   "practice.focus.title": "并排看智能体和它的成果",
-  "practice.focus.summary": "智能体做东西时，把终端和成果并排放着，看成果随修改而变化",
+  "practice.focus.summary": "在终端旁边直接看成果的变化",
   "practice.focus.enter.quest": "开启专注模式",
   "practice.focus.enter.title": "开启专注模式",
   "practice.focus.enter.text": "智能体打开了内容后，窗格顶部会出现 ◧ 图标。按这个图标，或在智能体里按 ⌘.。",
@@ -57,7 +57,7 @@ const zhCN = {
 
 const ja = {
   "practice.focus.title": "エージェントと成果物を並べて見る",
-  "practice.focus.summary": "エージェントが何かを作るとき、ターミナルと成果物を並べて、直すそばから変わるのを見ます",
+  "practice.focus.summary": "ターミナルの隣で成果物が変わるのを見ます",
   "practice.focus.enter.quest": "集中モードをオンにする",
   "practice.focus.enter.title": "集中モードをオンにする",
   "practice.focus.enter.text": "エージェントが何かを開くと、ペインの上に ◧ アイコンが出ます。それを押すか、エージェントで ⌘. を押します。",

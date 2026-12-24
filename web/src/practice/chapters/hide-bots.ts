@@ -19,14 +19,11 @@ const AGENT = '[data-desk-chat-column] [data-desk-bar="agent"]';
 export default chapter<HideBotsModel>({
   id: "hide-bots",
   number: 9,
-  section: "bots",
   version: 4,
   // Version 3's steps (write, post, reply, open, glance) taught a thread opened from an answer, which the threads
   // chapter teaches now; none has a counterpart here, so a learner partway through starts over, and one done stays done.
   resumeStep: () => 0,
-  since: "1.5.1",
   world: HIDE_BOTS_WORLD,
-  preview: "rows",
   steps: [
     // The room is seen first: the bot's one lasting conversation in the middle.
     { id: "room", target: "[data-desk-chat-column]", scene: 1500 },

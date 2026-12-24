@@ -56,7 +56,7 @@ export function PracticeScene({ chapter: first, hub, theme, system, language }: 
   if (hub) {
     return (
       <div className="h-full" data-gallery-scene="practice">
-        <PracticeHub progress={sampleProgress()} operator={NO_CHOICES} unsaved={false} onStart={ignore} onLeave={ignore} />
+        <PracticeHub progress={sampleProgress()} unsaved={false} onStart={ignore} onLeave={ignore} />
       </div>
     );
   }
