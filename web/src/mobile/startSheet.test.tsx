@@ -65,11 +65,17 @@ const enter = (element: HTMLElement) => act(async () => {
   element.focus();
   element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 });
+/** A row's words as a screen reader has them, without the marks beside them (a profile's badge). */
+const spoken = (row: HTMLElement) => {
+  const words = row.cloneNode(true) as HTMLElement;
+  for (const mark of words.querySelectorAll("[aria-hidden]")) mark.remove();
+  return words.textContent;
+};
 /** Opens the menu of `word`, reads its rows and picks `pick`, or closes it with nothing picked. */
 async function menu(word: "kind" | "model" | "effort", pick?: string) {
   await enter(find(`[data-phone-start-${word}]`)!);
   const rows = all(`[data-phone-start-${word}-option]`);
-  const texts = rows.map((row) => row.textContent);
+  const texts = rows.map(spoken);
   const chosen = pick === undefined ? find(`[data-phone-start-${word}-option][data-state="checked"]`)! : find(`[data-phone-start-${word}-option="${pick}"]`)!;
   await enter(chosen);
   return texts;
