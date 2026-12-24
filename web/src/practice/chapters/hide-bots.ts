@@ -1,4 +1,4 @@
-// Flow 12, the first of the bot section (봇 기본): a bot's room and its one
+// Flow 9, the first of the bot section (봇 기본): a bot's room and its one
 // lasting conversation. It starts in the room of Hide, the default bot, in its
 // conversation so far: yesterday's everyday request, a trip to plan, the
 // answer on Claude Code and the thread that answer opened. The learner reads the room (the
@@ -18,7 +18,7 @@ const AGENT = '[data-desk-chat-column] [data-desk-bar="agent"]';
 
 export default chapter<HideBotsModel>({
   id: "hide-bots",
-  number: 12,
+  number: 9,
   section: "bots",
   version: 4,
   // Version 3's steps (write, post, reply, open, glance) taught a thread opened from an answer, which the threads

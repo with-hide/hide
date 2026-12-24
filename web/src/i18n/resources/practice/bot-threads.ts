@@ -1,6 +1,6 @@
 import type { Catalogs } from "../../schema";
 
-// Flow 15's words (`practice/chapters/bot-threads.ts`), and its world's (`world.*`): the asks and the answers are
+// Flow 10's words (`practice/chapters/bot-threads.ts`), and its world's (`world.*`): the asks and the answers are
 // everyday ones in the learner's language, since the chapter tells how a bot's threads carry its conversation on.
 const words = {
   "en": {

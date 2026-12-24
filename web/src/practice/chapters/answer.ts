@@ -1,4 +1,4 @@
-// Flow 9: answering from the phone. An agent asks which way to go while the
+// Flow 8: answering from the phone. An agent asks which way to go while the
 // learner is away from the desk; its row waits in 내 차례, and the same
 // question stands on the learner's phone beside the screen, each choice with
 // what the agent wrote under it. The learner marks a choice, sends it with
@@ -12,21 +12,20 @@ const PHONE = "[data-practice-phone]";
 
 export default chapter<AnswerModel>({
   id: "answer",
-  number: 9,
-  version: 1,
+  number: 8,
+  version: 2,
+  // Version 1 also stopped on the question on the phone (now part of the first step) and on the running command.
+  resumeStep: (_version, step) => [0, 1, 1, 2, 3, 4, 4][step] ?? 0,
   since: "1.2.12",
   world: ANSWER_WORLD,
   preview: "rows",
   steps: [
-    // The row in 내 차례, as on any day: the question waits for the learner.
+    // The row in 내 차례, as on any day, and the same question on the phone beside it.
     { id: "row", target: `[data-agent-open="${ASKING}"]`, scene: 1200 },
-    // The same question on the phone, at the foot of the agent's conversation.
-    { id: "phone", target: `${PHONE} [data-phone-ask]` },
-    { id: "pick", quest: true, target: `${PHONE} [data-phone-ask-choice="2"]`, gesture: { click: true }, done: picked },
-    { id: "answer", quest: true, target: `${PHONE} [data-phone-ask-send]`, gesture: { click: true }, done: answered },
+    { id: "pick", quest: true, target: `${PHONE} [data-phone-ask-choice="2"]`, about: `${PHONE} [data-phone-ask]`, gesture: { click: true }, done: picked },
+    { id: "answer", quest: true, target: `${PHONE} [data-phone-ask-send]`, about: `${PHONE} [data-phone-ask]`, gesture: { click: true }, done: answered },
     // The agent's own screen takes ↓ and Enter a moment later, and the agent goes on.
     { id: "keys", target: `[data-pane-view="${ASKING}"]`, wait: true, done: moved },
-    { id: "running", target: `${PHONE} [data-phone-activity]` },
     { id: "end", target: PHONE },
   ],
 });

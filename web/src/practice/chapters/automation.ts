@@ -1,4 +1,4 @@
-// Flow 14: a day with Hide, the default bot, as the learner's personal assistant (mission-169, round-3), the chapter the
+// Flow 11: a day with Hide, the default bot, as the learner's personal assistant (mission-169, round-3), the chapter the
 // What's new window's 1.5.1 automation highlight opens, third in the practice's 봇 사용법 section (threads are the
 // chapter before it). It opens in Hide's room on Hide telling what two of its automations found, each run's thread at the
 // head of its words. The learner hands it three more jobs in words: a daily look at a course's question board, answered with
@@ -21,7 +21,7 @@ const ask = (words: string) => ({ type: { input: BOX, words: `practice.automatio
 
 export default chapter<AutomationModel>({
   id: "automation",
-  number: 14,
+  number: 11,
   section: "bots",
   version: 5,
   since: "1.5.1",

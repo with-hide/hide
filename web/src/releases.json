@@ -2723,7 +2723,7 @@
         {
           "drawing": "conversation",
           "measure": "hide_feature_used:pane_conversation",
-          "chapter": "conversation",
+          "chapter": null,
           "settings": null,
           "text": {
             "en": {

@@ -1444,8 +1444,8 @@ class Workflows(unittest.TestCase):
         # that shorten one run must leave another, and a merge group, its place.
         guide = (ROOT / "docs/testing/runners-and-shards.md").read_text(encoding="utf-8")
         limit = int(re.search(r"The organization runs (\d+) jobs at once", guide).group(1))
-        for path, most in (("docs/TESTING.md", 1), ("web/src/Overview.tsx", 20), ("web/e2e/new-tab.spec.ts", 27),
-                           ("hide-core/src/lib.rs", 29), ("hided/src/lib.rs", 30)):
+        for path, most in (("docs/TESTING.md", 1), ("web/src/Overview.tsx", 19), ("web/e2e/new-tab.spec.ts", 26),
+                           ("hide-core/src/lib.rs", 28), ("hided/src/lib.rs", 29)):
             with self.subTest(path=path):
                 self.assertEqual(self.runners(pr_plan(path)), most)
                 self.assertLessEqual(2 * most, limit)
@@ -1562,7 +1562,8 @@ class Workflows(unittest.TestCase):
         # tests that need a prepared holder, and its compile job went, since the
         # builds are the compile; its second web shard, there since issue #3458,
         # is counted now (from 92 to 99).
-        self.assertLessEqual(most, 99, "a run starts more jobs than the suites and native SDK contracts need")
+        # Four practice chapters left with their journeys, so fifteen web shards end in time (98).
+        self.assertLessEqual(most, 98, "a run starts more jobs than the suites and native SDK contracts need")
         testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
