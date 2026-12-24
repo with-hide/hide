@@ -107,9 +107,10 @@ function shownTab(detail: NonNullable<ReturnType<typeof usePhone.getState>["deta
 
 /**
  * Whether the agent's detail opens on its conversation, as far as its row tells: one of the open computer's own whose session Hide reads,
- * which is every agent with an adapter; a connected device's has its terminal alone. The computer's answer decides from then on.
+ * which is every agent with an adapter; a connected device's has its terminal alone. The sample computer's agents are of no kind Hide has
+ * an adapter for (`demoData.ts`) and each has a conversation. The computer's answer decides from then on.
  */
-const opensOnConversation = (agent: Pick<PhoneAgent, "device_label" | "agent_kind">): boolean => agent.device_label === null && agentAdapter(agent.agent_kind) !== undefined;
+const opensOnConversation = (agent: Pick<PhoneAgent, "device_label" | "agent_kind">, demo: boolean): boolean => demo || (agent.device_label === null && agentAdapter(agent.agent_kind) !== undefined);
 
 /** A cell of the head's switch: a touch target wide, drawn a control tall and pressed a touch target tall through the band its `after` adds above and below. */
 const CELL = "relative h-(--size-control-lg) w-(--size-touch-target) rounded-sm px-none after:absolute after:inset-x-0 after:-inset-y-sm after:content-['']";
@@ -122,6 +123,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
   const folded = usePhone((s) => s.folded);
+  const demo = usePhone((s) => s.demo);
   const agent = agentOf(groups, detail?.key ?? null, folded);
   const rows = detail?.rows ?? null;
   const conversation = detail?.conversation ?? null;
@@ -129,7 +131,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
   // be sent and its conversation is not offered; the Views it opened stay open on the computer, so 볼 것 still reads them.
   const sleep = agent?.sleep ?? null;
   // Until the computer answers, the row says which of the two the agent opens on, so a kept row pressed before it opens as it stays.
-  const reading = conversation === null && (agent ? opensOnConversation(agent) : detail?.offList !== undefined);
+  const reading = conversation === null && (agent ? opensOnConversation(agent, demo) : detail?.offList !== undefined);
   const hasConversation = (reading || (conversation !== null && conversation !== "none")) && !sleep;
   const hasLooks = (detail?.looks?.rows.length ?? 0) > 0;
   const unseen = detail?.looks?.rows.filter((row) => row.unseen).length ?? 0;
