@@ -13,8 +13,8 @@ import { useShellStore } from "./store";
 
 export type { FirstRunWay } from "./snapshot";
 
-/** The practice chapter each way opens: running several agents, or handing work to a bot until a first-ask chapter exists. */
-export const WAY_PRACTICE: Record<FirstRunWay, string> = { terminal: "agents", bot: "hide-bots" };
+/** The practice chapter each way opens: running several agents, or handing a bot what comes round every day. */
+export const WAY_PRACTICE: Record<FirstRunWay, string> = { terminal: "agents", bot: "automation" };
 
 // One loop of both pictures, in ms. The terminal and the bot do the same work
 // at the same moments: the fix is typed and sent, Claude answers, the review

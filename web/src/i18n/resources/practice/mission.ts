@@ -1,6 +1,6 @@
 import type { Catalog, Catalogs } from "../../schema";
 
-// Flow 3's words (`practice/chapters/mission.ts`) and its world's (`practice/worlds/mission.ts`, `practice.mission.world.*`).
+// The words (`practice/chapters/mission.ts`) and its world's (`practice/worlds/mission.ts`, `practice.mission.world.*`).
 const en = {
   "practice.mission.title": "Hand over a job and answer",
   "practice.mission.summary": "Start here. Say what you want, and answer when asked",

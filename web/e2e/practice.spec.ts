@@ -221,8 +221,8 @@ test("Enter alone plays the chapter the list marks as next", async ({ page }) =>
 });
 
 // The guide is not part of the screen it teaches: a press on its button leaves the keyboard in the pane that held it,
-// so a step whose chord acts where the keyboard is (⌘W closes that pane, ⌃⇥ starts from it) plays as ⏎ plays it.
-// The agents chapter is the one that closes a tab and goes back to the one before.
+// so a step whose chord acts where the keyboard is (⌘D splits that pane) plays as ⏎ plays it.
+// The agents chapter is the one that starts with a chord and types to two agents.
 test("the guide's button plays the agents chapter to its end as Enter does", async ({ page }) => {
   await withPractice(page, async (practice) => {
     const clock = practice.clock;
@@ -290,19 +290,19 @@ test("the first chapter's end card leads back to Hide by its button", async ({ p
 
 test("the chapter list leads back to Hide, and a finished chapter stops on its end card", async ({ page }) => {
   await withPractice(page, async (practice) => {
-    await playFromList(practice, "focus");
-    await practice.locator('[data-practice-chapter="focus"] [data-practice-hub-open]').click();
+    await playFromList(practice, "answer");
+    await practice.locator('[data-practice-chapter="answer"] [data-practice-hub-open]').click();
     await expect(practice.locator("[data-practice-hub]")).toBeVisible();
     await expect(practice.locator("[data-practice-hub] [data-practice-leave]")).toBeVisible();
     await expect(practice).toHaveTitle(/Practice Hide|Hide 연습/);
     // The last step's button finishes the chapter on its end card, which lists the tasks and leads back to the list.
-    await playFromList(practice, "focus");
-    await pressToEndCard(practice, "focus");
-    const end = practice.locator('[data-practice-chapter="focus"] [data-practice-end]');
+    await playFromList(practice, "answer");
+    await pressToEndCard(practice, "answer");
+    const end = practice.locator('[data-practice-chapter="answer"] [data-practice-end]');
     await expect(end).toBeVisible();
-    await expect(end.locator("li")).toHaveCount(3);
+    await expect(end.locator("li")).toHaveCount(2);
     await end.locator("[data-practice-end-hub]").click();
-    await expect(practice.locator('[data-practice-hub-chapter="focus"]')).toHaveAttribute("data-status", "done");
+    await expect(practice.locator('[data-practice-hub-chapter="answer"]')).toHaveAttribute("data-status", "done");
   });
 });
 

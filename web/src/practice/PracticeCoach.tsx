@@ -5,16 +5,15 @@
 // answers the operator.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { keySystem } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import { clientI18n } from "../i18n/translator";
 import type { MessageKey } from "../i18n/catalogs";
-import { commandLabel, fieldLabel, screenShortcuts } from "../shortcutLabels";
+import { commandLabel, screenShortcuts } from "../shortcutLabels";
 import { hostChord, isCycleCommand, releaseModifier, type CommandId } from "../shortcuts";
 import { useShellStore } from "../store";
 import { terminalFor, typeText } from "../terminals";
 import { useUiStore, type Overlay } from "../ui";
-import type { PracticeChapter, PracticeDrag, PracticeFieldKey, PracticeMenu, PracticePick, PracticeStep, PracticeTyping } from "./chapter";
+import type { PracticeChapter, PracticeMenu, PracticePick, PracticeStep, PracticeTyping } from "./chapter";
 import { placeCard, type Box, type Point } from "./cardPlace";
 import { FIRST_CHAPTER } from "./channel";
 import { COACH_CSS } from "./coachStyle";
@@ -91,39 +90,6 @@ function pressAt(element: Element, point: Point) {
   element.dispatchEvent(new MouseEvent("click", at));
 }
 
-/** Drags a pane header onto another pane's edge as a hand would, so the shell's own drag runs the move; `follow` sees the pointer. */
-function dragPane(drag: PracticeDrag, pace: number, follow: (point: Point | null) => void) {
-  const header = document.querySelector<HTMLElement>(drag.from);
-  const target = document.querySelector<HTMLElement>(drag.to);
-  if (!header || !target) return;
-  const from = header.getBoundingClientRect();
-  const to = target.getBoundingClientRect();
-  const start = { x: from.left + from.width * 0.35, y: from.top + from.height / 2 };
-  const end = {
-    x: drag.edge === "left" ? to.left + 18 : drag.edge === "right" ? to.right - 18 : to.left + to.width / 2,
-    y: drag.edge === "up" ? to.top + 18 : drag.edge === "down" ? to.bottom - 18 : to.top + to.height / 2,
-  };
-  const pointer = (type: string, at: Point) => ({ bubbles: true, cancelable: true, pointerId: 41, isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: at.x, clientY: at.y, pointerType: "mouse" });
-  follow(start);
-  header.dispatchEvent(new PointerEvent("pointerdown", pointer("pointerdown", start)));
-  const began = performance.now();
-  const glide = (now: number) => {
-    const t = Math.min(1, (now - began) / (900 * pace));
-    const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-    const at = { x: start.x + (end.x - start.x) * eased, y: start.y + (end.y - start.y) * eased };
-    follow(at);
-    window.dispatchEvent(new PointerEvent("pointermove", pointer("pointermove", at)));
-    if (t < 1) return void requestAnimationFrame(glide);
-    window.setTimeout(() => {
-      window.dispatchEvent(new PointerEvent("pointerup", pointer("pointerup", end)));
-      // A mouse released after a drag also clicks; the shell swallows that click (`suppressDragClick`), and left waiting it would eat the learner's next one.
-      window.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, clientX: end.x, clientY: end.y }));
-      window.setTimeout(() => follow(null), 250 * pace);
-    }, 350 * pace);
-  };
-  window.setTimeout(() => requestAnimationFrame(glide), POINT_MS * pace);
-}
-
 /** How long typed words stay in the prompt before ⏎ sends them, so the learner reads what was said. */
 const READ_MS = 700;
 /** How long each letter typed into a field waits, so the field is seen answering as it is typed. */
@@ -145,20 +111,6 @@ function typeInto(typing: PracticeTyping, pace: number): Promise<void> {
     typeText(typing.pane, "\r");
     resolve();
   }, READ_MS * pace));
-}
-
-/**
- * Presses a box's own chord as the learner would: the step's words go into the field `chord.input` marks when it holds
- * none, and after a moment there the field modifier with the key, which the box's own handler hears.
- */
-async function pressFieldKey(chord: PracticeFieldKey, pace: number): Promise<void> {
-  const field = document.querySelector<HTMLElement>(chord.input);
-  if (!field) throw new Error(`Practice step presses a key in ${chord.input}, which is not on screen`);
-  if (chord.words && !fieldText(field).trim()) await typeInField(chord.input, clientI18n.t(chord.words as MessageKey) as string, pace);
-  field.focus();
-  await pause(READ_MS * pace);
-  const mac = keySystem() === "mac";
-  field.dispatchEvent(new KeyboardEvent("keydown", { key: chord.key, code: chord.key, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
 }
 
 /** The words a step types: its text, or its catalog key read in the learner's language. */
@@ -318,11 +270,10 @@ function Keys({ id }: { id: CommandId }) {
   return <span className="pc-keys">{keyParts(commandLabel(id)).map((part, index) => <span key={index} className="pc-kc">{part}</span>)}</span>;
 }
 
-/** A sentence with the command's keycaps, or a field's own chord's (`label`), where the catalog puts `{{keys}}`. */
-function WithKeys({ text, id, label }: { text: string; id?: CommandId; label?: string }) {
+/** A sentence with the command's keycaps where the catalog puts `{{keys}}`. */
+function WithKeys({ text, id }: { text: string; id: CommandId }) {
   const [before, after] = text.split(KEYS_MARK);
-  const keys = id ? <Keys id={id} /> : <span className="pc-keys">{keyParts(label ?? "").map((part, index) => <span key={index} className="pc-kc">{part}</span>)}</span>;
-  return <>{before}{keys}{after}</>;
+  return <>{before}<Keys id={id} />{after}</>;
 }
 const KEYS_MARK = "\u0001";
 
@@ -479,7 +430,7 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     if (seen.current === model) return;
     seen.current = model;
     // While a palette or a switcher the shell opened is up, the change came from its own keys, not the step's chord.
-    if (step.command && !shellLayerOpen(useUiStore.getState())) setFlash(commandLabel(step.command));
+    if (step.command && !fieldOfStep(step) && !shellLayerOpen(useUiStore.getState())) setFlash(commandLabel(step.command));
     if (!step.done?.(model)) return;
     finished();
   }, [finished, model, step]);
@@ -580,8 +531,6 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     }
     if (step.gesture && "menu" in step.gesture) return play(chooseFromMenu(step.gesture.menu, "menu", pace, setHand));
     if (step.gesture && "pick" in step.gesture) return play(chooseFromMenu(step.gesture.pick, "press", pace, setHand));
-    if (step.gesture && "drag" in step.gesture) return dragPane(step.gesture.drag, pace, setHand);
-    if (step.gesture && "fieldKey" in step.gesture) return play(pressFieldKey(step.gesture.fieldKey, pace));
     if ((step.gesture && "click" in step.gesture) || pressed) return play(pressTarget(step.target, pace, setHand));
     if (step.command) pressCommand(step.command, pace);
   }, [advance, chapter.world, index, over, pace, play, pressed, scene, step]);
@@ -657,9 +606,7 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     : field ? (palette && !filled ? say("practice.via.typeField") : null)
     : step.command && step.gesture && "click" in step.gesture ? <WithKeys id={step.command} text={say("practice.via.buttonOrKey", { keys: KEYS_MARK })} />
     : step.command ? <WithKeys id={step.command} text={say("practice.via.key", { keys: KEYS_MARK })} />
-    : step.gesture && "drag" in step.gesture ? say("practice.via.drag")
-    : step.gesture && "menu" in step.gesture ? say("practice.via.menu")
-    : step.gesture && "fieldKey" in step.gesture ? <WithKeys label={fieldLabel(step.gesture.fieldKey.key)} text={say("practice.via.key", { keys: KEYS_MARK })} /> : null;
+    : step.gesture && "menu" in step.gesture ? say("practice.via.menu") : null;
   const go = last ? say("practice.finish") : (step.wait && !over) || waits ? say("practice.waiting") : step.wait || begun || !acts(step) ? say("practice.next") : say(insteadOf(step));
   const place = placeCard(size, about ?? ring, layerBox ? [layerBox] : [], { w: window.innerWidth, h: window.innerHeight });
   const title = say(`practice.${chapter.id}.title`);
