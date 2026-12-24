@@ -261,9 +261,10 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, [pending, pickKey]);
 
   /** Gives a refused send its words back in the box of its own conversation, before what was typed there since, as ■ does. */
-  const giveBack = (text: string) => {
+  const giveBack = ({ thread, text }: Pressed) => {
     const ui = useUiStore.getState();
-    ui.setDeskBox(boxKey, { draft: givenBack(ui.deskBoxes[boxKey]?.draft ?? EMPTY_BOX.draft, { text, mentions: [] }, "before") });
+    const own = thread === null ? NEW_TALK_BOX : boxOf(section, thread);
+    ui.setDeskBox(own, { draft: givenBack(ui.deskBoxes[own]?.draft ?? EMPTY_BOX.draft, { text, mentions: [] }, "before") });
   };
   /** Sends what was pressed; whether the core took it. */
   const go = async (pressed: Pressed, retried = false, from = { ...now.current }): Promise<boolean> => {
@@ -279,7 +280,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (staged === null || "refused" in staged) {
       setSending(false);
       setGoing("");
-      if (pressed.took) giveBack(pressed.text);
+      if (pressed.took) giveBack(pressed);
       setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
       return false;
     }
@@ -305,7 +306,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const shownStill = same && now.current.hid === from.hid;
     const untouched = edits.current === pressed.edits;
     if (!answer.ok) {
-      if (took) giveBack(pressed.text);
+      if (took) giveBack(pressed);
       if (same || (untouched && now.current.press === from.press)) setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t));
       return false;
     }

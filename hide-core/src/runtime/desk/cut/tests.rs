@@ -764,8 +764,8 @@ fn a_message_killed_before_its_index_is_asked_about() {
     }
 }
 
-/// A message whose write fails is with its bot all the same, so Hide says it
-/// was taken rather than have the person send it again, and it goes once.
+/// A message whose write fails stands in its thread all the same, so Hide says
+/// it was taken rather than have the person send it again, and it is one.
 #[test]
 fn a_message_that_does_not_reach_the_disk_is_taken_and_goes_once() {
     let root = tempfile::tempdir().unwrap();

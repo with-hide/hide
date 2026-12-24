@@ -39,7 +39,7 @@ The waiting cards of a process that is gone close at the same start.
 A message is answered as taken, to a window, a phone and an outside connection alike, only once its thread and the index written after it are on disk (`Threads::unsaved`), waited for off the runtime's lock (`DeskThreadAnswer::settle`).
 So a Hide killed right after that answer starts with the message, which goes or is asked about as above.
 The wait is some tens of milliseconds, so the desktop's boxes let go of the words as the send is pressed, or keys typed meanwhile would send them a second time.
-One whose write fails or takes past ten seconds is answered as taken all the same and told to the log (`desk.thread_call_unsaved`): its bot has it and goes on, so a refusal would have the person send it twice.
+One whose write fails or takes past ten seconds is answered as taken all the same and told to the log (`desk.thread_call_unsaved`): it stands in its thread, where a turn that could not be written ends as failed, so a refusal would have the person send it twice.
 
 ### The question
 

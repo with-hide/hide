@@ -235,8 +235,9 @@ pub struct DeskThreadAnswer {
     /// find names, which the caller reads: the answer in place of `value`.
     finding: Option<FindThreads<serde_json::Value>>,
     saving: Vec<crate::latest_file::Written>,
-    /// A message's: its bot has it whatever its write comes to, so a failed
-    /// one is told to the log and the message is taken all the same.
+    /// A message's: it stands in its thread whatever its write comes to, and
+    /// a turn that cannot be written ends there as failed, so a failed write
+    /// is told to the log and the message is taken all the same.
     message: bool,
     /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
     /// on disk (with-hide/hide#3784).
