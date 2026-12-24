@@ -7,9 +7,11 @@
 //! shell only draws it. Sessions are the scope's own `buckets`.
 use crate::agent_state::work::board::{Board, PrGroupId};
 use crate::links::LinkSummariesSnapshot;
+use crate::links::ledger::SessionWorkSummary;
 use crate::model::{
     PrState, PullRequestBadge, PullRequestChecks, SidebarAgentSnapshot, WorkspaceSnapshot,
 };
+use hide_platform::path::is_wire_absolute;
 #[cfg(test)]
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -176,36 +178,68 @@ pub(super) fn recorded_runs(
         .filter(|project| project.device_id == device && project.is_git)
         .filter_map(|project| {
             let work = &summaries.projects.get(&project.id)?.work;
-            let runs: Vec<_> = project
-                .checkouts
-                .iter()
-                .filter(|checkout| {
-                    checkout.worktree.as_ref().is_some_and(|w| w.dirty)
-                        || checkout.unpushed.as_ref().is_some_and(|u| u.count > 0)
-                        || checkout.ahead > 0
-                        || checkout
-                            .pull_request
-                            .as_ref()
-                            .is_some_and(|pr| pr.checks == PullRequestChecks::Failed)
-                })
-                .filter_map(|checkout| {
-                    work.iter()
-                        .filter(|run| run.session.device_id == device)
-                        .filter_map(|run| Some((run, run.cwd.as_deref()?)))
-                        .filter(|(_, cwd)| {
-                            crate::files::path_inside_root(&checkout.path, cwd, true).is_ok()
-                        })
-                        .max_by_key(|(run, _)| run.ended_at_unix_ms)
-                        .map(|(run, cwd)| RecordedRun {
-                            cwd: cwd.to_owned(),
-                            agent: run.session.agent.clone(),
-                            title: run.title.clone(),
-                            ended_at_unix_ms: run.ended_at_unix_ms,
-                        })
+            let left = project.checkouts.iter().filter(|checkout| {
+                checkout.worktree.as_ref().is_some_and(|w| w.dirty)
+                    || checkout.unpushed.as_ref().is_some_and(|u| u.count > 0)
+                    || checkout.ahead > 0
+                    || checkout
+                        .pull_request
+                        .as_ref()
+                        .is_some_and(|pr| pr.checks == PullRequestChecks::Failed)
+            });
+            let roots: Vec<&str> = left.map(|checkout| checkout.path.as_str()).collect();
+            let runs: Vec<_> = last_runs(&roots, work, device)
+                .into_iter()
+                .flatten()
+                .map(|(run, cwd)| RecordedRun {
+                    cwd: cwd.to_owned(),
+                    agent: run.session.agent.clone(),
+                    title: run.title.clone(),
+                    ended_at_unix_ms: run.ended_at_unix_ms,
                 })
                 .collect();
             (!runs.is_empty()).then(|| ((project.device_id.clone(), project.id.clone()), runs))
         })
+        .collect()
+}
+
+/// A run and its cwd.
+type RunAt<'a> = (&'a SessionWorkSummary, &'a str);
+
+/// For each of `roots`, the run of `work` on `device` that ended last in it
+/// or below it, with its cwd. Each run looks up the folders above its own
+/// cwd, so the cost is the runs' and not the runs' times the roots': this is
+/// read under the runtime lock on every publish and every letter's step, and
+/// a project can hold hundreds of worktrees and thousands of runs.
+fn last_runs<'a>(
+    roots: &[&str],
+    work: &'a [SessionWorkSummary],
+    device: &str,
+) -> Vec<Option<RunAt<'a>>> {
+    // A root's folder as a cwd below it spells it, and the root itself.
+    let folder_of = |root: &str| is_wire_absolute(root).then(|| root.trim_end_matches('/').len());
+    let mut last: HashMap<&str, (&str, Option<RunAt>)> = roots
+        .iter()
+        .filter_map(|root| Some((&root[..folder_of(root)?], (*root, None))))
+        .collect();
+    for run in work.iter().filter(|run| run.session.device_id == device) {
+        let Some(cwd) = run.cwd.as_deref() else {
+            continue;
+        };
+        let mut folder = Some(cwd);
+        while let Some(path) = folder {
+            if let Some((root, held)) = last.get_mut(path)
+                && held.is_none_or(|(kept, _)| kept.ended_at_unix_ms <= run.ended_at_unix_ms)
+                && crate::files::path_inside_root(root, cwd, true).is_ok()
+            {
+                *held = Some((run, cwd));
+            }
+            folder = path.rfind('/').map(|at| &path[..at]);
+        }
+    }
+    roots
+        .iter()
+        .map(|root| last.get(&root[..folder_of(root)?])?.1)
         .collect()
 }
 
@@ -432,5 +466,127 @@ fn git_counts(project: &WorkspaceSnapshot) -> GitCounts {
 impl ProjectStatus {
     pub(crate) fn is_absent(&self) -> bool {
         !self.projected
+    }
+}
+
+#[cfg(test)]
+mod last_run_tests {
+    use super::*;
+    use crate::links::ledger::SessionIdentity;
+
+    fn run(id: usize, device: &str, cwd: Option<&str>, ended: Option<u64>) -> SessionWorkSummary {
+        SessionWorkSummary {
+            session: SessionIdentity {
+                device_id: device.into(),
+                agent: "claude".into(),
+                session_id: format!("session-{id}"),
+            },
+            title: format!("run {id}"),
+            fallback_title: "Claude".into(),
+            native_title: None,
+            manual_title: None,
+            cwd: cwd.map(str::to_owned),
+            ended_at_unix_ms: ended,
+            open_missed: 0,
+            subtree_open_missed: 0,
+            thread: None,
+            missed: Vec::new(),
+            asks: Vec::new(),
+            last_line: None,
+            committed_at_unix_ms: None,
+            parent: None,
+        }
+    }
+
+    /// Every root names the run a scan of all runs would, whatever the
+    /// spelling: a nested worktree, a sibling that only starts alike, a
+    /// trailing slash, a path that is not normal, the root folder, a drive.
+    #[test]
+    fn each_root_names_the_run_a_scan_of_every_run_would() {
+        let roots = [
+            "/repo",
+            "/repo/",
+            "/repo/worktrees/a",
+            "/repo/worktrees/ab",
+            "/other",
+            "/",
+            "C:/repo",
+            "C:/",
+            "relative",
+            "",
+            "/repo/none",
+        ];
+        let cwds = [
+            Some("/repo"),
+            Some("/repo/"),
+            Some("/repo//x"),
+            Some("/repo/worktrees/a/src"),
+            Some("/repo/worktrees/ab"),
+            Some("/repo/../other"),
+            Some("/repo/./x"),
+            Some("/repo-other"),
+            Some("/other/deep/er/"),
+            Some("C:/repo/src"),
+            Some("relative/x"),
+            Some("/"),
+            Some(""),
+            None,
+        ];
+        for turn in 0..40usize {
+            let work: Vec<_> = (0..60)
+                .map(|n| {
+                    let at = (n * 7 + turn * 13) % 9;
+                    run(
+                        n,
+                        if n % 11 == 0 { "elsewhere" } else { "here" },
+                        cwds[(n * 5 + turn * 3 + n * turn) % cwds.len()],
+                        (at > 0).then_some(at as u64),
+                    )
+                })
+                .collect();
+            let scanned: Vec<_> = roots
+                .iter()
+                .map(|root| {
+                    work.iter()
+                        .filter(|run| run.session.device_id == "here")
+                        .filter_map(|run| Some((run, run.cwd.as_deref()?)))
+                        .filter(|(_, cwd)| crate::files::path_inside_root(root, cwd, true).is_ok())
+                        .max_by_key(|(run, _)| run.ended_at_unix_ms)
+                })
+                .collect();
+            assert_eq!(last_runs(&roots, &work, "here"), scanned, "turn {turn}");
+        }
+    }
+
+    /// A linked folder and a removed one: both lookups read the spelling only,
+    /// so a run belongs to the folder its cwd names, on disk or not.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_and_a_removed_folder_keep_the_run_a_scan_gives() {
+        let base = tempfile::tempdir().unwrap();
+        let at = |name: &str| base.path().join(name).to_str().unwrap().to_owned();
+        let (real, link, gone) = (at("real"), at("link"), at("gone"));
+        std::fs::create_dir_all(format!("{real}/src")).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        std::fs::create_dir_all(format!("{gone}/src")).unwrap();
+        std::fs::remove_dir_all(&gone).unwrap();
+        let cwds = [&real, &link, &gone].map(|folder| format!("{folder}/src"));
+        let work: Vec<_> = (0..3)
+            .map(|n| run(n, "here", Some(&cwds[n]), Some(n as u64 + 1)))
+            .collect();
+        let roots = [real.as_str(), link.as_str(), gone.as_str()];
+        let scanned: Vec<_> = roots
+            .iter()
+            .map(|root| {
+                work.iter()
+                    .filter_map(|run| Some((run, run.cwd.as_deref()?)))
+                    .filter(|(_, cwd)| crate::files::path_inside_root(root, cwd, true).is_ok())
+                    .max_by_key(|(run, _)| run.ended_at_unix_ms)
+            })
+            .collect();
+        let found = last_runs(&roots, &work, "here");
+        assert_eq!(found, scanned);
+        let named: Vec<_> = found.iter().map(|run| run.unwrap().1).collect();
+        assert_eq!(named, cwds.each_ref().map(String::as_str));
     }
 }
