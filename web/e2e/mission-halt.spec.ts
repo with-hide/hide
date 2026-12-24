@@ -83,6 +83,24 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await expect(cells).toHaveAttribute("data-progress-cells", "stopped waiting", { timeout: 20_000 }); // wait-ok: the core reads both agents at rest
     await expect(map.locator("[data-mission-halt-agent]")).toHaveCount(0);
 
+    /**
+     * An agent takes `prompt` and ends the turn it began, as Claude Code reports both through Hide's hooks.
+     * `setAgentState` types the state as a person's keys, which Hide keeps as an unsent draft, through a restart too, and types nothing over.
+     */
+    const turn = async (run: ReturnType<typeof fixture.runAs>, sessionId: string, prompt: string) => {
+      const report = { session_id: sessionId, cwd: repo };
+      const events = [{ ...report, hook_event_name: "UserPromptSubmit", prompt }, { ...report, hook_event_name: "Stop", stop_hook_active: false }];
+      const script = `const { spawnSync } = require("node:child_process");
+for (const event of ${JSON.stringify(events)}) {
+  const ran = spawnSync(${JSON.stringify(builtHooks())}, ["hook", "--runtime", "claude-code", "--event", event.hook_event_name], { input: JSON.stringify(event) });
+  if (ran.status !== 0) process.exit(1);
+}`;
+      expect((await run(["-e", script], { program: process.execPath, hook: true })).status).toBe(0);
+    };
+    // The operator may type to a stopped agent by hand, and it rests again after.
+    await turn(fixture.runAs(pane), session, "지금 어디까지 했어?");
+    await expect(cells).toHaveAttribute("data-progress-cells", "stopped waiting", { timeout: 20_000 }); // wait-ok: the core reads the worker at rest again
+
     // A letter to the worker rings nobody, before and after the daemon starts again.
     const letter = (await ok(conductor, ["letter", "send", worker, "--intent", "check", "--kind", "request", "--body", "테이블 이름을 확인해 주세요"])).id as string;
     const letterNow = async () => JSON.stringify(await ok(conductor, ["letter", "show", letter]));
@@ -101,18 +119,7 @@ test("one press rests the Conductor and its worker through a restart, a letter w
     await expect(head.locator('[data-mission-pill="halted"]')).toHaveCount(0);
     await expect.poll(() => typed(pane, rested), { message: "the held letter rings once the mission goes on", timeout: 60_000 }).not.toBe(""); // wait-ok: the held letter's bell, or the line to go on, in the worker's pane
 
-    /** The Conductor takes `prompt` and ends the turn it began, as Claude Code reports both through Hide's hooks. */
-    const conductorTurn = async (prompt: string) => {
-      const report = { session_id: leadSession, cwd: repo };
-      const events = [{ ...report, hook_event_name: "UserPromptSubmit", prompt }, { ...report, hook_event_name: "Stop", stop_hook_active: false }];
-      const run = `const { spawnSync } = require("node:child_process");
-for (const event of ${JSON.stringify(events)}) {
-  const ran = spawnSync(${JSON.stringify(builtHooks())}, ["hook", "--runtime", "claude-code", "--event", event.hook_event_name], { input: JSON.stringify(event) });
-  if (ran.status !== 0) process.exit(1);
-}`;
-      expect((await conductor(["-e", run], { program: process.execPath, hook: true })).status).toBe(0);
-    };
-    await conductorTurn("끊겼던 일을 이어서 하세요.");
+    await turn(conductor, leadSession, "끊겼던 일을 이어서 하세요.");
 
     // Stopped again, the operator's words go to the Conductor, once.
     await map.locator("[data-mission-halt-stop]").click();
@@ -126,7 +133,7 @@ for (const event of ${JSON.stringify(events)}) {
     await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a second delivery would be typed at the next minute pass");
     expect(typed(lead).split(words).length - 1).toBe(1);
     // The turn that took them ends with nothing asked, so everyone goes on.
-    await conductorTurn(typed(lead).split("\n").findLast((line) => line.includes(words))!.replace(/[^[]*(?=\[미션)/, "").trim());
+    await turn(conductor, leadSession, typed(lead).split("\n").findLast((line) => line.includes(words))!.replace(/[^[]*(?=\[미션)/, "").trim());
     await expect(map.locator("[data-mission-halt]")).toHaveCount(0, { timeout: 20_000 }); // wait-ok: the core reads the turn's end and lets the rest go on
     await expect(head.locator("[data-mission-pill]")).toHaveText("진행 중");
     await screenshot(page, "mission-halt-went-on");
