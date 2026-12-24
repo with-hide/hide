@@ -219,3 +219,38 @@ test("a sheet comes up from the bottom, scrolls its list, goes down under a pull
   await expect(reply).toHaveValue("");
   await expect(reply).toBeFocused();
 });
+
+// A class in the page proves neither (mission-184): the look is the `press` variant's, a coarse pointer's alone, and what the app selects
+// is the cascade's to say.
+test("a finger lights a row and dims a button while it is down, and the app selects no name but selects what was said", async ({ page, relay }) => {
+  await page.goto(`${relay.origin}/p/${PHONE_PROTOCOL}/?demo=1`);
+  const touch = await page.context().newCDPSession(page);
+  /** The look of `selector` before a finger, under it and once it is gone. */
+  const under = async (selector: string, property: "backgroundColor" | "opacity") => {
+    const at = page.locator(selector).first();
+    const look = () => at.evaluate((element, name) => getComputedStyle(element)[name], property);
+    const before = await look();
+    const box = (await at.boundingBox())!;
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    const down = await look();
+    await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await expect.poll(look).toBe(before);
+    return [before, down];
+  };
+  const [row, lit] = await under('[data-phone-tab="missions"]', "backgroundColor");
+  expect(lit).not.toBe(row);
+  await page.locator('[data-phone-tab="prs"]').tap();
+  await page.locator("[data-phone-pr]").first().tap();
+  expect(await under("[data-phone-pr-merge]", "opacity")).toEqual(["1", "0.55"]);
+
+  await page.reload();
+  await page.evaluate(() => { document.documentElement.dataset.appHost = "true"; });
+  const selects = (selector: string) => page.locator(selector).first().evaluate((element) => {
+    getSelection()!.selectAllChildren(element);
+    return getSelection()!.toString().trim() !== "";
+  });
+  expect(await selects("header h1")).toBe(false);
+  expect(await selects("[data-phone-section-head], [data-phone-group] h2")).toBe(false);
+  await page.locator('[data-phone-agent="local|a1"]').tap();
+  expect(await selects('[data-desk-thread-line="user"] p')).toBe(true);
+});
