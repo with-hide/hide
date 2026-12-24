@@ -212,8 +212,12 @@ pub struct Stopped {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum RemovalStop {
-    /// Git's worktree list could not be read again.
-    RegistrationUnreadable,
+    /// Git's worktree list could not be read again; `reason` is Git's words,
+    /// empty from a node that sends none.
+    RegistrationUnreadable {
+        #[serde(default)]
+        reason: String,
+    },
     NotRegistered,
     Main,
     /// Git's lock; `reason` is the text it was given, empty for none.
@@ -224,8 +228,12 @@ pub enum RemovalStop {
     IdentityChanged,
     HoldsBase,
     Nested,
-    /// The worktree's status or folder could not be read again.
-    StateUnreadable,
+    /// The worktree's status or folder could not be read again; `reason` is
+    /// Git's or the system's words, empty from a node that sends none.
+    StateUnreadable {
+        #[serde(default)]
+        reason: String,
+    },
     /// Files changed after the operator confirmed.
     Changed {
         files: u32,

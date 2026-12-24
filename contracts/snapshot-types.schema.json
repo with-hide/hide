@@ -31690,12 +31690,17 @@
             "code": {
               "type": "string",
               "const": "registration_unreadable"
+            },
+            "reason": {
+              "type": "string",
+              "default": ""
             }
           },
           "required": [
-            "code"
+            "code",
+            "reason"
           ],
-          "description": "Git's worktree list could not be read again."
+          "description": "Git's worktree list could not be read again; `reason` is Git's words,\nempty from a node that sends none."
         },
         {
           "type": "object",
@@ -31784,12 +31789,17 @@
             "code": {
               "type": "string",
               "const": "state_unreadable"
+            },
+            "reason": {
+              "type": "string",
+              "default": ""
             }
           },
           "required": [
-            "code"
+            "code",
+            "reason"
           ],
-          "description": "The worktree's status or folder could not be read again."
+          "description": "The worktree's status or folder could not be read again; `reason` is\nGit's or the system's words, empty from a node that sends none."
         },
         {
           "type": "object",

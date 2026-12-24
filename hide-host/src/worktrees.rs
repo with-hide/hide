@@ -2454,9 +2454,11 @@ fn remove_worktree_stopping(
     // folder to decide: gone is removed, never a worktree said to remain.
     let listed = registered(repository_root)
         .map(|rows| rows.iter().any(|row| Path::new(&row.path) == checkout));
-    let unreadable = |message: String| Stopped {
-        stop: RemovalStop::StateUnreadable,
-        message,
+    let unreadable = |reason: String| Stopped {
+        stop: RemovalStop::StateUnreadable {
+            reason: reason.clone(),
+        },
+        message: reason,
     };
     let remains = match (listed, &answer) {
         (Ok(listed), Err(_)) => listed || checkout.try_exists().unwrap_or(true),
@@ -2914,8 +2916,8 @@ fn check_confirmed_removal(request: &ConfirmedRemoval, panes_closed: bool) -> Re
     };
     let rows = registered(root).map_err(|error| {
         stopped(
-            RemovalStop::RegistrationUnreadable,
-            format!("could not re-read the worktree registration: {error}"),
+            RemovalStop::RegistrationUnreadable { reason: error },
+            detail,
         )
     })?;
     let Some(index) = rows.iter().position(|row| Path::new(&row.path) == target) else {
@@ -2944,6 +2946,10 @@ fn check_confirmed_removal(request: &ConfirmedRemoval, panes_closed: bool) -> Re
             },
             format!("worktree {name} is locked ({reason})"),
         ));
+    let unreadable = |reason: String| {
+        let detail = format!("could not recheck the worktree state: {reason}");
+        stopped(RemovalStop::StateUnreadable { reason }, detail)
+    };
     }
     if current.head != request.expected_head_sha || current.branch != request.expected_branch {
         return Err(stopped(
@@ -2969,19 +2975,14 @@ fn check_confirmed_removal(request: &ConfirmedRemoval, panes_closed: bool) -> Re
     }
     if target
         .try_exists()
-        .map_err(|error| stopped(RemovalStop::StateUnreadable, error.to_string()))?
+        .map_err(|error| unreadable(error.to_string()))?
     {
         if !request.discard_changes {
             let status = git(
                 target,
                 &["status", "--porcelain=v1", "--untracked-files=all"],
             )
-            .map_err(|error| {
-                stopped(
-                    RemovalStop::StateUnreadable,
-                    format!("could not recheck the worktree state: {error}"),
-                )
-            })?;
+            .map_err(unreadable)?;
             let changed = status
                 .lines()
                 .filter(|line| !line.trim().is_empty())
@@ -2998,8 +2999,7 @@ fn check_confirmed_removal(request: &ConfirmedRemoval, panes_closed: bool) -> Re
         // Git leaves ignored folders out of the status above, and removing
         // the worktree deletes them, including a repository cloned into one
         // (B28): such a nested repository stops the removal.
-        let nested = ignored_repositories(target)
-            .map_err(|error| stopped(RemovalStop::StateUnreadable, error))?;
+        let nested = ignored_repositories(target).map_err(unreadable)?;
         if !nested.is_empty() && !request.discard_changes {
             return Err(stopped(
                 RemovalStop::IgnoredRepositories {

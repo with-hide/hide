@@ -5,7 +5,9 @@
 
 use super::Runtime;
 use super::events::RemoveWorktreePayload;
-use crate::model::{AgentStatusCode, WorktreeRemovalSnapshot, WorktreeSnapshot};
+use crate::model::{
+    AgentStatusCode, WorktreeDeletionBlock, WorktreeRemovalSnapshot, WorktreeSnapshot,
+};
 use crate::workspace_control::{Caller, Context};
 use crate::worktree_command::WorktreeRemove;
 
@@ -74,10 +76,14 @@ fn consent(
 ) -> Result<(), RemovalRefused> {
     let gate = &worktree.deletion_gate;
     if let Some(blocked) = gate.blocked.as_ref() {
-        return Err(RemovalRefused::new(
-            "worktree.remove_blocked",
-            serde_json::to_string(blocked).unwrap_or_default(),
-        ));
+        let mut words = serde_json::to_string(blocked).unwrap_or_default();
+        if matches!(blocked, WorktreeDeletionBlock::IgnoredScanUnavailable)
+            && let Some(reason) = worktree.ignored_scan_unavailable.as_deref()
+        {
+            words.push_str(": ");
+            words.push_str(reason);
+        }
+        return Err(RemovalRefused::new("worktree.remove_blocked", words));
     }
     let working = worktree
         .agent_line
@@ -96,7 +102,7 @@ fn consent(
         if !command.force {
             return Err(RemovalRefused::new(
                 "worktree.remove_needs_force",
-                discard_words(discard),
+                discard_words(discard, worktree.unavailable_reason.as_deref()),
             ));
         }
         payload.discard_changes = true;
@@ -122,8 +128,9 @@ fn consent(
     Ok(())
 }
 
-/// What removing the folder would lose, in the words a caller fixes it by.
-fn discard_words(discard: &crate::model::WorktreeDiscard) -> String {
+/// What removing the folder would lose, in the words a caller fixes it by;
+/// `unread` is why the worktree's state could not be read.
+fn discard_words(discard: &crate::model::WorktreeDiscard, unread: Option<&str>) -> String {
     let mut words = Vec::new();
     match discard.changed_files {
         Some(0) => words.push("uncommitted changes".to_owned()),
@@ -131,7 +138,10 @@ fn discard_words(discard: &crate::model::WorktreeDiscard) -> String {
         None => {}
     }
     if discard.status_unknown {
-        words.push("a status Git could not read".to_owned());
+        words.push(format!(
+            "a status Git could not read: {}",
+            unread.unwrap_or("no reason was given")
+        ));
     }
     if discard.nested {
         words.push("a worktree inside it".to_owned());

@@ -3328,6 +3328,7 @@ export type RemovalNotice =
 export type RemovalStop =
   | {
       code: "registration_unreadable";
+      reason: string;
     }
   | {
       code: "not_registered";
@@ -3351,6 +3352,7 @@ export type RemovalStop =
     }
   | {
       code: "state_unreadable";
+      reason: string;
     }
   | {
       code: "changed";
