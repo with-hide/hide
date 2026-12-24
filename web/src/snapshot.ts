@@ -97,13 +97,13 @@ export type {
   SuggestionImprovementKind, SuggestionLocal, SuggestionLocalFailure, SuggestionMemory, SuggestionOutcome,
   SuggestionPlan, SuggestionQuantity, SuggestionRow, SuggestionSettings, SuggestionSignal, SuggestionSignalSetting,
   SuggestionState, SuggestionsSection, SuggestionsStatus, Tab, TabAgent, Task, TaskOperation, TaskRef, TaskSource,
-  TaskSubIssue, TaskSubIssues, TaskView, TerminalPane, ThreadCapability, ThreadChoice, ThreadChoiceValue,
-  ThreadFindHit, ThreadLeftover, ThreadPage, ThreadPart, ThreadSession, ThreadSource, ThreadUpdate, ToolWork,
-  TurnAnswer, TurnAnswerRead, TurnOutcome, UserTurnFact, ViewAreaSnapshot, ViewComment, ViewCommentAnchor,
-  ViewDisplaySnapshot, ViewDisplayState, ViewFeedback, ViewFeedbackGroup, ViewFeedbackSend, ViewFeedbackSendReason,
-  ViewFeedbackSendState, ViewLayoutSnapshot, ViewNode, ViewOpener, ViewRect, ViewReopen, ViewSplitSnapshot, WorkFlow,
-  WorkOutput, WorkRequest, WorkSession, Workspace, WorkspaceRegistration, WorktreeDisk, WorktreeRemoval, WorktreeRow,
-  WslDistribution,
+  TaskSubIssue, TaskSubIssues, TaskView, TerminalPane, ThemePreference, ThreadCapability, ThreadChoice,
+  ThreadChoiceValue, ThreadFindHit, ThreadLeftover, ThreadPage, ThreadPart, ThreadSession, ThreadSource,
+  ThreadUpdate, ToolWork, TurnAnswer, TurnAnswerRead, TurnOutcome, UserTurnFact, ViewAreaSnapshot, ViewComment,
+  ViewCommentAnchor, ViewDisplaySnapshot, ViewDisplayState, ViewFeedback, ViewFeedbackGroup, ViewFeedbackSend,
+  ViewFeedbackSendReason, ViewFeedbackSendState, ViewLayoutSnapshot, ViewNode, ViewOpener, ViewRect, ViewReopen,
+  ViewSplitSnapshot, WorkFlow, WorkOutput, WorkRequest, WorkSession, Workspace, WorkspaceRegistration, WorktreeDisk,
+  WorktreeRemoval, WorktreeRow, WslDistribution,
 } from "./generated/snapshot";
 
 /** An agent's row, and the device's name `allAgents` puts beside it for the screens that list every machine's. */

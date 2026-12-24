@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { wireWords } from "../test/wireWords";
 import { BOT_ANIMALS, BOT_COLORS, botLook, deskBotFace } from "./bots";
 
 describe("a bot's face", () => {
+  it("lists the animals and colours in the core's order, which the name's hash indexes", () => {
+    expect([...BOT_ANIMALS]).toEqual(wireWords("DeskBotAnimal"));
+    expect([...BOT_COLORS]).toEqual(wireWords("DeskBotColor"));
+  });
+
   // The same names and answers as the core's `a_bot_s_face_is_its_name_s_until_one_is_picked`, every animal and every
   // colour among them: every screen, the phone and the core read one face from a name.
   it("reads the animal and colour the core reads from the same name", () => {

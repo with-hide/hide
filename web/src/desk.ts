@@ -11,7 +11,7 @@
 import { BUILT_IN_PROFILE, itemLeft, ownAgentUsage } from "./agentProfiles";
 import type { AgentUsage } from "./generated/hided-ws";
 import { sentenceIn } from "./markdownPlain";
-import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskLiveTurn, DeskSessionChip, DeskStepKind, DeskThreadRow, PlanView, RowMark } from "./snapshot";
+import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskLiveTurn, DeskSessionChip, DeskStepKind, DeskThreadRow, PlanView, RowMark, SessionThreadFailure } from "./snapshot";
 
 export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPullRequest, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
@@ -567,7 +567,7 @@ export type ThreadLine =
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
 
-export type ThreadReadFailure = "no_record" | "refused";
+export type ThreadReadFailure = SessionThreadFailure;
 
 /**
  * A shell call's command, the one input a thread shows: any other call's
