@@ -705,11 +705,11 @@ impl Runtime {
         // A turn over but for work it left in the background ended as one
         // that rests: its next turn is its own.
         match row.turn.ended {
-            Some(TurnEnd::Interrupted | TurnEnd::NeverRan) => Some(HaltPlan::Interrupted),
             Some(TurnEnd::Done) => None,
             None if row.turn.phase == TurnPhase::Waiting => None,
-            // Nothing says how the turn ended yet.
-            None => Some(HaltPlan::Conductor),
+            // Cut, or at rest with nothing that shows the turn finished:
+            // the Conductor's next turn that ends says it.
+            Some(TurnEnd::Interrupted | TurnEnd::NeverRan) | None => Some(HaltPlan::Interrupted),
         }
     }
 

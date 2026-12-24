@@ -403,6 +403,15 @@ fn the_operators_words_reach_the_conductor_once_and_the_rest_go_on_after_its_pla
     team.tick(0);
     team.becomes(CONDUCTOR, "idle");
     team.tick(0);
+    assert_eq!(
+        waits(&team),
+        HaltPlan::Interrupted,
+        "at rest with nothing that shows its turn finished"
+    );
+    assert_eq!(team.bell(TABLE), Err(Hold::Halted));
+    team.becomes(CONDUCTOR, "working");
+    team.becomes(CONDUCTOR, "done");
+    team.tick(0);
     assert_eq!(team.view(), None);
     assert_ne!(team.bell(TABLE), Err(Hold::Halted));
     assert_eq!(

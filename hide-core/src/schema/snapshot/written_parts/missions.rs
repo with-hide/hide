@@ -29,7 +29,9 @@ use crate::runtime::mission_asks::{AskHuman, MissionAskKind, MissionAskView};
 use crate::runtime::mission_brief::MissionBriefSnapshot;
 use crate::runtime::mission_events::MissionEventsSnapshot;
 use crate::runtime::mission_gates::{GateState, GateView};
-use crate::runtime::mission_halt::{HaltMoving, HaltMovingView, HaltStageView, HaltView};
+use crate::runtime::mission_halt::{
+    HaltMoving, HaltMovingView, HaltPlan, HaltStageView, HaltView,
+};
 use crate::runtime::mission_landing::{
     LandingAction, LandingProof, MergeBy, MergeStep, NodeLanding, NodeMerge, NodeStack,
 };
@@ -62,6 +64,12 @@ pub(super) fn written() -> Vec<Written> {
             value(MissionEventsSnapshot::default()),
         ),
         ("MissionBriefSnapshot", value(mission_brief_snapshot())),
+        (
+            "MissionHaltStage",
+            value(HaltStageView::Planning {
+                waits_on: HaltPlan::Conductor,
+            }),
+        ),
         (
             "MissionBriefSnapshot",
             value(MissionBriefSnapshot::default()),
