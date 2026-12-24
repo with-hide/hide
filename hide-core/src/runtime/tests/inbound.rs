@@ -99,6 +99,59 @@ pub(super) fn shared_runtime() -> SharedRuntime {
     shared
 }
 
+/// A device that dials in is connected by nothing at a start, so the first
+/// frame already says what it is: allowed, and not here yet. A row that
+/// waited for the first catalog would read as one the operator has to allow.
+#[test]
+fn the_first_frame_of_a_start_says_a_device_that_dials_in_is_allowed() {
+    let mut before = runtime();
+    before
+        .snapshot
+        .ui_state
+        .device_registrations
+        .push(crate::model::DeviceRegistration {
+            id: NODE.to_owned(),
+            label: "Build box".to_owned(),
+            origin: crate::model::LinkOrigin::Inbound,
+            host_consent: None,
+        });
+    before.persist_ui_state();
+
+    let started = Runtime::new(
+        CoreOptions {
+            schema_version: SCHEMA_VERSION,
+            home: None,
+            node_id: crate::node::test_node(),
+            app_state_path: before.state_path.to_string_lossy().into_owned(),
+            host_helper_root: None,
+            host_cli_dir: None,
+            workspace_views_path: None,
+            shortcut_import_path: None,
+            local_issues_path: None,
+            machine_name: None,
+            windows_drives: None,
+            account_state_folder: false,
+        },
+        environment::EnvironmentReport {
+            statuses: Vec::new(),
+            home_path: None,
+            codex_home: None,
+        },
+        Arc::new(hide_node::Local::of_process()),
+        crate::node::test_devices(),
+    );
+
+    let row = started
+        .snapshot
+        .navigator
+        .devices
+        .iter()
+        .find(|device| device.id == NODE)
+        .expect("the registered device has a row");
+    assert_eq!(row.host.consent, crate::model::HostConsentState::Granted);
+    assert_eq!(row.host.state, crate::model::DeviceHostState::Unavailable);
+}
+
 /// The first link of a node registers it as a device the core never
 /// dials: its row is a device row named by its host name, its registration
 /// says it dials in and is kept, and it takes no consent.

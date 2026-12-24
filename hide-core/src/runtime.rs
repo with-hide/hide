@@ -3072,6 +3072,9 @@ impl Runtime {
             test_dirs: Vec::new(),
         };
         runtime.refresh_start_profiles();
+        // A device that dials in and a paused paired machine are connected by
+        // nothing at the start, so the first frame's rows are read here.
+        runtime.refresh_device_snapshots();
         runtime.resync_navigator_focus();
         runtime.refresh_agent_scopes();
         // A sleep saved before this start is as closed as it was.
