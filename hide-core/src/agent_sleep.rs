@@ -1612,6 +1612,48 @@ mod tests {
         );
     }
 
+    /// A phone draws the copy it kept of a pane's conversation, and sends the
+    /// words it held for it, only where the row still names the same one: the
+    /// name is the session's alone, so a new title, a sleep and a wake that
+    /// resumes keep it, and another session in the pane does not.
+    #[test]
+    fn a_row_names_its_conversation_the_same_through_a_new_title_a_sleep_and_a_wake() {
+        let session = "/Users/someone/.pi/sessions/one.jsonl";
+        let named = |store: &mut AgentSleepStore, agents: serde_json::Value| {
+            let mut session = payload(agents, &["w1:p2"]);
+            store.settle_payload(&mut session, SleepScope::Core, None);
+            let mut rows = crate::sidebar::project_agents(session).agents;
+            store.annotate(&mut rows);
+            let asleep = rows[0].sleep.is_some();
+            let rows = crate::agent_state::phone::agent_rows(&rows).unwrap();
+            (rows[0]["conversation"].clone(), asleep)
+        };
+        let listed = |title: &str, seq: u64, session: &str| {
+            serde_json::json!([{"id": "w1:p2", "pane_id": "w1:p2", "agent": "pi",
+                "agent_status": "idle", "state_change_seq": seq, "label": title,
+                "lineage_session": crate::engine::tokens::session_digest(session)}])
+        };
+        let mut store = AgentSleepStore::default();
+        let name = serde_json::json!(
+            crate::agent_state::phone::conversation_name(session).expect("a session has a name")
+        );
+        let one = named(&mut store, listed("First title", 4, session));
+        assert_eq!(one, (name.clone(), false));
+        let renamed = named(&mut store, listed("Another title", 4, session));
+        assert_eq!(renamed, one);
+
+        let mut agent = agent("w1:p2");
+        agent.lineage_session = crate::engine::tokens::session_digest(session);
+        asleep(&mut store, &agent);
+        let slept = named(&mut store, serde_json::json!([]));
+        assert_eq!(slept, (name.clone(), true));
+        let woke = named(&mut store, listed("Another title", 9, session));
+        assert_eq!(woke, (name.clone(), false));
+
+        let other = named(&mut store, listed("Another title", 12, "/Users/someone/two.jsonl"));
+        assert_ne!(other.0, name);
+    }
+
     #[test]
     fn a_new_agent_in_the_pane_wakes_the_record_and_a_closed_pane_drops_it() {
         let mut store = AgentSleepStore::default();
