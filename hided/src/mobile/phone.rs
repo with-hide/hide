@@ -553,6 +553,22 @@ impl View {
 struct Ask {
     view: View,
     lines: u32,
+    /// How many times the phone came back to the conversation, each of which
+    /// is answered: a return right after the terminal was shown leaves the
+    /// view as the detail last read it.
+    returns: u64,
+}
+
+impl Ask {
+    /// The phone shows `view` now; whether that is anything to answer.
+    fn show(&mut self, view: View) -> bool {
+        let changed = self.view != view;
+        self.view = view;
+        if view == View::Conversation {
+            self.returns += 1;
+        }
+        changed || view == View::Conversation
+    }
 }
 
 /// What a phone has open: at most one agent's detail, the start sheet, at
@@ -804,15 +820,15 @@ fn spawn_detail(
         // The words the pane's terminal input holds the phone was last told.
         let mut told_leftover: Option<Value> = None;
         let mut search: Option<Search> = None;
-        // The half the phone showed at the last pass.
-        let mut shown_view = None;
+        // The phone's returns to the conversation answered so far.
+        let mut returns = 0;
         loop {
             let ask = *asks.borrow_and_update();
             // The conversation was not read while the terminal stood: the
             // phone that comes back to it is always answered, with nothing
             // when nothing was said, so it tells what came meanwhile from
             // what is said before the person's eyes.
-            let back = shown_view.replace(ask.view) == Some(View::Terminal);
+            let back = ask.view == View::Conversation && ask.returns != returns;
             let mut outgoing = Vec::new();
             outgoing.extend(looks_step(&mobile, &key, reads, &mut told_looks).await);
             outgoing.extend(queue_step(&mobile, &key, &mut told_queue).await);
@@ -824,6 +840,7 @@ fn spawn_detail(
                         .await;
                 transcript = next;
                 calls = next_calls;
+                returns = ask.returns;
                 let running = running(&mobile, &key, calls.as_ref());
                 match frame {
                     Some(mut frame) => {
@@ -2070,6 +2087,7 @@ async fn handle(
             let (ask, asks) = tokio::sync::watch::channel(Ask {
                 view,
                 lines: pane::FIRST_LINES,
+                returns: 0,
             });
             let (older, older_asks) = mpsc::channel(1);
             let (told, shown) = tokio::sync::watch::channel(None);
@@ -2105,11 +2123,7 @@ async fn handle(
         }
         "view" => {
             match (open.detail.as_ref(), View::of(message)) {
-                (Some(detail), Some(view)) => detail.ask.send_if_modified(|ask| {
-                    let changed = ask.view != view;
-                    ask.view = view;
-                    changed
-                }),
+                (Some(detail), Some(view)) => detail.ask.send_if_modified(|ask| ask.show(view)),
                 (_, None) => {
                     refusal_logged("scope.refused", Some(phone_id), "view");
                     false
@@ -7021,6 +7035,24 @@ mod tests {
         // The View still arrives whole.
         line.until(|frame| frame["type"] == "look_end").await;
         mobile.shutdown().await;
+    }
+
+    /// Each return to the conversation is answered, one right after the
+    /// terminal was shown too, where the detail finds the view unchanged.
+    #[test]
+    fn a_return_to_the_conversation_is_counted_and_the_terminal_is_not() {
+        let mut ask = Ask {
+            view: View::Conversation,
+            lines: 1,
+            returns: 0,
+        };
+        assert!(ask.show(View::Terminal));
+        assert!(!ask.show(View::Terminal));
+        assert_eq!(ask.returns, 0);
+        assert!(ask.show(View::Conversation));
+        assert_eq!((ask.view, ask.returns), (View::Conversation, 1));
+        assert!(ask.show(View::Terminal) && ask.show(View::Conversation));
+        assert_eq!(ask.returns, 2);
     }
 
     #[test]
