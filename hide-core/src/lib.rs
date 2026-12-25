@@ -21,7 +21,8 @@ mod checkout_owner;
 mod checkout_start;
 mod code_host;
 pub use code_host::{
-    ChangeRequestPlace, WrittenChangeRequest, change_request_name, written_change_request,
+    ChangeRequestPlace, ChangedFile, ChangedFileFailure, ChangedLines, WrittenChangeRequest,
+    change_request_name, written_change_request,
 };
 mod agent_commands;
 mod codex_launch;
@@ -140,7 +141,9 @@ mod worktree_control;
 mod worktrees;
 mod zoneinfo;
 
-pub use handle::{Core, DESK_ASK_SAVED_WITHIN, DeskThreadAnswer, ExecAsk, PreparedChanges};
+pub use handle::{
+    Core, DESK_ASK_SAVED_WITHIN, DeskThreadAnswer, ExecAsk, PreparedChanges, PreparedPrFile,
+};
 pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookChanges, LookView, LookViews,

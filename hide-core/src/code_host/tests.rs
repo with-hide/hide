@@ -169,6 +169,19 @@ impl CodeHost for Plain {
     fn card(&self, _node: &dyn NodeLink, _place: &Place, _number: u32) -> Result<CardRead, String> {
         Err("the test host reads no card".to_owned())
     }
+
+    fn changed_file(
+        &self,
+        _node: &dyn NodeLink,
+        _repository: &RepositoryRef,
+        _number: u32,
+        _head: &str,
+        _path: &str,
+    ) -> Result<ChangedFile, ChangedFileFailure> {
+        Err(ChangedFileFailure::Unread(
+            "the test host reads no file".to_owned(),
+        ))
+    }
 }
 
 /// The test host's read: answers from what each repository's path says it

@@ -376,8 +376,9 @@ mod oldest_release {
     fn every_command_line_parses_on_the_oldest_glab_hide_supports() {
         use hide_node_link::glab::{
             AUTH_STATUS, GlabVersion, MINIMUM_VERSION, VERSION, card_arguments,
-            commit_checks_arguments, listed_arguments, merge_arguments, merge_base_arguments,
-            merge_request_arguments, merge_requests_arguments, merged_arguments,
+            commit_checks_arguments, diffs_arguments, listed_arguments, merge_arguments,
+            merge_base_arguments, merge_request_arguments, merge_requests_arguments,
+            merged_arguments,
         };
         const PROJECT: &str = "acme/sub/app";
         const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -430,6 +431,7 @@ mod oldest_release {
             merge_request_arguments(PROJECT, 12),
             merged_arguments(PROJECT, "topic/one"),
             merge_base_arguments(PROJECT, HEAD, &"f".repeat(40)),
+            diffs_arguments(PROJECT, 12, 100, 1),
             // The write reads the merge request first, which the proxy
             // stops: nothing is merged.
             merge_arguments(PROJECT, 12, HEAD),

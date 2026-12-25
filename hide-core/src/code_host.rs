@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{GithubFailureCategory, GithubProjectSnapshot};
+use hide_node_link::git::DIFF_BYTES;
+
+use crate::model::{ChangedFileStatus, GithubFailureCategory, GithubProjectSnapshot};
 use crate::node_access::NodeLink;
 
 pub(crate) mod read;
@@ -574,6 +576,17 @@ pub(crate) trait CodeHost: Sync {
     /// could not be asked at all, which fails every part.
     fn card(&self, node: &dyn NodeLink, place: &Place, number: u32) -> Result<CardRead, String>;
 
+    /// The changed lines of the one file `path` of change request `number`,
+    /// while its head is still `head`, the commit the card was drawn for.
+    fn changed_file(
+        &self,
+        node: &dyn NodeLink,
+        repository: &RepositoryRef,
+        number: u32,
+        head: &str,
+        path: &str,
+    ) -> Result<ChangedFile, ChangedFileFailure>;
+
     /// A merge conditioned on the head commit the operator saw.
     fn merge(&self) -> Option<&dyn HeadMerge> {
         None
@@ -1079,6 +1092,73 @@ pub(crate) struct CardRead {
     /// (`checks`, `review`): the card stands without them and the caller
     /// logs why (B21). A part that is there and empty is not named.
     pub times_unread: Vec<&'static str>,
+}
+
+/// One changed file of a change request, as its host answered it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChangedFile {
+    pub status: ChangedFileStatus,
+    /// The path it had before it was renamed.
+    pub previous: Option<String>,
+    /// The host marks it as generated.
+    pub generated: bool,
+    pub lines: ChangedLines,
+}
+
+impl ChangedFile {
+    /// The file as answered, beside the `lines` its card counted as added or
+    /// removed: a host that sends none of the lines it counted left them
+    /// out, whatever it says of the file in their place.
+    pub(crate) fn counted(mut self, lines: u32) -> Self {
+        let sent = matches!(&self.lines, ChangedLines::Hunks { text, .. } if !text.is_empty());
+        if lines > 0 && !sent {
+            self.lines = ChangedLines::LeftOut;
+        }
+        self
+    }
+}
+
+/// A changed file's lines, or why there are none to send.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ChangedLines {
+    /// The hunks of its unified diff, from the first hunk's header on; empty
+    /// for a file whose lines did not change (a rename, a mode). `cut` when
+    /// they went past [`DIFF_BYTES`] and stop at a whole line.
+    Hunks { text: String, cut: bool },
+    /// A file with no lines.
+    Binary,
+    /// The host says the file changed and leaves its lines out of the
+    /// answer: too large, or past what it answers for one change request.
+    LeftOut,
+}
+
+/// Why a changed file's lines could not be answered.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ChangedFileFailure {
+    /// The change request's head is not the commit asked for any more.
+    HeadMoved,
+    /// The change request at that head does not change the file.
+    Gone,
+    /// The change request changes more files than a read looks through, and
+    /// the file was not among them.
+    PastReach,
+    /// The host could not be asked, or answered something Hide cannot read.
+    Unread(String),
+}
+
+impl ChangedLines {
+    /// The hunks in `text`, cut to their last whole line within the cap.
+    pub(crate) fn hunks(mut text: String) -> Self {
+        let cut = text.len() > DIFF_BYTES;
+        if cut {
+            let end = text.as_bytes()[..DIFF_BYTES]
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map_or(0, |end| end + 1);
+            text.truncate(end);
+        }
+        Self::Hunks { text, cut }
+    }
 }
 
 /// Why a write from a card did not happen: a code the card words, the

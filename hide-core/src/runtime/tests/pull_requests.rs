@@ -1433,3 +1433,108 @@ fn a_write_answer_that_asks_to_read_again_reads_the_list_and_the_card() {
         "one merge line for the lost answer and one for auto-merge"
     );
 }
+
+/// A changed file is read of a pull request the list holds, from the
+/// repository that pull request names and on the core's own machine.
+#[test]
+fn a_changed_file_is_read_of_a_listed_pull_request_from_its_own_repository() {
+    let runtime = pr_runtime(vec![pull_request(
+        8,
+        "bot/bump",
+        PullRequestBadge::Open,
+        None,
+    )]);
+    let prepared = runtime
+        .prepare_pr_file("w", 8, HEAD, "src/a.rs")
+        .expect("a listed pull request");
+    assert_eq!(prepared.host.key(), "github");
+    assert_eq!(prepared.repository.path, "acme/project");
+    assert_eq!((prepared.number, prepared.head.as_str()), (8, HEAD));
+    assert!(runtime.prepare_pr_file("w", 9, HEAD, "src/a.rs").is_err());
+    assert!(runtime.prepare_pr_file("x", 8, HEAD, "src/a.rs").is_err());
+}
+
+/// GitHub's node, answering each file of a pull request as `files` holds it.
+struct FilesNode(serde_json::Value);
+
+impl crate::node_access::NodeLink for FilesNode {
+    fn call(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _timeout: std::time::Duration,
+    ) -> Result<crate::node_access::LinkAnswer, hide_node_link::LinkError> {
+        let hide_node_link::protocol::Call::Gh { args, .. } = call else {
+            panic!("only gh is asked");
+        };
+        let (_, file) = self
+            .0
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(path, _)| args[2].contains(&format!("{path:?}")))
+            .expect("a file this test answers");
+        let stdout = serde_json::json!({"head": HEAD, "full": true, "file": file}).to_string();
+        Ok(
+            serde_json::to_value(hide_node_link::gh::GhAnswer::Output { stdout })
+                .unwrap()
+                .into(),
+        )
+    }
+}
+
+/// Past the size of a whole pull request GitHub answers a text file as it
+/// answers a binary one, no count and no patch: `types/file.cljc` is its
+/// answer for penpot/penpot#14001 on 2026-12-25, whose card counted +201
+/// -276. The card's count tells them apart, for a renamed file too.
+#[test]
+fn a_file_whose_counted_lines_the_host_does_not_send_is_left_out_and_never_a_binary() {
+    use crate::code_host::ChangedLines;
+    let mut runtime = pr_runtime(vec![pull_request(
+        8,
+        "bot/bump",
+        PullRequestBadge::Open,
+        None,
+    )]);
+    let bare = |status: &str, previous: Option<&str>| {
+        serde_json::json!({
+            "status": status, "previous_filename": previous, "changes": 0, "patch": null,
+            "sha": "eab7228a1826d139d29eccd78ea35fdad47bed17",
+        })
+    };
+    runtime.use_own_node(std::sync::Arc::new(FilesNode(serde_json::json!({
+        "types/file.cljc": bare("modified", None),
+        "types/moved.cljc": bare("renamed", Some("types/old.cljc")),
+        "images/logo.png": bare("modified", None),
+    }))));
+    assert!(runtime.dispatch_json(&event(
+        "pr_card_read",
+        serde_json::json!({"workspace_id": "w", "pr_number": 8}),
+    )));
+    let counted = |path: &str, additions: u32, deletions: u32| crate::model::PrCardFile {
+        path: path.into(),
+        additions,
+        deletions,
+        generated: false,
+    };
+    runtime.ingest_pr_card(
+        "w",
+        8,
+        Ok(crate::code_host::CardRead {
+            head: Some(HEAD.into()),
+            files: Some(vec![
+                counted("types/file.cljc", 201, 276),
+                counted("types/moved.cljc", 3, 0),
+                counted("images/logo.png", 0, 0),
+            ]),
+            files_total: 3,
+            ..Default::default()
+        }),
+    );
+    let lines = |path: &str| {
+        let prepared = runtime.prepare_pr_file("w", 8, HEAD, path).unwrap();
+        prepared.read().unwrap().lines
+    };
+    assert_eq!(lines("types/file.cljc"), ChangedLines::LeftOut);
+    assert_eq!(lines("types/moved.cljc"), ChangedLines::LeftOut);
+    assert_eq!(lines("images/logo.png"), ChangedLines::Binary);
+}

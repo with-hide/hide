@@ -694,6 +694,8 @@ pub struct Mobile {
     /// What the Views took of this computer's day on the relay, every
     /// phone's together (`look_budget.rs`).
     look_budget: Arc<look_budget::LookBudget>,
+    /// The one read of a pull request's file under way (`looks::open_pr_file`).
+    pr_file_turn: Arc<tokio::sync::Semaphore>,
     /// This machine's missions and automations in 내 차례, read in full for
     /// the notifier, past the caps of the phone's frames.
     own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
@@ -850,6 +852,7 @@ impl Mobile {
             notices: watch::channel(Arc::new(PhoneNotices::default())).0,
             usage: watch::channel(Arc::new(PhoneUsage::default())).0,
             look_budget: Arc::new(look_budget),
+            pr_file_turn: Arc::new(tokio::sync::Semaphore::new(1)),
             own_asks: watch::channel(Arc::default()).0,
             own_work: watch::channel(hide_core::peer_work::OwnWork::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
@@ -1394,6 +1397,10 @@ impl Mobile {
 
     pub fn subscribe_usage(&self) -> watch::Receiver<Arc<PhoneUsage>> {
         self.usage.subscribe()
+    }
+
+    pub fn pr_file_turn(&self) -> &Arc<tokio::sync::Semaphore> {
+        &self.pr_file_turn
     }
 
     pub fn look_budget(&self) -> &Arc<look_budget::LookBudget> {

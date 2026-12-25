@@ -2,6 +2,7 @@
 // and the same pull request fixture the phone's own tests use, worded from the catalogs so they follow the phone's language. Pure:
 // `demoSocket.ts` holds the state a visit changes and sends these frames the way hided would.
 
+import { samplePrFile } from "./demoPrFiles";
 import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import { PROVIDER_KINDS, effortsOf } from "../agentPicker";
@@ -426,16 +427,16 @@ export function prsFrame(t: T, state: DemoState): ServerFrame {
       card: card({
         head: HEAD,
         files: [
-          { path: "src/path.rs", additions: 6, deletions: 2, generated: false },
-          { path: "src/wire.rs", additions: 71, deletions: 8, generated: false },
-          { path: "tests/path.rs", additions: 7, deletions: 2, generated: false },
+          samplePrFile("src/path.rs"),
+          samplePrFile("src/wire.rs"),
+          samplePrFile("tests/path.rs"),
         ],
         files_total: 3,
       }),
     }),
     open(2085, "docs: draft the 1.2.0 release notes", "docs/release-notes-1-2-0", {
       work: work({ check_counts: counts(3, 3, 0) }),
-      card: card({ head: HEAD, files: [{ path: "docs/release-notes-1.2.0.md", additions: 41, deletions: 0, generated: false }], files_total: 1 }),
+      card: card({ head: HEAD, files: [samplePrFile("docs/release-notes-1.2.0.md")], files_total: 1 }),
     }),
     open(2091, "refactor: tidy holder version folders", "refactor/holder-folders", {
       group: "working",
@@ -446,7 +447,7 @@ export function prsFrame(t: T, state: DemoState): ServerFrame {
       reason: { kind: "working", name: t("mobile.demo.a3.title"), since_unix_ms: state.t0 - 4 * MINUTE },
       agents: [{ device_id: DEMO_DEVICE, pane_id: "a3" }],
       work: work({ merge_state: "blocked", pending_checks: 8, check_counts: counts(22, 14, 8), reviewers: [] }),
-      card: card({ head: HEAD, files: [{ path: "src/holders.rs", additions: 58, deletions: 19, generated: false }], files_total: 1 }),
+      card: card({ head: HEAD, files: [samplePrFile("src/holders.rs")], files_total: 1 }),
     }),
     open(FAILED_PR_NUMBER, "feat: show children on the phone list", "feat/phone-children", {
       group: "blocked",
@@ -457,7 +458,7 @@ export function prsFrame(t: T, state: DemoState): ServerFrame {
       work: work({ merge_state: "blocked", failed_checks: [{ name: "web-e2e", url: `${SAMPLE_URL}/runs/${FAILED_PR_NUMBER}` }], check_counts: counts(22, 21, 0, 1), reviewers: [], required_approvals: 1 }),
       card: card({
         head: HEAD,
-        files: [{ path: "src/list.tsx", additions: 34, deletions: 6, generated: false }, { path: "tests/list.test.tsx", additions: 18, deletions: 0, generated: false }],
+        files: [samplePrFile("src/list.tsx"), samplePrFile("tests/list.test.tsx")],
         files_total: 2,
         merge: { methods: ["squash", "merge"], queue: false, can_merge: false },
       }),

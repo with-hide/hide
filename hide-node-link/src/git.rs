@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 /// can show side by side (PRD S7 A5), so a read stays bounded whoever asks.
 pub const MAX_DIFFS: usize = 6;
 
+/// The most of one file's diff a read answers, whether git took it from a
+/// checkout or a code host sent it.
+pub const DIFF_BYTES: usize = 256 * 1024;
+
 /// A file whose diff a View display shows, relative to the scope like every
 /// path in the answer, and the group it is taken in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
