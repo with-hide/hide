@@ -239,6 +239,27 @@ pub fn merge_request_arguments(project: &str, iid: u32) -> Option<Vec<String>> {
     })
 }
 
+/// The changed files one page of [`diffs_arguments`] holds.
+pub const DIFFS_PAGE: usize = 100;
+
+/// Page `page` of merge request `iid`'s changed files with their lines, as
+/// gitlab.com holds them for its newest version. The answer names no head
+/// commit; the caller reads it after ([`merge_request_arguments`]).
+pub fn diffs_arguments(project: &str, iid: u32, page: usize) -> Option<Vec<String>> {
+    (is_project_path(project) && iid > 0 && page > 0).then(|| {
+        rest_read(
+            format!(
+                "projects/{}/merge_requests/{iid}/diffs",
+                project_segment(project)
+            ),
+            &[
+                ("per_page", &DIFFS_PAGE.to_string()),
+                ("page", &page.to_string()),
+            ],
+        )
+    })
+}
+
 /// The merged merge requests of `branch` in `project`, newest first, at
 /// most [`MERGED_LIMIT`]: their heads and target branches prove a squash or
 /// rebase merge of a worktree whose commits are not in the target.
@@ -376,7 +397,7 @@ fn api_allowed(method: &str, endpoint: &str, fields: &[&str], arguments: &[&str]
         // A GraphQL request is always a POST; only the four fixed queries
         // ride it, each rebuilt from its variables and compared whole.
         ("POST", "graphql") => graphql_allowed(fields, arguments),
-        // A REST read is a GET of one of the three endpoints, rebuilt from
+        // A REST read is a GET of one of the four endpoints, rebuilt from
         // the project and fields it names and compared whole.
         ("GET", endpoint) => rest_allowed(endpoint, fields, arguments),
         _ => false,
@@ -422,6 +443,10 @@ fn rest_allowed(endpoint: &str, fields: &[&str], arguments: &[&str]) -> bool {
         ("repository/merge_base", [("refs[]", a), ("refs[]", b)]) => {
             merge_base_arguments(&project, a, b)
         }
+        (resource, [("per_page", _), ("page", page)]) => resource
+            .strip_prefix("merge_requests/")
+            .and_then(|rest| rest.strip_suffix("/diffs"))
+            .and_then(|iid| diffs_arguments(&project, iid.parse().ok()?, page.parse().ok()?)),
         _ => None,
     };
     rebuilt.is_some_and(|rebuilt| rebuilt == arguments)
@@ -681,6 +706,7 @@ mod tests {
             merge_request_arguments(PROJECT, 12).unwrap(),
             merged_arguments(PROJECT, "m91/gitlab-write").unwrap(),
             merge_base_arguments(PROJECT, SHA, &"f".repeat(40)).unwrap(),
+            diffs_arguments(PROJECT, 12, 2).unwrap(),
         ];
         for line in &lines {
             let words = words(line);

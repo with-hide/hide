@@ -608,7 +608,8 @@ pub fn allowed(arguments: &[&str]) -> bool {
         || is_conditional_read(arguments)
         || is_pull_digest_read(arguments)
         || is_checks_verdict_read(arguments)
-        || is_merge_commit_read(arguments)
+        || is_pull_commit_read(arguments)
+        || is_pr_file_read(arguments)
         || is_compare_read(arguments)
         || is_branch_push_read(arguments)
         || is_required_approvals_read(arguments)
@@ -779,14 +780,83 @@ pub fn merge_commit_arguments(repository: &str, number: u32) -> Option<Vec<Strin
     ])
 }
 
-fn is_merge_commit_read(arguments: &[&str]) -> bool {
-    let ["api", "--jq", MERGE_COMMIT_JQ, endpoint] = arguments else {
+fn is_pull_commit_read(arguments: &[&str]) -> bool {
+    let ["api", "--jq", MERGE_COMMIT_JQ | PR_HEAD_JQ, endpoint] = arguments else {
         return false;
     };
     endpoint
         .strip_prefix("repos/")
         .and_then(|rest| rest.rsplit_once("/pulls/"))
         .is_some_and(|(repository, number)| is_repository(repository) && is_number(number))
+}
+
+/// The changed files one read of a pull request's file looks through: GitHub's
+/// largest page, and as many as a card lists ([`CARD_FILE_LIMIT`]).
+pub const PR_FILE_PAGE: usize = 100;
+
+/// The most characters of one file's lines `gh` prints: one more than the
+/// core keeps, so a file past the core's cap is known to be cut.
+pub const PR_FILE_PATCH_CHARS: usize = 256 * 1024 + 1;
+
+/// The filter that prints one changed file of a page and nothing of the
+/// others: `head`, the commit the page is of, from the first file it says it
+/// for (a removed file names the commit it was removed from); `full`, that the
+/// page may not hold every file; and `file`, the named one.
+fn pr_file_jq(path: &str) -> String {
+    let path = serde_json::Value::from(path);
+    format!(
+        "{{head:([.[]|select(.status!=\"removed\")|(.contents_url//\"\")|split(\"?ref=\")|.[1]//empty]|.[0]),full:(length>={PR_FILE_PAGE}),file:([.[]|select(.filename=={path})|{{status,previous_filename,sha,changes,patch:(if .patch then .patch[:{PR_FILE_PATCH_CHARS}] else null end)}}]|.[0])}}"
+    )
+}
+
+/// `gh api --jq FILTER repos/OWNER/NAME/pulls/NUMBER/files?per_page=100`: the
+/// changed lines of the one file `path` of a pull request. The path is a jq
+/// string literal, in which JSON's escapes leave nothing jq would run.
+pub fn pr_file_arguments(repository: &str, number: u32, path: &str) -> Option<Vec<String>> {
+    if !is_repository(repository) || number == 0 || path.is_empty() {
+        return None;
+    }
+    Some(vec![
+        "api".to_owned(),
+        "--jq".to_owned(),
+        pr_file_jq(path),
+        format!("repos/{repository}/pulls/{number}/files?per_page={PR_FILE_PAGE}"),
+    ])
+}
+
+/// Whether a line is the one [`pr_file_arguments`] makes: rebuilt from the
+/// repository, number and path it names, and compared whole.
+fn is_pr_file_read(arguments: &[&str]) -> bool {
+    let ["api", "--jq", filter, endpoint] = arguments else {
+        return false;
+    };
+    let named = || {
+        let (repository, rest) = endpoint.strip_prefix("repos/")?.rsplit_once("/pulls/")?;
+        let number = rest.split_once('/')?.0.parse().ok()?;
+        let literal = filter.split_once("select(.filename==")?.1;
+        let path = serde_json::Deserializer::from_str(literal)
+            .into_iter::<String>()
+            .next()?
+            .ok()?;
+        pr_file_arguments(repository, number, &path)
+    };
+    named().is_some_and(|rebuilt| rebuilt == arguments)
+}
+
+/// A pull request's head commit.
+pub const PR_HEAD_JQ: &str = ".head.sha";
+
+/// `gh api --jq PR_HEAD_JQ repos/OWNER/NAME/pulls/NUMBER`.
+pub fn pr_head_arguments(repository: &str, number: u32) -> Option<Vec<String>> {
+    if !is_repository(repository) {
+        return None;
+    }
+    Some(vec![
+        "api".to_owned(),
+        "--jq".to_owned(),
+        PR_HEAD_JQ.to_owned(),
+        format!("repos/{repository}/pulls/{number}"),
+    ])
 }
 
 /// How a head stands against a commit: `ahead` or `identical` when the head
@@ -1893,6 +1963,43 @@ mod tests {
             ".files",
             &format!("repos/acme/app/compare/{MERGE}...{HEAD}")
         ]));
+    }
+
+    /// One file of a pull request, whatever its name holds: a quote, a
+    /// backslash or jq's own `\(…)` stays a string, and a filter that says
+    /// anything beyond that name is refused.
+    #[test]
+    fn a_pull_request_file_is_read_by_one_filter_that_only_its_name_changes() {
+        for path in ["src/a.rs", "a \"b\" \\(env).rs", "문서/읽기.md"] {
+            let line = pr_file_arguments("acme/app", 12, path).expect("a file");
+            let borrowed: Vec<&str> = line.iter().map(String::as_str).collect();
+            assert!(allowed(&borrowed), "{borrowed:?}");
+            assert_eq!(borrowed[3], "repos/acme/app/pulls/12/files?per_page=100");
+        }
+        let head = pr_head_arguments("acme/app", 12).expect("a pull request");
+        assert!(allowed(
+            &head.iter().map(String::as_str).collect::<Vec<_>>()
+        ));
+        assert!(pr_file_arguments("../app", 12, "a").is_none());
+        assert!(pr_file_arguments("acme/app", 12, "").is_none());
+        let built = pr_file_arguments("acme/app", 12, "a").unwrap();
+        let refused = |filter: &str, endpoint: &str| {
+            assert!(
+                !allowed(&["api", "--jq", filter, endpoint]),
+                "{filter} {endpoint}"
+            );
+        };
+        refused(".", &built[3]);
+        refused(
+            &built[2].replace("==\"a\")", "==\"a\" or env.HOME)"),
+            &built[3],
+        );
+        refused(&format!("{}|env", built[2]), &built[3]);
+        refused(
+            &built[2],
+            "repos/acme/app/pulls/12/files?per_page=100&page=2",
+        );
+        refused(&built[2], "repos/acme/app/pulls/12/reviews?per_page=100");
     }
 
     #[test]

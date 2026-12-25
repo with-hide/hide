@@ -755,6 +755,8 @@ mod oldest_release {
             hide_node_link::gh::pull_digest_arguments(REPOSITORY),
             hide_node_link::gh::checks_verdict_arguments(REPOSITORY, HEAD, ChecksList::CheckRuns),
             hide_node_link::gh::merge_commit_arguments(REPOSITORY, 12),
+            hide_node_link::gh::pr_file_arguments(REPOSITORY, 12, "src/a \"b\".rs"),
+            hide_node_link::gh::pr_head_arguments(REPOSITORY, 12),
             hide_node_link::gh::compare_arguments(REPOSITORY, &"f".repeat(40), HEAD),
             hide_node_link::gh::branch_push_arguments(
                 BranchPushRead::Protection,

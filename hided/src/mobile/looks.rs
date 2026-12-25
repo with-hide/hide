@@ -40,7 +40,10 @@ use axum::extract::ws::Message;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hide_core::workspace_control::ExternalKind;
-use hide_core::{ChangedFileStatus, DisplayKind, LookChange, LookChanges, LookView, LookViews};
+use hide_core::{
+    ChangedFile, ChangedFileFailure, ChangedFileStatus, ChangedLines, DisplayKind, LookChange,
+    LookChanges, LookView, LookViews,
+};
 use hide_node_link::git::DiffNotice;
 use hide_relay_protocol::noise::CHUNK_DATA;
 use serde_json::{Value, json};
@@ -52,6 +55,7 @@ use super::look_budget::LookBudget;
 use super::pace::{self, Pace, Part};
 use super::page_shot;
 use super::projection::{AgentKey, PhoneMissions};
+use super::prs::FileAsk;
 use super::public_page::opens_on_the_internet;
 use crate::server;
 
@@ -657,6 +661,87 @@ pub fn open_code(
     Transfer { task }
 }
 
+/// Starts sending the changed lines of one file of a pull request, asked of
+/// the pull request's host off the core's thread (`Core::prepare_pr_file`),
+/// as [`open_code`] sends a file of a View's change: a `look_head` of mode
+/// `diff` whose `view_id` is the pull request's key, its chunks and a
+/// `look_end`. What the host says of the file (`change`: its status, the path
+/// it was renamed from, whether it is generated) is on the head, and on the
+/// `look_result` of a file with no lines to send: `binary`, or `too_large`
+/// for one whose lines the host left out. `head_moved` is a pull request at
+/// another commit, `not_found` a file it no longer changes, and any other
+/// failed read `unavailable`, its reason in the diagnostic log.
+pub fn open_pr_file(
+    mobile: &Arc<Mobile>,
+    outlet: &Outlet,
+    request_id: &str,
+    ask: FileAsk,
+) -> Transfer {
+    outlet.pace.begin(request_id);
+    let (core, outlet) = (Arc::clone(mobile.core()), outlet.clone());
+    let id = request_id.to_owned();
+    let task = tokio::spawn(async move {
+        let (key, generated) = (ask.key.clone(), ask.generated);
+        let read = tokio::task::spawn_blocking(move || {
+            core.prepare_pr_file(ask.project, ask.number, ask.head, ask.path)
+                .map_err(ChangedFileFailure::Unread)
+                .and_then(hide_core::PreparedPrFile::read)
+        })
+        .await
+        .unwrap_or_else(|error| Err(ChangedFileFailure::Unread(error.to_string())));
+        match pr_file(read, generated, &key) {
+            Ok(read) => send_read(&id, &key, "diff", read, &outlet).await,
+            Err((state, change)) => {
+                let mut frame = result(&id, &key, state);
+                if let Some(change) = change {
+                    frame["change"] = change;
+                }
+                outlet.answer(frame).await;
+            }
+        }
+    });
+    Transfer { task }
+}
+
+/// What a pull request's file read sends: its lines, or the `look_result`
+/// state with what the host said of the file.
+fn pr_file(
+    read: Result<ChangedFile, ChangedFileFailure>,
+    generated: bool,
+    key: &str,
+) -> Result<Read, (&'static str, Option<Value>)> {
+    let file = read.map_err(|failure| {
+        let state = match failure {
+            ChangedFileFailure::HeadMoved => "head_moved",
+            ChangedFileFailure::Gone => "not_found",
+            ChangedFileFailure::Unread(reason) => {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "pr_file.unread",
+                    "pr": key, "reason": reason,
+                }));
+                "unavailable"
+            }
+        };
+        (state, None)
+    })?;
+    let change = json!({
+        "status": file.status, "previous": file.previous,
+        "generated": generated || file.generated,
+    });
+    match file.lines {
+        ChangedLines::Hunks { text, cut } => {
+            let total = text.len() as u64;
+            Ok(Read {
+                cut,
+                change: Some(change),
+                ..Read::file(text.into_bytes(), total)
+            })
+        }
+        ChangedLines::Binary => Err(("binary", Some(change))),
+        ChangedLines::LeftOut => Err(("too_large", Some(change))),
+    }
+}
+
 /// Starts sending the kept picture `still`, as `open` sends a View: the
 /// desktop's reader of the page stills folder (`PageStills::open`) under the
 /// image cap, then a `look_head` of mode `image` whose `view_id` is the
@@ -806,6 +891,7 @@ async fn send(
                         taken_unix_ms: shot.taken_unix_ms,
                         device_id: shot.device_id,
                     }),
+                    change: None,
                 };
                 return chunks(request_id, view, shown, read, outlet).await;
             }
@@ -1020,6 +1106,8 @@ struct Read {
     cut: bool,
     /// What a page's picture carries beside its bytes; absent for a file.
     page: Option<PageFacts>,
+    /// What a pull request's host says of the file beside its lines.
+    change: Option<Value>,
 }
 
 impl Read {
@@ -1029,6 +1117,7 @@ impl Read {
             total,
             cut: false,
             page: None,
+            change: None,
         }
     }
 }
@@ -1421,6 +1510,9 @@ async fn send_read(request_id: &str, id: &str, mode: &str, read: Read, outlet: &
         head["url"] = json!(page.url);
         head["taken_at"] = json!(page.taken_unix_ms);
         head["taken_by"] = json!(page.device_id);
+    }
+    if let Some(change) = read.change {
+        head["change"] = change;
     }
     if !pace.send(request_id, Part::Head, head, frames).await {
         return;
@@ -1983,6 +2075,56 @@ mod tests {
             )
             .await;
         })
+    }
+
+    /// Every way a pull request's file can be answered has its own word, and
+    /// what the host says of the file goes with its lines and without them.
+    #[tokio::test]
+    async fn a_pull_requests_file_is_sent_as_a_changes_lines_or_says_why_there_are_none() {
+        let file = |status, lines| {
+            Ok(ChangedFile {
+                status,
+                previous: (status == ChangedFileStatus::Renamed).then(|| "src/old.rs".to_owned()),
+                generated: false,
+                lines,
+            })
+        };
+        let hunks = ChangedLines::Hunks {
+            text: "@@ -1 +1 @@\n-a\n+b\n".to_owned(),
+            cut: true,
+        };
+        let read = pr_file(file(ChangedFileStatus::Renamed, hunks), true, "w1#1")
+            .unwrap_or_else(|(state, _)| panic!("{state}"));
+        let (frames, mut sent) = mpsc::channel(8);
+        let pace = paced("r-1");
+        send_read("r-1", "w1#1", "diff", read, &unmetered(&frames, &pace)).await;
+        let head = sent_next(&mut sent).await;
+        assert_eq!(
+            (&head["mode"], &head["view_id"], &head["truncated"]),
+            (&json!("diff"), &json!("w1#1"), &json!(true))
+        );
+        assert_eq!(
+            head["change"],
+            json!({"status": "renamed", "previous": "src/old.rs", "generated": true})
+        );
+        let state = |read| pr_file(read, false, "w1#1").err().expect("no lines");
+        let plain =
+            |status: &str| Some(json!({"status": status, "previous": null, "generated": false}));
+        assert_eq!(
+            state(file(ChangedFileStatus::Added, ChangedLines::Binary)),
+            ("binary", plain("added"))
+        );
+        assert_eq!(
+            state(file(ChangedFileStatus::Deleted, ChangedLines::LeftOut)),
+            ("too_large", plain("deleted"))
+        );
+        for (failure, word) in [
+            (ChangedFileFailure::HeadMoved, "head_moved"),
+            (ChangedFileFailure::Gone, "not_found"),
+            (ChangedFileFailure::Unread("offline".into()), "unavailable"),
+        ] {
+            assert_eq!(state(Err(failure)), (word, None));
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -1433,3 +1433,23 @@ fn a_write_answer_that_asks_to_read_again_reads_the_list_and_the_card() {
         "one merge line for the lost answer and one for auto-merge"
     );
 }
+
+/// A changed file is read of a pull request the list holds, from the
+/// repository that pull request names and on the core's own machine.
+#[test]
+fn a_changed_file_is_read_of_a_listed_pull_request_from_its_own_repository() {
+    let runtime = pr_runtime(vec![pull_request(
+        8,
+        "bot/bump",
+        PullRequestBadge::Open,
+        None,
+    )]);
+    let prepared = runtime
+        .prepare_pr_file("w", 8, HEAD, "src/a.rs")
+        .expect("a listed pull request");
+    assert_eq!(prepared.host.key(), "github");
+    assert_eq!(prepared.repository.path, "acme/project");
+    assert_eq!((prepared.number, prepared.head.as_str()), (8, HEAD));
+    assert!(runtime.prepare_pr_file("w", 9, HEAD, "src/a.rs").is_err());
+    assert!(runtime.prepare_pr_file("x", 8, HEAD, "src/a.rs").is_err());
+}

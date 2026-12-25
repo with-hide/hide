@@ -4,7 +4,10 @@
 //! event the desktop's PR card sends (`pr_card_read`, `pr_merge`,
 //! `pr_feedback_read`, `pr_delegate`), built only for a pull request the
 //! phone's own `prs` frame lists, so a phone never names a project, a path or
-//! a repository: it names the list's key.
+//! a repository: it names the list's key, and a changed file by its place in
+//! the card's list. A file's lines (`read_pr_file`) are no core event: they
+//! are read off the core and sent as a View's change is (`looks.rs`), so the
+//! `prs` frame every phone gets never carries them.
 //!
 //! Which reason keeps Merge off, and what a hand-over's prompt says, are the
 //! web's own rules, run on the phone (`prCardModel.ts`, `prDelegate.ts`).
@@ -116,6 +119,54 @@ pub fn feedback(
         "pr_feedback_read",
         json!({"request_id": request_id, "workspace_id": pr.project, "pr_number": pr.pr.number}),
     )))
+}
+
+/// One changed file a phone asks the lines of, as its card named it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FileAsk {
+    /// The list's key, which names the read's frames.
+    pub key: String,
+    pub project: String,
+    pub number: u32,
+    pub head: String,
+    pub path: String,
+    /// The card counts it among the generated files.
+    pub generated: bool,
+}
+
+/// `read_pr_file`: file `file` of the card's list, by its place in it, for
+/// the head commit the card showed. The error is the `look_result` state to
+/// answer.
+pub fn file(message: &Value, prs: &PhonePrs) -> Result<FileAsk, &'static str> {
+    let pr = listed(message, prs).map_err(|_| "not_found")?;
+    let head = message
+        .get("head")
+        .and_then(Value::as_str)
+        .ok_or("refused")?;
+    let at = message
+        .get("file")
+        .and_then(Value::as_u64)
+        .and_then(|at| usize::try_from(at).ok())
+        .ok_or("refused")?;
+    let card = pr.card.as_ref().ok_or("unavailable")?;
+    let shown = card.head.as_deref().ok_or("unavailable")?;
+    if !shown.eq_ignore_ascii_case(head) {
+        return Err("head_moved");
+    }
+    let file = card
+        .files
+        .as_ref()
+        .ok_or("unavailable")?
+        .get(at)
+        .ok_or("not_found")?;
+    Ok(FileAsk {
+        key: pr.key.clone(),
+        project: pr.project.clone(),
+        number: pr.pr.number,
+        head: shown.to_owned(),
+        path: file.path.clone(),
+        generated: file.generated,
+    })
 }
 
 /// `pr_delegate` with `stay_behind`: the desktop card's hand-over, started
@@ -318,6 +369,41 @@ mod tests {
         assert_eq!(
             feedback["payload"],
             json!({"request_id": "r1", "workspace_id": "w1", "pr_number": 1})
+        );
+    }
+
+    #[test]
+    fn a_file_is_asked_by_its_place_in_the_card_of_the_head_the_phone_saw() {
+        let prs = prs(card(HEAD, false, &["squash"]));
+        let ask = |body: Value| file(&message(body), &prs);
+        assert_eq!(
+            ask(json!({"head": HEAD.to_uppercase(), "file": 0})).unwrap(),
+            FileAsk {
+                key: "w1#1".into(),
+                project: "w1".into(),
+                number: 1,
+                head: HEAD.into(),
+                path: "src/a.rs".into(),
+                generated: false,
+            }
+        );
+        for (body, state) in [
+            (json!({"head": "f".repeat(40), "file": 0}), "head_moved"),
+            (json!({"head": HEAD, "file": 1}), "not_found"),
+            (json!({"head": HEAD, "file": "src/a.rs"}), "refused"),
+            (json!({"file": 0}), "refused"),
+            (
+                json!({"pr": "w1#2", "head": HEAD, "file": 0}),
+                "unavailable",
+            ),
+            (json!({"pr": "w9#1", "head": HEAD, "file": 0}), "not_found"),
+        ] {
+            assert_eq!(ask(body.clone()).unwrap_err(), state, "{body}");
+        }
+        // A merged one's files are read as its card is.
+        assert_eq!(
+            ask(json!({"pr": "w1#3", "head": HEAD, "file": 0})).unwrap_err(),
+            "unavailable"
         );
     }
 
