@@ -35,6 +35,7 @@ it("takes the same words sent twice as two messages, one line each, whichever fr
   const sent = [pressed("다시"), pressed("다시")].map((one) => ({ ...one, state: "taken" as const }));
   const once = reads(sent, [...BEFORE, [3, "you", "다시"]]);
   expect(once.map((one) => one.id)).toEqual([sent[1]!.id]);
+  expect(words(reads([pressed("다시", undefined, { state: "waiting" })], [...BEFORE, [3, "you", "다시"]]))).toEqual(["다시"]);
   // The same page again brings no second line.
   expect(words(reads(once, [...BEFORE, [3, "you", "다시"], [4, "agent", "네"]]))).toEqual(["다시"]);
   expect(reads(once, [...BEFORE, [3, "you", "다시"], [4, "agent", "네"], [5, "you", "다시"]])).toEqual([]);

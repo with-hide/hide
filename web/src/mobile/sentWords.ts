@@ -118,7 +118,8 @@ export function settled(sent: readonly SentMessage[], place: string, { said = []
   const own = sent.filter((one) => one.place === place).map((one) => ({ ...one, after: { ...one.after } }));
   const claimed = new Set<number>();
   own.forEach((message, at) => {
-    if (message.shown) return;
+    // One that never left this phone is no line of the computer's, though another screen said the same.
+    if (message.shown || message.state === "waiting") return;
     const recorded = said.find((one) => later(one, message.after) && says(message, one));
     if (recorded) {
       message.shown = true;
