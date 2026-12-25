@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { followVisualViewport, VIEWPORT_HEIGHT } from "./viewport";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import type { BoxFold } from "../components/desk/thread-asks";
+import { foldOverBox, followVisualViewport, useOverBoxFold, VIEWPORT_HEIGHT } from "./viewport";
 
 // A browser keeps its page as tall when the keyboard shows and shrinks only the visual viewport; the page takes its height.
 // The visual viewport also shrinks and grows while a list scrolls, as the browser folds its toolbar away and brings it back.
@@ -122,5 +125,77 @@ describe("the phone page's height", () => {
     const root = document.createElement("html");
     followVisualViewport(fakeView(null), root)();
     expect(root.style.getPropertyValue(VIEWPORT_HEIGHT)).toBe("");
+  });
+});
+
+// What stands over a conversation's box folds while the box has the keyboard: from the moment the box is entered, so the two move
+// together, until the keyboard goes, however it goes.
+describe("what stands over a conversation's box", () => {
+  async function phone() {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const viewport = fakeViewport(800);
+    const stop = followVisualViewport(fakeView(viewport), document.createElement("html"));
+    const box = document.body.appendChild(document.createElement("footer"));
+    box.setAttribute("data-phone-box", "");
+    const reply = box.appendChild(document.createElement("textarea"));
+    const find = document.body.appendChild(document.createElement("input"));
+    let fold!: BoxFold;
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(function Probe() { fold = useOverBoxFold(); return null; })));
+    return { reply, find, folded: () => fold.folded, open: () => act(async () => fold.onUnfold()), again: () => act(async () => foldOverBox()), show: (height: number) => act(async () => resize(viewport, height)), enter: (field: HTMLElement) => act(async () => field.focus()), leave: (field: HTMLElement) => act(async () => field.blur()), end: async () => { await act(async () => root.unmount()); stop(); } };
+  }
+
+  it("folds as the box is entered, stays so as the keyboard changes height, and opens as the box is left", async () => {
+    const { reply, folded, show, enter, leave, end } = await phone();
+    expect(folded()).toBe(false);
+    await enter(reply);
+    expect(folded()).toBe(true);
+    // The browser's own bar comes back before the keyboard does, then Korean and the taller emoji keyboard.
+    for (const height of [760, 464, 430, 464]) {
+      await show(height);
+      expect(folded()).toBe(true);
+    }
+    await leave(reply);
+    expect(folded()).toBe(false);
+    await end();
+  });
+
+  it("opens as Android's back key takes the keyboard from a box still entered, and folds as a press brings it back", async () => {
+    const { reply, folded, show, enter, end } = await phone();
+    await enter(reply);
+    await show(470);
+    await show(800);
+    expect(folded()).toBe(false);
+    await show(470);
+    expect(folded()).toBe(true);
+    await end();
+  });
+
+  it("opens at a press until the keyboard goes, or the person goes back to the words", async () => {
+    const { reply, folded, open, again, show, enter, leave, end } = await phone();
+    await enter(reply);
+    await show(470);
+    await open();
+    await show(440);
+    expect(folded()).toBe(false);
+    await again();
+    expect(folded()).toBe(true);
+    await open();
+    await leave(reply);
+    await enter(reply);
+    expect(folded()).toBe(true);
+    await end();
+  });
+
+  it("stands as it is under the keyboard of another field, such as the find's", async () => {
+    const { reply, find, folded, show, enter, end } = await phone();
+    await enter(find);
+    await show(470);
+    expect(folded()).toBe(false);
+    await enter(reply);
+    expect(folded()).toBe(true);
+    await enter(find);
+    expect(folded()).toBe(false);
+    await end();
   });
 });

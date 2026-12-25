@@ -429,7 +429,7 @@ it("dictates into an agent's reply and the start sheet after what is written, se
     await act(async () => container.querySelector<HTMLElement>("[data-voice-button]")!.click());
     await act(async () => container.querySelector<HTMLElement>("[data-voice-cancel]")!.click());
     expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value).toBe("Fine. Check the copy too");
-    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
     expect(container.querySelector("[data-phone-reply]")).not.toBeNull();
     expect(container.querySelector("[data-voice-button]")).toBeNull();
   } finally {

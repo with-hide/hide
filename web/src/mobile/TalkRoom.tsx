@@ -19,5 +19,5 @@ export function OverBox({ place, children }: { place?: Ref<HTMLDivElement>; chil
 export function BoxFoot({ className, children, ...data }: { className?: string; children: ReactNode } & Record<`data-${string}`, string>) {
   // A press in the field is the person going back to the words, so what was opened over it gives its room up again.
   const back = (event: MouseEvent) => { if (event.target instanceof Element && event.target.matches("textarea, input")) foldOverBox(); };
-  return <footer onClick={back} className={cn("phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm peer-[:not(:empty)]:border-t-0 peer-[:not(:empty)]:pt-none", className)} {...data}>{children}</footer>;
+  return <footer onClick={back} data-phone-box="" className={cn("phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm peer-[:not(:empty)]:border-t-0 peer-[:not(:empty)]:pt-none", className)} {...data}>{children}</footer>;
 }

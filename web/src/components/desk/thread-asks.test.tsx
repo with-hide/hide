@@ -240,7 +240,7 @@ it("gives a question the phone's whole width under its presses, alone and unfold
   const floors = (id: string) => {
     const row = q(`[data-desk-thread-ask-row="${id}"]`);
     const words = row.querySelector<HTMLElement>("[data-desk-thread-ask-words]")!;
-    return words.parentElement === row && [...row.querySelectorAll("button")].every((press) => !!(press.compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING));
+    return [...row.querySelectorAll("button")].every((press) => !!(press.compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING));
   };
   await draw([ASK]);
   expect([floors(ASK.id), q("[data-desk-thread-ask-words]").className.includes("line-clamp-3")]).toEqual([true, true]);
@@ -259,4 +259,54 @@ it("gives a question the phone's whole width under its presses, alone and unfold
 
   await draw([next], true);
   expect(floors(next.id)).toBe(false);
+});
+
+// The tray while the phone's keyboard is up (mission-186 D2): one line of it stays, the question's words and `답하기` or, with nothing
+// asked, the first of what there is, and a press on that line opens the tray and takes the cursor from no field.
+it("is one line while it is folded on the phone, whatever it holds, and a press on that opens it", async () => {
+  const [onUnfold, onGo, onAnswer, opened] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+  const { element, root } = host();
+  const fold = (folded: boolean) => ({ folded, onUnfold });
+  const later: AskLine = { id: "missed-2-0", text: "다음 버전으로 넘겨도 될까요?", at_unix_ms: 2_000 };
+  const draw = (asks: AskLine[], outputs: DeskOutput[], running: TrayRunning | null, folded = true) => act(async () => root.render(<TooltipProvider><ThreadAsks tucked={false} fold={fold(folded)} asks={asks} onGo={onGo} onAnswer={onAnswer} views={outputTrayViews(outputs, (one) => opened(one.id))} running={running} /></TooltipProvider>));
+  /** The words a person reads: what is folded away is out of reach. */
+  const reads = () => {
+    const shown = element.cloneNode(true) as HTMLElement;
+    for (const away of shown.querySelectorAll("[inert]")) away.remove();
+    return shown.textContent;
+  };
+  const press = (place: string) => act(async () => [...element.querySelectorAll<HTMLElement>(place)].find((one) => !one.closest("[inert]"))!.click());
+  const views = [output("a", false), output("b", false)];
+
+  await draw([ASK], views, RUNNING);
+  expect(reads()).toBe(`${ASK.text}Reply`);
+  await press("[data-desk-thread-ask-answer]");
+  expect([onAnswer.mock.calls.length, onUnfold.mock.calls.length]).toEqual([1, 0]);
+  await press("[data-tray-unfold]");
+  expect([onUnfold.mock.calls.length, onGo.mock.calls.length]).toEqual([1, 0]);
+  await draw([ASK], views, RUNNING, false);
+  for (const said of [ASK.text, "To look at 2", "Running"]) expect(reads()).toContain(said);
+
+  // Several: the first of them and how many more, and the press opens their list with the tray.
+  await draw([ASK, later], views, RUNNING);
+  expect(reads()).toBe(`${ASK.text}+1 moreReply`);
+  await press("[data-tray-unfold]");
+  await draw([ASK, later], views, RUNNING, false);
+  expect(reads()).toContain(later.text);
+
+  // Nothing asked: the Views, then what runs; a line that is all there is acts as it does unfolded.
+  await draw([], views, RUNNING);
+  expect(reads()).toBe("To look at 2·a.md +1 more");
+  await draw([], [output("a", false)], RUNNING);
+  onUnfold.mockClear();
+  await press("[data-tray-views-head]");
+  expect([onUnfold.mock.calls.length, opened.mock.calls.length]).toEqual([1, 0]);
+  await draw([], [output("a", false)], null);
+  await press("[data-tray-views-head]");
+  expect([onUnfold.mock.calls.length, opened.mock.calls]).toEqual([1, [["a"]]]);
+
+  // A press leaves the cursor in the field under it, so the keyboard stays until what was pressed has opened.
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  element.querySelector("[data-tray-views-head]")!.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
 });

@@ -4,7 +4,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
 import type { PhoneAgent, PhoneThreadUpdate, ServerFrame } from "./protocol";
 
 vi.hoisted(() => {
@@ -79,8 +79,9 @@ async function finding() {
   const page = await openDetail({ find: true });
   const q = (selector: string) => page.container.querySelector<HTMLElement>(selector);
   const click = (selector: string) => act(async () => q(selector)!.click());
+  const openFind = async () => { const sheet = await openHead(page.container); await act(async () => sheet.querySelector<HTMLElement>("[data-phone-find-open]")!.click()); };
   await page.serve(read(LIVE));
-  await click("[data-phone-find-open]");
+  await openFind();
   const search = async (words: string) => {
     await act(async () => {
       const field = q("[data-phone-find-term]") as HTMLInputElement;
@@ -93,17 +94,18 @@ async function finding() {
   const asked = () => page.of("find").map((ask) => Object.fromEntries(Object.entries(ask).filter(([key]) => key !== "type")));
   /** The count, and the message lit with the words in it. */
   const shown = () => [q("[data-phone-find-count]")?.textContent ?? null, q("[data-desk-thread-found]")?.textContent ?? q("[data-markdown-lit]")?.closest("[data-desk-thread-message]")?.textContent ?? null];
-  return { ...page, q, click, search, found, asked, shown };
+  return { ...page, q, click, openFind, search, found, asked, shown };
 }
 
 it("offers no find on a computer that has none, nor over the terminal", async () => {
   const older = await openDetail({});
   await older.serve(read(LIVE));
-  expect(older.container.querySelector("[data-phone-find-open]")).toBeNull();
+  expect((await openHead(older.container)).querySelector("[data-phone-find-open]")).toBeNull();
   await older.unmount();
-  const { q, connection, unmount } = await finding();
+  const { container, q, connection, unmount } = await finding();
   await act(async () => connection.setTab("terminal"));
-  expect([q("[data-phone-find-open]"), q("[data-phone-find]")]).toEqual([null, null]);
+  expect(q("[data-phone-find]")).toBeNull();
+  expect((await openHead(container)).querySelector("[data-phone-find-open]")).toBeNull();
   await unmount();
 });
 
@@ -148,14 +150,14 @@ it("searches a term again that found nothing or whose record changed, and says w
 });
 
 it("keeps the tray over the reply while the find has the keyboard, so the conversation does not move under it", async () => {
-  const { container, serve, q, click, unmount } = await finding();
+  const { container, serve, q, click, openFind, unmount } = await finding();
   try {
     document.body.append(container);
     const tray = () => q("[data-phone-over-box] [data-desk-thread-asks]") !== null;
     await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...listed, open_asks: [{ id: "q1", text: "Run the tests again?", at_unix_ms: 1 }] }] }], devices: [], interface_language: "en", color_theme: null });
     await click("[data-phone-find-close]");
     expect(tray()).toBe(true);
-    await click("[data-phone-find-open]");
+    await openFind();
     expect([document.activeElement === q("[data-phone-find-term]"), tray()]).toEqual([true, true]);
   } finally {
     await unmount();

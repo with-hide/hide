@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { DrawnSleep } from "../sleep";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -131,11 +131,15 @@ it("offers the Views a sleeping agent left open beside its sleep state, and no c
   try {
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: [{ id: "v1", kind: "html", name: "notes.html", unseen: true, at: Date.now() - 60_000 }], omitted: 0 });
     // The sleep stands in the terminal's place; 볼 것 is the one other place, since the shell's conversation is not the agent's.
-    expect([...container.querySelectorAll("[data-phone-view]")].map((tab) => tab.getAttribute("data-phone-view"))).toEqual(["terminal", "looks"]);
+    expect(container.querySelector("[data-phone-view]")).toBeNull();
     expect(container.querySelector('[data-phone-sleep="sleeping"]')).not.toBeNull();
-    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="looks"]')!.click());
+    expect(container.querySelector("[data-phone-head-unseen]")!.textContent).toBe("1");
+    const sheet = await openHead(container);
+    await act(async () => sheet.querySelector<HTMLElement>('[data-phone-view="looks"]')!.click());
     expect(container.querySelector('[data-phone-look="v1"]')).not.toBeNull();
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
+    // Its way back is to where it sleeps.
+    expect([...container.querySelectorAll("[data-phone-view]")].map((press) => press.getAttribute("data-phone-view"))).toEqual(["terminal"]);
     // 볼 것 has no quick keys for any agent; the reply stays off, as nothing reaches the shell under a sleeping agent.
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(true);
   } finally {
@@ -164,7 +168,7 @@ it("keeps the reply bar for an agent that is awake, and names a refusal that sti
   try {
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(false);
-    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
     const keys = [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key]")];
     expect(keys.some((key) => key.disabled)).toBe(false);
 

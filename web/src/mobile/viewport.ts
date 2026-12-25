@@ -52,6 +52,9 @@ export function useOverBoxFold(): BoxFold {
   return useMemo(() => ({ folded, onUnfold: unfold }), [folded]);
 }
 
+/** Whether the field that has the keyboard is a conversation's box (`BoxFoot`); the find's, over the conversation, moves nothing under it. */
+const inBox = (field: EventTarget | null): boolean => field instanceof Element && field.matches(WRITING) && field.closest("[data-phone-box]") !== null;
+
 type View = Pick<Window, "visualViewport" | "scrollTo" | "addEventListener" | "removeEventListener">;
 
 /** Follows the visual viewport's height until the returned stop is called; nothing where the browser has none. */
@@ -62,21 +65,24 @@ export function followVisualViewport(view: View = window, root: HTMLElement = do
   const holdTop = () => {
     if (writing(root.ownerDocument)) view.scrollTo(0, 0);
   };
-  // The screen with no keyboard over it, and whether the keyboard took its part of it since the field was entered. A field is under the
+  // The screen with no keyboard over it, and whether the keyboard took its part of it since the box was entered. The box is under the
   // keyboard from the moment it is entered, so what gives it room moves with it; Android's back key takes the keyboard away and leaves
   // the field entered, so once it has come only the height says that it went.
   const rest = { width: viewport.width, height: viewport.height };
   let came = false;
+  const covered = () => viewport.height < rest.height * (1 - KEYBOARD_SHARE);
   const measure = () => {
     if (!writing(root.ownerDocument)) {
       rest.width = viewport.width;
       rest.height = viewport.height;
+    }
+    if (!inBox(root.ownerDocument.activeElement)) {
       came = false;
       return setKeyboard({ up: false, opened: false });
     }
     // Turned on its side meanwhile, the screen's own height is not known until the field is left.
     if (viewport.width !== rest.width) rest.height = Infinity;
-    if (viewport.height < rest.height * (1 - KEYBOARD_SHARE)) {
+    if (covered()) {
       came = true;
       if (!keyboard.up) setKeyboard({ up: true, opened: false });
     } else if (came) {
@@ -85,11 +91,13 @@ export function followVisualViewport(view: View = window, root: HTMLElement = do
     }
   };
   const enter = () => {
-    if (writing(root.ownerDocument) && !keyboard.up) setKeyboard({ up: true, opened: false });
+    if (!inBox(root.ownerDocument.activeElement)) return;
+    came = covered();
+    if (!keyboard.up) setKeyboard({ up: true, opened: false });
   };
   const leave = (event: FocusEvent) => {
-    // On to another field, the keyboard stays.
-    if (event.relatedTarget instanceof Element && event.relatedTarget.matches(WRITING)) return;
+    // On to another field of the box, the keyboard stays.
+    if (inBox(event.relatedTarget)) return;
     came = false;
     setKeyboard({ up: false, opened: false });
   };
@@ -99,15 +107,15 @@ export function followVisualViewport(view: View = window, root: HTMLElement = do
     measure();
   };
   follow();
-  root.addEventListener("focusin", enter);
-  root.addEventListener("focusout", leave);
+  root.ownerDocument.addEventListener("focusin", enter);
+  root.ownerDocument.addEventListener("focusout", leave);
   viewport.addEventListener("resize", follow);
   // Safari pans the visual viewport without scrolling the page, and Chrome scrolls the page: each says so on its own target.
   viewport.addEventListener("scroll", holdTop);
   view.addEventListener("scroll", holdTop);
   return () => {
-    root.removeEventListener("focusin", enter);
-    root.removeEventListener("focusout", leave);
+    root.ownerDocument.removeEventListener("focusin", enter);
+    root.ownerDocument.removeEventListener("focusout", leave);
     setKeyboard({ up: false, opened: false });
     viewport.removeEventListener("resize", follow);
     viewport.removeEventListener("scroll", holdTop);

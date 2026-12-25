@@ -242,18 +242,18 @@ it("opens a kept row on the look it will have, and the answer fills it in withou
   const press = (row: string) => act(async () => (q(`[data-phone-agent="${row}"]`) as HTMLElement).click());
   // A connected device's agent has its terminal alone, now and once the computer answers.
   await press("mini|remote:mini:pane:w1:p1");
-  expect([q("[data-phone-views]"), q("[data-phone-scrollback]") !== null]).toEqual([null, true]);
+  expect([q("[data-phone-view]"), q("[data-phone-scrollback]") !== null]).toEqual([null, true]);
   await act(async () => (q('[data-phone-back="true"]') as HTMLElement).click());
   await press("local|w1:p1");
-  const looks = () => ({ tab: q('[data-phone-view="conversation"]')?.getAttribute("data-state"), terminal: q("[data-phone-scrollback]") !== null, reading: q("[data-desk-thread-reading]") !== null });
-  expect(looks()).toEqual({ tab: "active", terminal: false, reading: true });
+  const looks = () => ({ other: q("[data-phone-view]")?.getAttribute("data-phone-view"), terminal: q("[data-phone-scrollback]") !== null, reading: q("[data-desk-thread-reading]") !== null });
+  expect(looks()).toEqual({ other: "terminal", terminal: false, reading: true });
   const field = q("[data-phone-reply]");
   expect(field!.tagName, "the field of several lines from the start").toBe("TEXTAREA");
   await again.greet();
   await again.serve(agents(agent("결제 수정")), NOTICES);
-  expect(looks(), "its list came, its conversation not yet").toEqual({ tab: "active", terminal: false, reading: true });
+  expect(looks(), "its list came, its conversation not yet").toEqual({ other: "terminal", terminal: false, reading: true });
   await again.serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "다 고쳤어요", truncated: false, at_ms: 1 }], before: null });
-  expect(looks()).toEqual({ tab: "active", terminal: false, reading: false });
+  expect(looks()).toEqual({ other: "terminal", terminal: false, reading: false });
   expect(q('[data-phone-conversation="1"]'), "the one message it sent").not.toBeNull();
   expect(q("[data-phone-reply]")).toBe(field);
 });

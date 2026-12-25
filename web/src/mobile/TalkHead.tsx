@@ -57,13 +57,17 @@ export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, 
   };
   const line = state || unseen > 0 || sheet ? (
     <>
-      {state ? <span className={state.mark ? STATE_TONE[state.mark] : undefined} data-phone-status={state.word}>{state.word}</span> : null}
-      {state && state.since !== null ? <><span aria-hidden="true">·</span><Elapsed since={state.since} className="shrink-0" /></> : null}
+      {state ? (
+        <span className="flex flex-wrap items-center gap-x-xs" data-phone-status={state.word}>
+          <span className={state.mark ? STATE_TONE[state.mark] : undefined}>{state.word}</span>
+          {state.since === null ? null : <><span aria-hidden="true">·</span><Elapsed since={state.since} /></>}
+        </span>
+      ) : null}
       {unseen > 0 ? <span className="flex shrink-0 items-center gap-xs pl-xs text-foreground" data-phone-head-unseen={unseen}><StatusMark mark="look" />{unseen}</span> : null}
       {sheet ? <ChevronDownIcon aria-hidden="true" className="size-(--size-icon) shrink-0" /> : null}
     </>
   ) : null;
-  const label = [sheet?.title, state?.word, unseen > 0 ? t("desk.views.toLook", { count: unseen }) : null].filter(Boolean).join(", ");
+  const label = [sheet?.title, state?.word, unseen > 0 ? t("mobile.about.unseen", { count: unseen }) : null].filter(Boolean).join(", ");
   return (
     <>
       <PageHead back={back} lead={lead} title={title} line={line} action={action} press={sheet ? { label, open, onPress: () => setOpen(true) } : undefined}>{children}</PageHead>
@@ -74,7 +78,7 @@ export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, 
             <SheetPages<"page">
               words={(turn) => (
                 <>
-                  <SheetHeader><SheetTitle className="break-keep wrap-anywhere">{sheet.title}</SheetTitle></SheetHeader>
+                  <SheetHeader><SheetTitle className="break-keep">{sheet.title}</SheetTitle></SheetHeader>
                   {sheet.rows(go, () => turn("page"))}
                 </>
               )}
@@ -97,7 +101,7 @@ export function HeadRow({ label, value, name, onPress, ...data }: { label: React
   const look = "-mx-xl flex min-h-(--size-touch-target) w-auto items-center justify-between gap-md px-xl py-lg text-title";
   const words = (
     <>
-      <span className="min-w-0 break-keep wrap-anywhere text-foreground">{label}</span>
+      <span className="min-w-0 break-keep text-foreground">{label}</span>
       {value === undefined || value === null ? null : <span className="flex max-w-1/2 shrink-0 items-center gap-xs text-right wrap-anywhere text-muted-foreground">{value}</span>}
     </>
   );
@@ -109,8 +113,8 @@ const rowIcon = (Icon: LucideIcon) => <Icon aria-hidden="true" className="size-(
 /** The Views it opened, with the mark of one not looked at yet. */
 export function OpenedRow({ count, unseen, onPress, ...data }: { count: number; unseen: number; onPress: () => void } & Record<`data-${string}`, string | number | undefined>) {
   const { t } = useInterfaceTranslation();
-  const label = t("mobile.about.opened");
-  return <HeadRow label={label} value={<>{unseen > 0 ? <StatusMark mark="look" /> : null}{count}</>} name={[label, count, unseen > 0 ? t("desk.views.toLook", { count: unseen }) : null].filter((part) => part !== null).join(", ")} onPress={onPress} {...data} />;
+  const label = t("mobile.tab.looks");
+  return <HeadRow label={label} value={<>{unseen > 0 ? <StatusMark mark="look" /> : null}{count}</>} name={[label, count, unseen > 0 ? t("mobile.about.unseen", { count: unseen }) : null].filter((part) => part !== null).join(", ")} onPress={onPress} {...data} />;
 }
 
 /** A mission it conducts or works a step of (`step`, that step's name), as its chip says it: `!` for the operator's turn and the steps done. */
