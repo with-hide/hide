@@ -3,9 +3,11 @@
 // every way the link can be cut.
 import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import fs from "node:fs";
+import path from "node:path";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { startLoopbackRelay } from "./loopback-relay";
+import { claudeProjects } from "./pane-fixture";
 import { pairPhone, phoneRow } from "./phone-pair";
 import { atRest, keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
@@ -26,7 +28,7 @@ const online = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Ev
 const open = async (page: Page) => { await page.locator(ROW).tap(); await atRest(page); };
 
 test("words said with no link stand through the app closed and opened, go once in their order, and ask once the agent moved on", async ({ page, relay }) => {
-  Object.assign(relay.state, { answer: true, session: "one", changedAt: 1_000, inputs: "run-1", spoken: [{ id: 1, who: "agent", text: "고친 방법이 두 가지예요. 간단한 쪽으로 할까요?", truncated: false, at_ms: 1_000 }] });
+  Object.assign(relay.state, { answer: true, session: "one", inputs: "run-1", spoken: [{ id: 1, who: "agent", text: "고친 방법이 두 가지예요. 간단한 쪽으로 할까요?", truncated: false, at_ms: 1_000 }] });
   await pairRelay(page, relay);
   await open(page);
   await expect(page.getByText("간단한 쪽으로 할까요?")).toBeVisible();
@@ -64,7 +66,7 @@ test("words said with no link stand through the app closed and opened, go once i
   relay.disconnect();
   await expect(page.locator("[data-phone-detail] [data-phone-link-dot]")).toBeVisible();
   await say(page, "그걸로 해 주세요");
-  relay.state.changedAt = 2_000;
+  relay.state.stand = "two";
   relay.state.offline = false;
   await online(page);
   const asks = said(page, "그걸로 해 주세요").locator("[data-sent-asks]");
@@ -79,9 +81,9 @@ test("words said with no link stand through the app closed and opened, go once i
 /** What the pane's agent was given to read, each of `words` as often as it was typed. */
 const typed = (log: string, words: readonly string[]) => { const given = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : ""; return words.map((one) => given.split(one).length - 1); };
 
-// What the rule rests on is the computer's: that an agent nobody spoke to stands where it stood after Hide restarted, and that Hide
-// then no longer knows the request it had typed.
-test("a real computer whose Hide restarted meanwhile types words said with no link once, and one it may have typed before is asked about", async ({ browser }: { browser: Browser }) => {
+// What the rule rests on is the computer's: that an agent nobody spoke to stands where it stood after Hide restarted, that Hide then no
+// longer knows the request it had typed, and that an agent that says more moves its conversation though its state is the same.
+test("a real computer whose Hide restarted meanwhile types words said with no link once, and one it may have typed before, or that the agent spoke after, is asked about", async ({ browser }: { browser: Browser }) => {
   test.setTimeout(150_000); // wait-ok: the stand-ins, two starts of the daemon and a paired phone precede the checks.
   const fixture = await startFixture();
   const relay = await startLoopbackRelay();
@@ -120,6 +122,18 @@ test("a real computer whose Hide restarted meanwhile types words said with no li
     await online(phone);
     await expect(said(phone, "third words").locator('[data-sent-asks="unsure"]')).toBeVisible();
     expect(typed(fixture.inputLogs[0], ["third words"])).toEqual([1]);
+
+    // The agent goes on while the phone is away, in the state it was in.
+    back = relay.cutPhones();
+    await expect(away).toBeVisible();
+    await say(phone, "fourth words");
+    const more = { sessionId: "fixture-one", timestamp: new Date().toISOString(), type: "assistant", message: { role: "assistant", id: "msg_more", content: [{ type: "text", text: "Shall I delete the database?" }] } };
+    fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", "fixture-one.jsonl"), `${JSON.stringify(more)}\n`);
+    back();
+    await online(phone);
+    await expect(said(phone, "fourth words").locator('[data-sent-asks="true"]')).toBeVisible();
+    await expect(phone.getByText("Shall I delete the database?")).toBeVisible();
+    expect(typed(fixture.inputLogs[0], ["fourth words"])).toEqual([0]);
   } finally {
     await context?.close();
     daemon?.stop();

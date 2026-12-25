@@ -188,8 +188,8 @@ export async function startPhoneRelay(port = 0) {
     threadMessages: 0,
     /** Which conversation the listed agent's pane runs, as its row and its page name it; null from a computer before it. */
     session: null as string | null,
-    /** When the listed agent last changed, and the name the hello gives the computer's memory of requests; none from a computer before it. */
-    changedAt: null as number | null, inputs: "",
+    /** The name the hello gives the computer's memory of requests, none from a computer before it, and with it where the agent's conversation stands and what it asks. */
+    inputs: "", stand: "one", asks: "",
     /** How long the link takes one way, in milliseconds, for every message in its order. */
     linkMs: 0,
     /** What the computer does with a reply to the agent, in place of taking it at once: its answer and what it shows of the words. */
@@ -227,7 +227,7 @@ export async function startPhoneRelay(port = 0) {
     ...Array.from({ length: state.workers }, (_, at) => worker(at)).filter((_, at) => at !== state.askingWorker),
   ];
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
-    { group: "needs_you", count: state.askingWorker === null ? 1 : 2, rows: [...(state.askingWorker === null ? [] : [{ ...worker(state.askingWorker), group: "needs_you" as const, mark: "turn" as const, demand: "question" as const, status_code: "question" as const }]), { kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.session ? { session: state.session } : {}), ...(state.changedAt === null ? {} : { changed_at_unix_ms: state.changedAt }), ...(state.tray ? TRAY_AGENT : {}), ...(state.signIn ? { human_turn: { id: `${state.pane}.1`, kind: "auth" as const, place: SIGN_IN_AT, pane_id: state.pane, title: agent.title, since_unix_ms: 1, own: true } } : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
+    { group: "needs_you", count: state.askingWorker === null ? 1 : 2, rows: [...(state.askingWorker === null ? [] : [{ ...worker(state.askingWorker), group: "needs_you" as const, mark: "turn" as const, demand: "question" as const, status_code: "question" as const }]), { kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.session ? { session: state.session } : {}), ...(state.tray ? TRAY_AGENT : {}), ...(state.signIn ? { human_turn: { id: `${state.pane}.1`, kind: "auth" as const, place: SIGN_IN_AT, pane_id: state.pane, title: agent.title, since_unix_ms: 1, own: true } } : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
     state.workers > 0 || state.started !== null
       ? { group: "working", count: workers().length, rows: workers() }
       : state.working
@@ -307,7 +307,8 @@ export async function startPhoneRelay(port = 0) {
       await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: state.spoken ?? [
         { id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 },
         ...(state.said === null ? [] : [{ id: 2, who: "you" as const, text: state.said, truncated: false, at_ms: Date.now() - 60_000 }]),
-      ], before: null });
+      ], before: null, ...(state.inputs ? { stand: state.stand } : {}) });
+      if (state.inputs) await send(id, { type: "ask", device_id: agent.device_id, pane_id: agent.pane_id, ask: null, asks: state.asks });
       await send(id, { type: "rows", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", text: state.rows, lines: 1, more: false });
       // An HTML file the agent opened, sent as hided sends it: one document with its files folded in.
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
@@ -370,7 +371,7 @@ export async function startPhoneRelay(port = 0) {
     else if (data.type === "input") {
       // A request it knows is answered from what became of it, and a question about one it does not types nothing, as hided's.
       const known = claimed.has(String(data.request_id));
-      if (known || data.known) { await send(id, { type: "input_result", request_id: String(data.request_id), ok: known, reason: known ? null : "not_known" }); return; }
+      if (known || data.known) { await send(id, { type: "input_result", request_id: String(data.request_id), ok: known, reason: known ? null : "not_known", ...(known ? {} : { stands: data.stand === state.stand && data.asks === state.asks }) }); return; }
       claimed.add(String(data.request_id));
       appliedInputs.push(String(data.text ?? data.key));
       // The device applied the input, but the acknowledgement never reaches the phone.

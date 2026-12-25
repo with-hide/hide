@@ -35,16 +35,19 @@ A bot's conversation and its threads do the same from their box ([Bots](bots.md#
 
 ## Words said with no link
 
-With the link lost the field of a conversation, an agent's or a bot's, stays on and so does its send (mission-186, `web/src/mobile/later.ts`): the words stand as a bubble with their ring, and are kept on the phone with the request they go under, so closing the app loses none ([What the phone keeps](../../adr/0059-mobile-companion/kept-on-the-phone.md#what-the-phone-keeps)).
+With the link lost the field of a conversation, an agent's or a bot's, stays on and so does its send (mission-186, `web/src/mobile/later.ts`): the words stand as a bubble with their ring, and are written to the phone with the request they go under, so they are there when the app is opened again ([What the phone keeps](../../adr/0059-mobile-companion/kept-on-the-phone.md#what-the-phone-keeps)).
+The write takes a moment, so an app killed within milliseconds of the press can still lose that message; a phone that cannot write it gives it back to the field with why.
 A message already on its way when the link goes, and those waiting behind it, stay the same way, each its own.
 They go when the app is open and linked again, in their order, each once; nothing on the screen promises more than that.
 
-They go by themselves only where the conversation stands as it did on the screen they were written under: for an agent the same session, last changed at the same time and asking since the same time, as its row says; for a bot nothing said since, as its thread's row says.
-What stood on the screen counts, not what the list knew: words written under a kept copy are judged by the copy.
-All that waits in one conversation is judged at once, before any of it goes, so the first one's going does not hold back the second; where one may not go, neither do those said after it.
-Words that open a new thread have no question before them and go.
+They go by themselves only where the conversation stands as the screen they were written under drew it: its agent, or its bot, has said nothing more and asks nothing else, and an agent's pane runs the same session.
+That holds while the agent works too: one that went on talking moved the conversation, though its state is the same.
+The operator's own words do not move it, wherever they were said.
+What stood on the screen counts, not what the list knew: the computer names where the conversation stands with the words and the card it sends, and the phone keeps the name that came with what it drew; under a kept copy that no longer draws a question that waited, it keeps none.
+All that waits in one conversation is judged at once, before any of it goes; where one may not go, neither do those said after it.
+Words that open a new thread have no question before them and go, and an answer to another thread's question goes while that question waits.
 
-Else, or where it cannot be told (a computer whose rows name no session, a conversation that had not been read), the bubble loses its ring and carries `보내기` and `되돌리기` (`SentChoiceRow` in `web/src/components/conversation/sending-ring.tsx`): the first sends the words now, off while there is no link, and the second puts them back in the field before what was written since.
+Else, or where it cannot be told (a computer from before it named that, a conversation that had not been read), the bubble loses its ring and carries `보내기` and `되돌리기` (`SentChoiceRow` in `web/src/components/conversation/sending-ring.tsx`): the first sends the words now, off while there is no link, and the second puts them back in the field before what was written since, where they are as any words not sent yet.
 Words said later go at once past one that waits for the person.
 
 A message that was on its way is asked about first: the phone asks the computer whether it has that request (`known`, [Files and input](../../adr/0059-mobile-companion/files-and-input.md)), which types nothing, and only one it never had goes on to be judged.
@@ -52,8 +55,9 @@ Where nobody can say, since Hide restarted on the computer meanwhile, or the com
 A bot's messages carry a key the core keeps with them, so theirs is known after a restart too.
 
 Not kept for later, as before: keys, ■ and replies over the terminal or about a View, a choice, a merge, a start, a bot card's answer, a turn of talk mode, another agent picked to go on, and files.
-Send is off while the field holds a file and the link is lost; a message with a file that was on its way waits on the screen alone, and comes back to the field, with those said after it, once the computer says it never had it.
-What waits belongs to the computer it was said to, is gone after seven days or with the pairing, and comes back to its conversation when that computer is opened again.
+Send is off while the field holds a file and the link is lost.
+A message with a file that was on its way is kept without it: once the computer says it never had the message, it comes back to the field with those said after it, and with its file unless the app was closed meanwhile, which the line under the field then says (`앱이 닫히면서 파일이 없어졌어요. 파일을 다시 붙여 보내세요.`); where nobody can say, such a message has `되돌리기` alone.
+What waits belongs to the computer it was said to and comes back to its conversation when that computer is opened again; it is let go after seven days, with the pairing, or a day after it was said once the computer says its conversation is gone, whose words no longer count among the 32.
 
 ## The quick keys
 
