@@ -181,18 +181,22 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         // The end frame is the screen's; an iPhone app's window is the screen.
         keyboardEnd = note.name == UIResponder.keyboardWillHideNotification ? nil : end
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        let line = Self.webFrame(in: windowBounds, keyboard: keyboardEnd).maxY
-        // The page is drawn a few frames after its web view changes. Going down, a foot that followed the keyboard would leave
-        // the space it gives up empty, so the page is given all of it at once and stands behind the keyboard as that leaves.
-        // One that took no time, such as letters to emoji, is there already.
-        guard duration > 0, line < webView.frame.maxY, let window = view.window else {
-            foot?.layer.removeAllAnimations()
-            return placeWebView()
+        // The notice names the keyboard's own curve, which no public option does.
+        let curve = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
+        let options: UIView.AnimationOptions = [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]
+        let target = Self.webFrame(in: windowBounds, keyboard: keyboardEnd)
+        // As the keyboard leaves, the page is given all the room at once: drawn a few frames after its web view, it stands
+        // behind the keyboard until that has passed. One that took no time, such as letters to emoji, is there already.
+        guard duration > 0, target.maxY < webView.frame.maxY, let window = view.window else {
+            endRise()
+            return UIView.animate(withDuration: duration, delay: 0, options: options) { webView.frame = target }
         }
         // iOS tells of one move in more than one notice.
-        guard line != foot?.frame.minY else { return placeWebView() }
+        guard target.maxY != foot?.frame.minY else { return placeWebView() }
         let mark = foot ?? UIView()
         if foot == nil {
+            // It may come again before it is gone.
+            webView.layer.removeAllAnimations()
             mark.isHidden = true
             UIView.performWithoutAnimation {
                 window.addSubview(mark)
@@ -203,10 +207,8 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
             link.add(to: .main, forMode: .common)
             following = link
         }
-        // The notice names the keyboard's own curve, which no public option does, so the page's foot rises as it does.
-        let curve = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
-        UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
-            mark.frame.origin.y = line
+        UIView.animate(withDuration: duration, delay: 0, options: options) {
+            mark.frame.origin.y = target.maxY
         }
         placeWebView()
     }
@@ -220,14 +222,18 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
                 // Not drawn yet, it is where the web view's foot was.
                 frame.size.height = (foot.layer.presentation()?.frame.minY.rounded() ?? webView.frame.maxY) - frame.minY
             } else {
-                following?.invalidate()
-                following = nil
-                foot.removeFromSuperview()
-                self.foot = nil
+                endRise()
             }
         }
         // A notice comes inside the keyboard's own animation, which would take this move with it.
         UIView.performWithoutAnimation { webView.frame = frame }
+    }
+
+    private func endRise() {
+        following?.invalidate()
+        following = nil
+        foot?.removeFromSuperview()
+        foot = nil
     }
 
     open override func viewDidLayoutSubviews() {

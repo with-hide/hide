@@ -154,10 +154,9 @@ final class ShellViewControllerTests: XCTestCase {
         XCTAssertEqual(shell.view.frame, CGRect(x: 0, y: 0, width: 320, height: 480))
     }
 
-    /// The web view's foot rises with the keyboard, takes all the room at once as the keyboard leaves, since the page is drawn
-    /// later than its view and would leave a band empty over it, and its page is never scrolled for it. Set the frame inside the
-    /// keyboard's animation, whatever its curve, and it is short at once while the page is still tall: WebKit scrolls the
-    /// page to its field, and the head drops and slides back. This then fails on the first height.
+    /// The web view's foot rises with the keyboard and takes all the room at once as the keyboard leaves. Set the frame inside
+    /// the rising keyboard's animation, whatever its curve, and it is short at once while the page is still tall: WebKit scrolls
+    /// the page to its field, and the head drops and slides back. This then fails on the first height.
     func testTheWebViewRisesWithTheKeyboardAndHasAllTheRoomAsItLeaves() throws {
         let shell = TestShell()
         shell.folder = folder
