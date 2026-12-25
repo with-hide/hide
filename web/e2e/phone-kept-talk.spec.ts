@@ -38,7 +38,7 @@ test("a session opens on its last words over a slow link and with none, and what
 
   // Three messages meanwhile, over a round trip of one second.
   relay.state.threadMessages = 63;
-  relay.state.delay = 500;
+  relay.state.linkMs = 500;
   await opensOn(page, row, "Message 60");
   await expect(page.locator("[data-phone-detail] [data-phone-link-dot]")).toBeVisible();
   // Read up from the end before the answer: the place stays under the finger as the rest joins below.
@@ -58,7 +58,7 @@ test("a session opens on its last words over a slow link and with none, and what
 
   // Seen now, and the computer goes out of reach: it opens again on what was last on screen, with no line.
   await back(page);
-  relay.state.delay = 0;
+  relay.state.linkMs = 0;
   relay.state.offline = true;
   relay.disconnect();
   await opensOn(page, row, "Message 63");
@@ -95,7 +95,7 @@ test("a bot's conversation opens on its last words the same way", async ({ page,
   await back(page);
   await relay.say({ kind: "user", id: 30, text: "내가 데스크톱에서 한 말", at_ms: Date.now(), mentions: [], files: [] });
   await relay.say({ kind: "reply", id: 31, agent: "claude", text: "자리를 비운 사이에 한 답", at_ms: Date.now(), state: "done", sessions: [], missions: [] });
-  relay.state.delay = 500;
+  relay.state.linkMs = 500;
   await opensOn(page, row, "29번째 답이에요");
   await expect(page.getByText("자리를 비운 사이에 한 답")).toBeVisible();
   const [mine, line, answer] = await Promise.all([page.getByText("내가 데스크톱에서 한 말"), page.locator(LINE), page.getByText("자리를 비운 사이에 한 답")].map(async (one) => (await one.boundingBox())!.y));

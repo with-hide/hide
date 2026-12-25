@@ -16,7 +16,7 @@ import { Input } from "./components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Textarea } from "./components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
-import { effortsOf, selectKind } from "./agentPicker";
+import { effortsWithSaved, selectKind } from "./agentPicker";
 import { startItems } from "./agentProfiles";
 import { deskOn } from "./desk";
 import { botsOf } from "./deskBots";
@@ -399,7 +399,7 @@ function AgentFields({ draft, change, actions }: { draft: FormDraft; change: (pa
   const menu = useMemo(() => startItems(rest, localDeviceId(rest), usage), [rest, usage]);
   // An automation runs on this machine in the item it names, so no project's choice stands in for it.
   const catalog = useStartCatalog(draft.agent.kind, { device_id: localDeviceId(rest), id: "" }, draft.agent.profile);
-  const efforts = effortsOf(draft.agent.kind);
+  const efforts = effortsWithSaved(draft.agent, catalog);
   const start = () => useShellStore.getState().rest?.ui_state?.agent_start;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-xs" data-automation-field="agent" data-automation-agent={draft.agent.kind}>

@@ -6,8 +6,9 @@
 // fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
 // computer's copies with it (hided releases a connection's uploads no reply committed), so every file not yet sent is uploaded again
 // under a new stage once the phone is back; the relay's daily limit ends the upload with its own line. A reply owns the files it
-// named when it was sent: only those leave the bar once it lands, and a file picked while it was on its way stays; each photo is
-// kept by its stage as the desktop keeps a file it sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
+// named when it was sent, in a box of the message's own from the press (`sendFiles`) where the message stands in its conversation
+// meanwhile: a file picked while it was on its way is the next one's; each photo is kept by its stage as the desktop keeps a file it
+// sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
 
 import { useMemo } from "react";
 import { keepSent } from "../deskComposer";
@@ -218,7 +219,7 @@ export function dropFilesOf(box: string): void {
   pump();
 }
 
-/** What `from` still holds goes on as `to`'s, its uploads with it: a new thread's box once its first message made the thread. */
+/** What `from` still holds goes on as `to`'s, its uploads with it: a new thread's box once its first message made the thread, and a message's own that was not taken. */
 export function moveFiles(from: string, to: string): void {
   patch({ files: files().map((file) => (file.box === from ? { ...file, box: to } : file)) });
   const notice = usePhone.getState().fileNotices[from];
@@ -358,17 +359,20 @@ export function reuploadFiles(box: string): void {
 }
 
 /**
- * The computer took the files `ids` with the words that named them, a session's reply, a start's or a bot's post: they leave the bar, a file
- * picked since stays, and each photo is kept by its stage with the bytes that went up, as the desktop keeps what it sent
- * (`keepSent`), so the message draws it at once and opens it large.
+ * Keeps each photo of `ids` by its stage with the bytes that went up, as the desktop keeps what it sent (`keepSent`), so the message
+ * draws it at once and opens it large.
  */
-export function filesTaken(ids: readonly string[]): void {
+function keepShown(ids: readonly string[]): void {
   for (const file of files()) {
     const stage = stages.get(file.id);
     const bytes = held.get(file.id);
     if (!ids.includes(file.id) || !stage) continue;
     keepSent(stage, file.name, file.kind === "photo" && bytes ? new Blob([bytes as BlobPart], { type: "image/jpeg" }) : null);
   }
+}
+
+/** The files `ids` leave their box for good: their bytes go, and the line under a box emptied by it. */
+function letGo(ids: readonly string[]): void {
   for (const id of ids) {
     held.delete(id);
     stages.delete(id);
@@ -376,6 +380,27 @@ export function filesTaken(ids: readonly string[]): void {
   const boxes = new Set(files().flatMap((file) => (ids.includes(file.id) ? [file.box] : [])));
   patch({ files: files().filter((file) => !ids.includes(file.id)) });
   for (const box of boxes) if (filesIn(box).length === 0) say(box, null);
+}
+
+/** The computer took the files `ids` with the words that named them, a session's reply, a start's or a bot's post: they leave the bar, and a file picked since stays. */
+export function filesTaken(ids: readonly string[]): void {
+  keepShown(ids);
+  letGo(ids);
+}
+
+/** The files of `box` leave it for `to`, the box of the message they were sent with, which draws them under these names until it is taken (`sentFilesTaken`) or they go back (`moveFiles`). */
+export function sendFiles(box: string, to: string): { name: string; path: string }[] {
+  const sent = filesIn(box);
+  if (sent.length === 0) return [];
+  say(box, null);
+  keepShown(sent.map((file) => file.id));
+  moveFiles(box, to);
+  return sent.map((file) => ({ name: file.name, path: `${stages.get(file.id) ?? ""}-${file.name}` }));
+}
+
+/** The computer took the message whose files `box` held. */
+export function sentFilesTaken(box: string): void {
+  letGo(filesIn(box).map((file) => file.id));
 }
 
 /**

@@ -19,7 +19,7 @@ import { sessionOfAgent } from "./sessionWork";
 import { StatusMark } from "./components/status-mark";
 import { TreeChipFace } from "./components/tree-chip";
 import { asksOperator, bandWord, unfinished, useOpenAsks } from "./paneAsk";
-import { PaneAskRow, type AskRowPlace } from "./PaneAskRow";
+import { PaneAskRow, type AskRowGround } from "./PaneAskRow";
 import { PaneTurnCard, requestWords, type TurnCardTrigger } from "./PaneTurnCard";
 import { planOfPane, planWorkLine } from "./plans";
 import { missionOfPane, missionWorkLine } from "./missions";
@@ -86,12 +86,12 @@ function ForkSourceButton({ paneId, source, actions }: { paneId: string; source:
  * the head (`PaneHeadChildren`) and the pane's own ask rides it as
  * `PaneAskMark`. Neither the terminal viewport nor its PTY grid moves for it.
  */
-export function PaneHeaderBand({ paneId, header, actions, place = CARD_HEAD, flow = false }: {
+export function PaneHeaderBand({ paneId, header, actions, ground = "bg-card", flow = false }: {
   paneId: string;
   header: PaneHeader | undefined;
   actions: Actions;
-  /** The head this row stands under, which an ask reads as one with. */
-  place?: AskRowPlace;
+  /** The ground of the head this row stands under, which an ask reads as one with. */
+  ground?: AskRowGround;
   /** The row takes its own height and the body starts under it (the conversation mode); without it the row overlays the terminal without changing its grid. */
   flow?: boolean;
 }) {
@@ -139,7 +139,7 @@ export function PaneHeaderBand({ paneId, header, actions, place = CARD_HEAD, flo
   const where = { className: cn("z-10 bg-background", flow ? "relative shrink-0" : "absolute inset-x-0 top-0"), "data-pane-turn-row-place": flow ? "flow" : "overlay" };
   if (kept || (band && !unfinished(band))) {
     const chip = thread === null ? null : <PaneThreadChip paneId={paneId} actions={actions} turnRow />;
-    return <div {...where}><PaneAskRow paneId={paneId} header={header} actions={actions} chips={{ thread: chip, tree }} place={place} onKept={setKept} /></div>;
+    return <div {...where}><PaneAskRow paneId={paneId} header={header} actions={actions} chips={{ thread: chip, tree }} ground={ground} onKept={setKept} /></div>;
   }
   const asks = (tail: boolean) => (openAsks.length === 0 ? null
     : <OpenAsksButton paneId={paneId} count={openAsks.length} label={t("openAsks.count", { count: openAsks.length })} actions={actions} tail={tail} />);
@@ -195,9 +195,6 @@ export function PaneHeaderBand({ paneId, header, actions, place = CARD_HEAD, flo
     </div>
   </div>;
 }
-
-/** A head on the card's ground with its grip, for a host that says no other. */
-const CARD_HEAD: AskRowPlace = { ground: "bg-card", grip: true };
 
 /** The turn's words brightened together while the pointer is on the row or its card is open; a word in its own colour keeps it. */
 const TURN_LIT = "peer-hover/turn:text-foreground peer-has-[[data-state=open]]/turn:text-foreground";

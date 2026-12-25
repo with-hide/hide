@@ -531,6 +531,8 @@ const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && 
 export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot, fold = true, unfinished = false }: { working: boolean; /** The last turn had not ended as these words were kept, and nothing says it runs now (the phone's copy): its steps stay unfolded, none of them the running one. */ unfinished?: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean; /** Whether a finished turn folds its steps into one line; Desk folds a reply's across its pieces itself (`deskRows`). */ fold?: boolean }): ConversationRow[] {
   const rows: ConversationRow[] = [];
   let live: ToolLine | null = null;
+  // Words said here since stand under the turn, and end nothing of it.
+  const left = unfinished ? turns.findLastIndex((turn) => turn.user?.sending === undefined) : -1;
   turns.forEach((turn, index) => {
     let first = true;
     const push = (row: { key: string; aliases?: readonly string[] } & RowOf) => {
@@ -620,7 +622,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
     });
     // The turn's steps as its rail draws them: hung runs, the newest step while it works, folded once it rests.
     const own = rows.slice(itemsAt);
-    const kept = !current && unfinished && index === turns.length - 1;
+    const kept = !current && index === left;
     const shaped = fold || current ? shapeSteps(own, { working: current || kept, open, key: turn.key }) : hangRuns(own);
     rows.splice(itemsAt, own.length, ...(kept ? shaped.map((row) => ((row.kind === "run" || row.kind === "progress") && row.now ? { ...row, now: false } : row)) : shaped));
   });

@@ -50,7 +50,7 @@ describe("the agent picker (B27, B28)", () => {
   it("draws the effort menu beside the model for an agent that takes one, and none for one that does not", () => {
     expect(draw("claude", null, false, "high")).toContain('data-agent-effort="high"');
     // An effort the agent does not take is not what a start sends.
-    expect(draw("codex", null, false, "max")).toContain('data-agent-effort=""');
+    expect(draw("codex", null, false, "unlisted")).toContain('data-agent-effort=""');
     expect(draw("grok", null, false, "high")).not.toContain("data-agent-effort");
     expect(draw("terminal", null, true)).not.toContain("data-agent-effort");
   });

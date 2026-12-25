@@ -177,7 +177,9 @@
       "low",
       "medium",
       "high",
-      "xhigh"
+      "xhigh",
+      "max",
+      "ultra"
     ],
     "can_pick_model": true,
     "program": "codex",
@@ -210,7 +212,9 @@
         "low",
         "medium",
         "high",
-        "xhigh"
+        "xhigh",
+        "max",
+        "ultra"
       ],
       "model_resets_effort": true
     },

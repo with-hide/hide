@@ -10,6 +10,7 @@
 // timer per connection, below.
 
 import {
+  agentWorking,
   ASKS,
   MAX_MESSAGES,
   MAX_UPDATES,
@@ -44,7 +45,7 @@ import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startFailure
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, REPLY_DRAFTS, replyTaken, resetForHost, setListScope, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, REPLY_DRAFTS, replyTaken, resetForHost, setListScope, setReplyDraft, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -64,7 +65,9 @@ import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPus
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
-import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
+import { giveBack, openBar } from "./giveBack";
+import { agentPlace, changed, isCommand, newSentId, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import type { Presence } from "./presence";
@@ -144,6 +147,8 @@ type Watch = {
 };
 let watch: Watch | null = null;
 let pingCounter = 0;
+/** When the open computer last said anything, kept past the connection it said it on. */
+let heardAt = 0;
 
 function hidden(): boolean {
   return document.visibilityState === "hidden";
@@ -260,7 +265,7 @@ function wake(): void {
   }
 }
 
-export function send(message: PhoneMessage): boolean {
+export function send(message: PhoneMessage, tap = true): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
   // The computer sends one transfer at a time: a message that ends it puts the picture it cuts off back in line.
   const transfer = transferEnded(message);
@@ -268,7 +273,7 @@ export function send(message: PhoneMessage): boolean {
   try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); }
   catch { if (socket) lose(socket); return false; }
   if (transfer === "freed") pumpStills();
-  if (felt(message)) tapFelt();
+  if (tap && felt(message)) tapFelt();
   return true;
 }
 
@@ -285,7 +290,7 @@ function felt(message: PhoneMessage): boolean {
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
 bindBoxes(keptBy);
-bindTalks(keptBy, threadReads);
+bindTalks(keptBy, threadReads, () => heardAt);
 bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
@@ -350,7 +355,7 @@ function connect(): void {
   };
   const read = (event: MessageEvent) => {
     if (watch) {
-      watch.heardAt = Date.now();
+      heardAt = watch.heardAt = Date.now();
       // A frame from hided after a send means the link carried it.
       watch.reachedAt = watch.sentAt;
     }
@@ -425,7 +430,7 @@ function connect(): void {
       return;
     }
     if (frame.type === "input_result") {
-      onInputResult(frame.request_id, frame.ok, frame.reason);
+      onInputResult(frame.request_id, frame.ok, frame.reason, frame.queued === true);
       return;
     }
     if (frame.type === "queue_result") {
@@ -530,8 +535,10 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   lastNow = null;
   // A choice on its way may have landed: each is answered in the terminal from now on.
   for (const requestId of Object.keys(state.answering)) settleChoice(requestId, false, "uncertain");
-  if (state.pendingInput && state.pendingInput.kind !== "choice") patch({ pendingInput: null, inputError: inputFailure("offline") });
-  else if (state.pendingInput) patch({ pendingInput: null });
+  const places = new Set(state.sent.flatMap((one) => (one.to.kind === "agent" && one.state !== "taken" ? [one.place] : [])));
+  for (const place of places) wordsBack(place, "offline");
+  // A choice and a message say so themselves.
+  if (state.pendingInput) patch({ pendingInput: null, ...(state.pendingInput.kind === "choice" || state.pendingInput.kind === "message" ? {} : { inputError: inputFailure("offline") }) });
   if (state.startSheet.pending) patch({ startSheet: { ...state.startSheet, pending: null, error: startFailure("offline") } });
   if (state.prPending) patch({ prPending: null, prNotice: { key: state.prPending.key, notice: prFailure("offline") } });
   if (state.automationPending) patch({ automationPending: null, automationNotice: { id: state.automationPending.id, notice: automationFailure("offline") } });
@@ -644,6 +651,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
   patch({ pendingOpen: null, backTrail, detail: { ...unreadDetail(key, tab, offList), ...(over ? { over: true as const } : {}) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+  openBar(key);
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view: "conversation", thread: true, background_end: true, turn_end: true });
 }
@@ -680,6 +688,7 @@ export function goBack(): void {
     // What it had read stands while the computer sends it again, as after a lost connection.
     dropTransfer();
     patch({ pendingOpen: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
+    openBar(place.key);
     reopenDetail();
   } else if (left) send({ type: "close" });
 }
@@ -1279,36 +1288,114 @@ function onMissionResult(frame: Extract<ServerFrame, { type: "mission_result" }>
   patch({ missionDrafts: drafts, missionAnswerError: null });
 }
 
-/**
- * Sends a reply with Enter after it, with the files on the bar once the computer has every one of them; its words leave the field only
- * once the computer took them (B26, B27, `replyLanded`).
- */
-export function sendReply(text: string): boolean {
+/** What a press on send in the open detail holds: its files, once the computer has every one, and the id the same reply went under before; null when it cannot go, the reason said. */
+function pressedReply(text: string) {
   const state = usePhone.getState();
   const detail = state.detail;
-  if (!detail || state.pendingInput) return false;
   // The files picked on the reply bar; a bot box's are its own.
-  const attached = replyFiles(REPLY_BAR);
-  if (!attached) return false;
+  const attached = detail && replyFiles(REPLY_BAR);
+  if (!detail || !attached) return null;
   const lines = takesLines(state);
   const problem = replyProblem(text, lines, detail.key, attached.stages.length);
   if (problem) {
     patch({ inputError: inputFailure(problem, lines) });
-    return false;
+    return null;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is still the same reply's.
-  // What is said goes at the session's end, so the conversation goes back there from where a find took it.
-  if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const intent = `${text}\u0000${attached.ids.join(",")}`;
   const tag = keyTag(detail.key);
   const before = sentReplies.get(tag);
   const requestId = before?.intent === intent ? before.requestId : newRequestId();
   sentReplies.delete(tag);
-  sentReplies.set(tag, { intent, files: attached.ids, requestId, key: detail.key, words: state.replyDrafts[tag]?.text ?? text });
+  return { detail, attached, intent, tag, requestId, draft: state.replyDrafts[tag] ?? { text } };
+}
+
+function rememberReply(tag: string, reply: SentReply): void {
+  sentReplies.delete(tag);
+  sentReplies.set(tag, reply);
   if (sentReplies.size > REPLY_DRAFTS) sentReplies.delete(sentReplies.keys().next().value!);
+}
+
+/**
+ * Types a reply over the terminal with Enter after it, with the files on the bar; its words leave the field only once the computer
+ * took them (B26, B27, `replyLanded`), since the terminal draws them itself.
+ */
+export function sendReply(text: string): boolean {
+  if (usePhone.getState().pendingInput) return false;
+  const pressed = pressedReply(text);
+  if (!pressed) return false;
+  const { detail, attached, intent, tag, requestId, draft } = pressed;
+  rememberReply(tag, { intent, files: attached.ids, requestId, key: detail.key, words: draft.text });
   const sent = send(replyMessage(detail.key, text, requestId, attached.stages));
+  if (sent) refusalRead(detail.key);
   patch(sent ? { pendingInput: { requestId, kind: "text" }, inputError: null } : { inputError: inputFailure("offline") });
   return sent;
+}
+
+/**
+ * Says `text` in the open conversation (mission-186): the words and files leave the bar at the press and stand at the conversation's
+ * end, or in the waiting line where the computer will put them, until its own record shows them (`sentWords.ts`). One pressed while
+ * another input is on its way goes once that is answered, in the order pressed (`sendNext`); one not taken comes back (`wordsBack`).
+ */
+export function sendMessage(written: string): boolean {
+  // Blank lines at the end go nowhere: some records keep them and some do not, and what is drawn is what the record will hold.
+  const text = written.trimEnd();
+  const state = usePhone.getState();
+  const place = state.detail && agentPlace(state.detail.key);
+  if (!place || sentFull(state.sent, place)) return false;
+  if (!state.connected) {
+    patch({ inputError: inputFailure("offline") });
+    return false;
+  }
+  const pressed = pressedReply(text);
+  if (!pressed) return false;
+  const { detail, requestId, draft } = pressed;
+  const { key } = detail;
+  // What is said goes at the session's end, so the conversation goes back there from where a find took it.
+  if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
+  const agent = agentOf(state.groups, key, state.folded);
+  // The core's own rule (`Queues::route`): words wait while the agent works or others wait before them. One said a moment ago has it at work.
+  const line = state.queues && ((agent !== null && agentWorking(agent)) || (detail.queue?.state === "waiting" && detail.queue.lines.length > 0) || state.sent.some((one) => one.place === place && !one.shown && !(one.state === "taken" && isCommand(one))));
+  const id = newSentId();
+  const message: SentMessage = { id, place, state: "waiting", line, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: Date.now(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, requestId, draft } };
+  patch({ sent: withSent(usePhone.getState().sent, message), inputError: null });
+  setReplyDraft(key, { text: "", question: undefined, unsent: undefined });
+  sendNext(id);
+  return true;
+}
+
+/** Another input goes to agent `key`: why the words in its field came back is not said on. */
+function refusalRead(key: AgentKey): void {
+  if (usePhone.getState().replyDrafts[keyTag(key)]?.unsent) setReplyDraft(key, { unsent: undefined });
+}
+
+/** Sends the oldest message that waits, once nothing else is on its way: the computer types one input at a time. `pressed` is the one pressed just now, which the phone answers with a tap. */
+function sendNext(pressed: number | null = null): void {
+  const { pendingInput, sent } = usePhone.getState();
+  const next = sent.find((one) => one.to.kind === "agent" && one.state === "waiting");
+  if (pendingInput || sent.some((one) => one.to.kind === "agent" && one.state === "going") || next?.to.kind !== "agent") {
+    if (pressed !== null) tapFelt();
+    return;
+  }
+  const { key, requestId } = next.to;
+  const files = replyFiles(sentBox(next.id));
+  if (files && send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) patch({ pendingInput: { requestId, kind: "message" }, sent: changed(sent, next.id, { state: "going" }) });
+  else {
+    wordsBack(next.place, files ? "offline" : "attachment_lost");
+    sendNext();
+  }
+}
+
+/** Gives the messages of `place` back to their agent's field (`giveBack`). The same words sent again are the same reply (B27), so one that came back alone keeps its request. */
+function wordsBack(place: string, code: string): void {
+  const { files, replyDrafts } = usePhone.getState();
+  const [first, ...rest] = giveBack(place, code);
+  if (first?.to.kind !== "agent") return;
+  const { key, requestId, draft } = first.to;
+  const tag = keyTag(key);
+  if (rest.length > 0 || replyDrafts[tag]?.text || replyDrafts[tag]?.question) return;
+  const ids = files.filter((file) => file.box === sentBox(first.id)).map((file) => file.id);
+  rememberReply(tag, { intent: `${first.text}\u0000${ids.join(",")}`, files: ids, requestId, key, words: draft.text });
 }
 
 /** `×` or `되돌리기` on question `id` agent `key`'s session put to the operator, kept by the computer. */
@@ -1335,6 +1422,7 @@ export function sendKey(key: string): boolean {
 function pressKey(pane: AgentKey, key: string, waiting: readonly string[]): void {
   const requestId = newRequestId();
   const sent = send({ type: "input", request_id: requestId, device_id: pane.device_id, pane_id: pane.pane_id, key });
+  if (sent) refusalRead(pane);
   patch(sent ? { pendingInput: { requestId, kind: "key" }, waitingKeys: waiting, inputError: null } : { pendingInput: null, waitingKeys: [], inputError: inputFailure("offline") });
 }
 
@@ -1371,6 +1459,7 @@ export function sendLeftover(text: string): void {
   if (!detail || state.pendingInput) return;
   const requestId = newRequestId();
   const sent = send({ type: "input", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, leftover: text });
+  if (sent) refusalRead(detail.key);
   patch(sent ? { pendingInput: { requestId, kind: "leftover" }, inputError: null } : { inputError: inputFailure("offline") });
 }
 
@@ -1380,6 +1469,7 @@ export function sendQueue(action: QueueAction, id?: number): void {
   const detail = state.detail;
   if (!detail || !state.queues) return;
   const sent = send({ type: "queue", request_id: newRequestId(), device_id: detail.key.device_id, pane_id: detail.key.pane_id, action, ...(id === undefined ? {} : { id }) });
+  if (sent) refusalRead(detail.key);
   patch({ inputError: sent ? null : inputFailure("offline") });
 }
 
@@ -1405,6 +1495,7 @@ export function sendChoice(choice: string): void {
   }
   const requestId = newRequestId();
   const sent = send(choiceMessage(detail.key, ask, choice, requestId));
+  if (sent) refusalRead(detail.key);
   patch(
     sent
       ? { pendingInput: { requestId, kind: "choice" }, inputError: null, answering: { ...state.answering, [requestId]: identity }, answers: sending }
@@ -1469,13 +1560,26 @@ function replyLanded(requestId: string): void {
   }
 }
 
-function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null): void {
+/** An input was answered: what waited behind it goes, ■ before the words. */
+function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null, queued: boolean): void {
+  settleInput(requestId, ok, reason, queued);
+  sendWaitingStop();
+  sendNext();
+}
+
+function settleInput(requestId: string | undefined, ok: boolean, reason: string | null, queued: boolean): void {
   if (requestId !== undefined && requestId in usePhone.getState().answering) {
     settleChoice(requestId, ok, reason);
-    sendWaitingStop();
     return;
   }
-  const { pendingInput: pending } = usePhone.getState();
+  const { pendingInput: pending, sent } = usePhone.getState();
+  // One a computer answers without its id is the one waited for.
+  const message = sent.find((one) => one.state === "going" && one.to.kind === "agent" && (requestId === undefined ? !pending || pending.kind === "message" : one.to.requestId === requestId));
+  if (message) {
+    if (pending?.kind === "message") patch({ pendingInput: null });
+    settleMessage(message, ok, reason, queued);
+    return;
+  }
   if (ok && requestId !== undefined) replyLanded(requestId);
   // A result for a reply or key no longer waited on (its detail closed) is not this one's.
   if (!pending || pending.kind === "choice" || (requestId !== undefined && pending.requestId !== requestId)) return;
@@ -1487,18 +1591,29 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   }
   // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
   // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
-  const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
+  const strip = reason === "terminal_empty" || (reason === "terminal_holds" && open?.leftover != null);
   // What was sent took its own line away, so one that stands now came after it: keys the pane did not take (`input_lost`), or, for
   // a stop that was taken, what the input before it was refused with.
-  const said = usePhone.getState().inputError;
-  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, takesLines(usePhone.getState())) });
-  if (pending?.kind === "text") {
+  patch({ pendingInput: null, waitingKeys: [], ...(ok || strip ? {} : { inputError: inputFailure(reason, takesLines(usePhone.getState())) }) });
+  if (pending.kind === "text") {
     // The computer no longer holds a file the reply named: every file goes up again, and the reply is sent once they are in.
     if (!ok && reason === "attachment_lost") reuploadFiles(REPLY_BAR);
-    // One a computer answers without its id is the one waited for.
     if (ok) replyLanded(pending.requestId);
   }
-  sendWaitingStop();
+}
+
+/** The computer answered a message: taken, it stays without its ring until the record or the waiting line shows it; else its words come back, with what waited behind them. One shown already was typed, whatever the answer says. */
+function settleMessage(message: SentMessage, ok: boolean, reason: string | null, queued: boolean): void {
+  if (ok || message.shown) {
+    sentFilesTaken(sentBox(message.id));
+    const { sent, detail } = usePhone.getState();
+    const now = taken(sent, message.id, queued);
+    // The record may show it already, which only the answer tells for one pressed before anything of it was read.
+    const read = message.to.kind === "agent" && sameKey(detail?.key ?? null, message.to.key) ? detail?.conversation : null;
+    patch({ sent: read && read !== "none" && message.to.kind === "agent" ? sessionShown(now, message.to.key, read, { anew: false, dropFrom: null }) : now });
+    return;
+  }
+  wordsBack(message.place, reason ?? "unavailable");
 }
 
 function reopenStartSheet(): void {

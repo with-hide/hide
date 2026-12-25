@@ -10,7 +10,8 @@ import { messageUpdates, type AgentGroup, type AgentKey, type Conversation, type
 import type { LimitCell, WindowKind } from "../generated/hided-ws";
 import type { Presence } from "../mobile/presence";
 import { noticeConversation, railConversation } from "./railConversationData";
-import { freshCopy, type Detail, type LookCopy } from "../mobile/store";
+import type { SentMessage } from "../mobile/sentWords";
+import { freshCopy, type Detail, type LookCopy, type PhoneState } from "../mobile/store";
 import { listOrder } from "../mobile/lookPages";
 import { CHANGES } from "../mobile/demoData";
 import { sampleQuote } from "../mobile/samplePdf";
@@ -349,6 +350,18 @@ export function phoneConversationDetail(language: string, rail: boolean | "notic
   }
   if (rail) return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: railConversation(Date.now()) };
   return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
+}
+
+/** Words sent from the phone in `place` that the computer does not show yet, the newest still on its way: at the end of the talk, or in its waiting line (`waits`). */
+export function phoneSent(place: string, language: string, waits: boolean): Pick<PhoneState, "sent"> {
+  const ko = language === "ko";
+  const words = waits ? [ko ? "테스트도 같이 돌려 줘" : "Run the tests too"] : [ko ? "좋아요, 간단한 쪽으로요" : "Good, the simple one", ko ? "끝나면 PR도 올려 줘" : "Open a PR when it is done"];
+  return { sent: words.map((text, at): SentMessage => ({ id: at + 1, place, state: at === words.length - 1 ? "going" : "taken", line: waits, shown: false, text, files: [], at: Date.now(), after: { id: null, line: 0, at: null }, to: { kind: "bot", box: { kind: "reply", thread: 0 }, draft: undefined, agent: null, begins: false, elsewhere: false } })) };
+}
+
+/** `groups` with every agent at work, or at rest. */
+export function atWork(groups: readonly AgentGroup[], working: boolean): AgentGroup[] {
+  return groups.map((group) => ({ ...group, rows: group.rows.map((one) => (one.kind === "agent" ? { ...one, working, status_code: working ? ("working" as const) : ("idle" as const), mark: working ? ("going" as const) : ("quiet" as const), turn: undefined } : one)) }));
 }
 
 /** An agent's terminal asking before a command, over which the phone's keys stand (issue 3978). */

@@ -127,6 +127,19 @@ jobs:
             }
             const search = async (q) => (await github.rest.search.issuesAndPullRequests({ q, per_page: 1 })).data.total_count;
 
+            // Whether a maintainer closed STRIKE_LIMIT of the author's pull requests without merging. The search cannot
+            // ask who closed one and does not say, so each is read; one its author closed is not a strike.
+            async function hasStruckOut(author) {
+              const closed = await github.paginate(github.rest.search.issuesAndPullRequests, { q: `repo:${owner}/${repo} is:pr is:closed is:unmerged author:${author} -label:closed-by-gate`, per_page: 100 });
+              let strikes = 0;
+              for (const { number } of closed) {
+                const { data } = await github.rest.issues.get({ owner, repo, issue_number: number });
+                if (data.closed_by && await isMaintainer(data.closed_by.login)) strikes++;
+                if (strikes >= STRIKE_LIMIT) return true;
+              }
+              return false;
+            }
+
             // The lines the template itself holds, comments removed: a line a body keeps from it is not an answer.
             let skeleton;
             async function templateSkeleton() {
@@ -182,8 +195,7 @@ jobs:
 
               if (action === 'opened' || action === 'reopened') {
                 if (!isApprovedAuthor) {
-                  const strikes = await search(`repo:${owner}/${repo} is:pr is:closed is:unmerged author:${author} -label:closed-by-gate`);
-                  if (strikes >= STRIKE_LIMIT) {
+                  if (await hasStruckOut(author)) {
                     await say(pull.number, MARKERS.closed, [
                       `Hi @${author}, thanks for your interest in hide.`, '',
                       `${STRIKE_LIMIT} of your earlier pull requests were closed by a maintainer without merging, so this one was closed automatically.`,

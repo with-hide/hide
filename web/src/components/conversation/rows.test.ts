@@ -426,6 +426,10 @@ describe("a copy whose last turn had not ended (the phone)", () => {
     expect(shape(rows)).toEqual(["user:하나", "trail", "text:됐어요", "user:둘", "progress:고칠게요", "run:c2", "progress:돌립니다", "run:c3"]);
     expect(rows.some((row) => (row.kind === "run" || row.kind === "progress") && row.now)).toBe(false);
   });
+  it("keeps them so under words said here since, which are on their way", () => {
+    const lines: ThreadLine[] = [...threadLines([say("user_message_chunk", "둘"), say("agent_message_chunk", "고칠게요"), run("c2", "ls"), say("agent_message_chunk", "돌립니다")]), { kind: "user", id: "sent:1", message: null, text: "하나 더", images: [], origin: "operator", peer: null, letterKind: null, summary: null, end: null, atMs: 1, sending: true }];
+    expect(shape(conversationRows(conversationTurns(lines), { working: false, unfinished: true, open: new Set(), handed: false, foot: false }))).toEqual(["user:둘", "progress:고칠게요", "run:c2", "text:돌립니다", "user:하나 더"]);
+  });
 });
 
 describe("the line over the new words (the phone)", () => {

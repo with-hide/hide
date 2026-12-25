@@ -48,6 +48,7 @@ An unavailable or changed source falls back through the existing feature-local r
 
 A conversation opened before, an agent's or a bot's and its threads' alike, comes in with its page on the newest 30 messages the phone last showed of it, over a slow link and with none (mission-186, [What the phone keeps](../../adr/0059-mobile-companion/kept-on-the-phone.md#what-the-phone-keeps)); what the computer then sends is joined to them, and the place being read stays where it is.
 Until the computer has answered, the dot stands beside the title as it does beside the list's ([A lost connection](../devices/phone.md#a-lost-connection)), and nothing of now is drawn from the copy: no question that waited for an answer, no terminal rows, no working line, no call that had not ended and none of what runs in the tray, no message waiting in line; a pull to the top reads no page before.
+Words sent from it stand at its end on their way as anywhere ([Replying and answering](reply.md)), are never part of the copy, and make no line.
 Left while the agent worked, the last turn keeps its words and steps unfolded as they were last seen, none of them marked as running, whether or not it has ended since.
 A pane that runs another session shows none of the one before it, and an agent of a computer from before this is read at each open, as it was.
 

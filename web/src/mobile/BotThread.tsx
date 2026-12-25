@@ -16,7 +16,8 @@ import type { SessionPull } from "../snapshot";
 import { threadTabName } from "../threadTabs";
 import { BotTalk, useBotPage } from "./BotTalk";
 import { deskItemsOf, deskRowOf, firstPostOf, newerRow, startFrom, startOf } from "./botDesk";
-import { openThreadPage, pageItems } from "./botThreads";
+import type { ThreadStart } from "../deskBoxes";
+import { boxKey, openThreadPage, pageItems } from "./botThreads";
 import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
 import { FindButton, useFinding } from "./FindBar";
 import { PageHead } from "./layout";
@@ -72,6 +73,8 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     if (!first && connected) openThreadLooks(thread);
   }, [connected, looksUp, thread, viewsKey]);
   const box = useMemo(() => ({ kind: "reply" as const, thread }), [thread]);
+  // A thread its first message just made stands from the start as its page will: what it started from, over the message.
+  const start = usePhone((s) => s.sent.flatMap((one) => (one.place === boxKey(box) && one.to.kind === "bot" && one.to.start ? [one.to.start] : []))[0]);
   const finds = usePhone((s) => s.finds);
   const [finding, setFinding] = useFinding();
   const back = { label: t("common.back"), onClick: goBack, tag: "thread" };
@@ -103,7 +106,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
             <OriginQuote size="phone" message={startOf(page.page)} opened={origin.opened_by} bot={bot.name} onShow={() => showInTalk(bot.id, origin.conversation, origin.item)} />
             {page.page.head.author?.kind === "bot" && page.page.head.text && !row?.talk ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
           </>
-        ) : null}
+        ) : start && !page?.page ? <StartQuote bot={bot} start={start} /> : null}
         placeholder={talkTo ?? (title ? t("desk.talk.toThreadTitle", { title }) : t("desk.panel.reply"))} label={t("desk.panel.replyLabel", { number: thread })}
       />
     </main>
@@ -124,6 +127,22 @@ function ThreadAutomationBand({ thread }: { thread: number }) {
  */
 export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversation: number; item: number }) {
   const { t } = useInterfaceTranslation();
+  const start = useMemo(() => ({ conversation, item }), [conversation, item]);
+  const box = useMemo(() => ({ kind: "start" as const, bot: bot.id, start }), [bot.id, start]);
+  return (
+    <main className="flex h-full flex-col" data-phone-bot-start={item}>
+      <PageHead back={{ label: t("common.back"), onClick: goBack, tag: "start" }} title={t("desk.talk.new")} />
+      <BotTalk
+        bot={bot} thread={null} row={null} page={null} box={box} scrollKey={`phone:start:${bot.id}:${item}`}
+        empty={<StartQuote bot={bot} start={start} />}
+        placeholder={t("desk.talk.toNew")} label={t("desk.talk.toNew")}
+      />
+    </main>
+  );
+}
+
+/** The message a thread starts from, as the bot's conversation holds it. */
+function StartQuote({ bot, start: { conversation, item } }: { bot: PhoneBot; start: ThreadStart }) {
   const talk = usePhone((s) => (s.botTalk?.thread === conversation ? s.botTalk : null));
   const connected = usePhone((s) => s.connected);
   // The conversation it was opened from holds the message; opened again by the back record, its page is read first.
@@ -134,17 +153,7 @@ export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversat
     if (!talk?.page) return null;
     return startFrom(deskItemsOf(pageItems(talk)).items, firstPostOf(talk.page, talk.olderMore ?? talk.page.more, true), item, bot);
   }, [talk, item, bot]);
-  const box = useMemo(() => ({ kind: "start" as const, bot: bot.id, start: { conversation, item } }), [bot.id, conversation, item]);
-  return (
-    <main className="flex h-full flex-col" data-phone-bot-start={item}>
-      <PageHead back={{ label: t("common.back"), onClick: goBack, tag: "start" }} title={t("desk.talk.new")} />
-      <BotTalk
-        bot={bot} thread={null} row={null} page={null} box={box} scrollKey={`phone:start:${bot.id}:${item}`}
-        empty={<OriginQuote size="phone" message={message} opened={null} bot={bot.name} onShow={() => showInTalk(bot.id, conversation, item)} />}
-        placeholder={t("desk.talk.toNew")} label={t("desk.talk.toNew")}
-      />
-    </main>
-  );
+  return <OriginQuote size="phone" message={message} opened={null} bot={bot.name} onShow={() => showInTalk(bot.id, conversation, item)} />;
 }
 
 /**

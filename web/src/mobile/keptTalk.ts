@@ -21,13 +21,14 @@ type KeptTalk = { session: string; conversation: Conversation; /** The agent wor
 
 let pairing: () => KeptBy | null = () => null;
 let reads: (thread: number) => boolean = () => false;
-/** When the link was last there: what is on screen without one was said by then, and a copy's age counts from it. */
-let linkedAt = 0;
+/** When the computer was last heard: what is on screen was said by then, and a copy's age counts from it, however late a lost link is noticed. */
+let heardAt: () => number = Date.now;
 
-/** The pairing conversations are kept under, and whether a thread's newest page is on its way, set once by the connection; from then on the one on screen is followed. */
-export function bindTalks(by: () => KeptBy | null, threadReads: (thread: number) => boolean): void {
+/** The pairing conversations are kept under, whether a thread's newest page is on its way and when the computer was last heard, set once by the connection; from then on the one on screen is followed. */
+export function bindTalks(by: () => KeptBy | null, threadReads: (thread: number) => boolean, lastHeard: () => number): void {
   pairing = by;
   reads = threadReads;
+  heardAt = lastHeard;
   usePhone.subscribe(follow);
 }
 
@@ -94,13 +95,12 @@ function leaveSight(state: PhoneState): void {
   if (held?.thread === words.page.thread) patch({ [words.slot]: { ...held, seen: lastItem(words.page) } });
 }
 
-const write = (by: KeptBy, talk: LookScope, kept: KeptTalk): void => void keepTalk(by, talk, JSON.stringify({ shape: SHAPE, ...kept }), usePhone.getState().connected ? Date.now() : linkedAt);
+const write = (by: KeptBy, talk: LookScope, kept: KeptTalk): void => void keepTalk(by, talk, JSON.stringify({ shape: SHAPE, ...kept }), heardAt());
 
 /** The page is put away or left with the app: what is on screen now is what was last seen. */
 export const keepTalkInSight = (): void => leaveSight(usePhone.getState());
 
 function follow(state: PhoneState, before: PhoneState): void {
-  if (before.connected && !state.connected) linkedAt = Date.now();
   const [was, now] = [talkOf(before), talkOf(state)];
   // The same agent opened again, by a notice, is a page of its own too.
   const same = sameTalk(was, now) && !(before.detail?.conversation && state.detail?.conversation === null);
