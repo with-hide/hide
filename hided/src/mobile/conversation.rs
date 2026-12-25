@@ -257,6 +257,12 @@ impl Source {
         }
     }
 
+    /// The session whose words are read: the background one while the
+    /// conversation goes on there, else the agent's own.
+    pub fn read_session(&self) -> String {
+        self.continued_in.clone().unwrap_or_else(|| self.session())
+    }
+
     /// The thread of this session, read in `account`.
     pub fn thread_request(&self, account: AccountKey) -> ThreadRequest {
         let (reference_kind, reference_value) = match (&self.continued_in, &self.identity) {
@@ -3902,6 +3908,8 @@ mod tests {
                 ("id", read)
             );
             assert_eq!(source.session(), "own");
+            // A phone's copy is named by the words it holds.
+            assert_eq!(source.read_session(), read);
         }
     }
 
