@@ -449,12 +449,36 @@ describe("a conversation opens on what this phone kept of it", () => {
   const card: PhoneItem = { kind: "ask", id: 4, question: "카드로 물어봐요?", choices: ["네"], session: null, at_ms: at + 4, answer: null, replaced: false };
   const room = (rev: number, items: PhoneItem[]): PhoneThreadPage => ({ row: row(rev), head: { item: 1, text: "", mentions: [], files: [], at_unix_ms: at, is_start: true }, items, more: false, queued: [{ id: 90, text: "기다리는 말" }] }) as PhoneThreadPage;
 
+  /** The computer's answer to the last read of a conversation. */
+  const answer = (page: Awaited<ReturnType<typeof load>>, value: PhoneThreadPage) => {
+    const reads = page.socket.sent.map((text) => JSON.parse(text) as { type: string; request_id: string; call?: { read?: object } }).filter((one) => one.type === "bot_thread" && one.call?.read);
+    return page.serve({ type: "bot_thread_result", request_id: reads.at(-1)!.request_id, ok: true, value });
+  };
+
+  it("does so for a thread a reload opens by its address, and never for a thread that began at another time", async () => {
+    const thread = (began: number): PhoneThreadRow => ({ ...row(1), number: 7, title: "서명 확인", state: "done", mark: "done", at_unix_ms: began });
+    const listed = (began: number) => ({ ...bots(1), rows: [thread(began)] });
+    address.search = `?host=${A}&bot=hide&thread=7`;
+    const first = await load();
+    await first.greet();
+    await first.serve(agents(agent("결제 수정")), listed(at), NOTICES);
+    await answer(first, { ...room(1, [mine(2, "말 하나"), reply(3, "말 둘")]), row: thread(at), queued: [] });
+    await settled("말 둘");
+    await leave();
+    const again = await load();
+    await settled("말 둘");
+    await again.greet();
+    await again.serve(agents(agent("결제 수정")), listed(at + 5), NOTICES);
+    await leave();
+    // The kept list names a thread begun since under the same number.
+    await load();
+    await act(async () => { await (await import("./keptStore")).sweepKept([A]); });
+    await laidOut();
+    expect(q('[data-phone-bot-thread="7"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("말 둘");
+  });
+
   it("does the same for a bot's conversation, its waiting card and its running turn left out", async () => {
-    /** The computer's answer to the last read of the conversation. */
-    const answer = (page: Awaited<ReturnType<typeof load>>, value: PhoneThreadPage) => {
-      const reads = page.socket.sent.map((text) => JSON.parse(text) as { type: string; request_id: string; call?: { read?: object } }).filter((one) => one.type === "bot_thread" && one.call?.read);
-      return page.serve({ type: "bot_thread_result", request_id: reads.at(-1)!.request_id, ok: true, value });
-    };
     const said = [mine(2, "말 하나"), reply(3, "말 둘"), card];
     const first = await load();
     await first.greet();

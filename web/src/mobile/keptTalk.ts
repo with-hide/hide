@@ -25,8 +25,9 @@ export function bindTalks(by: () => KeptBy | null): void {
   usePhone.subscribe(follow);
 }
 
-/** Whose conversation's page is on screen, whichever tab of it: an agent's detail stands over any other page. */
+/** Whose conversation's page is on screen, whichever tab of it: an agent's detail stands over any other page. None before the computer is entered. */
 function talkOf(state: PhoneState): LookScope | null {
+  if (state.room === null) return null;
   if (state.detail) return state.detail.key;
   if (state.tab !== "agents" || state.settingsOpen || state.botOpen === null || state.startOpen !== null || state.threadsOpen) return null;
   const thread = state.threadOpen ?? state.bots?.bots.find((bot) => bot.id === state.botOpen)?.conversation?.number;
