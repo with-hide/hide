@@ -5,10 +5,10 @@
 // leaves the reply bar and the quick keys off.
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
+import { layOutConversation, scrollConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { DrawnSleep } from "../sleep";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -131,11 +131,15 @@ it("offers the Views a sleeping agent left open beside its sleep state, and no c
   try {
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: [{ id: "v1", kind: "html", name: "notes.html", unseen: true, at: Date.now() - 60_000 }], omitted: 0 });
     // The sleep stands in the terminal's place; 볼 것 is the one other place, since the shell's conversation is not the agent's.
-    expect([...container.querySelectorAll("[data-phone-view]")].map((tab) => tab.getAttribute("data-phone-view"))).toEqual(["terminal", "looks"]);
+    expect(container.querySelector("[data-phone-view]")).toBeNull();
     expect(container.querySelector('[data-phone-sleep="sleeping"]')).not.toBeNull();
-    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="looks"]')!.click());
+    expect(container.querySelector("[data-phone-head-unseen]")!.textContent).toBe("1");
+    const sheet = await openHead(container);
+    await act(async () => sheet.querySelector<HTMLElement>('[data-phone-view="looks"]')!.click());
     expect(container.querySelector('[data-phone-look="v1"]')).not.toBeNull();
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
+    // Its way back is to where it sleeps.
+    expect([...container.querySelectorAll("[data-phone-view]")].map((press) => press.getAttribute("data-phone-view"))).toEqual(["terminal"]);
     // 볼 것 has no quick keys for any agent; the reply stays off, as nothing reaches the shell under a sleeping agent.
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(true);
   } finally {
@@ -164,7 +168,7 @@ it("keeps the reply bar for an agent that is awake, and names a refusal that sti
   try {
     expect(container.querySelector("[data-phone-sleep]")).toBeNull();
     expect(container.querySelector<HTMLInputElement>("[data-phone-reply]")!.disabled).toBe(false);
-    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
     const keys = [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key]")];
     expect(keys.some((key) => key.disabled)).toBe(false);
 
@@ -211,5 +215,35 @@ it("says where the agent stands on the head's second line, from the row, and a t
   }
 });
 
-// A reader at the bottom of the conversation sees the thinking line when it appears with no new word: the agents frame that
-// turns the agent to work usually comes before any message, and the line would otherwise sit below the visible part.
+// The phone's keyboard shrinks the conversation while the cards over the reply fold and grow it (mission-186): the scroll the browser
+// made for the one is told once the other has happened, and is no reader leaving the end.
+it("keeps a conversation at its end through its box growing and shrinking before the scroll of either is told, and leaves a reader further up in place", async () => {
+  const view = { height: 400 };
+  const frame = watchResizes();
+  layOutConversation({ viewport: () => view.height, row: 40 });
+  const now = Date.now();
+  const { container, serve, unmount } = await openDetail(agent({ mark: "quiet", status_code: "idle" }));
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, messages: Array.from({ length: 30 }, (_, at) => ({ id: at + 1, who: at % 2 ? "agent" : "you", text: `Message ${at + 1}`, truncated: false, at_ms: now - (40 - at) * 60_000 })) });
+    await frame.laidOut();
+    const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
+    const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
+    /** The cards fold by `by`, so the browser moves the end down with them; then the keyboard takes its part, and only then is the scroll told. */
+    const keyboard = async (by: number, to: number) => {
+      const top = box.scrollTop;
+      view.height += by;
+      box.scrollTop = Math.min(top, box.scrollHeight - view.height);
+      view.height = to;
+      await act(async () => { box.dispatchEvent(new Event("scroll")); });
+      await frame.laidOut();
+    };
+    expect(left()).toBe(0);
+    await keyboard(30, 200);
+    expect(left()).toBe(0);
+    await scrollConversation(container, 100);
+    await keyboard(30, 150);
+    expect(box.scrollTop).toBe(100);
+  } finally {
+    await unmount();
+  }
+});

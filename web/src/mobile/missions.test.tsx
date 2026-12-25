@@ -886,7 +886,6 @@ it("opens a closed View on the Mac first, then its agent's 볼 것 lists it; a r
     await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "needs_you", mark: "look", wait: null, descendants_working: 0, agent_kind: "claude", title: "Conductor", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: true, holds_notification: false }] }], devices: [], interface_language: "en", color_theme: null });
     expect(socket.sent.filter((message) => message.type === "open").at(-1)).toMatchObject({ device_id: "local", pane_id: "w1:p1" });
     await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: [{ id: "d11", kind: "doc", name: "old.md", unseen: false, at: 1 }], omitted: 0 });
-    expect(container.querySelector('[data-phone-view="looks"]')!.getAttribute("data-state")).toBe("active");
     expect(container.querySelector('[data-phone-look="d11"]')).not.toBeNull();
   } finally {
     await unmount();

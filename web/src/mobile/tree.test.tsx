@@ -9,6 +9,7 @@ import { HOSTS_KEY } from "./hosts";
 import type { AgentGroup, PhoneAgent, PhoneDevice } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 import { openDetail } from "./connection";
+import { openHead } from "./testPage";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 const initial = usePhone.getState();
@@ -110,21 +111,21 @@ describe("a parent's children on the list", () => {
   });
 });
 
-describe("the children chip on an agent's detail", () => {
-  it("stands on the head's second line, opens the children in a sheet, and a child's row there opens that child", async () => {
+describe("an agent's children from its detail's title", () => {
+  it("are counted in the sheet, which turns to them, and a child's row there opens that child", async () => {
     const parent = agent("p", { children: kids(2), descendants: { asking: 0, working: 2, done: 0 }, line: { text: "Reviewing", mode: "news", tone: "subtle" } });
     const { container, unmount } = await mount([working([parent])]);
     try {
       await act(async () => openDetail({ device_id: "local", pane_id: "p" }));
-      const chip = container.querySelector("[data-phone-head-line]")!.querySelector<HTMLElement>('[data-phone-children-toggle="local|p"]')!;
-      expect(chip.getAttribute("aria-expanded")).toBe("false");
-      await act(async () => chip.click());
-      const sheet = document.querySelector('[data-phone-children-sheet="local|p"]')!;
-      expect(panes(sheet as HTMLElement, '[data-phone-children="local|p"]')).toEqual(["local|c0", "local|c1"]);
+      const sheet = await openHead(container);
+      const children = sheet.querySelector<HTMLElement>("[data-phone-head-children]")!;
+      expect(children.getAttribute("aria-label")).toBe("Child agents 2 · 2 working");
+      await act(async () => children.click());
+      expect(panes(sheet, '[data-phone-children="local|p"]')).toEqual(["local|c0", "local|c1"]);
       await act(async () => sheet.querySelector<HTMLElement>('[data-phone-agent="local|c1"]')!.click());
       expect(usePhone.getState().detail?.key).toEqual({ device_id: "local", pane_id: "c1" });
       // The conversation it was opened from stays under it, its sheet closed.
-      expect(document.querySelector('[data-phone-children-sheet][data-state="open"]')).toBeNull();
+      expect(document.querySelector('[data-phone-head-sheet][data-state="open"]')).toBeNull();
     } finally {
       await unmount();
     }

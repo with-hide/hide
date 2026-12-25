@@ -6,6 +6,7 @@ import { App } from "./App";
 import { closeDetail, openDetail, stop, start } from "./connection";
 import { PhoneLanguageBoundary } from "./language";
 import { SettingsScreen } from "./SettingsScreen";
+import { openHead } from "./testPage";
 import { PRIVACY_POLICY_URL } from "./SettingsParts";
 import { setTab, openMission, usePhone } from "./store";
 import { blockNetwork, type NetworkGuard } from "./demoNetworkGuard";
@@ -89,16 +90,17 @@ describe("the sample host's screens", () => {
     expect(order.indexOf("done")).toBeLessThan(order.indexOf("working"));
   });
 
-  it("link a step's worker to its mission and its pull request, and a chip opens that page", async () => {
+  it("link a step's worker to its mission and its pull request, and a press on its row opens that page", async () => {
     await act(async () => openDetail({ device_id: "local", pane_id: "a3" }));
     await settle(50);
-    const mission = document.querySelector<HTMLElement>('[data-phone-detail-mission="mission-release"]')!;
-    // The chip draws the desktop's mission face: `!` for the operator's turn, the mission mark and its steps; its name says the mission and the step.
-    expect(mission.textContent).toBe("!2/6");
+    const sheet = await openHead();
+    const mission = sheet.querySelector<HTMLElement>('[data-phone-head-mission="mission-release"]')!;
+    // The row draws the desktop's mission face: `!` for the operator's turn, the mission mark and its steps; its name says the mission and the step.
+    expect(mission.textContent).toBe("Mission · Prepare release 1.2.0!2/6");
     expect(mission.querySelector("svg.lucide-waypoints")).not.toBeNull();
     expect(mission.getAttribute("aria-label")).toContain("Prepare release 1.2.0");
     expect(mission.getAttribute("aria-label")).toContain("Rehearse the migration");
-    expect(document.querySelector("[data-phone-detail-pr]")?.textContent).toContain("2091");
+    expect(sheet.querySelector("[data-phone-head-pr]")?.textContent).toContain("2091");
     await act(async () => mission.click());
     expect(usePhone.getState().detail).toBeNull();
     expect(usePhone.getState().tab).toBe("missions");
@@ -108,10 +110,10 @@ describe("the sample host's screens", () => {
 
   it("open an agent on its conversation from the first frame, before the sample host answers, and never on the terminal", async () => {
     await act(async () => openDetail({ device_id: "local", pane_id: "a4" }));
-    const looks = () => ({ answered: usePhone.getState().detail!.conversation !== null, tab: document.querySelector('[data-phone-view="conversation"]')?.getAttribute("data-state"), terminal: document.querySelector("[data-phone-scrollback]") !== null });
-    expect(looks()).toEqual({ answered: false, tab: "active", terminal: false });
+    const looks = () => ({ answered: usePhone.getState().detail!.conversation !== null, other: document.querySelector("[data-phone-view]")?.getAttribute("data-phone-view"), terminal: document.querySelector("[data-phone-scrollback]") !== null });
+    expect(looks()).toEqual({ answered: false, other: "terminal", terminal: false });
     await settle();
-    expect(looks()).toEqual({ answered: true, tab: "active", terminal: false });
+    expect(looks()).toEqual({ answered: true, other: "terminal", terminal: false });
     await act(async () => closeDetail());
   });
 

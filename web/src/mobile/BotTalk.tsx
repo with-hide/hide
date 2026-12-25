@@ -46,6 +46,7 @@ import { firstNewItem } from "./newWords";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
 import { TALK_SHARE } from "./TalkRoom";
+import { foldOverBox, useOverBoxFold } from "./viewport";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
@@ -211,7 +212,8 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   // `답하기` quotes the question in the box, whose next message answers it; one put away is answered no more.
   const askFolds = usePhone((s) => s.askFolds);
   const answered = usePhone((s) => s.botDrafts[key]?.quote?.asks ?? null);
-  const answerQuestion = (ask: AskLine) => { setBotDraft(key, { quote: questionQuote(ask) ?? undefined }); focusBotBox(key); };
+  const fold = useOverBoxFold();
+  const answerQuestion = (ask: AskLine) => { setBotDraft(key, { quote: questionQuote(ask) ?? undefined }); foldOverBox(); focusBotBox(key); };
   // A thread's card is answered over the box as `확인할 것`'s question is, naming the card it answers.
   const writeAnswer = (card: DeskBotAsk) => {
     const quote = questionQuote({ id: `desk:${thread}:${card.id}`, text: card.question, at_unix_ms: card.at_ms });
@@ -327,7 +329,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       <LatestButton box={scroller} beyond={held?.newer === true} onLeave={leave} onLatest={() => { stick.current = true; if (thread !== null) readNewest(thread); }} />
       {thread !== null ? <AskRefusal thread={thread} /> : null}
       <BotBoxComposer
-        tray={<ThreadAsks over={checks} tucked={false} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={main ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
+        tray={<ThreadAsks over={checks} tucked={false} fold={fold} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={main ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
         box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} limit={blocked === null && bot.conversation !== undefined ? fresh?.limit : undefined} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
         onStop={stops && turns && thread !== null ? () => stopBot(thread) : undefined} stopping={thread !== null && stopping}

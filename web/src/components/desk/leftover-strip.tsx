@@ -3,6 +3,8 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import type { ThreadLeftover } from "../../snapshot";
 import { Button } from "../ui/button";
+import { RowOverlayButton } from "../ui/row-button";
+import type { BoxFold } from "./thread-asks";
 
 /**
  * Words left in the terminal's input, standing over the input box of a session's conversation beside Desk, in a
@@ -12,12 +14,14 @@ import { Button } from "../ui/button";
  * pane's terminal). Hide never erases or moves the words; the strip only says where they are. The words are the
  * core's, read from the terminal's screen; `disabled` holds `그대로 보내기` while another send is on its way.
  */
-export function LeftoverStrip({ leftover, disabled = false, dimmed = false, touch = false, onSend, onTerminal }: {
+export function LeftoverStrip({ leftover, disabled = false, dimmed = false, touch = false, fold, onSend, onTerminal }: {
   leftover: ThreadLeftover;
   disabled?: boolean;
   dimmed?: boolean;
   /** The phone's: each press is a touch target tall. */
   touch?: boolean;
+  /** Under the phone's keyboard the strip is one line, whose press opens it again. */
+  fold?: BoxFold;
   onSend: () => void;
   onTerminal?: () => void;
 }) {
@@ -25,21 +29,24 @@ export function LeftoverStrip({ leftover, disabled = false, dimmed = false, touc
   const head = t(leftover.refused ? "desk.leftover.refused" : "desk.leftover.held");
   // The terminal draws a wrapped line as two; the strip joins them, and wraps to two lines of its own before it cuts the words.
   const words = leftover.text.replace(/\s*\n\s*/g, " ");
-  const press = cn("shrink-0 text-caption", touch && "min-h-(--size-touch-target)");
+  const folded = fold?.folded ?? false;
+  const press = cn("shrink-0 text-caption", folded && "relative", touch && "min-h-(--size-touch-target)");
   return (
     <section
       aria-label={head}
-      className={cn("flex min-w-0 items-center gap-x-sm rounded-xl bg-secondary px-md py-xs text-caption", touch && "flex-wrap", dimmed && "opacity-(--opacity-dimmed)")}
+      className={cn("flex min-w-0 items-center gap-x-sm rounded-xl bg-secondary px-md py-xs text-caption", folded ? "relative" : touch && "flex-wrap", dimmed && "opacity-(--opacity-dimmed)")}
       data-leftover-strip={leftover.refused ? "refused" : "held"}
+      onMouseDown={fold ? (event) => event.preventDefault() : undefined}
     >
+      {folded && fold ? <RowOverlayButton className="rounded-xl" aria-label={`${head} · ${words}`} aria-expanded={false} onClick={fold.onUnfold} data-tray-unfold="true" /> : null}
       {/* The phone's narrow strip gives the words their own row, the presses under them. */}
-      <span className={cn("line-clamp-2 min-w-0 flex-1 break-words text-subtle-foreground", touch && "basis-full pt-xs")} title={leftover.text}>
+      <span className={cn("min-w-0 flex-1 text-subtle-foreground", folded ? "pointer-events-none relative truncate" : "line-clamp-2 break-words", touch && !folded && "basis-full pt-xs")} title={leftover.text}>
         {head} · <span className="font-semibold text-foreground" data-leftover-words="true">{words}</span>
       </span>
       <Button variant="text" size="inline" className={cn(press, touch && "ml-auto")} disabled={disabled} onClick={onSend} data-leftover-send="true">
         {t("desk.leftover.send")}
       </Button>
-      {onTerminal ? (
+      {onTerminal && !folded ? (
         <Button variant="text" size="inline" className={press} onClick={onTerminal} data-leftover-terminal="true">
           {t("desk.leftover.terminal")}
         </Button>

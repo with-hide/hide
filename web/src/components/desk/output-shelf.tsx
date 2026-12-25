@@ -212,17 +212,6 @@ export function ViewsMenu({ count, unseen, hint, list, className, ...props }: Om
   );
 }
 
-/** The face of the phone's chip for a head's Views (mission-135), by the phone's own name for them, with the 볼 것 mark while any is not looked at. */
-export function ViewsChipFace({ name, unseen }: { name: string; unseen: boolean }) {
-  return (
-    <>
-      <FilesIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
-      <span>{name}</span>
-      {unseen ? <UnseenMark /> : null}
-    </>
-  );
-}
-
 /**
  * One View as every list of them draws it: the pane head's `뷰 N` menu (`PaneViews`), the `뷰 N` chip's menu of a
  * session at Desk's left (`SessionViews`), and the 볼 것 line of the tray over the input box

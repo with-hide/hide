@@ -153,11 +153,14 @@ export function phoneVoiceKey(box: BotBox): string | null {
 /** Whether a bot's box talks: the bot's conversation and a thread, not a new thread started from a message. */
 const TALKS: ReadonlySet<BotBox["kind"]> = new Set(["talk", "post", "reply"]);
 
-/** Gives the keyboard to box `box`: within the press, as a phone's browser raises it for nothing later, and again once a sheet over it let go of it. */
-export function focusBotBox(box: string): void {
+/**
+ * Gives the keyboard to box `box`: within the press, as a phone's browser raises it for nothing later. A press in a sheet (`inSheet`)
+ * gives it again a frame later, once the sheet let go of it; any other press does not, as the person may have left the box by then.
+ */
+export function focusBotBox(box: string, inSheet = false): void {
   const give = () => [...document.querySelectorAll<HTMLElement>("[data-phone-bot-input]")].find((field) => field.dataset.phoneBotInput === box)?.focus();
   give();
-  requestAnimationFrame(give);
+  if (inSheet) requestAnimationFrame(give);
 }
 
 const NO_AGENTS: readonly DeskAgent[] = [];

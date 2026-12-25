@@ -8,6 +8,7 @@ import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, SquareIcon, TerminalIco
 import { useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { Elapsed, useRunningClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
+import { RowOverlayButton } from "../components/ui/row-button";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -90,7 +91,14 @@ type HeadBase = {
   action?: ReactNode;
   children?: ReactNode;
 } & DataProps;
-type SmallHead = HeadBase & { lead?: ReactNode; titleEnd?: ReactNode };
+type SmallHead = HeadBase & {
+  lead?: ReactNode;
+  titleEnd?: ReactNode;
+  /** The title and the line under it as one press, which opens what the head leaves out (`TalkHead`). */
+  press?: { label: string; open: boolean; onPress: () => void };
+  /** As tall with its title alone as with the line under it, so a conversation stands still as the line comes. */
+  roomy?: boolean;
+};
 type LargeHead = HeadBase & {
   /** What the page asks at its top, which the bar's title says and goes up to while it is out of sight. */
   asks?: string | null;
@@ -107,20 +115,23 @@ type LargeHead = HeadBase & {
  */
 export function PageHead({ large, ...props }: (SmallHead & { large?: false }) | (LargeHead & { large: true })) {
   if (large) return <LargePageHead {...(props as LargeHead)} />;
-  const { back, lead, title, titleEnd, line, action, children, ...data } = props as SmallHead;
+  const { back, lead, title, titleEnd, line, action, press, roomy = false, children, ...data } = props as SmallHead;
+  // The words lie over the press they are part of.
+  const over = press ? "pointer-events-none relative" : undefined;
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
       <div className="flex min-w-0 items-center gap-xs pt-xs">
         <BackButton back={back} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-w-0 items-center gap-sm">
+        <div className={cn("relative flex min-w-0 flex-1 flex-col justify-center", roomy ? "min-h-[max(var(--size-touch-target),calc(1.5*(var(--text-title)+var(--text-body))))]" : "min-h-(--size-touch-target)")}>
+          {press ? <RowOverlayButton aria-label={press.label} aria-haspopup="dialog" aria-expanded={press.open} hover={false} className="rounded-sm" data-phone-head-press="" onClick={press.onPress} /> : null}
+          <div className={cn("flex min-w-0 items-center gap-sm", over)}>
             {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
             <h1 className="min-w-0 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
             <LinkDot />
           </div>
           {line || titleEnd ? (
             // The line gives up its width first; the chips after it never shrink, so a narrow phone cuts the project, not a chip.
-            <div className="flex min-w-0 items-center gap-sm" data-phone-head-line="">
+            <div className={cn("flex min-w-0 items-center gap-sm", over)} data-phone-head-line="">
               {line ? <div className="flex min-w-0 flex-wrap items-center gap-x-xs text-body text-muted-foreground">{line}</div> : null}
               {titleEnd ? <div className="flex shrink-0 items-center">{titleEnd}</div> : null}
             </div>
@@ -181,15 +192,6 @@ function LargePageHead({ back, title, line, action, asks, under, children, ...da
         {children}
       </div>
     </>
-  );
-}
-
-/** What unfolds in place under what opened it, and folds again: its height moves, and folded nothing of it is pressed or read out. Opened, it takes the cursor at once. */
-export function Unfold({ open, children }: { open: boolean; children: ReactNode }) {
-  return (
-    <div className={cn("grid duration-[calc(var(--motion-list-move)*1s)] ease-glide motion-reduce:transition-none", open ? "visible grid-rows-[1fr] transition-[grid-template-rows]" : "invisible grid-rows-[0fr] transition-[grid-template-rows,visibility]")} aria-hidden={!open || undefined} inert={!open}>
-      <div className="min-h-0 min-w-0 overflow-hidden">{children}</div>
-    </div>
   );
 }
 

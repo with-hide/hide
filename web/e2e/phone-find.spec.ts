@@ -12,6 +12,7 @@ import { startHided, type Daemon } from "./hided-fixture";
 import { claudeProjects } from "./pane-fixture";
 import { pairPhone, phoneRow } from "./phone-pair";
 import { screenshot } from "./wire";
+import { pressHeadRow } from "./phone-head";
 
 /** A one-pixel PNG. */
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -48,7 +49,8 @@ test("the phone finds words anywhere in a session's record and draws a picture p
     await expect(conversation.locator("[data-desk-thread-image]")).toBeVisible();
     await screenshot(phone, "phone-pasted-picture");
 
-    await phone.locator("[data-phone-find-open]").tap();
+    await pressHeadRow(phone, "[data-phone-find-open]");
+    await expect(phone.locator("[data-phone-find-term]")).toBeFocused();
     await phone.locator("[data-phone-find-term]").fill("만료");
     await phone.locator("[data-phone-find-term]").press("Enter");
     const count = phone.locator("[data-phone-find-count]");

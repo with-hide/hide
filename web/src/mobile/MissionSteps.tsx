@@ -28,7 +28,7 @@ import { markStillFailed, useStillDrawable, useStillPicture } from "../pageStill
 import { PR_LOOK } from "../prMark";
 import type { PrState } from "../snapshot";
 import { openDetail } from "./connection";
-import { Unfold } from "./layout";
+import { Unfold } from "../components/ui/unfold";
 import { missionFlow, type FlowLine, type FlowRow } from "./missionFlow";
 import { flowSteps, stepState, usePhoneBranchLine, type StepState, type StepTone } from "./missionModel";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePicture } from "./protocol";

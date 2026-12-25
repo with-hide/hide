@@ -35,6 +35,7 @@ import { enterWorkspace, screenshot, sendEvent } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
 import { deskStore } from "./hide-bot-stack";
+import { openLooks } from "./phone-head";
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -1035,8 +1036,8 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     const row = await phoneRow(phone, pane);
     const tag = (await row.getAttribute("data-phone-agent"))!;
     await row.tap();
-    const views = phone.locator('[data-phone-view="looks"]');
-    if ((await views.getAttribute("data-state")) !== "active") await views.tap();
+    await expect(phone.locator("[data-phone-head-press]")).toBeVisible();
+    if ((await phone.locator("[data-phone-looks]").count()) === 0) await openLooks(phone);
     await expect(phone.locator("[data-phone-look]")).toContainText("metrics.html");
 
     // The agent ends and leaves the list; its pane and the View it opened stay open on the computer.
@@ -1057,8 +1058,8 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     const at = new URL(phone.url());
     await phone.goto("about:blank");
     await phone.goto(`${at.origin}/?host=${at.searchParams.get("host")}&open=${encodeURIComponent(tag)}`);
-    await expect(views).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and is told the unlisted pane's Views
-    await views.tap();
+    await expect(phone.locator("[data-phone-head-press]")).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and is told the unlisted pane's Views
+    await openLooks(phone);
     await phone.locator("[data-phone-look]").first().tap();
     await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the page load
     await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);
@@ -1141,15 +1142,13 @@ test("a View an unregistered agent left open reads on the phone after its pane c
     await withControl(live, (control) => control.send("agent_sleep", { pane_id: sleeping }));
     await untilLogged(live, { kind: "agent_sleep.slept", pane_id: sleeping, outcome: "slept" }, 1, `the sleep of ${sleeping}`);
 
-    const views = phone.locator('[data-phone-view="looks"]');
     const read = async (tag: string, heading: string, shot: string) => {
       const at = new URL(phone.url());
       await phone.goto("about:blank");
       await phone.goto(`${at.origin}/?host=${at.searchParams.get("host")}&open=${encodeURIComponent(tag)}`);
-      await expect(phone.locator("[data-phone-view]").first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and opens the agent
+      await expect(phone.locator("[data-phone-head-press]")).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects, opens the agent and hears of its Views
       await screenshot(phone, `${shot}-opened`);
-      await expect(views).toBeVisible({ timeout: 20_000 }); // wait-ok: the detail's list of Views arrives
-      await views.tap();
+      await openLooks(phone);
       await phone.locator("[data-phone-look]").first().tap();
       await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText(heading, { timeout: 20_000 }); // wait-ok: the loaded page's connection and the View's read through hided
       await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);

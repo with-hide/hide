@@ -3,7 +3,7 @@ import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pr } from "./prFixture";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, ON_VIEW, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, openHead, ON_VIEW, pageRoot, pairOn } from "./testPage";
 
 // A screen under another, on the whole app: it keeps what was written in it and what it had read, and until it is on view again it
 // asks the computer for nothing, holds no timer and draws nothing. And which presses the phone answers with a tap.
@@ -54,12 +54,14 @@ async function open() {
   await act(async () => pageRoot(container).render(<App />));
   const on = <T extends HTMLElement = HTMLElement>(selector: string) => container.querySelector<T>(`${ON_VIEW} ${selector}`);
   const click = (selector: string) => act(async () => on(selector)!.click());
+  /** Opens the pull request from the agent's title. */
+  const openPull = async () => { const sheet = await openHead(on("main")!); await act(async () => sheet.querySelector<HTMLElement>("[data-phone-head-pr]")!.click()); };
   const said = (text: string): ServerFrame => ({ type: "conversation", device_id: "local", pane_id: "a", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text, truncated: false, at_ms: 1 }], before: null });
-  return { container, socket, serve, on, click, said, connection, store };
+  return { container, socket, serve, on, click, openPull, said, connection, store };
 }
 
 it("keeps an agent's words and conversation under the pull request opened from it, and brings both back at once", async () => {
-  const { container, socket, serve, on, click, said, store } = await open();
+  const { openPull, container, socket, serve, on, click, said, store } = await open();
   const read = () => (store.usePhone.getState().detail?.conversation as { messages: { text: string }[] } | null)?.messages.map((one) => one.text);
   await click(`[data-phone-agent="${AGENT}"]`);
   await serve(said("The guide is tidy."));
@@ -68,7 +70,7 @@ it("keeps an agent's words and conversation under the pull request opened from i
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "one more thing");
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("[data-phone-detail-pr]");
+  await openPull();
   expect(on("[data-phone-detail]")).toBeNull();
   const kept = container.querySelector('[data-phone-page="under"] [data-phone-detail]')!;
   expect(kept.closest("[inert]")).not.toBeNull();
@@ -104,7 +106,7 @@ it("goes back from an agent opened in a conversation to that conversation, as it
 });
 
 it("asks for the page before what it holds in the computer's own numbers, past the ones it held already", async () => {
-  const { click, serve, socket, connection, store } = await open();
+  const { openPull, click, serve, socket, connection, store } = await open();
   const page = (from: number, to: number, first: number, mode: "reset" | "older", before: number | null): ServerFrame => ({ type: "conversation", device_id: "local", pane_id: "a", state: "ok", mode, parts: {}, sessions: {}, before,
     updates: Array.from({ length: to - from }, (_, at) => ({ id: first + at, update: { sessionUpdate: "agent_message_chunk", messageId: `w${from + at}`, content: { type: "text", text: `word ${from + at}` } } })) });
   const held = () => { const conversation = store.usePhone.getState().detail!.conversation; return conversation && conversation !== "none" ? conversation.updates.length : 0; };
@@ -113,7 +115,7 @@ it("asks for the page before what it holds in the computer's own numbers, past t
   await serve(page(20, 30, 1000, "reset", 1000));
   await act(async () => connection.loadOlder());
   await serve(page(10, 20, 990, "older", 990));
-  await click("[data-phone-detail-pr]");
+  await openPull();
   await click("[data-phone-back]");
   // Three more were said while it was covered: the newest page starts at another message under the same number.
   await serve(page(23, 33, 1000, "reset", 1000));
@@ -128,7 +130,7 @@ it("asks for the page before what it holds in the computer's own numbers, past t
 });
 
 it("takes a reply's words out of the field when the computer took them while another screen stood over it, and keeps one it refused", async () => {
-  const { on, click, socket, serve, store } = await open();
+  const { openPull, on, click, socket, serve, store } = await open();
   const write = (words: string) => act(async () => {
     const field = on<HTMLTextAreaElement>("[data-phone-reply]")!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
@@ -140,7 +142,7 @@ it("takes a reply's words out of the field when the computer took them while ano
     await act(async () => on("form[data-phone-composer]")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const sent = socket.sent.filter((message) => message.type === "input").at(-1)!;
     expect(sent.text).toBe(words);
-    await click("[data-phone-detail-pr]");
+    await openPull();
     await serve({ type: "input_result", request_id: String(sent.request_id), ok, reason: ok ? null : "busy" } as ServerFrame);
     await click("[data-phone-back]");
   };
@@ -153,11 +155,11 @@ it("takes a reply's words out of the field when the computer took them while ano
 });
 
 it("sends a reply pressed again after its screen was covered under the same request, and clears it by that request's answer", async () => {
-  const { on, click, socket, serve, connection, store } = await open();
+  const { openPull, on, click, socket, serve, connection, store } = await open();
   const key = { device_id: "local", pane_id: "a" };
   await click(`[data-phone-agent="${AGENT}"]`);
   await act(async () => { store.setReplyDraft(key, { text: "deploy it" }); connection.sendReply("deploy it"); });
-  await click("[data-phone-detail-pr]");
+  await openPull();
   await click("[data-phone-back]");
   // Nothing has answered it yet, and the detail that closed no longer waits for it.
   expect(store.usePhone.getState().pendingInput).toBeNull();
@@ -201,13 +203,13 @@ it("holds the replies written last, and none for another computer", async () => 
 });
 
 it("closes a find left open as another screen covers it, so going back raises no keyboard", async () => {
-  const { on, click, serve, said } = await open();
+  const { openPull, on, click, serve, said } = await open();
   await serve({ type: "hello", mac_name: "Mac", phone_id: "p", name: null, vapid_public_key: "key", notifications: "off", answer: true, find: true } as ServerFrame);
   await click(`[data-phone-agent="${AGENT}"]`);
   await serve(said("The guide is tidy."));
-  await click("[data-phone-find-open]");
+  await act(async () => (await openHead(on("main")!)).querySelector<HTMLElement>("[data-phone-find-open]")!.click());
   expect(document.activeElement).toBe(on("[data-phone-find-term]"));
-  await click("[data-phone-detail-pr]");
+  await openPull();
   await click("[data-phone-back]");
   expect(on("[data-phone-find]")).toBeNull();
   expect(document.activeElement).toBe(document.body);
@@ -226,10 +228,10 @@ it("does not hold a sheet open under the screen a notification opened over it", 
 });
 
 it("asks nothing, holds no timer and draws nothing for a covered screen while the computer goes on", async () => {
-  const { container, socket, serve, click, said } = await open();
+  const { openPull, container, socket, serve, click, said } = await open();
   await click(`[data-phone-agent="${AGENT}"]`);
   await serve(said("The guide is tidy."));
-  await click("[data-phone-detail-pr]");
+  await openPull();
   socket.sent = [];
   let drawn = 0;
   const watch = new MutationObserver((records) => { drawn += records.length; });

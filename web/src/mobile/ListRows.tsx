@@ -5,7 +5,7 @@
 // keeps only which parents and folds this phone opened, 쉬는 중 among them.
 
 import { pullLabel } from "../codeHost";
-import { useContext, useMemo, useState, type ReactNode } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { CLOSED_DIM, PR_LOOK, prCountsSummary, prMarkParts } from "../prMark";
 import { cn } from "../lib/utils";
@@ -32,7 +32,6 @@ import { SectionHead } from "./layout";
 import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { AgentLead, AgentTitle, DeviceTag, MissionRowChip, PhoneChip, PhoneHumanTurn, PlaceParts, useOpensBot } from "./parts";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, GROUP_TITLE, keyTag, rowOpens, type AgentGroup, type AgentKey, type GroupId, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, openThread, outOfReach, setChildrenOpen, usePhone } from "./store";
@@ -126,9 +125,9 @@ function AgentItem({ agent, nested = false }: { agent: PhoneAgent; nested?: bool
 
 /**
  * What works under an agent: its children as rows (the first five, the rest behind `더 보기 N`), then its subagents as dimmed
- * lines. The list hangs it under the parent's row on a rail; the detail's children chip opens it in a sheet.
+ * lines. The list hangs it under the parent's row on a rail; the sheet of a detail's head turns to it.
  */
-function ChildrenList({ agent, rail }: { agent: PhoneAgent; rail: boolean }) {
+export function ChildrenList({ agent, rail }: { agent: PhoneAgent; rail: boolean }) {
   const { t } = useInterfaceTranslation();
   const tag = keyTag(agent);
   const kids = agent.children ?? [];
@@ -149,59 +148,43 @@ function ChildrenList({ agent, rail }: { agent: PhoneAgent; rail: boolean }) {
 }
 
 /** Whether an agent has anything the children chip can open: children listed under it, or subagents. */
-function opensChildren(agent: PhoneAgent): boolean {
+export function opensChildren(agent: PhoneAgent): boolean {
   return (agent.children?.length ?? 0) + (agent.more_children?.length ?? 0) + (agent.subagents ?? 0) > 0;
 }
 
-/**
- * The children chip at the head of the detail's state strip, where the desktop pane header's turn row draws it: pressed, it
- * opens the agent's children and subagents in a sheet from the bottom, as the desktop chip opens its tree, and a child's row
- * there opens that child's detail. A detail opened on another agent draws a new chip, so the sheet never outlives its agent.
- */
-export function DetailChildrenChip({ agent }: { agent: PhoneAgent }) {
-  const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
-  const listed = (agent.children?.length ?? 0) + (agent.more_children?.length ?? 0);
-  const title = listed > 0 ? t("agentSessions.tree.children", { count: listed }) : t("agents.subagents.working", { count: agent.subagents ?? 0 });
-  return (
-    <>
-      <TreeChip agent={agent} open={open} onPress={opensChildren(agent) ? () => setOpen(true) : null} />
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="bottom" data-phone-children-sheet={keyTag(agent)}>
-          <SheetHeader><SheetTitle>{title}</SheetTitle></SheetHeader>
-          <SheetDescription className="sr-only">{agent.title}</SheetDescription>
-          <ChildrenList agent={agent} rail={false} />
-        </SheetContent>
-      </Sheet>
-    </>
-  );
-}
-
-/**
- * The desktop pane header's children chip at the head of a parent's second line (`≡ ● 2 · • 3 ⌄`, operator decision 2026-11-22,
- * D), on the list's row and the detail's state strip alike: the first child's mark, how many children, the subagents after a dot.
- * It opens the children and the subagents (B2), under the row or in the detail's sheet, and its name spells out every count; a
- * parent whose children the phone cannot open shows the chip with nothing to press.
- */
-function TreeChip({ agent, open, onPress }: { agent: PhoneAgent; open: boolean; onPress: (() => void) | null }) {
-  const { t } = useInterfaceTranslation();
+/** What works under an agent in numbers: its children, the subagents it runs, the first child whose state is known, and all of it in words. */
+export function childrenCounts(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: PhoneAgent): { first: PhoneAgent | null; count: number; subagents: number; words: string } {
   const kids = agent.children ?? [];
   const listed = kids.length + (agent.more_children?.length ?? 0);
   const subagents = agent.subagents ?? 0;
   const counts = agent.descendants;
-  // A row whose children the list does not hang under it (a second level folded flat, `tree.rs`) still counts its descendants.
-  const count = listed > 0 ? listed : counts ? counts.asking + counts.working + counts.done : 0;
+  return {
+    first: kids.find((child) => child.mark !== "unknown") ?? null,
+    // A row whose children the list does not hang under it (a second level folded flat, `tree.rs`) still counts its descendants.
+    count: listed > 0 ? listed : counts ? counts.asking + counts.working + counts.done : 0,
+    subagents,
+    words: [
+      listed > 0 ? t("agentSessions.tree.children", { count: listed }) : null,
+      counts?.asking ? t("mobile.descendants.asking", { count: counts.asking }) : null,
+      counts?.working ? t("mobile.descendants.working", { count: counts.working }) : null,
+      counts?.done ? t("mobile.descendants.done", { count: counts.done }) : null,
+      subagents > 0 ? t("agents.subagents.working", { count: subagents }) : null,
+    ].filter(Boolean).join(" · "),
+  };
+}
+
+/**
+ * The desktop pane header's children chip at the head of a parent's second line (`≡ ● 2 · • 3 ⌄`, operator decision 2026-11-22,
+ * D), on the list's row: the first child's mark, how many children, the subagents after a dot.
+ * It opens the children and the subagents (B2) under the row, and its name spells out every count; a
+ * parent whose children the phone cannot open shows the chip with nothing to press.
+ */
+function TreeChip({ agent, open, onPress }: { agent: PhoneAgent; open: boolean; onPress: (() => void) | null }) {
+  const { t } = useInterfaceTranslation();
+  const { first, count, subagents, words: label } = childrenCounts(t, agent);
   if (count === 0 && subagents === 0) return null;
-  const first = kids.find((child) => child.mark !== "unknown") ?? null;
-  const label = [
-    listed > 0 ? t("agentSessions.tree.children", { count: listed }) : null,
-    counts?.asking ? t("mobile.descendants.asking", { count: counts.asking }) : null,
-    counts?.working ? t("mobile.descendants.working", { count: counts.working }) : null,
-    counts?.done ? t("mobile.descendants.done", { count: counts.done }) : null,
-    subagents > 0 ? t("agents.subagents.working", { count: subagents }) : null,
-  ].filter(Boolean).join(" · ");
   const face = (
-    <PhoneChip raised={!!counts?.asking} className="text-subtle-foreground">
+    <PhoneChip raised={!!agent.descendants?.asking} className="text-subtle-foreground">
       <TreeChipFace mark={first ? <StatusMark mark={first.mark} human={first.human_turn != null} data-phone-tree-mark={first.mark} /> : null} count={count} subagents={subagents} icon="size-(--size-icon-sm)" chevron={onPress !== null} />
     </PhoneChip>
   );

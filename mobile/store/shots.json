@@ -166,6 +166,7 @@
       "steps": [
         "[data-phone-demo-entry]",
         "[data-phone-agent=\"local|a2\"]",
+        "[data-phone-head-press]",
         "[data-phone-view=\"looks\"]",
         "[data-phone-look=\"v1\"]"
       ],

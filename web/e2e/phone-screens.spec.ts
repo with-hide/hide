@@ -9,6 +9,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { atRest, pairRelay, relayTest as test, startPhoneRelay } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
+import { pressHeadRow } from "./phone-head";
 
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: true, isMobile: true });
 
@@ -132,35 +133,35 @@ test("에이전트 holds 내 차례 above the working agent in one list with the
   for (const tab of ["missions", "prs"]) await expect(page.locator(`[data-phone-tab="${tab}"]`)).not.toHaveAttribute("data-phone-tab-count");
 });
 
-test("a session's head is two lines, its conversation and terminal cells at the title's right, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
+test("a session's head is two lines, the way to its terminal at the title's right, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
   relay.state.conductor = true;
   relay.state.missionAsk = true;
   relay.state.bots = true;
   await pairRelay(page, relay);
 
-  // The session screen: back, status, logo, title and the conversation and terminal cells on one line; under it the state, the mission chip and the project.
+  // The session screen: back, status, logo and title, the state under them, and the way to its terminal at the right of both.
   await page.locator('[data-phone-group="needs_you"] [data-phone-agent="test-device|pane-one"]').tap();
   const detail = page.locator('[data-phone-detail="test-device|pane-one"]');
   await expect(detail).toBeVisible();
   const back = detail.locator('[data-phone-back="true"]');
   const title = detail.locator("[data-phone-head-title]");
   const line = detail.locator("[data-phone-head-line]");
-  const views = detail.locator("[data-phone-views]");
-  const chip = line.locator('[data-phone-detail-mission="mission-one"]');
-  await expect(chip).toBeVisible();
+  const views = detail.locator('[data-phone-view="terminal"]');
+  await expect(line).toBeVisible();
   await atRest(page);
   const [backBox, leadBox, titleBox, lineBox, viewsBox] = await Promise.all([back, detail.locator("[data-phone-head-lead]"), title, line, views].map(async (part) => (await part.boundingBox())!));
-  expect(Math.abs(backBox.y + backBox.height / 2 - (titleBox.y + titleBox.height / 2))).toBeLessThan(4);
   expect(Math.abs(lineBox.x - leadBox.x)).toBeLessThan(1);
   expect(backBox.x).toBeLessThan(leadBox.x);
   expect(leadBox.x).toBeLessThan(titleBox.x);
   expect(lineBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
   expect(viewsBox.x).toBeGreaterThan(titleBox.x + titleBox.width - 1);
-  expect(viewsBox.y).toBeLessThan(lineBox.y);
+  // Back and that press stand beside the two lines together.
+  const middle = (titleBox.y + lineBox.y + lineBox.height) / 2;
+  for (const press of [backBox, viewsBox]) expect(Math.abs(press.y + press.height / 2 - middle)).toBeLessThan(4);
   await screenshot(page, "phone-screens-session");
 
-  // A mission opened from the session's chip: the system back returns to the session, then the session's back to 에이전트.
-  await chip.tap();
+  // A mission opened from the session's title: the system back returns to the session, then the session's back to 에이전트.
+  await pressHeadRow(page, '[data-phone-head-mission="mission-one"]');
   await expect(page.locator('[data-phone-back="missions"]')).toBeVisible();
   await systemBack(page);
   await expect(detail).toBeVisible();
@@ -269,10 +270,10 @@ test("a finger that closes a sheet leaves no ring on its button and a key does, 
   await page.locator('[data-phone-agent="local|a1"]').tap();
   await atRest(page);
   const cell = (view: string) => page.locator(`[data-phone-view="${view}"]`);
-  await tapPast(cell("terminal"), "over");
-  await expect(cell("terminal")).toHaveAttribute("data-state", "active");
-  await tapPast(cell("conversation"), "under");
-  await expect(cell("conversation")).toHaveAttribute("data-state", "active");
+  await cell("terminal").tap();
+  await expect(cell("conversation")).toBeVisible();
+  await cell("conversation").tap();
+  await expect(cell("terminal")).toBeVisible();
 });
 
 // A sheet turned halfway (mission-184, the review's F1 to F3): it once jumped to its place first, and one opened again as it went was
