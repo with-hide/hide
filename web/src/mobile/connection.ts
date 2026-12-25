@@ -614,7 +614,7 @@ function reopenDetail(): void {
   const detail = usePhone.getState().detail;
   if (!detail) return;
   // A new detail on hided starts the conversation over from its newest page.
-  patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null, awaits: detail.awaits ?? "held" } });
+  patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null, awaits: detail.awaits === "copy" ? "copy" : "held" } });
   send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true, turn_end: true });
 }
 
@@ -661,7 +661,9 @@ export function setTab(tab: DetailTab): void {
   }
   // Leaving 볼 것 ends a View that is open.
   dropTransfer();
-  patch({ detail: { ...detail, tab, view: tab, look: null } });
+  // A computer that names its sessions answers a return from the terminal even when nothing was said; an older one says nothing then.
+  const back = tab === "conversation" && detail.view === "terminal" && detail.session !== undefined && !detail.awaits;
+  patch({ detail: { ...detail, tab, view: tab, look: null, ...(back ? { awaits: "view" as const } : {}) } });
   if (detail.view !== tab) send({ type: "view", view: tab });
 }
 

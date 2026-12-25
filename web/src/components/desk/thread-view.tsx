@@ -602,12 +602,14 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, newWords = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, unfinished = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, newWords = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
   /** The session's agent works now, as its sidebar row says (`ThreadPanel` decides it): the working line and the live fold follow it. */
   running?: boolean;
+  /** The phone's: the lines are a kept copy whose last turn had not ended, so its words stay in view and nothing is drawn as running. */
+  unfinished?: boolean;
   /** When the session's running turn started (its row's last prompt), for the working line's time. */
   workingSince?: number | null;
   /** What the working line says the turn does, where the caller knows what the record does not show (a Mac before the turn names a running command); the record's last line decides otherwise. */
@@ -720,11 +722,11 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   // row drawn; the grouping is one constant step a row (0.06 ms for 5,000 rows, review round 2 L1), run only when the
   // rows are built again.
   const { rows, placed } = useMemo(() => {
-    const all = listed ? carryKeys(conversationRows(turns, { working, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
+    const all = listed ? carryKeys(conversationRows(turns, { working, unfinished, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
     const built = size === "phone" ? viewsUnderWords(all.filter((one) => !phoneSkips(one)), phoneViews.listed) : all;
     const marked = newWords === null ? built : withNewWords(built, turns, newWords);
     return { rows: marked, placed: conversationMessages(marked, bots, drawsNothing) };
-  }, [listed, turns, working, open, bots, ask !== null, size, phoneViews, newWords]);
+  }, [listed, turns, working, unfinished, open, bots, ask !== null, size, phoneViews, newWords]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
   }, [rows]);

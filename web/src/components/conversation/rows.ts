@@ -528,7 +528,7 @@ const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && 
  * gray line for the foot, under the owl, and a run left with nothing draws no gray line; the foot stands while
  * `foot`. A line's row is keyed by the line's id, a run's by its first line's, so nothing moves as the session writes.
  */
-export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot, fold = true }: { working: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean; /** Whether a finished turn folds its steps into one line; Desk folds a reply's across its pieces itself (`deskRows`). */ fold?: boolean }): ConversationRow[] {
+export function conversationRows(turns: readonly ConversationTurn[], { working, open, handed, foot, fold = true, unfinished = false }: { working: boolean; /** The last turn had not ended as these words were kept, and nothing says it runs now (the phone's copy): its steps stay unfolded, none of them the running one. */ unfinished?: boolean; open: ReadonlySet<string>; handed: boolean; foot: boolean; /** Whether a finished turn folds its steps into one line; Desk folds a reply's across its pieces itself (`deskRows`). */ fold?: boolean }): ConversationRow[] {
   const rows: ConversationRow[] = [];
   let live: ToolLine | null = null;
   turns.forEach((turn, index) => {
@@ -620,7 +620,9 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
     });
     // The turn's steps as its rail draws them: hung runs, the newest step while it works, folded once it rests.
     const own = rows.slice(itemsAt);
-    rows.splice(itemsAt, own.length, ...(fold || current ? shapeSteps(own, { working: current, open, key: turn.key }) : hangRuns(own)));
+    const kept = !current && unfinished && index === turns.length - 1;
+    const shaped = fold || current ? shapeSteps(own, { working: current || kept, open, key: turn.key }) : hangRuns(own);
+    rows.splice(itemsAt, own.length, ...(kept ? shaped.map((row) => ((row.kind === "run" || row.kind === "progress") && row.now ? { ...row, now: false } : row)) : shaped));
   });
   if (foot) rows.push({ key: "~foot", turn: "", gap: rows.length ? "foot" : "none", kind: "foot", live });
   return rows;

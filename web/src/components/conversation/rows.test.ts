@@ -419,6 +419,15 @@ describe("a turn's steps on one rail", () => {
   });
 });
 
+describe("a copy whose last turn had not ended (the phone)", () => {
+  it("keeps that turn's words unfolded with no step running, and folds the turns before it", () => {
+    const talk = [say("user_message_chunk", "하나"), say("agent_message_chunk", "볼게요"), run("c1", "ls"), say("agent_message_chunk", "됐어요"), say("user_message_chunk", "둘"), say("agent_message_chunk", "고칠게요"), run("c2", "ls"), say("agent_message_chunk", "돌립니다"), run("c3", "ls")];
+    const rows = rowsOf(talk, {}, { fold: true, unfinished: true });
+    expect(shape(rows)).toEqual(["user:하나", "trail", "text:됐어요", "user:둘", "progress:고칠게요", "run:c2", "progress:돌립니다", "run:c3"]);
+    expect(rows.some((row) => (row.kind === "run" || row.kind === "progress") && row.now)).toBe(false);
+  });
+});
+
 describe("the line over the new words (the phone)", () => {
   const talk = [say("user_message_chunk", "고쳐 줘"), say("agent_message_chunk", "볼게요"), run("c1", "ls"), say("agent_message_chunk", "고쳤어요")];
   const marked = (id: string | null, fold: boolean, working = false) => {

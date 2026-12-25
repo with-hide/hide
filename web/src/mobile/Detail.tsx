@@ -564,6 +564,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         job={null}
         agent={agent?.agent_kind ?? null}
         running={footed}
+        unfinished={copy && agent !== null && agentWorking(agent)}
         workingSince={since}
         workingPhase={commandSince !== null ? "other" : null}
         row={row}

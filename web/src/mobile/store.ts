@@ -213,8 +213,11 @@ export type Detail = {
   shift?: number;
   /** Which conversation it is, as the computer names it (`PhoneAgent.session`). */
   session?: string;
-  /** The computer has not answered this open yet: what stands is what the page `held`, or the `copy` this phone kept (`keptTalk.ts`). */
-  awaits?: "held" | "copy";
+  /**
+   * The computer has not answered yet: what stands is what the page `held` as it was opened again, the `copy` this phone kept
+   * (`keptTalk.ts`), or what it held as the person came back to it from the terminal, during which the computer read none (`view`).
+   */
+  awaits?: "held" | "copy" | "view";
   /** What the conversation held when the person last had it in sight, until the computer has said what came since; and what did (`newWords.ts`). */
   seen?: readonly PhoneThreadUpdate[];
   fresh?: NewWords;
@@ -882,9 +885,10 @@ export function applyFrame(frame: ServerFrame): void {
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
       // Numbered anew, the line over the new words has lost its place; what was last seen of another conversation is none of this one's.
+      const answers = anew || detail.awaits === "view";
       const told: Partial<Detail> = conversation === "none" || other ? { seen: undefined, fresh: undefined }
-        : { ...(anew && !joined ? { fresh: undefined } : {}), ...(detail.seen && frame.mode !== "append" && !conversation.apart && looked() ? sinceSeen(detail.seen, conversation) : {}) };
-      const heard: Partial<Detail> = anew || conversation === "none" ? { awaits: undefined, session: frame.session ?? undefined } : {};
+        : { ...(anew && !joined ? { fresh: undefined } : {}), ...(detail.seen && (answers || frame.mode === "older") && !conversation.apart && looked() ? sinceSeen(detail.seen, conversation) : {}) };
+      const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
       patch({ detail: { ...detail, conversation, shift, running, find, ...heard, ...told } });
       return;
     }

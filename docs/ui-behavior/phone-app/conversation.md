@@ -48,10 +48,12 @@ An unavailable or changed source falls back through the existing feature-local r
 
 A conversation opened before, an agent's or a bot's and its threads' alike, comes in with its page on the newest 30 messages the phone last showed of it, over a slow link and with none (mission-186, [What the phone keeps](../../adr/0059-mobile-companion/kept-on-the-phone.md#what-the-phone-keeps)); what the computer then sends is joined to them, and the place being read stays where it is.
 Until the computer has answered, the dot stands beside the title as it does beside the list's ([A lost connection](../devices/phone.md#a-lost-connection)), and nothing of now is drawn from the copy: no question that waited for an answer, no terminal rows, no working line, no call that had not ended and none of what runs in the tray, no message waiting in line; a pull to the top reads no page before.
+Where its row still says the agent works, the last turn keeps its words and steps unfolded as they were last seen, none of them marked as running.
 A pane that runs another session shows none of the one before it, and an agent of a computer from before this is read at each open, as it was.
 
 `여기부터 새 말` stands between two rules over the first words that came since the person last had this conversation in sight (`NewWordsLine`, `web/src/mobile/newWords.ts`): the agent's or the bot's, or a letter's, never the operator's own, which alone make no line and stand above it when they came first.
 Out of sight is its page left, another tab of it, or the app put away; what is said while it is on screen is no news.
+What came is told once the computer has sent all it had, never from a row it said before the link was lost or the app put away; back from the terminal, under which it reads no conversation, the computer answers the way back even when nothing was said, and one from before this says nothing then, so there no line stands for what came under the terminal.
 Where a finished turn folds the words into its one line, the line stands over that; where more came than one page holds, it stands once the pages read back reach what was seen.
 It stays while the page is open, another page opened over it included, and is gone the next time it is opened; the conversation still opens at its end.
 

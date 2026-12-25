@@ -414,6 +414,9 @@ describe("a conversation opens on what this phone kept of it", () => {
     await press('[data-phone-agent="local|w1:p1"]');
     await settled("말 하나");
     expect(container.textContent).not.toContain("물어본 것?");
+    // Its row says the turn still works: the words last seen stay in view, with nothing drawn as running.
+    expect(container.textContent).toContain("말 둘");
+    expect(q("[data-conversation-working]")).toBeNull();
     const { drawnTalk } = await import("./keptTalk");
     const { conversation } = (await import("./store")).usePhone.getState().detail!;
     if (!conversation || conversation === "none") throw new Error("no copy");
@@ -534,6 +537,26 @@ describe("a conversation opens on what this phone kept of it", () => {
     await settled("말 넷");
     // With no move the computer had nothing new as the person came back: what it says from then on is said before their eyes.
     expect(talk()).toEqual(rev === 1 ? ["말 하나", "말 둘", "말 셋", "말 넷"] : ["말 하나", "말 둘", "말 셋", "—", "말 넷"]);
+  });
+
+  it("stands the line over what came while the terminal stood, once the computer answers the way back", async () => {
+    const page = await load();
+    await page.greet();
+    await page.serve(working(), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await page.serve(spoken(1, FIRST));
+    const go = (tab: string) => act(async () => { page.connection.setTab(tab as never); });
+    // Nothing was said meanwhile, and the computer says so: a word said afterwards is no news.
+    await go("terminal");
+    await go("conversation");
+    await page.serve({ type: "pong", id: 1 }, spoken(3, [], { mode: "append" }), spoken(3, [["agent", "말 셋"]], { mode: "append" }));
+    await settled("말 셋");
+    expect(talk()).not.toContain("—");
+    await go("terminal");
+    await go("conversation");
+    await page.serve({ type: "pong", id: 2 }, spoken(4, [["agent", "말 넷"]], { mode: "append" }));
+    await settled("말 넷");
+    expect(talk()).toEqual(["말 하나", "말 둘", "말 셋", "—", "말 넷"]);
   });
 
   it("waits for all that queued on a link that held before it says a bot said nothing new", async () => {
