@@ -90,16 +90,18 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   const folds = presses.onFold ? open.filter((line) => checkOf.get(line.id)?.folds) : [];
   const shown = open.find((line) => line.id === (answering ?? picked)) ?? open[0];
   const list = useOpenInSight(shown?.id, folded);
-  const first = fold?.folded ? open[0] : undefined;
+  // Folded, the line is the first question's but the one the box answers, which stands over its words already.
+  const waiting = open.filter((line) => line.id !== answering);
+  const first = fold?.folded ? waiting[0] : undefined;
   const asks = first ? checkOf.get(first.id) : undefined;
-  if (lines.length === 0 && more === 0) return null;
+  if (more === 0 && (lines.length === 0 || (fold?.folded && open.length > 0 && !first))) return null;
   const phone = size === "phone";
   const count = open.length + more;
   const lead = t("desk.asks.count", { count });
   return (
     <section {...keyboard} className={cn("flex min-h-0 min-w-0 flex-col", count > 0 && "bg-warning/10")} aria-label={t("desk.ask.question")} data-desk-checks={count} data-desk-checks-folded={folded || undefined}>
       {first && asks && fold ? (
-        <FoldedAsk said={first.text} more={count - 1} onUnfold={() => { fold.onUnfold(); if (folded) onToggle(); }} onAnswer={asks.what.kind === "question" && asks.what.writes && !asks.what.cut && answering !== asks.id ? () => presses.onWrite(asks) : null} data-desk-check-act="write" />
+        <FoldedAsk said={first.text} more={waiting.length - 1 + more} onUnfold={() => { fold.onUnfold(); if (folded) onToggle(); }} onAnswer={asks.what.kind === "question" && asks.what.writes && !asks.what.cut ? () => presses.onWrite(asks) : null} data-desk-check-act="write" />
       ) : count > 0 ? (
         <TrayHead
           open={!folded}

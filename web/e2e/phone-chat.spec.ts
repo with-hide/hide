@@ -130,6 +130,18 @@ test("under the keyboard a session's cards are one line with the talk at its end
   await still(page);
   expect((await box(tray)).height).toBeCloseTo(whole, 0);
   await expect(last).toBeInViewport({ ratio: 1 });
+
+  // The app's foot moves at once, while the cards still fold: the talk grows and shrinks within a frame and is still at its end.
+  await field.evaluate(async (element: HTMLElement) => {
+    const cards = document.querySelector<HTMLElement>("[data-phone-over-box] [data-desk-thread-asks]")!;
+    const tall = cards.offsetHeight;
+    element.focus();
+    while (cards.offsetHeight > tall * 0.8) await new Promise((done) => requestAnimationFrame(done));
+    document.documentElement.style.setProperty("--phone-viewport-height", "480px");
+  });
+  await still(page);
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("[data-thread-latest]")).toHaveCount(0);
 });
 
 test("a bot's 확인할 것 is one line until it is pressed, and one line again under the keyboard, the talk at its end over it (c2, D2)", async ({ page, relay }) => {

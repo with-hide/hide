@@ -138,13 +138,16 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
   const open = lines.filter((ask) => !isAway(ask.id));
   const several = lines.length > 1;
   const folded = fold?.folded ?? false;
+  // The question the box answers stands over its words already, so the line is the next one's.
+  const waiting = open.filter((ask) => ask.id !== answering);
+  const next = waiting[0] ?? (open.length === 0 ? first : undefined);
+  if (folded && over === null && !next && !toLook && !running) return null;
   // The first kind there is keeps the tray's one line, which opens all of it; the others fold away whole.
   const kinds = [over !== null, first !== undefined, toLook !== null, running !== null].filter(Boolean).length;
-  const lead = over !== null ? "over" : first ? "asks" : toLook ? "views" : "running";
+  const lead = over !== null ? "over" : (folded ? next : first) ? "asks" : toLook ? "views" : "running";
   const line = (kind: typeof lead, node: ReactNode) => (fold && kind !== lead ? <Unfold open={!folded}>{node}</Unfold> : node);
   const kept = (kind: typeof lead) => (folded && kind === lead && fold ? { onUnfold: fold.onUnfold, alone: kinds === 1 } : null);
   const answerOf = (ask: AskLine) => (onAnswer && !ask.answeredThere && !ask.untilAnswered ? () => onAnswer(ask) : null);
-  const next = open[0] ?? first;
   const row = (ask: AskLine, inList: boolean) => (
     <AskRow
       fold={inList ? null : (kept("asks")?.onUnfold ?? null)}
@@ -177,7 +180,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
         ) : (
           <>
             {folded && next ? (
-              <FoldedAsk said={next.text} more={open.length - 1} away={isAway(next.id)} onUnfold={() => { fold?.onUnfold(); if (!listOpen) toggleList(); }} onAnswer={answering === next.id || isAway(next.id) ? null : answerOf(next)} data-desk-thread-ask-answer={next.id} />
+              <FoldedAsk said={next.text} more={Math.max(0, waiting.length - 1)} away={isAway(next.id)} onUnfold={() => { fold?.onUnfold(); if (!listOpen) toggleList(); }} onAnswer={isAway(next.id) ? null : answerOf(next)} data-desk-thread-ask-answer={next.id} />
             ) : (
               <TrayHead
                 open={listOpen}
@@ -198,8 +201,8 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
             ) : null}
           </>
         ))}
-        {toLook ? line("views", <>{first ? <TrayRule /> : null}<ViewsTray {...toLook} fold={fold} kept={kept("views")} /></>) : null}
-        {running ? line("running", <>{first || toLook ? <TrayRule /> : null}<RunningTray {...running} fold={fold} kept={kept("running")} /></>) : null}
+        {toLook ? line("views", <>{first && !kept("views") ? <TrayRule /> : null}<ViewsTray {...toLook} fold={fold} kept={kept("views")} /></>) : null}
+        {running ? line("running", <>{(first || toLook) && !kept("running") ? <TrayRule /> : null}<RunningTray {...running} fold={fold} kept={kept("running")} /></>) : null}
       </div>
     </div>
   );
@@ -272,7 +275,7 @@ function AskRow({ ask, inList, away, lit, gone, touch, fold, onGo, onAnswer, onA
   if (touch) {
     return (
       <div className={cn("relative flex min-w-0 flex-col", lit && !fold && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
-        {fold ? <FoldedAsk said={said} more={0} away={away} onUnfold={fold} onAnswer={away || lit ? null : onAnswer} data-desk-thread-ask-answer={ask.id} /> : (
+        {fold ? <FoldedAsk said={said} more={0} away={away} onUnfold={fold} onAnswer={away ? null : onAnswer} data-desk-thread-ask-answer={ask.id} /> : (
           <>
             {dim ? null : <RowOverlayButton className="rounded-none" aria-label={t("desk.asks.go", { question: said })} onClick={onGo} data-desk-thread-ask={ask.id} />}
             <span className={cn("pointer-events-none relative flex min-h-(--size-touch-target) min-w-0 items-center gap-xs pl-md", TRAY_END_ROW)}>

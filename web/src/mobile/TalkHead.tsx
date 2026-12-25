@@ -44,7 +44,6 @@ const STATE_TONE: Partial<Record<RowMark, string>> = {
   going: "text-status-working",
   waiting: "text-status-working",
   turn: "text-warning",
-  look: "text-warning",
   done: "text-success",
 };
 

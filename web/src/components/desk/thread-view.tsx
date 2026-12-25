@@ -384,6 +384,8 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const anchor = useRef<ScrollPlace | null>(kept);
   const atEnd = useRef(kept === null);
   const lastTop = useRef(0);
+  /** How tall the box was as its end was last put in view: the phone's keyboard, and what folds over the reply under it, change that. */
+  const viewed = useRef(0);
   // On a phone, programmatic `scrollTop` writes during an active touch drag or momentum scroll cancel iOS WebKit momentum
   // and cause visible stutter, so a row's new height moves the scroll only once the gesture settles.
   const touching = useRef(false);
@@ -452,9 +454,11 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     // the rows growing as they are measured or as words stream in are followed, never fighting an active touch drag.
     const observer = new ResizeObserver(() => {
       if (touching.current) return;
+      viewed.current = box.clientHeight;
       if (anchor.current) placeAt(box, anchor.current);
       else if (atEnd.current) follow();
     });
+    viewed.current = box.clientHeight;
     observer.observe(element);
     // The phone's keyboard takes the lower part of the conversation, whose end stays in view above it.
     if (phone) observer.observe(box);
@@ -480,6 +484,8 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const onScroll = () => {
     const box = ref.current;
     if (!box) return;
+    // A box that grew and shrank since is no reader leaving its end: the observer, told after this, puts the end in view again.
+    if (phone && atEnd.current && !touching.current && box.clientHeight !== viewed.current) return;
     // The held place goes with the reader's own scroll only. The list's own (its lines read again and the box emptied
     // for a moment, rows measured, a page joining) can reach here a frame after the layout that made it, when the
     // held row stands anywhere, so the place stays held and the next layout places it again.

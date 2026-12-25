@@ -305,6 +305,16 @@ it("is one line while it is folded on the phone, whatever it holds, and a press 
   await press("[data-tray-views-head]");
   expect([onUnfold.mock.calls.length, opened.mock.calls]).toEqual([1, [["a"]]]);
 
+  // The question the box answers stands over its words, so the line is the next thing there is, or none.
+  const answers = (asks: AskLine[], outputs: DeskOutput[]) => act(async () => root.render(<TooltipProvider><ThreadAsks tucked={false} fold={fold(true)} asks={asks} answering={ASK.id} onGo={onGo} onAnswer={onAnswer} views={outputTrayViews(outputs, () => undefined)} running={null} /></TooltipProvider>));
+  await answers([ASK, later], views);
+  expect(reads()).toBe(`${later.text}Reply`);
+  await answers([ASK], views);
+  expect(reads()).toBe("To look at 2·a.md +1 more");
+  await answers([ASK], []);
+  expect(element.querySelector("[data-desk-thread-asks]")).toBeNull();
+  await draw([], [output("a", false)], null);
+
   // A press leaves the cursor in the field under it, so the keyboard stays until what was pressed has opened.
   const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
   element.querySelector("[data-tray-views-head]")!.dispatchEvent(down);
