@@ -25,6 +25,24 @@ beforeAll(async () => {
 }, fixtureBuildTimeout(["hide-processes", "noop"]));
 
 /**
+ * A Node script that writes its pid to `pidFile` and waits. The file takes its
+ * name only once the pid is in it, since both the scripts below and the tests
+ * take its existence for the pid: a write makes the file first and fills it
+ * after, and one read between the two gave no pid (with-hide/hide#4461).
+ */
+const waiting = (pidFile: string) => {
+  const part = JSON.stringify(`${pidFile}.part`);
+  return `const fs = require("node:fs"); fs.writeFileSync(${part}, String(process.pid)); fs.renameSync(${part}, ${JSON.stringify(pidFile)}); setTimeout(() => {}, 60000);`;
+};
+
+/** The pid `waiting` wrote. Anything else is refused: `kill` takes 0 for this process's own group, which would read as a process that never ends. */
+const pidIn = (pidFile: string): number => {
+  const written = fs.readFileSync(pidFile, "utf8");
+  if (!/^[1-9]\d*$/.test(written)) throw new Error(`${pidFile} holds no pid: ${JSON.stringify(written)}`);
+  return Number(written);
+};
+
+/**
  * A Node script whose child starts a grandchild, which writes its pid to
  * `pidFile` and waits; the child exits once the file is there, and the
  * script exits after the child. On Windows each is started detached, so no
@@ -33,10 +51,9 @@ beforeAll(async () => {
  */
 const grandparent = (pidFile: string) => {
   const detached = JSON.stringify(windows);
-  const grandchild = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`;
   const child = `
 const fs = require("node:fs");
-require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: "ignore", detached: ${detached} });
+require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(waiting(pidFile))}], { stdio: "ignore", detached: ${detached} });
 const wait = () => fs.existsSync(${JSON.stringify(pidFile)}) ? process.exit(0) : setTimeout(wait, 20);
 wait();
 `;
@@ -51,7 +68,7 @@ wait();
 const parentOfHolder = (pidFile: string, { stay, holdOutput }: { stay: boolean; holdOutput: boolean }) => `
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-spawn(process.execPath, ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`)}], { stdio: ${holdOutput ? '["ignore", "inherit", "inherit"]' : '"ignore"'} });
+spawn(process.execPath, ["-e", ${JSON.stringify(waiting(pidFile))}], { stdio: ${holdOutput ? '["ignore", "inherit", "inherit"]' : '"ignore"'} });
 const wait = () => fs.existsSync(${JSON.stringify(pidFile)}) ? ${stay ? "setTimeout(() => {}, 60000)" : "process.exit(0)"} : setTimeout(wait, 20);
 wait();
 `;
@@ -100,7 +117,7 @@ test("a first process that exits before what it started leaves none of it runnin
     const done = await runBounded(process.execPath, ["-e", parentOfHolder(pidFile, { stay: false, holdOutput: false })], { ...bounds, timeoutMs: 10_000 });
     expect(done.status).toBe(0);
     // An ended Unix holder is reaped by init a moment later; until then it answers as a zombie.
-    const holder = Number(fs.readFileSync(pidFile, "utf8"));
+    const holder = pidIn(pidFile);
     await expect.poll(() => alive(holder), { timeout: 2_000 }).toBe(false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -115,7 +132,7 @@ test("a grandchild whose parent exited first is ended with the tree", { timeout:
     expect(done.status).toBe(0);
     // The job counted the script, its child and the grandchild.
     if (windows) expect(done.processes).toBe(3);
-    const grandchild = Number(fs.readFileSync(pidFile, "utf8"));
+    const grandchild = pidIn(pidFile);
     await expect.poll(() => alive(grandchild), { timeout: 2_000 }).toBe(false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -142,7 +159,7 @@ test("a tree still running at its deadline is ended whole, with what holds its o
     expect(failed).toBeInstanceOf(BoundedChildError);
     expect((failed as BoundedChildError).message).toContain("did not end within");
     expect((failed as BoundedChildError).treeEnded).toBe(true);
-    const holder = Number(fs.readFileSync(pidFile, "utf8"));
+    const holder = pidIn(pidFile);
     await expect.poll(() => alive(holder), { timeout: 2_000 }).toBe(false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -155,7 +172,7 @@ test("a worker that exits first ends the tree", { timeout: 30_000 }, async () =>
   try {
     const run = runBounded(process.execPath, ["-e", parentOfHolder(pidFile, { stay: true, holdOutput: true })], { ...bounds, timeoutMs: 20_000 });
     await expect.poll(() => fs.existsSync(pidFile), { timeout: 10_000 }).toBe(true);
-    const holder = Number(fs.readFileSync(pidFile, "utf8"));
+    const holder = pidIn(pidFile);
     // What the worker's exit runs.
     stopEveryOwned();
     await expect.poll(() => alive(holder), { timeout: 2_000 }).toBe(false);
@@ -170,12 +187,11 @@ test("a first-compile step that does not end by its deadline is ended, with noth
   const dir = scratch();
   const pidFile = path.join(dir, "compiler.pid");
   try {
-    const hanging = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`;
-    const failed = await runAlone(process.execPath, ["-e", hanging], { timeoutMs: 5_000, outputBytes: bounds.outputBytes }).then(() => undefined, (error: unknown) => error);
+    const failed = await runAlone(process.execPath, ["-e", waiting(pidFile)], { timeoutMs: 5_000, outputBytes: bounds.outputBytes }).then(() => undefined, (error: unknown) => error);
     expect(failed).toBeInstanceOf(BoundedChildError);
     expect((failed as BoundedChildError).message).toContain("did not end within");
     expect((failed as BoundedChildError).treeEnded).toBe(true);
-    const compiler = Number(fs.readFileSync(pidFile, "utf8"));
+    const compiler = pidIn(pidFile);
     await expect.poll(() => alive(compiler), { timeout: 2_000 }).toBe(false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

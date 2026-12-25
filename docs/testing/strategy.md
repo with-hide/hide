@@ -120,6 +120,9 @@ Keep one representative journey per user-visible flow; when a long spec carries 
 - A row the snapshot shows is not a state the core has acted on.
   A pane is drawn before the engine confirms its split or close, so `splitPane` and `closePane` return once the tab's geometry line is empty (`tabGeometrySettled`), or an operation sent next starts beside it and is never answered (with-hide/hide-private#537).
   An agent's row names its session before a session pass has laid the delivery observation that lets the pane call `hide agent spawn`, so the family fixture polls the read-only `hide agent show here`, which resolves its caller the same way, before the parent spawns its child (#130).
+- A file that exists is not a file that is written: a write creates it first and fills it after.
+  A script that tells a test something through a file writes it under another name and renames it, so the name the test waits for never holds half an answer (`waiting` in `web/e2e/bounded-child.unit.ts`).
+  A pid file read between the two gave pid 0, which `kill` answers for the caller's own process group, so the test waited out its limit for a process that had already ended (#4461).
 - To prove that something stayed unchanged, wait for the action that could change it to finish.
   For example, a file can still hold its original text while a save is in flight.
   Wait for the refusal before checking both the text on disk and the unsaved edit in the tab.
