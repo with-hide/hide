@@ -1,10 +1,10 @@
 - Agent and bot conversations read as one chat.
 - Start an agent with a file or by voice.
-- Follow a mission as one flow, its question on top.
+- Follow a mission as one flow.
 - Read a pull request's changed lines before you merge.
 - A sent message shows at once, even on a slow link.
+- Words sent with no link go once it is back.
 - A conversation opens on its last words, a line over the new.
 - See twice as much of the talk while you type.
-- A half-written reply stays when you move between screens.
+- A half-written reply stays between screens.
 - Adding an agent sits under your thumb.
-- Sheets pull down to close.

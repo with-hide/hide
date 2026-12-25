@@ -201,6 +201,15 @@
         {
           "kind": "change",
           "text": {
+            "en": "On the phone, words you send with no link are kept and go by themselves once it is back, in order; if the agent said something new meanwhile, you choose to send or take them back.",
+            "ko": "폰에서 연결이 끊겨도 보낸 말은 폰에 남아 있다가 연결되면 순서대로 저절로 가요. 그사이 에이전트가 새로 말했으면 보낼지 거둘지 골라요.",
+            "zh-CN": "在手机上没有连接时发送的话会保存在手机里，连接恢复后按顺序自动发出；如果这期间智能体又说了新的内容，你可以选择发送还是收回。",
+            "ja": "スマホで接続がないときに送った言葉はスマホに残り、つながると順番に自動で送られます。その間にエージェントが新しく何か言っていたら、送るか取り消すかを選べます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
             "en": "A phone conversation opens at once on its last words, with a line over the ones that are new since you last looked.",
             "ko": "폰에서 대화를 열면 마지막 내용이 바로 보이고, 지난번 이후 새로 온 내용 위에 줄이 그어져요.",
             "zh-CN": "在手机上打开对话时会立刻显示最后的内容，上次查看之后的新消息上方会有一条线。",
@@ -241,6 +250,15 @@
             "ko": "폰 대화의 머리가 두 줄로 줄고, 입력하는 동안 입력창 위 카드가 한 줄로 접혀서 대화가 두 배쯤 더 보여요.",
             "zh-CN": "手机上对话的顶部缩成两行，输入时输入框上方的卡片会折叠成一行，能看到的对话多了约一倍。",
             "ja": "スマホの会話の見出しが 2 行に縮み、入力中は入力欄の上のカードが 1 行にたたまれるので、会話が倍ほど見えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "In the iPhone app, the page no longer drops and slides back up when the keyboard comes; the reply field rises with it.",
+            "ko": "iPhone 앱에서 키보드가 올라올 때 화면이 내려갔다 다시 올라오던 문제를 고쳤어요. 이제 답장 칸만 키보드와 함께 올라와요.",
+            "zh-CN": "修复了 iPhone 应用中键盘弹出时整个页面先下降再滑回的问题，现在只有回复框随键盘上升。",
+            "ja": "iPhone アプリでキーボードが出るとき、画面が下がってから戻っていた問題を直しました。返信欄だけがキーボードといっしょに上がります。"
           }
         },
         {
