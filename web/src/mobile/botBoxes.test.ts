@@ -3,7 +3,7 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, type BotBox } from "./botThreads";
+import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, talkBot, type BotBox } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { readList } from "./keptStore";
 import type { PhoneMessage } from "./protocol";
@@ -130,8 +130,30 @@ it("keeps why a message came back with its words, wherever the phone went meanwh
   answer({ ok: false, code: "busy" });
   openThread("deploy", 14);
   expect(draftOf("thread:14")).toEqual({ text: "봐 줘", unsent: "busy" });
-  setBotDraft("thread:14", { text: "봐 주세요" });
+  setBotDraft("thread:14", { next: "codex" });
+  expect(draftOf("thread:14")?.unsent).toBe("busy");
+  setBotDraft("thread:14", { text: "봐 주세요", next: undefined });
   expect(draftOf("thread:14")).toEqual({ text: "봐 주세요" });
+});
+
+it("keeps why files sent with no words came back, with the files, and forgets it once they are sent", () => {
+  const talk = boxKey(TALK);
+  pick(talk, "a.txt");
+  press(TALK);
+  answer({ ok: false, code: "busy" });
+  expect([draftOf(talk), filesOf(talk)]).toEqual([{ text: "", unsent: "busy" }, ["a.txt"]]);
+  press(TALK);
+  expect([draftOf(talk), filesOf(talk)]).toEqual([undefined, []]);
+});
+
+it("tells talk mode its turn was refused, though typed words waited behind it", async () => {
+  held();
+  const turn = talkBot(TALK)("말로 한 것");
+  setBotDraft(boxKey(TALK), { text: "친 것" });
+  press(TALK);
+  answer({ ok: false, code: "busy" });
+  expect(await turn).toBe("refused");
+  expect(draftOf(boxKey(TALK))?.text).toBe("친 것");
 });
 
 it("lets the files of a message the page shows go when its answer never comes", () => {

@@ -334,26 +334,28 @@ function sendNextToBot(): void {
 function sendEnded(id: number | undefined, box: string, code: string): void {
   const { sent } = usePhone.getState();
   const message = sent.find((one) => one.id === id);
-  patch({ botSending: null });
   if (message?.shown) {
     sentFilesTaken(sentBox(message.id));
-    patch({ sent: sent.filter((one) => one !== message) });
-  } else if (!message || !wordsBack(message.place, code)) patch({ botRefusal: { box, code } });
+    patch({ botSending: null, sent: sent.filter((one) => one !== message) });
+  } else {
+    if (message) wordsBack(message.place, code);
+    // In the one change that ends the send, which who waits for it (`talkBot`, `answerBot`) reads how it ended from.
+    patch({ botSending: null, ...(!message || message.spoken ? { botRefusal: { box, code } } : {}) });
+  }
   sendNextToBot();
 }
 
 /**
- * Gives the messages of box `box` back to it (`giveBack`); false when none came back. The words of a press that got no answer, back
+ * Gives the messages of box `box` back to it (`giveBack`). The words of a press that got no answer, back
  * as they were, are that press's still: sent again they go under its id and intent.
  */
-function wordsBack(box: string, code: string | null): boolean {
+function wordsBack(box: string, code: string | null): void {
   const since = usePhone.getState().botDrafts[box];
   const back = giveBack(box, code);
   const kept = unansweredKey(box);
   const last = unanswered.get(kept);
   const own = back[0]?.to;
   if (last && back.length === 1 && !since && own?.kind === "bot" && last.draft === own.draft) unanswered.set(kept, { ...last, draft: usePhone.getState().botDrafts[box] });
-  return back.length > 0;
 }
 
 /** The core took message `id`, whose record thread `thread` holds where its send made one. */
@@ -362,7 +364,12 @@ function messageTaken(id: number, from: BotBox, thread: number | null): void {
   const { sent } = usePhone.getState();
   const message = sent.find((one) => one.id === id);
   if (message?.to.kind !== "bot") return;
-  if (from.kind !== "start") return patch({ sent: message.to.elsewhere ? sent.filter((one) => one.id !== id) : taken(sent, id, message.line) });
+  if (from.kind !== "start") {
+    const { page } = conversationOf(from);
+    const now = message.to.elsewhere ? sent.filter((one) => one.id !== id) : taken(sent, id, message.line);
+    // The page may show it already, which only the answer tells for one pressed before anything of it was read.
+    return patch({ sent: page ? botShown(now, message.place, page) : now });
+  }
   if (thread === null) {
     // The new thread is not known yet: what was written since goes back to its box, which asks for it.
     patch({ sent: sent.filter((one) => one.id !== id) });
@@ -492,7 +499,7 @@ function threadMade(from: StartBox, box: string, thread: number | null): void {
   startSent(from.bot, from.start.item, thread);
 }
 
-const EMPTIED = { text: "", quote: undefined, next: undefined, bots: undefined };
+const EMPTIED = { text: "", quote: undefined, next: undefined, bots: undefined, unsent: undefined };
 
 /**
  * A new thread not sent yet is cleared (contract B6): its words and files go. A press of it that got no answer stays known, since an

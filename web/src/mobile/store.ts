@@ -1380,7 +1380,8 @@ export function joinedDraft(first: BotDraft | undefined, then: BotDraft | undefi
 /** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
 export function setBotDraft(box: string, change: Partial<BotDraft>): void {
   usePhone.setState((state) => {
-    const { text, quote, next, bots, unsent } = { ...(state.botDrafts[box] ?? NO_DRAFT), unsent: undefined, ...change };
+    const was = state.botDrafts[box] ?? NO_DRAFT;
+    const { text, quote, next, bots, unsent } = { ...was, ...(change.text === undefined || change.text === was.text ? {} : { unsent: undefined }), ...change };
     const drafts = { ...state.botDrafts };
     // The bots picked with `@` stay while there are words to hold their names; the send reads which still do (`pickedBots`).
     const picked = text && bots?.length ? { bots } : {};

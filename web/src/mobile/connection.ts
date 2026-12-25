@@ -66,7 +66,7 @@ import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botT
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { giveBack, openBar } from "./giveBack";
-import { agentPlace, changed, newSentId, sentBox, sentFull, sessionPlace, taken, withSent, type SentMessage } from "./sentWords";
+import { agentPlace, changed, newSentId, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import type { Presence } from "./presence";
@@ -1386,7 +1386,7 @@ function wordsBack(place: string, code: string): void {
   if (first?.to.kind !== "agent") return;
   const { key, requestId, draft } = first.to;
   const tag = keyTag(key);
-  if (rest.length > 0 || replyDrafts[tag]) return;
+  if (rest.length > 0 || replyDrafts[tag]?.text || replyDrafts[tag]?.question) return;
   const ids = files.filter((file) => file.box === sentBox(first.id)).map((file) => file.id);
   rememberReply(tag, { intent: `${first.text}\u0000${ids.join(",")}`, files: ids, requestId, key, words: draft.text });
 }
@@ -1599,7 +1599,11 @@ function settleInput(requestId: string | undefined, ok: boolean, reason: string 
 function settleMessage(message: SentMessage, ok: boolean, reason: string | null, queued: boolean): void {
   if (ok || message.shown) {
     sentFilesTaken(sentBox(message.id));
-    patch({ sent: taken(usePhone.getState().sent, message.id, queued) });
+    const { sent, detail } = usePhone.getState();
+    const now = taken(sent, message.id, queued);
+    // The record may show it already, which only the answer tells for one pressed before anything of it was read.
+    const read = message.to.kind === "agent" && sameKey(detail?.key ?? null, message.to.key) ? detail?.conversation : null;
+    patch({ sent: read && read !== "none" && message.to.kind === "agent" ? sessionShown(now, message.to.key, read, { anew: false, dropFrom: null }) : now });
     return;
   }
   wordsBack(message.place, reason ?? "unavailable");

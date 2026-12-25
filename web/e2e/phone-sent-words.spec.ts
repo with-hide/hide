@@ -121,14 +121,14 @@ test("a message put in a bot's waiting line brings a reader further up back to t
   await atRest(page);
   const [field, scroller] = [page.locator('[data-phone-bot-input="bot:hide"]'), page.locator('[data-phone-bot-room="hide"] > div.overflow-auto')];
   relay.state.linkMs = ONE_WAY_MS;
-  await field.fill("하나");
+  await field.fill("먼저 이거요");
   await page.locator("[data-phone-bot-send]").tap();
   await scroller.evaluate((element) => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -900, bubbles: true }));
     element.scrollTop -= 900;
   });
-  await expect(page.locator("[data-desk-user-words]", { hasText: "하나" })).not.toBeInViewport();
-  await field.fill("둘");
+  await expect(page.locator("[data-desk-user-words]", { hasText: "먼저 이거요" })).not.toBeInViewport();
+  await field.fill("다음은 이거요");
   await page.locator("[data-phone-bot-send]").tap();
   await expect(page.locator("[data-phone-bot-queued-sent]")).toBeInViewport({ ratio: 1 });
 });

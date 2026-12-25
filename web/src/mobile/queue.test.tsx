@@ -321,6 +321,16 @@ it("draws the message after a taken command in the conversation of an agent at r
   await unmount();
 });
 
+it("draws one message for words pressed before the conversation was read, though its first page answers them already", async () => {
+  const { container, serve, type, send, inputs, unmount } = await openDetail({ answer: true });
+  await type("좋아요");
+  await act(async () => send().click());
+  await serve(talks([said(1, "you", "좋아요"), said(2, "agent", "네")]));
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
+  expect(bubbles(container)).toEqual([["좋아요", null]]);
+  await unmount();
+});
+
 it("sends words not taken again under the same request while they stand as they were", async () => {
   const { serve, type, send, inputs, field, unmount } = await openDetail({ answer: true });
   await serve(talks(ASKED));
