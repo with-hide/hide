@@ -210,3 +210,54 @@ describe("a computer's last list", () => {
     expect(await lists()).toEqual([]);
   });
 });
+
+describe("a conversation's words", () => {
+  const WORDS = JSON.stringify({ session: "one", words: "the operator's private words" });
+
+  it("come back whole to their own pairing alone, readable nowhere on the phone, and are no row of the kept Views", async () => {
+    await keep("v", text("a View"));
+    await store.keepTalk(A, PANE, WORDS);
+    expect(await store.readTalk(A, PANE)).toBe(WORDS);
+    expect(await store.readTalk(A, { thread: 7 })).toBeNull();
+    const { dump } = await onDisk();
+    for (const secret of ["private words", "w1:p1", A.credential]) expect(dump).not.toContain(secret);
+    expect((await store.listKept(A)).map((one) => one.row.id)).toEqual(["v"]);
+    // The agent's list of Views says nothing of its conversation.
+    await store.dropUnlisted(A, PANE, []);
+    expect(await store.readTalk(A, PANE)).toBe(WORDS);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await store.readTalk({ ...A, credential: "another" }, PANE)).toBeNull();
+  });
+
+  it("are at most so many over every computer, the oldest going first and no View for them", async () => {
+    const B = { room: "room-b", credential: "b" };
+    await keep("v", text("a View"), NOW - HOUR);
+    for (let at = 0; at <= store.KEPT_TALKS; at += 1) {
+      vi.setSystemTime(NOW + at);
+      await store.keepTalk(at % 2 ? B : A, { thread: at }, WORDS);
+    }
+    expect((await onDisk()).heads).toHaveLength(store.KEPT_TALKS + 1);
+    expect(await store.readTalk(A, { thread: 0 })).toBeNull();
+    expect(await store.readTalk(B, { thread: 1 })).toBe(WORDS);
+    expect(await store.listKept(A)).toHaveLength(1);
+    // The same one again takes its own copy's place.
+    await store.keepTalk(B, { thread: 1 }, WORDS);
+    expect((await onDisk()).heads).toHaveLength(store.KEPT_TALKS + 1);
+  });
+
+  it("go after seven days, when the computer has the conversation no more, and with the pairing", async () => {
+    await store.keepTalk(A, PANE, WORDS);
+    await store.keepTalk(A, { thread: 7 }, WORDS);
+    await store.dropTalk(A, { thread: 7 });
+    expect((await onDisk()).heads).toHaveLength(1);
+    vi.setSystemTime(NOW + store.KEPT_MS);
+    expect(await store.readTalk(A, PANE)).toBeNull();
+    expect((await onDisk()).heads).toEqual([]);
+    await store.keepTalk(A, PANE, WORDS);
+    const landing = store.keepTalk(A, { thread: 8 }, WORDS);
+    await store.forgetKept(A.room);
+    await landing;
+    await store.keepTalk(A, PANE, WORDS);
+    expect((await onDisk()).heads).toEqual([]);
+  });
+});

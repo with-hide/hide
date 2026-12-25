@@ -5,8 +5,8 @@
 use hide_node_link::glab::{HOST, MINIMUM_VERSION, SIGN_IN, is_project_path};
 
 use crate::code_host::{
-    ByNumber, CardRead, ChangeRequestPage, CodeHost, CommitChecks, HeadMerge, HostAccess,
-    HostReads, MergeProof, Place, ReadClock, RepositoryRef,
+    ByNumber, CardRead, ChangeRequestPage, ChangedFile, ChangedFileFailure, CodeHost, CommitChecks,
+    HeadMerge, HostAccess, HostReads, MergeProof, Place, ReadClock, RepositoryRef,
 };
 use crate::node_access::NodeLink;
 
@@ -207,6 +207,17 @@ impl CodeHost for Gitlab {
         let repository = super::repository_of(place)
             .ok_or_else(|| "the checkout names no gitlab.com project".to_owned())?;
         super::read_card(node, repository, number)
+    }
+
+    fn changed_file(
+        &self,
+        node: &dyn NodeLink,
+        repository: &RepositoryRef,
+        number: u32,
+        head: &str,
+        path: &str,
+    ) -> Result<ChangedFile, ChangedFileFailure> {
+        super::merge_request::changed_file(node, repository, number, head, path)
     }
 
     /// The merge at the head the operator saw (`super::merge_request`).

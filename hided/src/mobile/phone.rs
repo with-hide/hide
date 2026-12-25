@@ -10,7 +10,7 @@
 //! agent from it, wake a sleeping agent in its pane, wake or inspect a listed
 //! sleeping conversation, answer the decision a listed mission waits on
 //! (`answer_mission`), read, merge or hand to an agent a listed pull request
-//! (`read_pr`, `merge_pr`, `read_pr_feedback`, `delegate_pr`), press on the
+//! (`read_pr`, `read_pr_file`, `merge_pr`, `read_pr_feedback`, `delegate_pr`), press on the
 //! open detail's waiting words (`queue`), register or
 //! report its push subscription, ask whether hided still answers (`ping`),
 //! confirm what it has read (`ack`), and look at one View an agent of its
@@ -553,6 +553,22 @@ impl View {
 struct Ask {
     view: View,
     lines: u32,
+    /// How many times the phone came back to the conversation, each of which
+    /// is answered: a return right after the terminal was shown leaves the
+    /// view as the detail last read it.
+    returns: u64,
+}
+
+impl Ask {
+    /// The phone shows `view` now; whether that is anything to answer.
+    fn show(&mut self, view: View) -> bool {
+        let changed = self.view != view;
+        self.view = view;
+        if view == View::Conversation {
+            self.returns += 1;
+        }
+        changed || view == View::Conversation
+    }
 }
 
 /// What a phone has open: at most one agent's detail, the start sheet, at
@@ -804,8 +820,15 @@ fn spawn_detail(
         // The words the pane's terminal input holds the phone was last told.
         let mut told_leftover: Option<Value> = None;
         let mut search: Option<Search> = None;
+        // The phone's returns to the conversation answered so far.
+        let mut returns = 0;
         loop {
             let ask = *asks.borrow_and_update();
+            // The conversation was not read while the terminal stood: the
+            // phone that comes back to it is always answered, with nothing
+            // when nothing was said, so it tells what came meanwhile from
+            // what is said before the person's eyes.
+            let back = ask.view == View::Conversation && ask.returns != returns;
             let mut outgoing = Vec::new();
             outgoing.extend(looks_step(&mobile, &key, reads, &mut told_looks).await);
             outgoing.extend(queue_step(&mobile, &key, &mut told_queue).await);
@@ -817,6 +840,7 @@ fn spawn_detail(
                         .await;
                 transcript = next;
                 calls = next_calls;
+                returns = ask.returns;
                 let running = running(&mobile, &key, calls.as_ref());
                 match frame {
                     Some(mut frame) => {
@@ -824,9 +848,10 @@ fn spawn_detail(
                         told_running = running;
                         outgoing.push(frame);
                     }
-                    // A command started or ended with no message: the
-                    // conversation is told its running line alone.
-                    None if transcript.is_some() && running != told_running => {
+                    // A command started or ended with no message, or the
+                    // phone came back to the conversation: it is told its
+                    // running line alone.
+                    None if transcript.is_some() && (back || running != told_running) => {
                         let mut frame = conversation_frame(
                             &key,
                             "append",
@@ -954,6 +979,7 @@ async fn show_hit(
     let (open, page, sessions, found) = opened;
     let mut frame = conversation_frame(key, "reset", &page, form, sessions);
     frame["before"] = json!(page.before);
+    frame["session"] = json!(open.source().name());
     frame["found"] = json!({"id": found});
     Some((open, frame))
 }
@@ -1325,6 +1351,7 @@ async fn conversation_step(
         let mut frame = conversation_frame(key, mode, &page, form, sessions);
         if mode == "reset" {
             frame["before"] = json!(page.before);
+            frame["session"] = json!(transcript.as_ref().and_then(|open| open.source().name()));
         }
         frame
     });
@@ -1820,6 +1847,10 @@ async fn run(
     // docs/adr/0059-mobile-companion/files-and-input.md); a list from an
     // older one is its names and counts alone. An addition.
     hello["look_code"] = json!(true);
+    // It sends the changed lines of a file of a pull request
+    // (`read_pr_file`); a pull request of an older one lists its files'
+    // names and counts alone. An addition.
+    hello["pr_files"] = json!(true);
     // This computer's product device id, which another computer's
     // `machines` names it by, so the phone knows which of those it has.
     hello["machine"] = json!(mobile.node().as_str());
@@ -2060,6 +2091,7 @@ async fn handle(
             let (ask, asks) = tokio::sync::watch::channel(Ask {
                 view,
                 lines: pane::FIRST_LINES,
+                returns: 0,
             });
             let (older, older_asks) = mpsc::channel(1);
             let (told, shown) = tokio::sync::watch::channel(None);
@@ -2095,11 +2127,7 @@ async fn handle(
         }
         "view" => {
             match (open.detail.as_ref(), View::of(message)) {
-                (Some(detail), Some(view)) => detail.ask.send_if_modified(|ask| {
-                    let changed = ask.view != view;
-                    ask.view = view;
-                    changed
-                }),
+                (Some(detail), Some(view)) => detail.ask.send_if_modified(|ask| ask.show(view)),
                 (_, None) => {
                     refusal_logged("scope.refused", Some(phone_id), "view");
                     false
@@ -2184,6 +2212,7 @@ async fn handle(
         "read_pr" | "merge_pr" | "read_pr_feedback" => {
             Some(pr_request(mobile, phone_id, kind, message).await)
         }
+        "read_pr_file" => read_pr_file(mobile, phone_id, message, open),
         "automation" => Some(automation_request(mobile, phone_id, message).await),
         "queue" => Some(queue_request(mobile, phone_id, message, projection).await),
         "bot_thread" => {
@@ -2672,6 +2701,45 @@ async fn look_code(
         &open.lists,
     ));
     None
+}
+
+/// `read_pr_file`: starts sending the changed lines of one file of a listed
+/// pull request (`prs::file`, `looks::open_pr_file`). It is the connection's
+/// one transfer, as a View's, and its answers are a View's frames under the
+/// request's id, a refusal included.
+fn read_pr_file(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    open: &mut Open,
+) -> Option<Value> {
+    let answer = |state: &str| {
+        Some(json!({
+            "type": "look_result", "request_id": message.get("request_id"),
+            "view_id": message.get("pr"), "state": state,
+        }))
+    };
+    let Some(request_id) = request_id_of(message) else {
+        refusal_logged("scope.refused", Some(phone_id), "pr_file_request");
+        return answer("refused");
+    };
+    if mobile.still_admitted(phone_id).is_err() {
+        return answer("refused");
+    }
+    match prs::file(message, &mobile.prs()) {
+        Ok(ask) => {
+            open.look = Some(looks::open_pr_file(mobile, &open.outlet, request_id, ask));
+            None
+        }
+        Err(state) => {
+            refusal_logged(
+                "scope.refused",
+                Some(phone_id),
+                &format!("read_pr_file:{state}"),
+            );
+            answer(state)
+        }
+    }
 }
 
 /// `still_open`: starts sending a done step's kept picture, named as the
@@ -6303,6 +6371,81 @@ mod tests {
         message
     }
 
+    /// A file is read for a listed pull request at the head its card shows,
+    /// by a phone still let in; every other ask is answered under its request
+    /// id and starts no transfer.
+    #[tokio::test]
+    async fn a_pull_requests_file_is_read_only_as_its_card_lists_it() {
+        use super::super::prs::fixture::HEAD;
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = mobile_with(directory.path(), &gate);
+        listing(&mobile, HEAD);
+        let phone = paired(&mobile);
+        let (frames, _received) = mpsc::channel::<Value>(64);
+        let mut open = opened(&frames);
+        let ask = |head: &str, file: &str| {
+            pr_message(
+                "read_pr_file",
+                "file-1",
+                json!({"head": head, "file": file}),
+            )
+        };
+        for (message, state) in [
+            (ask(&"f".repeat(40), "src/a.rs"), "head_moved"),
+            (ask(HEAD, "src/b.rs"), "not_found"),
+        ] {
+            let answer = read_pr_file(&mobile, &phone, &message, &mut open).unwrap();
+            assert_eq!(
+                answer,
+                json!({"type": "look_result", "request_id": "file-1", "view_id": "w1#1", "state": state})
+            );
+            assert!(open.look.is_none());
+        }
+        let stranger = read_pr_file(&mobile, "nobody", &ask(HEAD, "src/a.rs"), &mut open).unwrap();
+        assert_eq!(stranger["state"], "refused");
+        assert_eq!(
+            read_pr_file(&mobile, &phone, &ask(HEAD, "src/a.rs"), &mut open),
+            None
+        );
+        assert!(open.look.is_some(), "the read is the connection's transfer");
+    }
+
+    /// The computer asks a host for one file at a time, whichever phone
+    /// wants it: a second waits for the first to end.
+    #[tokio::test]
+    async fn a_pull_requests_file_waits_for_the_one_being_read() {
+        use super::super::prs::fixture::HEAD;
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = mobile_with(directory.path(), &gate);
+        listing(&mobile, HEAD);
+        let phone = paired(&mobile);
+        let (frames, mut received) = mpsc::channel::<Value>(64);
+        let mut open = opened(&frames);
+        let first = Arc::clone(mobile.pr_file_turn())
+            .acquire_owned()
+            .await
+            .unwrap();
+        let ask = pr_message(
+            "read_pr_file",
+            "file-1",
+            json!({"head": HEAD, "file": "src/a.rs"}),
+        );
+        assert_eq!(read_pr_file(&mobile, &phone, &ask, &mut open), None);
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert!(received.try_recv().is_err(), "nothing is read yet");
+        drop(first);
+        // This test's core lists no such project, which ends the read.
+        let answer = received.recv().await.unwrap();
+        assert_eq!(
+            (&answer["request_id"], &answer["state"]),
+            (&json!("file-1"), &json!("unavailable"))
+        );
+    }
+
     #[tokio::test]
     async fn the_same_merge_request_is_answered_from_its_claim_and_reaches_the_core_once() {
         use super::super::prs::fixture::HEAD;
@@ -7011,6 +7154,24 @@ mod tests {
         // The View still arrives whole.
         line.until(|frame| frame["type"] == "look_end").await;
         mobile.shutdown().await;
+    }
+
+    /// Each return to the conversation is answered, one right after the
+    /// terminal was shown too, where the detail finds the view unchanged.
+    #[test]
+    fn a_return_to_the_conversation_is_counted_and_the_terminal_is_not() {
+        let mut ask = Ask {
+            view: View::Conversation,
+            lines: 1,
+            returns: 0,
+        };
+        assert!(ask.show(View::Terminal));
+        assert!(!ask.show(View::Terminal));
+        assert_eq!(ask.returns, 0);
+        assert!(ask.show(View::Conversation));
+        assert_eq!((ask.view, ask.returns), (View::Conversation, 1));
+        assert!(ask.show(View::Terminal) && ask.show(View::Conversation));
+        assert_eq!(ask.returns, 2);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # An agent's page and its conversation
 
-- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/DetailHead.tsx`, `web/src/mobile/TalkHead.tsx`, `web/src/mobile/TalkRoom.tsx`, `web/src/mobile/messages.ts`, `web/src/mobile/parts.tsx`, `web/src/mobile/FindBar.tsx`, `web/src/components/conversation/latest-button.tsx`, `web/src/mobile/sessionFind.ts`, `web/src/mobile/markdown.tsx`, `hided/src/mobile/conversation.rs`
+- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/DetailHead.tsx`, `web/src/mobile/TalkHead.tsx`, `web/src/mobile/TalkRoom.tsx`, `web/src/mobile/messages.ts`, `web/src/mobile/keptTalk.ts`, `web/src/mobile/newWords.ts`, `web/src/mobile/parts.tsx`, `web/src/mobile/FindBar.tsx`, `web/src/components/conversation/latest-button.tsx`, `web/src/mobile/sessionFind.ts`, `web/src/mobile/markdown.tsx`, `hided/src/mobile/conversation.rs`
 - Index: [phone-app.md](../phone-app.md)
 
 ## An agent's page
@@ -45,6 +45,20 @@ What the agent writes next arrives on its own, and a burst too large for one fra
 Every page and every poll proves the session's file again, its owner, its checkout and its place under the Mac's session root, as the desktop's thread does, and an older page the Mac had read before is sent only once the session reads the same there again; a session replaced, rewound or rewritten under the phone (a Cursor chat whose past changed) is read anew from its newest page, a record over one page is passed over, and no transcript is borrowed from another session.
 A phone from before this reads the same session as words alone, joined from the thread into the messages it knows; a Mac from before this sends words alone, and the phone draws them as words alone.
 An unavailable or changed source falls back through the existing feature-local refusal path, with no new banner.
+
+## Opening on the last words
+
+A conversation opened before, an agent's or a bot's and its threads' alike, comes in with its page on the newest 30 messages the phone last showed of it, over a slow link and with none (mission-186, [What the phone keeps](../../adr/0059-mobile-companion/kept-on-the-phone.md#what-the-phone-keeps)); what the computer then sends is joined to them, and the place being read stays where it is.
+Until the computer has answered, the dot stands beside the title as it does beside the list's ([A lost connection](../devices/phone.md#a-lost-connection)), and nothing of now is drawn from the copy: no question that waited for an answer, no terminal rows, no working line, no call that had not ended and none of what runs in the tray, no message waiting in line; a pull to the top reads no page before.
+Words sent from it stand at its end on their way as anywhere ([Replying and answering](reply.md)), are never part of the copy, and make no line.
+Left while the agent worked, the last turn keeps its words and steps unfolded as they were last seen, none of them marked as running, whether or not it has ended since.
+A pane that runs another session shows none of the one before it, and an agent of a computer from before this is read at each open, as it was.
+
+`여기부터 새 말` stands between two rules over the first words that came since the person last had this conversation in sight (`NewWordsLine`, `web/src/mobile/newWords.ts`): the agent's or the bot's, or a letter's, never the operator's own, which alone make no line and stand above it when they came first.
+Out of sight is its page left, another tab of it, or the app put away; what is said while it is on screen is no news.
+What came is told once the computer has sent all it had, never from a row it said before the link was lost or the app put away; back from the terminal, under which it reads no conversation, the computer answers the way back even when nothing was said, and one from before this says nothing then, so there no line stands for what came under the terminal.
+Where a finished turn folds the words into its one line, the line stands over that; where more came than one page holds, it stands once the pages read back reach what was seen.
+It stays while the page is open, another page opened over it included, and is gone the next time it is opened; the conversation still opens at its end.
 
 ## The terminal tab
 

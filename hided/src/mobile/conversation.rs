@@ -257,6 +257,13 @@ impl Source {
         }
     }
 
+    /// The conversation as its pane's row names it (`PhoneAgent::session`):
+    /// the agent's own session's, also while it goes on in the background
+    /// one, since it is one conversation and the row says so too.
+    pub fn name(&self) -> Option<String> {
+        super::projection::conversation_name(&self.session())
+    }
+
     /// The thread of this session, read in `account`.
     pub fn thread_request(&self, account: AccountKey) -> ThreadRequest {
         let (reference_kind, reference_value) = match (&self.continued_in, &self.identity) {
@@ -3902,6 +3909,11 @@ mod tests {
                 ("id", read)
             );
             assert_eq!(source.session(), "own");
+            // The pane's row names the conversation by its own session, and
+            // a phone draws a copy only where the two names are one.
+            let row = super::super::projection::conversation_name("own");
+            assert!(row.is_some());
+            assert_eq!(source.name(), row);
         }
     }
 

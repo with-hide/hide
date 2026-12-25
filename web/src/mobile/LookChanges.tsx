@@ -3,7 +3,7 @@
 // the phone's width. A computer from before it sends no lines, so its list is names and counts alone (`looksCode`).
 
 import { ChevronDownIcon, ChevronRightIcon, LaptopIcon, Loader2Icon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button";
 import { RowButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -137,16 +137,22 @@ export const LINES_AT_ONCE = 400;
 /** An open file's lines, asked for as it opens and again when the list was read anew (`list`); or why there are none. */
 function FileLines({ file, code, list }: { file: number; code: LookContent | undefined; list: string }) {
   const { t } = useInterfaceTranslation();
-  const away = usePhone(outOfReach);
-  const again = useOpensAgain(code?.state === "budget_spent" ? code.opensAt : null);
   const missing = code === undefined;
   useEffect(() => {
     if (missing) openLookFile(file);
   }, [missing, file, list]);
+  return <ChangedLines code={code} rest={t("mobile.look.truncated")} retry={() => openLookFile(file)} />;
+}
+
+/** A changed file's lines, or why there are none, for a View's change and a pull request's file; `rest` stands under lines that were cut. */
+export function ChangedLines({ code, rest, retry }: { code: LookContent | undefined; rest: ReactNode; retry: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const away = usePhone(outOfReach);
+  const again = useOpensAgain(code?.state === "budget_spent" ? code.opensAt : null);
   const note = (words: string, tag: string) => <p role="status" className="px-lg pb-md text-body break-keep text-muted-foreground" data-phone-look-lines={tag}>{words}</p>;
   switch (code?.state) {
     case "code":
-      return <CodeLines code={code} />;
+      return <CodeLines code={code} rest={rest} />;
     case "binary":
       return note(t("mobile.look.binary"), "binary");
     case "budget_spent":
@@ -166,13 +172,13 @@ function FileLines({ file, code, list }: { file: number; code: LookContent | und
       return (
         <div className="flex items-center justify-between gap-md px-lg pb-md" data-phone-look-lines="failed">
           <p role="alert" className="min-w-0 text-body text-muted-foreground">{t("mobile.look.failed")}</p>
-          <Button variant="secondary" size="sm" className="min-h-(--size-touch-target) shrink-0" disabled={away} data-phone-look-lines-retry="true" onClick={() => openLookFile(file)}>{t("mobile.look.retry")}</Button>
+          <Button variant="secondary" size="sm" className="min-h-(--size-touch-target) shrink-0" disabled={away} data-phone-look-lines-retry="true" onClick={retry}>{t("mobile.look.retry")}</Button>
         </div>
       );
   }
 }
 
-function CodeLines({ code }: { code: Extract<LookContent, { state: "code" }> }) {
+function CodeLines({ code, rest }: { code: Extract<LookContent, { state: "code" }>; rest: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const rows = useMemo(() => diffRows(code.lines), [code]);
   const [shown, setShown] = useState(LINES_AT_ONCE);
@@ -187,7 +193,7 @@ function CodeLines({ code }: { code: Extract<LookContent, { state: "code" }> }) 
         <Button variant="text" className="min-h-(--size-touch-target) w-full px-lg text-body" data-phone-look-more-lines={left} onClick={() => setShown((now) => now + LINES_AT_ONCE)}>
           {t("mobile.look.moreLines", { count: left })}
         </Button>
-      ) : code.cut ? <p className="px-lg py-xs font-sans text-muted-foreground" data-phone-look-truncated="true">{t("mobile.look.truncated")}</p> : null}
+      ) : code.cut ? <p className="px-lg py-xs font-sans text-muted-foreground" data-phone-look-truncated="true">{rest}</p> : null}
     </div>
   );
 }

@@ -193,9 +193,10 @@ export function queueShown(sent: readonly SentMessage[], key: AgentKey, queue: I
 }
 
 /** Where an agent's conversation and waiting line stand, for a message pressed now; `changedAt` is when the agent last changed, for one not read yet. */
-export function sessionPlace({ conversation, queue }: Pick<Detail, "conversation" | "queue">, changedAt: number | null): SentMessage["after"] {
+export function sessionPlace({ conversation, queue, awaits }: Pick<Detail, "conversation" | "queue" | "awaits">, changedAt: number | null): SentMessage["after"] {
   const line = Math.max(0, ...(queue?.lines ?? []).map((one) => one.id));
-  if (!conversation || conversation === "none" || conversation.apart) return { id: null, line, at: changedAt };
+  // What stands from before the computer's answer to this open, a kept copy or what the page held, says nothing of what was said since.
+  if (!conversation || conversation === "none" || conversation.apart || awaits) return { id: null, line, at: changedAt };
   const at = phoneLines(conversation, []).lines.map(lineAt).findLast((one) => one !== null) ?? changedAt;
   return { id: conversation.updates.at(-1)?.id ?? conversation.messages.at(-1)?.id ?? null, line, at };
 }
@@ -224,7 +225,7 @@ export function botShown(sent: readonly SentMessage[], place: string, held: BotP
 
 /** Where a bot's conversation stands, for a message pressed now; `lastAt` is when its row last moved, for one not read yet. */
 export function botPlace(held: BotPage | null, lastAt: number | null): SentMessage["after"] {
-  if (!held?.page) return { id: null, line: 0, at: lastAt };
+  if (!held?.page || held.copy) return { id: null, line: 0, at: lastAt };
   const { said, line } = botSaid(held.page, held.older);
   const newest = Math.max(...said.map((one) => one.id), ...held.page.items.map((item) => item.id), ...line.map((one) => one.id));
   // A message keeps its number when its turn takes it out of the line.

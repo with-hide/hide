@@ -101,6 +101,8 @@ export type PhoneAgent = {
   more_children?: PhoneAgent[];
   /** The core opens its children until this phone chooses otherwise: a descendant waits for the operator. */
   children_open?: true;
+  /** Which conversation its pane runs, a short digest that names neither its id nor its file: the phone draws the copy it kept of one (`keptTalk.ts`) only where the row names the same. Absent until the agent reports one, on a device's row, and from a computer before it. */
+  session?: string;
 };
 
 /** Whether the agent works, as the desktop's conversation decides it: its turn's phase; a Mac that predates the turn says it by its row's value, an older one by its status. */
@@ -449,11 +451,16 @@ export type LookFile = { path: string; status: LookFileStatus; added: number | n
  * `grant_expired`, `file_replaced` and `no_window` why a file outside every checkout cannot (the desktop app no longer holds its
  * opening, it became a link or a folder, no desktop app is open to read it); `budget_spent` is a View the computer's share of the
  * relay's day has no room for, `opens_at` being when it will; `binary` and `list_changed` answer a `look_code` alone: a file with no
- * lines, and a list that is not the one the computer sent last or a file no longer in it, so the list is to be read again. A bundle
- * from before a state shows it as a failed read. */
+ * lines, and a list that is not the one the computer sent last or a file no longer in it, so the list is to be read again. A
+ * `read_pr_file` is answered `binary` too, `too_large` for a file whose lines its host left out or a read does not reach, `not_found` for one the pull request
+ * no longer changes, and `head_moved` when its head is not the commit asked for any more. A bundle from before a state shows it as a
+ * failed read. */
 export type LookResultState =
   | "page" | "other" | "too_large" | "closed" | "failed" | "gone" | "refused" | "unavailable" | "device_unreachable"
-  | "not_found" | "outside_roots" | "grant_expired" | "file_replaced" | "no_window" | "budget_spent" | "binary" | "list_changed";
+  | "not_found" | "outside_roots" | "grant_expired" | "file_replaced" | "no_window" | "budget_spent" | "binary" | "list_changed" | "head_moved";
+
+/** What a pull request's host says of a changed file beside its lines, on a `read_pr_file`'s head or on the result that has none. */
+export type PrFileChange = { status: ChangedFileStatus; previous: string | null; generated: boolean };
 
 /** Why a page's screen cannot be taken, when the operator can act on it (no desktop app, the window on another computer, a page
  * the app has not drawn); absent for any other reason, and a bundle from before it ignores it and says the screen cannot be taken now. */
@@ -478,6 +485,7 @@ export type LookHead = {
   url?: string;
   taken_at?: number;
   taken_by?: string;
+  change?: PrFileChange;
 };
 
 /** One message of an agent's conversation, as a computer that does not send the thread sends it (hided/src/mobile/conversation.rs). */
@@ -585,7 +593,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`terminalKeys.ts`). */ terminal_keys?: boolean; /** The computer finds words in a session's whole conversation (`find`) and in a Hide Bot thread's (`bot_thread` `find`). */ find?: boolean; /** The computer takes a key with Ctrl, Alt or Shift, and Home, End and their like. */ terminal_chords?: boolean; /** The computer keeps a Hide Bot message's 🎤 (`bot_thread` `send.spoken`), mission-167. */ spoken?: boolean; /** The computer folds a Hide Bot thread's question card in its core (`bot_ask_fold`). */ ask_fold?: boolean; /** It folds several of them in one message (`bot_ask_fold` with `ids`). */ ask_fold_many?: boolean; /** The computer puts an agent's own question away from the phone (`session_ask_fold`). */ session_ask_fold?: boolean; /** The computer takes a person's `@` of bots on a send (`bot_thread` `send.to`) and `3번 더` (`bot_thread` `talk_more`), PRD bot-to-bot-talk. */ bot_talk?: boolean; /** The computer takes the answer to a Hide Bot thread's approval card (`bot_thread` `approval`) and sends a waiting card's `options`; without it the phone shows the card alone. */ bot_approval?: boolean; /** The computer takes ■ on a Hide Bot turn (`bot_thread` `stop` and `stop_taken`) and says which rows it stands on (`PhoneThreadRow.answering`). */ bot_stop?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer sends the changed lines of a change list's file (`look_code`); from one before it a list is its names and counts alone. */ look_code?: boolean; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`terminalKeys.ts`). */ terminal_keys?: boolean; /** The computer finds words in a session's whole conversation (`find`) and in a Hide Bot thread's (`bot_thread` `find`). */ find?: boolean; /** The computer takes a key with Ctrl, Alt or Shift, and Home, End and their like. */ terminal_chords?: boolean; /** The computer keeps a Hide Bot message's 🎤 (`bot_thread` `send.spoken`), mission-167. */ spoken?: boolean; /** The computer folds a Hide Bot thread's question card in its core (`bot_ask_fold`). */ ask_fold?: boolean; /** It folds several of them in one message (`bot_ask_fold` with `ids`). */ ask_fold_many?: boolean; /** The computer puts an agent's own question away from the phone (`session_ask_fold`). */ session_ask_fold?: boolean; /** The computer takes a person's `@` of bots on a send (`bot_thread` `send.to`) and `3번 더` (`bot_thread` `talk_more`), PRD bot-to-bot-talk. */ bot_talk?: boolean; /** The computer takes the answer to a Hide Bot thread's approval card (`bot_thread` `approval`) and sends a waiting card's `options`; without it the phone shows the card alone. */ bot_approval?: boolean; /** The computer takes ■ on a Hide Bot turn (`bot_thread` `stop` and `stop_taken`) and says which rows it stands on (`PhoneThreadRow.answering`). */ bot_stop?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown }; /** The computer sends the changed lines of a change list's file (`look_code`); from one before it a list is its names and counts alone. */ look_code?: boolean; /** The computer sends the changed lines of a pull request's file (`read_pr_file`); from one before it the page lists names and counts alone. */ pr_files?: boolean; /** The computer paces what it sends this phone by its `ack`, which the phone then sends for every message; absent from one that paces only a View's chunks, by `look_ack`. */ acks?: boolean }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -650,6 +658,8 @@ export type ServerFrame =
       sessions?: Record<string, ThreadSession>;
       /** The cursor for the page before the oldest message; null at the start. */
       before?: number | null;
+      /** On a reset, which conversation it is, as the row of the pane that runs it names it (`PhoneAgent.session`); absent from a computer before it. */
+      session?: string | null;
       /** On a reset a find asked for: which hit of the record it stands around, and that hit's update among `updates`. */
       found?: { index: number; id: number };
       /** What the agent runs now, on a reset or an append from a computer that answers (its hello says `answer`); null while nothing does. */
@@ -661,7 +671,7 @@ export type ServerFrame =
   | { type: "looks"; device_id: string; pane_id: string; views: LookRow[]; omitted: number }
   /** A Hide Bot thread's 볼 것, answering `thread_looks` (mission-135); `refused` when hided reads none for it (Hide Bot off, a thread it does not hold). */
   | { type: "looks"; thread: number; views: LookRow[]; omitted: number; refused?: boolean }
-  | { type: "look_result"; request_id: string; view_id: string; state: LookResultState; url?: string; reason?: LookPageReason; opens_at?: number }
+  | { type: "look_result"; request_id: string; view_id: string; state: LookResultState; url?: string; reason?: LookPageReason; opens_at?: number; change?: PrFileChange }
   /** The changed files; `request_id` also names this list to a `look_code`, which asks for a file by its place in `files`. `opened` is
    * the place of the file the View was opened on, null once it is not in the change; an older computer does not say. */
   | { type: "look_changes"; request_id: string; view_id: string; files: LookFile[]; count: number; added: number; removed: number; opened?: number | null }
@@ -707,6 +717,8 @@ export type PhoneMessage =
   | { type: "look_open"; request_id: string; thread: number; view_id: string }
   /** The changed lines of file `file` of the change list the View's read `list` answered, to a computer whose hello says `look_code`; it answers as a View's read does. */
   | ({ type: "look_code"; request_id: string; view_id: string; list: string; file: number } & ({ device_id: string; pane_id: string } | { thread: number }))
+  /** The changed lines of the file the card of pull request `pr` lists as `file`, for the head commit the card shows, to a computer whose hello says `pr_files`; it answers as a View's read does. */
+  | { type: "read_pr_file"; request_id: string; pr: string; head: string; file: string }
   /** The 볼 것 of a Hide Bot thread, once; asked again when its row says its Views moved (mission-135). */
   | { type: "thread_looks"; thread: number }
   /** The chunks up to `seq` arrived, to a computer whose hello does not say `acks`; it sends a few ahead of the last one confirmed. */
@@ -1562,6 +1574,34 @@ export function renumbered<F extends ConversationFrame>(frame: F, shift: number)
 }
 
 /**
+ * Where `page`, a conversation's updates as the computer numbers them now, stands among `held` ones numbered before: how far its
+ * numbers are from theirs; null when they share nothing. The two are matched by what they say.
+ */
+function shiftOf(held: readonly PhoneThreadUpdate[], page: readonly PhoneThreadUpdate[]): number | null {
+  const said = (item: PhoneThreadUpdate | undefined) => (item ? JSON.stringify(item.update) : null);
+  const places = new Map(held.map((item, at) => [said(item), at]));
+  for (const [at, item] of page.entries()) {
+    const place = places.get(said(item));
+    if (place === undefined) continue;
+    // Two in a row are the same place; one alone may be a word said twice.
+    const [heldNext, pageNext] = [said(held[place + 1]), said(page[at + 1])];
+    if (heldNext !== null && pageNext !== null && heldNext !== pageNext) continue;
+    return held[place]!.id - item.id;
+  }
+  return null;
+}
+
+/** The number in `conversation` of the last of `seen`, updates it held once; null while it holds none of them. */
+export function endOf(seen: readonly PhoneThreadUpdate[], conversation: Pick<Conversation, "updates">): number | null {
+  const last = seen.at(-1);
+  const shift = last ? shiftOf(seen, conversation.updates) : null;
+  return last && shift !== null ? last.id - shift : null;
+}
+
+/** The newest `messages` messages of a conversation with the work between them, as a page of it the computer sends. */
+export const newestMessages = (conversation: Conversation, messages: number): Conversation => withinCaps(conversation, false, messages);
+
+/**
  * The newest page of a conversation read anew, joined to what the phone held of it: the computer numbers a conversation from the page
  * it opens, so the same words come under other numbers, and the place read in them would be lost. The two are matched by what they
  * say; `shift` is how far the computer's numbers now stand from the phone's. Null when they share nothing (more was said meanwhile
@@ -1569,40 +1609,32 @@ export function renumbered<F extends ConversationFrame>(frame: F, shift: number)
  */
 export function rejoined(held: Conversation | null, frame: ConversationFrame): { conversation: Conversation; shift: number } | null {
   const page = frame.updates ?? [];
-  if (!held || held.apart || frame.found || held.updates.length === 0 || page.length === 0) return null;
-  const said = (item: PhoneThreadUpdate | undefined) => (item ? JSON.stringify(item.update) : null);
-  const places = new Map(held.updates.map((item, at) => [said(item), at]));
-  for (const [at, item] of page.entries()) {
-    const place = places.get(said(item));
-    if (place === undefined) continue;
-    // Two in a row are the same place; one alone may be a word said twice.
-    const [heldNext, pageNext] = [said(held.updates[place + 1]), said(page[at + 1])];
-    if (heldNext !== null && pageNext !== null && heldNext !== pageNext) continue;
-    const shift = held.updates[place]!.id - item.id;
-    const next = renumbered(frame, shift);
-    const first = next.updates![0]!.id;
-    const over = held.updates.filter((one) => one.id < first);
-    return {
-      shift,
-      conversation: withinCaps({
-        messages: [],
-        updates: [...over, ...next.updates!],
-        parts: { ...held.parts, ...frame.parts },
-        sessions: { ...held.sessions, ...frame.sessions },
-        // Read back to its start already, there is nothing before it; else the computer's pages go on from its own newest one.
-        before: over.length > 0 && held.before === null ? null : (next.before ?? null),
-      }, false),
-    };
-  }
-  return null;
+  if (!held || held.apart || frame.found || page.length === 0) return null;
+  const shift = shiftOf(held.updates, page);
+  if (shift === null) return null;
+  const next = renumbered(frame, shift);
+  const first = next.updates![0]!.id;
+  const over = held.updates.filter((one) => one.id < first);
+  return {
+    shift,
+    conversation: withinCaps({
+      messages: [],
+      updates: [...over, ...next.updates!],
+      parts: { ...held.parts, ...frame.parts },
+      sessions: { ...held.sessions, ...frame.sessions },
+      // Read back to its start already, there is nothing before it; else the computer's pages go on from its own newest one.
+      before: over.length > 0 && held.before === null ? null : (next.before ?? null),
+    }, false),
+  };
 }
 
 /**
  * A conversation within `MAX_MESSAGES` and `MAX_UPDATES`: past either the oldest go, with the parts and sessions only they
- * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is.
+ * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is. `most`
+ * messages stand for `MAX_MESSAGES` where fewer are kept (`newestMessages`).
  */
-function withinCaps(next: Conversation, older: boolean): Conversation {
-  let over = messageCount(next) - MAX_MESSAGES;
+function withinCaps(next: Conversation, older: boolean, most = MAX_MESSAGES): Conversation {
+  let over = messageCount(next) - most;
   if (over <= 0 && next.updates.length <= MAX_UPDATES) return next;
   const keptMessages = next.messages.slice(Math.max(0, Math.min(over, next.messages.length)));
   over -= next.messages.length - keptMessages.length;

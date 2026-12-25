@@ -210,5 +210,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
     folded[thread!] = status === "dismissed" ? [...now, item!] : now;
     revs[thread!] = (revs[thread!] ?? 1) + 1;
   };
-  return { frame, answer, select, fold };
+  /** What was said in the conversation while the phone was away. */
+  const say = (item: PhoneItem) => { told.push(item); revs[TALK] = told.length + 1; };
+  return { frame, answer, select, fold, say };
 }

@@ -14,7 +14,7 @@ import type { DeskAgentId, InputQueue, SessionThreadFindSection, ThreadLeftover 
 import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PrFileChange, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneThreadUpdate, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, rejoined, renumbered, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
@@ -22,6 +22,7 @@ import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
 import type { KeptFrame, KeptFrameType } from "./keptList";
+import { looked, sinceSeen, type NewWords } from "./newWords";
 import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
@@ -56,6 +57,8 @@ export type PhonePlace =
   | { kind: "list"; tab: PhoneTab }
   | { kind: "mission"; id: string }
   | { kind: "pr"; key: string }
+  /** The changed lines of file `path` of a pull request; its next file takes its place, so one back goes to the pull request. */
+  | { kind: "prFile"; key: string; path: string }
   | { kind: "automation"; id: string }
   | BotPlace
   | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; over?: true; under: Exclude<PhonePlace, { kind: "agent" }> };
@@ -90,6 +93,11 @@ export type BotPage = {
   olderMore: boolean | null;
   olderReading: boolean;
   olderFailed: boolean;
+  /** It is the copy this phone kept (`keptTalk.ts`), which the computer has not answered yet. */
+  copy?: true;
+  /** The last item there was when the person last had it in sight, until the computer has said what came since; and the items that did (`newWords.ts`). */
+  seen?: number;
+  fresh?: NewWords;
 };
 
 /** What is written to an agent and not sent yet, with the question of its tray it answers (`답하기`), and why its words came back when they were sent and not taken (`giveBack`). */
@@ -165,6 +173,9 @@ export type Looks = { rows: LookRow[]; omitted: number };
 /** Which copy of a View is on screen: `kept` while it is the one this phone kept from an earlier look, `receivedAt` when the computer sent it. */
 export type LookCopy = { kept: boolean; receivedAt: number | null };
 
+/** A pull request's changed file as it was read at one head; `moved` when that head came in place of the one its lines were just of. */
+export type PrFileRead = { key: string; head: string; path: string; moved: boolean; content: LookContent; change: PrFileChange | null };
+
 /**
  * One View opened full screen (B13). `requestId` names the read in flight, so a late frame of an earlier read, or of one the
  * phone retried, is ignored; `shown` is set once the phone told hided it saw the content (D-15). `reading` is the changed file
@@ -207,6 +218,18 @@ export type Detail = {
   olderAskedAt: number | null;
   /** How far the conversation's numbers stand from the computer's own of this reading (`rejoined`); a page before one is asked for by the computer's. */
   shift?: number;
+  /** Which conversation it is, as the computer names it (`PhoneAgent.session`). */
+  session?: string;
+  /**
+   * The computer has not answered yet: what stands is what the page `held` as it was opened again, the `copy` this phone kept
+   * (`keptTalk.ts`), or what it held as the person came back to it from the terminal, during which the computer read none (`view`).
+   */
+  awaits?: "held" | "copy" | "view";
+  /** The agent worked as the copy that stands was left, so its last turn is drawn as it stood then. */
+  unfinished?: true;
+  /** What the conversation held when the person last had it in sight, until the computer has said what came since; and what did (`newWords.ts`). */
+  seen?: readonly PhoneThreadUpdate[];
+  fresh?: NewWords;
   /** Opened from another agent's conversation, to which its back returns (`backTrail`); absent, it closes to the page under it. */
   over?: true;
   looks: Looks | null;
@@ -407,6 +430,8 @@ export type PhoneState = {
   finds: boolean;
   /** Whether the open computer sends the changed lines of a change list's files (`look_code` in its hello on this page); false until it says so, so a list from one before it is its names and counts alone. */
   looksCode: boolean;
+  /** Whether the open computer sends the changed lines of a pull request's files (`pr_files` in its hello); false until it says so, so a page from one before it lists names and counts alone. */
+  prFiles: boolean;
   /** The agents' usage on the open computer, from its last `usage` frame; null until one came and from a computer that sends none. */
   usage: PhoneUsage | null;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
@@ -505,6 +530,10 @@ export type PhoneState = {
   prs: PrsState | null;
   /** The pull request whose page is open on the PR tab, by `PhonePr.key`. */
   prOpen: string | null;
+  /** The path of its changed file whose lines are open over that page. */
+  prFile: string | null;
+  /** The last file read for it (`prFileRead.ts`). */
+  prRead: PrFileRead | null;
   /** The merge confirmation, open on a page; it closes without sending when the page no longer shows what it named. */
   prConfirm: MergeConfirm | null;
   /** A merge sent from a page that hided has not answered yet. */
@@ -588,6 +617,7 @@ const initial: PhoneState = {
   terminalChords: false,
   finds: false,
   looksCode: false,
+  prFiles: false,
   usage: null,
   files: [],
   fileNotices: {},
@@ -634,6 +664,8 @@ const initial: PhoneState = {
   automationNotice: null,
   prs: null,
   prOpen: null,
+  prFile: null,
+  prRead: null,
   prConfirm: null,
   prPending: null,
   prNotice: null,
@@ -739,6 +771,8 @@ export function applyFrame(frame: ServerFrame): void {
         terminalChords: frame.terminal_chords === true,
         finds: frame.find === true,
         looksCode: frame.look_code === true,
+        prFiles: frame.pr_files === true,
+        ...(frame.pr_files === true ? {} : { prFile: null }),
         unheard: heldFrames(state),
         botTurns: {},
         // A search ended with the connection that asked it: the next press searches the term again.
@@ -841,7 +875,7 @@ export function applyFrame(frame: ServerFrame): void {
       patch({
         prs: { projects: frame.projects, items, feedback: frame.feedback, omitted: frame.omitted ?? 0 },
         // A pull request that left the list takes its page, its confirmation and its sheet with it.
-        prOpen: state.prOpen && listed.has(state.prOpen) ? state.prOpen : null,
+        ...(state.prOpen && listed.has(state.prOpen) ? {} : { prOpen: null, prFile: null }),
         prConfirm: state.prConfirm && holdsOn(state.prConfirm, prOf(items, state.prConfirm.key), frame.projects) ? state.prConfirm : null,
         prDelegate: state.prDelegate && listed.has(state.prDelegate.key) ? state.prDelegate : null,
         prNotice: state.prNotice && listed.has(state.prNotice.key) ? state.prNotice : null,
@@ -870,14 +904,20 @@ export function applyFrame(frame: ServerFrame): void {
       const current = detail.conversation === "none" ? null : detail.conversation;
       // Read anew, it goes on from what the phone held of it, so the place being read stays where it is.
       const anew = frame.state === "ok" && (frame.mode === "reset" || !frame.mode);
-      const joined = anew ? rejoined(current, frame) : null;
+      const other = detail.session !== undefined && !!frame.session && frame.session !== detail.session;
+      const joined = anew && !other ? rejoined(current, frame) : null;
       const shift = anew ? (joined?.shift ?? 0) : (detail.shift ?? 0);
       const conversation = frame.state !== "ok" ? "none" : (joined?.conversation ?? mergeConversation(current, renumbered(frame, shift)));
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
+      // Numbered anew, the line over the new words has lost its place; what was last seen of another conversation is none of this one's.
+      const answers = anew || detail.awaits === "view";
+      const told: Partial<Detail> = conversation === "none" || other ? { seen: undefined, fresh: undefined }
+        : { ...(anew && !joined ? { fresh: undefined } : {}), ...(detail.seen && (answers || frame.mode === "older") && !conversation.apart && looked() ? sinceSeen(detail.seen, conversation) : {}) };
+      const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, unfinished: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
       // In the one change: the words a record brings take the place of the ones this phone drew.
       const sent = conversation === "none" ? state.sent : sessionShown(state.sent, detail.key, conversation, { anew: anew && joined === null, dropFrom: typeof frame.drop_from === "number" ? frame.drop_from + shift : null });
-      patch({ detail: { ...detail, conversation, shift, running, find }, sent });
+      patch({ detail: { ...detail, conversation, shift, running, find, ...heard, ...told }, sent });
       return;
     }
     case "found": {
@@ -974,10 +1014,10 @@ export const heardLists = (state: Pick<PhoneState, "connected" | "unheard">): bo
  */
 export function applyKept(frames: readonly KeptFrame[]): void {
   if (frames.length === 0) return;
-  const { missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed } = usePhone.getState();
+  const { missionOpen, automationOpen, prOpen, prFile, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed } = usePhone.getState();
   patch({ botNoticed: null });
   for (const frame of frames) applyFrame(frame);
-  patch({ unheard: heldFrames(usePhone.getState()), missionOpen, automationOpen, prOpen, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed });
+  patch({ unheard: heldFrames(usePhone.getState()), missionOpen, automationOpen, prOpen, prFile, botOpen, threadOpen, startOpen, threadsOpen, talkSeek, botNoticed });
 }
 
 /**
@@ -1091,7 +1131,7 @@ export function placeOf(state: PhoneState): PhonePlace {
 
 function pageOf(state: PhoneState): Exclude<PhonePlace, { kind: "agent" }> {
   if (state.tab === "missions" && state.missionOpen !== null) return { kind: "mission", id: state.missionOpen };
-  if (state.tab === "prs" && state.prOpen !== null) return { kind: "pr", key: state.prOpen };
+  if (state.tab === "prs" && state.prOpen !== null) return state.prFile === null ? { kind: "pr", key: state.prOpen } : { kind: "prFile", key: state.prOpen, path: state.prFile };
   if (state.tab === "agents" && state.automationOpen !== null) return { kind: "automation", id: state.automationOpen };
   if (state.tab === "agents" && state.botOpen !== null) {
     const bot = state.botOpen;
@@ -1108,7 +1148,7 @@ export function placeTab(place: PhonePlace): PhoneTab {
     case "list": return place.tab;
     case "agent": return placeTab(place.under);
     case "mission": return "missions";
-    case "pr": return "prs";
+    case "pr": case "prFile": return "prs";
     case "automation": case "bot": case "thread": case "start": case "threads": return "agents";
   }
 }
@@ -1163,6 +1203,7 @@ function homeOf(place: Exclude<PhonePlace, { kind: "agent" }>): PhonePlace | nul
   switch (place.kind) {
     case "list": return null;
     case "mission": case "pr": case "automation": case "bot": return { kind: "list", tab: placeTab(place) };
+    case "prFile": return { kind: "pr", key: place.key };
     case "thread": case "start": case "threads": return { kind: "bot", id: place.bot };
   }
 }
@@ -1211,7 +1252,7 @@ function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> 
   const botKept = placeTab(page) === "agents" ? null : botPlace(pageOf(state)) ?? state.botKept;
   const closed: Partial<PhoneState> = {
     botKept,
-    tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, missionNetError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
+    tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, missionNetError: null, prOpen: null, prFile: null, prConfirm: null, prNotice: null, prDelegated: null,
     automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, startOpen: null, threadsOpen: false, talkSeek: null, botPage: null, botTalk: null, botRoomOlder: null, botRefusal: null, threadLooks: null,
   };
   // Every page of one bot keeps what was read of its conversation and its threads, so going back finds them as they stood; one gone
@@ -1222,7 +1263,8 @@ function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> 
   switch (page.kind) {
     case "list": return closed;
     case "mission": return { ...closed, missionOpen: page.id };
-    case "pr": return { ...closed, prOpen: page.key };
+    // What the last merge or hand-over did stays said on the page a file is opened over and gone back to.
+    case "pr": case "prFile": return { ...closed, prOpen: page.key, prFile: page.kind === "pr" ? null : page.path, ...(state.prOpen === page.key ? { prNotice: state.prNotice, prDelegated: state.prDelegated } : {}) };
     case "automation": return { ...closed, automationOpen: page.id, automationNotice: state.automationNotice?.id === page.id ? state.automationNotice : null };
     case "bot": return { ...closed, botOpen: page.id };
     case "thread": return { ...closed, botOpen: page.bot, threadOpen: page.thread, botPage: read?.botPage?.thread === page.thread ? read.botPage : null };
@@ -1427,6 +1469,16 @@ export function automationOf(automations: readonly PhoneAutomation[] | null, id:
 export function openPr(key: string): void {
   const to: PhonePlace = { kind: "pr", key };
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
+}
+
+/** Opens the changed lines of file `path` of the pull request on view; from another file of it, in that one's place. */
+export function openPrFile(path: string): void {
+  usePhone.setState((state) => {
+    if (state.prOpen === null) return {};
+    if (state.prFile !== null) return { prFile: path };
+    const to: PhonePlace = { kind: "prFile", key: state.prOpen, path };
+    return { ...placeFields(state, to), backTrail: trailTo(state, to) };
+  });
 }
 
 /** The mission a page shows, from the current record; null once it left the list. */

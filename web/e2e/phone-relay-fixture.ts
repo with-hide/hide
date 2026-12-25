@@ -185,6 +185,8 @@ export async function startPhoneRelay(port = 0) {
     spoken: null as { id: number; who: "you" | "agent"; text: string; truncated: boolean; at_ms: number }[] | null, checks: false,
     /** How many messages the agent's conversation holds, sent as a computer sends a thread: numbered anew from its newest page at each open, 30 to a page. */
     threadMessages: 0,
+    /** Which conversation the listed agent's pane runs, as its row and its page name it; null from a computer before it. */
+    session: null as string | null,
     /** How long the link takes one way, in milliseconds, for every message in its order. */
     linkMs: 0,
     /** What the computer does with a reply to the agent, in place of taking it at once: its answer and what it shows of the words. */
@@ -222,7 +224,7 @@ export async function startPhoneRelay(port = 0) {
     ...Array.from({ length: state.workers }, (_, at) => worker(at)).filter((_, at) => at !== state.askingWorker),
   ];
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
-    { group: "needs_you", count: state.askingWorker === null ? 1 : 2, rows: [...(state.askingWorker === null ? [] : [{ ...worker(state.askingWorker), group: "needs_you" as const, mark: "turn" as const, demand: "question" as const, status_code: "question" as const }]), { kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.tray ? TRAY_AGENT : {}), ...(state.signIn ? { human_turn: { id: `${state.pane}.1`, kind: "auth" as const, place: SIGN_IN_AT, pane_id: state.pane, title: agent.title, since_unix_ms: 1, own: true } } : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
+    { group: "needs_you", count: state.askingWorker === null ? 1 : 2, rows: [...(state.askingWorker === null ? [] : [{ ...worker(state.askingWorker), group: "needs_you" as const, mark: "turn" as const, demand: "question" as const, status_code: "question" as const }]), { kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.session ? { session: state.session } : {}), ...(state.tray ? TRAY_AGENT : {}), ...(state.signIn ? { human_turn: { id: `${state.pane}.1`, kind: "auth" as const, place: SIGN_IN_AT, pane_id: state.pane, title: agent.title, since_unix_ms: 1, own: true } } : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
     state.workers > 0 || state.started !== null
       ? { group: "working", count: workers().length, rows: workers() }
       : state.working
@@ -296,7 +298,7 @@ export async function startPhoneRelay(port = 0) {
       const first = data.type === "open" ? 1000 : Number(data.before) - (end - from);
       read = { end: from };
       await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: data.type === "open" ? "reset" : "older",
-        updates: Array.from({ length: end - from }, (_, at) => ({ id: first + at, update: { sessionUpdate: "agent_message_chunk", messageId: `said-${from + at}`, content: { type: "text", text: `Message ${from + at + 1}\n\nwith a second line to read` }, _meta: { hide: { at_ms: 1_000_000 + (from + at) * 60_000 } } } })), parts: {}, sessions: {}, before: from > 0 ? first : null } as ServerFrame);
+        updates: Array.from({ length: end - from }, (_, at) => ({ id: first + at, update: { sessionUpdate: "agent_message_chunk", messageId: `said-${from + at}`, content: { type: "text", text: `Message ${from + at + 1}\n\nwith a second line to read` }, _meta: { hide: { at_ms: 1_000_000 + (from + at) * 60_000 } } } })), parts: {}, sessions: {}, session: state.session, before: from > 0 ? first : null } as ServerFrame);
       await send(id, { type: "rows", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", text: state.rows, lines: 1, more: false });
     } else if (data.type === "open" || data.type === "view") {
       await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: state.spoken ?? [
@@ -425,6 +427,8 @@ export async function startPhoneRelay(port = 0) {
     return { relayEndpoints: new Map([[pairing.room, `ws://127.0.0.1:${actualPort}/ws`]]), origin: `http://127.0.0.1:${actualPort}`, wsUrl: `ws://127.0.0.1:${actualPort}/ws`, qr: peer.qr, pairing, credential, received, appliedInputs, plaintext, errors, state, wire,
       /** Sends every phone the list as it stands now, as the core does on a change. */
       announce: async () => { for (const id of active.keys()) await send(id, groups()); },
+      /** Something is said in the bot's conversation (`botTalk`), as the core tells its next `bots` frame. */
+      say: async (item: Parameters<typeof room.say>[0]) => { room.say(item); for (const id of active.keys()) await send(id, bots()); },
       /** Sends `frame` to every phone connected now, as hided does when something moves on the computer. */
       tell: async (frame: ServerFrame) => { for (const id of active.keys()) await send(id, frame); },
       disconnect: () => { for (const socket of active.values()) socket.close(); },

@@ -40,8 +40,9 @@ import { NewSessionLine } from "../conversation/new-session-line";
 import { PHONE_REACH, RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
+import { NewWordsLine } from "../conversation/new-words-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
-import { carryKeys, conversationPhase, conversationRows, conversationTurns, noticesKey, rowEstimate, runKeys, viewsUnderWords, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, noticesKey, rowEstimate, runKeys, viewsUnderWords, withNewWords, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
 import { HideNotices } from "../conversation/hide-notice";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
@@ -275,6 +276,8 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
           <BackgroundEndLine line={row.line} open={opens && row.open} onToggle={opens ? () => onToggle(row.key) : undefined} lead={false} />
         </RailItem>
       );
+    case "new_words":
+      return <NewWordsLine />;
     case "compaction":
       return <CompactionLine />;
     case "turn_end":
@@ -613,12 +616,14 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, trayFold, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, unfinished = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, onAnswer, answering = null, views, trayFold, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, turnViews, newWords = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
   /** The session's agent works now, as its sidebar row says (`ThreadPanel` decides it): the working line and the live fold follow it. */
   running?: boolean;
+  /** The phone's: the lines are a kept copy whose last turn had not ended, so its words stay in view and nothing is drawn as running. */
+  unfinished?: boolean;
   /** When the session's running turn started (its row's last prompt), for the working line's time. */
   workingSince?: number | null;
   /** What the working line says the turn does, where the caller knows what the record does not show (a Mac before the turn names a running command); the record's last line decides otherwise. */
@@ -680,6 +685,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   onLatest?: () => void;
   /** The machine the session runs on, from which a picture the operator sent it is read back; this one when absent. */
   machine?: string | null;
+  /** The phone's: the first line that came since the person last had the conversation in sight, over which `여기부터 새 말` stands. */
+  newWords?: string | null;
   /** The phone's: the Views a turn opened, drawn from its own list of them; none when not given. The desktop draws its tiles. */
   turnViews?: TurnViews;
   /**
@@ -735,10 +742,11 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   // row drawn; the grouping is one constant step a row (0.06 ms for 5,000 rows, review round 2 L1), run only when the
   // rows are built again.
   const { rows, placed } = useMemo(() => {
-    const all = listed ? carryKeys(conversationRows(turns, { working, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
+    const all = listed ? carryKeys(conversationRows(turns, { working, unfinished, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
     const built = size === "phone" ? viewsUnderWords(all.filter((one) => !phoneSkips(one)), phoneViews.listed) : all;
-    return { rows: built, placed: conversationMessages(built, bots, drawsNothing) };
-  }, [listed, turns, working, open, bots, ask !== null, size, phoneViews]);
+    const marked = newWords === null ? built : withNewWords(built, turns, newWords);
+    return { rows: marked, placed: conversationMessages(marked, bots, drawsNothing) };
+  }, [listed, turns, working, unfinished, open, bots, ask !== null, size, phoneViews, newWords]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
   }, [rows]);
@@ -852,7 +860,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
               const copy = copiedWords(row);
               return (
                 <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className="absolute inset-x-0 flex min-w-0 flex-col" style={{ top: item.start }}>
-                  {empty ? null : row.kind === "notices" ? body : writer === null ? <MessageAside size={phoneForm}>{body}</MessageAside> : (
+                  {empty ? null : row.kind === "notices" || row.kind === "new_words" ? body : writer === null ? <MessageAside size={phoneForm}>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
                       name={mine ? null : writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}

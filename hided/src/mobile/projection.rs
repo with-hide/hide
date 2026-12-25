@@ -4,9 +4,10 @@
 //! from the core's snapshot `rest` section and carries no files, no paths and
 //! nothing else of the snapshot.
 
+use hide_core::agent_state::phone::agent_rows;
 pub use hide_core::agent_state::phone::{
     AgentKey, PhoneAgent, PhoneAutomations, PhoneBotTurns, PhoneBots, PhoneMissions, PhoneNotices,
-    PhonePrs, PhoneUsage, Projection, project,
+    PhonePrs, PhoneUsage, Projection, conversation_name, project,
 };
 use serde_json::Value;
 
@@ -30,7 +31,10 @@ pub fn update_inputs(
             }
         };
     }
-    field!("navigator", "agents", rest.navigator.agents);
+    if rest.navigator.agents.revision > have {
+        kept["navigator"]["agents"] = agent_rows(&rest.navigator.agents.value)?;
+        changed = true;
+    }
     field!("navigator", "workspaces", rest.navigator.workspaces);
     field!("navigator", "devices", rest.navigator.devices);
     field!(

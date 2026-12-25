@@ -41,6 +41,8 @@ import { answerApproval, answerBot, boxKey, deliverFromPhone, findInThread, fold
 import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
 import { FindBar } from "./FindBar";
 import { LookCards, lookOutputs } from "./Looks";
+import { drawnItems } from "./keptTalk";
+import { firstNewItem } from "./newWords";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
 import { TALK_SHARE } from "./TalkRoom";
@@ -159,7 +161,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const { t } = useInterfaceTranslation();
   const dim = useDimmed();
   const agents = usePhone((s) => s.bots?.agents);
-  const items = useMemo(() => (page ? pageItems(page) : NO_ITEMS), [page]);
+  const items = useMemo(() => (page ? drawnItems(page) : NO_ITEMS), [page]);
   const desk = useMemo(() => deskItemsOf(items), [items]);
   const held = page?.page ?? null;
   const olderMore = page?.olderMore ?? held?.more ?? false;
@@ -167,7 +169,10 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useConversationFoot(scroller, scrollKey, drawn);
   const firstItem = items[0]?.id ?? null;
-  const earlier = useCallback(() => { if (thread !== null && firstItem !== null) readThread(thread, firstItem); }, [thread, firstItem]);
+  // A copy goes on from the computer's own page once that is here.
+  const copy = page?.copy === true;
+  const earlier = useCallback(() => { if (thread !== null && firstItem !== null && !copy) readThread(thread, firstItem); }, [thread, firstItem, copy]);
+  const newWords = useMemo(() => firstNewItem(items, page?.fresh, olderMore), [items, page?.fresh, olderMore]);
   const lastItem = items.at(-1)?.id;
   const later = useCallback(() => { if (thread !== null && lastItem !== undefined) readLater(thread, lastItem); }, [thread, lastItem]);
   useThreadEdges(scroller, stick, items, olderMore, held?.newer, earlier, later);
@@ -193,7 +198,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   // (B40) but a mission's session it started, whose own ask the thread's line is, opens to be answered (mission-147), and a
   // mission's question opens its mission page, which has no card over the phone's box.
   const trayHead = useMemo(() => (held ? { item: held.head.item, at_ms: held.head.at_unix_ms } : null), [held]);
-  const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
+  const work = useMemo(() => threadRunningWork(copy ? null : row, NO_SESSIONS), [row, copy]);
   const question = useMemo(() => {
     const asked = held?.question ?? null;
     if (asked && asked.pane_id && asked.ask.kind === "session") return { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } };
@@ -312,7 +317,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
           <div key="page" data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
-            <Messages said={said} waits={waits} bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} asked={asked} hold={hold} onWrite={writeAnswer} goTo={tray.goTo} onGoEnd={tray.onGoEnd} found={found} />
+            <Messages said={said} waits={waits} bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} newWords={newWords} lines={withLooks} asked={asked} hold={hold} onWrite={writeAnswer} goTo={tray.goTo} onGoEnd={tray.onGoEnd} found={found} />
             {foot}
             {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>
@@ -374,7 +379,7 @@ function openMention(mention: DeskMention): void {
 }
 
 /** The messages, the desktop's `DeskChat` over the page the phone holds, the waiting ones under them. */
-function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, first, lasting, lines, asked, hold, onWrite, goTo, onGoEnd, found }: { /** What was said here that the page does not show yet, at the conversation's end and among what waits. */ said: readonly SentMessage[]; waits: readonly SentMessage[]; onWrite: (card: DeskBotAsk) => void; found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
+function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, first, lasting, newWords, lines, asked, hold, onWrite, goTo, onGoEnd, found }: { /** What was said here that the page does not show yet, at the conversation's end and among what waits. */ said: readonly SentMessage[]; waits: readonly SentMessage[]; onWrite: (card: DeskBotAsk) => void; found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; newWords: number | null; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const items = useMemo(() => (said.length > 0 ? [...paged, ...said.map(sentItem)] : paged), [paged, said]);
   const away = usePhone(outOfReach);
@@ -402,7 +407,8 @@ function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, fir
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
   const turn = usePhone((s) => s.botTurns[thread] ?? null);
-  const working = useMemo(() => (workUnheard(row) ? null : threadTurnLine(turn, row, row.state === "asking", null)), [row, turn]);
+  // Under a copy nothing runs that the computer has not said.
+  const working = useMemo(() => (workUnheard(row) || page.copy ? null : threadTurnLine(turn, row, row.state === "asking", null)), [row, turn, page.copy]);
   const askFolds = usePhone((s) => s.askFolds);
   const approvals = usePhone((s) => s.botApprovals);
   const approvalsCut = useMemo(() => new Set(pageItems(page).flatMap((item) => (item.kind === "approval" && item.truncated ? [item.id] : []))), [page]);
@@ -445,7 +451,7 @@ function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, fir
   const held = pageItems(page);
   const earlier = (page.olderMore ?? more) && held.length > 0 ? (
     <span className="flex flex-col items-center gap-xs">
-      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={page.olderReading || away} data-phone-bot-earlier="true" onClick={() => readThread(thread, held[0]!.id)}>
+      <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={page.olderReading || page.copy || away} data-phone-bot-earlier="true" onClick={() => readThread(thread, held[0]!.id)}>
         {t(lasting ? "desk.talk.earlier" : "desk.panel.earlier")}
       </Button>
       {page.olderFailed ? <span className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</span> : null}
@@ -454,7 +460,7 @@ function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, fir
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={items} sending={onItsWay(said)} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} found={found} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
+        <DeskChat size="phone" items={items} sending={onItsWay(said)} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} newWords={newWords} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} found={found} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
         <div key={one.id} className="px-lg pb-sm">
