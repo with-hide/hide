@@ -1303,11 +1303,11 @@ test("the phone's PR tab lists a GitHub project's pull requests, refuses a merge
     // mission-186 E: a file's lines come from GitHub through the computer, one file at a time, and back returns to the page.
     await phone.locator('[data-phone-pr-file-open="src/app.ts"]').tap();
     const file = phone.locator("[data-phone-pr-file-page]");
-    await expect(file.locator("[data-phone-look-line]")).toHaveText([/const app = start/, /app\.run/, /app\.listen/], { timeout: 30_000 });
+    await expect(file.locator("[data-phone-look-line]")).toHaveText([/const app = start/, /app\.run/, /app\.listen/]);
     await expect(file.locator("[data-phone-pr-file-facts]")).toContainText("src/main.ts");
     await expect(file.locator("[data-phone-pr-file-place]")).toHaveText("1/2");
     await file.locator("[data-phone-pr-file-next]").tap();
-    await expect(file.locator('[data-phone-look-lines="too_large"]')).toBeVisible({ timeout: 30_000 });
+    await expect(file.locator('[data-phone-look-lines="too_large"]')).toBeVisible();
     await file.locator("[data-phone-back]").tap();
     await expect(phone.locator("[data-phone-pr-file-page]")).toHaveCount(0);
     await expect(phone.locator("[data-phone-pr-merge]")).toBeEnabled();
