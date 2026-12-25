@@ -3,12 +3,23 @@ records it, so the cell settles `not measured` with the provider's reason
 instead of `fail` (with-hide/hide-private#38, with-hide/hide#3134).
 
 Every agent shows a refused request on its own screen, in its own words:
-Grok 1.0.52 a dialog over its composer ("You hit your free usage limit.",
-or its per-minute "rate limit ... Requests per Minute (actual/limit): 21/21"),
+Grok 1.0.52 a dialog over its composer ("You hit your free usage limit."),
 Claude Code and Codex a line above theirs. `screen_limit` reads those words
 with `USAGE_LIMIT`, the same words the daily run reads in what an agent said
 outside Hide (daily.AGENT_STATES), from the screen the pane shows when the
 cell fails.
+
+A screen shows only what fits it, so an agent that records the refusal is
+read in its record first. Grok 1.0.52 draws its per-minute limit as one line
+cut at both ends to the pane's width, and how much of it shows depends on the
+lengths of the ids it names: on 2026-12-20 and 12-21 an 80-column pane showed
+only "is — Requests per Minute (actual/limit): 21/21. Your ...", which names
+no limit in `USAGE_LIMIT`'s words, so three daily runs read the refusal as
+Hide's failure (with-hide/hide#4259). Grok also ends the refused turn in its
+session file, `updates.jsonl`, with a `turn_completed` record whose
+`stop_reason` is `rate_limit`, for its per-minute limit and its free usage
+limit alike, the record Hide's thread reader reads as the turn's limit
+(hide-session `thread/grok.rs`); `grok_refusal` reads that.
 
 Codex CLI also records a refused sampling request in its own log database in
 CODEX_HOME (`logs_<schema>.sqlite`, table `logs`) while its screen still reads
@@ -34,6 +45,8 @@ import contextlib
 from pathlib import Path
 import re
 import sqlite3
+
+from .requests import records
 
 RETRY_TARGET = "codex_core::responses_retry"
 TOO_MANY_REQUESTS = "429 Too Many Requests"
@@ -144,3 +157,27 @@ def codex_limit_offer(screen):
         return False
     headings = [at for at, line in enumerate(lines) if line == LIMIT_OFFER_HEADING]
     return bool(headings) and any(CHOICE.match(line) for line in lines[headings[-1]:])
+
+
+# Grok's `stop_reason` for a turn its provider refused for the account's
+# usage (hide-session `thread/grok.rs`, `TurnCut::Limit`).
+GROK_LIMIT = "rate_limit"
+
+
+def grok_refusal(path):
+    """Why Grok got no answer from its provider, when its session file
+    `path` (`updates.jsonl`) ends its newest turn as refused for the
+    account's usage, or None. Only a turn end after the newest prompt is
+    that turn's: an older turn's limit says nothing of one still waiting.
+    A file that cannot be read reads no refusal (requests.records)."""
+    ended = None
+    for record in records(path):
+        params = record.get("params") if isinstance(record.get("params"), dict) else {}
+        update = params.get("update") if isinstance(params.get("update"), dict) else {}
+        if update.get("sessionUpdate") == "user_message_chunk":
+            ended = None
+        elif update.get("sessionUpdate") == "turn_completed":
+            ended = update.get("stop_reason")
+    if ended == GROK_LIMIT:
+        return "provider usage limit: Grok's session ended the turn at its rate limit"
+    return None
