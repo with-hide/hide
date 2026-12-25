@@ -61,17 +61,16 @@ export function sentFull(state: PhoneState, place: string): boolean {
   return left.filter((one) => one.place === place).length >= SENT_MAX || (left.length >= SENT_MAX_ALL && left.filter((one) => reachable(one, state)).length >= SENT_MAX_ALL);
 }
 
-const DAY_MS = 24 * 60 * 60_000;
 const expired = ({ at }: SentMessage): boolean => Date.now() - at >= KEPT_MS;
 
-/** Lets go of what waited seven days, and of words to a conversation that is gone a day after they were said. No word is logged. */
+/** Lets go of what waited seven days, and of nothing sooner: a computer whose Hide just started lists no agent for a moment, so a list without one is no proof that its words have nowhere to go. No word is logged. */
 function letGo(): void {
   const state = usePhone.getState();
-  const old = state.sent.filter((one) => (one.state === "later" || one.state === "asks") && (expired(one) || (Date.now() - one.at >= DAY_MS && !reachable(one, state))));
+  const old = state.sent.filter((one) => (one.state === "later" || one.state === "asks") && expired(one));
   if (old.length === 0) return;
   for (const { id } of old) sentFilesTaken(sentBox(id));
   patch({ sent: state.sent.filter((one) => !old.includes(one)) });
-  for (const one of old) console.warn("phone.words_let_go", { kind: one.to.kind, reason: expired(one) ? "expired" : "gone" });
+  for (const one of old) console.warn("phone.words_let_go", { kind: one.to.kind });
 }
 
 /**

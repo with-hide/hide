@@ -58,7 +58,7 @@ A bot's messages carry a key the core keeps with them, so theirs is known after 
 Not kept for later, as before: keys, ■ and replies over the terminal or about a View, a choice, a merge, a start, a bot card's answer, a turn of talk mode, another agent picked to go on, and files.
 Send is off while the field holds a file and the link is lost.
 A message with a file that was on its way is kept without it: once the computer says it never had the message, it comes back to the field with those said after it, and with its file unless the app was closed meanwhile, which the line under the field then says (`앱이 닫히면서 파일이 없어졌어요. 파일을 다시 붙여 보내세요.`); where nobody can say, such a message has `되돌리기` alone.
-What waits belongs to the computer it was said to and comes back to its conversation when that computer is opened again; it is let go after seven days, with the pairing, or a day after it was said once the computer says its conversation is gone, whose words no longer count among the 32.
+What waits belongs to the computer it was said to and comes back to its conversation when that computer is opened again; it is let go after seven days, or with the pairing, and words to a conversation the computer says is gone no longer count among the 32.
 
 ## The quick keys
 

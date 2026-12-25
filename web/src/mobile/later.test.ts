@@ -513,7 +513,7 @@ it.each([
   expect([computer.arrived, drawn(page)]).toEqual([[], [["하나", "asks"]]]);
 });
 
-it("counts no words to a pane the computer says is gone among the most that wait, lets them go a day later, and loses none to a device that is away", async () => {
+it("counts no words to a pane the computer says is gone among the most that wait, and loses none to a list without their pane or a device that is away until seven days passed", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
   const panes = ["local", "local", "mini", "mini"].map((device_id, at) => ({ device_id, pane_id: `gone-${at}` }));
@@ -532,7 +532,11 @@ it("counts no words to a pane the computer says is gone among the most that wait
   expect(TALKS.session.say(page, "하나"), "those of the panes that are gone do not count").toBe(true);
   vi.setSystemTime(1_800_000_000_000 + 25 * 60 * 60_000);
   Link.open!.say(...computer.lists());
-  expect(new Set(page.state().sent.flatMap((one) => (one.to.kind === "agent" && one.state === "asks" ? [one.to.key.device_id] : [])))).toEqual(new Set(["mini"]));
+  const left = () => page.state().sent.filter((one) => one.state === "asks").length;
+  expect(left()).toBe(32);
+  vi.setSystemTime(1_800_000_000_000 + 7 * 24 * 60 * 60_000 + 1_000);
+  Link.open!.say(...computer.lists());
+  expect(left()).toBe(0);
 });
 
 it("waits for the agent's row before it decides, and asks where the person looks at one no list holds", async () => {
