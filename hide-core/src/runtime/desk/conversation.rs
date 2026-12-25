@@ -68,7 +68,9 @@ impl Runtime {
     }
 
     /// Both the admission check before committing attachments and the send
-    /// itself keep a blocked box writable. No process starts for a hold.
+    /// itself keep a blocked box writable. No process starts for a hold, nor
+    /// while this machine still looks for its agents, its Hide just started:
+    /// the message waits in the seat line for that, as an automation's does.
     pub(super) fn desk_message_agent(
         &self,
         agent: AdapterId,
@@ -79,7 +81,11 @@ impl Runtime {
         let state = self.desk_agent_state(agent);
         if !automation
             && !Self::desk_takes_message(state)
-            && !(waits && matches!(state, DeskAgentState::Off | DeskAgentState::CliMissing))
+            && !(waits
+                && matches!(
+                    state,
+                    DeskAgentState::Off | DeskAgentState::CliMissing | DeskAgentState::Checking
+                ))
         {
             return Err("agent_not_ready");
         }

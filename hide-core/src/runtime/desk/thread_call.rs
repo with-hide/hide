@@ -3677,13 +3677,52 @@ pub(super) mod tests {
         );
     }
 
+    /// Mission-186 c1: a message that comes while this machine, its Hide
+    /// just started, still looks for its agents is taken, in a thread and in
+    /// the bot's conversation; it waits and goes once its agent is found.
+    #[test]
+    fn a_message_before_the_agents_are_first_checked_waits_and_goes_once() {
+        use crate::model::DeskAgentState;
+        for send in [
+            json!({"thread": 1, "text": "second", "intent": "i-2"}),
+            json!({"source": "conversation", "text": "second", "intent": "i-2"}),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = started(root.path());
+            call(&mut runtime, json!({"send": {"text": "first"}})).unwrap();
+            let first = sent(&received);
+            opened(&mut runtime, AdapterId::CLAUDE);
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: first.tag,
+                outcome: TurnOutcome::Done,
+            });
+            let is = |runtime: &mut Runtime, state| {
+                runtime.desk_report(Report::Availability(vec![(AdapterId::CLAUDE, state, None)]));
+            };
+            is(&mut runtime, DeskAgentState::Checking);
+            let answered = call(&mut runtime, json!({"send": send.clone()}));
+            assert!(answered.is_ok(), "{send}: {answered:?}");
+            let goes = |received: &Receiver<Order>| -> Vec<String> {
+                received
+                    .try_iter()
+                    .filter_map(|order| match order {
+                        Order::Seat(_, SeatOrder::Send(prompt)) => Some(prompt.text),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(goes(&received), Vec::<String>::new(), "{send}");
+            is(&mut runtime, DeskAgentState::Ready);
+            assert_eq!(goes(&received), ["second"], "{send}");
+        }
+    }
+
     /// Mission-163, review S4: a message with files, checked before its
     /// files are kept, is admitted on the agent the next turn runs on: the
-    /// thread's own agent not taking messages yet does not refuse a send to the
+    /// thread's own agent refusing its profile does not refuse a send to the
     /// ready agent chosen for it, and it is refused while none is chosen.
     #[test]
     fn a_message_with_files_is_admitted_on_the_agent_chosen_for_the_next_turn() {
-        use crate::model::DeskAgentState;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
@@ -3693,16 +3732,14 @@ pub(super) mod tests {
             tag: first.tag,
             outcome: TurnOutcome::Done,
         });
-        // Claude Code is not looked at yet on this machine.
-        runtime
-            .desk
-            .agents
-            .insert(AdapterId::CLAUDE, (DeskAgentState::Checking, None));
+        // The profile its thread runs in is gone from this machine.
+        super::super::profiles::tests::listed(&mut runtime, Vec::new());
+        runtime.desk.threads.line_mut(1).unwrap().profile = Some("p-gone".into());
         let staged =
             json!({"send": {"thread": 1, "text": "see the file", "staged": 1, "check": true}});
         assert_eq!(
             call(&mut runtime, staged.clone()),
-            Err("agent_not_ready".into())
+            Err("profile_gone".into())
         );
         assert!(event(
             &mut runtime,
