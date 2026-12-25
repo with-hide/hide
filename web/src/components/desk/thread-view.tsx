@@ -392,6 +392,13 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const lastTop = useRef(0);
   /** How tall the box was as its end was last put in view: the phone's keyboard, and what folds over the reply under it, change that. */
   const viewed = useRef(0);
+  /**
+   * Whether that box showed the conversation's end: as it was last laid out, or as the reader's own scroll or a jump on purpose left it.
+   * The phone's box is then kept at the end as it changes, whatever moved the scroll meanwhile and though a place is held: the first step
+   * of the iPhone's keyboard takes the home bar's room, so the box grows and shrinks by as much in one frame and the browser scrolls it
+   * up by that, and a place come back to can be the end as well.
+   */
+  const endShown = useRef(false);
   // On a phone, programmatic `scrollTop` writes during an active touch drag or momentum scroll cancel iOS WebKit momentum
   // and cause visible stutter, so a row's new height moves the scroll only once the gesture settles.
   const touching = useRef(false);
@@ -458,11 +465,18 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     if (!box || !element) return undefined;
     // The held row is drawn at its estimated place, then placed again as the rows around it are measured; at the foot,
     // the rows growing as they are measured or as words stream in are followed, never fighting an active touch drag.
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver((changes) => {
       if (touching.current) return;
       viewed.current = box.clientHeight;
+      // A held place is let go only while the rows stand: ones just measured or joined under it are not what the reader saw.
+      const [boxMoved, rowsMoved] = [box, element].map((part) => changes.some((change) => change.target === part));
+      if (endShown.current && boxMoved && !(anchor.current && rowsMoved)) {
+        anchor.current = null;
+        atEnd.current = true;
+      }
       if (anchor.current) placeAt(box, anchor.current);
       else if (atEnd.current) follow();
+      endShown.current = phone && (atEnd.current || box.scrollHeight - box.scrollTop - box.clientHeight < AT_END);
     });
     viewed.current = box.clientHeight;
     observer.observe(element);
@@ -501,16 +515,20 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     // The held place goes with the reader's own scroll only. The list's own (its lines read again and the box emptied
     // for a moment, rows measured, a page joining) can reach here a frame after the layout that made it, when the
     // held row stands anywhere, so the place stays held and the next layout places it again.
-    if (anchor.current && (stillAt(box, anchor.current) || !(pressed.current || touching.current || performance.now() < steeredUntil.current))) return;
+    const reading = pressed.current || touching.current || performance.now() < steeredUntil.current;
+    if (anchor.current && (stillAt(box, anchor.current) || !reading)) return;
     anchor.current = null;
     // A scroll down never leaves the foot: rows above it measured taller than their estimates push it down by as
     // much, and only a reader scrolling up leaves the end.
     const down = box.scrollTop >= lastTop.current;
     const held = box.scrollHeight === lastHeight.current;
     lastHeight.current = box.scrollHeight;
-    if (held && box.scrollTop !== lastTop.current && (pressed.current || touching.current || performance.now() < steeredUntil.current)) heading.current = down ? "newer" : "older";
+    if (held && box.scrollTop !== lastTop.current && reading) heading.current = down ? "newer" : "older";
     lastTop.current = box.scrollTop;
     atEnd.current = touching.current && !down ? false : box.scrollHeight - box.scrollTop - box.clientHeight < AT_END || (atEnd.current && down);
+    // A screen reader's scroll tells of no touch: it is the reader's once more stands below the box's top than the whole page could show,
+    // since no box that grew within the page moves its scroll that far.
+    if (atEnd.current || reading || box.scrollHeight - box.scrollTop > window.innerHeight) endShown.current = phone && atEnd.current;
     if (box.scrollTop < AT_END) onReachTop?.();
     if (box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) onReachBottom?.();
   };
@@ -551,6 +569,7 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   // The list taken somewhere on purpose (a find's hit, a lit question, the page before): the held place is let go.
   const release = useCallback(() => {
     anchor.current = null;
+    endShown.current = false;
   }, []);
   // `최신으로`: the reader goes to the foot and stays there while the newest page is read in place of the ones held.
   const toEnd = useCallback(() => {
