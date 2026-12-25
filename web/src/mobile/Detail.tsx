@@ -46,6 +46,7 @@ import type { DeskSessionRef } from "../desk";
 import { AskCardView } from "./AskCard";
 import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
+import { firstNewLine } from "./newWords";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
@@ -512,7 +513,9 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const apart = conversation.apart === true;
   // Around a message a find brought nothing runs: what the agent does now stands at the session's end.
-  const working = agent && !apart ? agentWorking(agent) : false;
+  // Under a copy this phone kept, nothing runs that the computer has not said.
+  const copy = usePhone((s) => s.detail?.awaits === "copy");
+  const working = agent && !apart && !copy ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
   // While it works, the owl's line is timed as the desktop's is: from the turn's one start. A Mac that predates the turn times
   // it as it did, from its command's start or the last word or change. An unknown running line draws no owl, since a command
@@ -524,7 +527,9 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const held = usePhone((s) => s.bots);
   const bots = useMemo(() => phoneBots(held), [held]);
   // What the tray reads, from the agent's own row: its counts, and its children named by their rows.
-  const row = useMemo<RunningRow | null>(() => (agent ? phoneRunningRow(agent) : null), [agent]);
+  const row = useMemo<RunningRow | null>(() => (agent && !copy ? phoneRunningRow(agent) : null), [agent, copy]);
+  const fresh = usePhone((s) => s.detail?.fresh);
+  const newWords = useMemo(() => firstNewLine(lines, conversation.updates, fresh), [lines, conversation, fresh]);
   const childRows = useMemo(() => new Map([...(agent?.children ?? []), ...(agent?.more_children ?? [])].map((child) => [child.pane_id, child])), [agent]);
   const views = useMemo(() => (looks ? outputTrayViews(lookOutputs(looks), (output) => {
     const look = looks.find((one) => one.id === output.id);
@@ -581,6 +586,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         } : undefined}
         views={views}
         turnViews={turnViews}
+        newWords={newWords}
         onReachTop={older ? loadOlder : undefined}
         olderLeft={older}
         scrollKey={key ? `phone:${key.device_id}|${key.pane_id}` : null}

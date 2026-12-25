@@ -48,6 +48,7 @@ import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, age
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
+import { bindTalks, keepTalkInSight, settleInSight } from "./keptTalk";
 import { awayClock } from "./link";
 import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
@@ -61,7 +62,7 @@ import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
-import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
+import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
@@ -284,6 +285,7 @@ function felt(message: PhoneMessage): boolean {
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
 bindBoxes(keptBy);
+bindTalks(keptBy);
 bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
@@ -375,7 +377,7 @@ function connect(): void {
       if (frame.id === FIRST_LISTS_PING) {
         const gone = dropUnheard();
         if (by) dropFrames(by, gone);
-      }
+      } else settleInSight(threadReads);
       return;
     }
     if (by) keepFrame(by, frame);
@@ -611,7 +613,7 @@ function reopenDetail(): void {
   const detail = usePhone.getState().detail;
   if (!detail) return;
   // A new detail on hided starts the conversation over from its newest page.
-  patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null } });
+  patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null, awaits: detail.awaits ?? "held" } });
   send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true, turn_end: true });
 }
 
@@ -1024,7 +1026,8 @@ function heldUpdates(): number {
 export function loadOlder(): void {
   const detail = usePhone.getState().detail;
   const conversation = detail?.conversation;
-  if (!detail || !conversation || conversation === "none") return;
+  // A copy's cursor is of an earlier reading, so its page before waits for the computer's own.
+  if (!detail || !conversation || conversation === "none" || detail.awaits === "copy") return;
   const before = conversation.before;
   if (before === null || messageCount(conversation) >= MAX_MESSAGES || conversation.updates.length >= MAX_UPDATES || detail.olderAskedAt === before) return;
   patch({ detail: { ...detail, olderAskedAt: before } });
@@ -1899,6 +1902,7 @@ function listenToPage(): void {
       // The way back starts a count of its own: how long nobody looked is not how long the person has waited.
       if (!usePhone.getState().connected && usePhone.getState().refusal !== "mobile_off") { clock.rest(); patch({ away: "retrying" }); }
       writeKept();
+      keepTalkInSight();
       return;
     }
     directMayRetry();
@@ -2048,6 +2052,7 @@ export function stop(): void {
   stopped = true;
   clock.rest();
   writeKept();
+  keepTalkInSight();
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   clearSleepTimer();

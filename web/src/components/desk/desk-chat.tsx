@@ -49,6 +49,7 @@ import { useVoiceStore, type VoiceSession } from "../../voice/dictation";
 import { RuleLine } from "../conversation/rule-line";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
+import { NewWordsLine } from "../conversation/new-words-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { pickedWords } from "../../ask/ask";
 import { JOINED_ROOM, MESSAGE_COLUMN, MINE_BUBBLE, MINE_WIDTH, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
@@ -1302,7 +1303,7 @@ function deskRowEstimate(row: DeskRow, headed: boolean, lined: boolean): number 
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  * With `opens` only the rows near the viewport are drawn, by a session's conversation's own rule (`useDrawnRows`).
  */
-export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, asked = NO_ASKED, size = "desktop", named, days = false, lines, hold, opens, ...actions }: {
+export function DeskChat({ items: given, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, talk = null, row: threadRow = null, botWords = NO_BOT_WORDS, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, asked = NO_ASKED, size = "desktop", named, days = false, newWords = null, lines, hold, opens, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1314,6 +1315,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   named?: ReadonlyMap<number, string>;
   /** Each day's line stands over its first message (a bot's lasting conversation). */
   days?: boolean;
+  /** The first item that came since the person last had the conversation in sight (the phone), over which `여기부터 새 말` stands. */
+  newWords?: number | null;
   /** What stands under messages: the lines of the threads started from them (contract B5). */
   lines?: MessageLines;
   /**
@@ -1765,6 +1768,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   }
   if (earlier) top.push(<li key="~earlier" className="flex justify-center py-sm">{earlier}</li>);
   const rows: ChatRow[] = [];
+  // Over the item's row; one a finished reply folds into its line has none, and the reply's own first row follows it.
+  const newKey = newWords === null ? null : deskItemRow(built.rows, newWords);
+  const newAt = newWords === null ? -1 : built.rows.findIndex((row) => (newKey === null ? Number(row.key) > newWords : row.key === newKey));
   const push = (key: string, estimate: number, draw: ChatRow["draw"], aliases?: readonly string[]) => rows.push({ key, estimate, draw, aliases });
   built.rows.forEach((row, index) => {
     const by = writers[index]!;
@@ -1772,6 +1778,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     const { grouped, ends, at, head, timed } = groups[index]!;
     // One key through a turn's end (`drawnKey`), so the line being read is never drawn again; its place and a quote find it by its own.
     const key = drawnKey(row, handed);
+    if (index === newAt) push("~new-words", 48, (place) => <li {...place} key="~new-words"><NewWordsLine /></li>);
     if (day !== null) push(`~day-${key}`, 32, (place) => <li {...place} key={`~day-${key}`}><DayCaption at={day} className="px-lg" /></li>);
     push(key, deskRowEstimate(row, by !== null && !grouped, under[index] !== null), (place) => {
       const folded = row.kind === "item" && row.item.kind === "ask" && questionFolded(row.item, actions.questionFold);

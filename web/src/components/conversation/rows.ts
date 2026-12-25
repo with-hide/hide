@@ -375,6 +375,8 @@ type RowOf =
   | { kind: "question"; line: QuestionLine }
   /** Where background work ended, opened in place to its command and exit code or what a subagent handed back. */
   | { kind: "background"; line: BackgroundLine; open: boolean }
+  /** Over the first words that came since the person last had the conversation in sight (`withNewWords`): no one's message. */
+  | { kind: "new_words" }
   /** Where the agent compacted its conversation: no one's message, a divider that ends the group before it. */
   | { kind: "compaction"; line: CompactedLine }
   /**
@@ -650,6 +652,18 @@ export function viewsUnderWords(rows: readonly ConversationRow[], listed: (id: s
   }
   close();
   return out;
+}
+
+/**
+ * A conversation's rows with the line of its new words over the one that holds the line `id`, their first: its own row, or its turn's one
+ * line while a finished turn folds it in.
+ */
+export function withNewWords(rows: readonly ConversationRow[], turns: readonly ConversationTurn[], id: string | null): ConversationRow[] {
+  if (id === null) return [...rows];
+  const own = rows.findIndex((row) => row.key === id);
+  const turn = own < 0 ? turns.find((one) => one.items.some((item) => (item.kind === "text" || item.kind === "progress") && item.line.id === id)) : undefined;
+  const at = turn ? rows.findIndex((row) => row.key === `${turn.key}~trail`) : own;
+  return at < 0 ? [...rows] : [...rows.slice(0, at), { key: "~new-words", turn: rows[at]!.turn, gap: "none", kind: "new_words" }, { ...rows[at]!, gap: "none" }, ...rows.slice(at + 1)];
 }
 
 /** The Views a conversation's turns draw as rows, by id, from its top: the order `viewsUnderWords` stands them in. */

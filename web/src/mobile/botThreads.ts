@@ -21,6 +21,7 @@ import type { DeskAgentId } from "../snapshot";
 import type { FoundItems, BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { keepWords } from "./keptBoxes";
+import { settledPrefix, settleThread } from "./keptTalk";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
 import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles } from "./uploads";
 
@@ -159,6 +160,9 @@ export function readThread(thread: number, before: number | null = null, refresh
   return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before, refresh: false, rowsRev: talkOf(thread)?.rowsRev ?? null });
 }
 
+/** Whether thread `thread`'s newest page is on its way. */
+export const threadReads = (thread: number): boolean => [...waiting.values()].some((pending) => pending.kind === "read" && pending.thread === thread && pending.before === null);
+
 /** Reads the newest page in place of the held ones, which end before the thread does (`newer`): the way back to its end. */
 export function readNewest(thread: number): boolean {
   return call(requestId(), { read: { thread } }, { kind: "read", thread, before: null, refresh: false, rowsRev: talkOf(thread)?.rowsRev ?? null, anew: true });
@@ -172,7 +176,7 @@ export function openThreadPage(thread: number, rev: number | null, refresh = fal
   const slot: Slot = talk ? "botTalk" : "botPage";
   const page = usePhone.getState()[slot];
   if (page?.thread !== thread) patch({ [slot]: { thread, page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } });
-  else if (!refresh && page.page && page.state === "ok" && !page.stale && page.page.row.rev === rev) return;
+  else if (!refresh && page.page && page.state === "ok" && !page.stale && !page.copy && page.page.row.rev === rev) return settleThread(thread);
   readThread(thread, null, true);
 }
 
@@ -563,6 +567,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       if (frame.ok) keepStarted(pending.thread, frame.value as PhoneThreadPage, pending.rowsRev);
       else if (frame.code === "thread_not_found") dropRow(pending.thread);
       if (held) patch({ [held.slot]: pending.before !== null ? olderPage(held.page, frame) : newestPage(pending.anew && frame.ok && held.page.page ? { ...held.page, page: { ...held.page.page, newer: false } } : held.page, frame) });
+      if (pending.before === null && frame.ok) settleThread(pending.thread);
       if (pending.before === null && pending.refresh && (state.threadOpen === pending.thread || held?.slot === "botTalk")) readThread(pending.thread);
       return;
     }
@@ -698,11 +703,12 @@ function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thre
   // overlapping prefix on refresh, never join across an unread interval.
   const shown = pageItems(page);
   const at = shown.findIndex((item) => item.id === next.items[0]?.id);
-  const prefix = at > 0 && next.more ? shown.slice(0, at) : [];
+  const over = at > 0 && next.more ? shown.slice(0, at) : [];
+  const prefix = !page.copy ? over : page.page?.row.at_unix_ms === next.row.at_unix_ms ? settledPrefix(over) : [];
   const joined = [...prefix, ...next.items];
   const held = keepThreadWindow(joined, true);
   const older = held.slice(0, Math.max(0, held.length - next.items.length));
-  return { ...page, page: next, state: "ok", stale: false, older, olderMore: held.length < joined.length || (older.length ? page.olderMore : next.more) };
+  return { ...page, page: next, copy: undefined, state: "ok", stale: false, older, olderMore: held.length < joined.length || prefix.length < over.length || (older.length ? page.olderMore : next.more) };
 }
 
 function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thread_result" }>): BotPage {

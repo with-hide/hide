@@ -53,6 +53,7 @@ export function rowWriter(row: ConversationRow, bots: SessionBots): SessionWrite
       return { key: "agent", at: row.end.atMs, sender: AGENT };
     case "notices":
     case "background":
+    case "new_words":
     case "compaction":
     case "turn_end":
       return null;

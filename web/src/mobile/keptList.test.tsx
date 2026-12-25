@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
-// The app opens on the list this phone kept of a computer (mission-177 c1, c3): a page load after another, over a real IndexedDB
+// The app opens on the list this phone kept of a computer (mission-177 c1, c3), and a conversation on its copy, with the line over what
+// was said since (mission-186): a page load after another, over a real IndexedDB
 // implementation and the platform's cryptography, the session's socket the test's stand-in.
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import { importAppFirst } from "./testPage";
 import { PHONE_PROTOCOL } from "./phoneVersion";
-import type { PhoneAgent } from "./protocol";
+import type { PhoneAgent, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
 
-vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+vi.hoisted(() => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  Element.prototype.scrollIntoView = () => undefined;
+});
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -293,4 +298,193 @@ it("opens on every computer's kept rows on 모든 기기, each standing until it
   const other = FakeSocket.all.find((socket) => socket.host.room === B)!;
   await act(async () => { for (const frame of [HELLO, { ...agents(), groups: [] }]) other.onmessage?.({ data: JSON.stringify(frame) }); });
   expect(titles()).toEqual([expect.stringContaining("맥북의 일")]);
+});
+
+describe("a conversation opens on what this phone kept of it", () => {
+  let laidOut: () => Promise<void>;
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    ({ laidOut } = watchResizes());
+    layOutConversation();
+  });
+
+  const PANE = { device_id: "local", pane_id: "w1:p1" };
+  const working = (over: Partial<PhoneAgent> = {}) => agents(agent("결제 수정", { session: "one", turn: { phase: "working", started_at_unix_ms: Date.now() - 60_000, left: { background: 0, children: 0, subagents: 0 } }, ...over }));
+  type Said = ["agent" | "me", string];
+  /** The session's page as a computer sends it, its words numbered from `first`, which each reading changes. */
+  const spoken = (first: number, words: Said[], over: object = {}) => ({ type: "conversation", ...PANE, state: "ok", mode: "reset", before: null, parts: {}, sessions: {}, session: "one", updates: words.map(([who, text], at) => ({ id: first + at, update: { sessionUpdate: who === "me" ? "user_message_chunk" : "agent_message_chunk", messageId: text, content: { type: "text", text } } })), ...over });
+  const ASK = { type: "ask", ...PANE, ask: { kind: "question", turn: "7", since_ms: Date.now(), text: "PR도 올릴까요?", choices: [{ id: "1", label: "네" }], answerable: true } };
+  const press = async (selector: string) => { await act(async () => (q(selector) as HTMLElement).click()); };
+  /** The dot beside the title of the conversation's own head; the list under it stays as it was left. */
+  const dot = () => q("[data-phone-detail] [data-phone-link-dot], [data-phone-bot-room] [data-phone-link-dot]");
+  const settled = async (text: string) => { await vi.waitFor(async () => { await laidOut(); expect(container.textContent).toContain(text); }); };
+  /** The words on screen from the top, `—` where the line of the new ones stands. */
+  const talk = () => [...container.querySelectorAll('[data-conversation-new-words], [data-desk-thread-line="agent"], [data-desk-thread-line="user"], [data-desk-item="reply"], [data-desk-message="me"]')].map((one) => (one.matches("[data-conversation-new-words]") ? "—" : one.textContent!.replace(/^.*?(?=말 )/s, ""))).filter((one, at, all) => one !== all[at - 1]);
+  const FIRST: Said[] = [["me", "말 하나"], ["agent", "말 둘"]];
+  /** One load of the app that opened the session, and was closed with it on screen. */
+  const opened = async (words: Said[] = FIRST) => {
+    const first = await load();
+    await first.greet({ ...HELLO, answer: true });
+    await first.serve(working(), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await first.serve(spoken(1, words), ASK);
+    expect(q("[data-phone-ask]")).not.toBeNull();
+    await leave();
+  };
+
+  it("draws a session's last words with no link and nothing it runs or asks, then goes on from them under one line", async () => {
+    await opened();
+    const again = await load();
+    await press('[data-phone-agent="local|w1:p1"]');
+    await settled("말 둘");
+    expect(talk()).toEqual(["말 하나", "말 둘"]);
+    expect([q("[data-phone-ask]"), q("[data-conversation-working]"), q("[data-desk-thread-reading]")]).toEqual([null, null, null]);
+
+    // The link is up and the computer has not answered this open: the dot says so.
+    await again.greet({ ...HELLO, answer: true });
+    await again.serve(working(), NOTICES);
+    expect(talk()).toEqual(["말 하나", "말 둘"]);
+    expect(dot()).not.toBeNull();
+    await again.serve(spoken(1000, [...FIRST, ["me", "말 셋"], ["agent", "말 넷"], ["agent", "말 다섯"]]));
+    await settled("말 다섯");
+    expect(talk()).toEqual(["말 하나", "말 둘", "말 셋", "—", "말 넷", "말 다섯"]);
+    expect(dot()).toBeNull();
+    expect(q("[data-conversation-working]")).not.toBeNull();
+    // What is said while it is on screen moves the line nowhere.
+    await again.serve(spoken(1005, [["agent", "말 여섯"]], { mode: "append" }));
+    await settled("말 여섯");
+    expect(talk().indexOf("—")).toBe(3);
+
+    // Seen, they are new no more.
+    await press('[data-phone-back="true"]');
+    await press('[data-phone-agent="local|w1:p1"]');
+    await settled("말 여섯");
+    await again.serve(spoken(2000, [...FIRST, ["me", "말 셋"], ["agent", "말 넷"], ["agent", "말 다섯"], ["agent", "말 여섯"]]));
+    await laidOut();
+    expect(talk()).not.toContain("—");
+  });
+
+  it("draws no line over the operator's own words alone", async () => {
+    await opened();
+    const again = await load();
+    await again.greet();
+    await again.serve(working(), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await again.serve(spoken(1000, [...FIRST, ["me", "말 셋"]]));
+    await settled("말 셋");
+    expect(talk()).toEqual(["말 하나", "말 둘", "말 셋"]);
+  });
+
+  it("draws nothing of a session the pane no longer runs, known as it opens or only once the list comes", async () => {
+    await opened();
+    const again = await load();
+    await press('[data-phone-agent="local|w1:p1"]');
+    await settled("말 둘");
+    await again.greet();
+    await again.serve(working({ session: "two" }), NOTICES);
+    expect(container.textContent).not.toContain("말 둘");
+    await again.serve(spoken(1, [["agent", "말 다른 것"]], { session: "two" }));
+    await settled("말 다른 것");
+    expect(talk()).toEqual(["말 다른 것"]);
+    await leave();
+
+    // The kept list says another session yet: its copy is not the pane's.
+    const { keepFrame, writeKept } = await import("./keptList");
+    keepFrame({ room: A, credential: "credential-a" }, working({ session: "three" }) as never);
+    writeKept();
+    await load();
+    await press('[data-phone-agent="local|w1:p1"]');
+    await act(async () => { await (await import("./keptStore")).sweepKept([A]); });
+    await laidOut();
+    expect(container.textContent).not.toContain("말 다른 것");
+  });
+
+  it("keeps none of a computer that does not name its sessions, nor of one it says is gone", async () => {
+    const { readTalk } = await import("./keptStore");
+    const by = { room: A, credential: "credential-a" };
+    await opened();
+    expect(await readTalk(by, PANE)).toContain("말 둘");
+    const again = await load();
+    await again.greet();
+    await again.serve(working(), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await again.serve({ type: "conversation", ...PANE, state: "none" });
+    await vi.waitFor(async () => expect(await readTalk(by, PANE)).toBeNull());
+    await leave();
+    const older = await load();
+    await older.greet();
+    await older.serve(working({ session: undefined }), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await older.serve(spoken(1, FIRST, { session: undefined }));
+    await leave();
+    expect(await readTalk(by, PANE)).toBeNull();
+  });
+
+  it("stands the line over what came while the app was put away, on the link that held", async () => {
+    const page = await load();
+    await page.greet();
+    await page.serve(working(), NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await page.serve(spoken(1, FIRST));
+    const seen = vi.spyOn(document, "visibilityState", "get");
+    const go = (state: DocumentVisibilityState) => act(async () => { seen.mockReturnValue(state); document.dispatchEvent(new Event("visibilitychange")); });
+    await go("hidden");
+    await go("visible");
+    await page.serve(spoken(3, [["agent", "말 셋"]], { mode: "append" }), { type: "pong", id: 1 });
+    await settled("말 셋");
+    expect(talk()).toEqual(["말 하나", "말 둘", "—", "말 셋"]);
+    // Nothing came the next time: a word said afterwards is no news.
+    await go("hidden");
+    await go("visible");
+    await page.serve({ type: "pong", id: 2 }, spoken(4, [["agent", "말 넷"]], { mode: "append" }));
+    await settled("말 넷");
+    expect(talk()).toEqual(["말 하나", "말 둘", "—", "말 셋", "말 넷"]);
+  });
+
+  const at = Date.now() - 600_000;
+  const row = (rev: number): PhoneThreadRow => ({ number: 40, bot: "hide", at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: at, agent: "claude", title: "Hide", files: 0, replies: 1, sessions: 0, state: "working", wait: null, blocked: null, unread: false, mark: "going", mark_read: false, rev, line: null }) as PhoneThreadRow;
+  const bots = (rev: number) => ({ type: "bots", rows: [], asks: [], resting: [], omitted: 0, agents: [], bots: [{ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: true, counts: { asking: 0, active: 0 }, more: false, rows_rev: 1, conversation: { number: 40, rev, row: row(rev) }, listed: 0 }] });
+  const mine = (id: number, text: string): PhoneItem => ({ kind: "user", id, text, at_ms: at + id, mentions: [], files: [] });
+  const reply = (id: number, text: string): PhoneItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at + id, state: "done", sessions: [], missions: [] });
+  const card: PhoneItem = { kind: "ask", id: 4, question: "카드로 물어봐요?", choices: ["네"], session: null, at_ms: at + 4, answer: null, replaced: false };
+  const room = (rev: number, items: PhoneItem[]): PhoneThreadPage => ({ row: row(rev), head: { item: 1, text: "", mentions: [], files: [], at_unix_ms: at, is_start: true }, items, more: false, queued: [{ id: 90, text: "기다리는 말" }] }) as PhoneThreadPage;
+
+  it("does the same for a bot's conversation, its waiting card and its running turn left out", async () => {
+    /** The computer's answer to the last read of the conversation. */
+    const answer = (page: Awaited<ReturnType<typeof load>>, value: PhoneThreadPage) => {
+      const reads = page.socket.sent.map((text) => JSON.parse(text) as { type: string; request_id: string; call?: { read?: object } }).filter((one) => one.type === "bot_thread" && one.call?.read);
+      return page.serve({ type: "bot_thread_result", request_id: reads.at(-1)!.request_id, ok: true, value });
+    };
+    const said = [mine(2, "말 하나"), reply(3, "말 둘"), card];
+    const first = await load();
+    await first.greet();
+    await first.serve(agents(agent("결제 수정")), bots(1), NOTICES);
+    await press('[data-phone-bot="hide"] button');
+    await answer(first, room(1, said));
+    await settled("카드로 물어봐요?");
+    expect(container.textContent).toContain("기다리는 말");
+    await leave();
+
+    const again = await load();
+    await press('[data-phone-bot="hide"] button');
+    await settled("말 둘");
+    expect(talk()).toEqual(["말 하나", "말 둘"]);
+    expect(container.textContent).not.toMatch(/카드로 물어봐요|기다리는 말/);
+    expect(q("[data-conversation-working]")).toBeNull();
+    await again.greet();
+    await again.serve(agents(agent("결제 수정")), bots(2), NOTICES);
+    expect(dot()).not.toBeNull();
+    await answer(again, room(2, [...said, mine(5, "말 셋"), reply(6, "말 넷")]));
+    await settled("말 넷");
+    // The card that waited all along is no news; it stands again since the computer says so.
+    expect(container.textContent).toContain("카드로 물어봐요?");
+    expect(talk()).toEqual(["말 하나", "말 둘", "말 셋", "—", "말 넷"]);
+    expect(dot()).toBeNull();
+
+    await press('[data-phone-back="bots"]');
+    await press('[data-phone-bot="hide"] button');
+    await answer(again, room(2, [...said, mine(5, "말 셋"), reply(6, "말 넷"), mine(7, "말 다섯")]));
+    await settled("말 다섯");
+    expect(talk()).not.toContain("—");
+  });
 });

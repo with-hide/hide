@@ -2,7 +2,7 @@ import type { Catalog, Catalogs } from "../schema";
 
 // A conversation's rows (mockup v3 sections 1-5), which a session beside Desk, the pane conversation mode, Desk's own
 // conversation and the phone share: a run's gray line, a letter's band, a question line, where background work
-// ended and where the agent compacted its conversation.
+// ended, where the agent compacted its conversation and, on the phone, where the new words start.
 export const conversationEnglish = {
   "conversation.run.commands_one": "Ran {{count}} command",
   "conversation.run.commands_other": "Ran {{count}} commands",
@@ -75,6 +75,7 @@ export const conversationEnglish = {
   "conversation.end.cut": "Turn cut off",
   "conversation.end.exited": "Exited",
   "conversation.compacted": "Conversation summarized",
+  "conversation.newWords": "New from here",
   "conversation.end.reason.error": "error",
   "conversation.end.reason.limit": "usage limit",
   "conversation.end.interrupted": "Interrupted",
@@ -153,6 +154,7 @@ const ko: Catalog<typeof conversationEnglish> = {
   "conversation.end.cut": "차례 끊김",
   "conversation.end.exited": "종료됨",
   "conversation.compacted": "대화를 요약함",
+  "conversation.newWords": "여기부터 새 말",
   "conversation.end.reason.error": "오류",
   "conversation.end.reason.limit": "사용 한도",
   "conversation.end.interrupted": "중단됨",
@@ -231,6 +233,7 @@ const zh: Catalog<typeof conversationEnglish> = {
   "conversation.end.cut": "回合中断",
   "conversation.end.exited": "已退出",
   "conversation.compacted": "已总结对话",
+  "conversation.newWords": "以下是新消息",
   "conversation.end.reason.error": "出错",
   "conversation.end.reason.limit": "用量上限",
   "conversation.end.interrupted": "已中断",
@@ -309,6 +312,7 @@ const ja: Catalog<typeof conversationEnglish> = {
   "conversation.end.cut": "ターン中断",
   "conversation.end.exited": "終了",
   "conversation.compacted": "会話を要約",
+  "conversation.newWords": "ここから新しい発言",
   "conversation.end.reason.error": "エラー",
   "conversation.end.reason.limit": "使用上限",
   "conversation.end.interrupted": "中断",
