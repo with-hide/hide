@@ -43,7 +43,7 @@ export type SentMessage = {
   /** The words as they go, a question's or a View's name before them. */
   text: string;
   files: readonly { name: string; path: string }[];
-  /** This phone's clock at the press. */
+  /** This phone's clock at the press (`pressedAt`). */
   at: number;
   spoken?: true;
   /** Where the record and the waiting line stood at the press; `id` null while the record's numbers of then say nothing. */
@@ -68,6 +68,10 @@ export const sentBox = (id: number): string => `sent:${id}`;
 
 let lastId = 0;
 export const newSentId = (): number => (lastId += 1);
+
+let lastAt = 0;
+/** This phone's clock at a press, no two the same: a page loaded again puts what waits back in the order it was said. */
+export const pressedAt = (): number => (lastAt = Math.max(Date.now(), lastAt + 1));
 
 const untaken = (message: SentMessage): boolean => message.state !== "taken";
 

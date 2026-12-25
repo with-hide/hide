@@ -3491,7 +3491,7 @@ pub(super) mod tests {
     fn a_question_about_a_message_answers_by_its_key_and_never_posts() {
         fn ask(runtime: &mut Runtime, mut send: Value, text: &str) -> Result<Value, String> {
             send["text"] = json!(text);
-            let mut send: DeskThreadSend = serde_json::from_value(send).expect("a send");
+            let mut send: crate::model::DeskThreadSend = serde_json::from_value(send).expect("a send");
             send.known = true;
             let known = crate::model::DeskThreadCall::Send(send);
             let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&known));

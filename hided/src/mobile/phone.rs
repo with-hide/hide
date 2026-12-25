@@ -4645,7 +4645,9 @@ mod tests {
     /// can be believed.
     #[tokio::test]
     async fn a_lost_message_is_asked_about_by_its_id_under_the_same_memory() {
-        let mobile = mobile_with("asked-inputs", |_| {});
+        let root = tempfile::tempdir().unwrap();
+        let gate = Arc::default();
+        let mobile = mobile_with(root.path(), &gate);
         let name = || mobile.input_memory("phone-a").expect("a named memory");
         let listed = asking_projection("question", 5);
         let ask = async |id: &str, body: Value| {
@@ -4687,7 +4689,7 @@ mod tests {
         assert_ne!(name(), first, "an id was let go");
         // Another phone's memory is its own, and a process begins another.
         assert_eq!(mobile.input_memory("phone-b"), Some(first.clone()));
-        let restarted = mobile_with("asked-inputs-again", |_| {});
+        let restarted = mobile_with(root.path(), &gate);
         assert_ne!(restarted.input_memory("phone-b"), Some(first));
     }
 

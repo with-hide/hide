@@ -68,7 +68,7 @@ import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { followBars, giveBack, openBar } from "./giveBack";
 import { answered, keepForLater, nextToGo, resume, sendAsked, type Way } from "./later";
-import { agentPlace, agentStands, changed, isCommand, newSentId, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
+import { agentPlace, agentStands, changed, isCommand, newSentId, pressedAt, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import type { Presence } from "./presence";
@@ -1408,7 +1408,7 @@ export function sendMessage(written: string): boolean {
   const agent = agentOf(state.groups, key, state.folded);
   const id = newSentId();
   const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(key, state.sent), wrote: state.inputs } : { state: "later", line: false };
-  const message: SentMessage = { ...now, id, requestId, place, stood: detail.stood ?? null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: Date.now(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
+  const message: SentMessage = { ...now, id, requestId, place, stood: detail.stood ?? null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
   patch({ sent: withSent(usePhone.getState().sent, message), inputError: null });
   setReplyDraft(key, { text: "", question: undefined, unsent: undefined });
   sendNext(id);

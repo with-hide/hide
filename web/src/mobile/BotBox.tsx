@@ -181,11 +181,12 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const full = usePhone((s) => box.kind !== "post" && sentFull(s.sent, key));
   const posting = usePhone((s) => box.kind === "post" && s.botSending !== null);
   const busy = full || posting;
-  const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : (s.botDrafts[key]?.unsent ?? null)));
+  const refused = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
   const away = usePhone(outOfReach);
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
   const { files, notice: fileNotice } = useBoxFiles(key);
+  const refusal = refused ?? (draft?.unsent && standsWithBox(draft.unsent, text, files) ? draft.unsent : null);
   const filesReady = files.every((file) => file.state === "ready");
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
   const picked = draft?.next ?? null;
@@ -198,7 +199,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const words = quote && says ? withQuote(quote, t, i18n.language, text) : text;
   const tooLong = says && !botSendFits(box, words, files.length);
   const name = agent ? agentProductName(agent) : null;
-  const notice = tooLong ? t("mobile.bots.refusal.tooLong") : full && says ? t("mobile.kept.full") : refusal && standsWithBox(refusal, text, files) ? botRefusalText(refusal, agent, t) : null;
+  const notice = tooLong ? t("mobile.bots.refusal.tooLong") : full && says ? t("mobile.kept.full") : refusal ? botRefusalText(refusal, agent, t) : null;
   // Words said in a conversation or a thread wait for the link on this phone (`later.ts`); files and another agent do not.
   const keeps = box.kind !== "post" && box.kind !== "answer";
   const now = useMinuteClock();

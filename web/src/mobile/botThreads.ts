@@ -26,7 +26,7 @@ import { newerRow } from "./botDesk";
 import { giveBack } from "./giveBack";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
 import { answered, keepForLater, nextToGo, resume, sendAsked, type Way } from "./later";
-import { botPlace, botShown, changed, isUnsure, newSentId, sentBox, sentFull, taken, threadStands, withSent, type SentMessage } from "./sentWords";
+import { botPlace, botShown, changed, isUnsure, newSentId, pressedAt, sentBox, sentFull, taken, threadStands, withSent, type SentMessage } from "./sentWords";
 import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles, sendFiles, sentFilesTaken } from "./uploads";
 
 /** Sends a message; `tap`: the person pressed it just now, which the phone answers with a tap. */
@@ -319,7 +319,7 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
   const again = last !== undefined && last.text === text && last.agent === agent && (last.spoken ?? false) === spoken && sameParts(last, draft, attached.ids);
   const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(box, state.sent), wrote: state.inputs } : { state: "later", line: false };
   const message: SentMessage = {
-    ...now, id, requestId: again ? last.requestId : requestId(), place, stood: stood(box, draft), shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id)), at: Date.now(), ...(spoken ? { spoken: true as const } : {}),
+    ...now, id, requestId: again ? last.requestId : requestId(), place, stood: stood(box, draft), shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id)), at: pressedAt(), ...(spoken ? { spoken: true as const } : {}),
     after: botPlace(page, row?.last_at_unix_ms ?? null), to: { kind: "bot", box, draft, agent, begins: thread === undefined, elsewhere: !spoken && answeredThread(draft?.quote) !== null },
   };
   if (!spoken) setBotDraft(place, EMPTIED);
@@ -409,8 +409,12 @@ function sendNextToBot(pressed: number | null = null): void {
   }
   const { box, draft, agent } = next.to;
   patch({ sent: changed(sent, next.id, { state: "going" }) });
-  // What stopped it is said under the box already (`botRefusal`).
-  if (!press(box, next.place, sentBox(next.id), next.text, { draft, agent, spoken: next.spoken === true, sent: next.id, tap: next.id === pressed })) sendEnded(next.id, next.place, usePhone.getState().botRefusal?.code ?? "failed");
+  if (press(box, next.place, sentBox(next.id), next.text, { draft, agent, spoken: next.spoken === true, sent: next.id, tap: next.id === pressed })) return;
+  const code = usePhone.getState().botRefusal?.code ?? "failed";
+  if (code !== "offline") return sendEnded(next.id, next.place, code);
+  // The link is gone, and the message waits for it (`keepForLater`); a turn of talk mode is told so.
+  if (!next.spoken) patch({ botRefusal: null });
+  patch({ sent: usePhone.getState().sent.map((one) => (one.id === next.id && one.state === "going" ? { ...one, state: "waiting" } : one)) });
 }
 
 /**

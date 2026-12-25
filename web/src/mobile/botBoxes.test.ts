@@ -40,6 +40,8 @@ beforeEach(() => {
 const draftOf = (box: string) => usePhone.getState().botDrafts[box];
 const press = (box: BotBox) => sendBot(box, draftOf(boxKey(box))?.text ?? "", draftOf(boxKey(box)));
 const answer = (result: { ok: true; value: unknown } | { ok: false; code: string }) => onBotThreadResult({ type: "bot_thread_result", request_id: calls.at(-1)!.request_id, ...result } as never);
+/** The computer cannot say what became of the last send. */
+const nobodyKnows = () => answer({ ok: false, code: "uncertain" });
 const last = () => calls.at(-1)!.call.send;
 /** A file picked in `box`, on the computer whole. */
 function pick(box: string, name: string): void {
@@ -48,10 +50,10 @@ function pick(box: string, name: string): void {
 }
 const filesOf = (box: string) => usePhone.getState().files.filter((file) => file.box === box).map((file) => file.name);
 
-it("sends a press whose answer was lost under the same keys, so the computer makes one thread", () => {
+it("sends a press nobody can tell of again under the same keys, so the computer makes one thread", () => {
   setBotDraft(start, { text: "Draft the notes" });
   press(START);
-  refuseWaitingBotCalls();
+  nobodyKnows();
   press(START);
   expect(calls[1]).toEqual(calls[0]);
 });
@@ -60,7 +62,7 @@ it("asks whether a new thread was made before it sends the edited words, which g
   setBotDraft(start, { text: "Draft the notes" });
   press(START);
   const first = last();
-  refuseWaitingBotCalls();
+  nobodyKnows();
   setBotDraft(start, { text: "Draft the notes, short" });
   press(START);
   expect(last()).toEqual({ bot: "deploy", start: START.start, text: "", intent: first.intent });
@@ -75,7 +77,7 @@ it("sends the edited words under a new key once the computer says the first pres
   setBotDraft(start, { text: "Draft the notes" });
   press(START);
   const first = last();
-  refuseWaitingBotCalls();
+  nobodyKnows();
   setBotDraft(start, { text: "Draft the notes, short" });
   press(START);
   answer({ ok: false, code: "busy" });
@@ -92,7 +94,7 @@ it("sends the edited words under a new key once the computer says the first pres
 it("sends only what the press held once the first is known not to have come, and keeps what was picked while it asked", () => {
   setBotDraft(start, { text: "Draft the notes" });
   press(START);
-  refuseWaitingBotCalls();
+  nobodyKnows();
   setBotDraft(start, { text: "Draft the notes, short" });
   pick(start, "pressed.txt");
   press(START);
@@ -203,7 +205,7 @@ it("asks about a lost press of a new thread even after its draft was cleared", (
   setBotDraft(start, { text: "Draft the notes" });
   press(START);
   const first = last();
-  refuseWaitingBotCalls();
+  nobodyKnows();
   clearStart(START.start);
   setBotDraft(start, { text: "Draft the notes" });
   press(START);
@@ -367,7 +369,7 @@ it.each([
   const talk = boxKey(TALK);
   setBotDraft(talk, { text: lost });
   press(TALK);
-  refuseWaitingBotCalls();
+  nobodyKnows();
   stopBot(90);
   await back("첫째\n둘째");
   expect(draftOf(talk)?.text).toBe(boxed);
@@ -395,7 +397,7 @@ it("takes a new thread's first message, and what was pressed behind it as a repl
   press(START);
   answer({ ok: true, value: { thread: 21 } });
   expect(usePhone.getState().sent.map((one) => [one.place, one.text, one.state])).toEqual([["thread:21", "첫 글", "taken"], ["thread:21", "둘째", "going"]]);
-  expect(last()).toEqual({ thread: 21, text: "둘째" });
+  expect(last()).toEqual({ thread: 21, text: "둘째", intent: expect.any(String) });
 });
 
 const STARTED = { conversation: 90, item: 5, opened_by: "operator", asked_in: "thread" };
@@ -406,7 +408,7 @@ it("sends a new thread's words ■ took back as a new thread, though their first
   setBotDraft(start, { text: "첫 글" });
   press(START);
   const first = last();
-  refuseWaitingBotCalls();
+  nobodyKnows();
   openThread("deploy", 14);
   stopBot(14);
   await back("첫 글", { thread_leaves: true });

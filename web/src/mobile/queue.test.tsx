@@ -253,7 +253,7 @@ it("sends the words written meanwhile in their order, each once the one before w
   await unmount();
 });
 
-it.each([["refused", "asleep"], ["lost with its link", null]])("keeps why words were %s, and their files, for the agent they were written to while another screen is open, and what waited behind them", async (_, reason) => {
+it("keeps why words were refused, and their files, for the agent they were written to while another screen is open, and what waited behind them", async () => {
   const { container, socket, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, attachments: true });
   const connection = await import("./connection");
   const uploads = await import("./uploads");
@@ -265,8 +265,7 @@ it.each([["refused", "asleep"], ["lost with its link", null]])("keeps why words 
     await act(async () => send().click());
   }
   await act(async () => connection.closeDetail());
-  if (reason) await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: false, reason });
-  else await act(async () => socket.onclose?.());
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: false, reason: "asleep" });
   const store = await import("./store");
   expect(store.usePhone.getState().files.map((file) => file.box)).toEqual(["agent:local|w1:p1"]);
   await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
