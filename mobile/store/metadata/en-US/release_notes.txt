@@ -1,5 +1,5 @@
 - Agent and bot conversations now read as one chat.
-- Start an agent with a file or by voice, and dictate into an agent's conversation with 🎤.
+- Start an agent with a file or by voice, and dictate into an agent's conversation with the mic button.
 - Follow a mission as one flow with its question on top.
 - Read a pull request's changed lines on the phone before you merge.
 - A message you send shows in the conversation the moment you press send, even on a slow link.

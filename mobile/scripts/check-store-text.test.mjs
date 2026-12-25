@@ -28,6 +28,11 @@ describe('the store text as committed', () => {
 });
 
 describe("Apple's limits", () => {
+  it('refuses an emoji, which App Store Connect refuses in What\'s New', async () => {
+    await edit('ko/release_notes.txt', '마이크로', '🎤로');
+    expect(await check(copy)).toEqual(expect.arrayContaining([expect.stringContaining('ko/release_notes.txt has an emoji')]));
+  });
+
   it.each([
     ['name.txt', 31, 'name'],
     ['subtitle.txt', 31, 'subtitle'],

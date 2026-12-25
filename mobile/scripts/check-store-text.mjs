@@ -4,6 +4,7 @@
 //  - a field is within Apple's length limit (name 30, subtitle 30, promotional text 170, keywords 100, description 4000);
 //  - no other company's product name is in the name, the subtitle or the keywords, and where the description names an
 //    agent it also says Hide is independent of it;
+//  - no field has an emoji, which App Store Connect refuses (it refused 🎤 in What's New for 1.5.3);
 //  - the keywords are comma separated with no spaces around the commas, repeat nothing, and repeat no word of the name
 //    or the subtitle, which Apple already indexes;
 //  - the decided facts (name, English subtitle, URLs, categories) are as decided, and the first two lines of a
@@ -100,6 +101,7 @@ export async function check(root = ROOT) {
       if (value === null || value.trim() === '') { problems.push(`${locale}/${field}.txt is missing or empty`); continue; }
       if (value !== value.trim()) problems.push(`${locale}/${field}.txt has blank space around its text`);
       if (value.includes('—')) problems.push(`${locale}/${field}.txt has an em dash`);
+      if (/\p{Extended_Pictographic}/u.test(value)) problems.push(`${locale}/${field}.txt has an emoji, which App Store Connect refuses`);
       text[field] = value;
     }
     for (const [field, limit] of Object.entries(LIMITS)) {
