@@ -27,6 +27,10 @@ describe("a session's input", () => {
     expect(claude.model).toMatchObject({ value: "opus", fixed: null });
     expect(claude.model.choices.map((one) => one.id)).toEqual(["sonnet", "opus"]);
     expect(claude.effort.choices.map((one) => one.id)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    // An effort the session's model does not take is not offered; a session that names no model keeps them all.
+    const codex = { state: "ready" as const, models: ["gpt-6-luna"], runsDefault: "gpt-6-luna", efforts: { "gpt-6-luna": { takes: ["low", "high", "max"] } } };
+    expect(sessionBarSlots("codex", { model: picked("gpt-6-luna") }, codex, false, t).effort.choices.map((one) => one.id)).toEqual(["low", "high", "max"]);
+    expect(sessionBarSlots("codex", {}, codex, false, t).effort.choices.map((one) => one.id)).toContain("ultra");
     // A kind Hide has no adapter for changes neither here.
     const unknown = sessionBarSlots("aider", {}, null, false, t);
     expect(unknown.model.fixed).toBe("desk.bar.modelFixed:aider");

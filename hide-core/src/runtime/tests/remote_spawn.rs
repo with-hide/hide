@@ -1098,7 +1098,7 @@ fn a_spawn_refuses_a_choice_the_agent_does_not_take_before_anything_is_made() {
     let spawner = spawner();
     let launch = hide_agent_adapter::LaunchChoice {
         model: None,
-        effort: Some("ultra".into()),
+        effort: Some("unlisted".into()),
     };
     assert_eq!(
         spawner.spawn_with(

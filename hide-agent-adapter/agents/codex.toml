@@ -18,7 +18,7 @@ packages = ["@openai/codex"]
 home = "~/.codex"
 hooks = "codex"
 # The reasoning efforts it takes, in its own order.
-efforts = ["minimal", "low", "medium", "high", "xhigh"]
+efforts = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 price_provider = "openai"
 
 # Codex's Windows input reader does not surface bracketed paste: it reads the

@@ -153,7 +153,7 @@ codex resume full model+effort macos: codex --no-daemon resume 3f2b1c00-0000-400
 codex resume full model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' resume 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon resume 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
 codex fork full model+effort macos: codex --no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high
 codex fork full model+effort windows: if((Get-Command codex -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& codex '--no-daemon' fork 3f2b1c00-0000-4000-8000-000000000001 '-c' approval_policy=never '-c' sandbox_mode=danger-full-access '--model' m-1 '-c' model_reasoning_effort=high}else{Start-Process -FilePath codex -ArgumentList '--no-daemon fork 3f2b1c00-0000-4000-8000-000000000001 -c approval_policy=never -c sandbox_mode=danger-full-access --model m-1 -c model_reasoning_effort=high' -NoNewWindow -Wait}
-codex efforts: ["minimal", "low", "medium", "high", "xhigh"]
+codex efforts: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 codex full access options: Options([["-c", "approval_policy=never", "-c", "sandbox_mode=danger-full-access"]])
 codex ["--", "x"] carries a prompt: true
 codex ["-i", "x"] carries a prompt: false
@@ -167,7 +167,7 @@ codex brief after session: false
 codex takes one paste, macos and windows: true true
 codex turn takes brief: false
 codex prompt hook records: true
-codex switch: Switch { model: Some("/model {model}"), effort: Some("/model --reasoning={effort}"), efforts: ["minimal", "low", "medium", "high", "xhigh"], model_resets_effort: true }
+codex switch: Switch { model: Some("/model {model}"), effort: Some("/model --reasoning={effort}"), efforts: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"], model_resets_effort: true }
 codex wire name: "codex"
 codex engine kind: codex
 codex reads turns: true

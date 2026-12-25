@@ -7,7 +7,7 @@
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
 import { agentAdapter } from "./agentAdapters";
-import { modelLabel, type ModelCatalog } from "./agentPicker";
+import { effortsTaken, modelLabel, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
@@ -83,7 +83,8 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
   const effort = shownValue(choice.effort, [], (id) => id, t);
   const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const models: DeskChoice[] = missing ? [] : [...listed, ...(model.value && !listed.includes(model.value) ? [model.value] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
-  const efforts = can?.efforts ?? [];
+  // A model the session does not name is not taken for the default one.
+  const efforts = model.value === null ? (can?.efforts ?? []) : effortsTaken(can?.efforts ?? [], catalog, model.value);
   return {
     model: {
       ...model,
