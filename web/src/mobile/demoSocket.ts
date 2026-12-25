@@ -3,6 +3,7 @@
 // It opens no WebSocket, makes no request and touches no storage; it answers each message of the phone with what hided would, a moment
 // later, and holds the few things a visit changes (`DemoState`).
 
+import { PR_HUNKS } from "./demoPrFiles";
 import { clientI18n, translate } from "../i18n/translator";
 import {
   CHANGES, DEMO_DEVICE, LOOK_CHANGES, LOOK_HTML, LOOK_IMAGE, LOOK_PDF, START_STATE, agentsFrame, terminalText, base64Of, looks, lookChart, lookHtml, missionsFrame, noticesFrame, prsFrame, startCatalog, automationsFrame, SIGNED_OUT, thread,
@@ -80,7 +81,7 @@ export class DemoSocket implements PhoneSocket {
   /** The frames a Mac sends on connecting: who it is, then the three lists. */
   private hello(): void {
     this.later(0, () => {
-      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true, terminal_chords: true, look_code: true });
+      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true, terminal_chords: true, look_code: true, pr_files: true });
       this.emit({ type: "meta", push_mode: "app_closed", other_phones: 0 });
       this.lists();
     });
@@ -97,7 +98,7 @@ export class DemoSocket implements PhoneSocket {
   /** The phone's language changed: the sample content is worded again, as a Mac that changed its language would. */
   private reword(): void {
     this.later(0, () => {
-      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true, terminal_chords: true, look_code: true });
+      this.emit({ type: "hello", mac_name: translate("mobile.demo.host"), phone_id: "demo", name: null, vapid_public_key: "", notifications: "off", answer: true, terminal_keys: true, terminal_chords: true, look_code: true, pr_files: true });
       this.lists();
     });
   }
@@ -183,6 +184,13 @@ export class DemoSocket implements PhoneSocket {
       case "read_pr":
         this.later(ANSWER_MS, () => this.emit({ type: "pr_result", request_id: message.request_id, action: "read_pr", pr: message.pr, ok: true, reason: null }));
         return;
+      case "read_pr_file": {
+        const frame = prsFrame(translate, this.state);
+        const file = frame.type === "prs" ? frame.items.find((item) => item.key === message.pr)?.card?.files?.find((one) => one.path === message.file) : undefined;
+        if (file) this.sendLook(message.request_id, message.pr, "diff", PR_HUNKS[file.path]!);
+        else this.later(ANSWER_MS, () => this.emit({ type: "look_result", request_id: message.request_id, view_id: message.pr, state: "not_found" }));
+        return;
+      }
       case "read_pr_feedback":
         this.later(ANSWER_MS, () => {
           this.state = { ...this.state, feedback: { requestId: message.request_id, pr: message.pr } };

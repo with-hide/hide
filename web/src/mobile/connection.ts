@@ -1002,7 +1002,7 @@ const SEEN: Record<LookContent["state"], boolean> = {
   // Its address is not the page: it is seen once it is opened (`openPublic`).
   web: false,
   loading: false, text: true, image: true, changes: true, shot: true, html: true, pdf: true, page: true, other: true, too_large: true, not_found: true, outside_roots: true,
-  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false, budget_spent: false,
+  grant_expired: true, file_replaced: true, no_window: false, closed: false, device_unreachable: false, refused: false, failed: false, budget_spent: false, head_moved: false,
   // A changed file's own: its list is what is seen.
   code: true, binary: true, list_changed: false,
 };

@@ -8,7 +8,9 @@
 
 import { card, keyOf, pr, project } from "../mobile/prFixture";
 import type { PhonePr, PhonePrFeedback } from "../mobile/protocol";
-import type { PrsState } from "../mobile/store";
+import { patchLines } from "../editor/patch";
+import { PR_HUNKS } from "../mobile/demoPrFiles";
+import type { PrFileRead, PrsState } from "../mobile/store";
 
 export const READY_PR = keyOf(2090);
 export const AGENT_PR = keyOf(2091);
@@ -30,6 +32,17 @@ function open(number: number, title: string, branch: string, over: Partial<Phone
 
 function work(over: Partial<NonNullable<PhonePr["work"]>>): NonNullable<PhonePr["work"]> {
   return { ...pr(1).work!, ...over };
+}
+
+/** The file of the ready pull request the file scenes open: its lines, its lines cut and renamed, or none because its host left them out. */
+export const PR_FILE = "hide-platform/src/path.rs";
+export function phonePrRead(state: string): PrFileRead {
+  const cut = state === "phone-pr-file-cut";
+  return {
+    key: READY_PR, head: HEAD, path: PR_FILE, moved: false,
+    content: state === "phone-pr-file-left-out" ? { state: "too_large" } : { state: "code", lines: patchLines(PR_HUNKS["src/path.rs"]!), cut },
+    change: { status: cut ? "renamed" : "modified", previous: cut ? "hide-platform/src/paths.rs" : null, generated: false },
+  };
 }
 
 export function phonePrs(): PrsState {

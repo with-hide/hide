@@ -29,7 +29,7 @@ import { ConnectionLine } from "./OfflineText";
 import { PrDelegateSheet } from "./PrDelegateSheet";
 import { prActions, prGroupOf, prHostOf, prOf, settled } from "./prModel";
 import { noticeText, type AgentKey, type PhonePr, type PhonePrProject } from "./protocol";
-import { agentOf, outOfReach, usePhone } from "./store";
+import { agentOf, openPrFile, outOfReach, usePhone } from "./store";
 
 export function PrDetail() {
   const pr = usePhone((s) => prOf(s.prs?.items ?? null, s.prOpen));
@@ -227,9 +227,8 @@ function Files({ pr }: { pr: PhonePr }) {
       <TableRow name={t("work.card.filesCount", { count: card.files_total })} value={complete ? <Lines additions={additions} deletions={deletions} /> : null} />
       <ul>
         {shown.map((file) => (
-          <li key={file.path} className="flex min-h-(--size-touch-target) items-center justify-between gap-md border-b border-border px-lg py-sm text-body" data-phone-pr-file={file.path}>
-            <span className="min-w-0 break-all font-mono text-foreground">{file.path}</span>
-            <Lines additions={file.additions} deletions={file.deletions} />
+          <li key={file.path} className="border-b border-border" data-phone-pr-file={file.path}>
+            <FileRow file={file} />
           </li>
         ))}
       </ul>
@@ -237,6 +236,20 @@ function Files({ pr }: { pr: PhonePr }) {
       {!complete ? <p className="px-lg pt-sm text-body text-subtle-foreground" data-phone-pr-files-more="true">{t("work.card.filesMore", { total: card.files_total, shown: card.files.length, host: pullHost(pr).name })}</p> : null}
     </section>
   );
+}
+
+/** One changed file: a press that opens its lines, or its name and counts alone from a computer that sends none (`prFiles`). */
+export function FileRow({ file }: { file: ReturnType<typeof splitFiles>["shown"][number] }) {
+  const opens = usePhone((s) => s.prFiles);
+  const row = "min-h-(--size-touch-target) items-center justify-between gap-md px-lg py-sm text-body";
+  const said = (
+    <>
+      <span className="min-w-0 break-all font-mono text-foreground">{file.path}</span>
+      <Lines additions={file.additions} deletions={file.deletions} />
+    </>
+  );
+  if (!opens) return <div className={cn("flex", row)}>{said}</div>;
+  return <RowButton className={cn(row, "rounded-none hover:bg-transparent")} data-phone-pr-file-open={file.path} onClick={() => openPrFile(file.path)}>{said}</RowButton>;
 }
 
 function Lines({ additions, deletions }: { additions: number; deletions: number }) {

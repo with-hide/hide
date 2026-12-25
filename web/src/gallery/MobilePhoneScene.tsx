@@ -22,6 +22,7 @@ import { Detail } from "../mobile/Detail";
 import { MissionDetail } from "../mobile/MissionDetail";
 import { MissionsScreen } from "../mobile/MissionsScreen";
 import { PrDetail } from "../mobile/PrDetail";
+import { PrFilePage } from "../mobile/PrFilePage";
 import { PrsScreen } from "../mobile/PrsScreen";
 import { confirmOf, prHostOf } from "../mobile/prModel";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadPage, PhoneThreadRow, StartCatalog } from "../mobile/protocol";
@@ -37,7 +38,7 @@ import { patch, usePhone, type BotDraft, type BotPage } from "../mobile/store";
 import "../mobile/mobile.css";
 import { PhonePartsScene } from "./PhonePartsScene";
 import { FLOW_MISSIONS, PRESETS_MISSION, RELEASE_MISSION, phoneMissions, type PhoneFlowScene } from "./mobilePhoneMissionsData";
-import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
+import { AGENT_PR, FAILED_PR, PR_FILE, READY_PR, phoneFeedback, phonePrRead, phonePrs } from "./mobilePhonePrsData";
 import { ASKING, START_ITEM, TALK, phoneBotAutomations, phoneBotTalk, trailerMission } from "./mobilePhoneBotData";
 import { PHONE_FILLED, PHONE_VOICE_SCENES, phoneVoiceStandIn, usePhoneVoiceScene, type PhoneVoiceSceneState } from "./voiceScene";
 import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneSent, atWork, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
@@ -57,11 +58,11 @@ const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-new", "phone-bot-ta
 type PhoneTalkScene = (typeof PHONE_TALK_SCENES)[number];
 
 /** The pull request tab's own scenes: the list, a page, the merge confirmation and the hand-over sheet. */
-const PHONE_PR_SCENES = ["phone-prs", "phone-pr", "phone-pr-agent", "phone-pr-merge", "phone-pr-delegate"] as const;
+const PHONE_PR_SCENES = ["phone-prs", "phone-pr", "phone-pr-agent", "phone-pr-merge", "phone-pr-delegate", "phone-pr-file", "phone-pr-file-cut", "phone-pr-file-left-out"] as const;
 type PhonePrScene = (typeof PHONE_PR_SCENES)[number];
 
 /** The pull request a page state opens: the failing one for the hand-over, the one an agent works on for its row, else the one that can merge. */
-const PR_PAGE: Partial<Record<PhoneSceneState, string>> = { "phone-pr": READY_PR, "phone-pr-agent": AGENT_PR, "phone-pr-merge": READY_PR, "phone-pr-delegate": FAILED_PR };
+const PR_PAGE: Partial<Record<PhoneSceneState, string>> = { "phone-pr": READY_PR, "phone-pr-agent": AGENT_PR, "phone-pr-merge": READY_PR, "phone-pr-delegate": FAILED_PR, "phone-pr-file": READY_PR, "phone-pr-file-cut": READY_PR, "phone-pr-file-left-out": READY_PR };
 
 /** The core's own start catalog for a hand-over: the kind and model the desktop remembered. */
 /** What a computer sends of its agents' lists: the names its own picker shows, and what a start that names none runs. */
@@ -278,7 +279,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       settingsOpen: state.startsWith("phone-settings"),
       missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets", withFlows: flow !== null, net }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
       missionFolds: missionPage ? { [`done:${opened}`]: true } : {}, missionDrafts: {}, missionAnswer: null, missionAnswerError: null,
-      prs, prOpen: prKey, prPending: null, prNotice: null, prDelegated: null,
+      prs, prOpen: prKey, prFiles: true, prFile: state.startsWith("phone-pr-file") ? PR_FILE : null, prRead: state.startsWith("phone-pr-file") ? phonePrRead(state) : null, prPending: null, prNotice: null, prDelegated: null,
       prConfirm: state === "phone-pr-merge" && page ? confirmOf(page, prHostOf(page, prs.projects)) : null,
       startCatalog: state === "phone-pr-delegate" ? CATALOG : state === "phone-start-no-files" ? NO_FILES_CATALOG : starting ? START_CATALOG : null,
       takesFiles: starting || conversation, files: state === "phone-start-files" ? startFiles() : [],
@@ -390,7 +391,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
           <div className="h-screen">
             <Detail onBack={noop} />
           </div>
-        ) : state === "phone-missions" || state === "phone-missions-cut" ? <Screen><MissionsScreen /></Screen> : missionPage ? <Screen><MissionDetail /></Screen> : state === "phone-prs" ? <Screen><PrsScreen /></Screen> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} onBack={noop} /> : gatheredScene ? <Screen><ListScreen hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} devicesOpen={devicesOpen} /></Screen> : <Screen><ListScreen hosted devicesOpen={devicesOpen} /></Screen>}
+        ) : state === "phone-missions" || state === "phone-missions-cut" ? <Screen><MissionsScreen /></Screen> : missionPage ? <Screen><MissionDetail /></Screen> : state === "phone-prs" ? <Screen><PrsScreen /></Screen> : state.startsWith("phone-pr-file") ? <PrFilePage /> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} onBack={noop} /> : gatheredScene ? <Screen><ListScreen hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} devicesOpen={devicesOpen} /></Screen> : <Screen><ListScreen hosted devicesOpen={devicesOpen} /></Screen>}
         {starting ? <StartSheet /> : null}
       </div>
       </TalkBots.Provider>
