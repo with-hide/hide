@@ -2429,6 +2429,7 @@ mod tests {
                 taken_unix_ms: 1_700_000_000_000,
                 device_id: "mac-1".to_owned(),
             }),
+            change: None,
         };
         chunks(
             "r-5",
