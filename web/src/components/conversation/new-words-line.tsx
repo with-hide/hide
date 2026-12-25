@@ -1,4 +1,4 @@
-import { useInterfaceTranslation } from "../../i18n/client";
+import { useInterfaceTranslation } from "../../i18n/translator";
 import { RuleLine } from "./rule-line";
 
 /** Stands over the first words that came since the person last had the conversation in sight (the phone, mission-186): a session's and a bot's alike. */
