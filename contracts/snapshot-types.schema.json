@@ -14017,6 +14017,10 @@
             }
           ]
         },
+        "stand": {
+          "type": "string",
+          "description": "Where its conversation stands (`ThreadLine::stand`): it moves when\nsomething is said or asked in it and for nothing else, which a phone\ncompares before words said with no link go by themselves\n(mission-186). Empty while the core does not know it, and from a core\nbefore it."
+        },
         "rev": {
           "type": "integer",
           "format": "uint64",

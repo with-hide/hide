@@ -587,6 +587,9 @@ struct Open {
     /// reason as a start: the write may already be on its way and its request
     /// id must be settled. The pane call's own limits bound it.
     input: Option<tokio::task::JoinHandle<()>>,
+    /// The question about a message being answered (`known`), which reads
+    /// alone; a phone asks one at a time.
+    known: Option<tokio::task::JoinHandle<()>>,
     /// Hide Bot calls the core has not answered, at most
     /// [`super::bots::CALLS_MAX`]; past it the next is answered `busy`. Not
     /// aborted when the connection ends, for the same reason as `input`: a
@@ -621,6 +624,7 @@ impl Open {
             sheet: false,
             start: None,
             input: None,
+            known: None,
             bot_calls: Vec::new(),
             unlisted: None,
             look: None,
@@ -815,6 +819,8 @@ fn spawn_detail(
         // The agent's ask and running command the phone was last told.
         let mut told_ask: Option<Value> = None;
         let mut told_running = Value::Null;
+        // What the agent asked in the last `ask` frame.
+        let mut told_asks: Option<String> = None;
         // The pane's waiting words the phone was last told.
         let mut told_queue: Option<Value> = None;
         // The words the pane's terminal input holds the phone was last told.
@@ -842,10 +848,15 @@ fn spawn_detail(
                 calls = next_calls;
                 returns = ask.returns;
                 let running = running(&mobile, &key, calls.as_ref());
+                let stand = transcript
+                    .as_ref()
+                    .and_then(|open| super::projection::conversation_stand(&open.said()?));
                 match frame {
                     Some(mut frame) => {
                         frame["running"] = running.clone();
                         told_running = running;
+                        // With the words it is of, in the one frame.
+                        frame["stand"] = json!(stand);
                         outgoing.push(frame);
                     }
                     // A command started or ended with no message, or the
@@ -860,6 +871,7 @@ fn spawn_detail(
                             Value::Null,
                         );
                         frame["running"] = running.clone();
+                        frame["stand"] = json!(stand);
                         outgoing.push(frame);
                         told_running = running;
                     }
@@ -882,11 +894,15 @@ fn spawn_detail(
             // Before the frame leaves, so a choice made on it is checked
             // against it.
             shown.send_replace(current);
-            if told_ask.as_ref() != Some(&frame) {
+            let asks = asks_of(&mobile, &key);
+            if told_ask.as_ref() != Some(&frame) || told_asks.as_ref() != Some(&asks) {
+                // `asks` is an addition an older bundle reads past.
                 outgoing.push(json!({
                     "type": "ask", "device_id": key.device_id, "pane_id": key.pane_id, "ask": frame,
+                    "asks": asks,
                 }));
                 told_ask = Some(frame);
+                told_asks = Some(asks);
             }
             for frame in outgoing {
                 if frames.send(frame).await.is_err() {
@@ -1281,6 +1297,76 @@ fn asked(mobile: &Mobile, key: &AgentKey, calls: Option<&Calls>) -> Option<ask::
     projection
         .find(key)
         .and_then(|agent| ask::of(agent, pending.as_ref()))
+}
+
+/// What `key`'s agent asks now, by the ask's kind and when it began, a
+/// prompt read off its screen alone too, and each question it put to the
+/// operator; empty while it asks nothing. The `ask` frame says it with the
+/// card it draws, and a phone keeps it with words said with no link.
+fn asks_of(mobile: &Mobile, key: &AgentKey) -> String {
+    let projection = mobile.projection_now();
+    let Some(agent) = projection.find(key) else {
+        return String::new();
+    };
+    let mut asks: Vec<String> = agent.open_asks.iter().map(|ask| ask.id.clone()).collect();
+    if matches!(agent.demand.as_str(), "question" | "approval") {
+        let since = agent.request_since_unix_ms.or(agent.changed_at_unix_ms);
+        asks.push(format!("{}:{}", agent.demand, since.unwrap_or_default()));
+    }
+    asks.join(",")
+}
+
+/// The answer to a phone that asks about a message whose answer it lost, or
+/// that it said with no link (`known`, mission-186): `ok` when this phone's
+/// request is claimed, else `not_known`, with whether the agent has said
+/// (`stand`) and asks (`asks`) what the phone had drawn. It is no input: nothing is
+/// claimed or typed, whatever else the question carries.
+async fn known(mobile: &Arc<Mobile>, phone_id: &str, message: &Value) -> Value {
+    let Some(request_id) = request_id_of(message) else {
+        return json!({"type": "input_result", "ok": false, "reason": "invalid_request"});
+    };
+    let answer = |ok: bool, reason: Option<&str>| json!({"type": "input_result", "request_id": request_id, "ok": ok, "reason": reason});
+    if let Some(state) = mobile.claimed_input(phone_id, request_id) {
+        return claim_answer(&answer, state);
+    }
+    let mut unknown = answer(false, Some("not_known"));
+    let says = |field: &str| message.get(field)?.as_str().map(str::to_owned);
+    let (Some(key), Some(stood), Some(asked)) = (key_of(message), says("stand"), says("asks"))
+    else {
+        return unknown;
+    };
+    let reader = Arc::clone(mobile);
+    let holds = tokio::task::spawn_blocking(move || {
+        // An SSH device's records are on that device.
+        if key.device_id != reader.node().as_str() {
+            return false;
+        }
+        let said = conversation_source(&reader, key.engine_pane_id())
+            .map_err(|error| error.reason().to_owned())
+            .and_then(|found| {
+                let Some((source, account)) = found else {
+                    return Ok(None);
+                };
+                Transcript::said_last(&reader.session_accounts(), &account, &source)
+                    .map_err(|error| error.to_string())
+            });
+        match said {
+            // What it asks is read after its words, so a question that came
+            // between them counts.
+            Ok(said) => {
+                said.and_then(|said| super::projection::conversation_stand(&said)) == Some(stood)
+                    && asks_of(&reader, &key) == asked
+            }
+            Err(reason) => {
+                conversation_failed(&format!("stand: {reason}"));
+                false
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    unknown["stands"] = json!(holds);
+    unknown
 }
 
 /// One pass over the pane's conversation: open its thread and send the
@@ -2317,6 +2403,18 @@ async fn handle(
                 (Arc::clone(mobile), phone_id.to_owned(), message.clone());
             spawn_beside_loop(&mut open.start, frames, busy, async move {
                 mobile.delegate_pr(&phone_id, &message).await
+            })
+        }
+        // A question about a message, answered beside whatever is being
+        // written, and never where input is made (`input`).
+        "input" if message.get("known").is_some() => {
+            let busy = json!({
+                "type": "input_result", "request_id": message.get("request_id"), "ok": false, "reason": "in_flight",
+            });
+            let (mobile, phone_id, message) =
+                (Arc::clone(mobile), phone_id.to_owned(), message.clone());
+            spawn_beside_loop(&mut open.known, frames, busy, async move {
+                known(&mobile, &phone_id, &message).await
             })
         }
         "input" => {
@@ -3789,11 +3887,6 @@ async fn input(
     if let Some(state) = mobile.claimed_input(phone_id, request_id) {
         return claim_answer(&answer, state);
     }
-    // A question about a message whose answer the phone lost, not an input: past the claim there is nothing to say of
-    // it but that this memory does not know it, and nothing after this line, where input is made, ever sees it.
-    if message.get("known").is_some() {
-        return answer(false, Some("not_known"));
-    }
     let Some((key, agent)) =
         key_of(message).and_then(|key| projection.find(&key).map(|agent| (key, agent)))
     else {
@@ -4649,10 +4742,8 @@ mod tests {
         let gate = Arc::default();
         let mobile = mobile_with(root.path(), &gate);
         let name = || mobile.input_memory("phone-a").expect("a named memory");
-        let listed = asking_projection("question", 5);
         let ask = async |id: &str, body: Value| {
-            let message = input_message(id, body);
-            let answer = input(&mobile, 0, "phone-a", &message, &listed, None).await;
+            let answer = known(&mobile, "phone-a", &input_message(id, body)).await;
             (
                 answer["ok"].as_bool() == Some(true),
                 answer["reason"].as_str().map(str::to_owned),

@@ -490,6 +490,9 @@ pub struct Transcript {
     /// Opened around a found message rather than at the session's end, so
     /// it follows nothing.
     apart: bool,
+    /// The agent's newest words read, whole as their record holds them; empty
+    /// before it said any.
+    said: Option<String>,
 }
 
 /// Where the live page starts and what the phone was sent of it.
@@ -588,6 +591,18 @@ fn updates_of(page: &hide_session::thread::ThreadPage) -> Vec<Value> {
         .iter()
         .filter_map(|update| serde_json::to_value(update).ok())
         .collect()
+}
+
+/// The newest words of the agent in `updates`, a page as its record was
+/// read; `whole` when it is the record from its start, where none says the
+/// agent said nothing yet.
+fn last_said(updates: &[Value], whole: bool) -> Option<String> {
+    updates
+        .iter()
+        .rev()
+        .find(|update| update["sessionUpdate"] == "agent_message_chunk")
+        .map(Value::to_string)
+        .or_else(|| whole.then(String::new))
 }
 
 /// Where a full page starts in `updates` (oldest first), or `None` while they
@@ -742,6 +757,7 @@ impl Transcript {
         apart: bool,
     ) -> Result<(Self, Page), ReadError> {
         let end = newest.end.clone();
+        let said = last_said(&read, newest.before.is_none()).filter(|_| !apart);
         let (live_start, newest_len) = (newest.start.clone(), read.len());
         let older = Arc::new(Mutex::new(Older {
             held: read,
@@ -767,6 +783,7 @@ impl Transcript {
             newest: None,
             older,
             apart,
+            said,
         };
         let page = open.pager().page(None)?;
         open.newest = page
@@ -844,6 +861,25 @@ impl Transcript {
         let id = FIRST_ID - (end - hit.update) as u64;
         let (open, page) = Self::holding(source, reader, form, held, &found, true)?;
         Ok((open, page, id))
+    }
+
+    /// The session and what its agent last said, whole: what a phone's words
+    /// were said after ([`Self::said_last`]). None around a found message.
+    pub fn said(&self) -> Option<String> {
+        self.said
+            .as_ref()
+            .map(|said| format!("{}\n{said}", self.source.session()))
+    }
+
+    /// The same of the session `source` names, read now.
+    pub fn said_last(
+        accounts: &Accounts,
+        account: &AccountKey,
+        source: &Source,
+    ) -> Result<Option<String>, ReadError> {
+        let newest = Reader::of(accounts, account, source)?.read(ThreadRead::Newest)?;
+        Ok(last_said(&updates_of(&newest), newest.before.is_none())
+            .map(|said| format!("{}\n{said}", source.session())))
     }
 
     /// It stands apart from the session's end, around a found message.
@@ -953,6 +989,9 @@ impl Transcript {
             let read = updates_of(&page);
             // The page's start is fixed: fewer updates than it held for the
             // phone's pull means it is not the page the phone was sent.
+            if let Some(said) = last_said(&read, false) {
+                self.said = Some(said);
+            }
             let Some(rest) = read.get(self.live.held..) else {
                 return Ok(Tail::Reset);
             };
@@ -2212,6 +2251,42 @@ mod tests {
 
     fn texts(prefix: &str, range: std::ops::Range<u32>) -> Vec<String> {
         range.map(|index| format!("{prefix}{index}")).collect()
+    }
+
+    /// Where a phone's words were said after: the agent's own last words,
+    /// the same from an open page as from the record read anew, moved by
+    /// more of them and by another session, never by the operator's.
+    #[test]
+    fn a_conversation_stands_where_its_agent_last_spoke() {
+        let session = Session::new(&[]);
+        session.append(&[session.human("m0", 0)]);
+        let read = |session: &Session| {
+            Transcript::said_last(
+                &Accounts::new(&session.home),
+                &AccountKey::Default,
+                &session.source(),
+            )
+            .unwrap()
+        };
+        let (mut open, _) = session.open(Form::Thread);
+        let unsaid = open.said();
+        assert!(unsaid.is_some(), "it said nothing yet, which is known");
+        assert_eq!(read(&session), unsaid);
+        session.append(&[session.assistant("which one?", 1)]);
+        assert_ne!(read(&session), unsaid);
+        open.poll().unwrap();
+        let asked = open.said();
+        assert_eq!(read(&session), asked);
+        session.append(&[session.human("the first", 2)]);
+        open.poll().unwrap();
+        assert_eq!(
+            (open.said(), read(&session)),
+            (asked.clone(), asked.clone())
+        );
+        session.append(&[session.assistant("shall I delete it?", 3)]);
+        assert_ne!(read(&session), asked, "said while no page is open");
+        open.poll().unwrap();
+        assert_eq!(open.said(), read(&session));
     }
 
     #[test]

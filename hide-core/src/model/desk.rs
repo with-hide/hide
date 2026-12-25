@@ -3048,6 +3048,13 @@ pub struct DeskThreadRow {
     /// that device takes no answer meanwhile. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconnecting: Option<DeskReconnecting>,
+    /// Where its conversation stands (`ThreadLine::stand`): it moves when
+    /// something is said or asked in it and for nothing else, which a phone
+    /// compares before words said with no link go by themselves
+    /// (mission-186). Empty while the core does not know it, and from a core
+    /// before it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stand: String,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
