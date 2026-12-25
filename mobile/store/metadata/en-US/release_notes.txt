@@ -1,10 +1,13 @@
-- Open the files, changed code and PDFs an agent opened right on the phone, with no window open on the computer.
-- See each agent's usage as a ring on the list, and every account's remaining limits with one press.
-- Stop a working bot from the phone, and pass a waiting message to it at once with Send now.
-- Bots call other bots with @, even a bot on another device, and work together in a thread.
-- Answer a question or put it away right above the message box.
-- The app opens on your last list, and a short drop shows only as a small dot.
-- The connection stays while the in-app browser is open.
-- Resting agents are listed open from the start, and stay folded if you fold them.
-- A phone you disconnected from the computer is told so when you open it again.
-- The list and the message box no longer jump, and the keyboard stays open, while the computer answers.
+- Agent and bot conversations now read as one chat.
+- Start an agent with a file or by voice, and dictate into an agent's conversation with 🎤.
+- Follow a mission as one flow with its question on top.
+- Read a pull request's changed lines on the phone before you merge.
+- A message you send shows in the conversation the moment you press send, even on a slow link.
+- Words you send with no link are kept and go by themselves once it is back.
+- A conversation opens at once on its last words, with a line over the new ones.
+- While you type, the cards over the box fold to one line, so you see about twice as much of the talk.
+- On iPhone, the page stays put while the keyboard comes.
+- Screens slide over one another and keep the ones under, so a half-written reply stays.
+- Adding an agent sits under your thumb, and an agent that waits for a sign-in is handled right from the list.
+- Every press answers, and sheets pull down to close.
+- Choose how deeply an agent thinks right beside its model when you start it.
