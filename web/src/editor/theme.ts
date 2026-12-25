@@ -270,11 +270,12 @@ export const liveTheme = EditorView.theme({
   // The depth defaults to a top-level item; each item's line sets its own inline. The step is 1.5em unless the text's
   // container narrows it (`--md-list-step`, a phone message's, `ThreadMessage`).
   ".cm-line.cm-md-list": { "--md-list-depth": "0", paddingLeft: "calc((var(--md-list-depth) + 1) * var(--md-list-step, 1.5em))", textIndent: "calc(-1 * var(--md-list-step, 1.5em))" },
-  ".cm-md-list-mark": { display: "inline-block", width: "var(--md-list-step, 1.5em)", textIndent: "0" },
+  // A number wider than the step (`10.` in a phone message's) stays whole and moves its own words over.
+  ".cm-md-list-mark": { display: "inline-block", boxSizing: "border-box", minWidth: "var(--md-list-step, 1.5em)", paddingRight: "0.25em", textIndent: "0", whiteSpace: "pre" },
   ".cm-md-checkbox": { verticalAlign: "middle" },
   // A task's checkbox stands where its mark would, its words where an item's words start: the mark gives up the
   // checkbox's width and the gap after it.
-  ".cm-line.cm-md-task .cm-md-list-mark": { width: "max(var(--spacing-none), var(--md-list-step, 1.5em) - 1.375em)", paddingRight: "var(--spacing-none)" },
+  ".cm-line.cm-md-task .cm-md-list-mark": { minWidth: "max(var(--spacing-none), var(--md-list-step, 1.5em) - 1.375em)", paddingRight: "var(--spacing-none)" },
   ".cm-line.cm-md-task .cm-md-checkbox": { margin: "0 0.5em 0 0" },
   // A rule is a hairline across the column, a little in from its edges, on a line of its own.
   ".cm-line.cm-md-rule": {
