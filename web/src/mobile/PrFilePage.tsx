@@ -83,7 +83,13 @@ function Page({ pr, path }: { pr: PhonePr; path: string }) {
         ) : null}
         {read?.moved ? <p role="status" className="px-lg pb-sm text-body text-warning" data-phone-pr-file-moved="true">{t("mobile.prFile.headMoved")}</p> : null}
         <Body pr={pr} read={read} gone={files !== null && file < 0} away={!connected && !read} ask={ask} />
-        {next ? <div className="mt-lg border-y border-border" data-phone-pr-file-after="true"><FileRow file={next} /></div> : null}
+        {/* Under the lines once they are here, so it does not move from under a finger. */}
+        {next && read && read.content.state !== "loading" ? (
+          <section className="pt-lg pb-lg" data-phone-pr-file-after="true">
+            <h2 className="px-lg pb-xs text-body text-muted-foreground">{t("mobile.prFile.next")}</h2>
+            <div className="border-y border-border"><FileRow file={next} /></div>
+          </section>
+        ) : null}
       </div>
     </main>
   );
