@@ -8,6 +8,7 @@ import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import { serveAppHost } from "./phone-app-host";
 import { servePhoneDist } from "./loopback-relay.ts";
 import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { pressHeadRow } from "./phone-head";
 
 test.use({ viewport: { width: 390, height: 600 }, locale: "en-US", hasTouch: true, isMobile: true });
 
@@ -293,7 +294,7 @@ test("a conversation read back in stands where it was read after a mission opene
   let read = await reading();
   for (let up = 0; up < 12 && Number(/\d+/.exec(read)![0]) > 24; up += 1) read = await reading(400);
   expect(Number(/\d+/.exec(read)![0])).toBeLessThanOrEqual(24);
-  await onView(page, "[data-phone-detail-mission]").tap();
+  await pressHeadRow(page, "[data-phone-head-mission]");
   await atRest(page);
   relay.state.threadMessages = 64;
   await onView(page, "[data-phone-back]").tap();

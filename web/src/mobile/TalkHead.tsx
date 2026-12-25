@@ -4,6 +4,7 @@
 
 import { ChevronDownIcon, MessageSquarePlusIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { taskListWord } from "../agentRow";
 import { pullLabel } from "../codeHost";
 import { Elapsed } from "../components/elapsed";
@@ -51,8 +52,9 @@ const STATE_TONE: Partial<Record<RowMark, string>> = {
 export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, children }: { back: { label: string; onClick: () => void; tag: string }; lead: ReactNode; title: ReactNode; state: HeadState | null; unseen?: number; action?: ReactNode; sheet: HeadSheet | null; children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
+  // Closed before what is pressed covers this page, which would hold the sheet as it stood until it is on view again.
   const go = (act: () => void) => () => {
-    setOpen(false);
+    flushSync(() => setOpen(false));
     act();
   };
   const line = state || unseen > 0 || sheet ? (
