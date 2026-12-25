@@ -123,6 +123,8 @@ test("a real computer whose Hide restarted meanwhile types words said with no li
     await expect(said(phone, "third words").locator('[data-sent-asks="unsure"]')).toBeVisible();
     expect(typed(fixture.inputLogs[0], ["third words"])).toEqual([1]);
 
+    // A Hide that just started lists no agent for a moment, and the field is off while the list has none.
+    await expect(phone.locator("[data-phone-reply]")).toBeEnabled();
     // The agent goes on while the phone is away, in the state it was in.
     back = relay.cutPhones();
     await expect(away).toBeVisible();
