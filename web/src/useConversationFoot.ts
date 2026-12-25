@@ -31,14 +31,14 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     let last = box.scrollTop;
     const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
     let lastLeft = left();
-    let [lastBox, lastWords] = [box.clientHeight, box.scrollHeight];
+    /** Whether the box showed its end as it was last laid out; what the browser scrolls as the box changes says nothing of that. */
+    let endShown = false;
     let pressed = false;
     let pointer: { x: number; y: number } | null = null;
     let touchY: number | null = null;
     // The end is moved to only while it is out of sight: a box at its end, or past it in iOS's elastic bounce, which
     // reports a scrollTop beyond the end while the finger pulls and as it springs back, is left to the reader and the platform.
     const pin = () => {
-      if (phone && anchor && lastLeft < STICK_PX && box.clientHeight !== lastBox && box.scrollHeight === lastWords) stick.current = true;
       if (stick.current) {
         anchor = null;
         if (left() > 0) box.scrollTop = box.scrollHeight;
@@ -46,7 +46,10 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       else if (anchor) placeAt(box, anchor);
       last = box.scrollTop;
       lastLeft = left();
-      [lastBox, lastWords] = [box.clientHeight, box.scrollHeight];
+    };
+    const laidOut = () => {
+      pin();
+      endShown = left() < STICK_PX;
     };
     // One quick gesture can reach the top before its event is told, so what stood above is read from where the box last
     // stood too, not only from where the gesture left it.
@@ -104,7 +107,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     box.addEventListener("wheel", wheel, { passive: true });
     box.addEventListener("keydown", key);
     box.addEventListener(CONVERSATION_NAVIGATE, navigate);
-    box.addEventListener(CONVERSATION_RESIZED, pin);
+    box.addEventListener(CONVERSATION_RESIZED, laidOut);
     box.addEventListener("focusin", focus);
     box.addEventListener("pointerdown", pointerDown);
     window.addEventListener("pointermove", pointerMove);
@@ -114,7 +117,11 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     box.addEventListener("touchmove", touchMove, { passive: true });
     box.addEventListener("touchend", touchEnd);
     box.addEventListener("touchcancel", touchEnd);
-    const resized = new ResizeObserver(pin);
+    const resized = new ResizeObserver((changes) => {
+      // Words that joined or were measured in the same layout are not what was seen there, so the place is held.
+      if (phone && anchor && endShown && changes.every((change) => change.target === box)) stick.current = true;
+      laidOut();
+    });
     resized.observe(box);
     for (const child of box.children) resized.observe(child);
     // A waiting list can join after the effect starts, without resizing the original list or its scroll box.
@@ -123,17 +130,17 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
         for (const child of record.removedNodes) if (child instanceof Element) resized.unobserve(child);
         for (const child of record.addedNodes) if (child instanceof Element) resized.observe(child);
       }
-      pin();
+      laidOut();
     });
     changed.observe(box, { childList: true });
-    pin();
+    laidOut();
     return () => {
       keepScroll(scrollKey, stick.current ? null : (anchor ?? scrollPlace(box)));
       box.removeEventListener("scroll", follow);
       box.removeEventListener("wheel", wheel);
       box.removeEventListener("keydown", key);
       box.removeEventListener(CONVERSATION_NAVIGATE, navigate);
-      box.removeEventListener(CONVERSATION_RESIZED, pin);
+      box.removeEventListener(CONVERSATION_RESIZED, laidOut);
       box.removeEventListener("focusin", focus);
       box.removeEventListener("pointerdown", pointerDown);
       window.removeEventListener("pointermove", pointerMove);

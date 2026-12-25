@@ -225,7 +225,7 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
     if (unread) readMoreRows(bot);
   }, [unread, bot.id]);
   const scroller = useRef<HTMLDivElement>(null);
-  useConversationFoot(scroller, `phone:${host ?? ""}:threads:${bot.id}`, true);
+  useConversationFoot(scroller, `phone:${host ?? ""}:threads:${bot.id}`, true, true);
   const box = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
   const bar = useBotBar({ bot });
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: bot.agent }), [bot.default, bot.name, bot.look, bot.agent]);

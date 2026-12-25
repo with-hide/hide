@@ -41,9 +41,9 @@ type Watch = { callback: ResizeObserverCallback; targets: Set<Element> };
 
 /**
  * A `ResizeObserver` that reports when `laidOut` says the page was laid out, as a browser's does in the frame after a
- * change: every watched element reports, and each reads its size from the layout above.
+ * change: every watched element reports, or those `changed` picks, and each reads its size from the layout above.
  */
-export function watchResizes(): { laidOut: () => Promise<void> } {
+export function watchResizes(): { laidOut: (changed?: (target: Element) => boolean) => Promise<void> } {
   const watches = new Set<Watch>();
   vi.stubGlobal("ResizeObserver", class {
     readonly watch: Watch;
@@ -56,9 +56,10 @@ export function watchResizes(): { laidOut: () => Promise<void> } {
     disconnect() { watches.delete(this.watch); }
   });
   return {
-    laidOut: () => act(async () => {
+    laidOut: (changed = () => true) => act(async () => {
       for (const watch of [...watches]) {
-        if (watch.targets.size) watch.callback([...watch.targets].map((target) => ({ target }) as ResizeObserverEntry), {} as ResizeObserver);
+        const targets = [...watch.targets].filter(changed);
+        if (targets.length) watch.callback(targets.map((target) => ({ target }) as ResizeObserverEntry), {} as ResizeObserver);
       }
     }),
   };

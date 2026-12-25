@@ -10,7 +10,7 @@ import { useConversationFoot } from "./useConversationFoot";
 // MutationObserver and the production hook are real. Expectations come from docs/ui-behavior/desk.md.
 let height: number, client: number, top: number, elastic: boolean;
 let root: Root, host: HTMLDivElement, box: HTMLDivElement;
-let resize: (target: Element) => void;
+let resize: (...targets: Element[]) => void;
 let held: { current: boolean };
 function Conversation({ queue = false, lines = ["one"], drawn = true, phone = false }: { queue?: boolean; lines?: string[]; drawn?: boolean; phone?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -31,15 +31,20 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   height = 1000; client = 200; top = 0; elastic = false;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  const observers = new Set<{ callback: () => void; targets: Set<Element> }>();
+  const observers = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
   vi.stubGlobal("ResizeObserver", class {
-    entry: { callback: () => void; targets: Set<Element> };
-    constructor(callback: () => void) { this.entry = { callback, targets: new Set() }; observers.add(this.entry); }
+    entry: { callback: ResizeObserverCallback; targets: Set<Element> };
+    constructor(callback: ResizeObserverCallback) { this.entry = { callback, targets: new Set() }; observers.add(this.entry); }
     observe(target: Element) { this.entry.targets.add(target); }
     unobserve(target: Element) { this.entry.targets.delete(target); }
     disconnect() { observers.delete(this.entry); }
   });
-  resize = (target) => { for (const observer of observers) if (observer.targets.has(target)) observer.callback(); };
+  resize = (...targets) => {
+    for (const { callback, targets: watched } of observers) {
+      const changes = targets.filter((target) => watched.has(target)).map((target) => ({ target }) as ResizeObserverEntry);
+      if (changes.length) callback(changes, {} as ResizeObserver);
+    }
+  };
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); forgetScrolls(); });
 const draw = (queue = false, lines?: string[]) => act(async () => root.render(<Conversation queue={queue} lines={lines} />));
@@ -141,16 +146,28 @@ it("holds a remembered item through automatic movement until the operator scroll
   box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(300);
 });
 
-// A bot's room on the phone left a little above its end under the keyboard and opened again with all the room (mission-186).
-it.each([[true, 900], [false, 780]])("a place come back to that shows the end as well: the box made shorter, on the phone %s, stands at %i", async (phone, stands) => {
+// A bot's room on the phone left a little above its end under the keyboard and opened again with all the room (mission-186). In the short
+// one the words fit the box until the keyboard comes, so how far it scrolls changes with the box and says nothing of new words.
+it.each([["long", true, 1000, 200], ["short", true, 200, 200], ["long", false, 1000, 200]])("a place come back to that shows the end of a %s conversation as well goes to the end as the box alone gets shorter, on the phone %s", async (_, phone, words, room) => {
+  const all = words - room;
+  [height, client] = [words, room];
   keepScroll("test:conversation", { anchor: "one", offset: 0 });
   await act(async () => root.render(<Conversation phone={phone} />));
-  box.querySelector<HTMLElement>("li")!.getBoundingClientRect = () => ({ top: 780 - top, bottom: 1000 - top } as DOMRect);
-  resize(box.firstElementChild!); expect(top).toBe(780);
-  // Words that join under the place are not what was seen there: it is held.
-  height += 200; resize(box.firstElementChild!); expect(top).toBe(780);
-  height -= 200; resize(box.firstElementChild!);
-  client = 100; resize(box); expect(top).toBe(stands);
+  box.querySelector<HTMLElement>("li")!.getBoundingClientRect = () => ({ top: all - 20 - top, bottom: words - top } as DOMRect);
+  resize(box.firstElementChild!);
+  const held = top;
+  // Words that join in the layout that takes the room are not what was seen there: the place is held.
+  height += 200; client -= 60; resize(box, box.firstElementChild!); expect(top).toBe(Math.max(0, all - 20));
+  height -= 200; client += 60; resize(box, box.firstElementChild!); expect(top).toBe(held);
+  client -= 60; resize(box); expect(top).toBe(phone ? words - client : held);
+});
+
+it("holds a place further up on the phone as the box alone gets shorter", async () => {
+  keepScroll("test:conversation", { anchor: "one", offset: 0 });
+  await act(async () => root.render(<Conversation phone />));
+  box.querySelector<HTMLElement>("li")!.getBoundingClientRect = () => ({ top: 500 - top, bottom: 600 - top } as DOMRect);
+  resize(box.firstElementChild!); expect(top).toBe(500);
+  client = 100; resize(box); expect(top).toBe(500);
 });
 
 it("does not take editing or composition keys as conversation scrolling", async () => {
