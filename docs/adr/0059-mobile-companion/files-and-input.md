@@ -105,6 +105,18 @@ A file with no line to show, a rename or a mode, is an empty read; one Git took 
 The computer says it answers with `look_code` in its `hello`; to an older one the phone sends nothing and its list is names and counts, as an older phone's is from a newer computer.
 The computer sends one read at a time, so the phone asks the files it opens one after another (`openLookFile`, `web/src/mobile/connection.ts`) and keeps each file's lines, or why it has none, beside the list.
 
+### A pull request's changed lines
+
+`read_pr_file {request_id, pr, head, file}` asks for the changed lines of one file of a pull request the phone's `prs` frame lists: the frame's key, the head commit its card shows and the file's place in the card's list, never a path (`prs::file`, `hided/src/mobile/prs.rs`).
+It is no core event and its answer is in no snapshot: hided finds the pull request's host and repository in one short step under the lock (`Core::prepare_pr_file`) and asks the host off it, through the host's unit (`CodeHost::changed_file`, [ADR 0035](../0035-code-hosts.md)) on the core's own machine, where the card is read.
+So the `prs` frame, which every phone is sent whole at each change and which has one relay message's room, never carries lines; they go to the phone that asked, as a View's changed file does: a `look_head` of mode `diff` whose `view_id` is the pull request's key, its chunks and a `look_end`, paced by the phone and counted in the Views' share of the relay's day.
+It is the connection's one transfer, so the phone reads it in the line its kept pictures stand in (`readPhonePrFile`, `web/src/mobile/stills.ts`), and a file asked after another still waiting takes its place.
+The head, and a `look_result` with no lines, carry `change {status, previous, generated}`, what the host says of the file.
+The `look_result` states are `binary`, `too_large` for a file whose lines the host left out, `head_moved` when the pull request's head is not the commit asked for, `not_found` for a file that head does not change, `refused` for a request it cannot take and `unavailable` for a host that could not be asked, whose reason goes to the diagnostic log (`pr_file.unread`).
+On `head_moved` the phone sends `read_pr` with `look_again` and asks for the file again once its card shows the new head.
+The hunks are cut at their last whole line past 256 KiB, with `truncated`, as a View's are.
+The computer says it answers with `pr_files` in its `hello`; to one without it the phone sends nothing and its rows are no presses, and an older phone never asks, so both see what they did.
+
 ### PDFs
 
 A PDF of a checkout, or an outside file an agent opened, is sent whole as a `look_head` of mode `pdf` up to the image cap, `too_large` past it, and `other` when its first kilobyte is not a PDF's.

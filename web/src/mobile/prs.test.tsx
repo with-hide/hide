@@ -425,7 +425,7 @@ async function onPrPage(over: { sends?: boolean } = {}) {
   const page = await connect([at(HEAD)]);
   await page.serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...(over.sends === false ? {} : { pr_files: true }) });
   await page.click('[data-phone-tab="prs"]');
-  await page.click(`[data-phone-pr="${keyOf(2090)}"] button`);
+  await page.click(`[data-phone-pr="${keyOf(2090)}"]`);
   const last = () => page.sent("read_pr_file").at(-1) as { request_id: string; pr: string; head: string; file: number };
   const change = (status: PrFileChange["status"], more: Partial<PrFileChange> = {}): PrFileChange => ({ status, previous: null, generated: false, ...more });
   /** Answers the last file asked for with its lines, or with the state that says why there are none. */
@@ -551,7 +551,13 @@ it("asks again for the lines the lost connection cut off, once the computer is b
     await page.press("hide-platform/src/path.rs");
     await page.lose();
     expect(page.shown()!.querySelector('[data-phone-look-lines="failed"]')).not.toBeNull();
-    expect(page.sent("read_pr_file")).toHaveLength(1);
+    // Back in reach, the page asks without a press.
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    const socket = FakeSocket.instances.at(-1)!;
+    expect(socket).not.toBe(page.socket);
+    await act(async () => socket.onopen?.());
+    await act(async () => socket.onmessage?.({ data: JSON.stringify({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", pr_files: true }) }));
+    expect(socket.sent.filter((message) => message.type === "read_pr_file")).toEqual([expect.objectContaining({ pr: keyOf(2090), head: HEAD, file: 0 })]);
   } finally {
     await page.unmount();
   }
