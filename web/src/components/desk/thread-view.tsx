@@ -476,6 +476,12 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     }
     if (!anchor.current && atEnd.current && !touching.current) follow();
   }, [rows]);
+  // A new row is measured after it was drawn at its estimate: on a phone, where the reader's own words come at the press, the end is
+  // followed in that same frame, before the observer above is told a frame later.
+  const height = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    if (phone && !anchor.current && atEnd.current && !touching.current) follow();
+  }, [phone, height, follow]);
   useLayoutEffect(() => {
     heading.current = null;
   }, [hit]);

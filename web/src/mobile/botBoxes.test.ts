@@ -330,6 +330,28 @@ it.each([
   expect(last().text).toBe(boxed);
 });
 
+it("lets go of a message the page never showed once ■ gave its words back", async () => {
+  held();
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: "잘못 보냄" });
+  press(TALK);
+  answer({ ok: true, value: { thread: 90 } });
+  expect(usePhone.getState().sent).toMatchObject([{ place: talk, state: "taken" }]);
+  stopBot(90);
+  await back("잘못 보냄");
+  expect([usePhone.getState().sent, draftOf(talk)?.text]).toEqual([[], "잘못 보냄"]);
+});
+
+it("takes a new thread's first message, and what was pressed behind it as a reply, to the thread it made", () => {
+  setBotDraft(start, { text: "첫 글" });
+  press(START);
+  setBotDraft(start, { text: "둘째" });
+  press(START);
+  answer({ ok: true, value: { thread: 21 } });
+  expect(usePhone.getState().sent.map((one) => [one.place, one.text, one.state])).toEqual([["thread:21", "첫 글", "taken"], ["thread:21", "둘째", "going"]]);
+  expect(last()).toEqual({ thread: 21, text: "둘째" });
+});
+
 const STARTED = { conversation: 90, item: 5, opened_by: "operator", asked_in: "thread" };
 
 // A new thread's lost press is asked about by its intent, which the computer would answer with the thread that just left.

@@ -679,7 +679,9 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const sent = usePhone((s) => s.sent);
   const place = agentKey ? agentPlace(agentKey) : null;
   const waits = useMemo(() => drawnSent(sent, place, true), [sent, place]);
-  const blocked = disabled || (keys ? pending !== null : place !== null && sentFull(sent, place));
+  // A pane with no conversation, such as a connected device's, has nowhere to stand them: a reply over its View is typed too.
+  const typed = usePhone((s) => s.detail?.conversation === "none") || keys;
+  const blocked = disabled || (typed ? pending !== null : place !== null && sentFull(sent, place));
   const shown = tooLong ? inputFailure("too_long", lines) : error;
   // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character goes with them, never into the words (`HeldKeyField`).
   const chords = usePhone((s) => s.terminalChords);
@@ -708,7 +710,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
             dictation?.typed();
             setText(value);
           }}
-          onSubmit={() => (keys ? sendReply(reply) : sendMessage(reply))}
+          onSubmit={() => (typed ? sendReply(reply) : sendMessage(reply))}
           lines={lines}
           placeholder={
             answers ? t("desk.asks.write") : about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
