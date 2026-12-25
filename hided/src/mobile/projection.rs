@@ -4,11 +4,11 @@
 //! from the core's snapshot `rest` section and carries no files, no paths and
 //! nothing else of the snapshot.
 
+use hide_core::agent_state::phone::agent_rows;
 pub use hide_core::agent_state::phone::{
     AgentKey, PhoneAgent, PhoneAutomations, PhoneBotTurns, PhoneBots, PhoneMissions, PhoneNotices,
     PhonePrs, PhoneUsage, Projection, conversation_name, project,
 };
-use hide_core::agent_state::phone::agent_rows;
 use serde_json::Value;
 
 /// Materialize only the phone/start projection's changed inputs. Immutable

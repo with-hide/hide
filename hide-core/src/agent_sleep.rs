@@ -1650,7 +1650,10 @@ mod tests {
         let woke = named(&mut store, listed("Another title", 9, session));
         assert_eq!(woke, (name.clone(), false));
 
-        let other = named(&mut store, listed("Another title", 12, "/Users/someone/two.jsonl"));
+        let other = named(
+            &mut store,
+            listed("Another title", 12, "/Users/someone/two.jsonl"),
+        );
         assert_ne!(other.0, name);
     }
 

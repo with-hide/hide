@@ -298,8 +298,9 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       const missions = usePhone.getState().missions!;
       // The bot's automations (round-3): a card, a draft and a question at the foot, and the list's 자동화 tab.
       const auto = state.startsWith("phone-bot-auto") ? phoneBotAutomations(said) : null;
-      const came = said.page!.items;
-      const talk = auto?.talk ?? (state === "phone-bot-talk-new" ? { ...said, fresh: { after: came.at(-2)!.id, upTo: came.at(-1)!.id } } : said);
+      // The bot's last reply came since it was last in sight.
+      const [seen, came] = said.page!.items.filter((item) => item.kind === "reply").slice(-2);
+      const talk = auto?.talk ?? (state === "phone-bot-talk-new" ? { ...said, fresh: { after: seen!.id, upTo: came!.id } } : said);
       if (auto) patch({ askFolds: true, automations: auto.automations, automationsZone: undefined, threadsOpen: state === "phone-bot-auto-list" });
       patch({
         tab: "agents", botOpen: bot.id, threadOpen: null, bots, notices, botTalk: talk, botPage: state === "phone-bot-talk-thread" ? thread : null, missions: [...missions, trailerMission(missions[0]!)],
