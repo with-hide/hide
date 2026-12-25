@@ -2325,7 +2325,7 @@ fn a_chosen_effort_reaches_the_launch_arguments_and_is_remembered_for_its_agent(
     let (restored, _, _) = persistence::load(&runtime.state_path);
     assert_eq!(restored.agent_start, choice);
 
-    for (provider, effort) in [("grok", "high"), ("claude", "minimal"), ("codex", "max")] {
+    for (provider, effort) in [("grok", "high"), ("claude", "minimal"), ("codex", "unlisted")] {
         let id = runtime.snapshot.task_operation.as_ref().unwrap().id;
         assert!(runtime.dispatch_json(&start(provider, serde_json::json!({"effort": effort}))));
         let error = runtime.snapshot.status.last_error.clone().expect("refusal");
