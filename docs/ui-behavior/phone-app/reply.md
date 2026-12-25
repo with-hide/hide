@@ -44,7 +44,7 @@ They go by themselves only where the conversation stands as the screen they were
 That holds while the agent works too: one that went on talking moved the conversation, though its state is the same.
 A bot's reply moves it once it is done, which is when the phone draws it; until then words that go wait in its line as any sent while it answers.
 The operator's own words do not move it, wherever they were said.
-What stood on the screen counts, not what the list knew: the computer names where the conversation stands with the words and the card it sends, and the phone keeps the name that came with what it drew; under a kept copy that no longer draws a question that waited, it keeps none.
+What stood on the screen counts, not what the list knew: the computer names where the conversation stands with the words and the card it sends, and the phone keeps the name that came with what it drew; under a kept copy that no longer draws a question that waited, or a conversation read back from its end (a found message, a long one scrolled up until its newest left the page), it keeps none.
 All that waits in one conversation is judged at once, before any of it goes; where one may not go, neither do those said after it.
 Words that open a new thread have no question before them and go, and an answer to another thread's question goes while that question waits.
 

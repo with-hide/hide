@@ -28,6 +28,8 @@ class Computer {
   device = true;
   /** Why it refuses the next message. */
   refuses: string | null = null;
+  /** How many of the bot's words stand before its newest page. */
+  older = 0;
   asked = 0;
   private run = 1;
   private claims = new Map<string, true>();
@@ -68,6 +70,7 @@ class Computer {
     if (message.type !== "bot_thread") return null;
     const call = message.call as { send?: { text: string; intent: string; known?: true }; read?: object };
     const answer = (value: object | string) => ({ type: "bot_thread_result", request_id: message.request_id, ...(typeof value === "string" ? { ok: false, code: value } : { ok: true, value }) });
+    if (call.read && "before" in call.read) return answer({ row: this.row(), head: { item: 1, text: "x", files: [], at_unix_ms: 1 }, items: Array.from({ length: this.older }, (_, at) => ({ kind: "reply", id: at - this.older, text: "예전 말", at_ms: 1, files: [] })), more: false, queued: [] });
     if (call.read) return answer({ row: this.row(), head: { item: 1, text: "x", files: [], at_unix_ms: 1 }, items: [{ kind: "reply", id: 2, text: "간단한 쪽으로 할까요?", at_ms: 500, files: [] }, ...(this.bot.cards ? [{ kind: "ask", id: 9, question: "배포할까요?", choices: [], session: null, at_ms: 600, answer: null, replaced: false }] : [])], more: false, queued: [] });
     if (!call.send) return null;
     if (this.keys.has(call.send.intent)) return answer({ thread: 90 });
@@ -457,6 +460,26 @@ it("knows a message to a bot by its key though Hide restarted as it went", async
   computer.restart();
   await page.link();
   expect([computer.arrived, drawn(page)]).toEqual([["하나"], []]);
+});
+
+it("asks about words to a bot said over its older words, under which the page drew nothing it said since", async () => {
+  page = await load();
+  await page.link();
+  TALKS.bot.open(page);
+  await page.settle();
+  // More read back than a page holds (200), so its newest words left it.
+  computer.older = 250;
+  page.bots.readThread(90, 2);
+  await page.settle();
+  expect(page.state().botTalk?.page?.newer).toBe(true);
+  TALKS.bot.moves();
+  Link.open!.say(...computer.lists());
+  TALKS.bot.open(page);
+  await page.settle();
+  await page.lose();
+  TALKS.bot.say(page, "네");
+  await page.link();
+  expect([computer.arrived, drawn(page)]).toEqual([[], [["네", "asks"]]]);
 });
 
 it("keeps words to an agent for the person when its pane runs another session", async () => {

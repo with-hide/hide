@@ -354,8 +354,8 @@ function stood(box: BotBox, draft: BotDraft | undefined): Stood {
   const { thread, page } = conversationOf(box);
   if (thread === undefined) return NOT_BEGUN;
   const row = page?.page?.row;
-  // A copy draws no question that waited, so words written under one are said to none.
-  if (!page || !row?.stand || (page.copy && (row.state === "asking" || pageItems(page).some(waitsForAnswer)))) return null;
+  // Read back from its end, the page holds the newest row over words that end before it; and a copy draws no question that waited.
+  if (!page || page.page?.newer || !row?.stand || (page.copy && (row.state === "asking" || pageItems(page).some(waitsForAnswer)))) return null;
   return { said: row.stand, asks: "" };
 }
 
