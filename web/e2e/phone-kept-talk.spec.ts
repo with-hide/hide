@@ -26,6 +26,21 @@ const opensOn = async (page: Page, row: string, words: string): Promise<void> =>
 };
 const back = async (page: Page) => { await atRest(page); await page.locator("[data-phone-back]").last().tap(); await atRest(page); };
 
+/**
+ * Where the message `words` stands once it is still. A row scrolled into view is measured a frame after it is drawn, and on a phone the
+ * scroll is not moved for it while the page scrolls, so the reader's own scroll goes on by as much a moment later.
+ */
+const standsAt = (page: Page, words: string): Promise<number> => page.getByText(words, { exact: false }).first().evaluate((element) => new Promise<number>((resolve) => {
+  let [top, since] = [Number.NaN, 0];
+  const look = (now: number) => {
+    const at = element.getBoundingClientRect().top;
+    if (at !== top) [top, since] = [at, now];
+    if (now - since > 250) resolve(at);
+    else requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}));
+
 test("a session opens on its last words over a slow link and with none, and what came since joins under its line", async ({ page, relay }) => {
   Object.assign(relay.state, { threadMessages: 60, session: "one" });
   await pairRelay(page, relay);
@@ -40,16 +55,18 @@ test("a session opens on its last words over a slow link and with none, and what
   relay.state.threadMessages = 63;
   relay.state.linkMs = 500;
   await opensOn(page, row, "Message 60");
-  await expect(page.locator("[data-phone-detail] [data-phone-link-dot]")).toBeVisible();
-  // Read up from the end before the answer: the place stays under the finger as the rest joins below.
+  const dot = page.locator("[data-phone-detail] [data-phone-link-dot]");
+  await expect(dot).toBeVisible();
+  // Read up from the end before the answer, which now takes longer: the place stays under the finger as the rest joins below.
+  relay.state.linkMs = 2_000;
   const scroller = page.locator("[data-desk-thread-conversation]");
   await atRest(page);
   await scroller.evaluate((box) => { box.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 })); box.scrollTop -= 400; });
-  const read = page.getByText("Message 56", { exact: false }).first();
-  const before = (await read.boundingBox())!.y;
-  await expect(page.locator("[data-phone-detail] [data-phone-link-dot]")).toHaveCount(0);
+  const before = await standsAt(page, "Message 56");
+  await expect(dot, "the computer has not answered yet").toBeVisible();
+  await expect(dot).toHaveCount(0);
   await expect(page.locator(LINE)).toHaveCount(1);
-  expect(Math.abs((await read.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await standsAt(page, "Message 56")) - before)).toBeLessThanOrEqual(1);
   await page.locator("[data-conversation-latest], [data-thread-latest]").first().tap();
   await expect(page.getByText("Message 63")).toBeInViewport({ ratio: 1 });
   const [line, last, first] = await Promise.all([page.locator(LINE), page.getByText("Message 60"), page.getByText("Message 61")].map(async (one) => (await one.boundingBox())!.y));

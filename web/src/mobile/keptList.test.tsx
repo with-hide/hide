@@ -78,6 +78,9 @@ async function leave(): Promise<void> {
   await sweepKept([A, B]);
   await act(async () => root.unmount());
   container.remove();
+  // A load of the page starts with none of the last one's styles: the editor's would gather in one sheet, which every reading of a style walks.
+  for (const style of document.querySelectorAll("style")) style.remove();
+  for (const key of Object.getOwnPropertySymbols(document)) if (key.description === "styleSet") Reflect.deleteProperty(document, key);
   page.stop();
   page = null;
   for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
