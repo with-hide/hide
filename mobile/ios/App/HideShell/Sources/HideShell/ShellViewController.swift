@@ -172,14 +172,16 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         // The end frame is the screen's; an iPhone app's window is the screen.
         keyboardEnd = note.name == UIResponder.keyboardWillHideNotification ? nil : end
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let line = Self.webFrame(in: windowBounds, keyboard: keyboardEnd).maxY
+        // The page is drawn a few frames after its web view changes. Going down, a foot that followed the keyboard would leave
+        // the space it gives up empty, so the page is given all of it at once and stands behind the keyboard as that leaves.
         // One that took no time, such as letters to emoji, is there already.
-        guard duration > 0, let window = view.window else {
+        guard duration > 0, line < webView.frame.maxY, let window = view.window else {
             foot.layer.removeAllAnimations()
             return placeWebView()
         }
         // iOS tells of one move in more than one notice.
-        let line = Self.webFrame(in: windowBounds, keyboard: keyboardEnd).maxY
-        guard line != (following == nil ? webView.frame.maxY : foot.frame.minY) else { return placeWebView() }
+        guard following == nil || line != foot.frame.minY else { return placeWebView() }
         if following == nil {
             foot.isHidden = true
             UIView.performWithoutAnimation {
@@ -190,7 +192,7 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
             link.add(to: .main, forMode: .common)
             following = link
         }
-        // The notice names the keyboard's own curve, which no public option does, so the page's foot moves as one with it.
+        // The notice names the keyboard's own curve, which no public option does, so the page's foot rises as it does.
         let curve = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
         UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
             self.foot.frame.origin.y = line

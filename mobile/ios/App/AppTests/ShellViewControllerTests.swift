@@ -154,10 +154,11 @@ final class ShellViewControllerTests: XCTestCase {
         XCTAssertEqual(shell.view.frame, CGRect(x: 0, y: 0, width: 320, height: 480))
     }
 
-    /// The web view's foot goes with the keyboard and its page is never scrolled for it. Set the frame inside the
+    /// The web view's foot rises with the keyboard, takes all the room at once as the keyboard leaves, since the page is drawn
+    /// later than its view and would leave a band empty over it, and its page is never scrolled for it. Set the frame inside the
     /// keyboard's animation, whatever its curve, and it is short at once while the page is still tall: WebKit scrolls the
     /// page to its field, and the head drops and slides back. This then fails on the first height.
-    func testTheWebViewFollowsTheKeyboardAndIsNotShortBeforeItHasCome() throws {
+    func testTheWebViewRisesWithTheKeyboardAndHasAllTheRoomAsItLeaves() throws {
         let shell = TestShell()
         shell.folder = folder
         // Nothing moves in a window of no scene.
@@ -169,7 +170,7 @@ final class ShellViewControllerTests: XCTestCase {
         shell.view.layoutIfNeeded()
         let web = try XCTUnwrap(shell.webView)
         /// Posts the notices of one move as iOS does, inside its own animation, and gives every height until `end`.
-        let heights = { (names: [Notification.Name], end: CGRect, height: CGFloat) -> [CGFloat] in
+        let heights = { (names: [Notification.Name], end: CGRect, height: CGFloat, orLess: Bool) -> [CGFloat] in
             UIView.animate(withDuration: 0.3) {
                 for name in names {
                     NotificationCenter.default.post(name: name, object: nil, userInfo: [
@@ -180,7 +181,7 @@ final class ShellViewControllerTests: XCTestCase {
             }
             var seen = [web.frame.height]
             let limit = Date().addingTimeInterval(5)
-            while web.frame.height != height, Date() < limit {
+            while orLess ? web.frame.height > height : web.frame.height != height, Date() < limit {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.01))
                 shell.view.setNeedsLayout()
                 shell.view.layoutIfNeeded()
@@ -190,16 +191,16 @@ final class ShellViewControllerTests: XCTestCase {
             }
             return seen
         }
-        let up = heights([UIResponder.keyboardWillChangeFrameNotification], CGRect(x: 0, y: 280, width: 320, height: 200), 280)
+        let up = heights([UIResponder.keyboardWillChangeFrameNotification], CGRect(x: 0, y: 280, width: 320, height: 200), 280, false)
         XCTAssertEqual(up.first, 480)
         XCTAssertEqual(up.last, 280)
         XCTAssertEqual(up, up.sorted(by: >), "it rises and never turns back")
         XCTAssertGreaterThan(Set(up).count, 3, "it goes with the keyboard")
-        let down = heights([UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification], CGRect(x: 0, y: 480, width: 320, height: 200), 480)
-        XCTAssertEqual(down.first, 280)
-        XCTAssertEqual(down.last, 480)
-        XCTAssertEqual(down, down.sorted())
-        XCTAssertGreaterThan(Set(down).count, 3)
+        let down = heights([UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification], CGRect(x: 0, y: 480, width: 320, height: 200), 480, false)
+        XCTAssertEqual(down, [480], "it has all the room from the first")
+        // Taken back halfway up, it does the same.
+        _ = heights([UIResponder.keyboardWillChangeFrameNotification], CGRect(x: 0, y: 280, width: 320, height: 200), 400, true)
+        XCTAssertEqual(heights([UIResponder.keyboardWillHideNotification], CGRect(x: 0, y: 480, width: 320, height: 200), 480, false), [480])
     }
 
     func testTheWebFrameIsTheWindowLessWhatTheKeyboardCovers() {

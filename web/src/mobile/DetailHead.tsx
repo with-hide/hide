@@ -76,7 +76,8 @@ function useAgentSheet({ title, agent, agentKey, views, unseen, onFind }: { titl
   if (!agent && views === 0 && links.missions.length === 0 && links.prs.length === 0) return null;
   const children = t("mobile.about.children");
   return {
-    title,
+    // An agent gone from the list has no title, and the sheet and its press still need a name.
+    title: title || t("mobile.tab.conversation"),
     rows: (go, turn) => (
       <>
         {works ? (
@@ -105,5 +106,5 @@ function PlaceRow({ agent }: { agent: PhoneAgent }) {
   const branch = place && project && place.startsWith(`${project} · `) ? place.slice(project.length + 3) : null;
   const where = branch ? project : place;
   if (!where && !agent.tool && !agent.device_label) return null;
-  return <HeadRow label={[agent.tool, where].filter(Boolean).join(" · ")} value={branch || agent.device_label ? <>{branch}{agent.device_label ? <DeviceTag label={agent.device_label} /> : null}</> : null} data-phone-head-place={place ?? ""} />;
+  return <HeadRow half label={[agent.tool, where].filter(Boolean).join(" · ")} value={branch || agent.device_label ? <>{branch ? <span className="min-w-0 wrap-anywhere">{branch}</span> : null}{agent.device_label ? <DeviceTag label={agent.device_label} /> : null}</> : null} data-phone-head-place={place ?? ""} />;
 }

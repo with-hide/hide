@@ -104,12 +104,12 @@ export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, 
 }
 
 /** A row of the sheet: what it is, and at the right how many or where it stands. With no `onPress` it only says so. A long one goes on under itself and is never cut. */
-export function HeadRow({ label, value, name, onPress, ...data }: { label: ReactNode; value?: ReactNode; /** Its name read aloud, where `value` is drawn in marks. */ name?: string; onPress?: () => void } & Record<`data-${string}`, string | number | undefined>) {
+export function HeadRow({ label, value, half = false, name, onPress, ...data }: { label: ReactNode; value?: ReactNode; /** `value` can be as long as the label, and takes half of the row at most. */ half?: boolean; /** Its name read aloud, where `value` is drawn in marks. */ name?: string; onPress?: () => void } & Record<`data-${string}`, string | number | undefined>) {
   const look = "-mx-xl flex min-h-(--size-touch-target) w-auto items-center justify-between gap-md px-xl py-lg text-title";
   const words = (
     <>
-      <span className="min-w-0 break-keep text-foreground">{label}</span>
-      {value === undefined || value === null ? null : <span className="flex max-w-1/2 shrink-0 items-center gap-xs text-right wrap-anywhere text-muted-foreground">{value}</span>}
+      <span className="min-w-0 break-keep wrap-break-word text-foreground">{label}</span>
+      {value === undefined || value === null ? null : <span className={cn("flex shrink-0 items-center gap-xs text-right break-keep text-muted-foreground", half ? "max-w-1/2" : "max-w-2/3")}>{value}</span>}
     </>
   );
   return onPress ? <RowButton className={cn(look, "rounded-none")} aria-label={name} onClick={onPress} {...data}>{words}</RowButton> : <div className={look} {...data}>{words}</div>;
