@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { agentAdapter, agentProductName } from "../agentAdapters";
-import { catalogFor, effortsOf, modelLabel, providerLabel, takesModel, type ProfileItem, type ProviderKind } from "../agentPicker";
+import { catalogFor, effortsWithSaved, modelLabel, providerLabel, takesModel, type ModelCatalog, type ProviderKind } from "../agentPicker";
 import { itemName, missingItemName, type AgentItem } from "../agentProfiles";
 import { Note } from "../components/settings-rows";
 import { Button } from "../components/ui/button";
@@ -17,7 +17,7 @@ import { Hint } from "../components/ui/tooltip";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { CANDIDATE_LIMIT, CAP_CHOICES, DEFAULT_CONDUCTOR, STRENGTHS, addCandidate, candidateAgent, candidateGone, candidateItems, candidateProfile, candidateProfileItem, pickItem, replaceCandidate } from "../conductorSettings";
-import type { BackgroundAi, ConductorCandidate, ConductorSettings, Device, MissionScope, MissionStrength } from "../snapshot";
+import type { ConductorCandidate, ConductorSettings, Device, MissionScope, MissionStrength } from "../snapshot";
 import type { CoreError } from "../coreError";
 import { useShellStore } from "../store";
 import { coreErrorText } from "../coreError";
@@ -166,8 +166,9 @@ function CandidateRow({ candidate, device, list, layout, onChange }: { candidate
   });
   const [purpose, setPurpose] = useState(candidate.purpose);
   useEffect(() => setPurpose(candidate.purpose), [candidate.purpose]);
-  const efforts = effortsOf(candidate.agent);
-  const catalog = modelCatalog(ai, kind, candidateProfileItem(device, profile), t);
+  const listed = kind && takesModel(kind) ? catalogFor(ai, kind, candidateProfileItem(device, profile)) : null;
+  const efforts = kind ? effortsWithSaved({ kind, model: candidate.model ?? null, effort: candidate.effort ?? null }, listed) : [];
+  const catalog = modelCatalog(listed, t);
   const label = !kind ? candidate.agent : gone ? missingItemName(t, agentLabel(kind)) : item ? named(item) : agentLabel(kind);
   const agent = (
     <Select value={item ? itemValue(item) : NO_ITEM} onValueChange={(value) => {
@@ -257,8 +258,7 @@ function PurposePresets({ onPick }: { onPick: (text: string) => void }) {
 }
 
 /** The start panel's models of an item whose agent takes one (its profile's own list, B7), with why it cannot list them; null for an agent that takes none. */
-function modelCatalog(ai: BackgroundAi | undefined, kind: ProviderKind | null, profile: ProfileItem | null, t: (key: string, values?: Record<string, string>) => string) {
-  const catalog = kind && takesModel(kind) ? catalogFor(ai, kind, profile) : null;
+function modelCatalog(catalog: ModelCatalog | null, t: (key: string, values?: Record<string, string>) => string) {
   if (!catalog) return null;
   return {
     models: catalog.state === "ready" ? catalog.models : [],

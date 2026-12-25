@@ -6,10 +6,10 @@ import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], external: [] as string[], paths: [] as unknown[][], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], smallMoved: 0, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], space: 0, displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], external: [] as string[], paths: [] as unknown[][], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], smallMoved: 0, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
 /** The pick overlay's windows, by their preload: the desk Hide cannot be focused either. */
 const isOverlay = (options: Record<string, unknown>): boolean => String((options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("pick-preload.js");
-type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
+type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; everySpace: boolean; space: number; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
     static getAllWindows() { return world.windows.filter((window) => !window.destroyed); }
@@ -43,7 +43,13 @@ vi.mock("electron", () => {
     level: string | undefined;
     setAlwaysOnTop(on: boolean, level?: string) { this.onTop = on && !this.minimized; this.level = on ? level : undefined; }
     setContentProtection() {}
-    setVisibleOnAllWorkspaces() {}
+    // As macOS has it: a hidden window comes back in the Space it was last shown in, unless it is in every Space then.
+    everySpace = false;
+    space = 0;
+    setVisibleOnAllWorkspaces(on: boolean) {
+      if (this.everySpace && !on && this.visible) this.space = world.space;
+      this.everySpace = on;
+    }
     ignoring: unknown[] = [];
     page: Record<string, (...args: unknown[]) => void> = {};
     getMediaSourceId() { return `window:${isOverlay(this.options) ? 71 : 72}:0`; }
@@ -1587,6 +1593,23 @@ describe("the small window held, hidden or brought back", () => {
     host.unfoldBesideHide();
     expect(updates().at(-1)).toMatchObject({ state: "choosing", target: null, folded: false, picking: false, bundle: null });
     host.cool();
+  });
+
+  // Issue #4310: pressed over a full-screen app, the small window unfolded in the Space of its last question, unseen.
+  it("unfolds in the Space the operator is in, not the one it was asked in, and stays in that one", async () => {
+    for (const focus of [true, false]) {
+      world.space = 1;
+      const { host, ask, click, fold } = setup({ focus });
+      host.warm();
+      await host.press();
+      click(300, 300, "w-1");
+      fold();
+      world.space = 2;
+      host.unfoldBesideHide();
+      expect([ask().visible, ask().space, ask().everySpace]).toEqual([true, 2, false]);
+      host.cool();
+    }
+    world.space = 0;
   });
 
   it("decides a window clicked before Windows' frames came again by its point once they do", async () => {

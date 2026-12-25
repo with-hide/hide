@@ -35,6 +35,7 @@ import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, typ
 import { splitSessionAnswer } from "../../deskQuote";
 import { PostTools, QuoteBlock, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
+import { RING_BESIDE, SendingRing } from "../conversation/sending-ring";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { PHONE_REACH, RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
@@ -201,7 +202,8 @@ function UserLine({ line, mine, found = null, device, pressOf, size }: { line: E
   const openPicture = useOpenPicture();
   const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
   return (
-    <div className={cn(MESSAGE_COLUMN, size === "phone" && mine ? cn(MINE_WIDTH, "items-end gap-xs") : "gap-xxs")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
+    <div className={cn(MESSAGE_COLUMN, size === "phone" && mine ? cn(MINE_WIDTH, "items-end gap-xs") : "gap-xxs", line.sending !== undefined && "relative")} data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
+      {line.sending === undefined ? null : <SendingRing on={line.sending} className={RING_BESIDE} />}
       {answers ? <QuoteBlock quote={answers} /> : null}
       {shown ? (
         <p data-desk-thread-words="true" className={cn("min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground", size === "phone" && mine && MINE_BUBBLE)}><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
@@ -478,6 +480,12 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     }
     if (!anchor.current && atEnd.current && !touching.current) follow();
   }, [rows]);
+  // A new row is measured after it was drawn at its estimate: on a phone, where the reader's own words come at the press, the end is
+  // followed in that same frame, before the observer above is told a frame later.
+  const height = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    if (phone && !anchor.current && atEnd.current && !touching.current) follow();
+  }, [phone, height, follow]);
   useLayoutEffect(() => {
     heading.current = null;
   }, [hit]);
@@ -715,7 +723,11 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const [lit, setLit] = useState<Lit | null>(null);
   // The working line Desk's conversation draws too (feedback 1 c3), until the turn ends or waits on the operator, and the agent's own question.
   const working = running && !reading && !failure;
-  const listed = settled && lines.length > 0;
+  // Words said here while the record is read stand alone at the foot, where its last message will be.
+  const last = lines.at(-1);
+  const said = last?.kind === "user" && last.sending !== undefined ? last.id : null;
+  const early = reading && said !== null;
+  const listed = (settled || early) && lines.length > 0;
   // A row keeps the key it was drawn with while one of its keys still names it (`carryKeys`), so the list keeps its
   // measured height and the place being read when a run grows at its start; only the last drawing's keys are kept.
   const drawnKeys = useRef<ReadonlySet<string>>(new Set());
@@ -736,6 +748,10 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   const shownId = found?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
   const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom, pages, found?.at ?? null, size === "phone");
+  // Words said here bring the conversation to its end, where they stand, wherever the reader was.
+  useLayoutEffect(() => {
+    if (said !== null) scroller.toEnd();
+  }, [said]);
   // A fold of a turn's one line, a run, a letter or a background end the conversation no longer holds (its page let go)
   // is forgotten with it.
   useEffect(() => {
@@ -822,7 +838,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
         {listed ? (
           // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
           // A wide panel reads in a centered column of the editor's measure (mockup v3 section 6); a narrow one fills.
-          <ol ref={scroller.list} className="relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0" style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
+          <ol ref={scroller.list} className={cn("relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0", early && "mt-auto")} style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
             {scroller.virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index]!;
               const { writer, grouped, ends, at, head, timed, link } = placed[item.index]!;

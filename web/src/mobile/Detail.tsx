@@ -24,7 +24,7 @@ import { AnswerBand } from "../components/desk/post-menu";
 import { sessionAnswer } from "../deskQuote";
 import { PHONE_FACE } from "./ListRows";
 import { Composer } from "./layout";
-import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, openDetail, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, endFind, findInConversation, foldSessionAsk, loadMore, loadOlder, openDetail, pressLook, readLatest, sendChoice, sendInterrupt, sendLeftover, sendMessage, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { ConnectionLine } from "./OfflineText";
 import { DetailHead } from "./DetailHead";
@@ -39,10 +39,11 @@ import { ThreadView, type TurnViews } from "../components/desk/thread-view";
 import { lineHolding, threadFindCount } from "../threadView";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import type { RunningRow } from "../components/desk/running-work";
-import type { DeskSessionRef } from "../desk";
+import type { DeskSessionRef, ThreadLine } from "../desk";
 import { AskCardView } from "./AskCard";
 import { BoxFoot, OverBox, TALK_SHARE } from "./TalkRoom";
 import { phoneBots, phoneLines } from "./messages";
+import { agentPlace, drawnSent, sentFull, sentLine } from "./sentWords";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
@@ -361,6 +362,7 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
   );
 }
 
+const NOTHING_SAID: ThreadLine[] = [];
 const NOT_READ: Conversation = { messages: [], updates: [], parts: {}, sessions: {}, before: null };
 
 /**
@@ -381,9 +383,14 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const older = before !== null && !capped;
   const groups = usePhone((s) => s.groups);
   const agents = useMemo(() => (groups ? listedAgents(groups) : []), [groups]);
-  const { lines, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
+  const { lines: recorded, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
   const running = usePhone((s) => s.detail?.running ?? null);
   const key = usePhone((s) => s.detail?.key ?? null);
+  // What was said here stands at the end until the record shows it; the page around a find's hit is not the end.
+  const place = key ? agentPlace(key) : null;
+  const sent = usePhone((s) => s.sent);
+  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map(sentLine)), [conversation.apart, sent, place]);
+  const lines = useMemo(() => (said.length > 0 ? [...recorded, ...said] : recorded), [recorded, said]);
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
   const folds = usePhone((s) => s.sessionAskFolds);
@@ -531,7 +538,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const disabled = ended || offline;
   const pending = usePhone((s) => s.pendingInput);
   const stopWaits = usePhone((s) => s.stopWaits);
-  const error = usePhone((s) => s.inputError);
+  const failed = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
   const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
@@ -548,8 +555,16 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const dictation = usePhoneDictation(keys || agentKey === null ? null : `phone:reply:${agentKey.device_id}|${agentKey.pane_id}`, () => (agentKey ? usePhone.getState().replyDrafts[keyTag(agentKey)]?.text ?? "" : ""), setText);
   const reply = about ? replyAbout(about.name, text) : answers ? sessionAnswer(answers.text, t("desk.asks.answered"), text) : text;
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
-  const blocked = disabled || pending !== null;
-  const shown = tooLong ? inputFailure("too_long", lines) : error;
+  // Words for the conversation wait their turn there themselves (`sendMessage`); a reply typed over the terminal waits in the field.
+  const sent = usePhone((s) => s.sent);
+  const place = agentKey ? agentPlace(agentKey) : null;
+  const waits = useMemo(() => drawnSent(sent, place, true), [sent, place]);
+  // A pane with no conversation, such as a connected device's, has nowhere to stand them: a reply over its View is typed too.
+  const typed = usePhone((s) => s.detail?.conversation === "none") || keys;
+  const blocked = disabled || (typed ? pending !== null : place !== null && sentFull(sent, place));
+  // Why words that were sent came back stands with them, whichever screen was open when they did.
+  const unsent = usePhone((s) => (s.detail ? s.replyDrafts[keyTag(s.detail.key)]?.unsent : undefined));
+  const shown = tooLong ? inputFailure("too_long", lines) : (failed ?? (unsent ? inputFailure(unsent, lines) : null));
   // Ctrl, Alt or ⇧ held on the keys over the terminal: the next character goes with them, never into the words (`HeldKeyField`).
   const chords = usePhone((s) => s.terminalChords);
   const holding = useTerminalKeys((s) => s.held.length > 0);
@@ -558,10 +573,10 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
     <BoxFoot className={keys ? "pt-xs" : undefined}>
       {keys ? <QuickKeys disabled={disabled} /> : null}
       <div className={cn("pb-md", keys && "mt-sm")}>
-        {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} fold={fold} /> : null}
+        <PhoneQueueGroup queue={queue} sent={waits} working={working} disabled={disabled} fold={fold} />
         {leftover ? (
           <div className="mb-xs">
-            <LeftoverStrip leftover={leftover} touch fold={fold} disabled={blocked} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
+            <LeftoverStrip leftover={leftover} touch fold={fold} disabled={disabled || pending !== null} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
           </div>
         ) : null}
         {answers ? <div className="pb-sm"><AnswerBand line={answers.text} size="phone" onRemove={() => onAnswers(null)} /></div> : null}
@@ -578,7 +593,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
             dictation?.typed();
             setText(value);
           }}
-          onSubmit={() => sendReply(reply)}
+          onSubmit={() => (typed ? sendReply(reply) : sendMessage(reply))}
           lines={lines}
           placeholder={
             answers ? t("desk.asks.write") : about && offline ? t("mobile.look.replyOffline") : about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
@@ -587,7 +602,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
           away={offline}
           over={keys && chords ? { shown: holding && !ended, field: (look) => <HeldKeyField className={look} off={ended} /> } : undefined}
           lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => pickInto(REPLY_BAR)} /> : undefined}
-          trail={dictation && !ended ? <DictateButton dictation={dictation} sending={pending?.kind === "text"} /> : undefined}
+          trail={dictation && !ended ? <DictateButton dictation={dictation} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
             "aria-label": t("mobile.reply"),

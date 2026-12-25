@@ -535,7 +535,7 @@ fn every_start_dialect_takes_only_the_model_and_effort_it_declares_and_refuses_u
             options.arguments(Some("--yolo"), None).is_err(),
             "a model never reads as an option"
         );
-        assert!(options.arguments(None, Some("ultra")).is_err());
+        assert!(options.arguments(None, Some("unlisted")).is_err());
         // An agent that declares no model or effort refuses one rather than
         // starting without it.
         assert_eq!(
@@ -620,7 +620,7 @@ fn a_launch_choice_reaches_each_agent_only_as_its_declared_options_take_it() {
         );
         assert!(
             dialect
-                .choice_arguments(&choice(None, Some("ultra")))
+                .choice_arguments(&choice(None, Some("unlisted")))
                 .is_err()
         );
     }

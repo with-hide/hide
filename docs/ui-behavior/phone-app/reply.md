@@ -1,15 +1,15 @@
 # Replying and answering
 
-- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/QuickKeys.tsx`, `web/src/mobile/KeyChooser.tsx`, `web/src/mobile/HeldKeyField.tsx`, `web/src/mobile/terminalKeys.ts`, `web/src/mobile/Attachments.tsx`, `web/src/mobile/uploads.ts`, `web/src/mobile/pickFiles.ts`, `web/src/mobile/Dictation.tsx`, `web/src/mobile/QueueGroup.tsx`, `web/src/mobile/AskCard.tsx`, `web/src/mobile/AskChoices.tsx`
+- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/sentWords.ts`, `web/src/mobile/giveBack.ts`, `web/src/mobile/QuickKeys.tsx`, `web/src/mobile/KeyChooser.tsx`, `web/src/mobile/HeldKeyField.tsx`, `web/src/mobile/terminalKeys.ts`, `web/src/mobile/Attachments.tsx`, `web/src/mobile/uploads.ts`, `web/src/mobile/pickFiles.ts`, `web/src/mobile/Dictation.tsx`, `web/src/mobile/QueueGroup.tsx`, `web/src/mobile/AskCard.tsx`, `web/src/mobile/AskChoices.tsx`
 - Index: [phone-app.md](../phone-app.md)
 
 ## The reply field
 
 A reply or quick key sent while its pane is being forked waits for that fork under the same 64 KiB and 30-second holder bounds as desktop input.
-The phone reports success only after the engine confirms the write; a holder refusal keeps the reply text and shows the existing send-failure line so the operator can retry once the pane is ready.
+The phone reports success only after the engine confirms the write; a holder refusal gives the reply text back and shows the existing send-failure line so the operator can retry once the pane is ready.
 A pane outside the desktop's attached tabs remains writable without attaching it or moving the desktop's keyboard.
 
-Every other detail view has a rounded reply field with a round send at its end, whose border stays as it is in focus with no ring, as the desktop's conversation box keeps it (a red border still marks a reply past its limit), and the terminal tab alone has the quick keys above it, where the field's hint is `터미널에 보내기` (Doop 05); a reply is sent with Enter after it and clears on success, and a failure keeps the text with the reason under it; the computer taking it moves no cursor, which may by then stand in the field of a held key.
+Every other detail view has a rounded reply field with a round send at its end, whose border stays as it is in focus with no ring, as the desktop's conversation box keeps it (a red border still marks a reply past its limit), and the terminal tab alone has the quick keys above it, where the field's hint is `터미널에 보내기` (Doop 05); a reply is sent with Enter after it; from the conversation and a View it leaves the field at the press ([Words on their way](#words-on-their-way)), and over the terminal, which draws it itself, it stays until the computer took it; a failure leaves the text in the field with the reason under it, and the computer taking it moves no cursor, which may by then stand in the field of a held key.
 
 On a computer that answers from the phone (its hello says `answer`; every computer from this version on) the field takes several lines: the keyboard's return key writes a new line and only the send sends, the field grows to four lines ([Parts every screen shares](shared-parts.md#parts-every-screen-shares)), and the reply reaches the agent as one message, new lines and tabs kept, as the desktop conversation's input sends it; a reply too long for one phone message is named before it is sent (`답장이 한 번에 보내기엔 너무 길어요. 나눠서 보내세요`).
 A computer before it keeps the one-line field, whose reply over 2,000 characters is named before it is sent.
@@ -17,6 +17,20 @@ A computer before it keeps the one-line field, whose reply over 2,000 characters
 In the app the field dictates over the conversation and over a View, with 🎤 before the send as a bot's box has it ([On the phone](../voice-input.md#on-the-phone)); over the terminal, whose reply is typed into it, there is none.
 
 When hide cannot tell whether a reply reached the pane, the line says so and asks the operator to check the terminal before sending it again.
+
+## Words on their way
+
+A press on send empties the field at once and puts the words at the conversation's end as the operator's bubble, with a small ring beside it until the computer has taken them (mission-186, `web/src/mobile/sentWords.ts`); the conversation goes to its end, wherever the reader was.
+The computer's record then shows the same words, and they take the bubble's place in the one change that brings them: the words are never there twice, never missing, and nothing moves, so the ring stands beside the bubble, where it takes no room.
+Files sent with the words stand in the bubble as they do in a sent message; blank lines at the end of the words are not sent.
+Words said while the conversation is still being read stand at its foot, where its last message will be.
+Where the computer will put the words in the waiting line (the agent works, others wait, or a message just sent will have it at work, which one that starts with `/` need not), they stand at that line's end from the press, with the ring where a line has its `✕`; when the computer decides otherwise they follow its answer.
+The next message can be written and sent while one is on its way: they leave in the order pressed, each once the one before was answered, at most eight of one conversation, past which send is off until one goes; ■ goes before those that wait.
+Words the computer did not take leave the conversation and come back to the field in front of what was written since, with those that waited behind them, in their order and with their files, and the reason stands under the field; the reason and the files wait there when another screen is open by then, until that agent is opened again and the words are sent or cleared (a bot's, until they change), and a computer of one-line replies gets several back on one line (`web/src/mobile/giveBack.ts`); the same words sent again as they were go under the same request, so a computer that did type them types nothing twice.
+A lost connection gives them back the same way.
+A message is known in the record by its words, its order and where the record stood at the press: the first line after that place that says the same, one line for one message, so the same words sent twice are two bubbles and then two messages.
+Nothing is hidden by a timer: a taken message whose words the record holds otherwise, or never, such as a command, stays until the record goes on past it (a later message of this phone's, a turn after it that was answered, or, for a command, anything its agent writes after it).
+A bot's conversation and its threads do the same from their box ([Bots](bots.md#bots)).
 
 ## The quick keys
 
@@ -49,7 +63,7 @@ While a file uploads, a band under its mark fills as the computer takes its byte
 A file over 10 MB, a photo measured after it was made smaller, is not added, and one line under the files names it (`trace.json (14 MB)는 10 MB가 넘어 넣지 않았어요`) while the others stay; a reply takes at most 8 files and 40 MB together, and a pick past either is named in the same line.
 A file whose upload failed is drawn with a red edge and `눌러서 다시 올리기` under its name, and a press on it uploads it again.
 The send is pressable once every file is in, with words or with none, and the words and the files leave as one reply: the computer types each file's path in double quotes, then the words, as the desktop conversation sends a reply with files.
-The reply owns the files on the bar when it was sent: once it lands only those leave the bar, and a file picked while it was on its way stays for the next reply.
+The reply owns the files on the bar when it was sent: they leave the bar with its words, and a file picked while it is on its way is the next reply's.
 When the computer no longer holds a file the reply names (the connection dropped since it went up), the phone uploads the files again and says `파일을 다시 올리는 중이에요. 다 올라가면 다시 보내세요.`
 When the relay's 1 GB a day for this computer and its phones is spent, the files not yet in fail with one line, `이 Mac과 하루에 주고받는 1 GB를 다 써서 올리지 못했어요. 24시간 안에 다시 보낼 수 있어요.`, and nothing retries by itself.
 A message's files stand under the operator's words as the desktop draws a sent message's, a picture as its preview and any other file as its chip, by the desktop's own parts at the phone's size (`SentFileList` in `web/src/components/desk/desk-chat.tsx`), in a session's conversation and in a Hide Bot thread alike (mission-135 phone-files).
@@ -64,10 +78,10 @@ A computer before this version shows no `+`, and the reply bar is as before.
 
 ## Words that wait
 
-A reply sent while the agent works waits over the reply bar in the pane's waiting line, the same group and moves the desktop draws, its head alone while the box has the keyboard ([The waiting line](../session-thread.md#the-waiting-line); PRD desk-queue B32): `대기 중 · n ⌃` with each line's `✕`, folding, and once paused `모두 지우기`, `▶ 이어 보내기`, each line's `보내기` and `되돌리기`, at the phone's touch size; a paused line's `보내기` is held while the agent works, and the line `작업이 끝나면 보낼 수 있어요` under the head says why, since a phone has no hover.
+A reply sent while the agent works waits over the reply bar in the pane's waiting line, the same group and moves the desktop draws, its head with the newest words, and their ring while they are on their way, alone while the box has the keyboard ([The waiting line](../session-thread.md#the-waiting-line); PRD desk-queue B32): `대기 중 · n ⌃` with each line's `✕`, folding, and once paused `모두 지우기`, `▶ 이어 보내기`, each line's `보내기` and `되돌리기`, at the phone's touch size; a paused line's `보내기` is held while the agent works, and the line `작업이 끝나면 보낼 수 있어요` under the head says why, since a phone has no hover.
 While the agent works, ■ stands beside the send button, which still sends to the line, as the keyboard's send does; ■ stops the turn and pauses the line as the desktop's does, and a refusal is one line under the bar (B33).
 A computer before this version (no `queue` in its hello) shows neither, and its replies are typed at once as before.
-Words left in the agent's terminal input stand over the reply bar as the desktop's strip ([Words left in the terminal's input](../session-thread.md#words-left-in-the-terminals-input)), at the phone's touch size: a reply held back for them stays in the field with no line under the bar, `그대로 보내기` submits the terminal's words with one Enter, and `터미널에서 고치기` opens the detail's 터미널 tab, where the strip stands without it; a computer before this version sends no `leftover` frame, so the bar is as before.
+Words left in the agent's terminal input stand over the reply bar as the desktop's strip ([Words left in the terminal's input](../session-thread.md#words-left-in-the-terminals-input)), at the phone's touch size: a reply held back for them comes back to the field with no line under the bar, `그대로 보내기` submits the terminal's words with one Enter, and `터미널에서 고치기` opens the detail's 터미널 tab, where the strip stands without it; a computer before this version sends no `leftover` frame, so the bar is as before.
 
 ## Answering what the agent asks
 

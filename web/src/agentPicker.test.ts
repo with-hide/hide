@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { catalogFor, createCatalogObserver, defaultEffort, defaultModel, effortsFor, effortToSend, forgetCatalogs, modelLabel, modelToSend, rememberedSelection, selectKind, takesModel } from "./agentPicker";
+import { catalogFor, createCatalogObserver, defaultEffort, defaultModel, effortsFor, effortsWithSaved, effortToSend, forgetCatalogs, modelLabel, modelToSend, rememberedSelection, selectKind, takesModel } from "./agentPicker";
 import type { AgentStartChoice, BackgroundAi } from "./snapshot";
 
 const START: AgentStartChoice = { kind: "codex", models: { claude: "opus", codex: "gpt-6-astra" } };
@@ -176,6 +176,17 @@ describe("what a start that names none runs (S2, S3)", () => {
     expect(effortsFor({ kind: "claude", model: "sonnet" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(effortsFor({ kind: "claude", model: "haiku" }, catalog)).toEqual([]);
     for (const kind of ["terminal", "grok", "agy"] as const) expect(effortsFor({ kind, model: null }, null)).toEqual([]);
+  });
+
+  it("offers Codex's max and ultra where its model takes them, and keeps a saved one it does not take in sight", () => {
+    const catalog = catalogFor(ai(provider("codex", {
+      models: ["gpt-6-luna", "gpt-5.6-terra"],
+      model_efforts: { "gpt-6-luna": { takes: ["low", "medium", "high", "xhigh", "max"] }, "gpt-5.6-terra": { takes: ["low", "medium", "high", "xhigh", "max", "ultra"] } },
+    })), "codex");
+    expect(effortsFor({ kind: "codex", model: "gpt-6-luna" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(effortsFor({ kind: "codex", model: "gpt-5.6-terra" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect(effortsWithSaved({ kind: "codex", model: "gpt-6-luna", effort: "ultra" }, catalog)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect(effortsWithSaved({ kind: "codex", model: "gpt-6-luna", effort: null }, catalog)).not.toContain("ultra");
   });
 
   it("sends the effort chosen only while the agent and the model take it", () => {

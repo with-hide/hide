@@ -1366,6 +1366,11 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         .unwrap();
     claude.model_labels = BTreeMap::from([("m-1".to_owned(), "Model One".to_owned())]);
     claude.cli_default_model = Some("m-2".to_owned());
+    let takes = |efforts: &[&str]| crate::model::BackgroundAiModelEfforts {
+        default: None,
+        takes: Some(efforts.iter().map(|&effort| effort.to_owned()).collect()),
+    };
+    claude.model_efforts = BTreeMap::from([("m-1".to_owned(), takes(&["low", "max"]))]);
     claude.profile_models = vec![
         BackgroundAiProfileModels {
             profile: "p-work".to_owned(),
@@ -1373,6 +1378,7 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
             models: vec!["opus".to_owned()],
             model_labels: BTreeMap::from([("opus".to_owned(), "glm-4.6".to_owned())]),
             cli_default_model: Some("opus".to_owned()),
+            model_efforts: BTreeMap::from([("opus".to_owned(), takes(&["high"]))]),
             ..BackgroundAiProfileModels::default()
         },
         BackgroundAiProfileModels {
@@ -1428,12 +1434,18 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
     assert_eq!(default["model_labels"], json!({"m-1": "Model One"}));
     assert_eq!(default["models_from_default"], false);
     assert_eq!(default["cli_default_model"], "m-2");
+    assert_eq!(
+        default["model_efforts"],
+        json!({"m-1": {"takes": ["low", "max"]}}),
+        "a model the CLI says nothing of is absent"
+    );
 
     let work = row("claude-code", "work");
     assert_eq!(work["models"], json!(["opus"]), "a start passes the value");
     assert_eq!(work["model_labels"], json!({"opus": "glm-4.6"}));
     assert_eq!(work["models_from_default"], false);
     assert_eq!(work["cli_default_model"], "opus", "its own account's");
+    assert_eq!(work["model_efforts"], json!({"opus": {"takes": ["high"]}}));
     assert_eq!(work["signed_in"], true);
     assert_eq!(work["weekly_used_percent"], 95.0);
     assert!(work["weekly_resets_at_ms"].is_u64());
@@ -1446,6 +1458,7 @@ fn the_catalog_lists_each_profile_as_an_item_with_its_own_models_and_its_account
         "a list that could not be read is the agent's"
     );
     assert_eq!(side["models_from_default"], true);
+    assert_eq!(side["model_efforts"], json!({}), "another account's list");
     assert!(
         side["cli_default_model"].is_null(),
         "what an unread account runs is unknown"

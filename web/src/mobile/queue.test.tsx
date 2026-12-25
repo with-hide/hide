@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The waiting line on the phone (PRD desk-queue D-11, B32, B33): a computer whose hello says `queue` sends the open detail's
 // waiting words, takes ✕, 보내기, 이어 보내기, 모두 지우기 and 되돌리기 on them, and ■ while the agent works; one before it shows neither.
+// And the words just sent, which stand in the conversation or that line from the press until the computer shows them (mission-186).
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
@@ -209,7 +210,7 @@ it("shows the words left in the terminal over the reply, keeps a reply held back
 });
 
 it("folds the waiting words and the words left in the terminal to a line each while the reply has the keyboard, and opens them at a press", async () => {
-  const { container, serve, field, unmount } = await openDetail({ answer: true, queue: true }, working);
+  const { container, serve, type, send, field, unmount } = await openDetail({ answer: true, queue: true }, working);
   document.body.append(container);
   const stop = await phoneScreen();
   try {
@@ -219,11 +220,185 @@ it("folds the waiting words and the words left in the terminal to a line each wh
     const whole = says();
     expect(whole).toEqual([expect.stringContaining("테스트도 같이 돌려 줘"), expect.stringContaining("Fix in terminal")]);
     await act(async () => field().focus());
-    expect(says()).toEqual([expect.not.stringContaining("테스트도 같이 돌려 줘"), "Left in the terminal input · 로그인 버그 고쳐줘Send as is"]);
+    expect(says()).toEqual(["Waiting · 1 · 테스트도 같이 돌려 줘", "Left in the terminal input · 로그인 버그 고쳐줘Send as is"]);
     await act(async () => container.querySelector<HTMLElement>("[data-phone-queue-fold]")!.click());
     expect([says(), document.activeElement === field()]).toEqual([whole, true]);
+    // Words sent with the keyboard up are in sight in the folded line too, with their ring.
+    await act(async () => { field().blur(); field().focus(); });
+    await type("PR도");
+    await act(async () => send().click());
+    expect([says()[0], container.querySelector<HTMLElement>("[data-phone-queue-fold] ~ [data-sending]")?.dataset.sending]).toEqual(["Waiting · 2 · PR도", "true"]);
   } finally {
-    stop();
     await unmount();
+    stop();
   }
+});
+
+const said = (id: number, who: "you" | "agent", text: string) => ({ id, who, text, truncated: false, at_ms: id * 1000 });
+const ASKED = [said(1, "you", "좋아요"), said(2, "agent", "고친 방법이 두 가지예요.")];
+const talks = (messages: ReturnType<typeof said>[]): ServerFrame => ({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages, before: null, running: null });
+/** The operator's messages the conversation draws, each with whether its ring turns: none on the record's own. */
+const bubbles = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-desk-thread-line="user"]')].map((one) => [one.querySelector("[data-desk-thread-words]")?.textContent, one.querySelector<HTMLElement>("[data-sending]")?.dataset.sending ?? null]);
+
+it("empties the field and draws the words with their ring at the press, and the record takes their place, whether it comes before the answer or after", async () => {
+  const { container, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, queue: true });
+  await serve(talks(ASKED));
+  await type("좋아요");
+  await act(async () => send().click());
+  expect([field().value, bubbles(container)]).toEqual(["", [["좋아요", null], ["좋아요", "true"]]]);
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
+  expect(bubbles(container)).toEqual([["좋아요", null], ["좋아요", "false"]]);
+  await serve(talks([...ASKED, said(3, "you", "좋아요")]));
+  expect(bubbles(container)).toEqual([["좋아요", null], ["좋아요", null]]);
+  await type("PR도");
+  await act(async () => send().click());
+  await serve(talks([...ASKED, said(3, "you", "좋아요"), said(4, "agent", "네"), said(5, "you", "PR도")]));
+  expect(bubbles(container)).toEqual([["좋아요", null], ["좋아요", null], ["PR도", null]]);
+  // The answer that follows brings nothing back, whatever it says: the record holds the words.
+  await serve({ type: "input_result", request_id: inputs()[1]!.request_id as string, ok: false, reason: "uncertain" });
+  expect([field().value, bubbles(container).length, container.querySelector("[data-phone-input-error]")]).toEqual(["", 3, null]);
+  await unmount();
+});
+
+it("sends the words written meanwhile in their order, each once the one before was taken, and brings what was not taken back before the words written since", async () => {
+  const { container, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true });
+  await serve(talks(ASKED));
+  for (const text of ["하나", "둘", "셋"]) {
+    await type(text);
+    await act(async () => send().click());
+  }
+  expect([inputs().map((one) => one.text), bubbles(container).slice(1)]).toEqual([["하나"], [["하나", "true"], ["둘", "true"], ["셋", "true"]]]);
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
+  expect([inputs().map((one) => one.text), bubbles(container).slice(1)]).toEqual([["하나", "둘"], [["하나", "false"], ["둘", "true"], ["셋", "true"]]]);
+  await type("쓰던 말");
+  await serve({ type: "input_result", request_id: inputs()[1]!.request_id as string, ok: false, reason: "asleep" });
+  expect([field().value, bubbles(container).slice(1)]).toEqual(["둘\n셋\n쓰던 말", [["하나", "false"]]]);
+  expect(container.querySelector("[data-phone-input-error]")).not.toBeNull();
+  expect(inputs()).toHaveLength(2);
+  await unmount();
+});
+
+it.each([["refused", "asleep"], ["lost with its link", null]])("keeps why words were %s, and their files, for the agent they were written to while another screen is open, and what waited behind them", async (_, reason) => {
+  const { container, socket, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, attachments: true });
+  const connection = await import("./connection");
+  const uploads = await import("./uploads");
+  await serve(talks(ASKED));
+  await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "shot.txt", "file")!, { name: "shot.txt", bytes: new Uint8Array(3), kind: "file", thumb: null }));
+  await serve({ type: "attach_ack", stage: String(socket.sent.find((one) => one.type === "attach_begin")!.stage), done: true });
+  for (const text of ["하나", "둘"]) {
+    await type(text);
+    await act(async () => send().click());
+  }
+  await act(async () => connection.closeDetail());
+  if (reason) await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: false, reason });
+  else await act(async () => socket.onclose?.());
+  const store = await import("./store");
+  expect(store.usePhone.getState().files.map((file) => file.box)).toEqual(["agent:local|w1:p1"]);
+  await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
+  await serve(talks(ASKED));
+  expect(field().value).toBe("하나\n둘");
+  expect(container.querySelector("[data-phone-input-error]")).not.toBeNull();
+  expect(store.usePhone.getState().files.map((file) => file.box)).toEqual([uploads.REPLY_BAR]);
+  await type("");
+  expect(container.querySelector("[data-phone-input-error]")).toBeNull();
+  await unmount();
+});
+
+it("gives words back to a one-line field of an older computer on one line, which can be sent", async () => {
+  const { serve, type, send, inputs, field, unmount } = await openDetail({});
+  await serve(talks(ASKED));
+  for (const text of ["one", "two"]) {
+    await type(text);
+    await act(async () => send().click());
+  }
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: false, reason: "asleep" });
+  expect(field().value).toBe("one two");
+  await act(async () => send().click());
+  expect(inputs().at(-1)).toMatchObject({ text: "one two" });
+  await unmount();
+});
+
+it("holds eight messages on their way, then keeps the next in the field until one was taken", async () => {
+  const { container, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true });
+  await serve(talks(ASKED));
+  for (let at = 1; at <= 8; at += 1) {
+    await type(`${at}`);
+    await act(async () => send().click());
+  }
+  await type("아홉째");
+  expect([send().disabled, field().value, bubbles(container).length]).toEqual([true, "아홉째", 9]);
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
+  expect(send().disabled).toBe(false);
+  await act(async () => send().click());
+  expect([field().value, bubbles(container).length]).toEqual(["", 10]);
+  await unmount();
+});
+
+it("draws the message after a taken command in the conversation of an agent at rest", async () => {
+  const { container, serve, type, send, inputs, unmount } = await openDetail({ answer: true, queue: true });
+  await serve(talks(ASKED));
+  await type("/model opus");
+  await act(async () => send().click());
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
+  await type("이어서");
+  await act(async () => send().click());
+  expect(bubbles(container).slice(1)).toEqual([["/model opus", "false"], ["이어서", "true"]]);
+  await unmount();
+});
+
+it("draws one message for words pressed before the conversation was read, though its first page answers them already", async () => {
+  const { container, serve, type, send, inputs, unmount } = await openDetail({ answer: true });
+  await type("좋아요");
+  await act(async () => send().click());
+  await serve(talks([said(1, "you", "좋아요"), said(2, "agent", "네")]));
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
+  expect(bubbles(container)).toEqual([["좋아요", null]]);
+  await unmount();
+});
+
+it("sends words not taken again under the same request while they stand as they were", async () => {
+  const { serve, type, send, inputs, field, unmount } = await openDetail({ answer: true });
+  await serve(talks(ASKED));
+  await type("이어서 해 줘");
+  await act(async () => send().click());
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: false, reason: "uncertain" });
+  expect(field().value).toBe("이어서 해 줘");
+  await act(async () => send().click());
+  expect(inputs()[1]).toEqual(inputs()[0]);
+  await unmount();
+});
+
+it("puts a reply to an agent at work in the waiting line from the press, and follows the computer where it decides otherwise", async () => {
+  const { container, serve, type, send, inputs, unmount } = await openDetail({ answer: true, queue: true }, working);
+  await serve(talks(ASKED));
+  const waits = () => [...container.querySelectorAll<HTMLElement>("[data-phone-queue-lines] > li")].map((one) => [one.dataset.phoneQueueLine ?? "sent", one.querySelector<HTMLElement>("[data-sending]")?.dataset.sending ?? null]);
+  const queue = (...lines: ReturnType<typeof line>[]): ServerFrame => ({ type: "queue", device_id: "local", pane_id: "w1:p1", queue: { state: "waiting", lines, max: 8, full: false } });
+  await serve(queue(line(3, "먼저 온 말")));
+  await type("테스트도");
+  await act(async () => send().click());
+  expect([waits(), bubbles(container).length, container.querySelector("[data-phone-queue-fold]")?.textContent]).toEqual([[["3", null], ["sent", "true"]], 1, "Waiting · 2"]);
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null, queued: true });
+  expect(waits()).toEqual([["3", null], ["sent", "false"]]);
+  await serve(queue(line(3, "먼저 온 말"), line(4, "테스트도")));
+  expect(waits()).toEqual([["3", null], ["4", null]]);
+  // The agent rested as these were on their way, so they were typed at once: they stand in the conversation.
+  await type("하나 더");
+  await act(async () => send().click());
+  await serve({ type: "input_result", request_id: inputs()[1]!.request_id as string, ok: true, reason: null });
+  expect([waits().length, bubbles(container).at(-1)]).toEqual([2, ["하나 더", "false"]]);
+  await unmount();
+});
+
+it("keeps a reply typed over the terminal in its field until it is taken, and draws no message for it", async () => {
+  const { container, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, queue: true });
+  await serve(talks(ASKED));
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
+  await type("ls");
+  await act(async () => send().click());
+  expect([field().value, send().disabled]).toEqual(["ls", true]);
+  await serve({ type: "input_result", request_id: inputs()[0]!.request_id as string, ok: true, reason: null });
+  expect(field().value).toBe("");
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-view="conversation"]')!.click());
+  expect(bubbles(container)).toEqual([["좋아요", null]]);
+  await unmount();
 });
