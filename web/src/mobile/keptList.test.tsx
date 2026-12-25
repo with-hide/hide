@@ -78,6 +78,9 @@ async function leave(): Promise<void> {
   await sweepKept([A, B]);
   await act(async () => root.unmount());
   container.remove();
+  // A load of the page starts with none of the last one's styles: the editor's would gather in one sheet, which every reading of a style walks.
+  for (const style of document.querySelectorAll("style")) style.remove();
+  for (const key of Object.getOwnPropertySymbols(document)) if (key.description === "styleSet") Reflect.deleteProperty(document, key);
   page.stop();
   page = null;
   for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
@@ -578,8 +581,16 @@ describe("a conversation opens on what this phone kept of it", () => {
   it("stands words on their way at the end of a session's copy, keeps none of them, and draws no line over them", async () => {
     const { readTalk } = await import("./keptStore");
     const by = { room: A, credential: "credential-a" };
-    const resting = agents(agent("결제 수정", { session: "one", turn: { phase: "resting", left: { background: 0, children: 0, subagents: 0 } } }));
-    await opened();
+    // The agent answered the same words long before these were sent, which its row's last change tells.
+    const resting = agents(agent("결제 수정", { session: "one", changed_at_unix_ms: 5_000, turn: { phase: "resting", left: { background: 0, children: 0, subagents: 0 } } }));
+    const timed = (frame: ReturnType<typeof spoken>) => ({ ...frame, updates: frame.updates.map((one, index) => ({ ...one, update: { ...one.update, _meta: { hide: { at_ms: (index + 1) * 1_000 } } } })) });
+    const before = await load();
+    await before.greet();
+    await before.serve(resting, NOTICES);
+    await press('[data-phone-agent="local|w1:p1"]');
+    await before.serve(timed(spoken(1, FIRST)));
+    await settled("말 둘");
+    await leave();
     const again = await load();
     await again.greet({ ...HELLO, answer: true });
     await again.serve(resting, NOTICES);
@@ -590,7 +601,7 @@ describe("a conversation opens on what this phone kept of it", () => {
     expect(talk()).toEqual(["말 하나", "말 둘", "말 가는 중"]);
     expect(q('[data-phone-reply]')).toHaveProperty("value", "");
     // The record brings what was said meanwhile, the same words among it from long before: the bubble still stands at the end.
-    await again.serve(spoken(1000, [...FIRST, ["me", "말 가는 중"], ["agent", "말 셋"]]));
+    await again.serve(timed(spoken(1000, [...FIRST, ["me", "말 가는 중"], ["agent", "말 셋"]])));
     await settled("말 셋");
     expect(talk()).toEqual(["말 하나", "말 둘", "말 가는 중", "—", "말 셋", "말 가는 중"]);
     await press('[data-phone-back="true"]');
@@ -625,7 +636,7 @@ describe("a conversation opens on what this phone kept of it", () => {
     await act(async () => { sendBot({ kind: "talk", bot: "hide" }, "말 가는 중"); });
     await settled("말 가는 중");
     const { sent } = again.store.usePhone.getState();
-    expect(sent.map((one) => [one.text, one.after.id])).toEqual([["말 가는 중", null]]);
+    expect(sent.map((one) => [one.text, one.after])).toEqual([["말 가는 중", { id: 3, line: 3, at }]]);
     if (!sent[0]!.line) expect(talk()).toEqual(["말 하나", "말 둘", "말 가는 중"]);
     await leave();
     expect(await readTalk(by, { thread: 40 })).not.toContain("말 가는 중");
@@ -636,6 +647,80 @@ describe("a conversation opens on what this phone kept of it", () => {
     await answer(back, quiet(2, [...said, mine(5, "말 가는 중")]));
     await settled("말 가는 중");
     expect(talk()).toEqual(["말 하나", "말 둘", "말 가는 중"]);
+  });
+
+  // The words last seen are said again before the computer answered: what is on screen already is not them (review round 4, S2).
+  describe.each(["taken", "refused"])("the same words said again, and %s", (outcome) => {
+    const taken = outcome === "taken";
+    const inputs = (page: Awaited<ReturnType<typeof load>>) => page.socket.sent.map((text) => JSON.parse(text) as { type: string; request_id: string; text?: string; call?: { send?: object } });
+    const again = () => [...container.querySelectorAll('[data-desk-message="me"]')].filter((one) => one.textContent!.includes("말 계속")).length;
+
+    it.each(["the terminal", "a copy", "a copy that ends with them"])("stand at the end of a session come back to from %s", async (from) => {
+      const copy = from !== "the terminal";
+      // The agent works since before the first of them, so its last change says nothing of either.
+      const row = agents(agent("결제 수정", { session: "one", changed_at_unix_ms: 1_000, turn: { phase: "resting", left: { background: 0, children: 0, subagents: 0 } } }));
+      const talked = (first: number, words: Said[], before = 0) => { const frame = spoken(first, words); return { ...frame, updates: frame.updates.map((one, index) => ({ ...one, update: { ...one.update, messageId: `m${before + index}`, _meta: { hide: { at_ms: (before + index + 1) * 2_000 } } } })) }; };
+      const WORDS: Said[] = from.endsWith("them") ? [["agent", "말 둘"], ["me", "말 계속"]] : [["agent", "말 하나"], ["me", "말 계속"], ["agent", "말 둘"]];
+      let page = await load();
+      const open = async () => { await page.greet({ ...HELLO, answer: true }); await page.serve(row, NOTICES); await press('[data-phone-agent="local|w1:p1"]'); };
+      await open();
+      await page.serve(talked(1, WORDS));
+      await settled("말 둘");
+      if (copy) {
+        await leave();
+        page = await load();
+        await open();
+        await settled("말 둘");
+      } else for (const tab of ["terminal", "conversation"] as const) await act(async () => { page.connection.setTab(tab); });
+      expect(page.store.usePhone.getState().detail?.awaits).toBe(copy ? "copy" : "view");
+      await act(async () => { page.connection.sendMessage("말 계속"); });
+      await laidOut();
+      expect(again()).toBe(2);
+      // The computer's answer, from before it took the new words.
+      await page.serve(copy ? talked(100, WORDS) : spoken(4, [], { mode: "append" }));
+      await laidOut();
+      expect(again(), "the bubble stays").toBe(2);
+      await page.serve({ type: "input_result", request_id: inputs(page).filter((one) => one.type === "input" && one.text).at(-1)!.request_id, ok: taken, reason: taken ? null : "failed" });
+      await laidOut();
+      expect([again(), (q("[data-phone-reply]") as HTMLTextAreaElement).value, q("[data-phone-input-error]") !== null]).toEqual(taken ? [2, "", false] : [1, "말 계속", true]);
+      if (!taken) return;
+      // Its record then takes the bubble's place.
+      await page.serve(copy ? talked(100, [...WORDS, ["me", "말 계속"], ["agent", "말 끝"]]) : { ...talked(4, [["me", "말 계속"], ["agent", "말 끝"]], 3), mode: "append" });
+      await settled("말 끝");
+      expect(again()).toBe(2);
+      expect(page.store.usePhone.getState().sent).toEqual([]);
+    });
+
+    it("stand at the end of a bot's copy", async () => {
+      const said = [reply(2, "말 하나"), mine(3, "말 계속"), reply(4, "말 둘")];
+      const quiet = (rev: number, items: PhoneItem[]): PhoneThreadPage => ({ ...room(rev, items), queued: [] });
+      // At rest, so its words go to the conversation; its row last moved before all of them.
+      const rested = (rev: number) => { const frame = bots(rev); const [bot] = frame.bots; return { ...frame, bots: [{ ...bot!, turn: false, conversation: { ...bot!.conversation, row: { ...row(rev), state: "done", mark: "done" } } }] }; };
+      const open = async () => { const page = await load(); await page.greet(); await page.serve(agents(agent("결제 수정")), rested(1), NOTICES); await press('[data-phone-bot="hide"] button'); return page; };
+      const first = await open();
+      await answer(first, quiet(1, said));
+      await settled("말 둘");
+      await leave();
+      const page = await open();
+      await settled("말 둘");
+      const { sendBot } = await import("./botThreads");
+      await act(async () => { sendBot({ kind: "talk", bot: "hide" }, "말 계속"); });
+      await laidOut();
+      expect(again()).toBe(2);
+      await answer(page, quiet(1, said));
+      await laidOut();
+      expect(again(), "the bubble stays").toBe(2);
+      const { request_id } = inputs(page).filter((one) => one.type === "bot_thread" && one.call?.send).at(-1)!;
+      await page.serve(taken ? { type: "bot_thread_result", request_id, ok: true, value: { thread: 40 } } : { type: "bot_thread_result", request_id, ok: false, code: "failed" });
+      await laidOut();
+      expect([again(), page.store.usePhone.getState().botDrafts["bot:hide"]?.text ?? ""]).toEqual(taken ? [2, ""] : [1, "말 계속"]);
+      if (!taken) return;
+      await page.serve(rested(2));
+      await answer(page, quiet(2, [...said, mine(5, "말 계속"), reply(6, "말 끝")]));
+      await settled("말 끝");
+      expect(again()).toBe(2);
+      expect(page.store.usePhone.getState().sent).toEqual([]);
+    });
   });
 
   it("waits for all that queued on a link that held before it says a bot said nothing new", async () => {
