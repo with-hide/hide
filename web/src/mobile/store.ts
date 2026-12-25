@@ -1233,11 +1233,12 @@ export const backState = (state: PhoneState): PhoneState => ({ ...state, ...step
 /** The screen on view and, after it, every screen going back from it passes, the nearest first. */
 export function placesBack(state: PhoneState): StackPlace[] {
   const places: StackPlace[] = [];
-  for (let at = state, step: Partial<PhoneState> | null = {}; step; step = stepBack(at), at = { ...at, ...step }) places.push(onView(at));
+  for (let at = state, step: Partial<PhoneState> | null = {}; step; step = stepBack(at), at = { ...at, ...step }) places.push(placeOnView(at));
   return places;
 }
 
-const onView = (state: PhoneState): StackPlace => (!state.detail && state.settingsOpen ? { kind: "settings" } : placeOf(state));
+/** The screen on view, the first of `placesBack`. */
+export const placeOnView = (state: PhoneState): StackPlace => (!state.detail && state.settingsOpen ? { kind: "settings" } : placeOf(state));
 
 /** The back record as another agent's conversation opens over the one on view, which its own back returns to. */
 export function overAgent(state: PhoneState, key: AgentKey): Pick<PhoneState, "backTrail"> & { over: boolean } {
@@ -1281,7 +1282,7 @@ export function popBack(): StackPlace | null {
   const step = stepBack(usePhone.getState());
   if (!step) return null;
   usePhone.setState(step);
-  return onView(usePhone.getState());
+  return placeOnView(usePhone.getState());
 }
 
 export function openSettings(): void {

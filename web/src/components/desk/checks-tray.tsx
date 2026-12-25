@@ -74,7 +74,7 @@ export function useChecksTray({ checks, more = 0, conversation, folded, onToggle
   missionCard?: (mission: string, thread: number, line: ReactNode) => ReactNode;
   presses: CheckPresses;
   size?: "desk" | "phone";
-  /** On the phone, how the part folds under its keyboard, as the tray it stands in does. */
+  /** On the phone, how the part folds, as the tray it stands in does. */
   fold?: BoxFold;
 }): ReactNode {
   const { t, i18n } = useInterfaceTranslation();

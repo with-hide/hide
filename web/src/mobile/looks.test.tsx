@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "fake-indexeddb/auto";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { LookRow, PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
+import { freshPage, importPhoneApp, openHead, openOverBox, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -670,8 +670,9 @@ describe("the tray over the conversation's reply bar", () => {
       });
       await press("[data-phone-send]");
       expect(last("input")).toMatchObject({ pane_id: "w1:p1", text: "> [Replied to a question] 배포 전에 테스트를 다시 돌릴까요?\n\nYes" });
-      // The tray steps aside while the field has the keyboard.
+      // The tray stands folded to its line; `×` is in the tray a press opened.
       await act(async () => field.blur());
+      await openOverBox(container);
       await press("[data-phone-over-box] [data-desk-thread-ask-dismiss]");
       expect(last("session_ask_fold")).toEqual({ type: "session_ask_fold", device_id: "local", pane_id: "w1:p1", id: "q1", status: "dismissed" });
       expect(container.querySelector("footer [data-answer-band]")).toBeNull();

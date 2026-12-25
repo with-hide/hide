@@ -1,6 +1,6 @@
 // A session's conversation and a bot's as one chat app on the built phone page, against a fake computer behind the relay
 // (docs/ui-behavior/phone-app.md, The phone app; mission-184): the head in two lines with the rest under its title, my words at the right in both,
-// the way back to the end, `확인할 것` on one line until it is pressed, the cards that fold under the keyboard, and nothing that moves when a message
+// the way back to the end, `확인할 것` and the cards over the box on one line until they are pressed, and nothing that moves when a message
 // comes while older ones are read.
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -99,7 +99,7 @@ test("reading further up a session keeps its place as a message comes, and one p
 const still = (page: Page) => page.waitForFunction(() => { const place = [...document.querySelectorAll("[data-phone-over-box]")].at(-1)!; return place.getAnimations({ subtree: true }).every((one) => (one.effect?.getComputedTiming().iterations ?? 1) === Infinity); });
 
 // What a component test cannot see: the room the lines take, the talk held at its end while they move, and the browser's focus.
-test("under the keyboard a session's cards are one line with the talk at its end over them, a press opens them and keeps the keyboard, and it goes with them open (D2)", async ({ page, relay }) => {
+test("a session's cards are one line with the talk at its end over them, with the keyboard or without, a press opens them and keeps the keyboard, and they stay open as it goes (D2)", async ({ page, relay }) => {
   relay.state.spoken = spoken();
   relay.state.tray = relay.state.answer = true;
   await pairRelay(page, relay);
@@ -107,50 +107,56 @@ test("under the keyboard a session's cards are one line with the talk at its end
   const [last, tray, field] = [page.getByText("40번째 답이에요."), page.locator("[data-phone-over-box] [data-desk-thread-asks]"), page.locator("[data-phone-reply]")];
   await expect(tray).toBeVisible();
   await expect(last).toBeInViewport();
-  const whole = (await box(tray)).height;
+  expect((await box(tray)).height).toBeLessThanOrEqual(46);
+  await expect(tray.locator("[data-tray-folded-ask]")).toContainText("릴리즈 노트에 새 단축키도 넣을까요?");
+  await screenshot(page, "phone-chat-session-folded");
   await field.tap();
   await page.setViewportSize({ width: PHONE.width, height: 480 });
   await still(page);
   expect((await box(tray)).height).toBeLessThanOrEqual(46);
-  await expect(tray.locator("[data-tray-folded-ask]")).toContainText("릴리즈 노트에 새 단축키도 넣을까요?");
   for (const part of [last, tray, field]) await expect(part).toBeInViewport({ ratio: 1 });
   await screenshot(page, "phone-chat-session-keyboard");
 
   await tray.locator("[data-tray-unfold]").tap();
   await still(page);
-  expect((await box(tray)).height).toBeCloseTo(whole, 0);
+  const whole = (await box(tray)).height;
+  expect(whole).toBeGreaterThan(46);
   await expect(field).toBeFocused();
   await expect(last).toBeInViewport();
-  // Back to the words, it folds; the keyboard gone, it stands whole and the talk at its end.
+  // Back to the words, it folds; opened again, the keyboard going leaves it open, the talk at its end.
   await field.tap();
   await still(page);
   expect((await box(tray)).height).toBeLessThanOrEqual(46);
+  await tray.locator("[data-tray-unfold]").tap();
   await field.evaluate((element: HTMLElement) => element.blur());
   await page.setViewportSize(PHONE);
   await still(page);
   expect((await box(tray)).height).toBeCloseTo(whole, 0);
   await expect(last).toBeInViewport({ ratio: 1 });
+  await screenshot(page, "phone-chat-session-open");
 });
 
-test("a bot's 확인할 것 is one line until it is pressed, and one line again under the keyboard, the talk at its end over it (c2, D2)", async ({ page, relay }) => {
+test("a bot's 확인할 것 is one line until it is pressed, with the keyboard or without, the talk at its end over it (c2, D2)", async ({ page, relay }) => {
   relay.state.bots = relay.state.botRoom = relay.state.botTalk = relay.state.askFold = relay.state.checks = true;
   relay.state.interfaceLanguage = "ko";
   await pairRelay(page, relay);
   await enter(page, '[data-phone-bot="hide"] button');
   const scroller = page.locator('[data-phone-bot-room="hide"] > div.overflow-auto');
-  const [last, checks, head, field] = [page.locator('[data-desk-message-hold="29"]').first(), page.locator("[data-desk-checks]"), page.locator("[data-desk-checks-head]"), page.locator('[data-phone-bot-input="bot:hide"]')];
+  const [last, checks, line, field] = [page.locator('[data-desk-message-hold="29"]').first(), page.locator("[data-desk-checks]"), page.locator("[data-desk-checks] [data-tray-unfold]"), page.locator('[data-phone-bot-input="bot:hide"]')];
   await expect(last).toBeInViewport();
-  await expect(head).toContainText("확인할 것 4");
-  expect((await box(checks)).height).toBe(44);
+  await expect(checks.locator("[data-tray-folded-ask]")).toContainText("다크 모드도 찍을까요?");
+  expect((await box(checks)).height).toBeLessThanOrEqual(46);
   await screenshot(page, "phone-chat-bot-folded");
 
   // The talk goes with the list as it opens, its last line over it.
-  await head.tap();
+  await line.tap();
+  await expect(page.locator("[data-desk-checks-head]")).toHaveAttribute("aria-label", "확인할 것 4");
   await expect(page.locator("[data-desk-check-question]")).toHaveText("다크 모드도 찍을까요?");
   await page.waitForFunction(() => document.querySelector("[data-desk-checks-list]")!.getAnimations().length === 0);
   await expect(last).toBeInViewport({ ratio: 1 });
   await screenshot(page, "phone-chat-bot-open");
   expect((await box(checks)).height).toBeLessThan(PHONE.height * 0.4);
+  // Back to the words it is one line again, and stays so under the keyboard and after it.
   await field.tap();
   await page.setViewportSize({ width: PHONE.width, height: 480 });
   await still(page);
@@ -162,8 +168,10 @@ test("a bot's 확인할 것 is one line until it is pressed, and one line again 
   await field.evaluate((element: HTMLElement) => element.blur());
   await page.setViewportSize(PHONE);
   await still(page);
+  expect((await box(checks)).height).toBeLessThanOrEqual(46);
+  await line.tap();
   await expect(page.locator("[data-desk-check-question]")).toBeVisible();
-  await head.tap();
+  await page.locator("[data-desk-checks-head]").tap();
   await expect(page.locator("[data-desk-checks-list]")).toHaveCount(0);
   await readUp(scroller, 900);
   await comesBack(page, scroller);
@@ -183,7 +191,6 @@ for (const width of [393, 360]) {
     await enter(page, '[data-phone-bot="hide"] button');
     const scroller = page.locator('[data-phone-bot-room="hide"] > div.overflow-auto');
     const [last, checks, field, bar, write] = [page.locator('[data-desk-message-hold="29"] p, [data-desk-message-hold="29"] .cm-line').last(), page.locator("[data-desk-checks]"), page.locator('[data-phone-bot-input="bot:hide"]'), page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar]'), page.locator('[data-desk-check-act="write"]')];
-    await page.locator("[data-desk-checks-head]").tap();
     await page.setViewportSize({ width, height: 480 });
     await field.tap();
     await page.locator("[data-tray-unfold]").tap();

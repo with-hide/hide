@@ -1,7 +1,7 @@
-// How a conversation, what stands over its box and the box share a phone's height, a session's and a bot's alike. While the box has the
-// keyboard, what stands over it is one line each (`useOverBoxFold`), which a press opens again and which opens by itself as the keyboard
-// goes. Short of room all the same, opened by a press or with a long answer written, what stands over the box gives way first, down to
-// one line and scrolling inside, and the conversation only after it. The box gives nothing.
+// How a conversation, what stands over its box and the box share a phone's height, a session's and a bot's alike. What stands over the
+// box is one line each (`useOverBoxFold`), with or without the keyboard, which a press opens and going back to the words folds again.
+// Short of room all the same, opened by a press or with a long answer written, what stands over the box gives way first, down to one
+// line and scrolling inside, and the conversation only after it. The box gives nothing.
 
 import type { PointerEvent, ReactNode, Ref } from "react";
 import { cn } from "../lib/utils";

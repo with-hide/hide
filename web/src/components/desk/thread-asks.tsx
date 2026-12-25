@@ -62,7 +62,7 @@ const TOUCH = "min-h-(--size-touch-target) min-w-(--size-touch-target)";
 /** A row under a head: from the head's words, closer together than the heads (`py-xs`, a head's `py-sm`). */
 const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
 
-/** While the phone's keyboard is up (`folded`) the tray gives its room to the conversation: one line of it stays, and a press on that opens it again (`useOverBoxFold`). */
+/** On the phone (`folded`) the tray gives its room to the conversation: one line of it stays, and a press on that opens it (`useOverBoxFold`). */
 export type BoxFold = { folded: boolean; onUnfold: () => void };
 
 /**
@@ -104,7 +104,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
    * scrolls inside when its place is shorter than it.
    */
   tucked?: boolean;
-  /** Over the phone's field, how the tray folds under its keyboard: a question to its words and `답하기`, with none the first line of what there is. */
+  /** Over the phone's field, how the tray folds: a question to its words and `답하기`, with none the first line of what there is. */
   fold?: BoxFold;
   onGo: (ask: AskLine) => void;
   /** 무시하기 and 되돌리기, as 내 차례 does it; without it (a computer that keeps no fold from a phone) a question has no `×`. */

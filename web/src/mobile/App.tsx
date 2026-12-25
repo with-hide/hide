@@ -1,10 +1,11 @@
 // The phone app: what its screens need around them, the demo's bar and the stack its screens stand in (`PageStack.tsx`). Every value
 // comes from the store the socket writes.
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useAppNotices } from "./useAppNotices";
 import { PageStack } from "./PageStack";
 import { outOfReach, usePhone } from "./store";
+import { foldOverBox } from "./viewport";
 import { DemoBar } from "./Demo";
 import { StillReaderContext } from "../pageStills";
 import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
@@ -24,6 +25,8 @@ import { TalkBots } from "../components/desk/bot-talk";
 export function App() {
   const demo = usePhone((s) => s.demo);
   useAppNotices(!demo);
+  // What the person opened over a box goes with the app that drew it.
+  useEffect(() => foldOverBox, []);
   // Every screen stands in a box of its own rather than on the page (`PageStack`), so a list bounces at its ends in the iOS app, whose
   // page does not, and a demo's bar stays over it. A browser's toolbar no longer folds away for a list, as it never did for a conversation.
   return (
