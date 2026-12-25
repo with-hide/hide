@@ -252,7 +252,7 @@ export function FileRow({ file }: { file: ReturnType<typeof splitFiles>["shown"]
   return <RowButton className={cn(row, "rounded-none hover:bg-transparent")} data-phone-pr-file-open={file.path} onClick={() => openPrFile(file.path)}>{said}</RowButton>;
 }
 
-export function Lines({ additions, deletions }: { additions: number; deletions: number }) {
+function Lines({ additions, deletions }: { additions: number; deletions: number }) {
   return (
     <span className="inline-flex shrink-0 gap-sm font-mono text-body" data-phone-pr-lines={`+${additions} -${deletions}`}>
       <span className="text-pr-mergeable">+{additions}</span>
