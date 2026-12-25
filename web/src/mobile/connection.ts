@@ -63,12 +63,12 @@ import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
-import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls, resumeBotWords, threadReads } from "./botThreads";
+import { bindBotThreads, onBotThreadResult, botWay, refuseWaitingBotCalls, resumeBotWords, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { followBars, giveBack, openBar } from "./giveBack";
-import { answered, keepForLater, nextToGo, resume, sendAsked, type Way } from "./later";
-import { agentPlace, agentStands, changed, isCommand, newSentId, pressedAt, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
+import { answered, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
+import { agentPlace, changed, isCommand, newSentId, pressedAt, sentBox, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import type { Presence } from "./presence";
@@ -290,7 +290,7 @@ function felt(message: PhoneMessage): boolean {
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId(), tapFelt);
-bindBoxes(keptBy);
+bindBoxes(keptBy, (requestId) => { notKept(requestId, agentWay); notKept(requestId, botWay); });
 followBars();
 bindTalks(keptBy, threadReads, () => heardAt);
 bindStills(send, () => newRequestId());
@@ -433,7 +433,7 @@ function connect(): void {
       return;
     }
     if (frame.type === "input_result") {
-      onInputResult(frame.request_id, frame.ok, frame.reason, frame.queued === true);
+      onInputResult(frame.request_id, frame.ok, frame.reason, frame.queued === true, frame.stands);
       return;
     }
     if (frame.type === "queue_result") {
@@ -1353,19 +1353,20 @@ function willWait(key: AgentKey, said: readonly SentMessage[]): boolean {
 /** Words to an agent as `later.ts` asks about and sends them. */
 const agentWay: Way = {
   kind: "agent",
-  stands: ({ to }) => {
+  ready: ({ to }) => {
     const { connected, groups, unheard, folded, detail } = usePhone.getState();
-    if (to.kind !== "agent" || !connected || !groups || unheard.includes("agents")) return undefined;
-    const row = agentOf(groups, to.key, folded);
-    // One the lists do not hold may only be left out of them, or not be there again yet: it is said to be so where the person looks at it.
-    return row ? agentStands(row) : unheard.length === 0 && sameKey(detail?.key ?? null, to.key) ? null : undefined;
+    if (to.kind !== "agent" || !connected || !groups || unheard.includes("agents")) return false;
+    // One the lists do not hold may only be left out of them, or not be there again yet: it is asked about where the person looks at it.
+    return agentOf(groups, to.key, folded) !== null || (unheard.length === 0 && sameKey(detail?.key ?? null, to.key));
   },
   knows: ({ wrote }) => typeof wrote === "string" && wrote === usePhone.getState().inputs,
-  ask: (message) => {
-    if (message.to.kind !== "agent" || !send({ type: "input", request_id: message.requestId, device_id: message.to.key.device_id, pane_id: message.to.key.pane_id, known: true })) return false;
-    askedInputs.set(message.requestId, message.id);
+  ask: ({ id, requestId, stood, to }) => {
+    if (to.kind !== "agent" || !send({ type: "input", request_id: requestId, device_id: to.key.device_id, pane_id: to.key.pane_id, known: true, ...(stood ? { stand: stood.said, asks: stood.asks } : {}) })) return false;
+    askedInputs.set(requestId, id);
     return true;
   },
+  // The computer reads its record for that. One that names no memory is asked nothing.
+  stands: () => (usePhone.getState().inputs === null ? false : null),
   line: (message) => {
     const { sent } = usePhone.getState();
     return message.to.kind === "agent" && willWait(message.to.key, sent.slice(0, sent.findIndex((one) => one.id === message.id)));
@@ -1378,10 +1379,7 @@ const askedInputs = new Map<string, number>();
 
 /** `보내기` and `되돌리기` on a message that asks (`later.ts`). */
 export const sendKept = (id: number): void => sendAsked(id, agentWay);
-export function takeKept(id: number): void {
-  const message = usePhone.getState().sent.find((one) => one.id === id);
-  if (message) wordsBack(message.place, null, (one) => one.id === id);
-}
+export const takeKept = (id: number): void => takeBack(id, agentWay);
 
 /**
  * Says `text` in the open conversation (mission-186): the words and files leave the bar at the press and stand at the conversation's
@@ -1394,7 +1392,7 @@ export function sendMessage(written: string): boolean {
   const text = written.trimEnd();
   const state = usePhone.getState();
   const place = state.detail && agentPlace(state.detail.key);
-  if (!place || sentFull(state.sent, place)) return false;
+  if (!place || sentFull(state, place)) return false;
   if (!state.connected && hasFiles(REPLY_BAR)) {
     patch({ inputError: inputFailure("offline") });
     return false;
@@ -1408,7 +1406,7 @@ export function sendMessage(written: string): boolean {
   const agent = agentOf(state.groups, key, state.folded);
   const id = newSentId();
   const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(key, state.sent), wrote: state.inputs } : { state: "later", line: false };
-  const message: SentMessage = { ...now, id, requestId, place, stood: detail.stood ?? null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
+  const message: SentMessage = { ...now, id, requestId, place, stood: typeof detail.said === "string" && detail.asks !== undefined ? { said: detail.said, asks: detail.asks } : null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
   patch({ sent: withSent(usePhone.getState().sent, message), inputError: null });
   setReplyDraft(key, { text: "", question: undefined, unsent: undefined });
   sendNext(id);
@@ -1614,11 +1612,11 @@ function replyLanded(requestId: string): void {
 }
 
 /** An input was answered: what waited behind it goes, ■ before the words. */
-function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null, queued: boolean): void {
+function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null, queued: boolean, stands?: boolean): void {
   const about = requestId === undefined ? undefined : askedInputs.get(requestId);
   if (requestId !== undefined && about !== undefined) {
     askedInputs.delete(requestId);
-    onAsked(about, ok, reason);
+    onAsked(about, ok, reason, stands);
     return;
   }
   settleInput(requestId, ok, reason, queued);
@@ -1627,10 +1625,10 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
 }
 
 /** The computer said whether it has message `id`; of one it is still writing, or cannot tell of, it says that. */
-function onAsked(id: number, ok: boolean, reason: string | null): void {
+function onAsked(id: number, ok: boolean, reason: string | null, stands?: boolean): void {
   const message = usePhone.getState().sent.find((one) => one.id === id && one.state === "later");
   if (ok && message) settleMessage(message, true, null, message.line);
-  answered(id, ok ? "taken" : reason === "not_known" ? "never" : "unknown", agentWay);
+  answered(id, ok ? "taken" : reason === "not_known" ? "never" : "unknown", agentWay, stands);
 }
 
 function settleInput(requestId: string | undefined, ok: boolean, reason: string | null, queued: boolean): void {

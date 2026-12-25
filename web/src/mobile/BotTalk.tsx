@@ -65,7 +65,7 @@ const NO_ACTIONS: DeskChatActions = { onAsk: async () => false, onCopy: copyOnPh
 
 /** Which of the messages said here are still on their way, by the item each is drawn as. */
 const onItsWay = (said: readonly SentMessage[], connected: boolean): ReadonlyMap<number, boolean | SentChoice> =>
-  new Map(said.map((one) => [-one.id, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKeptToBot(id) : null, onBack: () => takeKeptFromBot(id), unsure: isUnsure(one) }))]));
+  new Map(said.map((one) => [-one.id, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKeptToBot(id) : null, sends: one.files.length === 0, onBack: () => takeKeptFromBot(id), unsure: isUnsure(one) }))]));
 
 /** Whether the page is dimmed under the line: its computer is out of reach (`outOfReach`). */
 export function useDimmed(): boolean {

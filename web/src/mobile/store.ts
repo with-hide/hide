@@ -27,7 +27,7 @@ import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
 import { scrollToTop } from "./keptTop";
-import { agentStands, queueShown, sessionShown, type SentMessage } from "./sentWords";
+import { queueShown, sessionShown, type SentMessage } from "./sentWords";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -225,8 +225,9 @@ export type Detail = {
    * (`keptTalk.ts`), or what it held as the person came back to it from the terminal, during which the computer read none (`view`).
    */
   awaits?: "held" | "copy" | "view";
-  /** Where the conversation that stands stood as the computer last said it (`agentStands`), a copy's as it was left. */
-  stood?: string | null;
+  /** Where the words that stand end, as the computer named it with them, and what its agent asked with the card that stands: what words said now are said to (`SentMessage.stood`). A copy's as it was left; null and absent where it is not known. */
+  said?: string | null;
+  asks?: string;
   /** The agent worked as the copy that stands was left, so its last turn is drawn as it stood then. */
   unfinished?: true;
   /** What the conversation held when the person last had it in sight, until the computer has said what came since; and what did (`newWords.ts`). */
@@ -822,7 +823,6 @@ export function applyFrame(frame: ServerFrame): void {
         ...keptChoices(state, frame.groups),
         interfaceLanguage: frame.interface_language,
         colorTheme: frame.color_theme,
-        ...(state.detail && follows(state.detail) ? { detail: { ...state.detail, stood: agentStands(agentOf(frame.groups, state.detail.key, frame.folded)) } } : {}),
       });
       return;
     case "missions": {
@@ -927,8 +927,9 @@ export function applyFrame(frame: ServerFrame): void {
       const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, unfinished: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
       // In the one change: the words a record brings take the place of the ones this phone drew.
       const sent = conversation === "none" ? state.sent : sessionShown(state.sent, detail.key, conversation, { anew: anew && joined === null, dropFrom: typeof frame.drop_from === "number" ? frame.drop_from + shift : null });
-      const next: Detail = { ...detail, conversation, shift, running, find, ...heard, ...told };
-      patch({ detail: follows(next) ? { ...next, stood: agentStands(agentOf(state.groups, detail.key, state.folded)) } : next, sent });
+      // An older page brings none of the newest words, and one around a found word is not where they are said.
+      const said = conversation === "none" ? undefined : conversation.apart ? null : frame.mode === "older" ? detail.said : frame.stand !== undefined ? frame.stand : anew ? null : detail.said;
+      patch({ detail: { ...detail, conversation, shift, running, find, said, ...heard, ...told }, sent });
       return;
     }
     case "found": {
@@ -946,7 +947,7 @@ export function applyFrame(frame: ServerFrame): void {
       // has certainly ended lets its answer go.
       const ask = frame.ask;
       const answers = ask ? withoutEnded(state.answers, detail.key, { call: ask.call, turn: Number(ask.turn) }) : state.answers;
-      patch({ detail: { ...detail, ask }, answers });
+      patch({ detail: { ...detail, ask, asks: frame.asks }, answers });
       return;
     }
     case "looks": {
@@ -982,9 +983,6 @@ export function applyFrame(frame: ServerFrame): void {
       return;
   }
 }
-
-/** Whether the conversation on screen goes on with its agent: read from the computer, and not left for the terminal, during which it reads none. */
-const follows = ({ conversation, awaits, view }: Detail): boolean => conversation !== null && conversation !== "none" && !awaits && view === "conversation";
 
 /** The frames a computer always sends at first. */
 type ListFrameType = Exclude<KeptFrameType, "usage">;

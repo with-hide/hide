@@ -18,7 +18,6 @@ import type { BotBox } from "./botThreads";
 import { phoneLines } from "./messages";
 import { keyTag, type AgentKey, type Conversation, type PhoneThreadPage } from "./protocol";
 import type { SentChoice } from "../components/conversation/sending-ring";
-import type { PhoneAgent, PhoneThreadRow } from "./protocol";
 import type { BotDraft, BotPage, Detail, ReplyDraft } from "./store";
 
 export type SentMessage = {
@@ -32,10 +31,12 @@ export type SentMessage = {
    * taken and is not shown by the computer yet.
    */
   state: "later" | "waiting" | "going" | "asks" | "taken";
-  /** Where its conversation stood on the screen it was written under (`agentStands`, `threadStands`); null where that is not known. */
-  stood: string | null;
+  /** Where its conversation stood as the screen it was written under drew it, in the computer's own words: what its agent last said and what it asked. Null where that is not known. */
+  stood: { said: string; asks: string } | null;
   /** The computer's memory of requests it may have been written to (`inputs` in the hello), null for a computer that names none; absent while it never left this phone. */
   wrote?: string | null;
+  /** The computer says its conversation is no more. */
+  gone?: true;
   /** It stands in the waiting line over the box, not in the conversation: the computer holds words back while the agent works. */
   line: boolean;
   /** The computer shows it already, though its answer has not come: drawn no more, and nothing of it goes back to the box. */
@@ -75,21 +76,8 @@ export const pressedAt = (): number => (lastAt = Math.max(Date.now(), lastAt + 1
 
 const untaken = (message: SentMessage): boolean => message.state !== "taken";
 
-/** Whether `place`, or all of them together, has as many messages the computer has not taken as may be. */
-export const sentFull = (sent: readonly SentMessage[], place: string): boolean => {
-  const left = sent.filter(untaken);
-  return left.length >= SENT_MAX_ALL || left.filter((one) => one.place === place).length >= SENT_MAX;
-};
-
 /** Whether a message is a command to its agent, which often opens no turn and may leave no record; a path said first is none. */
 export const isCommand = ({ text }: SentMessage): boolean => /^\s*\/[\w:-]+(\s|$)/u.test(text);
-
-/** Where an agent's conversation stands, as its row says: which one it is, when the agent last changed and since when it asks. Null where the row does not tell. */
-export const agentStands = (row: PhoneAgent | null): string | null =>
-  row?.session === undefined || row.changed_at_unix_ms === null ? null : JSON.stringify([row.session, row.changed_at_unix_ms, row.request_since_unix_ms ?? null]);
-
-/** The same of a bot's conversation or thread: which one it is and when something was last said in it. */
-export const threadStands = (row: PhoneThreadRow | null): string | null => (row ? JSON.stringify([row.at_unix_ms, row.last_at_unix_ms]) : null);
 
 /** Whether nobody can say if the computer has a message that asks: it may have been written, to a memory that is gone. */
 export const isUnsure = ({ state, wrote }: SentMessage): boolean => state === "asks" && wrote !== undefined;

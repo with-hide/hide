@@ -19,8 +19,8 @@ export function SendingRing({ on, className }: { on: boolean; className?: string
 /** Beside a bubble of the operator's, in the room every bubble leaves at its left (`MINE_WIDTH`). */
 export const RING_BESIDE = "absolute top-1/2 right-full mr-sm -translate-y-1/2";
 
-/** What the person can do with words said here that do not go by themselves: send them now, off (`onSend` null) with no link to send them over, or take them back to the field. `unsure`: nobody can say whether they arrived. */
-export type SentChoice = { onSend: (() => void) | null; onBack: () => void; unsure: boolean };
+/** What the person can do with words said here that do not go by themselves: send them now, off (`onSend` null) with no link to send them over, or take them back to the field, which is all for words whose files are gone (`sends` false). `unsure`: nobody can say whether they arrived. */
+export type SentChoice = { sends: boolean; onSend: (() => void) | null; onBack: () => void; unsure: boolean };
 
 /** Whether words this screen drew itself are still on their way to the computer. */
 export const onItsWay = (sending: boolean | SentChoice): boolean => sending === true;
@@ -32,7 +32,7 @@ export function SentChoiceRow({ choice }: { choice: SentChoice }) {
     <div className="flex max-w-full flex-wrap items-center justify-end gap-x-md text-body text-muted-foreground" data-sent-asks={choice.unsure ? "unsure" : "true"}>
       {choice.unsure ? <span className="min-w-0 break-keep">{t("mobile.kept.unsure")}</span> : null}
       <span className="flex gap-md">
-        <Button variant="text-link" className="h-(--size-touch-target) px-xs text-body text-foreground" disabled={choice.onSend === null} onClick={choice.onSend ?? undefined} data-sent-send="true">{t("mobile.send")}</Button>
+        {choice.sends ? <Button variant="text-link" className="h-(--size-touch-target) px-xs text-body text-foreground" disabled={choice.onSend === null} onClick={choice.onSend ?? undefined} data-sent-send="true">{t("mobile.send")}</Button> : null}
         <Button variant="text-link" className="h-(--size-touch-target) px-xs text-body" onClick={choice.onBack} data-sent-back="true">{t("mobile.kept.back")}</Button>
       </span>
     </div>

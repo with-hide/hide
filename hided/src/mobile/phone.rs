@@ -894,15 +894,15 @@ fn spawn_detail(
             // Before the frame leaves, so a choice made on it is checked
             // against it.
             shown.send_replace(current);
-            let asks = asks_of(&mobile, &key);
-            if told_ask.as_ref() != Some(&frame) || told_asks.as_ref() != Some(&asks) {
+            let asking = asks_of(&mobile, &key);
+            if told_ask.as_ref() != Some(&frame) || told_asks.as_ref() != Some(&asking) {
                 // `asks` is an addition an older bundle reads past.
                 outgoing.push(json!({
                     "type": "ask", "device_id": key.device_id, "pane_id": key.pane_id, "ask": frame,
-                    "asks": asks,
+                    "asks": asking,
                 }));
                 told_ask = Some(frame);
-                told_asks = Some(asks);
+                told_asks = Some(asking);
             }
             for frame in outgoing {
                 if frames.send(frame).await.is_err() {

@@ -46,7 +46,8 @@ import { phoneBots, phoneLines } from "./messages";
 import { drawnTalk } from "./keptTalk";
 import { firstNewLine } from "./newWords";
 import { standsWithBox, takeOff } from "./giveBack";
-import { agentPlace, drawnSent, isUnsure, sendingOf, sentFull, sentLine } from "./sentWords";
+import { agentPlace, drawnSent, isUnsure, sendingOf, sentLine } from "./sentWords";
+import { sentFull } from "./later";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
@@ -396,7 +397,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const place = key ? agentPlace(key) : null;
   const sent = usePhone((s) => s.sent);
   const connected = usePhone((s) => s.connected);
-  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map((one) => sentLine(one, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKept(id) : null, onBack: () => takeKept(id), unsure: isUnsure(one) }))))), [conversation.apart, sent, place, connected]);
+  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map((one) => sentLine(one, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKept(id) : null, sends: one.files.length === 0, onBack: () => takeKept(id), unsure: isUnsure(one) }))))), [conversation.apart, sent, place, connected]);
   const lines = useMemo(() => (said.length > 0 ? [...recorded, ...said] : recorded), [recorded, said]);
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
@@ -572,7 +573,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const waits = useMemo(() => drawnSent(sent, place, true), [sent, place]);
   // A pane with no conversation, such as a connected device's, has nowhere to stand them: a reply over its View is typed too.
   const typed = usePhone((s) => s.detail?.conversation === "none") || keys;
-  const full = !typed && place !== null && sentFull(sent, place);
+  const full = usePhone((s) => !typed && place !== null && sentFull(s, place));
   // Words said in the conversation wait for the link on this phone (`later.ts`); files, and a reply about a View or to the terminal, do not.
   const keeps = !typed && !about;
   const blocked = ended || (offline && (!keeps || files.length > 0)) || (typed ? pending !== null : full);

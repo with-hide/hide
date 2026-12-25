@@ -34,7 +34,7 @@ import { BoxFoot, OverBox } from "./TalkRoom";
 import { BotPicks } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskLimit, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
-import { sentFull } from "./sentWords";
+import { sentFull } from "./later";
 import { outOfReach, setBotDraft, usePhone } from "./store";
 import { retryFile, useBoxFiles } from "./uploads";
 
@@ -52,6 +52,10 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
       return t("mobile.bots.refusal.unansweredFull");
     case "busy":
       return t("mobile.bots.refusal.busy");
+    case "files_gone":
+      return t("mobile.input.filesGone");
+    case "not_kept":
+      return t("mobile.input.notKept");
     case "stop_unsent":
       return t("mobile.input.stopUnsent");
     case "attachment_lost":
@@ -181,7 +185,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const quote = draft?.quote ?? null;
   const sending = usePhone((s) => s.botSending?.box === key);
   // A message waits for the one before it by itself; what is drawn nowhere meanwhile (`sendBot`) waits in the box.
-  const full = usePhone((s) => box.kind !== "post" && sentFull(s.sent, key));
+  const full = usePhone((s) => box.kind !== "post" && sentFull(s, key));
   const posting = usePhone((s) => box.kind === "post" && s.botSending !== null);
   const busy = full || posting;
   const refused = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));

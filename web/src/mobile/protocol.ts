@@ -650,6 +650,8 @@ export type ServerFrame =
       updates?: PhoneThreadUpdate[];
       /** On an append, the first id of the updates the computer read again otherwise: those from it on are replaced by `updates`. */
       drop_from?: number | null;
+      /** With the newest words, where they end: a name for what the agent last said (`Detail.said`), null where the computer cannot tell; absent on an older page and from a computer before it. */
+      stand?: string | null;
       /**
        * The Hide parts of those updates' calls, by tool call id, and where the sessions they name run, as the desktop's thread page carries them.
        * An older Mac may leave out a letter's `letter_kind` and `reply_to` and a view's `view_id`, which this build always writes.
@@ -666,7 +668,7 @@ export type ServerFrame =
       running?: Running | null;
     }
   /** What the agent asks on its own screen, sent while its detail is open by a computer that answers; null once it asks nothing. */
-  | { type: "ask"; device_id: string; pane_id: string; ask: PhoneAsk | null }
+  | { type: "ask"; device_id: string; pane_id: string; ask: PhoneAsk | null; /** What the agent asks now, in the computer's own words for it, "" for nothing (`Detail.asks`); absent from a computer before it. */ asks?: string }
   /** The agent's open Views, newest first; sent again only when they change. `omitted` counts the ones past hided's cap. */
   | { type: "looks"; device_id: string; pane_id: string; views: LookRow[]; omitted: number }
   /** A Hide Bot thread's 볼 것, answering `thread_looks` (mission-135); `refused` when hided reads none for it (Hide Bot off, a thread it does not hold). */
@@ -679,7 +681,7 @@ export type ServerFrame =
   | { type: "look_chunk"; request_id: string; seq: number; data: string }
   | { type: "look_end"; request_id: string; view_id: string }
   /** `queued`: the reply waits in the pane's line for the agent's rest (PRD desk-queue D-01), which the `queue` frame shows. */
-  | { type: "input_result"; request_id?: string; ok: boolean; reason: string | null; queued?: boolean }
+  | { type: "input_result"; request_id?: string; ok: boolean; reason: string | null; queued?: boolean; /** On `not_known`, whether the agent has said and asks what the question named. */ stands?: boolean }
   /** The open detail's waiting words, sent when they change; null once none wait (PRD desk-queue D-11). */
   | { type: "queue"; device_id: string; pane_id: string; queue: InputQueue | null }
   /** The words the open detail's terminal input holds, sent when they change; null once it holds none. A computer before the strip sends none. */
@@ -744,7 +746,7 @@ export type PhoneMessage =
   /** A reply's `stages` are the files uploaded for it (`uploads.ts`), typed as their paths before its words. */
   /** `interrupt`: ■, the keys the agent's definition stops its turn with, typed while it works (PRD desk-queue B33). */
   /** `leftover`: `그대로 보내기`, the words the strip shows, submitted with one Enter where the terminal's input still holds them. */
-  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { /** As `terminalKeys.ts` writes it. */ key: string } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true } | { leftover: string } | { /** Asks whether the input sent under this request was written, and types nothing: `ok`, `not_known`, or why nobody can say. To a computer whose hello says `inputs`. */ known: true }))
+  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { /** As `terminalKeys.ts` writes it. */ key: string } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true } | { leftover: string } | { /** Asks whether the input sent under this request was written, and types nothing: `ok`, `not_known`, or why nobody can say. `stand` and `asks` ask too whether the conversation still stands there (`Detail.said`, `Detail.asks`). To a computer whose hello says `inputs`. */ known: true; stand?: string; asks?: string }))
   /** ✕ or `보내기` on line `id` of the open detail's waiting words, or `▶ 이어 보내기`, `모두 지우기` and `되돌리기` on all of them; answered by a `queue_result`. */
   | { type: "queue"; request_id: string; device_id: string; pane_id: string; action: QueueAction; id?: number }
   /** A file attached to the reply being written, uploaded one phone message at a time; only to a computer whose hello says `attachments`. */
@@ -881,7 +883,7 @@ export type PhoneBot = {
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "ended_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "answering" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "limit" | "rev"> &
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "ended_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "answering" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "limit" | "rev" | "stand"> &
   /** When it last moved between its groups; absent from an older Mac. */
   Partial<Pick<DeskThreadRow, "moved_at_unix_ms">> &
   /** Its lead when not its room's bot, the bots taking part and their talk, as the desktop's row (PRD bot-to-bot-talk); absent while one bot takes part and from an older Mac. */
@@ -1331,7 +1333,12 @@ export function inputFailure(reason: string | null, lines = false): Notice {
     case "offline":
       return { key: "mobile.input.offline" };
     // ■ that never left this phone.
-    // As many messages wait as this phone keeps (`later.ts`).
+    // Of words that were to wait for the link (`later.ts`): their files went with the page, or this phone could not keep them.
+    case "files_gone":
+      return { key: "mobile.input.filesGone" };
+    case "not_kept":
+      return { key: "mobile.input.notKept" };
+    // As many messages wait as this phone keeps.
     case "kept_full":
       return { key: "mobile.kept.full" };
     case "stop_unsent":

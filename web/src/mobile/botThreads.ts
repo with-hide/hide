@@ -20,12 +20,12 @@ import type { DeskAgentId } from "../snapshot";
 import type { FoundItems, BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, PhoneThreadStopped, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { keepWords } from "./keptBoxes";
-import { settledPrefix, settleIfCurrent, settleThread } from "./keptTalk";
+import { settledPrefix, settleIfCurrent, settleThread, waits as waitsForAnswer } from "./keptTalk";
 import { newerRow } from "./botDesk";
 import { giveBack } from "./giveBack";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
-import { answered, keepForLater, nextToGo, resume, sendAsked, type Way } from "./later";
-import { botPlace, botShown, changed, isUnsure, newSentId, pressedAt, sentBox, sentFull, taken, threadStands, withSent, type SentMessage } from "./sentWords";
+import { answered, keepForLater, nextToGo, resume, sendAsked, sentFull, takeBack as takeBackAsked, type Way } from "./later";
+import { botPlace, botShown, changed, isUnsure, newSentId, pressedAt, sentBox, taken, withSent, type SentMessage } from "./sentWords";
 import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles, sendFiles, sentFilesTaken } from "./uploads";
 
 /** Sends a message; `tap`: the person pressed it just now, which the phone answers with a tap. */
@@ -307,7 +307,7 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
   // A computer whose bots keep a list of posts takes no other agent for one, and refuses a call that names it (contract B25).
   if (agent !== null && !state.bots?.bots.some((bot) => bot.conversation !== undefined)) return false;
   if (!says || box.kind === "answer" || box.kind === "post") return !state.botSending && press(box, place, place, text, { draft, agent, spoken });
-  if (sentFull(state.sent, place)) return false;
+  if (sentFull(state, place)) return false;
   // With no link the words wait on this phone (`later.ts`): not files, nor a change of agent, nor a turn of talk mode.
   if (!state.connected && (spoken || agent !== null || attached.ids.length > 0)) {
     patch({ botRefusal: { box: place, code: "offline" } });
@@ -344,35 +344,53 @@ function willWait(box: BotBox, said: readonly SentMessage[]): boolean {
   return row?.state === "working" || row?.state === "thinking" || Boolean(row?.blocked) || (page?.page?.queued.length ?? 0) > 0 || said.some((one) => one.place === boxKey(box) && one.state !== "asks" && !one.shown);
 }
 
+type Stood = SentMessage["stood"];
 /** The first message of a new thread, or of a conversation not begun: there is no question before it. */
-const NOT_BEGUN = "none";
-/** Where the conversation stands that words written in `box` now go to, as the screen draws it: another thread's whose question they answer, by its row. */
-function stood(box: BotBox, draft: BotDraft | undefined): string | null {
-  const answers = answeredThread(draft?.quote);
-  if (answers !== null) return threadStands(heldRow(usePhone.getState(), answers));
+const NOT_BEGUN: Stood = { said: "", asks: "" };
+/** Where the conversation stands that words written in `box` now go to, as the screen draws it; for an answer to another thread's question, that question. */
+function stood(box: BotBox, draft: BotDraft | undefined): Stood {
+  if (answeredThread(draft?.quote) !== null) return draft?.quote?.asks === undefined ? null : { said: "", asks: draft.quote.asks };
   if (box.kind === "start") return NOT_BEGUN;
   const { thread, page } = conversationOf(box);
-  return thread === undefined ? NOT_BEGUN : threadStands(page?.page?.row ?? null);
+  if (thread === undefined) return NOT_BEGUN;
+  const row = page?.page?.row;
+  // A copy draws no question that waited, so words written under one are said to none.
+  if (!page || !row?.stand || (page.copy && (row.state === "asking" || pageItems(page).some(waitsForAnswer)))) return null;
+  return { said: row.stand, asks: "" };
 }
 
-/** The threads read on this connection, by where they stood: what tells of one past the frame's rows. */
+/** The threads past the frame's rows as they were read on this connection, by where they stand: null for one the computer has no more. */
 const readStands = new Map<number, string | null>();
-/** The same now, as the computer has said on this connection. */
-function standsNow({ to }: SentMessage): string | null | undefined {
+/** Those asked for that. */
+const readsFor = new Set<number>();
+/** The conversation a kept message goes to, as the computer has said it on this connection: undefined until it has. */
+function standsNow({ to }: SentMessage): Stood | undefined {
   const { connected, bots, unheard } = usePhone.getState();
   if (to.kind !== "bot" || !connected || !bots || unheard.includes("bots")) return undefined;
-  const answers = answeredThread(to.draft?.quote);
-  if (to.box.kind === "start" && answers === null) return NOT_BEGUN;
-  const thread = answers ?? conversationOf(to.box).thread;
+  if (answeredThread(to.draft?.quote) !== null) {
+    const asks = to.draft?.quote?.asks;
+    return [...(bots.asks ?? []), ...(bots.resting ?? [])].some((one) => one.id === asks) ? { said: "", asks: asks! } : null;
+  }
+  if (to.box.kind === "start") return NOT_BEGUN;
+  const { thread } = conversationOf(to.box);
   if (thread === undefined) return NOT_BEGUN;
   const row = bots.bots.find((bot) => bot.conversation?.number === thread)?.conversation?.row ?? bots.rows.find((one) => one.number === thread);
-  return row ? threadStands(row) : readStands.get(thread);
+  const stand = row ? (row.stand ?? null) : readStands.get(thread);
+  return stand === undefined ? undefined : stand ? { said: stand, asks: "" } : null;
 }
 
 /** Words to a bot as `later.ts` asks about and sends them. */
-const botWay: Way = {
+export const botWay: Way = {
   kind: "bot",
-  stands: standsNow,
+  ready: (message) => {
+    const now = standsNow(message);
+    const { connected, bots, unheard } = usePhone.getState();
+    const { to } = message;
+    // Past the frame's rows, the thread itself tells, asked once.
+    if (now === undefined && connected && bots && !unheard.includes("bots") && to.kind === "bot" && to.box.kind === "reply" && !readsFor.has(to.box.thread) && readThread(to.box.thread)) readsFor.add(to.box.thread);
+    return now !== undefined;
+  },
+  stands: (message) => { const now = standsNow(message); return !!now && now.said === message.stood?.said && now.asks === message.stood.asks; },
   // The core keeps each message's key with it, through a restart too; one that changed the agent is a call of its own, and a computer that names no memory may be from before replies had keys.
   knows: ({ wrote, to }) => to.kind === "bot" && typeof wrote === "string" && usePhone.getState().inputs !== null && to.agent === null,
   ask: ({ id, requestId: key, text, to }) => {
@@ -395,10 +413,7 @@ export const resumeBotWords = (): void => resume(botWay);
 
 /** `보내기` and `되돌리기` on a message to a bot that asks (`later.ts`). */
 export const sendKeptToBot = (id: number): void => sendAsked(id, botWay);
-export function takeKeptFromBot(id: number): void {
-  const message = usePhone.getState().sent.find((one) => one.id === id);
-  if (message) wordsBack(message.place, null, (one) => one.id === id);
-}
+export const takeKeptFromBot = (id: number): void => takeBackAsked(id, botWay);
 
 /** Sends the oldest message that waits to a bot, once no other send of this phone is on its way. `pressed` is the one pressed just now. */
 function sendNextToBot(pressed: number | null = null): void {
@@ -794,8 +809,11 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       if (held) putPage(held.slot, pending.before !== null ? olderPage(held.page, frame) : newestPage(pending.anew && frame.ok && held.page.page ? { ...held.page, page: { ...held.page.page, newer: false } } : held.page, frame));
       if (pending.before === null && frame.ok) {
         settleThread(pending.thread);
-        readStands.set(pending.thread, threadStands((frame.value as PhoneThreadPage).row));
-      } else if (frame.code === "thread_not_found") readStands.set(pending.thread, null);
+        readStands.set(pending.thread, (frame.value as PhoneThreadPage).row.stand ?? "");
+      } else if (frame.code === "thread_not_found") {
+        readStands.set(pending.thread, null);
+        patch({ sent: usePhone.getState().sent.map((one) => (one.to.kind === "bot" && one.to.box.kind === "reply" && one.to.box.thread === pending.thread && one.state !== "taken" ? { ...one, gone: true as const } : one)) });
+      }
       resumeBotWords();
       if (pending.before === null && pending.refresh && (state.threadOpen === pending.thread || held?.slot === "botTalk")) readThread(pending.thread);
       return;
@@ -974,6 +992,7 @@ export function refuseWaitingBotCalls(): void {
   const card = [...waiting.values()].find((one) => one.kind === "approval");
   waiting.clear();
   readStands.clear();
+  readsFor.clear();
   const { sent, botSending } = usePhone.getState();
   keepForLater("bot");
   // A message waits for the link where it stands, and one the page shows was taken.

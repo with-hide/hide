@@ -49,9 +49,9 @@ function toBot(box: string, back: readonly SentMessage[], code: string | null): 
   return box;
 }
 
-/** Whether the reason words came back still stands with what their box holds: files that went up again once the computer lost them are in, and a box emptied of them has nothing to say it of. */
+/** Whether the reason words came back still stands with what their box holds: files that went up again once the computer lost them are in, ones that were gone are there again, and a box emptied of them has nothing to say it of. */
 export const standsWithBox = (code: string, text: string, files: readonly { state: ComposerFile["state"] }[]): boolean =>
-  code === "attachment_lost" ? files.some((file) => file.state !== "ready") : text !== "" || files.length > 0;
+  code === "files_gone" ? files.length === 0 : code === "not_kept" ? text !== "" : code === "attachment_lost" ? files.some((file) => file.state !== "ready") : text !== "" || files.length > 0;
 
 /** The `×` of a file in a box: with the last of what came back, why it did goes too. */
 export function takeOff(id: string): void {
