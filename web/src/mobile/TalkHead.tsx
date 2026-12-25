@@ -77,7 +77,7 @@ export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, 
   const label = [sheet?.title, state?.word, unseen > 0 ? t("mobile.about.unseen", { count: unseen }) : null].filter(Boolean).join(", ");
   return (
     <>
-      <PageHead back={back} lead={lead} title={title} line={line} action={action} press={sheet ? { label, open, onPress: () => setOpen(true) } : undefined}>{children}</PageHead>
+      <PageHead roomy back={back} lead={lead} title={title} line={line} action={action} press={sheet ? { label, open, onPress: () => setOpen(true) } : undefined}>{children}</PageHead>
       {sheet ? (
         <Sheet open={open} onOpenChange={setOpen}>
           {/* The find's field, which a row opens, keeps the keyboard as the sheet goes. */}

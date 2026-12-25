@@ -130,7 +130,7 @@ export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversat
   const box = useMemo(() => ({ kind: "start" as const, bot: bot.id, start }), [bot.id, start]);
   return (
     <main className="flex h-full flex-col" data-phone-bot-start={item}>
-      <PageHead back={{ label: t("common.back"), onClick: goBack, tag: "start" }} title={t("desk.talk.new")} />
+      <PageHead roomy back={{ label: t("common.back"), onClick: goBack, tag: "start" }} title={t("desk.talk.new")} />
       <BotTalk
         bot={bot} thread={null} row={null} page={null} box={box} scrollKey={`phone:start:${bot.id}:${item}`}
         empty={<StartQuote bot={bot} start={start} />}

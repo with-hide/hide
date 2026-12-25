@@ -96,6 +96,8 @@ type SmallHead = HeadBase & {
   titleEnd?: ReactNode;
   /** The title and the line under it as one press, which opens what the head leaves out (`TalkHead`). */
   press?: { label: string; open: boolean; onPress: () => void };
+  /** As tall with its title alone as with the line under it, so a conversation stands still as the line comes. */
+  roomy?: boolean;
 };
 type LargeHead = HeadBase & {
   /** What the page asks at its top, which the bar's title says and goes up to while it is out of sight. */
@@ -113,14 +115,14 @@ type LargeHead = HeadBase & {
  */
 export function PageHead({ large, ...props }: (SmallHead & { large?: false }) | (LargeHead & { large: true })) {
   if (large) return <LargePageHead {...(props as LargeHead)} />;
-  const { back, lead, title, titleEnd, line, action, press, children, ...data } = props as SmallHead;
+  const { back, lead, title, titleEnd, line, action, press, roomy = false, children, ...data } = props as SmallHead;
   // The words lie over the press they are part of.
   const over = press ? "pointer-events-none relative" : undefined;
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
       <div className="flex min-w-0 items-center gap-xs pt-xs">
         <BackButton back={back} />
-        <div className="relative flex min-h-(--size-touch-target) min-w-0 flex-1 flex-col justify-center">
+        <div className={cn("relative flex min-w-0 flex-1 flex-col justify-center", roomy ? "min-h-[max(var(--size-touch-target),calc(1.5*(var(--text-title)+var(--text-body))))]" : "min-h-(--size-touch-target)")}>
           {press ? <RowOverlayButton aria-label={press.label} aria-haspopup="dialog" aria-expanded={press.open} hover={false} className="rounded-sm" data-phone-head-press="" onClick={press.onPress} /> : null}
           <div className={cn("flex min-w-0 items-center gap-sm", over)}>
             {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
