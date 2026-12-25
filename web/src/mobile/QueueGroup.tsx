@@ -5,23 +5,28 @@ import { Button } from "../components/ui/button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import type { InputQueue } from "../snapshot";
+import { SendingRing } from "../components/conversation/sending-ring";
 import { sendQueue } from "./connection";
+import type { SentMessage } from "./sentWords";
 
 /**
  * The open detail's waiting words over the reply bar (PRD desk-queue D-11, B32): what the desktop's group shows and does, at the
  * phone's touch size. A paused line's `보내기` waits while the agent works, which a line under the head says, since a phone has no
- * hover to carry the hint.
+ * hover to carry the hint. `sent` are the words this phone sent into it that the computer's line does not hold yet, last and with a
+ * ring where a line has its `✕`, since nothing can take them out before it does.
  */
-export function PhoneQueueGroup({ queue, working, disabled }: { queue: InputQueue; working: boolean; disabled: boolean }) {
+export function PhoneQueueGroup({ queue: held, sent, working, disabled }: { queue: InputQueue | null; sent: readonly SentMessage[]; working: boolean; disabled: boolean }) {
   const { t } = useInterfaceTranslation();
   const [folded, setFolded] = useState(false);
+  const queue = held ?? NO_QUEUE;
   const undo = useUndoShown(queue.cleared ?? null);
   const { lines } = queue;
-  if (lines.length === 0 && !undo) return null;
+  const count = lines.length + sent.length;
+  if (count === 0 && !undo) return null;
   const paused = queue.state === "paused";
   // A waiting line whose last typed words opened no turn lets the next go by ▶ too.
   const resumable = paused || queue.stalled === true;
-  const head = t(QUEUE_HEAD[queue.state], { count: lines.length });
+  const head = t(QUEUE_HEAD[queue.state], { count });
   return (
     <section aria-label={head} className={cn("mb-xs flex min-w-0 flex-col rounded-xl border border-border bg-secondary", disabled && "opacity-(--opacity-dimmed)")} data-phone-queue={queue.state}>
       {undo ? (
@@ -31,7 +36,7 @@ export function PhoneQueueGroup({ queue, working, disabled }: { queue: InputQueu
           {undo.refused ? <span className="text-warning" data-phone-queue-restore-refused={undo.refused}>· {t(QUEUE_REFUSED[undo.refused])}</span> : null}
         </p>
       ) : null}
-      {lines.length > 0 ? (
+      {count > 0 ? (
         <>
           <div className="flex min-w-0 items-center gap-xs pl-md pr-xs">
             <Button variant="text" className="h-(--size-touch-target) min-w-0 gap-xxs px-none text-body text-foreground" aria-expanded={!folded} onClick={() => setFolded(!folded)} data-phone-queue-fold={folded ? "folded" : "open"}>
@@ -44,7 +49,7 @@ export function PhoneQueueGroup({ queue, working, disabled }: { queue: InputQueu
           </div>
           {paused && working && !folded ? <p className="px-md text-caption text-muted-foreground" data-phone-queue-later="true">{t("desk.queue.sendLater")}</p> : null}
           {folded ? null : (
-            <ol className="flex max-h-(--size-desk-queue-list) min-w-0 flex-col overflow-y-auto pb-xs" data-phone-queue-lines={lines.length}>
+            <ol className="flex max-h-(--size-desk-queue-list) min-w-0 flex-col overflow-y-auto pb-xs" data-phone-queue-lines={count}>
               {lines.map((line, at) => (
                 <li key={line.id} className="flex min-w-0 items-center gap-xs pl-md pr-xs" data-phone-queue-line={line.id}>
                   <span className="flex min-w-0 flex-1 flex-col py-xxs">
@@ -61,6 +66,15 @@ export function PhoneQueueGroup({ queue, working, disabled }: { queue: InputQueu
                   )}
                 </li>
               ))}
+              {sent.map((one) => (
+                <li key={`sent:${one.id}`} className="flex min-w-0 items-center gap-xs pl-md pr-xs" data-phone-queue-sent={one.id}>
+                  <span className="flex min-w-0 flex-1 flex-col py-xxs">
+                    <span className="line-clamp-2 min-w-0 whitespace-pre-wrap break-words text-body text-foreground">{one.text}</span>
+                    {one.files.length > 0 ? <span className="truncate text-caption text-muted-foreground">{one.files.map((file) => file.name).join(" · ")}</span> : null}
+                  </span>
+                  <SendingRing on={one.state !== "taken"} className="flex size-(--size-touch-target) shrink-0 items-center justify-center" />
+                </li>
+              ))}
             </ol>
           )}
         </>
@@ -68,3 +82,5 @@ export function PhoneQueueGroup({ queue, working, disabled }: { queue: InputQueu
     </section>
   );
 }
+
+const NO_QUEUE: InputQueue = { state: "waiting", lines: [], max: 0, full: false };

@@ -26,6 +26,7 @@ import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
 import { scrollToTop } from "./keptTop";
+import { queueShown, sessionShown, type SentMessage } from "./sentWords";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -242,7 +243,8 @@ export type StartSheet = {
 
 export const CLOSED_SHEET: StartSheet = { open: false, text: "", choice: NO_CHOICE, pending: null, error: null };
 
-export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" | "leftover" };
+/** `text` is a reply typed over the terminal; `message` one that stands in its conversation meanwhile (`sentWords.ts`). */
+export type PendingInput = { requestId: string; kind: "text" | "message" | "key" | "choice" | "interrupt" | "leftover" };
 
 /** The most keys that wait behind one on its way: past it the keys are drawn off until one is taken. */
 export const MAX_WAITING_KEYS = 8;
@@ -487,8 +489,8 @@ export type PhoneState = {
   botDrafts: Record<string, BotDraft>;
   /** The answers sent from a bot's conversation to another thread's question, each shown there until the conversation goes on (`answeredHere.ts`). */
   answeredHere: readonly AnsweredHere[];
-  /** The box whose words are on their way, and why the last send from a box was not taken. */
-  botSending: { requestId: string; box: string } | null;
+  /** The box whose words are on their way, with the message they are (`sent`), and why the last send from a box was not taken. */
+  botSending: { requestId: string; box: string; sent?: number } | null;
   botRefusal: { box: string; code: string } | null;
   /** The thread whose ■ this phone pressed and hided has not answered; its button is drawn taken. */
   botStopping: number | null;
@@ -516,6 +518,8 @@ export type PhoneState = {
   pendingInput: PendingInput | null;
   /** The reply being written to each agent (`keyTag`), kept under another screen and after its detail closes until it is sent. */
   replyDrafts: Record<string, ReplyDraft>;
+  /** The words sent from here that the computer does not show yet, in the order pressed (`sentWords.ts`). */
+  sent: readonly SentMessage[];
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
   waitingKeys: readonly string[];
   /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
@@ -637,6 +641,7 @@ const initial: PhoneState = {
   pendingOpen: null,
   pendingInput: null,
   replyDrafts: {},
+  sent: [],
   ...NOTHING_WAITS,
   inputError: null,
   answers: {},
@@ -746,7 +751,7 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     case "queue":
       // Only the open detail's: a frame for one that closed since is not this one's.
-      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, queue: frame.queue } });
+      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, queue: frame.queue }, sent: queueShown(state.sent, state.detail.key, frame.queue) });
       return;
     case "leftover":
       // The strip says what the line said until it came.
@@ -867,7 +872,9 @@ export function applyFrame(frame: ServerFrame): void {
       const conversation = frame.state !== "ok" ? "none" : (joined?.conversation ?? mergeConversation(current, renumbered(frame, shift)));
       const running = frame.state !== "ok" ? null : frame.running === undefined ? detail.running : frame.running;
       const find = detail.find && conversation !== "none" && (frame.mode === "reset" || !frame.mode) ? reread(detail.find, conversation, frame.found) : detail.find;
-      patch({ detail: { ...detail, conversation, shift, running, find } });
+      // In the one change: the words a record brings take the place of the ones this phone drew.
+      const sent = conversation === "none" ? state.sent : sessionShown(state.sent, detail.key, conversation, { anew: anew && joined === null, dropFrom: typeof frame.drop_from === "number" ? frame.drop_from + shift : null });
+      patch({ detail: { ...detail, conversation, shift, running, find }, sent });
       return;
     }
     case "found": {

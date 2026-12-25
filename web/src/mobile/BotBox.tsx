@@ -33,6 +33,7 @@ import { BoxFoot, OverBox } from "./TalkRoom";
 import { BotPicks } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskLimit, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
+import { sentFull } from "./sentWords";
 import { outOfReach, setBotDraft, usePhone } from "./store";
 import { removeFile, retryFile, useBoxFiles } from "./uploads";
 
@@ -52,8 +53,6 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
       return t("mobile.bots.refusal.busy");
     case "stop_unsent":
       return t("mobile.input.stopUnsent");
-    case "files_changed":
-      return t("mobile.bots.refusal.filesChanged");
     case "attachment_lost":
       return t("mobile.input.attachmentLost");
     case "gone":
@@ -177,7 +176,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const text = draft?.text ?? "";
   const quote = draft?.quote ?? null;
   const sending = usePhone((s) => s.botSending?.box === key);
-  const busy = usePhone((s) => s.botSending !== null);
+  // A message waits for the one before it by itself; what is drawn nowhere meanwhile (`sendBot`) waits in the box.
+  const busy = usePhone((s) => (box.kind === "post" ? s.botSending !== null : sentFull(s.sent, key)));
   const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
   const away = usePhone(outOfReach);
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.

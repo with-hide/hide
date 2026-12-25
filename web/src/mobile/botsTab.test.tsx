@@ -544,6 +544,7 @@ it.each([
     await type("[data-phone-reply]", "yes, push");
     await submit("[data-phone-reply]");
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes, push" });
+    await serve({ type: "input_result", request_id: String(FakeSocket.instances.at(-1)!.sent.at(-1)!.request_id), ok: true, reason: null });
 
     // The thread page carries the same address even when no list row ever arrived.
     await act(async () => { connection.closeDetail(); store.openThread("deploy", 12); });
@@ -574,6 +575,7 @@ it("keeps a noticed mission session answerable after a later frame omits it, inc
     await type("[data-phone-reply]", "yes after omission");
     await submit("[data-phone-reply]");
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes after omission" });
+    await serve({ type: "input_result", request_id: String(FakeSocket.instances.at(-1)!.sent.at(-1)!.request_id), ok: true, reason: null });
     // Cross-page back records the detail even though the later frame has no row to recover its kind from.
     await serve({ type: "missions", items: [MADE_MISSION], failed: false });
     await act(async () => { store.openMission("m7"); connection.closeDetail(); });
@@ -583,6 +585,7 @@ it("keeps a noticed mission session answerable after a later frame omits it, inc
     await type("[data-phone-reply]", "yes after back");
     await submit("[data-phone-reply]");
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes after back" });
+    await serve({ type: "input_result", request_id: String(FakeSocket.instances.at(-1)!.sent.at(-1)!.request_id), ok: true, reason: null });
     await act(async () => { connection.closeDetail(); connection.openNoticed(key); });
     await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
     expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
@@ -2796,4 +2799,46 @@ it("makes the list of its automations' questions for a computer that sends none"
   } finally {
     await unmount();
   }
+});
+
+// Mission-186: words said to a bot stand in its conversation from the press until the page shows them, as an agent's do.
+const mineOf = (all: (selector: string) => HTMLElement[]) => all('[data-desk-item="user"]').map((one) => [one.querySelector("[data-desk-user-words]")?.textContent, one.querySelector<HTMLElement>("[data-sending]")?.dataset.sending ?? null, one.hasAttribute("data-desk-thread-queued")]);
+
+it("draws a message to a bot with its ring at the press, in its waiting line while the bot answers, and the page takes its place", async () => {
+  const phone = await connect();
+  const { all, q, type, submit, serve, answer, unmount } = phone;
+  try {
+    await openTalk(phone);
+    await type("[data-phone-bot-input]", "Look at the signing");
+    await submit("[data-phone-bot-input]");
+    expect((q("[data-phone-bot-input]") as HTMLTextAreaElement).value).toBe("");
+    expect(mineOf(all)).toEqual([["Look at the signing", null, false], ["Look at the signing", "true", false]]);
+    // Written while the first is on its way: the bot will be answering that one, so it waits.
+    await type("[data-phone-bot-input]", "And tag it");
+    await submit("[data-phone-bot-input]");
+    expect(mineOf(all).slice(1)).toEqual([["Look at the signing", "true", false], ["And tag it", "true", true]]);
+    await answer({ ok: true, value: { thread: TALK } });
+    await answer({ ok: true, value: { thread: TALK } });
+    expect(mineOf(all).slice(1)).toEqual([["Look at the signing", "false", false], ["And tag it", "false", true]]);
+    await serve(talking({ talk: { rev: 2, state: "thinking" }, bot: { conversation: { number: TALK, rev: 2, row: talkRow({ rev: 2, state: "thinking" }) } } }));
+    await answer({ ok: true, value: talkPage({ row: talkRow({ rev: 2, state: "thinking" }), items: [...TALK_ITEMS, said(6, "Look at the signing")], queued: [{ id: 7, text: "And tag it" }] }) });
+    expect(mineOf(all).slice(1)).toEqual([["Look at the signing", null, false], ["And tag it", null, true]]);
+  } finally { await unmount(); }
+});
+
+it("draws the first words said to a bot where its first tasks stood, and brings them back where it did not take them", async () => {
+  const phone = await connect();
+  const { all, q, click, type, submit, serve, answer, unmount } = phone;
+  try {
+    await serve(talking({ bot: { conversation: null }, rows: [] }));
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=deploy] button");
+    expect(q("[data-desk-empty]")).not.toBeNull();
+    await type("[data-phone-bot-input]", "Hello");
+    await submit("[data-phone-bot-input]");
+    expect([q("[data-desk-empty]"), mineOf(all)]).toEqual([null, [["Hello", "true", false]]]);
+    await answer({ ok: false, code: "busy" });
+    expect([q("[data-desk-empty]") !== null, mineOf(all), (q("[data-phone-bot-input]") as HTMLTextAreaElement).value]).toEqual([true, [], "Hello"]);
+    expect(q("[data-phone-bot-refusal]")?.dataset.phoneBotRefusal).toBe("busy");
+  } finally { await unmount(); }
 });

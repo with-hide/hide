@@ -8,7 +8,7 @@ import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { readList } from "./keptStore";
 import type { PhoneMessage } from "./protocol";
 import { openBot, openBotThreads, openThread, patch, popBack, setBotDraft, usePhone } from "./store";
-import { addFile, BATCH_BYTES, bindUploads, FILE_BYTES, onAttachAck, removeFile, REPLY_BAR, reserveFile, resetUploads } from "./uploads";
+import { addFile, BATCH_BYTES, bindUploads, FILE_BYTES, onAttachAck, REPLY_BAR, reserveFile, resetUploads } from "./uploads";
 
 const START = { kind: "start" as const, bot: "deploy", start: { conversation: 90, item: 5 } };
 const TALK: BotBox = { kind: "talk", bot: "deploy" };
@@ -32,7 +32,7 @@ beforeEach(() => {
   resetUploads();
   refuseWaitingBotCalls();
   // Another computer each time: a press left unanswered is kept by its computer.
-  patch({ connected: true, room: `computer-${(computer += 1)}`, files: [], fileNotices: {}, botDrafts: {}, botRefusal: null, botStopping: null, botOpen: "deploy", startOpen: 5, threadOpen: null, backTrail: [] });
+  patch({ connected: true, room: `computer-${(computer += 1)}`, files: [], fileNotices: {}, botDrafts: {}, botRefusal: null, sent: [], botStopping: null, botOpen: "deploy", startOpen: 5, threadOpen: null, backTrail: [] });
   bindBotThreads((message) => { calls.push(message as unknown as Sent); return true; }, () => `key-${(next += 1)}`);
   bindUploads((message) => { if (message.type === "attach_begin") uploads.push(message); return true; });
 });
@@ -104,23 +104,36 @@ it("sends only what the press held once the first is known not to have come, and
   expect([filesOf("thread:42"), draftOf("thread:42")?.text]).toEqual([["next.txt"], "And the title"]);
 });
 
-it("sends no part of a press whose file left the box while it asked, even for another of the same name", () => {
-  setBotDraft(start, { text: "Draft the notes" });
-  press(START);
-  refuseWaitingBotCalls();
-  setBotDraft(start, { text: "Draft the notes, short" });
-  pick(start, "pressed.txt");
-  press(START);
-  removeFile(usePhone.getState().files[0]!.id);
-  pick(start, "pressed.txt");
-  const asked = calls.length;
-  answer({ ok: false, code: "message_size" });
-  expect(calls).toHaveLength(asked);
-  expect(usePhone.getState()).toMatchObject({ botSending: null, botRefusal: { box: start, code: "files_changed" } });
-  expect([draftOf(start)?.text, filesOf(start)]).toEqual(["Draft the notes, short", ["pressed.txt"]]);
-  // The next press is a whole one, with what the box holds now.
-  press(START);
-  expect(last()).toMatchObject({ text: "Draft the notes, short", stages: [uploads[1]!.stage] });
+it("gives back a message not taken, its files with it, before what was written since, with those that waited behind it", () => {
+  const talk = boxKey(TALK);
+  setBotDraft(talk, { text: "첫째" });
+  pick(talk, "first.txt");
+  press(TALK);
+  expect([draftOf(talk), filesOf(talk)]).toEqual([undefined, []]);
+  setBotDraft(talk, { text: "둘째" });
+  press(TALK);
+  setBotDraft(talk, { text: "쓰던 말" });
+  pick(talk, "next.txt");
+  expect(calls).toHaveLength(1);
+  answer({ ok: false, code: "busy" });
+  expect(calls).toHaveLength(1);
+  expect([draftOf(talk)?.text, filesOf(talk), usePhone.getState().sent]).toEqual(["첫째\n둘째\n쓰던 말", ["first.txt", "next.txt"], []]);
+  expect(usePhone.getState().botRefusal).toEqual({ box: talk, code: "busy" });
+});
+
+it("sends what was pressed meanwhile once the one before was taken, in the order pressed, over every box", () => {
+  setBotDraft(boxKey(TALK), { text: "첫째" });
+  press(TALK);
+  const thread: BotBox = { kind: "reply", thread: 14 };
+  setBotDraft(boxKey(thread), { text: "둘째" });
+  press(thread);
+  setBotDraft(boxKey(TALK), { text: "셋째" });
+  press(TALK);
+  for (const text of ["첫째", "둘째", "셋째"]) {
+    expect(last().text).toBe(text);
+    answer({ ok: true, value: { thread: 90 } });
+  }
+  expect(calls).toHaveLength(3);
 });
 
 it("takes what was written and picked while a new thread was sent to its reply box", () => {
