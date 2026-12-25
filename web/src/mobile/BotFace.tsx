@@ -7,8 +7,8 @@ import { BotFace as DeskBotFace, type BotFaceSize, type DeskBotFaceOf } from "..
 import { ThreadBotFace as DeskThreadBotFace } from "../components/desk/thread-face";
 import type { BotFaceOf } from "./gather";
 
-/** `tile` the 에이전트 tab's tile, `head` a room's head, `line` inside a line of words, `mark` beside a row's status mark, as the desktop's 내 차례 row, and `bar` in a reply line. */
-const SIZE = { tile: "phone", head: "tile", line: "row", mark: "mark", bar: "bar" } satisfies Record<string, BotFaceSize>;
+/** `tile` the 에이전트 tab's tile, `line` inside a line of words, `mark` beside a row's status mark, as the desktop's 내 차례 row, and `bar` in a reply line. */
+const SIZE = { tile: "phone", line: "row", mark: "mark", bar: "bar" } satisfies Record<string, BotFaceSize>;
 
 type PhoneFace = Pick<BotFaceOf, "default" | "name" | "look">;
 const drawn = (bot: PhoneFace): DeskBotFaceOf => ({ default: bot.default, name: bot.name, look: bot.look, photo: null });

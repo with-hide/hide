@@ -163,7 +163,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ over = null, ask
   return (
     <div className={tucked ? "shrink-0 -mb-md" : "mb-xs flex min-h-0 flex-col"}>
       <div
-        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : cn("min-h-0 overflow-y-auto overscroll-contain rounded-lg", TOUCH_PRESS_ROWS))}
+        className={cn("flex min-w-0 flex-col overflow-hidden border bg-code-block text-body", over === null ? "border-hairline" : "border-hairline has-[[data-desk-checks-head]]:border-warning/50 has-[[data-tray-folded-ask]]:border-warning/50", tucked ? "rounded-t-lg border-b-0 pb-md" : cn("min-h-0 overflow-y-auto overscroll-contain rounded-lg", TOUCH_PRESS_ROWS))}
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? String(listOpen) : undefined}
         data-tray-folded={folded ? "true" : undefined}

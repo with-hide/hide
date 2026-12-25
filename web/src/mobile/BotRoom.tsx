@@ -96,7 +96,7 @@ function RoomHead({ bot, row = null, onFind = null }: { bot: PhoneBot; /** Its c
   return (
     <TalkHead
       back={{ label: t("common.back"), onClick: goBack, tag: "bots" }}
-      lead={<BotFace bot={bot} size="head" />}
+      lead={<BotFace bot={bot} size="line" />}
       title={bot.name}
       state={rowHeadState(t, row)}
       action={<NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />}
