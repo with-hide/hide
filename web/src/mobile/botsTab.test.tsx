@@ -2703,6 +2703,8 @@ it("folds what waits to its first question and `답하기` while the bot's box h
     await click('[data-desk-check-act="write"]');
     expect([q("footer")!.textContent, says()]).toEqual([expect.stringContaining("Make a new signing key?"), expect.not.stringContaining("signing key")]);
     await act(async () => field.blur());
+    // Left, the box is not given the keyboard again on the next frame.
+    await act(async () => { await new Promise((next) => requestAnimationFrame(next)); });
     expect(q("[data-tray-unfold]")).toBeNull();
   } finally {
     stop();

@@ -1058,8 +1058,8 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     const at = new URL(phone.url());
     await phone.goto("about:blank");
     await phone.goto(`${at.origin}/?host=${at.searchParams.get("host")}&open=${encodeURIComponent(tag)}`);
-    await expect(views).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and is told the unlisted pane's Views
-    await views.tap();
+    await expect(phone.locator("[data-phone-head-press]")).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and is told the unlisted pane's Views
+    await openLooks(phone);
     await phone.locator("[data-phone-look]").first().tap();
     await expect(phone.frameLocator("[data-phone-look-html]").locator("#heading")).toHaveText("Usage metrics", { timeout: 20_000 }); // wait-ok: the read after the page load
     await expect(phone.locator("[data-phone-look-retry]")).toHaveCount(0);
