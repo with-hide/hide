@@ -1,6 +1,6 @@
 // A session's conversation and a bot's as one chat app on the built phone page, against a fake computer behind the relay
-// (docs/ui-behavior/phone-app.md, The phone app; mission-184): the head in two lines with its switch, my words at the right in both,
-// the way back to the end, `확인할 것` on one line until it is pressed, and nothing that moves when the box is pressed or a message
+// (docs/ui-behavior/phone-app.md, The phone app; mission-184): the head in two lines with the rest under its title, my words at the right in both,
+// the way back to the end, `확인할 것` on one line until it is pressed, the cards that fold under the keyboard, and nothing that moves when a message
 // comes while older ones are read.
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -52,7 +52,7 @@ test("a session's head is two lines with the way to its terminal at its right an
   await pairRelay(page, relay);
   await enter(page, '[data-phone-agent$="|pane-one"]');
   const head = page.locator("[data-phone-detail] header");
-  const [title, line, back, terminal] = [head.locator("[data-phone-head-title]"), head.locator("[data-phone-head-line]"), head.locator("[data-phone-back]"), head.locator('[data-phone-view="terminal"]')];
+  const [title, line, terminal] = [head.locator("[data-phone-head-title]"), head.locator("[data-phone-head-line]"), head.locator('[data-phone-view="terminal"]')];
   await expect(line).toContainText("내 차례");
   expect((await box(terminal)).x).toBeGreaterThan((await box(title)).x + (await box(title)).width);
   // Two lines and their room, whatever the agent belongs to.
