@@ -375,13 +375,13 @@ const botWay: Way = {
   stands: standsNow,
   // The core keeps each message's key with it, through a restart too; one that changed the agent is a call of its own, and a computer that names no memory may be from before replies had keys.
   knows: ({ wrote, to }) => to.kind === "bot" && typeof wrote === "string" && usePhone.getState().inputs !== null && to.agent === null,
-  ask: ({ id, requestId: key, to }) => {
+  ask: ({ id, requestId: key, text, to }) => {
     if (to.kind !== "bot") return false;
     const { box, draft } = to;
     const answers = answeredThread(draft?.quote);
     // One that called other bots began a thread, which its key names.
     const from: BotBox = answers === null ? box : { kind: "reply", thread: answers };
-    return call(requestId(), knownCall(from.kind === "talk" && draft?.bots?.length ? { kind: "post", bot: from.bot } : from, key), { kind: "has", id, box });
+    return call(requestId(), knownCall(from.kind === "talk" && pickedBots(draft?.bots, text).length > 0 ? { kind: "post", bot: from.bot } : from, key), { kind: "has", id, box });
   },
   line: (message) => {
     const { sent } = usePhone.getState();
