@@ -3503,7 +3503,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         let talk = json!({"source": "conversation", "intent": "talk"});
-        let post = json!({"bot": "hide", "intent": "post"});
+        let post = json!({"bot": "hide", "start": "new", "intent": "post"});
         let reply = json!({"thread": 1, "intent": "reply"});
         for text in ["", "네"] {
             for send in [&talk, &post, &reply] {
@@ -3513,17 +3513,23 @@ pub(super) mod tests {
             assert!(rows(&runtime).is_empty(), "a question makes no thread");
         }
         assert_eq!(ask(&mut runtime, talk.clone(), "네"), Err("not_known".into()));
-        for (send, text) in [(&talk, "첫 말"), (&post, "새 글"), (&reply, "답글")] {
+        let sends = [(&talk, "첫 말"), (&post, "새 글"), (&reply, "답글")];
+        let threads = sends.map(|(send, text)| {
             let mut sent = send.clone();
             sent["text"] = json!(text);
-            call(&mut runtime, json!({ "send": sent })).unwrap();
-        }
+            call(&mut runtime, json!({ "send": sent })).unwrap()["thread"].clone()
+        });
         let held = |runtime: &mut Runtime| {
-            [1, 2].map(|thread| call(runtime, json!({"read": {"thread": thread}})).unwrap())
+            threads
+                .each_ref()
+                .map(|thread| call(runtime, json!({"read": {"thread": thread}})).unwrap())
         };
         let before = held(&mut runtime);
-        for (send, thread) in [(&talk, 1), (&post, 2), (&reply, 1)] {
-            assert_eq!(ask(&mut runtime, send.clone(), "네"), Ok(json!(thread)));
+        for ((send, _), thread) in sends.iter().zip(&threads) {
+            assert_eq!(
+                ask(&mut runtime, (*send).clone(), "네"),
+                Ok(thread.clone())
+            );
         }
         let other = json!({"thread": 1, "intent": "other"});
         assert_eq!(ask(&mut runtime, other, "네"), Err("not_known".into()));
