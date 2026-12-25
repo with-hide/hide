@@ -123,38 +123,20 @@ function useBandUnreachable(band: PaneBand | null): string | null {
   return useUnreachable(band?.raised ? { device: band.raised.open_device_id ?? null } : band?.action ? { pane: band.action.pane_id } : null);
 }
 
-/**
- * The head's columns before its title, held empty, so the words under it start where the title does: the grip's place,
- * the status mark and the logo (`PaneView`, `PaneHeadBar`). `children`, the row's own chips, stand in that room and
- * push the words only when they need more. A head below the tight breakpoint has no room to line up in.
- */
-function TitleColumn({ grip, children }: { grip: boolean; children?: ReactNode }) {
-  return (
-    <span className="grid shrink-0 items-center justify-items-start">
-      <span aria-hidden="true" className="invisible col-start-1 row-start-1 flex gap-sm pane-head-tight:hidden">
-        {grip ? <span className="-mx-xxs w-(--size-icon-sm)" /> : null}
-        <span className="w-(--size-agent-mark)" />
-        <span className="w-(--size-agent-badge-compact)" />
-      </span>
-      {children ? <span className="col-start-1 row-start-1 -mr-xs flex items-center gap-xs">{children}</span> : null}
-    </span>
-  );
-}
-
-/** Where the row stands: on the head's own ground, so the two read as one, lined up under the head's title. */
-export type AskRowPlace = { ground: "bg-card" | "bg-background"; grip: boolean };
+/** The head's own ground, which the row stands on so the two read as one. */
+export type AskRowGround = "bg-card" | "bg-background";
 
 /**
  * A pane's second row while it asks the operator (docs/ui-behavior/agent-panes.md): `확인할 것 2`, the question and how
- * long it waits, on the head's own ground from under its title, so the title and what it asks read as one head. The
- * question colour is on its word alone, the question itself in the text colour, and it stays as bright until it is
- * answered or put away: Hide knows the pane was picked since, never that the question was read. The request it
- * answers stands in the sheet, or on a line of its own over it in the two-line mode. The whole row is the sheet's one
- * trigger; its own controls keep their press. `×` puts a kept question away, and with none left the row says it struck
- * through with `되돌리기` for as long as a notice stands. `onKept` tells the head the row still has that to say once
- * nothing is asked.
+ * long it waits, on the head's own ground from the row's left edge, where a turn's words start too, so the title and
+ * what it asks read as one head. The question colour is on its word alone, the question itself in the text colour, and
+ * it stays as bright until it is answered or put away: Hide knows the pane was picked since, never that the question
+ * was read. The request it answers stands in the sheet, or on a line of its own over it in the two-line mode. The
+ * whole row is the sheet's one trigger; its own controls keep their press. `×` puts a kept question away, and with none
+ * left the row says it struck through with `되돌리기` for as long as a notice stands. `onKept` tells the head the row
+ * still has that to say once nothing is asked.
  */
-export function PaneAskRow({ paneId, header, actions, chips, place, onKept }: { paneId: string; header: PaneHeader | undefined; actions: Actions; /** The way back to the thread and the children button. */ chips: { thread: ReactNode; tree: ReactNode }; place: AskRowPlace; onKept: (kept: boolean) => void }) {
+export function PaneAskRow({ paneId, header, actions, chips, ground, onKept }: { paneId: string; header: PaneHeader | undefined; actions: Actions; /** The way back to the thread and the children button. */ chips: { thread: ReactNode; tree: ReactNode }; ground: AskRowGround; onKept: (kept: boolean) => void }) {
   const { t } = useInterfaceTranslation();
   const asks = usePaneAsks(paneId, header?.band ?? null, actions);
   const { band, laid, hold } = asks;
@@ -188,27 +170,27 @@ export function PaneAskRow({ paneId, header, actions, chips, place, onKept }: { 
   const named = [asks.lead, asker && `${asker.name} (${asker.relation})`, text].filter(Boolean).join(": ");
   const more = chips.tree === null && band ? <MoreAsks paneId={paneId} count={band.more} actions={actions} /> : null;
   const request = twoLines && header?.request ? requestWords(t, header.request) : null;
-  const held = chips.thread || chips.tree ? <>{chips.thread}{chips.tree}</> : null;
+  const held = chips.thread || chips.tree ? <span className="-mr-xs flex shrink-0 items-center gap-xs">{chips.thread}{chips.tree}</span> : null;
   return (
-    <div className={cn("group/ask relative flex min-w-0 flex-col border-b border-hairline px-sm text-caption", place.ground)} data-pane-header-band={band?.kind ?? "answer"} data-pane-turn-row-mode={twoLines ? "two_lines" : "one_line"}>
+    <div className={cn("group/ask relative flex min-w-0 flex-col border-b border-hairline px-sm text-caption", ground)} data-pane-header-band={band?.kind ?? "answer"} data-pane-turn-row-mode={twoLines ? "two_lines" : "one_line"}>
       <PaneLayer
         layer={layer}
         cover
         anchorClassName="absolute inset-0"
-        className={cn("@container/pane", place.ground)}
+        className={ground}
         trigger={<RowOverlayButton aria-label={named} aria-expanded={layer.open} className="rounded-none" onMouseDown={(event) => event.preventDefault()} onClick={layer.trigger.onToggle} onFocus={layer.trigger.onFocus} onBlur={layer.trigger.onBlur} onKeyDown={layer.trigger.onKeyDown} data-pane-ask-open={paneId} />}
         data-pane-ask-sheet={paneId}
       >
-        <AskSheet paneId={paneId} header={header} asks={asks} actions={actions} grip={place.grip} onPutAway={putAway} onClose={layer.close} />
+        <AskSheet paneId={paneId} header={header} asks={asks} actions={actions} onPutAway={putAway} onClose={layer.close} />
       </PaneLayer>
       {request ? (
         <div className={ROW} data-pane-turn-part="request">
-          <TitleColumn grip={place.grip}>{held}</TitleColumn>
+          {held}
           <span className="min-w-0 truncate text-muted-foreground" data-pane-turn-request-text="true">{request}</span>
         </div>
       ) : null}
       <div className={ROW} data-pane-turn-part="answer">
-        <TitleColumn grip={place.grip}>{request ? null : held}</TitleColumn>
+        {request ? null : held}
         <span className={cn("shrink-0 font-medium whitespace-nowrap tabular-nums", gone ? "text-muted-foreground" : "text-open-ask")} data-pane-ask-lead="true">{asks.lead}</span>
         {asker ? <Hint label={`${asker.name} (${asker.relation})\n${asker.place}`}><span className="pointer-events-auto max-w-1/3 min-w-0 shrink truncate text-subtle-foreground" data-pane-band-who={band?.raised?.raised_pane_id}>{asker.name}</span></Hint> : null}
         <span className="group/turn flex min-w-0 flex-1 items-center gap-xs">
@@ -256,7 +238,7 @@ function MoreAsks({ paneId, count, actions }: { paneId: string; count: number; a
  * `되돌리기`, then the request they answer and the way to the session record, which holds the turns, the answer and the
  * letters. The answer is typed in the pane under it, so it holds no field and no choice of its own.
  */
-function AskSheet({ paneId, header, asks, actions, grip, onPutAway, onClose }: { paneId: string; header: PaneHeader | undefined; asks: PaneAsks; actions: Actions; /** The head's grip column, or null where the sheet stands under no title. */ grip: boolean | null; onPutAway: (ask: AskLine) => void; onClose: () => void }) {
+function AskSheet({ paneId, header, asks, actions, onPutAway, onClose }: { paneId: string; header: PaneHeader | undefined; asks: PaneAsks; actions: Actions; onPutAway: (ask: AskLine) => void; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const agent = usePaneRows().get(paneId);
   const session = agent ? sessionOfAgent(agent) : null;
@@ -264,36 +246,33 @@ function AskSheet({ paneId, header, asks, actions, grip, onPutAway, onClose }: {
   const request = header?.request ? requestWords(t, header.request) : null;
   const mine = agent?.request?.request?.sender.kind === "operator";
   return (
-    <div className="flex min-w-0 gap-sm px-sm text-caption break-keep" data-pane-ask-sheet-body="true">
-      {grip === null ? null : <TitleColumn grip={grip} />}
-      <div className="min-w-0 flex-1">
-        <div className="flex h-(--size-pane-header) items-center justify-between gap-sm">
-          <h3 className="font-medium text-open-ask tabular-nums">{asks.lead}</h3>
-          <Button variant="text" size="inline" className="text-caption" onMouseDown={(event) => event.preventDefault()} onClick={onClose} data-pane-ask-fold="true">{t("paneTurn.fold")}</Button>
-        </div>
-        <ul className="divide-y divide-hairline">
-          {band && !laid ? (
-            <SheetLine text={bandText(t, band)} asker={asker} end={<>
-              <AskEnd at={band.since_unix_ms} onAway={null} />
-              <OpenAsker paneId={paneId} band={band} actions={actions} />
-              {human ? <HumanTurnDone turn={human} actions={actions} variant="outline" /> : null}
-            </>} data-pane-ask-line="band" />
-          ) : null}
-          {hold.lines.map((ask) => {
-            const away = hold.isAway(ask.id);
-            return <SheetLine key={ask.id} text={ask.text} away={away} end={away ? <BringBack onBack={() => hold.bringBack(ask.id)} /> : <AskEnd at={ask.at_unix_ms} onAway={() => onPutAway(ask)} />} data-pane-ask-line={ask.id} />;
-          })}
-        </ul>
-        {request || session ? (
-          <div className="flex min-w-0 items-baseline gap-sm border-t border-hairline py-sm text-muted-foreground">
-            {request ? <>
-              <span className="shrink-0">{t(mine ? "paneTurn.mine" : "paneTurn.request")}</span>
-              <Hint label={request}><span className="min-w-0 truncate text-subtle-foreground" data-pane-ask-request="true">{request}</span></Hint>
-            </> : null}
-            {session ? <Button variant="text" size="inline" className="ml-auto shrink-0 text-caption" onClick={() => { onClose(); actions.openSessionRecord(session); }} data-pane-ask-record="true">{t("sessionWork.openRecord")}</Button> : null}
-          </div>
-        ) : null}
+    <div className="min-w-0 px-sm text-caption break-keep" data-pane-ask-sheet-body="true">
+      <div className="flex h-(--size-pane-header) items-center justify-between gap-sm">
+        <h3 className="font-medium text-open-ask tabular-nums">{asks.lead}</h3>
+        <Button variant="text" size="inline" className="text-caption" onMouseDown={(event) => event.preventDefault()} onClick={onClose} data-pane-ask-fold="true">{t("paneTurn.fold")}</Button>
       </div>
+      <ul className="divide-y divide-hairline">
+        {band && !laid ? (
+          <SheetLine text={bandText(t, band)} asker={asker} end={<>
+            <AskEnd at={band.since_unix_ms} onAway={null} />
+            <OpenAsker paneId={paneId} band={band} actions={actions} />
+            {human ? <HumanTurnDone turn={human} actions={actions} variant="outline" /> : null}
+          </>} data-pane-ask-line="band" />
+        ) : null}
+        {hold.lines.map((ask) => {
+          const away = hold.isAway(ask.id);
+          return <SheetLine key={ask.id} text={ask.text} away={away} end={away ? <BringBack onBack={() => hold.bringBack(ask.id)} /> : <AskEnd at={ask.at_unix_ms} onAway={() => onPutAway(ask)} />} data-pane-ask-line={ask.id} />;
+        })}
+      </ul>
+      {request || session ? (
+        <div className="flex min-w-0 items-baseline gap-sm border-t border-hairline py-sm text-muted-foreground">
+          {request ? <>
+            <span className="shrink-0">{t(mine ? "paneTurn.mine" : "paneTurn.request")}</span>
+            <Hint label={request}><span className="min-w-0 truncate text-subtle-foreground" data-pane-ask-request="true">{request}</span></Hint>
+          </> : null}
+          {session ? <Button variant="text" size="inline" className="ml-auto shrink-0 text-caption" onClick={() => { onClose(); actions.openSessionRecord(session); }} data-pane-ask-record="true">{t("sessionWork.openRecord")}</Button> : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -337,7 +316,7 @@ function HeadAsk({ paneId, header, actions, onKept }: { paneId: string; header: 
   const text = asks.band ? bandText(t, asks.band) : asks.open[0]?.text;
   return (
     <PaneLayer layer={layer} trigger={<AskMark paneId={paneId} state={layer.trigger} word={asks.lead} label={text ? `${asks.lead}: ${text}` : asks.lead} className="text-open-ask hover:text-open-ask" />} data-pane-ask-sheet={paneId}>
-      <AskSheet paneId={paneId} header={header} asks={asks} actions={actions} grip={null} onPutAway={asks.hold.putAway} onClose={layer.close} />
+      <AskSheet paneId={paneId} header={header} asks={asks} actions={actions} onPutAway={asks.hold.putAway} onClose={layer.close} />
     </PaneLayer>
   );
 }

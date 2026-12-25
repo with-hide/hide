@@ -325,7 +325,7 @@ mod tests {
         }
         assert_eq!(
             ProviderId::CODEX.efforts(),
-            ["minimal", "low", "medium", "high", "xhigh"]
+            ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
         );
         assert_eq!(
             ProviderId::CLAUDE.efforts(),

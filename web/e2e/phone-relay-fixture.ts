@@ -185,6 +185,10 @@ export async function startPhoneRelay(port = 0) {
     spoken: null as { id: number; who: "you" | "agent"; text: string; truncated: boolean; at_ms: number }[] | null, checks: false,
     /** How many messages the agent's conversation holds, sent as a computer sends a thread: numbered anew from its newest page at each open, 30 to a page. */
     threadMessages: 0,
+    /** How long the link takes one way, in milliseconds, for every message in its order. */
+    linkMs: 0,
+    /** What the computer does with a reply to the agent, in place of taking it at once: its answer and what it shows of the words. */
+    onReply: null as ((reply: { request_id: string; text: string }, say: (frame: ServerFrame) => Promise<void>) => Promise<void>) | null,
     /** What the answer to opening a View waits on, so a spec sees the phone's own copy of it stand first. */
     lookHeld: null as Promise<void> | null };
   // What the phone uploaded, by stage: its name and bytes once it ended.
@@ -362,6 +366,7 @@ export async function startPhoneRelay(port = 0) {
       appliedInputs.push(String(data.text ?? data.key));
       // The device applied the input, but the acknowledgement never reaches the phone.
       if (state.dropInputReply) { state.offline = true; active.get(id)?.close(); return; }
+      if (state.onReply && typeof data.text === "string") { await state.onReply({ request_id: String(data.request_id), text: data.text }, (frame) => send(id, frame)); return; }
       await send(id, { type: "input_result", request_id: String(data.request_id), ok: true, reason: null });
     }
     else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", ...state.starts });
@@ -440,20 +445,21 @@ export const relayTest = base.extend<{ relay: Awaited<ReturnType<typeof startPho
     await page.routeWebSocket("wss://relay.withhide.dev/ws", (socket) => {
       let upstream: WebSocket | null = null;
       const pending: (string | Buffer)[] = [];
-      socket.onMessage((frame) => {
+      const cross = (pass: () => void) => { if (relay.state.linkMs > 0) setTimeout(pass, relay.state.linkMs); else pass(); };
+      socket.onMessage((frame) => cross(() => {
         if (!upstream) {
           const url = relay.relayEndpoints.get(JSON.parse(String(frame)).room);
           if (!url) { socket.close(); return; }
           const next = new WebSocket(url); upstream = next;
           next.on("open", () => { for (const item of pending.splice(0)) next.send(item); });
-          next.on("message", (bytes, binary) => socket.send(binary ? Buffer.from(bytes as Buffer) : bytes.toString()));
+          next.on("message", (bytes, binary) => cross(() => socket.send(binary ? Buffer.from(bytes as Buffer) : bytes.toString())));
           next.on("close", () => socket.close());
           next.on("error", () => socket.close());
         }
         if (upstream.readyState === WebSocket.OPEN) upstream.send(frame);
         else if (pending.length < 16) pending.push(frame);
         else socket.close();
-      });
+      }));
       socket.onClose(() => upstream?.close());
     });
     try { await use(relay); } finally {

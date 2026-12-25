@@ -161,10 +161,21 @@ export function effortsOf(agent: string): readonly string[] {
   return agentAdapter(agent)?.efforts ?? [];
 }
 
+/** `efforts` less the ones the CLI says `model`, or the default one where it is null, does not take; all of them where it does not say. */
+export function effortsTaken(efforts: readonly string[], catalog: ModelCatalog | null, model: string | null): readonly string[] {
+  const takes = effortsSaid(catalog, model)?.takes;
+  return efforts.filter((effort) => takes?.includes(effort) ?? true);
+}
+
 /** The efforts a start of `selection` offers: its agent's, less the ones the CLI says its model does not take. */
 export function effortsFor(selection: Pick<AgentSelection, "kind" | "model">, catalog: ModelCatalog | null): readonly string[] {
-  const takes = effortsSaid(catalog, modelToSend(selection))?.takes;
-  return effortsOf(selection.kind).filter((effort) => takes?.includes(effort) ?? true);
+  return effortsTaken(effortsOf(selection.kind), catalog, modelToSend(selection));
+}
+
+/** The efforts a menu over a saved choice lists: `effortsFor`'s, and the saved one, so it shows even where its model does not take it. */
+export function effortsWithSaved(selection: AgentSelection, catalog: ModelCatalog | null): readonly string[] {
+  const offered = effortsFor(selection, catalog);
+  return effortsOf(selection.kind).filter((effort) => effort === selection.effort || offered.includes(effort));
 }
 
 /** The effort a start that names none runs at with this model; null where the CLI does not say, never a guess. */

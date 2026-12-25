@@ -4,7 +4,7 @@
 // held by a finger opens its tools (`MessageSheet`). The room (`BotRoom`) and the thread (`BotThread`) say what stands over it and
 // under its messages; a mission, an automation and a thread its words name open their phone pages while the phone holds them.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { questionFoldOf, type DeskBotAsk } from "../components/desk/bot-ask-card";
 import { contextShown } from "../components/desk/context-meter";
 import { DeskChat, DeskUserMessage, ReplyChips, TalkSpeakingTurn, type DeskChatActions, type DeskFound, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
@@ -47,13 +47,20 @@ import { TALK_SHARE } from "./TalkRoom";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
+import { drawnSent, sentItem, type SentMessage } from "./sentWords";
 import { answerSentFor, heldRow, openAutomation, openMission, openThread, outOfReach, patch, setBotDraft, usePhone, type BotPage } from "./store";
 
 const NO_SESSIONS: never[] = [];
 const NO_AGENTS: never[] = [];
 const NO_ITEMS: never[] = [];
 const NO_NOTICES = { items: [] };
+const NO_JOBS: Readonly<Record<string, never>> = {};
 const nothing = () => undefined;
+/** What the messages said before the page is there answer to: their words are copied, nothing else. */
+const NO_ACTIONS: DeskChatActions = { onAsk: async () => false, onCopy: copyOnPhone, onMention: nothing, onMission: nothing, onOpen: nothing, onAnswer: nothing, onCancel: nothing, onRequeue: nothing, onRetry: nothing };
+
+/** Which of the messages said here are still on their way, by the item each is drawn as. */
+const onItsWay = (said: readonly SentMessage[]): ReadonlyMap<number, boolean> => new Map(said.map((one) => [-one.id, one.state !== "taken"]));
 
 /** Whether the page is dimmed under the line: its computer is out of reach (`outOfReach`). */
 export function useDimmed(): boolean {
@@ -166,14 +173,19 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
 
   const leave = () => { scroller.current?.dispatchEvent(new Event(CONVERSATION_NAVIGATE)); };
 
-  // A message taken from this box brings the conversation to its end, where it stands, as on the desktop.
+  // What was said in this box and the page does not show yet (`sentWords.ts`). It brings the conversation to its end, where it stands.
   const key = boxKey(box);
-  const sending = usePhone((s) => s.botSending?.box === key);
-  const sent = useRef(false);
-  useEffect(() => {
-    if (sent.current && !sending && usePhone.getState().botRefusal?.box !== key) stick.current = true;
-    sent.current = sending;
-  }, [sending, key]);
+  const sent = usePhone((s) => s.sent);
+  const said = useMemo(() => drawnSent(sent, key, false), [sent, key]);
+  const waits = useMemo(() => drawnSent(sent, key, true), [sent, key]);
+  const atFoot = thread !== null && page?.state !== "failed" && said.length > 0 && !said.some((one) => one.to.kind === "bot" && one.to.begins);
+  const newest = Math.max(0, ...[...said, ...waits].map((one) => one.id));
+  const beyond = held?.newer === true;
+  useLayoutEffect(() => {
+    if (newest === 0) return;
+    stick.current = true;
+    if (beyond && thread !== null) readNewest(thread);
+  }, [newest]);
 
   // The tray over the box, the desktop room's own (`useThreadTray`): what the thread asks, the Views its sessions made not
   // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here
@@ -282,15 +294,23 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
       <div ref={scroller} className={cn(TALK_SHARE, "overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        {thread === null ? empty : !page || page.state === "reading" ? (
-          <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
-        ) : page.state === "failed" || !held ? (
-          <ReadFailed text={t("desk.panel.readFailed")} tag="failed" thread={thread} />
+        {thread === null || !page || page.state === "reading" || page.state === "failed" || !held ? (
+          // Words said while a conversation is read stand at the foot, where its last message will be, and those it begins with at its top.
+          <div key="reading" className={cn("flex flex-col", atFoot && "min-h-full justify-end")} data-phone-bot-said={said.length > 0 ? (atFoot ? "foot" : "top") : undefined}>
+            {lead}
+            {/* The first words said to a bot stand where its first tasks did; a new thread's keep the message they start from. */}
+            {thread === null ? (said.length > 0 && box.kind !== "start" ? null : empty) : page?.state === "failed" ? (
+              <ReadFailed text={t("desk.panel.readFailed")} tag="failed" thread={thread} />
+            ) : said.length > 0 ? null : (
+              <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
+            )}
+            {said.length > 0 ? <DeskChat size="phone" items={said.map(sentItem)} sending={onItsWay(said)} jobs={NO_JOBS} agents={NO_AGENTS} days={lasting} {...NO_ACTIONS} /> : null}
+          </div>
         ) : (
-          <div data-phone-bot-page="ok">
+          <div key="page" data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
             {lead}
-            <Messages bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} asked={asked} hold={hold} onWrite={writeAnswer} goTo={tray.goTo} onGoEnd={tray.onGoEnd} found={found} />
+            <Messages said={said} waits={waits} bot={bot} thread={thread} row={fresh ?? held.row} page={page} items={desk.items} jobs={desk.jobs} first={first} lasting={lasting} lines={withLooks} asked={asked} hold={hold} onWrite={writeAnswer} goTo={tray.goTo} onGoEnd={tray.onGoEnd} found={found} />
             {foot}
             {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>
@@ -352,8 +372,9 @@ function openMention(mention: DeskMention): void {
 }
 
 /** The messages, the desktop's `DeskChat` over the page the phone holds, the waiting ones under them. */
-function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, asked, hold, onWrite, goTo, onGoEnd, found }: { onWrite: (card: DeskBotAsk) => void; found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
+function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, first, lasting, lines, asked, hold, onWrite, goTo, onGoEnd, found }: { /** What was said here that the page does not show yet, at the conversation's end and among what waits. */ said: readonly SentMessage[]; waits: readonly SentMessage[]; onWrite: (card: DeskBotAsk) => void; found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
+  const items = useMemo(() => (said.length > 0 ? [...paged, ...said.map(sentItem)] : paged), [paged, said]);
   const away = usePhone(outOfReach);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);
@@ -431,26 +452,33 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={items} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} found={found} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
+        <DeskChat size="phone" items={items} sending={onItsWay(said)} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} found={found} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
         <div key={one.id} className="px-lg pb-sm">
           <MissionMergeCard mission={one} onOpen={() => openMission(one.id)} />
         </div>
       ))}
-      {queued.length > 0 ? (
-        <ol className="flex min-w-0 flex-col pb-sm" data-phone-bot-queued={queued.length}>
+      {queued.length + waits.length > 0 ? (
+        <ol className="flex min-w-0 flex-col pb-sm" data-phone-bot-queued={queued.length + waits.length}>
           {queued.map((one, index) => {
             const author = openerOf(one);
             const grouped = index > 0 && authorKey(openerOf(queued[index - 1]!)) === authorKey(author);
             return (
               <li key={one.id} data-phone-bot-queued-id={one.id}>
-                <ThreadMessage face={<AuthorFace author={author} />} name={postName(author, authorMine(author))} at={null} grouped={grouped} ends={index === queued.length - 1} room={JOINED_ROOM} size="phone" mine={authorMine(author)}>
+                <ThreadMessage face={<AuthorFace author={author} />} name={postName(author, authorMine(author))} at={null} grouped={grouped} ends={index === queued.length + waits.length - 1} room={JOINED_ROOM} size="phone" mine={authorMine(author)}>
                   <DeskUserMessage text={one.text} mentions={[]} mine={authorMine(author)} spoken={one.spoken === true} queued={{ ...(one.deliverable && !away ? { onDeliver: () => void deliverFromPhone(thread, one.id) } : {}), delivering: one.delivering === true, asked: waitsForAnswer(items, row), failure: one.failure, size: "touch" }} />
                 </ThreadMessage>
               </li>
             );
           })}
+          {waits.map((one, index) => (
+            <li key={`sent:${one.id}`} data-phone-bot-queued-sent={one.id}>
+              <ThreadMessage face={null} name={null} at={null} grouped={queued.length + index > 0} ends={index === waits.length - 1} room={JOINED_ROOM} size="phone" mine>
+                <DeskUserMessage text={one.text} mentions={[]} mine attachments={sentItem(one).attachments} spoken={one.spoken === true} sending={one.state !== "taken"} queued={{ size: "touch" }} />
+              </ThreadMessage>
+            </li>
+          ))}
         </ol>
       ) : null}
       {queued_cut ? <p className="px-lg pb-sm text-caption text-muted-foreground" data-phone-bot-queued-cut={queued_cut}>{t("mobile.bots.queuedCut", { count: queued_cut })}</p> : null}

@@ -7,7 +7,7 @@
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
 import { agentAdapter } from "./agentAdapters";
-import { modelLabel, type ModelCatalog } from "./agentPicker";
+import { effortsTaken, modelLabel, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
@@ -83,7 +83,8 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
   const effort = shownValue(choice.effort, [], (id) => id, t);
   const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const models: DeskChoice[] = missing ? [] : [...listed, ...(model.value && !listed.includes(model.value) ? [model.value] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
-  const efforts = can?.efforts ?? [];
+  // A model the session does not name is not taken for the default one.
+  const efforts = model.value === null ? (can?.efforts ?? []) : effortsTaken(can?.efforts ?? [], catalog, model.value);
   return {
     model: {
       ...model,
@@ -96,7 +97,7 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
       choices: efforts.map((id) => ({ id, label: id })),
       missing: null,
       // The core makes a line that names the model from any model the session names, proven or not.
-      fixed: efforts.length === 0 ? t("desk.bar.effortFixed", { agent }) : can?.effort?.includes("{model}") && !choice.model ? t("desk.bar.effortNeedsModel", { agent }) : null,
+      fixed: !can?.efforts.length ? t("desk.bar.effortFixed", { agent }) : efforts.length === 0 ? t("desk.bar.effortNone", { model: modelLabel(catalog, model.value ?? "") }) : can?.effort?.includes("{model}") && !choice.model ? t("desk.bar.effortNeedsModel", { agent }) : null,
     },
   };
 }
