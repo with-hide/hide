@@ -126,7 +126,7 @@ A key in a box draws that box alone, never the conversation, its lines or the op
 
 ### Another agent and a new topic
 
-The agent bar under the conversation's box and under a thread's names the agent its next turn runs on, and any agent ready on this machine can be picked there at any time (mission-163; `ThreadAgentBar` in `web/src/DeskTalk.tsx`, the phone's `useBotBar` in `web/src/mobile/BotBox.tsx`).
+The agent bar under the conversation's box and under a thread's names the agent its next turn runs on, and any agent ready on this machine can be picked there at any time (mission-163; `ThreadAgentBar` in `web/src/DeskTalk.tsx`, the phone's `useBotBar` in `web/src/mobile/BotBox.tsx`, which draws it as one chip whose sheet picks the agent, the model and the effort, [bots.md](../phone-app/bots.md#bots)).
 Another model or effort of the same agent goes to its running session as before.
 Another agent waits for the next turn: the bar shows the one picked with `다음 메시지부터` before it, a turn under way ends on the agent it started on, and the next message opens the new agent's session with the conversation handed over ([ADR 0066](../../adr/0066-hide-bot-threads.md)); only once that session opened does the conversation say `여기부터 <agent>` and the thread run on it.
 Picking the thread's own agent again drops the wait.

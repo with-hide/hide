@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { BoxFold } from "../components/desk/thread-asks";
+import { usePhone, type PhoneTab } from "./store";
 import { foldOverBox, followVisualViewport, useOverBoxFold, VIEWPORT_HEIGHT } from "./viewport";
 
 // A browser keeps its page as tall when the keyboard shows and shrinks only the visual viewport; the page takes its height.
@@ -151,8 +152,8 @@ describe("the phone page's height", () => {
   });
 });
 
-// What stands over a conversation's box folds while the box has the keyboard: from the moment the box is entered, so the two move
-// together, until the keyboard goes, however it goes.
+// What stands over a conversation's box stands folded on the phone, with or without the keyboard, and opens at a press on the screen it
+// was pressed on, until the person goes back to the words.
 describe("what stands over a conversation's box", () => {
   async function phone() {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -165,60 +166,72 @@ describe("what stands over a conversation's box", () => {
     let fold!: BoxFold;
     const root = createRoot(document.createElement("div"));
     await act(async () => root.render(createElement(function Probe() { fold = useOverBoxFold(); return null; })));
-    return { reply, find, folded: () => fold.folded, open: () => act(async () => fold.onUnfold()), again: () => act(async () => foldOverBox()), show: (height: number) => act(async () => resize(viewport, height)), enter: (field: HTMLElement) => act(async () => field.focus()), leave: (field: HTMLElement) => act(async () => field.blur()), end: async () => { await act(async () => root.unmount()); stop(); } };
+    return {
+      reply, find,
+      folded: () => fold.folded,
+      open: () => act(async () => fold.onUnfold()),
+      again: () => act(async () => foldOverBox()),
+      show: (height: number) => act(async () => resize(viewport, height)),
+      enter: (field: HTMLElement) => act(async () => field.focus()),
+      leave: (field: HTMLElement) => act(async () => field.blur()),
+      tab: (tab: PhoneTab) => act(async () => usePhone.setState({ tab })),
+      end: async () => { await act(async () => root.unmount()); stop(); usePhone.setState({ tab: "agents" }); },
+    };
   }
 
-  it("folds as the box is entered, stays so as the keyboard changes height, and opens as the box is left", async () => {
+  it("stands folded at rest, as the box is entered, as the keyboard changes height and as it goes", async () => {
     const { reply, folded, show, enter, leave, end } = await phone();
-    expect(folded()).toBe(false);
-    await enter(reply);
     expect(folded()).toBe(true);
-    // The browser's own bar comes back before the keyboard does, then Korean and the taller emoji keyboard.
-    for (const height of [760, 464, 430, 464]) {
+    await enter(reply);
+    // The browser's own bar comes back before the keyboard does, then Korean and the taller emoji keyboard, then Android's back key.
+    for (const height of [760, 464, 430, 464, 800]) {
       await show(height);
       expect(folded()).toBe(true);
     }
     await leave(reply);
-    expect(folded()).toBe(false);
-    await end();
-  });
-
-  it("opens as Android's back key takes the keyboard from a box still entered, and folds as a press brings it back", async () => {
-    const { reply, folded, show, enter, end } = await phone();
-    await enter(reply);
-    await show(470);
-    await show(800);
-    expect(folded()).toBe(false);
-    await show(470);
     expect(folded()).toBe(true);
     await end();
   });
 
-  it("opens at a press until the keyboard goes, or the person goes back to the words", async () => {
+  it("opens at a press, with or without the keyboard, until the person goes back to the words", async () => {
     const { reply, folded, open, again, show, enter, leave, end } = await phone();
-    await enter(reply);
-    await show(470);
     await open();
-    await show(440);
     expect(folded()).toBe(false);
     await again();
     expect(folded()).toBe(true);
+    await enter(reply);
+    await show(470);
     await open();
+    expect(folded()).toBe(false);
+    // The keyboard going leaves it as the person left it.
+    await show(800);
     await leave(reply);
+    expect(folded()).toBe(false);
     await enter(reply);
     expect(folded()).toBe(true);
+    await end();
+  });
+
+  it("opens on the screen it was pressed on alone, which stands so when gone back to", async () => {
+    const { folded, open, tab, end } = await phone();
+    await open();
+    await tab("missions");
+    expect(folded()).toBe(true);
+    await tab("agents");
+    expect(folded()).toBe(false);
     await end();
   });
 
   it("stands as it is under the keyboard of another field, such as the find's", async () => {
-    const { reply, find, folded, show, enter, end } = await phone();
+    const { reply, find, folded, open, show, enter, end } = await phone();
     await enter(find);
     await show(470);
+    expect(folded()).toBe(true);
+    await open();
+    await enter(find);
     expect(folded()).toBe(false);
     await enter(reply);
     expect(folded()).toBe(true);
-    await enter(find);
-    expect(folded()).toBe(false);
     await end();
   });
 });

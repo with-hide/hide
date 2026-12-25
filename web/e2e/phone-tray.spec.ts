@@ -1,5 +1,5 @@
 // The tray over the input box on the built phone app against a fake computer behind the relay (mission-135 tray-phone): a
-// session's conversation is the desktop's (`ThreadView`) at the phone's size, and over its reply bar stands the desktop's tray,
+// session's conversation is the desktop's (`ThreadView`) at the phone's size, and over its reply bar stands the desktop's tray, one line until pressed,
 // a question, the Views not looked at yet and what it still runs, each press doing what the desktop's does; a Hide Bot thread
 // draws the same tray over its box; a file the operator sent that is not a picture opens in the full-screen viewer a View opens
 // in; and a computer that sends none of it shows the phone as it was.
@@ -43,6 +43,9 @@ test("a session's conversation draws the desktop's tray over its reply bar, and 
   await expect(tray.locator("[data-running-head]")).toHaveAttribute("data-running-sessions", "1");
   await expect(page.locator('[data-desk-thread-line="user"]')).toContainText("이 노트 반영해 줘");
   await both(page, "phone-tray-session");
+  // It stands as one line until it is pressed.
+  await tray.locator("[data-tray-unfold]").tap();
+  await both(page, "phone-tray-session-open");
 
   // The running work unfolded: the child session in the phone's own row, the subagent in the sidebar's line.
   await tray.locator("[data-running-head]").tap();
@@ -82,6 +85,7 @@ test("a Hide Bot thread draws the same tray over its box, and its View opens ful
   await expect(tray.locator("[data-tray-views-head]")).toContainText("mention-버튼-정리.md");
   await expect(tray.locator("[data-running-head]")).toHaveAttribute("data-running-background", "1");
   await both(page, "phone-tray-bot-thread");
+  await tray.locator("[data-tray-unfold]").tap();
   await tray.locator("[data-tray-views-head]").tap();
   await expect(page.locator("[data-phone-viewing]")).toHaveAttribute("data-phone-viewing", "mention-버튼-정리.md");
   await both(page, "phone-tray-bot-view-open");

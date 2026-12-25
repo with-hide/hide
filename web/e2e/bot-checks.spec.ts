@@ -272,9 +272,9 @@ test("the phone shows the same questions on two lines, answers one in the thread
     await phone.locator('[data-phone-bot="hide"] button').tap();
     const part = phone.locator("[data-desk-checks]");
     await expect(part).toHaveAttribute("data-desk-checks", "3");
-    await expect(part.locator("[data-desk-checks-head]"), "one line, the oldest question's, until it is pressed").toContainText("이 버그, 이슈로 남길까요?");
+    await expect(part.locator("[data-tray-folded-ask]"), "one line, the oldest question's, until it is pressed").toContainText("이 버그, 이슈로 남길까요?");
     await expect(part.locator("[data-desk-checks-list]")).toHaveCount(0);
-    await part.locator("[data-desk-checks-head]").tap();
+    await part.locator("[data-tray-unfold]").tap();
     const row = (number: number) => part.locator(`:is([data-desk-check-row^="desk:${number}:"], [data-desk-check^="desk:${number}:"])`);
     // The long question takes two lines, the stopped thread's words one.
     const lines = async (number: number) => part.locator("li", { has: phone.locator(`[data-desk-check-row^="desk:${number}:"]`) }).locator("[data-desk-check-words]").evaluate((span) => Math.round(span.getBoundingClientRect().height / parseFloat(getComputedStyle(span).lineHeight)));

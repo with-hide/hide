@@ -21,7 +21,7 @@ export function PhoneQueueGroup({ queue: held, sent, working, disabled, fold }: 
   const { t } = useInterfaceTranslation();
   const [shut, setShut] = useState(false);
   const queue = held ?? NO_QUEUE;
-  // The phone's keyboard folds it to its head, as it does the tray over it; a press on that opens it.
+  // On the phone it stands folded to its head, as the tray over it does; a press on that opens it.
   const folded = shut || fold.folded;
   const toggle = () => {
     if (fold.folded) fold.onUnfold();
@@ -42,7 +42,7 @@ export function PhoneQueueGroup({ queue: held, sent, working, disabled, fold }: 
   // A waiting line whose last typed words opened no turn lets the next go by ▶ too.
   const resumable = paused || queue.stalled === true;
   const head = t(QUEUE_HEAD[queue.state], { count });
-  // Under the keyboard the head says the newest words too, so words just sent are in sight where they were written.
+  // Folded, the head says the newest words too, so words just sent are in sight where they were written.
   const kept = fold.folded ? (last ?? lines.at(-1)) : undefined;
   return (
     <section aria-label={head} className={cn("mb-xs flex min-w-0 flex-col rounded-xl border border-border bg-secondary", disabled && "opacity-(--opacity-dimmed)")} data-phone-queue={queue.state} onMouseDown={(event) => event.preventDefault()}>

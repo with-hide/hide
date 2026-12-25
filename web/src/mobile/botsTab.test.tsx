@@ -555,6 +555,7 @@ it.each([
     // The thread page carries the same address even when no list row ever arrived.
     await act(async () => { connection.closeDetail(); store.openThread("deploy", 12); });
     await answer({ ok: true, value: { ...page(), question: { id: ask.id, since_unix_ms: NOW, ask: ask.ask, ...key } } satisfies PhoneThreadPage });
+    await click("[data-tray-unfold]");
     await click("[data-phone-over-box] [data-desk-thread-ask]");
     expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "open", ...key });
     await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
@@ -1340,6 +1341,7 @@ it.each([
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: { ...page(), question: { id: "desk:12:9", since_unix_ms: NOW - 30_000, ask } } satisfies PhoneThreadPage });
+    await click("[data-tray-unfold]");
     expect(q("[data-phone-over-box] [data-desk-thread-ask-words]")?.textContent).toBe(words);
     await click("[data-phone-over-box] [data-desk-thread-ask]");
     expect(store.usePhone.getState().missionOpen ?? null).toBe(opens);
@@ -1712,7 +1714,8 @@ it("distinguishes a connected program, the operator and a local program in a pho
 
 // Operator 2026-12-07 (mission-135): a bot's box carries the desktop's agent bar at the phone's size, a pick goes to the
 // computer as the desktop's select, a thread keeps its agent, and a bot with no agent asks for one before a send, the
-// same judgment and words as the desktop's box. A computer that takes no pick shows the names alone.
+// same judgment and words as the desktop's box. A computer that takes no pick shows the names alone. Operator 2026-12-25:
+// at the phone's size the bar is one chip, the start sheet's, whose sheet picks the agent, the model and the effort.
 const DESK_AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5" }, { id: "sonnet", label: "Sonnet 5.5" }], efforts: [{ id: "high", label: "High" }], profiles: [] },
   { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [] },
@@ -1721,22 +1724,26 @@ const PICKED = { agent: "claude" as const, model: "opus", effort: "high" };
 const PICKING: ServerFrame = { ...BOTS, agents: DESK_AGENTS, bots: [bot("hide", { selection: PICKED }), bot("deploy", { selection: PICKED }), bot("notes", { agent: null, model: null, effort: null, selection: { agent: null, model: null, effort: null } })] } as ServerFrame;
 
 const press = (element: HTMLElement) => act(async () => { element.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
-const menuItem = (text: string) => [...document.body.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent?.includes(text))!;
+/** Presses a box's chip and gives back the sheet it opens, and what the sheet lists. */
+async function openAgentSheet(chip: HTMLElement) {
+  await act(async () => chip.click());
+  const sheet = document.body.querySelector<HTMLElement>("[data-desk-agent-sheet]")!;
+  return { sheet, parts: [...sheet.querySelectorAll<HTMLElement>("[data-desk-agent-sheet-part]")].map((part) => part.dataset.deskAgentSheetPart) };
+}
 const selects = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "bot_select").map((message) => message.select);
 
-it("draws the desktop's agent bar in a room's box and sends a pick as the desktop's select for that bot", async () => {
+it("draws a room's agent, model and effort as one chip whose sheet picks them, a pick sent as the desktop's select for that bot", async () => {
   const { q, serve, click, unmount } = await connect();
   try {
     await serve(PICKING);
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
-    const bar = '[data-phone-bot-box="bot:deploy"] [data-desk-agent-bar="true"]';
-    expect(q(`${bar} [data-desk-bar='agent']`)?.textContent).toContain("Claude Code");
-    expect(q(`${bar} [data-desk-bar='model']`)?.textContent).toBe("Opus 5.5");
-    expect(q(`${bar} [data-desk-bar='effort']`)?.textContent).toBe("High");
+    const chip = q('[data-phone-bot-box="bot:deploy"] [data-desk-agent-bar="true"] [data-desk-bar="agent"]')!;
+    expect([chip.textContent, chip.getAttribute("aria-label")]).toEqual(["Opus 5.5· High", "Claude Code, Model: Opus 5.5, Effort: High"]);
     expect(q("[data-phone-bot-pick]")).toBeNull();
-    await press(q(`${bar} [data-desk-bar='agent']`)!);
-    await act(async () => document.body.querySelector<HTMLElement>("[data-desk-agent-line='codex/default']")!.click());
+    const { sheet, parts } = await openAgentSheet(chip);
+    expect(parts).toEqual(["agent", "model", "effort"]);
+    await act(async () => sheet.querySelector<HTMLElement>("[data-desk-agent-line='codex/default']")!.click());
     expect(selects()).toEqual([{ bot: "deploy", agent: "codex", profile: "default" }]);
   } finally {
     await unmount();
@@ -1788,10 +1795,10 @@ it("keeps a thread's agent in its box's bar and sends a model pick for that thre
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: { ...page(), selection: { agent: "claude", model: "opus", effort: null, profile: null } } satisfies PhoneThreadPage });
     const bar = '[data-phone-bot-box="thread:12"] [data-desk-agent-bar="true"]';
-    // Claude Code has no profile on this computer: the thread's agent is a fixed value.
-    expect(q(`${bar} [data-desk-bar='agent']`)?.getAttribute("data-desk-bar-fixed")).toBe("true");
-    await press(q(`${bar} [data-desk-bar='model']`)!);
-    await act(async () => menuItem("Sonnet 5.5").click());
+    // Claude Code has no profile on this computer: the thread's agent is fixed, and its sheet lists no agents but says why.
+    const { sheet, parts } = await openAgentSheet(q(`${bar} [data-desk-bar='agent']`)!);
+    expect([parts, sheet.querySelector("[data-slot=sheet-description]")?.textContent]).toEqual([["model", "effort"], "A thread keeps the agent it started with"]);
+    await act(async () => sheet.querySelector<HTMLElement>("[data-bar-choice='sonnet']")!.click());
     expect(selects()).toEqual([{ thread: 12, model: "sonnet" }]);
     // This computer keeps no conversation: it takes no other agent for a blocked thread, so none is offered (contract B25).
     await answer({ ok: true, value: page() });
@@ -1813,12 +1820,10 @@ it("shows the model a thread's session ran with beside the default, as the deskt
     await click("[data-phone-bot-ask] button");
     const selection = { agent: "claude" as const, model: null, effort: null, profile: null };
     await answer({ ok: true, value: { ...page(), selection, choice: { model: { value: "claude-opus-5-5", from: "replied" }, effort: { value: "high", from: "recorded" } } } satisfies PhoneThreadPage });
-    const bar = '[data-phone-bot-box="thread:12"] [data-desk-agent-bar="true"]';
-    expect(q(`${bar} [data-desk-bar='model']`)?.textContent).toContain("Default · Opus 5.5");
-    expect(q(`${bar} [data-desk-bar='effort']`)?.textContent).toBe("Default");
-    await press(q(`${bar} [data-desk-bar='model']`)!);
-    expect(menuItem("Opus 5.5").querySelector("[data-bar-default]")?.textContent).toBe("Default");
-    expect(menuItem("Sonnet 5.5").querySelector("[data-bar-default]")).toBeNull();
+    const chip = q('[data-phone-bot-box="thread:12"] [data-desk-agent-bar="true"] [data-desk-bar="agent"]')!;
+    expect(chip.textContent).toBe("Default · Opus 5.5· Default");
+    const { sheet } = await openAgentSheet(chip);
+    expect([...sheet.querySelectorAll<HTMLElement>("[data-bar-choice]")].map((row) => [row.dataset.barChoice, row.querySelector("[data-bar-default]")?.textContent ?? null])).toEqual([["opus", "Default"], ["sonnet", null], ["high", null]]);
   } finally {
     await unmount();
   }
@@ -1832,9 +1837,7 @@ it("shows a computer that takes no pick the names alone, each saying it changes 
     await click("[data-phone-bot=deploy] button");
     const bar = q('[data-phone-bot-box="bot:deploy"] [data-desk-agent-bar="still"]')!;
     expect([...bar.querySelectorAll("[data-desk-bar]")].map((slot) => [slot.getAttribute("data-desk-bar"), slot.textContent, slot.getAttribute("aria-label")])).toEqual([
-      ["agent", "Claude Code", "Agent · Change the model on the desktop"],
-      ["model", "Opus 5.5", "Model · Change the model on the desktop"],
-      ["effort", "High", "Effort · Change the model on the desktop"],
+      ["agent", "Opus 5.5· High", "Claude Code, Model: Opus 5.5, Effort: High, Change the model on the desktop"],
     ]);
     expect(q("[data-desk-agent-bar] button")).toBeNull();
   } finally {
@@ -2669,7 +2672,7 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
     await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks })], asks: [], agents: DESK_AGENTS } as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
-    await click("[data-desk-checks-head]");
+    await click("[data-tray-unfold]");
     expect(q("[data-desk-check-question]")?.textContent).toBe("Claude Code has no usage left · it comes back bit by bit over 24 hours");
     const trigger = q("[data-desk-check] [data-desk-talk-continue]")!;
     await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
@@ -2682,30 +2685,30 @@ it("offers another agent for a thread its agent's limit stopped, and draws the l
   }
 });
 
-it("folds what waits to its first question and `답하기` while the bot's box has the keyboard, opened or not, and opens it at a press", async () => {
+it("stands what waits folded to its first question and `답하기`, with the keyboard or without, and opens it at a press that keeps the keyboard", async () => {
   const { q, serve, click, unmount } = await connect();
   const stop = await phoneScreen();
   try {
     await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: CHECKS })], asks: [] } as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
-    await click("[data-desk-checks-head]");
     const says = () => readable(q("[data-phone-over-box]")!);
-    expect(says()).toContain("Keep the old one");
+    const folded = "Make a new signing key?+1 moreReply";
+    expect(says()).toBe(folded);
     const field = q("[data-phone-bot-input]")!;
     await act(async () => field.focus());
-    expect(says()).toBe("Make a new signing key?+1 moreReply");
+    expect(says()).toBe(folded);
     await click("[data-tray-unfold]");
     expect([says().includes("Keep the old one"), document.activeElement === field]).toEqual([true, true]);
     // Going back to the words folds it again, and `답하기` puts the question over them.
     await act(async () => { field.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
-    expect(says()).toBe("Make a new signing key?+1 moreReply");
+    expect(says()).toBe(folded);
     await click('[data-desk-check-act="write"]');
     expect([q("footer")!.textContent, says()]).toEqual([expect.stringContaining("Make a new signing key?"), expect.not.stringContaining("signing key")]);
     await act(async () => field.blur());
     // Left, the box is not given the keyboard again on the next frame.
     await act(async () => { await new Promise((next) => requestAnimationFrame(next)); });
-    expect(q("[data-tray-unfold]")).toBeNull();
+    expect(document.activeElement).not.toBe(field);
   } finally {
     stop();
     await unmount();
@@ -2735,8 +2738,8 @@ it("stands what waits over a bot's main box, one line until it is pressed and th
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
-    expect([q("[data-desk-checks-list]"), q("[data-desk-checks-head]")?.textContent]).toEqual([null, expect.stringContaining("Make a new signing key?")]);
-    await click("[data-desk-checks-head]");
+    expect([q("[data-desk-checks-list]"), readable(q("[data-phone-over-box]")!)]).toEqual([null, "Make a new signing key?+1 moreReply"]);
+    await click("[data-tray-unfold]");
     expect(q("[data-desk-check-question]")?.textContent).toBe("Make a new signing key?");
     expect(q("[data-desk-check-words].line-clamp-2"), "a folded one takes two lines").not.toBeNull();
 
@@ -2778,7 +2781,7 @@ it.each([
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(q("[data-desk-checks]")?.dataset.deskChecks).toBe("2");
-    await click("[data-desk-checks-head]");
+    await click("[data-tray-unfold]");
     if (sent === null) {
       expect([q("[data-desk-checks-dismiss-all]"), q("[data-desk-check-dismiss]")]).toEqual([null, null]);
       return;
@@ -2804,8 +2807,8 @@ it("says when a question came cut and how many more wait on the computer", async
     await serve({ ...BOTS, bots: [bot("deploy", { conversation: null, checks: [cut], checks_more: 3 })], asks: [] } as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
+    await click("[data-tray-unfold]");
     expect(q("[data-desk-checks-head]")?.textContent).toContain("To check 4");
-    await click("[data-desk-checks-head]");
     expect(q("[data-desk-check]")?.textContent).toContain("Too long to come here whole");
     expect(q("[data-desk-check-act='write']"), "it is answered where it can be read").toBeNull();
     expect(q("[data-desk-check-act='thread']")).not.toBeNull();
@@ -2840,7 +2843,7 @@ it("makes the list of its automations' questions for a computer that sends none"
     await serve({ type: "automations", zone: "UTC", items: [{ id: "a", name: "Issue watch", bot: "deploy", schedule: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, running: false, records: [], thread }] } as unknown as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
-    await click("[data-desk-checks-head]");
+    await click("[data-tray-unfold]");
     expect(q("[data-desk-check]")?.dataset.deskCheck).toBe("desk:21:4");
     await click("[data-desk-check-act='choice-0']");
     const calls = FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_thread").map((message) => message.call);

@@ -20,6 +20,7 @@ import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
 import { AgentMark } from "../../AgentMark";
 import { Badge } from "../ui/badge";
+import { AgentChip, ChoiceHead, ChoiceRow, EffortStrip } from "../agent-chip";
 import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -27,6 +28,7 @@ import { Kbd } from "../ui/kbd";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import type { DeskMenuIds } from "./desk-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
 import { Textarea } from "../ui/textarea";
 import { Hint } from "../ui/tooltip";
 import { useUiStore } from "../../ui";
@@ -705,12 +707,12 @@ function AgentWord({ word, ...data }: { word: DeskAgentWord } & Record<`data-${s
 }
 
 /** One of the bar's three menus: its trigger names the value, and pressing it opens the choices. */
-function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, picker = false, disabled = false, whole = false, first = false, touch = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; /** The start panel's menu surface rather than the composer's: the agent menu, drawn as the new-agent menu (operator 2026-12-06). */ picker?: boolean; disabled?: boolean; /** Never cut: the effort keeps its words whole while the model gives way (mission-132). */ whole?: boolean; /** Gives way before the others: the model and effort, so the agent's mark stays. */ first?: boolean; /** The phone's size: a finger's height. */ touch?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
+function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, picker = false, disabled = false, whole = false, first = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; /** The start panel's menu surface rather than the composer's: the agent menu, drawn as the new-agent menu (operator 2026-12-06). */ picker?: boolean; disabled?: boolean; /** Never cut: the effort keeps its words whole while the model gives way (mission-132). */ whole?: boolean; /** Gives way before the others: the model and effort, so the agent's mark stays. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
       <Hint label={hint ?? name}>
         <DropdownMenuTrigger asChild disabled={disabled}>
-          <Button variant="ghost" size="sm" className={cn("gap-xxs border px-xs text-caption font-normal", touch ? "h-auto min-h-(--size-touch-target)" : "h-(--size-control-compact)", whole ? null : first ? "min-w-0 shrink-[4]" : "min-w-0 shrink", highlight ? "border-hairline bg-secondary text-foreground" : "border-transparent text-subtle-foreground")} aria-label={name} {...data}>
+          <Button variant="ghost" size="sm" className={cn("h-(--size-control-compact) gap-xxs border px-xs text-caption font-normal", whole ? null : first ? "min-w-0 shrink-[4]" : "min-w-0 shrink", highlight ? "border-hairline bg-secondary text-foreground" : "border-transparent text-subtle-foreground")} aria-label={name} {...data}>
             {/* A narrow box cuts a value with `…` rather than drawing it over its neighbour; the hint names it whole. */}
             <span className="flex min-w-0 items-center gap-xxs truncate">{typeof value === "string" ? <span className="min-w-0 truncate">{value}</span> : value}</span>
             <ChevronDownIcon className="size-(--size-icon-sm) text-muted-foreground" />
@@ -795,13 +797,22 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
   const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : !chosenListed ? "gone" : (chosenListed.refused ?? (chosenListed.login_blocked ? "signed_out" : null));
   const label = (one: DeskAgent, name: string | null) => <AgentItemLabel kind={one.id} label={one.label} profile={name} className="truncate" />;
   const fixedOnly = fixed && agent && lines.length === 1;
-  const touch = size === "phone";
+  if (size === "phone") {
+    return (
+      <PhoneAgentBar
+        agent={agent} chosenName={chosenName} chosenKey={agent ? deskLineKey(agent.id, chosenProfile) : null} lines={lines} listed={listed} showLeft={showLeft} unable={fixed ? [] : unable}
+        pick={pick} model={model} effort={effort} fixedHint={fixedOnly ? (fixedHint ?? t("desk.panel.agentFixed")) : null} still={still} open={open !== null}
+        word={chosenRefused ? <span className="min-w-0 truncate text-caption text-warning" data-desk-agent-bar-refused={chosenRefused}>{t(PROFILE_REFUSED[chosenRefused].word)}</span> : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /> : null}
+        onAgent={onAgent} onModel={onModel} onEffort={onEffort}
+      />
+    );
+  }
   if (still !== null) {
     return (
       <div className="flex min-w-0 items-center justify-end gap-xxs" data-desk-agent-bar="still">
-        {agent ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={still} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : null}
-        {model && model.value !== null ? <BarValue touch={touch} name={t("desk.bar.model")} hint={still} data-desk-bar="model" data-desk-bar-fixed="true">{shown(model)}</BarValue> : null}
-        {effort && effort.value !== null ? <BarValue touch={touch} name={t("desk.bar.effort")} hint={still} data-desk-bar="effort" data-desk-bar-fixed="true">{shown(effort)}</BarValue> : null}
+        {agent ? <BarValue name={t("desk.bar.agent")} hint={still} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : null}
+        {model && model.value !== null ? <BarValue name={t("desk.bar.model")} hint={still} data-desk-bar="model" data-desk-bar-fixed="true">{shown(model)}</BarValue> : null}
+        {effort && effort.value !== null ? <BarValue name={t("desk.bar.effort")} hint={still} data-desk-bar="effort" data-desk-bar-fixed="true">{shown(effort)}</BarValue> : null}
       </div>
     );
   }
@@ -812,8 +823,8 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
           <span className="mr-auto min-w-0 truncate text-micro text-warning" data-desk-agent-bar-refused={chosenRefused}>{t(PROFILE_REFUSED[chosenRefused].word)}</span>
         </Hint>
       ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
-      {fixedOnly ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={(fixedHint ?? t("desk.panel.agentFixed"))} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pick} picker touch={touch} data-desk-bar="agent" {...(pick ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
+      {fixedOnly ? <BarValue name={t("desk.bar.agent")} hint={(fixedHint ?? t("desk.panel.agentFixed"))} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pick} picker data-desk-bar="agent" {...(pick ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuRadioGroup
           value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
           onValueChange={(value) => {
@@ -848,11 +859,11 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
       )}
       {agent && model && effort ? (
         <>
-          <BarMenu first name={t("desk.bar.model")} hint={`${t("desk.bar.model")} · ${shown(model)}`} value={shown(model)} open={open === "model" ? true : undefined} touch={touch} data-desk-bar="model">
+          <BarMenu first name={t("desk.bar.model")} hint={`${t("desk.bar.model")} · ${shown(model)}`} value={shown(model)} open={open === "model" ? true : undefined} data-desk-bar="model">
             <ChoiceRows choices={agent.models} slot={model} onPick={onModel} />
           </BarMenu>
           {/* The effort's words are short and kept whole (`기본 · Xhigh`); a long model gives way first. */}
-          <BarMenu whole name={t("desk.bar.effort")} hint={`${t("desk.bar.effort")} · ${shown(effort)}`} value={shown(effort)} open={open === "effort" ? true : undefined} touch={touch} data-desk-bar="effort">
+          <BarMenu whole name={t("desk.bar.effort")} hint={`${t("desk.bar.effort")} · ${shown(effort)}`} value={shown(effort)} open={open === "effort" ? true : undefined} data-desk-bar="effort">
             <ChoiceRows choices={agent.efforts} slot={effort} onPick={onEffort} />
           </BarMenu>
         </>
@@ -861,14 +872,120 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
   );
 }
 
+/**
+ * The bar at the phone's size (operator 2026-12-25): one chip, the start sheet's (`AgentChip`), the agent's logo with the model and
+ * effort the box's next message takes, whose press opens one sheet with the agent's lines where the agent can change, its models and its
+ * efforts, each a finger's height. A press applies at once and the sheet stays, as the start sheet's page does; why a line cannot be
+ * picked is said under it, since a finger has no rest to read a hint by. With `still` the chip only says them, with why in its name.
+ */
+function PhoneAgentBar({ agent, chosenName, chosenKey, lines, listed, showLeft, unable, pick, model, effort, fixedHint, still, open, word, onAgent, onModel, onEffort }: {
+  agent: DeskAgent | null;
+  chosenName: string | null;
+  chosenKey: string | null;
+  lines: ReturnType<typeof deskAgentLines>["lines"];
+  listed: readonly DeskAgent[];
+  showLeft: boolean;
+  unable: readonly UnableAgent[];
+  pick: boolean;
+  model: ShownChoice | null;
+  effort: ShownChoice | null;
+  /** Why the agent cannot change here, where it is the only line: the sheet then lists no agents. */
+  fixedHint: string | null;
+  still: string | null;
+  /** Drawn open, for the gallery and a test. */
+  open: boolean;
+  /** The chosen line's state or refusal, before the chip. */
+  word: ReactNode;
+  onAgent: (agent: DeskAgentId, profile: string) => void;
+  onModel: (model: string) => void;
+  onEffort: (effort: string) => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  const [opened, setOpened] = useState(open);
+  const byDefault = t("desk.bar.default");
+  const shown = (one: ShownChoice) => one.label ?? byDefault;
+  const name = agent ? itemName(t, agent.label, chosenName) : t("desk.bar.agent");
+  // A slot the agent lists nothing for and runs no named value in says nothing; neither known, the agent's name stands, and one `기본` for both.
+  const modelWord = agent && model && (agent.models.length > 0 || model.value !== null) ? shown(model) : null;
+  const effortWord = agent && effort && (agent.efforts.length > 0 || effort.value !== null) ? shown(effort) : null;
+  const chipModel = pick || !agent ? t("desk.bar.agent") : (modelWord ?? name);
+  const chipEffort = pick || effortWord === null || (effortWord === byDefault && chipModel === byDefault) ? null : effortWord;
+  const spoken = [name, modelWord ? `${t("desk.bar.model")}: ${modelWord}` : null, effortWord ? `${t("desk.bar.effort")}: ${effortWord}` : null, still].filter(Boolean).join(", ");
+  const effortHead = effort?.byDefault ? ` · ${t("mobile.start.effortDefault", { value: agent?.efforts.find((one) => one.id === effort.byDefault)?.label ?? effort.byDefault })}` : "";
+  const agentLabel = (one: { id: string; label: string }) => (PROVIDER_KINDS.includes(one.id as ProviderKind) ? agentItemName(one.id as ProviderKind, showLeft) : one.label);
+  return (
+    <span className="flex min-w-0 items-center justify-end gap-xs" data-desk-agent-bar={still !== null ? "still" : "true"}>
+      {word}
+      <AgentChip
+        kind={agent?.id ?? null} profile={chosenName} model={chipModel} effort={chipEffort} label={spoken} sheet onOpen={still === null ? () => setOpened(true) : undefined}
+        data-desk-bar="agent" data-desk-bar-pick={pick ? "true" : undefined} data-desk-bar-fixed={still !== null ? "true" : undefined} data-desk-bar-item={chosenKey ?? ""}
+      />
+      {still === null ? (
+        <Sheet open={opened} onOpenChange={setOpened}>
+          <SheetContent side="bottom" className="gap-md" data-desk-agent-sheet="" {...(fixedHint ? {} : { "aria-describedby": undefined })}>
+            <SheetHeader>
+              <SheetTitle className="flex min-w-0 items-center gap-sm">{agent ? <AgentItemLabel kind={agent.id} label={agent.label} profile={chosenName} className="truncate" /> : t("desk.bar.agent")}</SheetTitle>
+              {fixedHint ? <SheetDescription className="text-muted-foreground">{fixedHint}</SheetDescription> : null}
+            </SheetHeader>
+            <div className="-mx-xl flex min-h-0 flex-col gap-md overflow-y-auto overscroll-contain px-xl">
+              {fixedHint ? null : (
+                <div role="radiogroup" aria-label={t("desk.bar.agent")} className="shrink-0" data-desk-agent-sheet-part="agent">
+                  <ChoiceHead>{t("desk.bar.agent")}</ChoiceHead>
+                  {lines.map((line) => {
+                    const one = listed.find((row) => row.id === line.agent)!;
+                    const key = deskLineKey(line.agent, line.profile);
+                    const pickable = agentPickable(one) && line.refused === null;
+                    const state = deskAgentWord(one);
+                    const why = line.refused ? PROFILE_REFUSED[line.refused].hint : !pickable && state ? UNPICKABLE_HINT[state] : undefined;
+                    return (
+                      <ChoiceRow
+                        key={key} chosen={key === chosenKey} disabled={!pickable} onPick={() => { if (key !== chosenKey) onAgent(line.agent, line.profile); }}
+                        after={showLeft ? <span className="text-body text-muted-foreground">{itemLeftWord(t, line.left)}</span> : null} under={why ? t(why) : null}
+                        data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-line-refused={line.refused ?? undefined} data-desk-agent-state={one.state}
+                      >
+                        <span className="flex min-w-0 items-center gap-xs"><AgentItemLabel kind={one.id} label={agentLabel(one)} profile={line.name} className="truncate" /></span>
+                      </ChoiceRow>
+                    );
+                  })}
+                  {unable.map((one) => (
+                    <ChoiceRow key={`unable:${one.id}`} chosen={false} disabled onPick={() => undefined} under={one.reason} data-desk-agent={one.id} data-desk-agent-unable={one.id}>
+                      <span className="flex min-w-0 items-center gap-xs"><AgentItemLabel kind={one.id} label={one.label} profile={null} className="truncate" /></span>
+                    </ChoiceRow>
+                  ))}
+                </div>
+              )}
+              {agent && model && agent.models.length > 0 ? (
+                <div role="radiogroup" aria-label={t("desk.bar.model")} className="shrink-0" data-desk-agent-sheet-part="model">
+                  <ChoiceHead>{t("desk.bar.model")}</ChoiceHead>
+                  {agent.models.map((choice) => (
+                    <ChoiceRow key={choice.id} chosen={choice.id === model.value} onPick={() => { if (choice.id !== model.value) onModel(choice.id); }} after={choice.id === model.byDefault ? <Badge variant="outline" data-bar-default="true">{byDefault}</Badge> : null} data-bar-choice={choice.id}>
+                      {choice.label}
+                    </ChoiceRow>
+                  ))}
+                </div>
+              ) : null}
+              {agent && effort && agent.efforts.length > 0 ? (
+                <div className="flex shrink-0 flex-col gap-xs" data-desk-agent-sheet-part="effort">
+                  <ChoiceHead>{`${t("desk.bar.effort")}${effortHead}`}</ChoiceHead>
+                  <EffortStrip efforts={agent.efforts} value={effort.value ?? ""} label={t("desk.bar.effort")} onPick={(id) => { if (id && id !== effort.value) onEffort(id); }} mark={(id) => ({ "data-bar-choice": id })} />
+                </div>
+              ) : null}
+            </div>
+          </SheetContent>
+        </Sheet>
+      ) : null}
+    </span>
+  );
+}
+
 /** An agent a definition file adds that a bot's agent menu lists dimmed, with why it cannot talk (mission-164). */
 export type UnableAgent = { id: string; label: string; reason: string };
 
 /** A slot of the bar that shows its value and cannot be changed here, with why on hover; no chevron, since it opens nothing. */
-function BarValue({ name, hint, touch = false, first = false, children, ...data }: { name: string; hint: string; touch?: boolean; /** Gives way before the others, as `BarMenu`'s. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
+function BarValue({ name, hint, first = false, children, ...data }: { name: string; hint: string; /** Gives way before the others, as `BarMenu`'s. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <Hint label={hint}>
-      <span tabIndex={0} aria-label={`${name} · ${hint}`} className={cn("flex min-w-0 items-center gap-xxs whitespace-nowrap rounded-md px-xs text-caption text-subtle-foreground", first ? "shrink-[4]" : "shrink", touch ? "min-h-(--size-touch-target)" : "h-(--size-control-compact)")} {...data}>
+      <span tabIndex={0} aria-label={`${name} · ${hint}`} className={cn("flex min-w-0 items-center gap-xxs whitespace-nowrap rounded-md px-xs text-caption text-subtle-foreground", "h-(--size-control-compact)", first ? "shrink-[4]" : "shrink")} {...data}>
         {/* A narrow bar cuts a value with `…` on one line, as `BarMenu` does, rather than wrapping it over its neighbour. */}
         {typeof children === "string" ? <span className="min-w-0 truncate">{children}</span> : children}
       </span>

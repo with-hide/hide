@@ -1,6 +1,6 @@
 # The first screen, the start sheet, Settings and notifications
 
-- Code: `web/src/mobile/StartScreens.tsx`, `web/src/mobile/loader.tsx`, `web/src/mobile/ScanQr.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/StartWords.tsx`, `web/src/mobile/AgentChoice.tsx`, `web/src/mobile/SheetPages.tsx`, `web/src/mobile/start.ts`, `web/src/mobile/SettingsScreen.tsx`, `web/src/mobile/SettingsParts.tsx`, `web/src/mobile/push.ts`, `web/src/mobile/appPush.ts`, `web/src/mobile/appNotices.ts`, `hided/src/mobile/push.rs`
+- Code: `web/src/mobile/StartScreens.tsx`, `web/src/mobile/loader.tsx`, `web/src/mobile/ScanQr.tsx`, `web/src/mobile/StartSheet.tsx`, `web/src/mobile/StartWords.tsx`, `web/src/mobile/AgentChoice.tsx`, `web/src/components/agent-chip.tsx`, `web/src/mobile/SheetPages.tsx`, `web/src/mobile/start.ts`, `web/src/mobile/SettingsScreen.tsx`, `web/src/mobile/SettingsParts.tsx`, `web/src/mobile/push.ts`, `web/src/mobile/appPush.ts`, `web/src/mobile/appNotices.ts`, `hided/src/mobile/push.rs`
 - Index: [phone-app.md](../phone-app.md)
 
 ## Pairing and the first screen
