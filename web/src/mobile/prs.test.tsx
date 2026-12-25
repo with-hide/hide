@@ -8,7 +8,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HEAD, card, keyOf, pr, project, standing } from "./prFixture";
-import type { PhonePr, PhonePrFeedback, ServerFrame } from "./protocol";
+import type { LookResultState, PhonePr, PhonePrFeedback, PrFileChange, ServerFrame } from "./protocol";
 import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 
 vi.hoisted(() => {
@@ -415,5 +415,144 @@ it("keeps the last list and page dimmed under the unreachable line, and turns Me
     expect((q("[data-phone-pr-look-again]") as HTMLButtonElement).disabled).toBe(true);
   } finally {
     await unmount();
+  }
+});
+
+/** A page open on pull request 2090 of a computer that sends its files' lines, with one generated file beside the two it lists. */
+async function onPrPage(over: { sends?: boolean } = {}) {
+  const files = [...card().files!, { path: "web/pnpm-lock.yaml", additions: 9, deletions: 1, generated: true }, { path: "docs/paths.md", additions: 3, deletions: 0, generated: false }];
+  const at = (head: string) => pr(2090, { card: card({ head, files, files_total: files.length }) });
+  const page = await connect([at(HEAD)]);
+  await page.serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...(over.sends === false ? {} : { pr_files: true }) });
+  await page.click('[data-phone-tab="prs"]');
+  await page.click(`[data-phone-pr="${keyOf(2090)}"] button`);
+  const last = () => page.sent("read_pr_file").at(-1) as { request_id: string; pr: string; head: string; file: number };
+  const change = (status: PrFileChange["status"], more: Partial<PrFileChange> = {}): PrFileChange => ({ status, previous: null, generated: false, ...more });
+  /** Answers the last file asked for with its lines, or with the state that says why there are none. */
+  const lines = async (text: string, said: PrFileChange, truncated = false) => {
+    const { request_id } = last();
+    const size = new TextEncoder().encode(text).length;
+    await page.serve({ type: "look_head", request_id, view_id: keyOf(2090), mode: "diff", size, total: size, truncated, chunks: size ? 1 : 0, change: said });
+    if (size) await page.serve({ type: "look_chunk", request_id, seq: 0, data: btoa(text) });
+    await page.serve({ type: "look_end", request_id, view_id: keyOf(2090) });
+  };
+  const result = (state: LookResultState, said?: PrFileChange) => page.serve({ type: "look_result", request_id: last().request_id, view_id: keyOf(2090), state, ...(said ? { change: said } : {}) });
+  const shown = () => page.q(`${ON_VIEW} [data-phone-pr-file-page]`);
+  const press = (path: string) => page.click(`${ON_VIEW} [data-phone-pr-file-open="${path}"]`);
+  return { ...page, at, last, lines, result, change, shown, press };
+}
+
+const HUNKS = "@@ -1,2 +1,2 @@\n fn main() {\n-  old();\n+  new();\n";
+
+it("opens a changed file's lines, goes to the next one from it and comes back to the pull request in one step", async () => {
+  const page = await onPrPage();
+  try {
+    await page.press("hide-platform/src/path.rs");
+    expect(page.sent("read_pr_file")).toEqual([{ type: "read_pr_file", request_id: expect.any(String), pr: keyOf(2090), head: HEAD, file: 0 }]);
+    expect(page.shown()!.querySelector("[data-phone-head-title]")!.textContent).toBe("path.rs");
+    expect(page.shown()!.querySelector("[data-phone-head-line]")!.textContent).toMatch(/\+6 −2.*1\/3/);
+    expect(page.shown()!.querySelector('[data-phone-look-lines="loading"]')).not.toBeNull();
+    await page.lines(HUNKS, page.change("modified"));
+    const drawn = [...page.shown()!.querySelectorAll("[data-phone-look-line]")].map((line) => line.getAttribute("data-phone-look-line"));
+    expect(drawn).toEqual(["context", "removed", "added"]);
+
+    await page.click(`${ON_VIEW} [data-phone-pr-file-next]`);
+    expect(page.last().file).toBe(1);
+    expect(page.shown()!.textContent).not.toContain("new();");
+    // The generated file between them is counted on the page and is no page of its own.
+    await page.result("binary", page.change("modified"));
+    await page.press("docs/paths.md");
+    expect(page.last().file).toBe(3);
+    expect(page.shown()!.querySelector("[data-phone-pr-file-place]")!.textContent).toBe("3/3");
+    expect(page.shown()!.querySelector("[data-phone-pr-file-next]")).toBeNull();
+
+    await page.click(`${ON_VIEW} [data-phone-back]`);
+    expect(page.shown()).toBeNull();
+    expect(page.q(`${ON_VIEW} [data-phone-pr-page]`)!.getAttribute("data-phone-pr-page")).toBe(keyOf(2090));
+  } finally {
+    await page.unmount();
+  }
+});
+
+it("lists the files' names and counts alone from a computer that sends no lines", async () => {
+  const page = await onPrPage({ sends: false });
+  try {
+    const row = page.q(`${ON_VIEW} [data-phone-pr-file="hide-platform/src/path.rs"]`)!;
+    expect(row.textContent).toBe("hide-platform/src/path.rs+6−2");
+    expect(page.q(`${ON_VIEW} [data-phone-pr-files] button`)).toBeNull();
+    await act(async () => row.click());
+    expect(page.sent("read_pr_file")).toEqual([]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+it("says what a file is over its lines, and why there are none, each in its own words", async () => {
+  const page = await onPrPage();
+  const words = () => page.shown()!.querySelector("[data-phone-look-lines]")!.getAttribute("data-phone-look-lines");
+  const facts = () => page.shown()!.querySelector("[data-phone-pr-file-facts]")?.textContent;
+  const host = () => page.shown()!.querySelector("[data-phone-pr-file-host]")?.getAttribute("href");
+  const reopen = async () => {
+    await page.click(`${ON_VIEW} [data-phone-back]`);
+    page.store.patch({ prRead: null });
+    await page.press("hide-platform/src/path.rs");
+  };
+  try {
+    await page.press("hide-platform/src/path.rs");
+    await page.lines(HUNKS, page.change("renamed", { previous: "hide-platform/src/paths.rs", generated: true }), true);
+    expect(facts()).toMatch(/hide-platform\/src\/paths\.rs · /);
+    expect(page.shown()!.querySelector("[data-phone-look-truncated]")).not.toBeNull();
+    expect(host()).toBe("https://github.com/with-hide/hide/pull/2090");
+    await reopen();
+    await page.lines(HUNKS, page.change("deleted"));
+    expect([facts(), words()]).toEqual([expect.stringMatching(/\S/), "code"]);
+    await reopen();
+    await page.lines("", page.change("renamed", { previous: "a.rs" }));
+    expect(words()).toBe("code");
+    await reopen();
+    await page.lines("", page.change("added"));
+    expect(words()).toBe("empty");
+    const said = new Set<string>();
+    for (const [state, tag] of [["binary", "binary"], ["too_large", "too_large"], ["not_found", "gone"], ["unavailable", "failed"], ["device_unreachable", "device_unreachable"]] as const) {
+      await reopen();
+      await page.result(state);
+      expect(words()).toBe(tag);
+      said.add(page.shown()!.querySelector("[data-phone-look-lines]")!.textContent!);
+    }
+    expect(said.size).toBe(5);
+  } finally {
+    await page.unmount();
+  }
+});
+
+it("says the pull request moved on, reads its card again and then the file at the new head", async () => {
+  const page = await onPrPage();
+  const next = "b".repeat(40);
+  try {
+    await page.press("hide-platform/src/path.rs");
+    const reads = page.sent("read_pr").length;
+    await page.result("head_moved");
+    expect(page.shown()!.querySelector('[data-phone-look-lines="head_moved"]')).not.toBeNull();
+    expect(page.sent("read_pr").slice(reads)).toEqual([expect.objectContaining({ pr: keyOf(2090), look_again: true })]);
+    expect(page.sent("read_pr_file")).toHaveLength(1);
+    await page.prs([page.at(next)]);
+    expect(page.last()).toMatchObject({ head: next, file: 0 });
+    await page.lines(HUNKS, page.change("modified"));
+    expect(page.shown()!.querySelector("[data-phone-pr-file-moved]")).not.toBeNull();
+    expect(page.shown()!.querySelector('[data-phone-look-lines="code"]')).not.toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+it("asks again for the lines the lost connection cut off, once the computer is back", async () => {
+  const page = await onPrPage();
+  try {
+    await page.press("hide-platform/src/path.rs");
+    await page.lose();
+    expect(page.shown()!.querySelector('[data-phone-look-lines="failed"]')).not.toBeNull();
+    expect(page.sent("read_pr_file")).toHaveLength(1);
+  } finally {
+    await page.unmount();
   }
 });

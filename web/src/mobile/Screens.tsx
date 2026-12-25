@@ -19,6 +19,7 @@ import { MissionDetail } from "./MissionDetail";
 import { MissionsScreen } from "./MissionsScreen";
 import { OfflineText } from "./OfflineText";
 import { PrDetail } from "./PrDetail";
+import { PrFilePage } from "./PrFilePage";
 import { REFUSAL_NOTICE, noticeText } from "./protocol";
 import { PrsScreen } from "./PrsScreen";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
@@ -38,6 +39,7 @@ export function Screens() {
   const missionHere = usePhone((s) => missionOf(s.missions, s.missionOpen) !== null);
   const automationHere = usePhone((s) => automationOf(s.automations, s.automationOpen) !== null);
   const prOpen = usePhone((s) => s.prOpen);
+  const prFile = usePhone((s) => s.prFile);
   const automationOpen = usePhone((s) => s.automationOpen);
   const bot = usePhone((s) => s.bots?.bots.find((one) => one.id === s.botOpen) ?? null);
   const thread = usePhone((s) => s.threadOpen);
@@ -54,7 +56,7 @@ export function Screens() {
   if (settingsOpen) return <SettingsScreen onBack={goBack} />;
   // A page asked for before its computer's list came, or one the kept list is from before, waits on that list's screen, head and tabs drawn.
   if (tab === "missions") return missionOpen && missionHere ? <MissionDetail /> : <MissionsScreen />;
-  if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
+  if (tab === "prs") return !prOpen ? <PrsScreen /> : prFile === null ? <PrDetail /> : <PrFilePage />;
   // An automation's page and a bot's room open over the 에이전트 tab, whose bot section leads its list (mission-131).
   if (automationOpen && automationHere) return <AutomationDetail />;
   // One page of the bot at a time, over its conversation (contract B21).

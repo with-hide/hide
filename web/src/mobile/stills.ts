@@ -1,7 +1,7 @@
 // The pictures the phone reads from the computer by name, over the phone link along a View's own transfer (`still_open`, answered
 // by a `look_head` of mode `image`, its chunks under the phone's `look_ack` and a `look_end`, or a `look_result`;
 // hided/src/mobile/looks.rs): a done mission step's kept picture by the name its mission frame lists (`PhonePicture.still`,
-// mission-136), and a picture the operator sent by the name the computer's Hide kept it under (`sent`, the desktop's
+// mission-136), a pull request's changed file (`read_pr_file`), and a picture the operator sent by the name the computer's Hide kept it under (`sent`, the desktop's
 // `SentAttachment.stored`). The parts that draw a picture read it through the desktop's readers (`StillReader` in
 // `pageStills.ts`, `SentPictureReader` in `sentPictures.ts`); this is the phone's reader for both.
 //
@@ -19,7 +19,7 @@ import { BytesUnsent } from "../fileBytes";
 import type { StillSource } from "../pageStills";
 import { recordName, sentPicture, type SentPictureReader } from "../sentPictures";
 import { addChunk, assemblyPicture, beginAssembly, finishAssembly, resultContent, type Assembly, type LookContent } from "./lookContent";
-import type { PhoneMessage, ServerFrame } from "./protocol";
+import type { PhoneMessage, PrFileChange, ServerFrame } from "./protocol";
 import { lookOn, usePhone } from "./store";
 
 type Send = (message: PhoneMessage) => boolean;
@@ -35,15 +35,17 @@ export function bindStills(send: Send, newRequestId: () => string): void {
 
 /** A picture read whole: its bytes and the image type their signature says. */
 type Picture = { bytes: Uint8Array; mime: string };
-/** What a read gives its asker: a picture's bytes, or, for a sent file opened in the viewer, what the viewer draws. */
+/** What a read gives its asker: a picture's bytes, or, for a sent file opened in the viewer and a pull request's changed file, what the screen draws, with what the host says of the second. */
 type Settle =
   | { wants: "picture"; resolve: (picture: Picture) => void; reject: (error: Error) => void }
-  | { wants: "content"; resolve: (content: LookContent) => void; reject: (error: Error) => void };
-/** What a `still_open` names: a kept picture, a sent one, or one the open conversation's record holds, by its name alone. */
-type Named = { still: string } | { sent: string } | { picture: string };
+  | { wants: "content"; resolve: (content: LookContent, change: PrFileChange | null) => void; reject: (error: Error) => void };
+/** What a `still_open` names: a kept picture, a sent one, or one the open conversation's record holds, by its name alone; or the pull request's changed file a `read_pr_file` does. */
+type Named = { still: string } | { sent: string } | { picture: string } | PrFileAsk;
+/** File `file` of the card's list of pull request `pr`, for the head commit the card shows. */
+type PrFileAsk = { pr: string; head: string; file: number };
 /** A picture or a sent file asked for: `name` is what it is known by in line, one asker each. */
 type Asked = { name: string; named: Named; settle: Settle };
-type Reading = Asked & { requestId: string; assembly: Assembly | null };
+type Reading = Asked & { requestId: string; assembly: Assembly | null; change: PrFileChange | null };
 type Unsent = "not_connected" | "socket_closed" | "dropped" | "replaced";
 
 /**
@@ -74,6 +76,16 @@ export function readPhoneSent(name: string): Promise<Picture> {
  */
 export function readPhoneSentFile(name: string): Promise<LookContent> {
   return new Promise((resolve, reject) => readNamed(`file\n${name}`, { sent: name }, { wants: "content", resolve, reject }));
+}
+
+/**
+ * Reads the changed lines of a pull request's file (`PrFilePage.tsx`): its lines or the state that says why there are none, with what
+ * the host says of the file. One asked after it takes the place of one still waiting, since one page shows one file.
+ */
+export function readPhonePrFile(ask: PrFileAsk): Promise<{ content: LookContent; change: PrFileChange | null }> {
+  const at = waiting.findIndex((asked) => "pr" in asked.named);
+  if (at >= 0) unsent(waiting.splice(at, 1)[0]!.settle, "replaced");
+  return new Promise((resolve, reject) => readNamed(`pr\n${ask.pr}\n${ask.head}\n${ask.file}`, ask, { wants: "content", resolve: (content, change) => resolve({ content, change }), reject }));
 }
 
 function readNamed(name: string, named: Named, settle: Settle): void {
@@ -110,13 +122,13 @@ export function pumpStills(): void {
   const next = waiting.pop();
   if (!next) return;
   const id = requestId();
-  if (!sendMessage({ type: "still_open", request_id: id, ...next.named })) {
+  if (!sendMessage("pr" in next.named ? { type: "read_pr_file", request_id: id, ...next.named } : { type: "still_open", request_id: id, ...next.named })) {
     // No connection now: every picture waiting is unsent, read again once the phone is connected.
     stillsLost();
     unsent(next.settle, "not_connected");
     return;
   }
-  reading = { ...next, requestId: id, assembly: null };
+  reading = { ...next, requestId: id, assembly: null, change: null };
 }
 
 /**
@@ -166,7 +178,7 @@ function settle(picture: Picture | null): void {
 function settleContent(content: LookContent): void {
   const done = reading;
   reading = null;
-  if (done?.settle.wants === "content") done.settle.resolve(content);
+  if (done?.settle.wants === "content") done.settle.resolve(content, done.change);
   else if (done) done.settle.reject(new Error("still_unreadable"));
   pumpStills();
 }
@@ -181,6 +193,7 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
     case "look_head": {
       if (frame.request_id !== reading.requestId) return false;
       const content = reading.settle.wants === "content";
+      reading.change = frame.change ?? null;
       const assembly = frame.mode === "image" || content ? beginAssembly(frame) : null;
       if (!assembly && content) settleContent({ state: "failed" });
       else if (!assembly) settle(null);
@@ -210,6 +223,7 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
     }
     case "look_result": {
       if (frame.request_id !== reading.requestId) return false;
+      reading.change = frame.change ?? null;
       if (reading.settle.wants === "content") settleContent(resultContent(frame.state, frame.url, frame.reason, frame.opens_at));
       else settle(null);
       return true;

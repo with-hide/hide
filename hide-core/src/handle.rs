@@ -371,7 +371,7 @@ impl PreparedChanges {
 
 /// One changed file's read, ready to run on any thread (`Core::prepare_pr_file`).
 pub struct PreparedPrFile {
-    pub(crate) node: Arc<dyn NodeLink>,
+    pub(crate) node: Arc<dyn crate::node_access::NodeLink>,
     pub(crate) host: crate::code_host::Host,
     pub(crate) repository: crate::code_host::RepositoryRef,
     pub(crate) number: u32,

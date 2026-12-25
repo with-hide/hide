@@ -24,6 +24,8 @@ export function placeKey(place: StackPlace): string {
     case "agent": return `agent:${place.key.device_id}|${place.key.pane_id}`;
     case "mission": case "automation": case "bot": return `${place.kind}:${place.id}`;
     case "pr": return `pr:${place.key}`;
+    // One screen for every file of it: the next one's lines come in where the last one's stood.
+    case "prFile": return `prFile:${place.key}`;
     case "thread": return `thread:${place.bot}:${place.thread}`;
     case "start": return `start:${place.bot}:${place.item}`;
     case "threads": return `threads:${place.bot}`;
@@ -40,7 +42,7 @@ function keysOf(state: PhoneState, drawn: boolean): string[] {
 }
 
 /** What moves a screen: a frame that changes none of these is no matter of the stack's. */
-const ROUTE = ["screen", "room", "settingsOpen", "tab", "missionOpen", "prOpen", "automationOpen", "botOpen", "threadOpen", "startOpen", "threadsOpen", "backTrail", "pendingOpen", "connected", "away", "relayError", "unpressed"] as const satisfies readonly (keyof PhoneState)[];
+const ROUTE = ["screen", "room", "settingsOpen", "tab", "missionOpen", "prOpen", "prFile", "automationOpen", "botOpen", "threadOpen", "startOpen", "threadsOpen", "backTrail", "pendingOpen", "connected", "away", "relayError", "unpressed"] as const satisfies readonly (keyof PhoneState)[];
 const sameRoute = (one: PhoneState, other: PhoneState): boolean =>
   one.detail?.key.pane_id === other.detail?.key.pane_id && one.detail?.key.device_id === other.detail?.key.device_id && ROUTE.every((field) => one[field] === other[field]);
 
