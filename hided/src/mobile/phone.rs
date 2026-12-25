@@ -804,8 +804,15 @@ fn spawn_detail(
         // The words the pane's terminal input holds the phone was last told.
         let mut told_leftover: Option<Value> = None;
         let mut search: Option<Search> = None;
+        // The half the phone showed at the last pass.
+        let mut shown_view = None;
         loop {
             let ask = *asks.borrow_and_update();
+            // The conversation was not read while the terminal stood: the
+            // phone that comes back to it is always answered, with nothing
+            // when nothing was said, so it tells what came meanwhile from
+            // what is said before the person's eyes.
+            let back = shown_view.replace(ask.view) == Some(View::Terminal);
             let mut outgoing = Vec::new();
             outgoing.extend(looks_step(&mobile, &key, reads, &mut told_looks).await);
             outgoing.extend(queue_step(&mobile, &key, &mut told_queue).await);
@@ -824,9 +831,10 @@ fn spawn_detail(
                         told_running = running;
                         outgoing.push(frame);
                     }
-                    // A command started or ended with no message: the
-                    // conversation is told its running line alone.
-                    None if transcript.is_some() && running != told_running => {
+                    // A command started or ended with no message, or the
+                    // phone came back to the conversation: it is told its
+                    // running line alone.
+                    None if transcript.is_some() && (back || running != told_running) => {
                         let mut frame = conversation_frame(
                             &key,
                             "append",
