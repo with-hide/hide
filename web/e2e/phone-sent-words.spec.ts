@@ -44,7 +44,7 @@ async function followed(page: Page, field: string, words: string, taken: () => P
   await taken();
   // The computer's own stands for a dozen frames, so one that moves late is seen too.
   const own = async () => { const seen = await frames(page); return seen.length - seen.findLastIndex(({ words: held }) => held.length !== 1 || held[0]!.ring !== null) - 1; };
-  await expect.poll(own, { timeout: 10_000 }).toBeGreaterThan(12);
+  await expect.poll(own).toBeGreaterThan(12);
   const all = await frames(page);
   const first = all.findIndex((one) => one.field === "" && one.words.length === 1);
   expect(all[first]!.at).toBeLessThan(100);
