@@ -218,6 +218,8 @@ export type Detail = {
    * (`keptTalk.ts`), or what it held as the person came back to it from the terminal, during which the computer read none (`view`).
    */
   awaits?: "held" | "copy" | "view";
+  /** The agent worked as the copy that stands was left, so its last turn is drawn as it stood then. */
+  unfinished?: true;
   /** What the conversation held when the person last had it in sight, until the computer has said what came since; and what did (`newWords.ts`). */
   seen?: readonly PhoneThreadUpdate[];
   fresh?: NewWords;
@@ -888,7 +890,7 @@ export function applyFrame(frame: ServerFrame): void {
       const answers = anew || detail.awaits === "view";
       const told: Partial<Detail> = conversation === "none" || other ? { seen: undefined, fresh: undefined }
         : { ...(anew && !joined ? { fresh: undefined } : {}), ...(detail.seen && (answers || frame.mode === "older") && !conversation.apart && looked() ? sinceSeen(detail.seen, conversation) : {}) };
-      const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
+      const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, unfinished: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
       patch({ detail: { ...detail, conversation, shift, running, find, ...heard, ...told } });
       return;
     }

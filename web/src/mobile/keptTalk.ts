@@ -8,7 +8,7 @@
 
 import { cameBetween, looked, sinceSeen } from "./newWords";
 import { dropTalk, keepTalk, readTalk, type KeptBy } from "./keptStore";
-import { newestMessages, sameKey, type Conversation, type PhoneItem, type PhoneThreadPage } from "./protocol";
+import { agentWorking, newestMessages, sameKey, type Conversation, type PhoneItem, type PhoneThreadPage } from "./protocol";
 import { agentOf, heldRow, patch, placeOf, usePhone, type BotPage, type Detail, type LookScope, type PhoneState } from "./store";
 
 /** How many messages of each, as many as the computer's first page of a session carries (`PAGE_MESSAGES`). */
@@ -17,7 +17,7 @@ export const KEPT_MESSAGES = 30;
 /** The shape of a copy: one of another shape, a later or an earlier app's, is read as none. */
 const SHAPE = 1;
 /** A copy: a session's by the name the computer gives it, a thread's by when it began, so neither is drawn for another in its place. */
-type KeptTalk = { session: string; conversation: Conversation } | { began: number; page: PhoneThreadPage };
+type KeptTalk = { session: string; conversation: Conversation; /** The agent worked as it was left. */ unfinished?: true } | { began: number; page: PhoneThreadPage };
 
 let pairing: () => KeptBy | null = () => null;
 let reads: (thread: number) => boolean = () => false;
@@ -83,7 +83,8 @@ function leaveSight(state: PhoneState): void {
   const words = seenWords(state);
   if (!talk || !words) return;
   if ("detail" in words) {
-    if (by && words.detail.session) write(by, talk, { session: words.detail.session, conversation: newestMessages(words.conversation, KEPT_MESSAGES) });
+    const agent = agentOf(state.groups, words.detail.key, state.folded);
+    if (by && words.detail.session) write(by, talk, { session: words.detail.session, conversation: newestMessages(words.conversation, KEPT_MESSAGES), ...(agent && agentWorking(agent) ? { unfinished: true as const } : {}) });
     const { detail } = usePhone.getState();
     if (detail && sameKey(detail.key, words.detail.key)) patch({ detail: { ...detail, seen: words.conversation.updates } });
     return;
@@ -117,7 +118,7 @@ function follow(state: PhoneState, before: PhoneState): void {
   }
   // The computer's list came while a copy stands: the pane runs another conversation than the one it is of.
   const { detail } = state;
-  if (detail?.awaits === "copy" && (state.groups !== before.groups || state.folded !== before.folded) && !runs(state, detail, detail.session)) patch({ detail: { ...detail, conversation: null, session: undefined, seen: undefined, awaits: "held" } });
+  if (detail?.awaits === "copy" && (state.groups !== before.groups || state.folded !== before.folded) && !runs(state, detail, detail.session)) patch({ detail: { ...detail, conversation: null, session: undefined, seen: undefined, unfinished: undefined, awaits: "held" } });
 }
 
 /** Whether the pane of `detail` runs the conversation `session` names, as its row says. */
@@ -169,9 +170,9 @@ function land(talk: LookScope, kept: KeptTalk): void {
   }
   const { detail } = state;
   if (!detail || !("conversation" in kept)) return;
-  const { conversation, session } = kept;
+  const { conversation, session, unfinished } = kept;
   if (detail.conversation === null) {
-    if (runs(state, detail, session)) patch({ detail: { ...detail, conversation, session, seen: conversation.updates, awaits: "copy" } });
+    if (runs(state, detail, session)) patch({ detail: { ...detail, conversation, session, seen: conversation.updates, awaits: "copy", unfinished } });
   } else if (detail.conversation !== "none" && !detail.awaits && !detail.seen && !detail.fresh && detail.session === session) {
     patch({ detail: { ...detail, ...sinceSeen(conversation.updates, detail.conversation) } });
   }

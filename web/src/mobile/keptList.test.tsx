@@ -410,11 +410,15 @@ describe("a conversation opens on what this phone kept of it", () => {
     await first.serve({ ...said, updates: [...said.updates, call(3, "c1", "ls", "pending"), { id: 4, update: { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" } }, ask, call(6, "c2", "sleep 9", "in_progress")] });
     await settled("물어본 것?");
     await leave();
+    // The turn has ended since, as the last list says: the copy is still of the middle of it.
+    const { keepFrame, writeKept } = await import("./keptList");
+    keepFrame({ room: A, credential: "credential-a" }, agents(agent("결제 수정", { session: "one", turn: { phase: "resting", left: { background: 0, children: 0, subagents: 0 } } })) as never);
+    writeKept();
     await load();
     await press('[data-phone-agent="local|w1:p1"]');
     await settled("말 하나");
     expect(container.textContent).not.toContain("물어본 것?");
-    // Its row says the turn still works: the words last seen stay in view, with nothing drawn as running.
+    // The words last seen stay in view, with nothing drawn as running.
     expect(container.textContent).toContain("말 둘");
     expect(q("[data-conversation-working]")).toBeNull();
     const { drawnTalk } = await import("./keptTalk");
@@ -552,6 +556,10 @@ describe("a conversation opens on what this phone kept of it", () => {
     await page.serve({ type: "pong", id: 1 }, spoken(3, [], { mode: "append" }), spoken(3, [["agent", "말 셋"]], { mode: "append" }));
     await settled("말 셋");
     expect(talk()).not.toContain("—");
+    // 볼 것 asks the computer for nothing on the way back, so what stands is all there is.
+    await go("looks");
+    await go("conversation");
+    expect(page.store.usePhone.getState().detail).toMatchObject({ awaits: undefined, seen: undefined });
     await go("terminal");
     await go("conversation");
     await page.serve({ type: "pong", id: 2 }, spoken(4, [["agent", "말 넷"]], { mode: "append" }));

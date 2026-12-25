@@ -497,6 +497,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   const { t } = useInterfaceTranslation();
   // Under a copy this phone kept, nothing runs or waits that the computer has not said.
   const copy = usePhone((s) => s.detail?.awaits === "copy");
+  const unfinished = usePhone((s) => s.detail?.unfinished === true);
   const conversation = useMemo(() => (!read ? NOT_READ : copy ? drawnTalk(read) : read), [read, copy]);
   const { before } = conversation;
   // The phone holds at most `MAX_MESSAGES` messages and reads no page past them: the conversation then has nothing more to
@@ -564,7 +565,7 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
         job={null}
         agent={agent?.agent_kind ?? null}
         running={footed}
-        unfinished={copy && agent !== null && agentWorking(agent)}
+        unfinished={unfinished}
         workingSince={since}
         workingPhase={commandSince !== null ? "other" : null}
         row={row}
