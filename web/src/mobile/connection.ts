@@ -289,7 +289,7 @@ function felt(message: PhoneMessage): boolean {
   }
 }
 bindUploads(send);
-bindBotThreads(send, () => newRequestId());
+bindBotThreads(send, () => newRequestId(), tapFelt);
 bindBoxes(keptBy);
 followBars();
 bindTalks(keptBy, threadReads, () => heardAt);

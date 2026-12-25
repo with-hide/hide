@@ -207,12 +207,12 @@ it("asks about a lost press of a new thread even after its draft was cleared", (
   const first = last();
   nobodyKnows();
   clearStart(START.start);
-  setBotDraft(start, { text: "Draft the notes" });
+  setBotDraft(start, { text: "Draft the title" });
   press(START);
   expect(last()).toMatchObject({ text: "", intent: first.intent });
   // An answer that names no thread settles nothing: the words and the key stay.
   answer({ ok: true, value: { thread: null } });
-  expect(draftOf(start)?.text).toBe("Draft the notes");
+  expect(draftOf(start)?.text).toBe("Draft the title");
   press(START);
   expect(last()).toMatchObject({ text: "", intent: first.intent });
   answer({ ok: true, value: { thread: 17 } });

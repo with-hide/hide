@@ -35,3 +35,9 @@ Each is at most one relay message, replaced as the next comes and written at mos
 
 The words of a Hide Bot box that ■ took out of a conversation are kept as one more such record a box (`web/src/mobile/keptBoxes.ts`), because after `stop_taken` they stand nowhere else and a phone's page is loaded again without its person asking.
 They are written before `stop_taken` is sent, which a write that fails holds back, and again at each change of a box that holds such words; the record goes once the box is sent or cleared.
+
+Words the operator sent and the computer has not taken are kept as such records too, one a message, with the request it goes under, the conversation it was said in and where that stood (mission-186, `web/src/mobile/keptBoxes.ts`, `web/src/mobile/later.ts`): the person was told by the bubble that they were said, and the app may be closed before the link is back.
+A record is written at the press and at each change of what the message waits for, and goes once the computer has the message or it is back in its field; at most 32 messages, eight a conversation, each seven days from its press.
+A message with files is not kept, since its files are not, nor are a turn of talk mode and anything that is no message; a phone that cannot store keeps them on the open page alone.
+They go only to the computer they were said to: the records are its room's, and opening another computer leaves them where they are.
+Two pages of the app on one phone hold the same message under the same request, which the computer takes once.

@@ -2,7 +2,7 @@
 // where the record stood at the press.
 import { expect, it } from "vitest";
 import type { Conversation, PhoneThreadPage } from "./protocol";
-import { agentPlace, botPlace, botShown, changed, queueShown, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
+import { agentPlace, botPlace, botShown, changed, isCommand, queueShown, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import type { BotPage, Detail } from "./store";
 
 const KEY = { device_id: "local", pane_id: "p1" };
@@ -121,4 +121,9 @@ it("keeps every message on its way, and only the newest of those taken and never
   const going = withSent(sent, pressed("간다"));
   expect(going.filter((one) => one.state === "taken")).toHaveLength(32);
   expect([going[0]!.text, going.at(-1)!.text]).toEqual(["8", "간다"]);
+});
+
+it("takes only a slash word for a command, not a path said first", () => {
+  const words = ["/model opus", " /compact", "/mcp:tool x", "/Users/me/a.txt 봐 줘", "/tmp/x", "a /model"];
+  expect(words.map((text) => isCommand(pressed(text)))).toEqual([true, true, true, false, false, false]);
 });

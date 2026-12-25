@@ -1,6 +1,6 @@
 # Replying and answering
 
-- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/sentWords.ts`, `web/src/mobile/giveBack.ts`, `web/src/mobile/QuickKeys.tsx`, `web/src/mobile/KeyChooser.tsx`, `web/src/mobile/HeldKeyField.tsx`, `web/src/mobile/terminalKeys.ts`, `web/src/mobile/Attachments.tsx`, `web/src/mobile/uploads.ts`, `web/src/mobile/pickFiles.ts`, `web/src/mobile/Dictation.tsx`, `web/src/mobile/QueueGroup.tsx`, `web/src/mobile/AskCard.tsx`, `web/src/mobile/AskChoices.tsx`
+- Code: `web/src/mobile/Detail.tsx`, `web/src/mobile/sentWords.ts`, `web/src/mobile/later.ts`, `web/src/mobile/giveBack.ts`, `web/src/mobile/QuickKeys.tsx`, `web/src/mobile/KeyChooser.tsx`, `web/src/mobile/HeldKeyField.tsx`, `web/src/mobile/terminalKeys.ts`, `web/src/mobile/Attachments.tsx`, `web/src/mobile/uploads.ts`, `web/src/mobile/pickFiles.ts`, `web/src/mobile/Dictation.tsx`, `web/src/mobile/QueueGroup.tsx`, `web/src/mobile/AskCard.tsx`, `web/src/mobile/AskChoices.tsx`
 - Index: [phone-app.md](../phone-app.md)
 
 ## The reply field
@@ -25,12 +25,35 @@ The computer's record then shows the same words, and they take the bubble's plac
 Files sent with the words stand in the bubble as they do in a sent message; blank lines at the end of the words are not sent.
 Words said while the conversation is still being read stand at its foot, where its last message will be.
 Where the computer will put the words in the waiting line (the agent works, others wait, or a message just sent will have it at work, which one that starts with `/` need not), they stand at that line's end from the press, with the ring where a line has its `✕`; when the computer decides otherwise they follow its answer.
-The next message can be written and sent while one is on its way: they leave in the order pressed, each once the one before was answered, at most eight of one conversation, past which send is off until one goes; ■ goes before those that wait.
+The next message can be written and sent while one is on its way: they leave in the order pressed, each once the one before was answered, at most eight of one conversation and 32 in all, past which send is off until one goes and the line under the field says so (`보내지 못한 말이 너무 많아요. …`); ■ goes before those that wait.
 Words the computer did not take leave the conversation and come back to the field in front of what was written since, with those that waited behind them, in their order and with their files, and the reason stands under the field; the reason and the files wait there when another screen is open by then, until that agent is opened again and the words are sent or cleared (a bot's, until they change), and a computer of one-line replies gets several back on one line (`web/src/mobile/giveBack.ts`); the same words sent again as they were go under the same request, so a computer that did type them types nothing twice.
-A lost connection gives them back the same way.
+The reason leaves with what it is about: `파일을 다시 올리는 중이에요` once the files are in, and any other once the last file of a field with no words is taken off; files that wait for another agent's field go when its pane ends or its reply made room for newer ones.
+A lost connection gives nothing back but a message with files ([Words said with no link](#words-said-with-no-link)).
 A message is known in the record by its words, its order and where the record stood at the press: the first line after that place that says the same, one line for one message, so the same words sent twice are two bubbles and then two messages.
 Nothing is hidden by a timer: a taken message whose words the record holds otherwise, or never, such as a command, stays until the record goes on past it (a later message of this phone's, a turn after it that was answered, or, for a command, anything its agent writes after it).
 A bot's conversation and its threads do the same from their box ([Bots](bots.md#bots)).
+
+## Words said with no link
+
+With the link lost the field of a conversation, an agent's or a bot's, stays on and so does its send (mission-186, `web/src/mobile/later.ts`): the words stand as a bubble with their ring, and are kept on the phone with the request they go under, so closing the app loses none ([What the phone keeps](../../adr/0059-mobile-companion/kept-on-the-phone.md#what-the-phone-keeps)).
+A message already on its way when the link goes, and those waiting behind it, stay the same way, each its own.
+They go when the app is open and linked again, in their order, each once; nothing on the screen promises more than that.
+
+They go by themselves only where the conversation stands as it did on the screen they were written under: for an agent the same session, last changed at the same time and asking since the same time, as its row says; for a bot nothing said since, as its thread's row says.
+What stood on the screen counts, not what the list knew: words written under a kept copy are judged by the copy.
+All that waits in one conversation is judged at once, before any of it goes, so the first one's going does not hold back the second; where one may not go, neither do those said after it.
+Words that open a new thread have no question before them and go.
+
+Else, or where it cannot be told (a computer whose rows name no session, a conversation that had not been read), the bubble loses its ring and carries `보내기` and `되돌리기` (`SentChoiceRow` in `web/src/components/conversation/sending-ring.tsx`): the first sends the words now, off while there is no link, and the second puts them back in the field before what was written since.
+Words said later go at once past one that waits for the person.
+
+A message that was on its way is asked about first: the phone asks the computer whether it has that request (`known`, [Files and input](../../adr/0059-mobile-companion/files-and-input.md)), which types nothing, and only one it never had goes on to be judged.
+Where nobody can say, since Hide restarted on the computer meanwhile, or the computer is from before it could be asked, the person decides, under a line that says `갔는지 알 수 없어요`; the bubble goes by itself once the conversation is read and shows the words.
+A bot's messages carry a key the core keeps with them, so theirs is known after a restart too.
+
+Not kept for later, as before: keys, ■ and replies over the terminal or about a View, a choice, a merge, a start, a bot card's answer, a turn of talk mode, another agent picked to go on, and files.
+Send is off while the field holds a file and the link is lost; a message with a file that was on its way waits on the screen alone, and comes back to the field, with those said after it, once the computer says it never had it.
+What waits belongs to the computer it was said to, is gone after seven days or with the pairing, and comes back to its conversation when that computer is opened again.
 
 ## The quick keys
 

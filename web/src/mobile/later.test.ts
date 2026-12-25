@@ -241,6 +241,8 @@ describe.each(["session", "bot"] as const)("words said to a %s", (kind) => {
     talk.back(page, second!.id);
     expect([talk.field(page), drawn(page)]).toEqual(["둘\n쓰던 말", [["셋", "asks"]]]);
     // Words said now go at once: what waits for the person holds nothing up.
+    talk.open(page);
+    await page.settle();
     talk.say(page, "넷");
     await page.settle();
     expect(computer.arrived).toEqual(["하나", "넷"]);

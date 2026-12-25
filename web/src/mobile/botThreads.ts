@@ -10,7 +10,6 @@
 import { sameParts, takenParts, type SentParts } from "../sentParts";
 import { translate } from "../i18n/translator";
 import { keepAnswered } from "../answeredHere";
-import { tapFelt } from "./appBridge";
 import { answeredElsewhere } from "../components/desk/post-menu";
 import { answeredThread, type DeskQuote } from "../deskQuote";
 import { startBox, stoppedBox, withStopped, type BotPick, type DeskDraft, type ThreadStart } from "../deskBoxes";
@@ -34,10 +33,12 @@ type Send = (message: PhoneMessage, tap?: boolean) => boolean;
 
 let sendMessage: Send = () => false;
 let requestId: () => string = () => crypto.randomUUID();
+let tapFelt: () => void = () => undefined;
 
-/** Where messages go and how a request is named, set once by the connection (as `bindUploads`). */
-export function bindBotThreads(send: Send, newRequestId: () => string): void {
+/** Where messages go, how a request is named and how the phone answers a press, set once by the connection (as `bindUploads`). */
+export function bindBotThreads(send: Send, newRequestId: () => string, tap: () => void = () => undefined): void {
   sendMessage = send;
+  tapFelt = tap;
   requestId = newRequestId;
 }
 
@@ -446,7 +447,8 @@ function wordsBack(box: string, code: string | null, which?: (one: SentMessage) 
   const first = back[0];
   if (first?.to.kind !== "bot") return;
   const { text, requestId, to } = first;
-  if (code !== "uncertain" && code !== "in_flight" && !isUnsure(first)) return;
+  // While an earlier press of the box is still asked about, this one was not sent at all.
+  if (unanswered.has(unansweredKey(box)) || (code !== "uncertain" && code !== "in_flight" && !isUnsure(first))) return;
   const alone = back.length === 1 && !since;
   unanswered.set(unansweredKey(box), { text, agent: to.agent, draft: alone ? usePhone.getState().botDrafts[box] : to.draft, files: files.filter((file) => file.box === sentBox(first.id)).map((file) => file.id), requestId, intent: requestId });
 }
