@@ -10,8 +10,8 @@ use hide_agent_adapter::definition::{Catalog, UserFile, builtins};
 use serde_json::Value;
 
 const SIX: [&str; 6] = ["claude-code", "codex", "grok", "pi", "omp", "antigravity"];
-/// The fields every catalog row carried before definitions existed.
-const ROW_FIELDS: [&str; 17] = [
+/// The fields every catalog row carries.
+const ROW_FIELDS: [&str; 18] = [
     "agent",
     "cli_default_model",
     "efforts",
@@ -19,6 +19,7 @@ const ROW_FIELDS: [&str; 17] = [
     "id",
     "installed",
     "label",
+    "model_efforts",
     "model_labels",
     "models",
     "models_from_default",

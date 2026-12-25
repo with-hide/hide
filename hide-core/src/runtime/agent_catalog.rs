@@ -19,6 +19,11 @@
 //! list: never the model Hide AI asks its own requests of
 //! (with-hide/hide#3846).
 //!
+//! `efforts` are the ones the agent takes at all, and `model_efforts` what its
+//! CLI said of each listed model: the ones it takes (`takes`) and the one it
+//! runs at when a start names none (`default`). A model it says nothing of
+//! is absent there.
+//!
 //! `candidates` is the operator's agent list (Settings › Models by purpose): whom
 //! they want work handed to and what each row is for. Every agent that
 //! chooses who to start reads it here; nothing is refused for being outside
@@ -266,6 +271,7 @@ impl Runtime {
                 "models_from_default": false,
                 "cli_default_model": Value::Null,
                 "efforts": [],
+                "model_efforts": {},
                 "signed_in": Value::Null,
                 "weekly_used_percent": Value::Null,
                 "weekly_resets_at_ms": Value::Null,
@@ -387,6 +393,7 @@ impl Runtime {
             "models_from_default": models.from_default,
             "cli_default_model": models.default,
             "efforts": start.efforts,
+            "model_efforts": models.efforts,
             "signed_in": signed_in,
             "weekly_used_percent": weekly.map(|(used, _)| used),
             "weekly_resets_at_ms": weekly.and_then(|(_, resets)| resets),
@@ -621,6 +628,8 @@ struct Models {
     models: Value,
     labels: Value,
     default: Value,
+    /// What the CLI says of the efforts of each model it says it of.
+    efforts: Value,
     reason: Value,
     from_default: bool,
 }
@@ -631,6 +640,7 @@ impl Models {
             models: Value::Null,
             labels: Value::Null,
             default: Value::Null,
+            efforts: json!({}),
             reason: Value::Null,
             from_default: false,
         }
@@ -657,6 +667,7 @@ impl Models {
             models: json!(provider.models),
             labels: json!(provider.model_labels),
             default: json!(provider.cli_default_model),
+            efforts: json!(provider.model_efforts),
             ..Self::none()
         }
     }
@@ -672,12 +683,14 @@ impl Models {
                 models: json!(models.models),
                 labels: json!(models.model_labels),
                 default: json!(models.cli_default_model),
+                efforts: json!(models.model_efforts),
                 ..Self::none()
             },
             // What the profile's own settings run is unknown with its list.
             Some(_) => Self {
                 from_default: true,
                 default: Value::Null,
+                efforts: json!({}),
                 ..Self::of_agent(provider)
             },
         }

@@ -1922,7 +1922,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Desk passes no words to an agent's own CLI after `--`; choose the model and effort with --model and --effort and run the spawn again without `--`, or ask the operator to start that session themselves"
         }
         "invalid_launch_choice" => {
-            "Pass a --model that is a model name, and an --effort the agent's CLI takes (Claude Code: low, medium, high, xhigh, max; Codex: minimal, low, medium, high, xhigh), then run the command again"
+            "Pass a --model that is a model name, and an --effort the agent's CLI takes (Claude Code: low, medium, high, xhigh, max; Codex: minimal, low, medium, high, xhigh, max, ultra), then run the command again"
         }
         "worktree_unconfirmed" => {
             "The engine had not confirmed the new worktree in time and may still finish it; run the same command again with the same intent"
