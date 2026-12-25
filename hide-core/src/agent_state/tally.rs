@@ -1717,7 +1717,7 @@ pub mod phone {
         /// or its file's path, and a pane with no session yet says none.
         #[test]
         fn a_row_names_its_conversation_as_the_read_of_that_session_does() {
-            let path = "/Users/someone/.pi/sessions/2026-12-25.jsonl";
+            let path = "/pi/sessions/2026-12-25.jsonl";
             let payload = serde_json::from_value(json!({"agents": [
                 {"pane_id": "w1:p1", "agent": "pi", "agent_status": "idle", "state_change_seq": 1,
                  "lineage_session": crate::engine::tokens::session_digest(path)},
@@ -1735,7 +1735,7 @@ pub mod phone {
             assert_eq!(named("w1:p1"), json!(name));
             assert_eq!(name.len(), 16);
             assert_ne!(
-                conversation_name("/Users/someone/.pi/sessions/2026-12-26.jsonl"),
+                conversation_name("/pi/sessions/2026-12-26.jsonl"),
                 Some(name)
             );
             assert_eq!(named("w1:p2"), Value::Null);

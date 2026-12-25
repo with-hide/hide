@@ -1618,7 +1618,7 @@ mod tests {
     /// resumes keep it, and another session in the pane does not.
     #[test]
     fn a_row_names_its_conversation_the_same_through_a_new_title_a_sleep_and_a_wake() {
-        let session = "/Users/someone/.pi/sessions/one.jsonl";
+        let session = "/pi/sessions/one.jsonl";
         let named = |store: &mut AgentSleepStore, agents: serde_json::Value| {
             let mut session = payload(agents, &["w1:p2"]);
             store.settle_payload(&mut session, SleepScope::Core, None);
@@ -1652,7 +1652,7 @@ mod tests {
 
         let other = named(
             &mut store,
-            listed("Another title", 12, "/Users/someone/two.jsonl"),
+            listed("Another title", 12, "/pi/sessions/two.jsonl"),
         );
         assert_ne!(other.0, name);
     }
