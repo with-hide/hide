@@ -502,6 +502,7 @@ function connect(): void {
     }
     if (frame.type === "agents") {
       openPending();
+      reopenListed();
       resume(agentWay);
     }
     if (frame.type === "bots") resumeBotWords();
@@ -628,6 +629,17 @@ function reopenDetail(): void {
   // A new detail on hided starts the conversation over from its newest page.
   patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null, awaits: detail.awaits === "copy" ? "copy" : "held" } });
   send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true, turn_end: true });
+}
+
+/**
+ * A computer whose Hide just started answers an `open` before it has read its panes: the agent is `gone`, and it follows nothing of
+ * it since. Its list that then names the agent opens the detail again, once for each such answer.
+ */
+function reopenListed(): void {
+  const { detail, groups, folded } = usePhone.getState();
+  if (detail?.rows?.state !== "gone" || !agentOf(groups, detail.key, folded)) return;
+  patch({ detail: { ...detail, rows: null } });
+  reopenDetail();
 }
 
 /**

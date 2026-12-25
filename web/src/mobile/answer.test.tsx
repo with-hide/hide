@@ -94,6 +94,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("opens the detail again once the list names an agent its open was answered gone for, and never while it does not", async () => {
+  const { field, socket, serve, unmount } = await openDetail({ answer: true });
+  try {
+    const opens = () => socket.sent.filter((message) => message.type === "open").length;
+    const list = (...rows: PhoneAgent[]) => serve({ type: "agents", groups: rows.map((row) => ({ group: "seen" as const, count: 1, rows: [{ kind: "agent" as const, ...row }] })), devices: [], interface_language: "en", color_theme: null });
+    const first = opens();
+    // A Hide that just started: its panes are not read yet.
+    await list();
+    await serve({ type: "rows", device_id: "local", pane_id: "w1:p1", state: "gone" });
+    await list(agent({ pane_id: "w1:p2", root_pane_id: "w1:p2" }));
+    expect([opens() - first, field().disabled]).toEqual([0, true]);
+    await list(agent());
+    await list(agent());
+    expect([opens() - first, field().disabled]).toEqual([1, false]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("sends a reply of several lines as one input to a computer that answers, and refuses one past a phone message before it leaves", async () => {
   const { container, field, type, submit, inputs, send, unmount } = await openDetail({ answer: true });
   try {
