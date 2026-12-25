@@ -11,7 +11,7 @@ import { Elapsed } from "../components/elapsed";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { StatusMark } from "../components/status-mark";
 import { RowButton } from "../components/ui/row-button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
@@ -48,6 +48,16 @@ const STATE_TONE: Partial<Record<RowMark, string>> = {
   done: "text-success",
 };
 
+/** The state's word in its colour and since when: on the head cut to its one line, in the sheet `whole`. */
+function StateWords({ state, whole = false }: { state: HeadState; whole?: boolean }) {
+  return (
+    <span className={cn("flex min-w-0 items-center gap-x-xs", whole && "flex-wrap")} data-phone-status={whole ? undefined : state.word}>
+      <span className={cn(state.mark && STATE_TONE[state.mark], whole ? "break-keep" : "truncate")}>{state.word}</span>
+      {state.since === null ? null : <span className="shrink-0"><span aria-hidden="true">· </span><Elapsed since={state.since} /></span>}
+    </span>
+  );
+}
+
 /** `sheet` is null where there is nothing more to say, whose title is no press; `unseen` how many Views wait to be looked at, which the head says without the sheet. */
 export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, children }: { back: { label: string; onClick: () => void; tag: string }; lead: ReactNode; title: ReactNode; state: HeadState | null; unseen?: number; action?: ReactNode; sheet: HeadSheet | null; children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
@@ -58,16 +68,12 @@ export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, 
     act();
   };
   const line = state || unseen > 0 || sheet ? (
-    <>
-      {state ? (
-        <span className="flex flex-wrap items-center gap-x-xs" data-phone-status={state.word}>
-          <span className={state.mark ? STATE_TONE[state.mark] : undefined}>{state.word}</span>
-          {state.since === null ? null : <><span aria-hidden="true">·</span><Elapsed since={state.since} /></>}
-        </span>
-      ) : null}
+    // Always the one line: a long state is cut, and the sheet says it whole.
+    <span className="flex min-w-0 items-center gap-xs">
+      {state ? <StateWords state={state} /> : null}
       {unseen > 0 ? <span className="flex shrink-0 items-center gap-xs pl-xs text-foreground" data-phone-head-unseen={unseen}><StatusMark mark="look" />{unseen}</span> : null}
       {sheet ? <ChevronDownIcon aria-hidden="true" className="size-(--size-icon) shrink-0" /> : null}
-    </>
+    </span>
   ) : null;
   const label = [sheet?.title, state?.word, unseen > 0 ? t("mobile.about.unseen", { count: unseen }) : null].filter(Boolean).join(", ");
   return (
@@ -76,11 +82,11 @@ export function TalkHead({ back, lead, title, state, unseen = 0, action, sheet, 
       {sheet ? (
         <Sheet open={open} onOpenChange={setOpen}>
           {/* The find's field, which a row opens, keeps the keyboard as the sheet goes. */}
-          <SheetContent side="bottom" aria-describedby={undefined} data-phone-head-sheet="" onCloseAutoFocus={(event) => { if (document.activeElement?.matches("input, textarea")) event.preventDefault(); }}>
+          <SheetContent side="bottom" {...(state ? {} : { "aria-describedby": undefined })} data-phone-head-sheet="" onCloseAutoFocus={(event) => { if (document.activeElement?.matches("input, textarea")) event.preventDefault(); }}>
             <SheetPages<"page">
               words={(turn) => (
                 <>
-                  <SheetHeader><SheetTitle className="break-keep">{sheet.title}</SheetTitle></SheetHeader>
+                  <SheetHeader><SheetTitle className="break-keep">{sheet.title}</SheetTitle>{state ? <SheetDescription className="text-muted-foreground"><StateWords state={state} whole /></SheetDescription> : null}</SheetHeader>
                   {sheet.rows(go, () => turn("page"))}
                 </>
               )}
