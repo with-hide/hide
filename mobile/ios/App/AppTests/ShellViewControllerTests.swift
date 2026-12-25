@@ -201,6 +201,11 @@ final class ShellViewControllerTests: XCTestCase {
         // Taken back halfway up, it does the same.
         _ = heights([UIResponder.keyboardWillChangeFrameNotification], CGRect(x: 0, y: 280, width: 320, height: 200), 400, true)
         XCTAssertEqual(heights([UIResponder.keyboardWillHideNotification], CGRect(x: 0, y: 480, width: 320, height: 200), 480, false), [480])
+        // And nothing that followed the rise takes the room back.
+        for _ in 0..<20 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            XCTAssertEqual(web.frame.height, 480)
+        }
     }
 
     func testTheWebFrameIsTheWindowLessWhatTheKeyboardCovers() {
