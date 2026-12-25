@@ -2606,6 +2606,40 @@ fn ending_a_job_whose_leader_has_ended_finds_it_gone() {
     drop(child);
 }
 
+/// An agent asked to quit with its own key can be anywhere in its exit when
+/// its job is told to end: no such point is a failure to end it. macOS answers
+/// the group's signal there as it answers one that is not allowed
+/// (with-hide/hide#4519).
+#[cfg(unix)]
+#[test]
+fn ending_a_job_on_its_way_out_is_no_failure() {
+    let _serial = serial();
+    // The leader is the last to hold a terminal whose output nobody reads: on
+    // macOS its exit waits there a moment before it gives the output up.
+    let terminal = line_input::terminal();
+    let mut output = terminal.slave;
+    output.write_all(b"unread").unwrap();
+    let mut leader = OwnedChild::spawn(role_command("sleep").stderr(output)).unwrap();
+    ready_number(leader.take_stdout().unwrap());
+
+    terminate(leader.id()).unwrap();
+
+    let asked = Instant::now();
+    loop {
+        // Read before the end is asked, so the last one meets a leader that
+        // has ended and is not collected yet.
+        let exiting = is_alive(leader.id());
+        if let Err(error) = terminate_group(leader.id()) {
+            panic!("refused, the leader still exiting = {exiting}: {error}");
+        }
+        if !exiting {
+            break;
+        }
+        assert!(asked.elapsed() < HANG_LIMIT, "the leader never ended");
+        thread::yield_now();
+    }
+}
+
 #[test]
 fn liveness_is_what_the_system_says() {
     let _serial = serial();
@@ -3688,12 +3722,12 @@ mod line_input {
     };
 
     /// The terminal side a session reads from; its master stays open with it.
-    struct Terminal {
+    pub(super) struct Terminal {
         _master: File,
-        slave: File,
+        pub(super) slave: File,
     }
 
-    fn terminal() -> Terminal {
+    pub(super) fn terminal() -> Terminal {
         // SAFETY: plain calls on descriptors this test owns; `ptsname`'s
         // buffer is read before anything else in the process could call it.
         unsafe {
