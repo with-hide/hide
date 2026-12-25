@@ -513,6 +513,9 @@ impl Runtime {
             }
             return Ok(sent);
         }
+        if send.known {
+            return Err("not_known");
+        }
         if let Some(thread) = send.thread
             && self
                 .desk
@@ -3477,6 +3480,54 @@ pub(super) mod tests {
                 .any(|item| item["kind"] == "profile" && item["agent"] == "pi")
         );
         assert!(page["queued"].as_array().unwrap().is_empty());
+    }
+
+    /// Mission-186: a phone that lost an answer asks whether its message was
+    /// taken (`DeskThreadSend::known`), to a bot's conversation, a new thread
+    /// or a reply. One that was answers its thread, a restart later too; one
+    /// that was not is `not_known`, and the question posts nothing, though
+    /// it carries words that a send would post.
+    #[test]
+    fn a_question_about_a_message_answers_by_its_key_and_never_posts() {
+        fn ask(runtime: &mut Runtime, mut send: Value, text: &str) -> Result<Value, String> {
+            send["text"] = json!(text);
+            let mut send: DeskThreadSend = serde_json::from_value(send).expect("a send");
+            send.known = true;
+            let known = crate::model::DeskThreadCall::Send(send);
+            let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&known));
+            let answer =
+                runtime.desk_thread_call(known, crate::product_analytics::ActiveSurface::Phone);
+            runtime.desk_thread_end_call(loaded);
+            answer.map(|(value, ..)| value["thread"].clone())
+        }
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let talk = json!({"source": "conversation", "intent": "talk"});
+        let post = json!({"bot": "hide", "intent": "post"});
+        let reply = json!({"thread": 1, "intent": "reply"});
+        for text in ["", "네"] {
+            for send in [&talk, &post, &reply] {
+                let answer = ask(&mut runtime, send.clone(), text);
+                assert!(answer.is_err(), "{send}: {answer:?}");
+            }
+            assert!(rows(&runtime).is_empty(), "a question makes no thread");
+        }
+        assert_eq!(ask(&mut runtime, talk.clone(), "네"), Err("not_known".into()));
+        for (send, text) in [(&talk, "첫 말"), (&post, "새 글"), (&reply, "답글")] {
+            let mut sent = send.clone();
+            sent["text"] = json!(text);
+            call(&mut runtime, json!({ "send": sent })).unwrap();
+        }
+        let held = |runtime: &mut Runtime| {
+            [1, 2].map(|thread| call(runtime, json!({"read": {"thread": thread}})).unwrap())
+        };
+        let before = held(&mut runtime);
+        for (send, thread) in [(&talk, 1), (&post, 2), (&reply, 1)] {
+            assert_eq!(ask(&mut runtime, send.clone(), "네"), Ok(json!(thread)));
+        }
+        let other = json!({"thread": 1, "intent": "other"});
+        assert_eq!(ask(&mut runtime, other, "네"), Err("not_known".into()));
+        assert_eq!(held(&mut runtime), before, "nothing was posted");
     }
 
     /// Mission-163, W11, W6, W12, G4: another agent picked while a turn

@@ -1860,6 +1860,14 @@ async fn run(
     // that sent nothing for that long replaces its socket at once instead of
     // pinging one this loop may have ended. An older bundle ignores it.
     hello["silent_limit_ms"] = json!(SILENT_LIMIT.as_millis() as u64);
+    // An addition (mission-186): the name of what this computer remembers of
+    // this phone's input request ids (`Mobile::input_memory`). A message the
+    // phone sent as its link was lost is asked about by its id only while the
+    // name is the same; under another, or on a computer that says none, the
+    // person decides whether it goes again. An older bundle ignores it.
+    if let Some(memory) = mobile.input_memory(phone_id) {
+        hello["inputs"] = json!(memory);
+    }
     // An addition (mission-127, the direct road): where this computer's
     // direct door answers on the tailnet, while it does; the phone app tries
     // it before the relay on its next connect, and forgets it when a hello
@@ -3781,6 +3789,11 @@ async fn input(
     if let Some(state) = mobile.claimed_input(phone_id, request_id) {
         return claim_answer(&answer, state);
     }
+    // A question about a message whose answer the phone lost, not an input: past the claim there is nothing to say of
+    // it but that this memory does not know it, and nothing after this line, where input is made, ever sees it.
+    if message.get("known").is_some() {
+        return answer(false, Some("not_known"));
+    }
     let Some((key, agent)) =
         key_of(message).and_then(|key| projection.find(&key).map(|agent| (key, agent)))
     else {
@@ -4623,6 +4636,59 @@ mod tests {
                 (Some(false), expected)
             );
         }
+    }
+
+    /// A phone asks whether a message whose answer it lost was written
+    /// (`known`): a claimed id is answered by its claim, and any other is
+    /// `not_known` with nothing claimed, so nothing is typed, whatever the
+    /// question carries beside it. The memory's name says when that answer
+    /// can be believed.
+    #[tokio::test]
+    async fn a_lost_message_is_asked_about_by_its_id_under_the_same_memory() {
+        let mobile = mobile_with("asked-inputs", |_| {});
+        let name = || mobile.input_memory("phone-a").expect("a named memory");
+        let listed = asking_projection("question", 5);
+        let ask = async |id: &str, body: Value| {
+            let message = input_message(id, body);
+            let answer = input(&mobile, 0, "phone-a", &message, &listed, None).await;
+            (
+                answer["ok"].as_bool() == Some(true),
+                answer["reason"].as_str().map(str::to_owned),
+            )
+        };
+        let first = name();
+        assert_eq!(mobile.reserve_input("phone-a", "sent"), Reservation::Write);
+        mobile.settle_input("phone-a", "sent", Some(InputState::Written));
+        assert_eq!(ask("sent", json!({"known": true})).await, (true, None));
+        // An id is claimed before anything is written, so one still unclaimed wrote nothing.
+        for body in [
+            json!({"known": true}),
+            json!({"known": true, "text": ""}),
+            json!({"known": true, "text": "네"}),
+            json!({"known": true, "key": "Enter"}),
+            json!({"known": true, "leftover": "네"}),
+            json!({"known": true, "interrupt": true}),
+            json!({"known": false, "text": "네"}),
+        ] {
+            assert_eq!(
+                ask("never", body.clone()).await,
+                (false, Some("not_known".to_owned())),
+                "{body}"
+            );
+            assert_eq!(mobile.claimed_input("phone-a", "never"), None, "{body}");
+        }
+        // The name stands while everything claimed under it is remembered.
+        let mut claims = 0;
+        while mobile.claimed_input("phone-a", "sent").is_some() {
+            claims += 1;
+            let _ = mobile.reserve_input("phone-a", &format!("key-{claims}"));
+        }
+        assert!(claims > 1);
+        assert_ne!(name(), first, "an id was let go");
+        // Another phone's memory is its own, and a process begins another.
+        assert_eq!(mobile.input_memory("phone-b"), Some(first.clone()));
+        let restarted = mobile_with("asked-inputs-again", |_| {});
+        assert_ne!(restarted.input_memory("phone-b"), Some(first));
     }
 
     fn pane() -> AgentKey {

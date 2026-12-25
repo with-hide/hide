@@ -254,15 +254,17 @@ const keepCursor = (event: MouseEvent<HTMLElement>) => {
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  * With the computer out of reach (`away`) it is off as `disabled` makes it, but not under what is being written: a field switched off
- * closes the phone's keyboard, so it goes off only once it is left, and until then only its buttons are off.
+ * closes the phone's keyboard, so it goes off only once it is left, and until then only its buttons are off. A field that `keeps` what is
+ * sent with no link (`later.ts`) stays on, and so does its send as `sendDisabled` says.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, sendDisabled, lines = false, ring = false, over, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, away = false, keeps = false, sendDisabled, lines = false, ring = false, over, lead, trail, sendPlace, input, send, onStop, stopping = false }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
   placeholder: string;
   disabled: boolean;
   away?: boolean;
+  keeps?: boolean;
   sendDisabled: boolean;
   lines?: boolean;
   /** Focus lights the frame's border and ring, as `Input` draws them; off, the frame keeps one quiet border in focus. */
@@ -287,7 +289,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, awa
   const [writing, setWriting] = useState(false);
   // A browser takes the focus from a field that is switched off and says nothing of it.
   if (disabled && writing) setWriting(false);
-  const off = disabled || (away && !writing);
+  const off = disabled || (away && !keeps && !writing);
   const focus: Pick<ComponentProps<typeof Input>, "onFocus" | "onBlur"> = {
     onFocus: (event) => { setWriting(true); input?.onFocus?.(event); },
     onBlur: (event) => { setWriting(false); input?.onBlur?.(event); },

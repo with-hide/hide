@@ -5,6 +5,9 @@
 //
 // The record names no message of the phone's, so one is known by its words, its order and where the record stood at the press: the
 // first line after that place that says the same. No clock hides one.
+//
+// A message with no link waits as `later`, on the phone too (`keptBoxes.ts`), and goes by itself once the link is back and its
+// conversation still stands where it stood at the press; else, or where that cannot be told, it `asks` the person (`later.ts`).
 
 import { sentWords } from "../deskComposer";
 import type { DeskItem, ThreadLine } from "../desk";
@@ -14,14 +17,25 @@ import type { ThreadStart } from "../deskBoxes";
 import type { BotBox } from "./botThreads";
 import { phoneLines } from "./messages";
 import { keyTag, type AgentKey, type Conversation, type PhoneThreadPage } from "./protocol";
+import type { SentChoice } from "../components/conversation/sending-ring";
+import type { PhoneAgent, PhoneThreadRow } from "./protocol";
 import type { BotDraft, BotPage, Detail, ReplyDraft } from "./store";
 
 export type SentMessage = {
   id: number;
   /** The conversation it stands in: an agent's (`agentPlace`) or a bot's box (`boxKey`). */
   place: string;
-  /** It waits for the one before it, is on its way, or was taken and is not shown by the computer yet. */
-  state: "waiting" | "going" | "taken";
+  /** The request it goes under however often it is sent, by which the computer takes it once; a bot's retry key too. */
+  requestId: string;
+  /**
+   * It waits for the link (`later`), for the one before it, or is on its way; the person decides whether it goes (`asks`); or it was
+   * taken and is not shown by the computer yet.
+   */
+  state: "later" | "waiting" | "going" | "asks" | "taken";
+  /** Where its conversation stood on the screen it was written under (`agentStands`, `threadStands`); null where that is not known. */
+  stood: string | null;
+  /** The computer's memory of requests it may have been written to (`inputs` in the hello), null for a computer that names none; absent while it never left this phone. */
+  wrote?: string | null;
   /** It stands in the waiting line over the box, not in the conversation: the computer holds words back while the agent works. */
   line: boolean;
   /** The computer shows it already, though its answer has not come: drawn no more, and nothing of it goes back to the box. */
@@ -36,12 +50,14 @@ export type SentMessage = {
   after: { id: number | null; line: number; at: number | null };
   /** Who it goes to, and what its box held. */
   to:
-    | { kind: "agent"; key: AgentKey; requestId: string; draft: ReplyDraft }
+    | { kind: "agent"; key: AgentKey; draft: ReplyDraft }
     | { kind: "bot"; box: BotBox; draft: BotDraft | undefined; agent: DeskAgentId | null; /** The conversation begins with it: there was none at the press. */ begins: boolean; /** The message its thread was started from, once it made one: quoted over it until the thread's page is read. */ start?: ThreadStart; /** It answers another thread's question: its record is that thread's. */ elsewhere: boolean };
 };
 
 /** The most messages of one conversation the computer has not taken; past it send is off until one is. */
 export const SENT_MAX = 8;
+/** The most of every conversation together: what waits for a link that is long gone stays a few pages of words. */
+export const SENT_MAX_ALL = 32;
 /** The most messages kept that were taken and not shown, over every conversation; past it the oldest goes. */
 const TAKEN_MAX = 32;
 
@@ -55,11 +71,24 @@ export const newSentId = (): number => (lastId += 1);
 
 const untaken = (message: SentMessage): boolean => message.state !== "taken";
 
-/** Whether `place` has as many messages on their way as may be. */
-export const sentFull = (sent: readonly SentMessage[], place: string): boolean => sent.filter((one) => one.place === place && untaken(one)).length >= SENT_MAX;
+/** Whether `place`, or all of them together, has as many messages the computer has not taken as may be. */
+export const sentFull = (sent: readonly SentMessage[], place: string): boolean => {
+  const left = sent.filter(untaken);
+  return left.length >= SENT_MAX_ALL || left.filter((one) => one.place === place).length >= SENT_MAX;
+};
 
-/** Whether a message is a command to its agent, which often opens no turn and may leave no record. */
-export const isCommand = ({ text }: SentMessage): boolean => text.trimStart().startsWith("/");
+/** Whether a message is a command to its agent, which often opens no turn and may leave no record; a path said first is none. */
+export const isCommand = ({ text }: SentMessage): boolean => /^\s*\/[\w:-]+(\s|$)/u.test(text);
+
+/** Where an agent's conversation stands, as its row says: which one it is, when the agent last changed and since when it asks. Null where the row does not tell. */
+export const agentStands = (row: PhoneAgent | null): string | null =>
+  row?.session === undefined || row.changed_at_unix_ms === null ? null : JSON.stringify([row.session, row.changed_at_unix_ms, row.request_since_unix_ms ?? null]);
+
+/** The same of a bot's conversation or thread: which one it is and when something was last said in it. */
+export const threadStands = (row: PhoneThreadRow | null): string | null => (row ? JSON.stringify([row.at_unix_ms, row.last_at_unix_ms]) : null);
+
+/** Whether nobody can say if the computer has a message that asks: it may have been written, to a memory that is gone. */
+export const isUnsure = ({ state, wrote }: SentMessage): boolean => state === "asks" && wrote !== undefined;
 
 /** `sent` with `message` last. */
 export function withSent(sent: readonly SentMessage[], message: SentMessage): SentMessage[] {
@@ -78,11 +107,14 @@ export const taken = (sent: readonly SentMessage[], id: number, line: boolean): 
 /** The messages drawn in the conversation of `place`, or in its waiting line. */
 export const drawnSent = (sent: readonly SentMessage[], place: string | null, line: boolean): SentMessage[] => sent.filter((one) => one.place === place && !one.shown && one.line === line);
 
-/** A message as a session's conversation draws the record's own, its files by their names as it names a photo's (`lineFiles`). */
-export function sentLine({ id, text, files, at, state }: SentMessage): ThreadLine {
+/** A message as a session's conversation draws the record's own, its files by their names as it names a photo's (`lineFiles`), with its `sending` (`sendingOf`). */
+export function sentLine({ id, text, files, at }: SentMessage, sending: boolean | SentChoice): ThreadLine {
   const images = files.map((file) => ({ type: "image" as const, data: "", mimeType: "", uri: file.path }));
-  return { kind: "user", id: `sent:${id}`, message: null, text, images, origin: "operator", peer: null, letterKind: null, summary: null, end: null, atMs: at, sending: state !== "taken" };
+  return { kind: "user", id: `sent:${id}`, message: null, text, images, origin: "operator", peer: null, letterKind: null, summary: null, end: null, atMs: at, sending };
 }
+
+/** What stands by a message: the ring until the computer took it, or what the person can do with one that asks. */
+export const sendingOf = (message: SentMessage, choice: (message: SentMessage) => SentChoice): boolean | SentChoice => (message.state === "asks" ? choice(message) : message.state !== "taken");
 
 /** The same as a bot's conversation draws its page's own; its number is below every item's. */
 export function sentItem({ id, text, files, at, spoken }: SentMessage): Extract<DeskItem, { kind: "user" }> {
@@ -122,10 +154,11 @@ export function settled(sent: readonly SentMessage[], place: string, { said = []
   const own = sent.filter((one) => one.place === place).map((one) => ({ ...one, after: { ...one.after } }));
   const claimed = new Set<number>();
   own.forEach((message, at) => {
-    // One that never left this phone is no line of the computer's, though another screen said the same.
-    if (message.shown || message.state === "waiting") return;
+    // One that never left this phone is no line of the computer's, though another screen said the same; one written as its link was
+    // lost is asked about by its request first (`later.ts`).
+    if (message.shown || message.state === "waiting" || message.state === "later" || (message.state === "asks" && !isUnsure(message))) return;
     // With nothing known of where the record stood, only its newest line can be this one, and before the answer only an unanswered one.
-    const recorded = (blind(message) ? said.slice(-1).filter((one) => message.state === "taken" || !one.answered) : said).find((one) => later(one, message.after) && says(message, one));
+    const recorded = (blind(message) ? said.slice(-1).filter((one) => message.state !== "going" || !one.answered) : said).find((one) => later(one, message.after) && says(message, one));
     if (recorded) {
       message.shown = true;
       claimed.add(recorded.id);
@@ -146,7 +179,7 @@ export function settled(sent: readonly SentMessage[], place: string, { said = []
   return sent.flatMap((one) => {
     const next = now.get(one.id);
     if (!next) return [one];
-    return next.shown && next.state === "taken" ? [] : [next];
+    return next.shown && (next.state === "taken" || next.state === "asks") ? [] : [next];
   });
 }
 

@@ -4089,6 +4089,12 @@ pub struct DeskThreadSend {
     /// external-connections D-29).
     #[serde(skip)]
     pub author: DeskThreadOpener,
+    /// Asks only whether a message with this `intent` was taken, from a phone
+    /// whose link was lost as it sent one: answered as that message was, or
+    /// refused `not_known`, and nothing is ever posted for it, whatever else
+    /// it carries. Set by hided alone, never a window's call.
+    #[serde(skip)]
+    pub known: bool,
     /// Captured off the owner lock, never accepted from the caller.
     #[serde(skip)]
     pub(crate) initial: Option<Box<crate::desk::Initial>>,

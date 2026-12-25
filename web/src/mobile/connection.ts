@@ -63,11 +63,12 @@ import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
-import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls, threadReads } from "./botThreads";
+import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls, resumeBotWords, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
-import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
-import { giveBack, openBar } from "./giveBack";
-import { agentPlace, changed, isCommand, newSentId, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
+import { followBars, giveBack, openBar } from "./giveBack";
+import { answered, keepForLater, nextToGo, resume, sendAsked, type Way } from "./later";
+import { agentPlace, agentStands, changed, isCommand, newSentId, sentBox, sentFull, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import type { Presence } from "./presence";
@@ -282,7 +283,7 @@ function felt(message: PhoneMessage): boolean {
   switch (message.type) {
     case "input": return "text" in message || "choice" in message || "leftover" in message;
     case "queue": return message.action === "send";
-    case "bot_thread": return "send" in message.call || "deliver" in message.call || "approval" in message.call;
+    case "bot_thread": return ("send" in message.call && !message.call.send.known) || "deliver" in message.call || "approval" in message.call;
     case "start_agent": case "delegate_pr": case "answer_mission": case "human_turn_done": case "merge_pr": return true;
     default: return false;
   }
@@ -290,6 +291,7 @@ function felt(message: PhoneMessage): boolean {
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
 bindBoxes(keptBy);
+followBars();
 bindTalks(keptBy, threadReads, () => heardAt);
 bindStills(send, () => newRequestId());
 
@@ -382,6 +384,7 @@ function connect(): void {
       if (frame.id === FIRST_LISTS_PING) {
         const gone = dropUnheard();
         if (by) dropFrames(by, gone);
+        resume(agentWay);
       }
       settleInSight();
       return;
@@ -499,7 +502,9 @@ function connect(): void {
     }
     if (frame.type === "agents") {
       openPending();
+      resume(agentWay);
     }
+    if (frame.type === "bots") resumeBotWords();
     // Reconcile this phone's receiving choice after hello.
     if (frame.type === "meta") { void syncPush(); void syncAppPush(); }
     if (frame.type === "push_state" && !appHost()) browserPushResult(frame.notifications);
@@ -535,8 +540,8 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   lastNow = null;
   // A choice on its way may have landed: each is answered in the terminal from now on.
   for (const requestId of Object.keys(state.answering)) settleChoice(requestId, false, "uncertain");
-  const places = new Set(state.sent.flatMap((one) => (one.to.kind === "agent" && one.state !== "taken" ? [one.place] : [])));
-  for (const place of places) wordsBack(place, "offline");
+  askedInputs.clear();
+  keepForLater("agent");
   // A choice and a message say so themselves.
   if (state.pendingInput) patch({ pendingInput: null, ...(state.pendingInput.kind === "choice" || state.pendingInput.kind === "message" ? {} : { inputError: inputFailure("offline") }) });
   if (state.startSheet.pending) patch({ startSheet: { ...state.startSheet, pending: null, error: startFailure("offline") } });
@@ -652,6 +657,8 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
   patch({ pendingOpen: null, backTrail, detail: { ...unreadDetail(key, tab, offList), ...(over ? { over: true as const } : {}) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   openBar(key);
+  // One the lists do not hold is judged by now, since it is the one on screen.
+  resume(agentWay);
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view: "conversation", thread: true, background_end: true, turn_end: true });
 }
@@ -1333,9 +1340,54 @@ export function sendReply(text: string): boolean {
 }
 
 /**
+ * Whether words said to agent `key` now will wait in the computer's line, by the core's own rule (`Queues::route`): while the agent
+ * works or others wait before them. One said a moment ago has it at work.
+ */
+function willWait(key: AgentKey, said: readonly SentMessage[]): boolean {
+  const { queues, groups, folded, detail } = usePhone.getState();
+  const agent = agentOf(groups, key, folded);
+  const queue = sameKey(detail?.key ?? null, key) ? detail?.queue : null;
+  return queues && ((agent !== null && agentWorking(agent)) || (queue?.state === "waiting" && queue.lines.length > 0) || said.some((one) => one.place === agentPlace(key) && one.state !== "asks" && !one.shown && !(one.state === "taken" && isCommand(one))));
+}
+
+/** Words to an agent as `later.ts` asks about and sends them. */
+const agentWay: Way = {
+  kind: "agent",
+  stands: ({ to }) => {
+    const { connected, groups, unheard, folded, detail } = usePhone.getState();
+    if (to.kind !== "agent" || !connected || !groups || unheard.includes("agents")) return undefined;
+    const row = agentOf(groups, to.key, folded);
+    // One the lists do not hold may only be left out of them, or not be there again yet: it is said to be so where the person looks at it.
+    return row ? agentStands(row) : unheard.length === 0 && sameKey(detail?.key ?? null, to.key) ? null : undefined;
+  },
+  knows: ({ wrote }) => typeof wrote === "string" && wrote === usePhone.getState().inputs,
+  ask: (message) => {
+    if (message.to.kind !== "agent" || !send({ type: "input", request_id: message.requestId, device_id: message.to.key.device_id, pane_id: message.to.key.pane_id, known: true })) return false;
+    askedInputs.set(message.requestId, message.id);
+    return true;
+  },
+  line: (message) => {
+    const { sent } = usePhone.getState();
+    return message.to.kind === "agent" && willWait(message.to.key, sent.slice(0, sent.findIndex((one) => one.id === message.id)));
+  },
+  back: (place, code, which) => wordsBack(place, code, which),
+  send: () => sendNext(),
+};
+/** The messages asked about, by the request the answer comes under. */
+const askedInputs = new Map<string, number>();
+
+/** `보내기` and `되돌리기` on a message that asks (`later.ts`). */
+export const sendKept = (id: number): void => sendAsked(id, agentWay);
+export function takeKept(id: number): void {
+  const message = usePhone.getState().sent.find((one) => one.id === id);
+  if (message) wordsBack(message.place, null, (one) => one.id === id);
+}
+
+/**
  * Says `text` in the open conversation (mission-186): the words and files leave the bar at the press and stand at the conversation's
  * end, or in the waiting line where the computer will put them, until its own record shows them (`sentWords.ts`). One pressed while
  * another input is on its way goes once that is answered, in the order pressed (`sendNext`); one not taken comes back (`wordsBack`).
+ * With no link the words, and never files, wait on this phone (`later.ts`).
  */
 export function sendMessage(written: string): boolean {
   // Blank lines at the end go nowhere: some records keep them and some do not, and what is drawn is what the record will hold.
@@ -1343,7 +1395,7 @@ export function sendMessage(written: string): boolean {
   const state = usePhone.getState();
   const place = state.detail && agentPlace(state.detail.key);
   if (!place || sentFull(state.sent, place)) return false;
-  if (!state.connected) {
+  if (!state.connected && hasFiles(REPLY_BAR)) {
     patch({ inputError: inputFailure("offline") });
     return false;
   }
@@ -1354,10 +1406,9 @@ export function sendMessage(written: string): boolean {
   // What is said goes at the session's end, so the conversation goes back there from where a find took it.
   if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const agent = agentOf(state.groups, key, state.folded);
-  // The core's own rule (`Queues::route`): words wait while the agent works or others wait before them. One said a moment ago has it at work.
-  const line = state.queues && ((agent !== null && agentWorking(agent)) || (detail.queue?.state === "waiting" && detail.queue.lines.length > 0) || state.sent.some((one) => one.place === place && !one.shown && !(one.state === "taken" && isCommand(one))));
   const id = newSentId();
-  const message: SentMessage = { id, place, state: "waiting", line, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: Date.now(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, requestId, draft } };
+  const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(key, state.sent), wrote: state.inputs } : { state: "later", line: false };
+  const message: SentMessage = { ...now, id, requestId, place, stood: detail.stood ?? null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: Date.now(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
   patch({ sent: withSent(usePhone.getState().sent, message), inputError: null });
   setReplyDraft(key, { text: "", question: undefined, unsent: undefined });
   sendNext(id);
@@ -1372,26 +1423,28 @@ function refusalRead(key: AgentKey): void {
 /** Sends the oldest message that waits, once nothing else is on its way: the computer types one input at a time. `pressed` is the one pressed just now, which the phone answers with a tap. */
 function sendNext(pressed: number | null = null): void {
   const { pendingInput, sent } = usePhone.getState();
-  const next = sent.find((one) => one.to.kind === "agent" && one.state === "waiting");
+  const next = nextToGo(sent, "agent");
   if (pendingInput || sent.some((one) => one.to.kind === "agent" && one.state === "going") || next?.to.kind !== "agent") {
     if (pressed !== null) tapFelt();
     return;
   }
-  const { key, requestId } = next.to;
+  const { requestId } = next;
+  const { key } = next.to;
   const files = replyFiles(sentBox(next.id));
-  if (files && send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) patch({ pendingInput: { requestId, kind: "message" }, sent: changed(sent, next.id, { state: "going" }) });
-  else {
-    wordsBack(next.place, files ? "offline" : "attachment_lost");
+  if (!files) {
+    wordsBack(next.place, "attachment_lost");
     sendNext();
-  }
+  } else if (send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) patch({ pendingInput: { requestId, kind: "message" }, sent: changed(sent, next.id, { state: "going" }) });
+  // Else the link is gone, and the message waits for it (`keepForLater`).
 }
 
 /** Gives the messages of `place` back to their agent's field (`giveBack`). The same words sent again are the same reply (B27), so one that came back alone keeps its request. */
-function wordsBack(place: string, code: string): void {
+function wordsBack(place: string, code: string | null, which?: (one: SentMessage) => boolean): void {
   const { files, replyDrafts } = usePhone.getState();
-  const [first, ...rest] = giveBack(place, code);
+  const [first, ...rest] = giveBack(place, code, which);
   if (first?.to.kind !== "agent") return;
-  const { key, requestId, draft } = first.to;
+  const { requestId } = first;
+  const { key, draft } = first.to;
   const tag = keyTag(key);
   if (rest.length > 0 || replyDrafts[tag]?.text || replyDrafts[tag]?.question) return;
   const ids = files.filter((file) => file.box === sentBox(first.id)).map((file) => file.id);
@@ -1562,9 +1615,22 @@ function replyLanded(requestId: string): void {
 
 /** An input was answered: what waited behind it goes, ■ before the words. */
 function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null, queued: boolean): void {
+  const about = requestId === undefined ? undefined : askedInputs.get(requestId);
+  if (requestId !== undefined && about !== undefined) {
+    askedInputs.delete(requestId);
+    onAsked(about, ok, reason);
+    return;
+  }
   settleInput(requestId, ok, reason, queued);
   sendWaitingStop();
   sendNext();
+}
+
+/** The computer said whether it has message `id`; of one it is still writing, or cannot tell of, it says that. */
+function onAsked(id: number, ok: boolean, reason: string | null): void {
+  const message = usePhone.getState().sent.find((one) => one.id === id && one.state === "later");
+  if (ok && message) settleMessage(message, true, null, message.line);
+  answered(id, ok ? "taken" : reason === "not_known" ? "never" : "unknown", agentWay);
 }
 
 function settleInput(requestId: string | undefined, ok: boolean, reason: string | null, queued: boolean): void {
@@ -1574,7 +1640,7 @@ function settleInput(requestId: string | undefined, ok: boolean, reason: string 
   }
   const { pendingInput: pending, sent } = usePhone.getState();
   // One a computer answers without its id is the one waited for.
-  const message = sent.find((one) => one.state === "going" && one.to.kind === "agent" && (requestId === undefined ? !pending || pending.kind === "message" : one.to.requestId === requestId));
+  const message = sent.find((one) => one.state === "going" && one.to.kind === "agent" && (requestId === undefined ? !pending || pending.kind === "message" : one.requestId === requestId));
   if (message) {
     if (pending?.kind === "message") patch({ pendingInput: null });
     settleMessage(message, ok, reason, queued);
@@ -2078,7 +2144,7 @@ function enter(host: PairedHost, kept: readonly KeptFrame[]): void {
   attempt = 0;
   applyKept(kept);
   patch({ screen: "app", macName: host.name, room: host.room });
-  void restoreWords();
+  void restoreWords().then(() => { resume(agentWay); resumeBotWords(); });
   connect();
 }
 
@@ -2118,6 +2184,7 @@ export function leaveHost(listScope: "all" | "one"): void {
 /** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
 function forgetRequests(): void {
   sentReplies.clear();
+  askedInputs.clear();
   lastMissionAnswer = null;
   lastMaterial = null;
   lastNow = null;

@@ -18,7 +18,7 @@ const BEFORE: Line[] = [[1, "you", "좋아요"], [2, "agent", "두 가지예요.
 let next = 0;
 const pressed = (text: string, conversation: Conversation | null = talk(BEFORE), more: Partial<SentMessage> = {}): SentMessage => ({
   id: (next += 1), place: agentPlace(KEY), state: "going", line: false, shown: false, text, files: [], at: 0,
-  after: sessionPlace({ conversation, queue: null } as Pick<Detail, "conversation" | "queue">, T0 + 2000), to: { kind: "agent", key: KEY, requestId: `r${next}`, draft: { text } }, ...more,
+  after: sessionPlace({ conversation, queue: null } as Pick<Detail, "conversation" | "queue">, T0 + 2000), requestId: `r${next}`, stood: null, to: { kind: "agent", key: KEY, draft: { text } }, ...more,
 });
 const reads = (sent: readonly SentMessage[], lines: readonly Line[], how: { anew?: boolean; dropFrom?: number; more?: Partial<Conversation> } = {}) =>
   sessionShown(sent, KEY, talk(lines, how.more), { anew: how.anew ?? false, dropFrom: how.dropFrom ?? null });

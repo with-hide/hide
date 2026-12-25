@@ -27,7 +27,7 @@ import { overReadings } from "./usageModel";
 import { reread, searched, type SessionFind } from "./sessionFind";
 import type { Away } from "./link";
 import { scrollToTop } from "./keptTop";
-import { queueShown, sessionShown, type SentMessage } from "./sentWords";
+import { agentStands, queueShown, sessionShown, type SentMessage } from "./sentWords";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -225,6 +225,8 @@ export type Detail = {
    * (`keptTalk.ts`), or what it held as the person came back to it from the terminal, during which the computer read none (`view`).
    */
   awaits?: "held" | "copy" | "view";
+  /** Where the conversation that stands stood as the computer last said it (`agentStands`), a copy's as it was left. */
+  stood?: string | null;
   /** The agent worked as the copy that stands was left, so its last turn is drawn as it stood then. */
   unfinished?: true;
   /** What the conversation held when the person last had it in sight, until the computer has said what came since; and what did (`newWords.ts`). */
@@ -403,6 +405,11 @@ export type PhoneState = {
   sentFiles: boolean;
   /** Whether the open computer takes another agent for a Hide Bot thread's next turn and `새 주제로 시작` (`switch` in its hello on this page, mission-163); false until it says so, so a computer before it keeps a thread's agent fixed and no room menu. */
   switches: boolean;
+  /**
+   * The computer's memory of the requests this phone sent, by name (`inputs` in its hello): under the same name it still knows every one
+   * sent since it was said; null from a computer that names none.
+   */
+  inputs: string | null;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
   /**
@@ -613,6 +620,7 @@ const initial: PhoneState = {
   askFoldsMany: false,
   sessionAskFolds: false,
   queues: false,
+  inputs: null,
   terminalKeys: false,
   terminalChords: false,
   finds: false,
@@ -767,6 +775,7 @@ export function applyFrame(frame: ServerFrame): void {
         askFoldsMany: frame.ask_fold_many === true,
         sessionAskFolds: frame.session_ask_fold === true,
         queues: frame.queue === true,
+        inputs: typeof frame.inputs === "string" ? frame.inputs : null,
         terminalKeys: frame.terminal_keys === true,
         terminalChords: frame.terminal_chords === true,
         finds: frame.find === true,
@@ -813,6 +822,7 @@ export function applyFrame(frame: ServerFrame): void {
         ...keptChoices(state, frame.groups),
         interfaceLanguage: frame.interface_language,
         colorTheme: frame.color_theme,
+        ...(state.detail && follows(state.detail) ? { detail: { ...state.detail, stood: agentStands(agentOf(frame.groups, state.detail.key, frame.folded)) } } : {}),
       });
       return;
     case "missions": {
@@ -917,7 +927,8 @@ export function applyFrame(frame: ServerFrame): void {
       const heard: Partial<Detail> = conversation === "none" || anew ? { awaits: undefined, unfinished: undefined, session: frame.session ?? undefined } : answers && frame.mode === "append" ? { awaits: undefined } : {};
       // In the one change: the words a record brings take the place of the ones this phone drew.
       const sent = conversation === "none" ? state.sent : sessionShown(state.sent, detail.key, conversation, { anew: anew && joined === null, dropFrom: typeof frame.drop_from === "number" ? frame.drop_from + shift : null });
-      patch({ detail: { ...detail, conversation, shift, running, find, ...heard, ...told }, sent });
+      const next: Detail = { ...detail, conversation, shift, running, find, ...heard, ...told };
+      patch({ detail: follows(next) ? { ...next, stood: agentStands(agentOf(state.groups, detail.key, state.folded)) } : next, sent });
       return;
     }
     case "found": {
@@ -971,6 +982,9 @@ export function applyFrame(frame: ServerFrame): void {
       return;
   }
 }
+
+/** Whether the conversation on screen goes on with its agent: read from the computer, and not left for the terminal, during which it reads none. */
+const follows = ({ conversation, awaits, view }: Detail): boolean => conversation !== null && conversation !== "none" && !awaits && view === "conversation";
 
 /** The frames a computer always sends at first. */
 type ListFrameType = Exclude<KeptFrameType, "usage">;

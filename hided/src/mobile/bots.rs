@@ -129,7 +129,8 @@ enum Press {
 impl Call {
     fn press(&self) -> Option<Press> {
         match self {
-            Call::Send(_) => Some(Press::Message),
+            // A question about a message is no press: it claims nothing.
+            Call::Send(send) => (!send.known).then_some(Press::Message),
             Call::Approval { .. } => Some(Press::Answer),
             Call::Read { .. }
             | Call::List { .. }
@@ -188,6 +189,11 @@ struct Send {
     /// whose hello says `spoken`, since one before it refuses the field.
     #[serde(default)]
     spoken: bool,
+    /// Whether the message sent under `intent` was taken, asked by a phone
+    /// whose link was lost as it sent it (mission-186): nothing is sent. A
+    /// phone asks only a computer whose hello says `inputs`.
+    #[serde(default)]
+    known: bool,
     /// The bots the person picked with `@`, by id (PRD bot-to-bot-talk 3,
     /// `DeskThreadSend::to`); a phone sends it only to a computer whose
     /// hello says `bot_talk`.
@@ -268,6 +274,9 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             if send.thread.is_none() && !send.bot.as_deref().is_some_and(listed) {
                 return Err("gone");
             }
+            if send.known && (send.intent.is_none() || !send.stages.is_empty()) {
+                return Err("invalid_request");
+            }
             json!({"send": {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
                 "source": send.source, "start":send.start,"continue_with":send.continue_with,
@@ -276,7 +285,10 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             }})
         }
     };
-    let typed = serde_json::from_value(value.clone()).map_err(|_| "invalid_request")?;
+    let mut typed = serde_json::from_value(value.clone()).map_err(|_| "invalid_request")?;
+    if let (Call::Send(asked), hide_core::DeskThreadCall::Send(send)) = (call, &mut typed) {
+        send.known = asked.known;
+    }
     match call {
         Call::Send(send) if !send.stages.is_empty() => {
             let stages = super::phone::stages_of(&json!({"stages": send.stages}))?;
@@ -691,6 +703,38 @@ mod tests {
         assert_eq!(
             core_call(&way, &bots(&["hide"])).err(),
             Some("invalid_request")
+        );
+    }
+
+    /// A phone asks whether a message whose answer it lost was taken
+    /// (`known`): the core is asked by the key alone and told it is a
+    /// question, it is no press that claims or counts anything, and a
+    /// message sent in the usual way is never marked so.
+    #[test]
+    fn a_question_about_a_message_reaches_the_core_as_one() {
+        let known = |send: Value| {
+            let call = call(json!({ "send": send })).unwrap();
+            let presses = call.press().is_some();
+            core_call(&call, &bots(&["hide"])).map(|call| match call {
+                CoreCall::Call(call) => match *call {
+                    hide_core::DeskThreadCall::Send(send) => (send.known, presses),
+                    _ => panic!("a send"),
+                },
+                CoreCall::Files(_) => panic!("no files"),
+            })
+        };
+        assert_eq!(
+            known(json!({"thread": 3, "text": "", "intent": "k1", "known": true})),
+            Ok((true, false))
+        );
+        assert_eq!(
+            known(json!({"thread": 3, "text": "x", "intent": "k1"})),
+            Ok((false, true))
+        );
+        assert_eq!(
+            known(json!({"thread": 3, "text": "", "known": true})),
+            Err("invalid_request"),
+            "a question names the message"
         );
     }
 

@@ -47,7 +47,7 @@ import { useTalkStore } from "../../voice/talk";
 import { ReadingMark, SpeakingTurn } from "./voice-parts";
 import { useVoiceStore, type VoiceSession } from "../../voice/dictation";
 import { RuleLine } from "../conversation/rule-line";
-import { RING_BESIDE, SendingRing } from "../conversation/sending-ring";
+import { onItsWay, RING_BESIDE, SendingRing, SentChoiceRow, type SentChoice } from "../conversation/sending-ring";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { NewWordsLine } from "../conversation/new-words-line";
@@ -421,8 +421,8 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   mine?: boolean;
   /** Spoken in talk mode: `🎤 말로` heads its words (`SpokenMark`). */
   spoken?: boolean;
-  /** Drawn by this screen before the computer's page holds it: true until the computer took it. */
-  sending?: boolean;
+  /** Drawn by this screen before the computer's page holds it: true until the computer took it, or what the person can do with one that waits for them. */
+  sending?: boolean | SentChoice;
   /**
    * A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요`, `지금 전달`
    * where the running turn takes it (`first`, the one ↵ in the empty box gives) and `취소`, or `전달하는 중` on its way.
@@ -468,10 +468,11 @@ function UserMessage({ text, mentions, attachments = [], mine = false, spoken = 
   return (
     <div className={cn("flex min-w-0 flex-col gap-xs", mine && cn("items-end", MINE_WIDTH))} data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
       <div className={cn(MESSAGE_COLUMN, "gap-xs", mine && "max-w-full items-end", sending !== undefined && "relative", queued && "opacity-(--opacity-secondary)")}>
-        {sending === undefined ? null : <SendingRing on={sending} className={RING_BESIDE} />}
+        {sending === undefined ? null : <SendingRing on={onItsWay(sending)} className={RING_BESIDE} />}
         {body && menu ? <PostMenu post={menu.post} menu={menu.actions}>{body}</PostMenu> : body}
         <SentFiles attachments={attachments} menu={menu} />
       </div>
+      {typeof sending === "object" ? <SentChoiceRow choice={sending} /> : null}
       {queued ? (
         <p className="flex items-center gap-sm text-caption text-muted-foreground">
           {queued.failure ? null : <StatusMark mark="quiet" read />}
@@ -1317,8 +1318,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   size?: DeskChatSize;
   /** What the small ask window's messages with no picture were about, by item. */
   named?: ReadonlyMap<number, string>;
-  /** The items this screen drew itself, before the computer's page holds them, by whether each is still on its way (`sentWords.ts` on the phone). */
-  sending?: ReadonlyMap<number, boolean>;
+  /** The items this screen drew itself, before the computer's page holds them, by whether each is still on its way or waits for the person (`sentWords.ts` on the phone). */
+  sending?: ReadonlyMap<number, boolean | SentChoice>;
   /** Each day's line stands over its first message (a bot's lasting conversation). */
   days?: boolean;
   /** The first item that came since the person last had the conversation in sight (the phone), over which `여기부터 새 말` stands. */

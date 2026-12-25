@@ -122,6 +122,9 @@ function update(id: string, change: Partial<ComposerFile>): void {
 /** The files picked in `box`, in the order picked. */
 const filesIn = (box: string): ComposerFile[] => files().filter((file) => file.box === box);
 
+/** Whether any file stands in `box`. */
+export const hasFiles = (box: string): boolean => filesIn(box).length > 0;
+
 /** The one line under `box`'s files; null clears it. */
 function say(box: string, notice: FileNotice | null): void {
   const others = Object.entries(usePhone.getState().fileNotices).filter(([one]) => one !== box);

@@ -37,7 +37,7 @@ import { deskItemsOf, deskRowOf, firstPostOf, newerRow, openerOf } from "./botDe
 import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "../components/desk/bot-talk";
 import { deskAskItem } from "../ownAsks";
 import { askedOnDevice, deviceStops, waitsForAnswer, workUnheard } from "../deviceBots";
-import { answerApproval, answerBot, boxKey, deliverFromPhone, findInThread, foldAsks, talkMoreFromPhone, openThreadPage, pageItems, readLater, readNewest, readThread, seeThread, stopBot, viewThread, type BotBox } from "./botThreads";
+import { answerApproval, answerBot, boxKey, deliverFromPhone, findInThread, foldAsks, talkMoreFromPhone, openThreadPage, pageItems, readLater, readNewest, readThread, seeThread, sendKeptToBot, stopBot, takeKeptFromBot, viewThread, type BotBox } from "./botThreads";
 import { answerMission, answerMissionNow, askTalkLooks, noTalkLooks, openFoldedSession, openThreadLook, pressThreadLook, settleMissionAnswer } from "./connection";
 import { FindBar } from "./FindBar";
 import { LookCards, lookOutputs } from "./Looks";
@@ -49,7 +49,8 @@ import { TALK_SHARE } from "./TalkRoom";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
-import { drawnSent, sentItem, type SentMessage } from "./sentWords";
+import type { SentChoice } from "../components/conversation/sending-ring";
+import { drawnSent, isUnsure, sendingOf, sentItem, type SentMessage } from "./sentWords";
 import { answerSentFor, heldRow, openAutomation, openMission, openThread, outOfReach, patch, setBotDraft, usePhone, type BotPage } from "./store";
 
 const NO_SESSIONS: never[] = [];
@@ -62,7 +63,8 @@ const nothing = () => undefined;
 const NO_ACTIONS: DeskChatActions = { onAsk: async () => false, onCopy: copyOnPhone, onMention: nothing, onMission: nothing, onOpen: nothing, onAnswer: nothing, onCancel: nothing, onRequeue: nothing, onRetry: nothing };
 
 /** Which of the messages said here are still on their way, by the item each is drawn as. */
-const onItsWay = (said: readonly SentMessage[]): ReadonlyMap<number, boolean> => new Map(said.map((one) => [-one.id, one.state !== "taken"]));
+const onItsWay = (said: readonly SentMessage[], connected: boolean): ReadonlyMap<number, boolean | SentChoice> =>
+  new Map(said.map((one) => [-one.id, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKeptToBot(id) : null, onBack: () => takeKeptFromBot(id), unsure: isUnsure(one) }))]));
 
 /** Whether the page is dimmed under the line: its computer is out of reach (`outOfReach`). */
 export function useDimmed(): boolean {
@@ -183,6 +185,8 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const sent = usePhone((s) => s.sent);
   const said = useMemo(() => drawnSent(sent, key, false), [sent, key]);
   const waits = useMemo(() => drawnSent(sent, key, true), [sent, key]);
+  const connected = usePhone((s) => s.connected);
+  const sending = useMemo(() => onItsWay(said, connected), [said, connected]);
   const atFoot = thread !== null && page?.state !== "failed" && said.length > 0 && !said.some((one) => one.to.kind === "bot" && one.to.begins);
   const newest = Math.max(0, ...[...said, ...waits].map((one) => one.id));
   const beyond = held?.newer === true;
@@ -227,7 +231,6 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
 
   // The Views of its 볼 것 stand under the replies whose turns opened them, from that same list, which is read as the page opens and
   // again when its row says they moved or the connection came back.
-  const connected = usePhone((s) => s.connected);
   const madeKey = outputs?.length ? outputs.map((output) => `${output.id}:${Number(output.seen)}`).join(" ") : null;
   const known = row !== null;
   useEffect(() => {
@@ -309,7 +312,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
             ) : said.length > 0 ? null : (
               <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
             )}
-            {said.length > 0 ? <DeskChat size="phone" items={said.map(sentItem)} sending={onItsWay(said)} jobs={NO_JOBS} agents={NO_AGENTS} days={lasting} {...NO_ACTIONS} /> : null}
+            {said.length > 0 ? <DeskChat size="phone" items={said.map(sentItem)} sending={sending} jobs={NO_JOBS} agents={NO_AGENTS} days={lasting} {...NO_ACTIONS} /> : null}
           </div>
         ) : (
           <div key="page" data-phone-bot-page="ok">
@@ -380,6 +383,8 @@ function openMention(mention: DeskMention): void {
 function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, first, lasting, newWords, lines, asked, hold, onWrite, goTo, onGoEnd, found }: { /** What was said here that the page does not show yet, at the conversation's end and among what waits. */ said: readonly SentMessage[]; waits: readonly SentMessage[]; onWrite: (card: DeskBotAsk) => void; found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; newWords: number | null; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const items = useMemo(() => (said.length > 0 ? [...paged, ...said.map(sentItem)] : paged), [paged, said]);
+  const connected = usePhone((s) => s.connected);
+  const sending = useMemo(() => onItsWay(said, connected), [said, connected]);
   const away = usePhone(outOfReach);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);
@@ -458,7 +463,7 @@ function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, fir
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={items} sending={onItsWay(said)} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} newWords={newWords} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} found={found} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
+        <DeskChat size="phone" items={items} sending={sending} first={first} jobs={jobs} agents={NO_AGENTS} bot={writer} talk={talk} row={row} botWords={botWords} days={lasting} newWords={newWords} lines={lines} asked={asked} hold={hold} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} found={found} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
         <div key={one.id} className="px-lg pb-sm">
