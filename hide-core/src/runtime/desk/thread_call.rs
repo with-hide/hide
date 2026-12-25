@@ -3491,7 +3491,8 @@ pub(super) mod tests {
     fn a_question_about_a_message_answers_by_its_key_and_never_posts() {
         fn ask(runtime: &mut Runtime, mut send: Value, text: &str) -> Result<Value, String> {
             send["text"] = json!(text);
-            let mut send: crate::model::DeskThreadSend = serde_json::from_value(send).expect("a send");
+            let mut send: crate::model::DeskThreadSend =
+                serde_json::from_value(send).expect("a send");
             send.known = true;
             let known = crate::model::DeskThreadCall::Send(send);
             let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&known));
@@ -3512,7 +3513,10 @@ pub(super) mod tests {
             }
             assert!(rows(&runtime).is_empty(), "a question makes no thread");
         }
-        assert_eq!(ask(&mut runtime, talk.clone(), "네"), Err("not_known".into()));
+        assert_eq!(
+            ask(&mut runtime, talk.clone(), "네"),
+            Err("not_known".into())
+        );
         let sends = [(&talk, "첫 말"), (&post, "새 글"), (&reply, "답글")];
         let threads = sends.map(|(send, text)| {
             let mut sent = send.clone();
@@ -3526,10 +3530,7 @@ pub(super) mod tests {
         };
         let before = held(&mut runtime);
         for ((send, _), thread) in sends.iter().zip(&threads) {
-            assert_eq!(
-                ask(&mut runtime, (*send).clone(), "네"),
-                Ok(thread.clone())
-            );
+            assert_eq!(ask(&mut runtime, (*send).clone(), "네"), Ok(thread.clone()));
         }
         let other = json!({"thread": 1, "intent": "other"});
         assert_eq!(ask(&mut runtime, other, "네"), Err("not_known".into()));

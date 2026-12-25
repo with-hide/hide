@@ -118,8 +118,7 @@ test("a real computer whose Hide restarted meanwhile types words said with no li
     await expect.poll(relay.rooms).toBe(1);
     back();
     await online(phone);
-    await expect(phone.locator("[data-phone-link-dot]")).toHaveCount(0);
-    await expect(phone.locator('[data-sending="true"]')).toHaveCount(0);
+    await expect(said(phone, "third words").locator('[data-sent-asks="unsure"]')).toBeVisible();
     expect(typed(fixture.inputLogs[0], ["third words"])).toEqual([1]);
   } finally {
     await context?.close();
