@@ -18,6 +18,14 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
     /// Where the keyboard ends up, in the window's coordinates; nil while it is hidden.
     private var keyboardEnd: CGRect?
 
+    /// A mark UIKit moves as the keyboard rises, on the keyboard's own curve, whose height the web view's foot takes frame by
+    /// frame; there while it moves. The web view itself is never animated: it would be short at once while its page, laid out
+    /// by another process, is still tall. Each rise has a mark of its own, since one used before says it stands where it last
+    /// stood until it is drawn again, and the web view would be short at once all the same.
+    private var foot: UIView?
+    private var following: CADisplayLink?
+    private var still: NSKeyValueObservation?
+
     /// The web view's frame in its window: all of it, less what the keyboard covers at the bottom, so the page's last
     /// line stays above the keyboard. It is measured from the window and never from the web view's own bounds: Capacitor
     /// makes the web view the controller's view, so a frame taken from those bounds would shrink a view that had already
@@ -84,6 +92,15 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         scroll.minimumZoomScale = 1
         scroll.maximumZoomScale = 1
         scroll.pinchGestureRecognizer?.isEnabled = false
+        // While the web view is shorter than the page drawn in it, WebKit scrolls the whole page to bring its field up, and
+        // takes that back once the page is as short. Inside the keyboard's animation the way back is drawn: the page, its
+        // head too, drops and slides up again. A page no taller than the window has nowhere to scroll to, so it stays; an
+        // older bundle whose page is longer than that scrolls as it did.
+        still = scroll.observe(\.contentOffset) { [weak self] scroll, _ in
+            guard let self, scroll.contentOffset != .zero, scroll.contentSize.height <= self.windowBounds.height else { return }
+            UIView.performWithoutAnimation { scroll.contentOffset = .zero }
+            scroll.layer.removeAllAnimations()
+        }
         Self.hideInputAccessoryView(on: webView)
         // Detail screens are page state, not WebKit history, and the page itself follows a finger from the edge
         // (`edge.ts`). This recognizer is for a computer whose older bundle draws nothing of the kind: it presses that
@@ -164,16 +181,64 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         // The end frame is the screen's; an iPhone app's window is the screen.
         keyboardEnd = note.name == UIResponder.keyboardWillHideNotification ? nil : end
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        // The notice names the keyboard's own curve, which no public option does, so the page's foot moves as one with it.
+        // The notice names the keyboard's own curve, which no public option does.
         let curve = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
-        UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
-            webView.frame = Self.webFrame(in: self.windowBounds, keyboard: self.keyboardEnd)
+        let options: UIView.AnimationOptions = [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]
+        let target = Self.webFrame(in: windowBounds, keyboard: keyboardEnd)
+        // As the keyboard leaves, the page is given all the room at once: drawn a few frames after its web view, it stands
+        // behind the keyboard until that has passed. One that took no time, such as letters to emoji, is there already.
+        guard duration > 0, target.maxY < webView.frame.maxY, let window = view.window else {
+            endRise()
+            return UIView.animate(withDuration: duration, delay: 0, options: options) { webView.frame = target }
         }
+        // iOS tells of one move in more than one notice.
+        guard target.maxY != foot?.frame.minY else { return placeWebView() }
+        let mark = foot ?? UIView()
+        if foot == nil {
+            // It may come again before it is gone.
+            webView.layer.removeAllAnimations()
+            mark.isHidden = true
+            UIView.performWithoutAnimation {
+                window.addSubview(mark)
+                mark.frame = CGRect(x: 0, y: webView.frame.maxY, width: 1, height: 1)
+            }
+            foot = mark
+            let link = CADisplayLink(target: self, selector: #selector(placeWebView))
+            link.add(to: .main, forMode: .common)
+            following = link
+        }
+        UIView.animate(withDuration: duration, delay: 0, options: options) {
+            mark.frame.origin.y = target.maxY
+        }
+        placeWebView()
+    }
+
+    /// Puts the web view's foot where the keyboard stands now: beside the mark while that moves, and where it ends once it has.
+    @objc private func placeWebView() {
+        guard let webView else { return }
+        var frame = Self.webFrame(in: windowBounds, keyboard: keyboardEnd)
+        if let foot {
+            if foot.layer.animationKeys()?.isEmpty == false {
+                // Not drawn yet, it is where the web view's foot was.
+                frame.size.height = (foot.layer.presentation()?.frame.minY.rounded() ?? webView.frame.maxY) - frame.minY
+            } else {
+                endRise()
+            }
+        }
+        // A notice comes inside the keyboard's own animation, which would take this move with it.
+        UIView.performWithoutAnimation { webView.frame = frame }
+    }
+
+    private func endRise() {
+        following?.invalidate()
+        following = nil
+        foot?.removeFromSuperview()
+        foot = nil
     }
 
     open override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        webView?.frame = Self.webFrame(in: windowBounds, keyboard: keyboardEnd)
+        placeWebView()
     }
 
     open override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
