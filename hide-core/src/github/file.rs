@@ -5,8 +5,10 @@
 //! for the page. Each file's address does, except a removed one's, so the
 //! head is read from there, and asked for only when every file is removed.
 //! It leaves `patch` out of a binary file and out of one past its diff
-//! limits (500 KB or 20,000 lines of one file, 1 MB of all), and only the
-//! second still counts its changed lines.
+//! limits (500 KB or 20,000 lines of one file, 1 MB of all). A file past its
+//! own limit still counts its changed lines; one past the limit of all
+//! counts none, as a binary does, and only the card's count tells the two
+//! apart (`ChangedFile::counted`).
 
 use hide_node_link::gh::{is_commit, pr_file_arguments, pr_head_arguments};
 use serde::Deserialize;

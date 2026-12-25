@@ -788,7 +788,8 @@ impl Runtime {
 
     /// The read of one changed file of a listed pull request, for the
     /// phone's page of its lines: its host and repository, found under the
-    /// lock, and the machine that asks it, the one its card is read on.
+    /// lock, the lines its card counted, and the machine that asks, the one
+    /// the card is read on.
     pub(crate) fn prepare_pr_file(
         &self,
         workspace_id: &str,
@@ -801,6 +802,16 @@ impl Runtime {
             .named(self.code_hosts)
             .and_then(|(repository, _)| Some((self.code_hosts.of(&repository)?, repository)))
             .ok_or_else(|| "no code host reads the pull request's repository".to_owned())?;
+        let counted = self
+            .snapshot
+            .pr_work
+            .cards
+            .iter()
+            .filter(|card| card.workspace_id == workspace_id && card.number == number)
+            .filter(|card| card.head.as_deref() == Some(head))
+            .flat_map(|card| card.files.iter().flatten())
+            .find(|file| file.path == path)
+            .map_or(0, |file| file.additions.saturating_add(file.deletions));
         Ok(crate::PreparedPrFile {
             node: self.own_node(),
             host,
@@ -808,6 +819,7 @@ impl Runtime {
             number,
             head: head.to_owned(),
             path: path.to_owned(),
+            counted,
         })
     }
 

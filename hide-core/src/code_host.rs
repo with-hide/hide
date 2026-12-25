@@ -1105,6 +1105,19 @@ pub struct ChangedFile {
     pub lines: ChangedLines,
 }
 
+impl ChangedFile {
+    /// The file as answered, beside the `lines` its card counted as added or
+    /// removed: a host that sends none of the lines it counted left them
+    /// out, whatever it says of the file in their place.
+    pub(crate) fn counted(mut self, lines: u32) -> Self {
+        let sent = matches!(&self.lines, ChangedLines::Hunks { text, .. } if !text.is_empty());
+        if lines > 0 && !sent {
+            self.lines = ChangedLines::LeftOut;
+        }
+        self
+    }
+}
+
 /// A changed file's lines, or why there are none to send.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ChangedLines {

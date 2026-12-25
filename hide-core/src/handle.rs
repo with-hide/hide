@@ -377,19 +377,22 @@ pub struct PreparedPrFile {
     pub(crate) number: u32,
     pub(crate) head: String,
     pub(crate) path: String,
+    /// The lines the card counts as added or removed in it at that head.
+    pub(crate) counted: u32,
 }
 
 impl PreparedPrFile {
     /// Asks the pull request's host for the file's changed lines. Blocks on
     /// the host's program, which the node bounds.
     pub fn read(self) -> Result<crate::ChangedFile, crate::ChangedFileFailure> {
-        self.host.changed_file(
+        let file = self.host.changed_file(
             self.node.as_ref(),
             &self.repository,
             self.number,
             &self.head,
             &self.path,
-        )
+        )?;
+        Ok(file.counted(self.counted))
     }
 }
 

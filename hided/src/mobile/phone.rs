@@ -6387,6 +6387,41 @@ mod tests {
         assert!(open.look.is_some(), "the read is the connection's transfer");
     }
 
+    /// The computer asks a host for one file at a time, whichever phone
+    /// wants it: a second waits for the first to end.
+    #[tokio::test]
+    async fn a_pull_requests_file_waits_for_the_one_being_read() {
+        use super::super::prs::fixture::HEAD;
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = mobile_with(directory.path(), &gate);
+        listing(&mobile, HEAD);
+        let phone = paired(&mobile);
+        let (frames, mut received) = mpsc::channel::<Value>(64);
+        let mut open = opened(&frames);
+        let first = Arc::clone(mobile.pr_file_turn())
+            .acquire_owned()
+            .await
+            .unwrap();
+        let ask = pr_message(
+            "read_pr_file",
+            "file-1",
+            json!({"head": HEAD, "file": "src/a.rs"}),
+        );
+        assert_eq!(read_pr_file(&mobile, &phone, &ask, &mut open), None);
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert!(received.try_recv().is_err(), "nothing is read yet");
+        drop(first);
+        // This test's core lists no such project, which ends the read.
+        let answer = received.recv().await.unwrap();
+        assert_eq!(
+            (&answer["request_id"], &answer["state"]),
+            (&json!("file-1"), &json!("unavailable"))
+        );
+    }
+
     #[tokio::test]
     async fn the_same_merge_request_is_answered_from_its_claim_and_reaches_the_core_once() {
         use super::super::prs::fixture::HEAD;
