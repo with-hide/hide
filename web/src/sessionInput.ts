@@ -97,7 +97,7 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
       choices: efforts.map((id) => ({ id, label: id })),
       missing: null,
       // The core makes a line that names the model from any model the session names, proven or not.
-      fixed: efforts.length === 0 ? t("desk.bar.effortFixed", { agent }) : can?.effort?.includes("{model}") && !choice.model ? t("desk.bar.effortNeedsModel", { agent }) : null,
+      fixed: !can?.efforts.length ? t("desk.bar.effortFixed", { agent }) : efforts.length === 0 ? t("desk.bar.effortNone", { model: modelLabel(catalog, model.value ?? "") }) : can?.effort?.includes("{model}") && !choice.model ? t("desk.bar.effortNeedsModel", { agent }) : null,
     },
   };
 }

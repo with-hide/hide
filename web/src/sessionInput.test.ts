@@ -31,6 +31,9 @@ describe("a session's input", () => {
     const codex = { state: "ready" as const, models: ["gpt-6-luna"], runsDefault: "gpt-6-luna", efforts: { "gpt-6-luna": { takes: ["low", "high", "max"] } } };
     expect(sessionBarSlots("codex", { model: picked("gpt-6-luna") }, codex, false, t).effort.choices.map((one) => one.id)).toEqual(["low", "high", "max"]);
     expect(sessionBarSlots("codex", {}, codex, false, t).effort.choices.map((one) => one.id)).toContain("ultra");
+    // One that takes none says so, not that Hide cannot change it.
+    const haiku = { state: "ready" as const, models: ["haiku"], efforts: { haiku: { takes: [] } } };
+    expect(sessionBarSlots("claude", { model: picked("haiku") }, haiku, false, t).effort).toMatchObject({ choices: [], fixed: expect.stringContaining("desk.bar.effortNone") });
     // A kind Hide has no adapter for changes neither here.
     const unknown = sessionBarSlots("aider", {}, null, false, t);
     expect(unknown.model.fixed).toBe("desk.bar.modelFixed:aider");
